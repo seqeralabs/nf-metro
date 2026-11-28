@@ -1,6 +1,6 @@
 """Tier C oracle: a bypass is one whole-lane detour around the stations it skips.
 
-A line that passes a station it does not stop at is drawn either straight past
+A leg that passes a station is drawn either straight past
 the station's lane or as one detour, displaced a whole lane pitch to the far
 side and centred over the stations it skips.
 :func:`check_bypass_is_one_whole_lane_detour` states that on the drawn geometry,
@@ -44,9 +44,6 @@ _STRIKES_OWN_STATION = (
     "#2219: a line's direct leg past a station it stops at gets no bypass node, so "
     "it runs straight through that station's marker"
 )
-_STRIKES_FOREIGN_STATION = (
-    "#2140: a leg of a line that does not stop at the station crosses its marker pill"
-)
 
 # (fixture path relative to the repo root, clause) -> "#issue: why it fires".
 KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
@@ -84,9 +81,7 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
             "tests/fixtures/genomeassembly_organellar.mmd",
             "tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd",
             "tests/fixtures/regressions/entry_trunk_row_bow.mmd",
-            "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd",
             "tests/fixtures/regressions/perp_entry_column_merge_feeder.mmd",
-            "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd",
             "tests/fixtures/regressions/perp_exit_single_feeder_landing.mmd",
             "tests/fixtures/regressions/stacked_collector_fanin.mmd",
             "tests/fixtures/target_entry_runway_bypass.mmd",
@@ -94,9 +89,27 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         )
     },
     (
+        "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd",
+        "marker_strike",
+    ): (
+        f"{_STRIKES_OWN_STATION}; #2130: l2 rides l3's lane through s2n2 because "
+        "its helper sits a layer early; #2118: l4's bypass round s0n1 leaves it "
+        "striking s0n2 to s0n4"
+    ),
+    (
+        "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd",
+        "marker_strike",
+    ): (
+        f"{_STRIKES_OWN_STATION}; #2140: l2 runs from its entry port through s1n1, "
+        "which it does not stop at, with no bypass helper"
+    ),
+    (
         "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd",
         "marker_strike",
-    ): _STRIKES_FOREIGN_STATION,
+    ): (
+        "#2080: l0's edge resolves to two parallel helper paths and its leg runs "
+        "through the markers of s4n2 and s4n3, which it does not stop at"
+    ),
     **{
         (path, "loop_off_centre"): (
             "#2114: the bypassed stations sit off the centre of their bypass loop"
@@ -372,6 +385,19 @@ def test_stray_helper_fires_alone() -> None:
     tight = _tight_bypass()
     tight.graph.stations[tight.helper].bypasses_station_id = "s1"
     assert tight.clauses() == {BypassClause.STRAY_HELPER}
+
+
+def test_marker_box_in_a_tb_section_sits_on_the_drawn_side() -> None:
+    """Every line of the bundle strikes mosdepth, the box tracking the -X lanes."""
+    path = FIXTURES / "regressions" / "cross_column_perp_entry_overflow.mmd"
+    graph = _fixture_graph(path)
+    routes, offsets = _routed(graph)
+    struck = {
+        v.line_id
+        for v in check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
+        if v.station_id == "mosdepth"
+    }
+    assert struck == {"germline", "tumor_only", "somatic"}
 
 
 # ---------------------------------------------------------------------------

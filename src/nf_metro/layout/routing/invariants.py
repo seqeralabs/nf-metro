@@ -61,11 +61,12 @@ from nf_metro.layout.geometry import (
 )
 from nf_metro.layout.pass_metrics import (
     active_curve_radius,
+    active_metrics,
     bypass_clearance,
     min_corridor_y_overlap,
 )
 from nf_metro.layout.phase_state import GuardSpec
-from nf_metro.layout.phases._common import _station_marker_bbox, marker_cross_exempt
+from nf_metro.layout.phases._common import marker_cross_exempt
 from nf_metro.layout.route_plan import FanRouteEmitter
 from nf_metro.layout.route_topology import (
     convergence_entry_port_id,
@@ -7424,16 +7425,38 @@ def _make_bypass_leg(
 
 
 def _marker_boxes(
-    graph: MetroGraph, offsets: dict[tuple[str, str], float], leg: _BypassLeg
+    graph: MetroGraph,
+    offsets: dict[tuple[str, str], float],
+    leg: _BypassLeg,
 ) -> list[tuple[str, tuple[float, float, float, float]]]:
-    """Drawn marker boxes of the leg's section's stations, bar the leg's ends."""
+    """Drawn marker boxes of the leg's section's stations, bar the leg's ends.
+
+    A box spans the bundle's drawn offsets (:func:`drawn_bundle_span`), which sit
+    on the side the renderer draws them, across the section's lane axis.
+    """
+    from nf_metro.layout.routing.offsets import drawn_bundle_span
+
+    radius = active_metrics().station_radius * graph.stroke_scale
     boxes = []
     for sid in graph.sections[leg.section_id].station_ids:
-        if sid in (leg.source, leg.target) or marker_cross_exempt(graph, sid):
+        station = graph.stations.get(sid)
+        if (
+            station is None
+            or station.is_port
+            or station.is_hidden
+            or sid in graph.junction_ids
+            or sid in (leg.source, leg.target)
+            or marker_cross_exempt(graph, sid)
+        ):
             continue
-        box = _station_marker_bbox(graph, sid, offsets, lane_axis=leg.lane.name)
-        if box is not None:
-            boxes.append((sid, box))
+        low, high = drawn_bundle_span(graph, station, offsets)
+        centre = leg.lane.get(station) + (low + high) / 2
+        half = (high - low) / 2 + radius
+        if leg.lane.name == "x":
+            box = (centre - half, station.y - radius, centre + half, station.y + radius)
+        else:
+            box = (station.x - radius, centre - half, station.x + radius, centre + half)
+        boxes.append((sid, box))
     return boxes
 
 
@@ -7531,6 +7554,8 @@ def _loop_off_centre(
 ) -> BypassDetourViolation | None:
     """The flat of a returning loop must be centred over the stations it skips."""
     points = [_Point(*p) for route in leg.routes for p in route.points]
+    if not points:
+        return None
     depths = [abs(leg.lane.get(p) - leg.source_lane) for p in points]
     deepest = max(depths)
     flat = [
@@ -7618,7 +7643,7 @@ def check_bypass_is_one_whole_lane_detour(
 ) -> list[BypassDetourViolation]:
     """Return each way a drawn bypass is not one whole-lane detour.
 
-    A line passing a station it does not stop at is drawn as one detour: a
+    A leg passing a station is drawn as one detour: a
     single helper path displaced a whole lane pitch, centred over the stations
     it skips, and drawn once.  Each authored edge's resolved paths are cut into
     legs at the real stations they reach, and a leg drawn inside one section is

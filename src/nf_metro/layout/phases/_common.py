@@ -917,16 +917,13 @@ def _station_marker_bbox(
     sid: str,
     offsets: dict[tuple[str, str], float] | None = None,
     radius: float | None = None,
-    lane_axis: str = "y",
 ) -> tuple[float, float, float, float] | None:
     """Rendered marker / icon bbox for ``sid``, or ``None`` for ports,
     hidden stations, and junctions.
 
     Mirrors the pill geometry used by ``nf_metro.render.svg``: width
     ``2 * radius``, height ``(max_off - min_off) + 2 * radius``, centred
-    at ``(station.x, station.y + (min_off + max_off) / 2)``.  *lane_axis*
-    names the axis the bundle's lines stack along; ``"x"`` swaps the pill's
-    two extents.
+    at ``(station.x, station.y + (min_off + max_off) / 2)``.
     """
     from nf_metro.layout.routing import compute_station_offsets
 
@@ -939,12 +936,9 @@ def _station_marker_bbox(
     if offsets is None:
         offsets = compute_station_offsets(graph)
     min_off, max_off = _station_bundle_offset_span(graph, sid, offsets)
-    half_span = (max_off - min_off) / 2 + radius
-    if lane_axis == "x":
-        cx = st.x + (min_off + max_off) / 2
-        return (cx - half_span, st.y - radius, cx + half_span, st.y + radius)
     cy = st.y + (min_off + max_off) / 2
-    return (st.x - radius, cy - half_span, st.x + radius, cy + half_span)
+    half_h = (max_off - min_off) / 2 + radius
+    return (st.x - radius, cy - half_h, st.x + radius, cy + half_h)
 
 
 def marker_cross_exempt(graph: MetroGraph, sid: str) -> bool:
