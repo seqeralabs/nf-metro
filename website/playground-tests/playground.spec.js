@@ -1077,6 +1077,7 @@ test("share link round-trips hand edits", async () => {
   });
   const url = await page.evaluate(() => window.__nfMetro.shareUrl());
   expect(url).toContain("&edits-gz=");
+  expect(url).not.toContain("mode=");
   await page.goto(url.replace(/^https?:\/\/[^/]+/, ""));
   await waitReady(page);
   await expect.poll(async () => (await edits()).length).toBe(1);
@@ -1087,6 +1088,30 @@ test("share link round-trips hand edits", async () => {
     window.__nfMetro.resetEdits();
     history.replaceState(null, "", location.pathname);
   });
+});
+
+test("?mode=free-edit opens in free edit, and a free-edit share link carries it", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  const url = await page.evaluate(() => window.__nfMetro.shareUrl());
+  expect(new URL(url).searchParams.get("mode")).toBe("free-edit");
+  await page.goto(url.replace(/^https?:\/\/[^/]+/, ""));
+  await waitReady(page);
+  expect(await page.evaluate(() => window.__nfMetro.getMode())).toBe(
+    "free-edit",
+  );
+  await expect(
+    page.locator('.mode-btn[data-mode="free-edit"]'),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/harness.html?mode=add-edge");
+  await waitReady(page);
+  expect(await page.evaluate(() => window.__nfMetro.getMode())).toBe(
+    "add-edge",
+  );
+  await page.goto("/harness.html?mode=nonsense");
+  await waitReady(page);
+  expect(await page.evaluate(() => window.__nfMetro.getMode())).toBe("select");
+  await page.evaluate(() => history.replaceState(null, "", location.pathname));
 });
 
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
