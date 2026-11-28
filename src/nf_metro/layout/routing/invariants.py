@@ -7643,11 +7643,11 @@ def check_bypass_is_one_whole_lane_detour(
 ) -> list[BypassDetourViolation]:
     """Return each way a drawn bypass is not one whole-lane detour.
 
-    A leg passing a station is drawn as one detour: a
-    single helper path displaced a whole lane pitch, centred over the stations
-    it skips, and drawn once.  Each authored edge's resolved paths are cut into
-    legs at the real stations they reach, and a leg drawn inside one section is
-    measured on that section's drawn geometry against :class:`BypassClause`.
+    A leg passing a station is drawn as one detour: a single helper path
+    displaced a whole lane pitch, centred over the stations it skips, and drawn
+    once.  Each authored edge's resolved paths are cut into legs at the real
+    stations they reach, and a leg drawn inside one section is measured on that
+    section's drawn geometry against :class:`BypassClause`.
 
     Reported against the corpus, not the render path: the defects render without
     aborting, so ``tests/test_bypass_detour_oracle_2140.py`` lists the fixtures

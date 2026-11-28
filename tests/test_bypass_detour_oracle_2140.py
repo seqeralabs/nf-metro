@@ -1,11 +1,10 @@
 """Tier C oracle: a bypass is one whole-lane detour around the stations it skips.
 
-A leg that passes a station is drawn either straight past
-the station's lane or as one detour, displaced a whole lane pitch to the far
-side and centred over the stations it skips.
-:func:`check_bypass_is_one_whole_lane_detour` states that on the drawn geometry,
-so a bypass defect of any family shows up as a named clause rather than as a
-prose description of a render.
+A leg that passes a station is drawn either straight past the station's lane or
+as one detour, displaced a whole lane pitch to the far side and centred over the
+stations it skips. :func:`check_bypass_is_one_whole_lane_detour` states that on
+the drawn geometry, so a bypass defect of any family shows up as a named clause
+rather than as a prose description of a render.
 
 The oracle is report-only: the corpus carries real violations, so
 ``KNOWN_BYPASS_WITNESSES`` lists each ``(fixture, clause)`` pair that fires and
@@ -93,8 +92,9 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         "marker_strike",
     ): (
         f"{_STRIKES_OWN_STATION}; #2130: l2 rides l3's lane through s2n2 because "
-        "its helper sits a layer early; #2118: l4's bypass round s0n1 leaves it "
-        "striking s0n2 to s0n4"
+        "its helper sits a layer early; #2080, #2130: l4's one edge to the exit "
+        "gets four parallel helpers, all in s0n1's column, so it climbs back to "
+        "the trunk before s0n2 and runs through s0n2 to s0n4"
     ),
     (
         "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd",
@@ -107,8 +107,9 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd",
         "marker_strike",
     ): (
-        "#2080: l0's edge resolves to two parallel helper paths and its leg runs "
-        "through the markers of s4n2 and s4n3, which it does not stop at"
+        "#2080: l0's edge resolves to three parallel helper paths "
+        "(__bypass_s4n{1,2,3}_s4n0_*) and its leg runs through the markers of "
+        "s4n2 and s4n3, which it does not stop at"
     ),
     **{
         (path, "loop_off_centre"): (
