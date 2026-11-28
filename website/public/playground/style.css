@@ -915,12 +915,6 @@ button:disabled {
   border-radius: 2px;
   background: currentColor;
 }
-.show-source {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 4;
-}
 #preview .nfm-h-junction {
   fill: #b48cff;
   stroke: #2b1a4a;

@@ -135,6 +135,7 @@ import { base } from "../site";
 
         <div class="preview-control-rail" aria-label="Edit tools">
           <div class="control-row edit-toolbar">
+            <button id="btn-show-source" class="show-source hidden" title="Show the source panel">› Source</button>
             <button class="mode-btn" data-mode="select" aria-pressed="true" title="Select an element to inspect or edit it">Select</button>
             <button class="mode-btn" data-mode="add-station" aria-pressed="false" title="Click a section to add a station to it">Add station</button>
             <button class="mode-btn" data-mode="add-edge" aria-pressed="false" title="Click a source station, then a target, to connect them">Connect</button>
@@ -161,7 +162,6 @@ import { base } from "../site";
         </div>
 
         <div class="canvas-shell" id="drop-target">
-          <button id="btn-show-source" class="show-source hidden" title="Show the source panel">› Source</button>
           <div id="stale-preview" class="stale-preview hidden">Showing the previous render</div>
           <div id="free-edit-status" class="free-edit-status hidden" role="status"></div>
           <div id="preview"></div>
@@ -1976,12 +1976,6 @@ import { base } from "../site";
     height: 4px;
     border-radius: 2px;
     background: currentColor;
-  }
-  .show-source {
-    position: absolute;
-    top: 8px;
-    left: 8px;
-    z-index: 4;
   }
   #preview .nfm-h-junction {
     fill: #b48cff;
