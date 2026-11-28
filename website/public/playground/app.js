@@ -281,8 +281,6 @@ function storedJson(key, fallback) {
 }
 
 function loadInitialSource() {
-  const shared = loadFromHash();
-  if (shared != null) return shared;
   const draft = storedJson(DRAFT_KEY, null);
   if (draft && Array.isArray(draft.edits)) freeEdits = draft.edits;
   editsAnchor = freeEdits;
@@ -336,16 +334,35 @@ function dropMapHash() {
 
 // Load the map a link carries (#mmd-gz=, with #edits-gz=, or plain #mmd=),
 // on page load and when a link is opened in a tab already on the playground.
+// The draft it replaces is kept in Recent maps.
 async function loadHashMap() {
-  const src = (await loadFromHashGz()) ?? loadFromHash();
-  if (src == null) return;
-  freeEdits = (await loadEditsFromHash()) || [];
+  let map;
+  try {
+    map = await readHashMap();
+  } catch (err) {
+    dropMapHash();
+    toast(
+      err instanceof LinkTooLarge
+        ? "This link's map is too large to open"
+        : "This link couldn't be read",
+    );
+    return;
+  }
+  if (!map) return;
+  const current = editor.getValue();
+  if (current !== map.source) archiveSource(current);
+  discardFreeEdits();
+  freeEdits = map.edits;
   editsAnchor = freeEdits;
-  if (editor.getValue() === src) {
+  if (map.editsUnreadable) toast("This link's hand edits couldn't be read");
+  if (current === map.source) {
     saveDraft();
     dropMapHash();
     doRender();
-  } else editor.setValue(src);
+  } else {
+    editor.setValue(map.source);
+    editor.clearHistory();
+  }
 }
 
 function scheduleDraftSave() {
@@ -2474,9 +2491,11 @@ function discardFreeEdits() {
   freeEdits = [];
   editsAnchor = null;
   pendingGestures = [];
+  gestureWaiters.splice(0).forEach((resolve) => resolve(freeEdits));
   editUndo = [];
   editRedo = [];
   freeSelected = [];
+  lastPlanKey = null;
 }
 
 function noteRenderGestures(id) {
@@ -4466,8 +4485,17 @@ function _b64urlToBytes(b64) {
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
+// A link's map is read with a cap on its size, so a crafted link cannot make
+// the page decompress gigabytes.
+const MAX_LINK_BYTES = 4 * 1024 * 1024;
+
+class LinkTooLarge extends Error {}
+
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+
 function b64urlDecode(b64) {
-  return new TextDecoder().decode(_b64urlToBytes(b64));
+  if ((b64.length * 3) / 4 > MAX_LINK_BYTES) throw new LinkTooLarge();
+  return strictUtf8.decode(_b64urlToBytes(b64));
 }
 
 async function b64urlEncodeGz(str) {
@@ -4483,47 +4511,51 @@ async function b64urlEncodeGz(str) {
 async function b64urlDecodeGz(b64) {
   const ds = new DecompressionStream("gzip");
   const writer = ds.writable.getWriter();
-  writer.write(_b64urlToBytes(b64));
-  writer.close();
-  return new TextDecoder().decode(
-    await new Response(ds.readable).arrayBuffer(),
-  );
-}
-
-function _hashParam(key) {
-  const m = location.hash.match(new RegExp("[#&]" + key + "=([^&]+)"));
-  return m ? decodeURIComponent(m[1]) : null;
-}
-
-function loadFromHash() {
-  const raw = _hashParam("mmd");
-  if (!raw) return null;
-  try {
-    return b64urlDecode(raw);
-  } catch (_) {
-    return null;
+  writer.write(_b64urlToBytes(b64)).catch(() => {});
+  writer.close().catch(() => {});
+  const reader = ds.readable.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_LINK_BYTES) {
+      reader.cancel().catch(() => {});
+      throw new LinkTooLarge();
+    }
+    chunks.push(value);
   }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return strictUtf8.decode(bytes);
 }
 
-async function loadFromHashGz() {
-  const raw = _hashParam("mmd-gz");
-  if (!raw) return null;
-  try {
-    return await b64urlDecodeGz(raw);
-  } catch (_) {
-    return null;
+// The map a link's hash carries, or null when it carries none. Throws when
+// the map is there but cannot be decoded; unreadable hand edits only flag
+// `editsUnreadable`, since the map itself still opens.
+async function readHashMap() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const gz = params.get("mmd-gz");
+  const plain = params.get("mmd");
+  if (!gz && !plain) return null;
+  const source = gz ? await b64urlDecodeGz(gz) : b64urlDecode(plain);
+  const map = { source, edits: [], editsUnreadable: false };
+  const edits = params.get("edits-gz");
+  if (edits) {
+    try {
+      const parsed = JSON.parse(await b64urlDecodeGz(edits));
+      if (!Array.isArray(parsed)) throw new Error("not a changeset");
+      map.edits = parsed;
+    } catch (_) {
+      map.editsUnreadable = true;
+    }
   }
-}
-
-async function loadEditsFromHash() {
-  const raw = _hashParam("edits-gz");
-  if (!raw) return null;
-  try {
-    const edits = JSON.parse(await b64urlDecodeGz(raw));
-    return Array.isArray(edits) ? edits : null;
-  } catch (_) {
-    return null;
-  }
+  return map;
 }
 
 // A link made in free edit opens in free edit (`?mode=free-edit`).

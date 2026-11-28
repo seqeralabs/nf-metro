@@ -1631,6 +1631,79 @@ test("a local draft survives a page reload", async () => {
   ).toBeVisible();
 });
 
+function linkHash(source) {
+  return `mmd=${Buffer.from(source).toString("base64url")}`;
+}
+
+async function saveDraftNow(source) {
+  await page.evaluate((value) => window.__nfMetro.setValue(value), source);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => localStorage.getItem("nf-metro-playground-draft-v2") || "",
+      ),
+    )
+    .toContain(source.match(/title: (.*)/)[1]);
+}
+
+const recentTitles = () =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("#recent-select option")].map(
+      (o) => o.textContent,
+    ),
+  );
+
+test("opening a #mmd= link keeps the draft it replaces in Recent maps", async () => {
+  await saveDraftNow(
+    "%%metro title: Draft Before Link\n%%metro line: a | A | #f00\n" +
+      "graph LR\n  before[Before] -->|a| link[Link]\n",
+  );
+  const linked =
+    "%%metro title: Opened From Link\n%%metro line: a | A | #0f0\n" +
+    "graph LR\n  opened[Opened] -->|a| map[Map]\n";
+  await page.goto(`/harness.html?fresh=1#${linkHash(linked)}`);
+  await waitReady(page);
+  await expect
+    .poll(() => page.evaluate(() => window.__nfMetro.getValue()))
+    .toBe(linked);
+  expect(await recentTitles()).toContain("Draft Before Link");
+  await expect(
+    page.locator('#preview [data-station-id="opened"]').first(),
+  ).toBeVisible();
+});
+
+test("a link opened in a tab already on the playground keeps the draft", async () => {
+  await saveDraftNow(
+    "%%metro title: Draft Before Hashchange\n%%metro line: a | A | #f00\n" +
+      "graph LR\n  kept[Kept] -->|a| draft[Draft]\n",
+  );
+  const linked =
+    "%%metro title: Arrived By Hashchange\n%%metro line: a | A | #00f\n" +
+    "graph LR\n  arrived[Arrived] -->|a| here[Here]\n";
+  await page.evaluate((hash) => (location.hash = hash), linkHash(linked));
+  await expect
+    .poll(() => page.evaluate(() => window.__nfMetro.getValue()))
+    .toBe(linked);
+  expect(await recentTitles()).toContain("Draft Before Hashchange");
+  expect(await page.evaluate(() => location.hash)).toBe("");
+});
+
+test("a malformed link reports itself and still starts the playground", async () => {
+  await saveDraftNow(
+    "%%metro title: Draft Under Bad Link\n%%metro line: a | A | #f00\n" +
+      "graph LR\n  safe[Safe] -->|a| sound[Sound]\n",
+  );
+  await page.goto("/harness.html?fresh=2#mmd-gz=%E0%A4%A&edits-gz=%");
+  await expect(page.locator("#toast")).toContainText("couldn't be read");
+  await waitReady(page);
+  expect(await page.evaluate(() => window.__nfMetro.getValue())).toContain(
+    "Draft Under Bad Link",
+  );
+  await expect(
+    page.locator('#preview [data-station-id="safe"]').first(),
+  ).toBeVisible();
+});
+
 test("replaced documents remain available as recent maps", async () => {
   await page.evaluate(() => document.getElementById("btn-new").click());
   await expect
