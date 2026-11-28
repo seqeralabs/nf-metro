@@ -190,14 +190,11 @@ function initEditor() {
   });
   editor.setValue(loadInitialSource());
   lastSavedSource = editor.getValue();
-  loadFromHashGz().then(async (src) => {
-    if (src == null) return;
-    freeEdits = (await loadEditsFromHash()) || [];
-    editsAnchor = freeEdits;
-    editor.setValue(src);
-  });
+  loadHashMap();
+  window.addEventListener("hashchange", loadHashMap);
   const renderAfterChange = debounce(doRender, 300);
   editor.on("change", () => {
+    dropMapHash();
     renderAfterChange();
     scheduleDraftSave();
     updateDocumentState();
@@ -320,6 +317,28 @@ function saveDraft() {
   } catch (_) {
     el("draft-status").textContent = "Local saving unavailable";
   }
+}
+
+// A map opened from a link lives in the draft from then on, so a reload after
+// editing it keeps the edits instead of reopening the link. The address bar
+// only carries a map (#mmd=...) while it matches what is on screen.
+function dropMapHash() {
+  if (!/[#&](mmd|mmd-gz|edits-gz)=/.test(location.hash)) return;
+  history.replaceState(history.state, "", location.pathname + location.search);
+}
+
+// Load the map a link carries (#mmd-gz=, with #edits-gz=, or plain #mmd=),
+// on page load and when a link is opened in a tab already on the playground.
+async function loadHashMap() {
+  const src = (await loadFromHashGz()) ?? loadFromHash();
+  if (src == null) return;
+  freeEdits = (await loadEditsFromHash()) || [];
+  editsAnchor = freeEdits;
+  if (editor.getValue() === src) {
+    saveDraft();
+    dropMapHash();
+    doRender();
+  } else editor.setValue(src);
 }
 
 function scheduleDraftSave() {
@@ -549,8 +568,6 @@ function currentOptions() {
     mode: modeFromSource(),
     debug: el("opt-debug").checked,
     layout_options: {
-      animate: el("opt-animate").checked,
-      directional: el("opt-directional").checked,
       // Always on: a guard failure on a novel/edge-case topology should
       // still produce a render (with a visible warning) instead of leaving
       // the preview blank.
@@ -752,6 +769,8 @@ const DIRECTIVE_CONTROLS = [
   ["opt-diamond-style", "diamond_style", "choice"],
   ["opt-line-order", "line_order", "choice"],
   ["opt-center-ports", "center_ports", "bool"],
+  ["opt-animate", "animate", "bool"],
+  ["opt-directional", "directional", "bool"],
   ["opt-compact-offsets", "compact_offsets", "bool"],
   ["opt-track-gap", "track_gap", "number"],
   ["opt-font-scale", "font_scale", "number"],
@@ -870,7 +889,7 @@ function syncDirectiveControls() {
   applyPreviewMode(mode);
   for (const [id, key, kind] of DIRECTIVE_CONTROLS) {
     const control = el(id);
-    if (control === focused) continue;
+    if (control === focused && kind !== "bool") continue;
     const value = readDirective(key);
     if (kind === "bool")
       control.checked = _TRUE.has((value || "").toLowerCase());
@@ -2231,6 +2250,7 @@ function plural(n, word) {
 function sendGesture(gesture) {
   const gestures = Array.isArray(gesture) ? gesture : [gesture];
   if (!gestures.length) return Promise.resolve(freeEdits);
+  dropMapHash();
   if (engineView) setEngineView(false);
   pendingGestures.push(...gestures);
   doRender();
@@ -2286,6 +2306,7 @@ function pushUndo(stack, edits) {
 }
 
 function setFreeEdits(edits, { record = true } = {}) {
+  dropMapHash();
   if (engineView) setEngineView(false);
   if (record) {
     pushUndo(editUndo, freeEdits);
@@ -4405,15 +4426,24 @@ async function compressedShareUrl(source = editor.getValue()) {
   return _pageUrl(hash);
 }
 
+// Logos uploaded for a repo path stay in this browser; a link carries only
+// the path, so the recipient sees a placeholder.
+function logoShareNote() {
+  const paths = (readDirective("logo") || "").split("|").map((p) => p.trim());
+  return paths.some((p) => p && logoFiles[p])
+    ? ". Uploaded logos are not in links; Save → Map with hand edits keeps them."
+    : "";
+}
+
 async function shareLink() {
   const url = await compressedShareUrl();
   history.replaceState(null, "", url);
   markExportComplete();
   try {
     await navigator.clipboard.writeText(url);
-    toast("Share link copied to clipboard");
+    toast("Share link copied to clipboard" + logoShareNote());
   } catch (_) {
-    toast("Share link is in the address bar");
+    toast("Share link is in the address bar" + logoShareNote());
   }
 }
 
@@ -4450,7 +4480,6 @@ function issueExplanationBlock(explanation, limit) {
 
 function issueUrl(explanation, opts, mmd, sourceLimit, reproduceUrl) {
   const mmdBlock = issueSourceBlock(mmd, sourceLimit, Boolean(reproduceUrl));
-  const lo = opts.layout_options;
   const reproduce = reproduceUrl
     ? `[Open this map in the playground](${reproduceUrl})`
     : "The map is too large for a reproduce link. Attach the `.mmd` file to this issue.";
@@ -4480,8 +4509,6 @@ The reporter hand-edited ${freeEdits.length} part(s) of the layout in free-edit 
 - build: ${buildSha || "unknown"}
 - theme: ${opts.theme}
 - debug: ${opts.debug}
-- animate: ${lo.animate}
-- directional: ${lo.directional}
 - page: ${location.href.split("#")[0]}
 - user agent: ${navigator.userAgent}
 `;
@@ -5126,9 +5153,7 @@ function wireControls() {
       applyDirectiveControl(id, key, kind),
     ),
   );
-  ["opt-animate", "opt-directional", "opt-debug"].forEach((id) =>
-    el(id).addEventListener("change", doRender),
-  );
+  el("opt-debug").addEventListener("change", doRender);
   Object.keys(SNIPPETS).forEach((id) =>
     el(id).addEventListener("click", () => insertSnippet(id)),
   );
