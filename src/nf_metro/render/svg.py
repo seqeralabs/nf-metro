@@ -7,6 +7,8 @@ __all__ = [
     "build_observed_render_plan",
     "build_render_plan",
     "emit_render_plan",
+    "compute_bridge_breaks",
+    "compute_directional_chevrons",
     "render_svg",
 ]
 
@@ -23,7 +25,7 @@ import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
-from typing import Any, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 import drawsvg as draw
 
@@ -242,11 +244,12 @@ from nf_metro.render.plan import (
     _RENDER_GRAPH_EXCLUDED_FIELDS,
     ChevronVertices,
     FrozenGraph,
-    FrozenMap,
     FrozenRecord,
     RenderPlan,
     freeze_render_value,
+    route_ids,
     thaw_render_value,
+    with_fields,
 )
 from nf_metro.render.section_header import (
     HeaderLettering,
@@ -284,6 +287,9 @@ from nf_metro.text_metrics import (
     metrics_face_for_portability,
     text_style,
 )
+
+if TYPE_CHECKING:
+    from nf_metro.edits.model import Edit
 
 
 def _drawn_stations(graph: MetroGraph, debug: bool) -> list[Station]:
@@ -696,6 +702,7 @@ def render_svg(
     baked_mode: str | None = None,
     bare: bool = False,
     inactive_line_ids: frozenset[str] | None = None,
+    edits: Iterable[Edit] | None = None,
 ) -> str:
     """Render a metro map graph to an SVG string.
 
@@ -761,6 +768,9 @@ def render_svg(
     (``graph.default_inactive_line_ids()``), so a ``%%metro line: ... inactive``
     directive takes effect.  An explicit set overrides that declaration for this
     render; an empty set forces every line active.
+
+    ``edits``: a hand-edit changeset (see :mod:`nf_metro.edits`) applied to the
+    finished render plan before drawing.
     """
     if not graph.stations:
         return '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
@@ -785,6 +795,10 @@ def render_svg(
             metrics_face=metrics_face,
             inactive_line_ids=effective_inactive,
         )
+        if edits is not None:
+            from nf_metro.edits.apply import rebase_and_apply
+
+            plan, _ = rebase_and_apply(plan, edits)
         svg = emit_render_plan(
             plan,
             animate=animate,
@@ -2397,21 +2411,15 @@ def _build_render_plan_scaled(
     )
     route_indices = {id(route): index for index, route in enumerate(routes)}
     edge_route_indices = tuple(route_indices[id(route)] for route in edge_routes)
-    edge_polylines = [route_polylines[index] for index in edge_route_indices]
-    edge_radii = [route_curve_radii[index] for index in edge_route_indices]
-    bridges = (
-        compute_bridges(
-            graph,
-            edge_routes,
-            edge_polylines,
-            curve_radius=radius,
-            curve_radii=edge_radii,
-            gap_half=theme.bridge_gap / 2,
-        )
-        if theme.bridge_lines
-        else {}
+    bridge_breaks = compute_bridge_breaks(
+        graph,
+        theme,
+        routes,
+        route_polylines,
+        route_curve_radii,
+        edge_route_indices,
+        curve_radius=radius,
     )
-    bridge_breaks = tuple(tuple(bridges.get(id(route), ())) for route in edge_routes)
 
     header_polylines = route_polylines
 
@@ -2497,13 +2505,14 @@ def _build_render_plan_scaled(
     # Standalone logo positioning (only when no legend to embed it in)
     positive_fan = frozenset(tb_positive_fan_sections(graph))
     directional_chevrons = (
-        _directional_chevrons(
+        compute_directional_chevrons(
+            graph,
+            theme,
             routes,
             route_polylines,
             route_curve_radii,
-            dict(zip(edge_route_indices, bridge_breaks, strict=True)),
-            _invisible_stations(graph),
-            theme,
+            edge_route_indices,
+            bridge_breaks,
         )
         if graph.directional
         else ()
@@ -2882,6 +2891,7 @@ def _emit_render_plan(
         _render_first_class_sections(d, graph, theme, header_placements)
 
     # Draw edges (lines) behind stations
+    ids = route_ids(routes)
     _render_edges(
         d,
         graph,
@@ -2891,6 +2901,7 @@ def _emit_render_plan(
         bridge_breaks,
         theme,
         inactive_line_ids=inactive_line_ids,
+        drawn_route_ids=[ids[i] for i in plan.edge_route_indices],
     )
 
     # Directional chevrons ride on top of the lines but behind stations.
@@ -3751,14 +3762,20 @@ def _render_edges(
     curve_radius: float | None = None,
     *,
     inactive_line_ids: frozenset[str] = frozenset(),
+    drawn_route_ids: Sequence[str],
 ) -> None:
-    """Render metro line edges with smooth curves at direction changes."""
+    """Render metro line edges with smooth curves at direction changes.
+
+    ``drawn_route_ids`` (aligned with *routes*) tags each drawn route with
+    ``data-route-id``, the stable id an edits changeset names it by.
+    """
 
     if curve_radius is None:
         curve_radius = active_curve_radius()
-    for route, pts, route_radii, breaks in zip(
-        routes, polylines, drawable_radii, bridge_breaks, strict=True
+    for route, pts, route_radii, breaks, rid in zip(
+        routes, polylines, drawable_radii, bridge_breaks, drawn_route_ids, strict=True
     ):
+        id_attrs = {"data-line-id": route.line_id, "data-route-id": rid}
         pts = list(pts)
         route_radii = None if route_radii is None else list(route_radii)
         line = graph.lines.get(route.line_id)
@@ -3783,6 +3800,7 @@ def _render_edges(
                 theme,
                 curve_radius,
                 route_radii,
+                id_attrs,
             )
         elif len(pts) == 2:
             d.append(
@@ -3795,7 +3813,7 @@ def _render_edges(
                     stroke_width=theme.line_width,
                     stroke_linecap=theme.line_cap,
                     class_=class_name,
-                    **{"data-line-id": route.line_id},
+                    **id_attrs,
                     **style_kw,
                 )
             )
@@ -3807,7 +3825,7 @@ def _render_edges(
                 stroke_linecap=theme.line_cap,
                 stroke_linejoin="round",
                 class_=class_name,
-                **{"data-line-id": route.line_id},
+                **id_attrs,
                 **style_kw,
             )
             path.M(*pts[0])
@@ -4364,11 +4382,60 @@ def _by_owner(
     )
 
 
-def _invisible_stations(graph: MetroGraph) -> frozenset[str]:
+def _invisible_stations(graph: MetroGraph | FrozenGraph) -> frozenset[str]:
     """Ports and junctions: stations a line passes through without a marker."""
     return frozenset(
         {sid for sid, station in graph.stations.items() if station.is_port}
-        | graph.junction_ids
+        | set(graph.junctions)
+    )
+
+
+def compute_bridge_breaks(
+    graph: MetroGraph | FrozenGraph,
+    theme: Theme | FrozenRecord,
+    routes: Sequence[RoutedPath | FrozenRecord],
+    polylines: Sequence[Sequence[tuple[float, float]]],
+    radii: Sequence[Sequence[float] | None],
+    edge_route_indices: Sequence[int],
+    *,
+    curve_radius: float,
+) -> tuple[tuple[BridgeBreak, ...], ...]:
+    """Each drawn edge's bridge gaps, aligned with *edge_route_indices*.
+
+    *routes*, *polylines* and *radii* are aligned by route index; the result
+    follows the drawing order, which is what ``RenderPlan.bridge_breaks`` holds.
+    """
+    edge_routes: list[Any] = [routes[i] for i in edge_route_indices]
+    if not theme.bridge_lines:
+        return tuple(() for _ in edge_routes)
+    bridges = compute_bridges(
+        cast(MetroGraph, graph),
+        edge_routes,
+        [list(polylines[i]) for i in edge_route_indices],
+        curve_radius=curve_radius,
+        curve_radii=[radii[i] for i in edge_route_indices],
+        gap_half=theme.bridge_gap / 2,
+    )
+    return tuple(tuple(bridges.get(id(route), ())) for route in edge_routes)
+
+
+def compute_directional_chevrons(
+    graph: MetroGraph | FrozenGraph,
+    theme: Theme | FrozenRecord,
+    routes: Sequence[RoutedPath | FrozenRecord],
+    polylines: Sequence[Sequence[tuple[float, float]]],
+    radii: Sequence[Sequence[float] | None],
+    edge_route_indices: Sequence[int],
+    bridge_breaks: Sequence[Sequence[BridgeBreak]],
+) -> tuple[tuple[ChevronVertices, ...], ...]:
+    """Each route's chevrons, from route-aligned geometry and drawn-order breaks."""
+    return _directional_chevrons(
+        cast(Sequence[RoutedPath], routes),
+        polylines,
+        radii,
+        dict(zip(edge_route_indices, bridge_breaks, strict=True)),
+        _invisible_stations(graph),
+        cast(Theme, theme),
     )
 
 
@@ -4509,6 +4576,7 @@ def _render_bridged_edge(
     theme: Theme,
     curve_radius: float,
     curve_radii: list[float] | None,
+    id_attrs: Mapping[str, str],
 ) -> None:
     """Render an under-line interrupted by a short gap at each crossing.
 
@@ -4523,7 +4591,7 @@ def _render_bridged_edge(
         stroke_linecap=theme.line_cap,
         stroke_linejoin="round",
         class_=class_name,
-        **{"data-line-id": route.line_id},
+        **id_attrs,
         **style_kw,
     )
     path.M(*pts[0])
@@ -4997,9 +5065,6 @@ def _muted_line_theme(theme: FrozenRecord) -> FrozenRecord:
     text resolve to ``muted_line_color`` so a station touched only by inactive
     lines reads as greyed; fills are deliberately untouched (they carry
     background, not line identity).
-
-    A render plan carries its theme as a :class:`FrozenRecord`, which cannot be
-    :func:`dataclasses.replace`-d, so rebuild the record with the muted fields.
     """
     muted = theme.muted_line_color
     overrides: dict[str, Any] = {
@@ -5009,10 +5074,7 @@ def _muted_line_theme(theme: FrozenRecord) -> FrozenRecord:
         "icon_text_color": muted,
         "label_color": muted,
     }
-    entries = tuple(
-        (key, overrides.get(key, value)) for key, value in theme.values.entries
-    )
-    return FrozenRecord(kind=theme.kind, values=FrozenMap(entries))
+    return with_fields(theme, **overrides)
 
 
 def _render_stations(
