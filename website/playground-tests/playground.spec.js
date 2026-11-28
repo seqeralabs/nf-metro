@@ -107,8 +107,35 @@ test("animate toggle adds motion elements", async () => {
   await expect(balls).toHaveCount(0);
   await page.locator("#opt-animate").check();
   await expect.poll(async () => balls.count()).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.__nfMetro.getValue())).toContain(
+    "%%metro animate: true",
+  );
   await page.locator("#opt-animate").uncheck();
   await expect(balls).toHaveCount(0);
+  expect(await page.evaluate(() => window.__nfMetro.getValue())).not.toContain(
+    "%%metro animate:",
+  );
+});
+
+test("a map's own animate and directional directives tick their boxes", async () => {
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro animate: true\n%%metro directional: true\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    ),
+  );
+  await expect(page.locator("#opt-animate")).toBeChecked();
+  await expect(page.locator("#opt-directional")).toBeChecked();
+  await expect
+    .poll(async () =>
+      page.locator('#preview circle[style*="offset-path"]').count(),
+    )
+    .toBeGreaterThan(0);
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    ),
+  );
+  await expect(page.locator("#opt-animate")).not.toBeChecked();
 });
 
 test("layout options are disclosed in their dedicated control panel", async () => {
@@ -561,10 +588,27 @@ test("share link round-trips the editor content", async () => {
   const url = await page.evaluate(() => location.href);
   expect(url).toContain("#mmd-gz=");
 
+  await page.goto("about:blank");
   await page.goto(url);
   await waitReady(page);
   const restored = await page.evaluate(() => window.__nfMetro.getValue());
   expect(restored).toBe(source);
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe("");
+
+  // An edit after opening the link survives a reload instead of reverting to
+  // the link's map.
+  const edited = source + "  s2 -->|z| s3[S3]\n";
+  await page.evaluate((v) => window.__nfMetro.setValue(v), edited);
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await waitReady(page);
+  expect(await page.evaluate(() => window.__nfMetro.getValue())).toBe(edited);
+  // A link opened in a tab already on the playground loads its map too.
+  await page.evaluate((h) => (location.hash = h), new URL(url).hash);
+  await expect
+    .poll(() => page.evaluate(() => window.__nfMetro.getValue()))
+    .toBe(source);
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe("");
 });
 
 test("share link round-trips an attached logo", async () => {
