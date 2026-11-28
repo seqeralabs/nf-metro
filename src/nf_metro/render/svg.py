@@ -4587,7 +4587,7 @@ def station_marker_box(
     is_tb_vert = bool(
         station.section_id
         and (sec := graph.sections.get(station.section_id))
-        and sec.direction == "TB"
+        and lanes_run_along_x(sec.direction)
     )
     if positive_fan is None:
         positive_fan = tb_positive_fan_sections(graph)
