@@ -584,6 +584,7 @@ async function loadEditMap() {
     window.__nfMetro.setMode("select");
     window.__nfMetro.setValue(m);
   }, EDIT_MAP);
+  await renderIdle();
   await expect(
     page.locator('#preview [data-station-id="n1"]').first(),
   ).toBeVisible();
@@ -1124,6 +1125,34 @@ test("clicking an active mode button again returns to select", async () => {
       "select",
     );
   }
+});
+
+test("reordering lines in Edit rewrites their declarations and restacks bundles", async () => {
+  await loadFreeMap();
+  const laneY = async (line) =>
+    (await geometry()).routes[`n1->n2:${line}`].points[0][1];
+  expect(await laneY("a")).toBeLessThan(await laneY("b"));
+  await page.evaluate(() => window.__nfMetro.select({ kind: "line", id: "a" }));
+  const rows = page.locator("#prop-body .lane-row");
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator("#prop-body .lane-row.current")).toHaveText(/a/);
+  await rows.first().getByRole("button", { name: "↓" }).click();
+  const text = await getValue();
+  expect(text.indexOf("%%metro line: b")).toBeLessThan(
+    text.indexOf("%%metro line: a"),
+  );
+  await expect
+    .poll(async () => (await laneY("b")) < (await laneY("a")))
+    .toBe(true);
+  await expect(
+    page.locator("#line-order-list .lane-row").first(),
+  ).toHaveAttribute("data-line", "b");
+  await page.evaluate(() => {
+    window.__nfMetro.select(null);
+    document.activeElement?.blur();
+  });
+  await page.keyboard.press(`${MOD}+z`);
+  expect(await getValue()).toBe(FREE_MAP);
 });
 
 test("dragging a section border in free edit resizes it at any zoom", async () => {

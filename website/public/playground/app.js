@@ -666,6 +666,7 @@ function handleRenderResult({ id, result: res, duration }) {
   }
   refreshLineColors();
   syncDirectiveControls();
+  refreshLineOrder();
   reapplySelection();
   onFreeEditRender(id, res);
 }
@@ -913,6 +914,46 @@ function refreshLineColors() {
     label.append(input, span);
     box.append(label);
   });
+}
+
+// Rewrite the `%%metro line:` declarations in `order`, each keeping the slot
+// one of them held, as one undo step. With `line_order: definition` (the
+// default) this order is the order lines take across every bundle.
+function reorderLineDefs(order) {
+  const defs = parseLineDefs();
+  const text = new Map(defs.map((d) => [d.id, editor.getLine(d.line)]));
+  if (order.length !== defs.length || order.some((id) => !text.has(id))) return;
+  editor.operation(() =>
+    defs.forEach((d, i) => replaceLine(d.line, text.get(order[i]))),
+  );
+  doRender();
+}
+
+function lineOrderControl(current) {
+  const wrap = document.createElement("div");
+  const ids = parseLineDefs().map((d) => d.id);
+  if (ids.length < 2) return wrap;
+  wrap.append(
+    orderList(ids, reorderLineDefs, {
+      before: "earlier",
+      after: "later",
+      current,
+    }),
+  );
+  if (el("opt-line-order").value === "span") {
+    const note = document.createElement("div");
+    note.className = "prop-empty";
+    note.textContent =
+      "Line order is span, so the map orders lines by their span instead.";
+    wrap.append(note);
+  }
+  return wrap;
+}
+
+function refreshLineOrder() {
+  const box = el("line-order-list");
+  box.textContent = "";
+  box.append(lineOrderControl());
 }
 
 function setLineColor(lineNo, hex) {
@@ -1879,6 +1920,12 @@ function renderLineProps(body, id) {
     if (hex) color.value = hex;
     color.addEventListener("input", () => setLineColor(def.line, color.value));
     body.append(propRow("Colour", color));
+    body.append(
+      propRow(
+        "Line order (bundles stack lines in this order)",
+        lineOrderControl(id),
+      ),
+    );
   }
   const heading = document.createElement("label");
   heading.className = "prop-row";
@@ -3657,23 +3704,31 @@ function laneButton(text, title, onClick) {
 }
 
 function laneControl(bundle) {
+  return orderList(
+    bundle.lines,
+    (after) => sendGesture({ op: "bundle_order", bundle: bundle.id, after }),
+    { before: "left of travel", after: "right of travel", flip: true },
+  );
+}
+
+// A reorderable list of line ids (drag a row, or use its arrows); `onOrder`
+// receives the whole new order.
+function orderList(order, onOrder, { before, after, flip, current } = {}) {
   const wrap = document.createElement("div");
   wrap.className = "lane-list";
-  const order = bundle.lines;
-  const send = (after) =>
-    sendGesture({ op: "bundle_order", bundle: bundle.id, after });
-  const moveLane = (from, to) => {
+  const move = (from, to) => {
     if (from === to || to < 0 || to >= order.length) return;
     const next = order.slice();
     next.splice(to, 0, ...next.splice(from, 1));
-    send(next);
+    onOrder(next);
   };
   let dragging = null;
   order.forEach((line, i) => {
     const row = document.createElement("div");
-    row.className = "lane-row";
+    row.className = "lane-row" + (line === current ? " current" : "");
+    row.dataset.line = line;
     row.draggable = true;
-    row.title = "Drag to move this lane, or use the arrows";
+    row.title = "Drag to move this line, or use the arrows";
     const grip = document.createElement("span");
     grip.className = "lane-grip";
     grip.textContent = "⠿";
@@ -3684,14 +3739,12 @@ function laneControl(bundle) {
     const name = document.createElement("span");
     name.className = "lane-name";
     name.textContent = line;
-    const up = laneButton("↑", "Move this lane one place left of travel", () =>
-      moveLane(i, i - 1),
+    const up = laneButton("↑", `Move this line one place ${before}`, () =>
+      move(i, i - 1),
     );
     up.disabled = i === 0;
-    const down = laneButton(
-      "↓",
-      "Move this lane one place right of travel",
-      () => moveLane(i, i + 1),
+    const down = laneButton("↓", `Move this line one place ${after}`, () =>
+      move(i, i + 1),
     );
     down.disabled = i === order.length - 1;
     row.append(grip, swatch, name, up, down);
@@ -3712,18 +3765,20 @@ function laneControl(bundle) {
     row.addEventListener("drop", (e) => {
       e.preventDefault();
       row.classList.remove("drop-target");
-      if (dragging !== null) moveLane(dragging, i);
+      if (dragging !== null) move(dragging, i);
     });
     wrap.append(row);
   });
-  const footer = document.createElement("div");
-  footer.className = "lane-flips";
-  footer.append(
-    laneButton("Flip", "Reverse the lane order", () =>
-      send(order.slice().reverse()),
-    ),
-  );
-  wrap.append(footer);
+  if (flip) {
+    const footer = document.createElement("div");
+    footer.className = "lane-flips";
+    footer.append(
+      laneButton("Flip", "Reverse the order", () =>
+        onOrder(order.slice().reverse()),
+      ),
+    );
+    wrap.append(footer);
+  }
   return wrap;
 }
 

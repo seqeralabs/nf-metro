@@ -902,6 +902,9 @@ button:disabled {
 .lane-row.dragging {
   opacity: 0.4;
 }
+.lane-row.current {
+  font-weight: 600;
+}
 .lane-row.drop-target {
   border-color: var(--accent);
 }

@@ -223,6 +223,7 @@ import { base } from "../site";
               <label>Line order
                 <select id="opt-line-order"><option value="">auto</option><option value="definition">definition</option><option value="span">span</option></select>
               </label>
+              <div id="line-order-list" title="Bundles stack lines in this order"></div>
               <label class="check"><input type="checkbox" id="opt-compact-offsets" /> Compact offsets</label>
               <label class="check"><input type="checkbox" id="opt-center-ports" /> Centre ports</label>
               <label class="check"><input type="checkbox" id="opt-debug" /> Debug geometry</label>
@@ -1938,6 +1939,9 @@ import { base } from "../site";
   }
   .lane-row.dragging {
     opacity: 0.4;
+  }
+  .lane-row.current {
+    font-weight: 600;
   }
   .lane-row.drop-target {
     border-color: var(--accent);
