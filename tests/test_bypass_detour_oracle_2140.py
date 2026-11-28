@@ -12,15 +12,6 @@ The oracle is report-only: the corpus carries real violations, so
 the issue behind it.  A fixture that violates an unlisted clause fails, and so
 does a listed pair the fixture does not exhibit, so closing a defect means
 deleting its entry.
-
-Covers:
-
-* Unit: minimal reproductions of the strike, double-drawn, unshared-loop and
-  off-centre families fire exactly the clauses their defect names.
-* Negatives: the tight and label-rake bypass fixtures are clean.
-* Meaningfulness: perturbing a clean bypass after routing fires only the
-  clause the perturbation breaks.
-* Corpus: every fixture matches the witness list in both directions.
 """
 
 from __future__ import annotations
@@ -28,6 +19,7 @@ from __future__ import annotations
 import warnings
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -36,8 +28,8 @@ from nf_metro.convert.snakemake import convert_snakemake_dag
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.layout.routing.invariants import (
-    BYPASS_DETOUR_CLAUSES,
     CHECK_REGISTRY,
+    BypassClause,
     BypassDetourViolation,
     check_bypass_is_one_whole_lane_detour,
 )
@@ -153,14 +145,10 @@ def _routed(graph: MetroGraph) -> tuple[list, dict]:
     return route_edges_centred(graph, station_offsets=offsets), offsets
 
 
-def _check(graph: MetroGraph, routes: list, offsets: dict):
-    return check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
-
-
 def _violations(text: str) -> list[BypassDetourViolation]:
     graph = parse_metro_mermaid(text)
     routes, offsets = _routed(graph)
-    return _check(graph, routes, offsets)
+    return check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
 
 
 def _clauses(violations: list[BypassDetourViolation]) -> set[str]:
@@ -206,7 +194,14 @@ def _fixture_clauses(relative: str) -> frozenset[str]:
         warnings.simplefilter("ignore")
         graph = _fixture_graph(REPO_ROOT / relative)
         routes, offsets = _routed(graph)
-        return frozenset(_clauses(_check(graph, routes, offsets)))
+        return frozenset(
+            _clauses(check_bypass_is_one_whole_lane_detour(graph, routes, offsets))
+        )
+
+
+def _witness_clauses(relative: str) -> set[str]:
+    """The clauses the witness list states for a fixture."""
+    return {clause for path, clause in KNOWN_BYPASS_WITNESSES if path == relative}
 
 
 # ---------------------------------------------------------------------------
@@ -333,34 +328,50 @@ def test_whole_lane_detour_fixtures_are_clean(name: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _tight_bypass() -> tuple[MetroGraph, list, dict, str]:
-    """``bypass_v_tight`` routed, plus the id of its one bypass helper."""
+class _TightBypass(NamedTuple):
+    """``bypass_v_tight`` routed, with the id of its one bypass helper."""
+
+    graph: MetroGraph
+    routes: list
+    offsets: dict
+    helper: str
+
+    def clauses(self) -> set[str]:
+        return _clauses(
+            check_bypass_is_one_whole_lane_detour(self.graph, self.routes, self.offsets)
+        )
+
+
+def _tight_bypass() -> _TightBypass:
     text = (EXAMPLES / "topologies" / "bypass_v_tight.mmd").read_text()
     graph = parse_metro_mermaid(text)
     routes, offsets = _routed(graph)
     (helper,) = [sid for sid in graph.stations if sid.startswith("__bypass_")]
-    assert _check(graph, routes, offsets) == []
-    return graph, routes, offsets, helper
+    tight = _TightBypass(graph, routes, offsets, helper)
+    assert tight.clauses() == set()
+    return tight
 
 
 def test_part_lane_detour_fires_alone() -> None:
-    graph, routes, offsets, helper = _tight_bypass()
+    tight = _tight_bypass()
+    graph = tight.graph
     anchor = graph.stations["m1"]
-    graph.stations[helper].y = anchor.y + graph._resolved_y_spacing / 2
-    assert _clauses(_check(graph, routes, offsets)) == {"part_lane_detour"}
+    graph.stations[tight.helper].y = anchor.y + graph._resolved_y_spacing / 2
+    assert tight.clauses() == {BypassClause.PART_LANE_DETOUR}
 
 
 def test_needless_detour_fires_alone() -> None:
-    graph, routes, offsets, helper = _tight_bypass()
-    skipped = graph.stations[graph.stations[helper].bypasses_station_id]
+    tight = _tight_bypass()
+    graph = tight.graph
+    skipped = graph.stations[graph.stations[tight.helper].bypasses_station_id]
     skipped.y += 3 * graph._resolved_y_spacing
-    assert _clauses(_check(graph, routes, offsets)) == {"needless_detour"}
+    assert tight.clauses() == {BypassClause.NEEDLESS_DETOUR}
 
 
 def test_stray_helper_fires_alone() -> None:
-    graph, routes, offsets, helper = _tight_bypass()
-    graph.stations[helper].bypasses_station_id = "s1"
-    assert _clauses(_check(graph, routes, offsets)) == {"stray_helper"}
+    tight = _tight_bypass()
+    tight.graph.stations[tight.helper].bypasses_station_id = "s1"
+    assert tight.clauses() == {BypassClause.STRAY_HELPER}
 
 
 # ---------------------------------------------------------------------------
@@ -377,12 +388,11 @@ def test_oracle_is_registered_as_a_tier_c_check() -> None:
 
 
 def test_witness_clauses_name_real_clauses() -> None:
-    unknown = sorted(
-        k for k in KNOWN_BYPASS_WITNESSES if k[1] not in BYPASS_DETOUR_CLAUSES
-    )
+    known = {clause.value for clause in BypassClause}
+    unknown = sorted(k for k in KNOWN_BYPASS_WITNESSES if k[1] not in known)
     assert not unknown, (
         f"unknown clause in KNOWN_BYPASS_WITNESSES: {unknown}. "
-        f"Known clauses: {sorted(BYPASS_DETOUR_CLAUSES)}"
+        f"Known clauses: {sorted(known)}"
     )
 
 
@@ -404,20 +414,14 @@ def test_witness_reasons_name_an_issue() -> None:
 
 
 @pytest.mark.parametrize("relative", CORPUS)
-def test_no_unlisted_bypass_violation(relative: str) -> None:
-    listed = {clause for path, clause in KNOWN_BYPASS_WITNESSES if path == relative}
-    unlisted = sorted(_fixture_clauses(relative) - listed)
+def test_bypass_violations_match_witness_list(relative: str) -> None:
+    listed, found = _witness_clauses(relative), _fixture_clauses(relative)
+    unlisted, stale = sorted(found - listed), sorted(listed - found)
     assert not unlisted, (
         f"{relative} violates {unlisted}: a bypass is one whole-lane detour around "
         "the stations it skips. Fix the defect, or list the pair in "
         "KNOWN_BYPASS_WITNESSES with the issue behind it."
     )
-
-
-@pytest.mark.parametrize("relative", WITNESS_FIXTURES)
-def test_listed_bypass_witness_fires(relative: str) -> None:
-    listed = {clause for path, clause in KNOWN_BYPASS_WITNESSES if path == relative}
-    stale = sorted(listed - _fixture_clauses(relative))
     assert not stale, (
         f"{relative} does not violate {stale}. Remove the entries from "
         "KNOWN_BYPASS_WITNESSES so the clause is enforced there."

@@ -50,7 +50,6 @@ Its Tier-A counterpart allows a small tolerance, because an alternate routing ha
 
 The fourth is `check_bypass_is_one_whole_lane_detour`, in `tests/test_bypass_detour_oracle_2140.py`.
 It states what a bypass has to be on the drawn geometry: one detour, a whole lane pitch off the line's lane, centred over the stations it skips, drawn once, and clear of every station marker.
-Each way a bypass can fail is a named clause, so a defect shows up as a clause rather than a description of a render.
 The corpus carries real violations, so the oracle is report-only.
 A committed witness list, `KNOWN_BYPASS_WITNESSES`, records each `(fixture, clause)` pair that fires and the issue behind it.
 An unlisted violation fails the sweep, and so does a listed pair its fixture does not exhibit, so closing a defect means deleting its entry.

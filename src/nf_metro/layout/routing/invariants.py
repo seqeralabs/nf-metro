@@ -33,7 +33,7 @@ from collections.abc import (
     Sequence,
 )
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any, Literal, NamedTuple, Protocol
 
 from nf_metro.layout.constants import (
@@ -50,6 +50,7 @@ from nf_metro.layout.constants import (
     graph_offset_step,
 )
 from nf_metro.layout.geometry import (
+    Axis,
     AxisFrame,
     axis_split,
     cotravelling_lane_clearance,
@@ -60,15 +61,11 @@ from nf_metro.layout.geometry import (
 )
 from nf_metro.layout.pass_metrics import (
     active_curve_radius,
-    active_metrics,
     bypass_clearance,
     min_corridor_y_overlap,
 )
 from nf_metro.layout.phase_state import GuardSpec
-from nf_metro.layout.phases._common import (
-    _station_bundle_offset_span,
-    marker_cross_exempt,
-)
+from nf_metro.layout.phases._common import _station_marker_bbox, marker_cross_exempt
 from nf_metro.layout.route_plan import FanRouteEmitter
 from nf_metro.layout.route_topology import (
     convergence_entry_port_id,
@@ -134,7 +131,7 @@ from nf_metro.parser.model import (
     Station,
     is_bypass_v,
 )
-from nf_metro.parser.route_topology import build_route_topology_query
+from nf_metro.parser.route_topology import ResolvedEdge, build_route_topology_query
 
 # Segments shorter than this are sub-pixel artefacts of per-line
 # offsets and carry no meaningful direction of travel.
@@ -7257,36 +7254,45 @@ def assert_render_curve_invariants(
 # A bypass is one whole-lane detour
 # ---------------------------------------------------------------------------
 
-BYPASS_DETOUR_CLAUSES: tuple[str, ...] = (
-    "marker_strike",
-    "drawn_twice",
-    "stray_helper",
-    "part_lane_detour",
-    "needless_detour",
-    "chain_changes_lane",
-    "unshared_loop",
-    "loop_off_centre",
-)
-"""Every clause :func:`check_bypass_is_one_whole_lane_detour` reports."""
+
+class BypassClause(StrEnum):
+    """The ways a drawn bypass fails to be one whole-lane detour."""
+
+    # A route of the leg runs through another station's drawn marker, whichever
+    # line it carries.
+    MARKER_STRIKE = "marker_strike"
+    # One authored edge resolves to more than one path.
+    DRAWN_TWICE = "drawn_twice"
+    # A helper serves a station outside the flow span between the leg's ends.
+    STRAY_HELPER = "stray_helper"
+    # A displaced helper sits less than a row pitch off the lane.
+    PART_LANE_DETOUR = "part_lane_detour"
+    # A helper detours round a station that is on neither end lane.
+    NEEDLESS_DETOUR = "needless_detour"
+    # A leg's displaced helpers do not share one lane.
+    CHAIN_CHANGES_LANE = "chain_changes_lane"
+    # One line has several displaced helpers round the same station.
+    UNSHARED_LOOP = "unshared_loop"
+    # A loop that returns to its lane has its flat run off the centre of the
+    # stations it skips.
+    LOOP_OFF_CENTRE = "loop_off_centre"
 
 
 @dataclass(frozen=True)
 class BypassDetourViolation:
     """A leg that passes a station is not one whole-lane detour round it.
 
-    ``clause`` is one of :data:`BYPASS_DETOUR_CLAUSES`.  ``source_id`` and
-    ``target_id`` are the leg's endpoints (the authored edge's, for
-    ``drawn_twice``; absent for ``unshared_loop``, which spans legs),
-    ``line_id`` its line, and ``station_id`` the station the clause is about,
-    when it has one.
+    ``source_id`` and ``target_id`` are the leg's endpoints (the authored
+    edge's, for ``drawn_twice``; absent for ``unshared_loop``, which spans
+    legs), and ``station_id`` is the station the clause is about.
     """
 
-    clause: str
+    clause: BypassClause
     line_id: str
-    source_id: str | None
-    target_id: str | None
-    station_id: str | None
     detail: str
+    source_id: str | None = None
+    target_id: str | None = None
+    station_id: str | None = None
 
     def message(self) -> str:
         """Human-readable summary suitable for the engine error message."""
@@ -7297,20 +7303,17 @@ class BypassDetourViolation:
         )
         at = f" at station {self.station_id!r}" if self.station_id else ""
         return (
-            f"bypass clause {self.clause!r}: line {self.line_id!r}{leg}{at}: "
+            f"bypass clause {self.clause.value!r}: line {self.line_id!r}{leg}{at}: "
             f"{self.detail}"
         )
-
-
-_AXIS_INDEX = {"x": 0, "y": 1}
 
 
 @dataclass(frozen=True)
 class _BypassLeg:
     """One stretch of an authored edge between two non-helper nodes.
 
-    ``flow`` and ``lane`` index the ``(x, y)`` pair along the flow axis and
-    across it for the leg's section, and ``pitch`` is the lane axis's spacing.
+    ``flow`` and ``lane`` are the axes along and across the flow of the leg's
+    section, ``lane.step`` being the lane pitch.
     """
 
     source: str
@@ -7318,20 +7321,49 @@ class _BypassLeg:
     line_id: str
     helpers: tuple[str, ...]
     section_id: str
-    flow: int
-    lane: int
-    pitch: float
+    flow: Axis
+    lane: Axis
+    source_flow: float
+    target_flow: float
+    source_lane: float
+    target_lane: float
     routes: tuple[RoutedPath, ...]
 
+    def violation(
+        self, clause: BypassClause, station_id: str | None, detail: str
+    ) -> BypassDetourViolation:
+        return BypassDetourViolation(
+            clause,
+            self.line_id,
+            detail,
+            source_id=self.source,
+            target_id=self.target,
+            station_id=station_id,
+        )
 
-def _coord(station: Station, axis: int) -> float:
-    return (station.x, station.y)[axis]
+
+@dataclass
+class _Point:
+    """A route point, readable through :meth:`Axis.get` like a station."""
+
+    x: float
+    y: float
 
 
-def _bypass_legs(path: Sequence[Any]) -> list[tuple[Any, ...]]:
+def _strictly_between(value: float, end_a: float, end_b: float) -> bool:
+    low, high = sorted((end_a, end_b))
+    return low + COORD_TOLERANCE < value < high - COORD_TOLERANCE
+
+
+def _within(value: float, end_a: float, end_b: float) -> bool:
+    low, high = sorted((end_a, end_b))
+    return low - COORD_TOLERANCE <= value <= high + COORD_TOLERANCE
+
+
+def _bypass_legs(path: Sequence[ResolvedEdge]) -> list[tuple[ResolvedEdge, ...]]:
     """Split a resolved edge path after every edge that ends on a real node."""
-    legs: list[tuple[Any, ...]] = []
-    current: list[Any] = []
+    legs: list[tuple[ResolvedEdge, ...]] = []
+    current: list[ResolvedEdge] = []
     for edge in path:
         current.append(edge)
         if not is_bypass_v(edge.target):
@@ -7342,11 +7374,10 @@ def _bypass_legs(path: Sequence[Any]) -> list[tuple[Any, ...]]:
     return legs
 
 
-def _leg_section(graph: MetroGraph, edges: tuple[Any, ...]) -> str | None:
+def _leg_section(graph: MetroGraph, edges: tuple[ResolvedEdge, ...]) -> str | None:
     """The section a leg is drawn in, or ``None`` for a cross-section leg."""
-    stations = graph.stations
     if len(edges) > 1:
-        return stations[edges[0].target].section_id
+        return graph.stations[edges[0].target].section_id
     source_section = graph.section_for_station(edges[0].source)
     target_section = graph.section_for_station(edges[0].target)
     return source_section if source_section == target_section else None
@@ -7354,14 +7385,14 @@ def _leg_section(graph: MetroGraph, edges: tuple[Any, ...]) -> str | None:
 
 def _make_bypass_leg(
     graph: MetroGraph,
-    edges: tuple[Any, ...],
+    edges: tuple[ResolvedEdge, ...],
     routes_by_edge: Mapping[tuple[str, str, str], list[RoutedPath]],
 ) -> _BypassLeg | None:
     source, target = edges[0].source, edges[-1].target
-    if source not in graph.stations or target not in graph.stations:
+    stations = graph.stations
+    if source not in stations or target not in stations:
         return None
-    section_id = _leg_section(graph, edges)
-    section = graph.sections.get(section_id or "")
+    section = graph.sections.get(_leg_section(graph, edges) or "")
     if section is None:
         return None
     frame = AxisFrame.for_direction(
@@ -7369,15 +7400,19 @@ def _make_bypass_leg(
         graph._resolved_x_spacing or X_SPACING,
         graph._resolved_y_spacing or Y_SPACING,
     )
+    flow, lane = frame.primary, frame.secondary
     return _BypassLeg(
         source=source,
         target=target,
         line_id=edges[0].line_id,
         helpers=tuple(edge.target for edge in edges[:-1]),
         section_id=section.id,
-        flow=_AXIS_INDEX[frame.primary.name],
-        lane=_AXIS_INDEX[frame.secondary.name],
-        pitch=frame.secondary.step,
+        flow=flow,
+        lane=lane,
+        source_flow=flow.get(stations[source]),
+        target_flow=flow.get(stations[target]),
+        source_lane=lane.get(stations[source]),
+        target_lane=lane.get(stations[target]),
         routes=tuple(
             route
             for edge in edges
@@ -7388,32 +7423,18 @@ def _make_bypass_leg(
     )
 
 
-def _leg_violation(
-    clause: str, leg: _BypassLeg, station_id: str | None, detail: str
-) -> BypassDetourViolation:
-    return BypassDetourViolation(
-        clause, leg.line_id, leg.source, leg.target, station_id, detail
-    )
-
-
-def _marker_pill(
-    graph: MetroGraph,
-    offsets: dict[tuple[str, str], float],
-    station_id: str,
-    lane: int,
-    radius: float,
-) -> tuple[float, float, float, float]:
-    """The drawn bundle pill of a station as ``(x0, y0, x1, y1)``."""
-    station = graph.stations[station_id]
-    low, high = _station_bundle_offset_span(graph, station_id, offsets)
-    centre = _coord(station, lane) + (low + high) / 2
-    half = (high - low) / 2 + radius
-    box = [
-        [station.x - radius, station.x + radius],
-        [station.y - radius, station.y + radius],
-    ]
-    box[lane] = [centre - half, centre + half]
-    return (box[0][0], box[1][0], box[0][1], box[1][1])
+def _marker_boxes(
+    graph: MetroGraph, offsets: dict[tuple[str, str], float], leg: _BypassLeg
+) -> list[tuple[str, tuple[float, float, float, float]]]:
+    """Drawn marker boxes of the leg's section's stations, bar the leg's ends."""
+    boxes = []
+    for sid in graph.sections[leg.section_id].station_ids:
+        if sid in (leg.source, leg.target) or marker_cross_exempt(graph, sid):
+            continue
+        box = _station_marker_bbox(graph, sid, offsets, lane_axis=leg.lane.name)
+        if box is not None:
+            boxes.append((sid, box))
+    return boxes
 
 
 def _first_segment_in(
@@ -7425,63 +7446,20 @@ def _first_segment_in(
     return None
 
 
-def _visible_markers(graph: MetroGraph, section_id: str) -> list[str]:
-    """The stations of a section that draw a marker a line can strike."""
-    found: list[str] = []
-    for sid in graph.sections[section_id].station_ids:
-        station = graph.stations.get(sid)
-        if (
-            station is not None
-            and not station.is_port
-            and not station.is_hidden
-            and sid not in graph.junction_ids
-            and not marker_cross_exempt(graph, sid)
-        ):
-            found.append(sid)
-    return found
-
-
-def _skipped_stations(
-    graph: MetroGraph, leg: _BypassLeg, candidates: Sequence[str]
-) -> list[str]:
-    """Candidates strictly inside the leg's flow span, within its lane span."""
-    source, target = graph.stations[leg.source], graph.stations[leg.target]
-    flow_lo, flow_hi = sorted((_coord(source, leg.flow), _coord(target, leg.flow)))
-    lane_lo, lane_hi = sorted((_coord(source, leg.lane), _coord(target, leg.lane)))
-    skipped = []
-    for sid in candidates:
-        station = graph.stations[sid]
-        if (
-            flow_lo + COORD_TOLERANCE
-            < _coord(station, leg.flow)
-            < flow_hi - COORD_TOLERANCE
-            and lane_lo - COORD_TOLERANCE
-            <= _coord(station, leg.lane)
-            <= lane_hi + COORD_TOLERANCE
-        ):
-            skipped.append(sid)
-    return skipped
-
-
 def _marker_strikes(
-    graph: MetroGraph,
-    offsets: dict[tuple[str, str], float],
     leg: _BypassLeg,
-    candidates: Sequence[str],
+    boxes: Sequence[tuple[str, tuple[float, float, float, float]]],
     drawn: Mapping[int, list[tuple[float, float]]],
 ) -> list[BypassDetourViolation]:
-    radius = active_metrics().station_radius * graph.stroke_scale
     found = []
-    for sid in candidates:
-        box = _marker_pill(graph, offsets, sid, leg.lane, radius)
+    for sid, box in boxes:
         for route in leg.routes:
             hit = _first_segment_in(drawn[id(route)], box)
             if hit is not None:
                 (x0, y0), (x1, y1) = hit
                 found.append(
-                    _leg_violation(
-                        "marker_strike",
-                        leg,
+                    leg.violation(
+                        BypassClause.MARKER_STRIKE,
                         sid,
                         f"runs through the marker on ({x0:.1f}, {y0:.1f}) -> "
                         f"({x1:.1f}, {y1:.1f})",
@@ -7491,92 +7469,84 @@ def _marker_strikes(
     return found
 
 
-def _helper_clauses(
-    graph: MetroGraph, leg: _BypassLeg
-) -> tuple[list[BypassDetourViolation], list[str]]:
-    """Per-helper clauses, plus the helpers displaced off the leg's lane."""
+def _off_lane(graph: MetroGraph, leg: _BypassLeg, helper_id: str) -> bool:
+    return (
+        abs(leg.lane.get(graph.stations[helper_id]) - leg.source_lane) > COORD_TOLERANCE
+    )
+
+
+def _displaced_helpers(graph: MetroGraph, leg: _BypassLeg) -> list[str]:
+    """The leg's helpers that sit off the lane the leg starts on."""
+    return [v for v in leg.helpers if _off_lane(graph, leg, v)]
+
+
+def _helper_clauses(graph: MetroGraph, leg: _BypassLeg) -> list[BypassDetourViolation]:
     stations = graph.stations
-    source, target = stations[leg.source], stations[leg.target]
-    source_lane, target_lane = _coord(source, leg.lane), _coord(target, leg.lane)
-    flow_lo, flow_hi = sorted((_coord(source, leg.flow), _coord(target, leg.flow)))
-    displaced = [
-        v
-        for v in leg.helpers
-        if abs(_coord(stations[v], leg.lane) - source_lane) > COORD_TOLERANCE
-    ]
     found: list[BypassDetourViolation] = []
     for helper_id in leg.helpers:
         skipped_id = stations[helper_id].bypasses_station_id
         if skipped_id not in stations:
             continue
         skipped = stations[skipped_id]
-        if (
-            not flow_lo + COORD_TOLERANCE
-            < _coord(skipped, leg.flow)
-            < flow_hi - COORD_TOLERANCE
+        if not _strictly_between(
+            leg.flow.get(skipped), leg.source_flow, leg.target_flow
         ):
             found.append(
-                _leg_violation(
-                    "stray_helper",
-                    leg,
+                leg.violation(
+                    BypassClause.STRAY_HELPER,
                     skipped_id,
                     f"helper {helper_id!r} serves a station outside the leg's span",
                 )
             )
-        if helper_id not in displaced:
+        if not _off_lane(graph, leg, helper_id):
             continue
-        shift = abs(_coord(stations[helper_id], leg.lane) - source_lane)
-        if leg.lane == _AXIS_INDEX["y"] and shift < leg.pitch - COORD_TOLERANCE:
+        shift = abs(leg.lane.get(stations[helper_id]) - leg.source_lane)
+        # The row pitch is the lane unit only where lanes stack along Y.
+        if leg.lane.name == "y" and shift < leg.lane.step - COORD_TOLERANCE:
             found.append(
-                _leg_violation(
-                    "part_lane_detour",
-                    leg,
+                leg.violation(
+                    BypassClause.PART_LANE_DETOUR,
                     skipped_id,
                     f"helper {helper_id!r} is displaced {shift:.1f} of a "
-                    f"{leg.pitch:.1f} lane pitch",
+                    f"{leg.lane.step:.1f} lane pitch",
                 )
             )
-        skipped_lane = _coord(skipped, leg.lane)
+        skipped_lane = leg.lane.get(skipped)
         if (
-            abs(skipped_lane - source_lane) > COORD_TOLERANCE
-            and abs(skipped_lane - target_lane) > COORD_TOLERANCE
+            abs(skipped_lane - leg.source_lane) > COORD_TOLERANCE
+            and abs(skipped_lane - leg.target_lane) > COORD_TOLERANCE
         ):
             found.append(
-                _leg_violation(
-                    "needless_detour",
-                    leg,
+                leg.violation(
+                    BypassClause.NEEDLESS_DETOUR,
                     skipped_id,
                     f"helper {helper_id!r} detours round a station on neither end lane",
                 )
             )
-    return found, displaced
+    return found
 
 
 def _loop_off_centre(
-    graph: MetroGraph, leg: _BypassLeg, skipped: Sequence[str]
+    leg: _BypassLeg, skipped_flows: Sequence[float], skipped_id: str
 ) -> BypassDetourViolation | None:
     """The flat of a returning loop must be centred over the stations it skips."""
-    stations = graph.stations
-    lane_of_leg = _coord(stations[leg.source], leg.lane)
-    points = [p for route in leg.routes for p in route.points]
-    if not points:
-        return None
-    depths = [abs(p[leg.lane] - lane_of_leg) for p in points]
+    points = [_Point(*p) for route in leg.routes for p in route.points]
+    depths = [abs(leg.lane.get(p) - leg.source_lane) for p in points]
     deepest = max(depths)
     flat = [
-        p[leg.flow] for p, d in zip(points, depths) if deepest - d <= COORD_TOLERANCE
+        leg.flow.get(p)
+        for p, depth in zip(points, depths)
+        if deepest - depth <= COORD_TOLERANCE
     ]
     flat_lo, flat_hi = min(flat), max(flat)
-    skipped_flow = [_coord(stations[sid], leg.flow) for sid in skipped]
-    offset = (flat_lo + flat_hi) / 2 - (min(skipped_flow) + max(skipped_flow)) / 2
+    offset = (flat_lo + flat_hi) / 2 - (min(skipped_flows) + max(skipped_flows)) / 2
     if abs(offset) <= COORD_TOLERANCE:
         return None
-    return _leg_violation(
-        "loop_off_centre",
-        leg,
-        skipped[0],
+    return leg.violation(
+        BypassClause.LOOP_OFF_CENTRE,
+        skipped_id,
         f"loop flat {flat_lo:.1f}-{flat_hi:.1f} sits {offset:+.1f} off the centre "
-        f"of the {len(skipped)} station(s) it skips",
+        f"of the {len(skipped_flows)} station(s) it skips",
     )
 
 
@@ -7585,45 +7555,60 @@ def _leg_clauses(
     offsets: dict[tuple[str, str], float],
     leg: _BypassLeg,
     drawn: Mapping[int, list[tuple[float, float]]],
-    loops: dict[tuple[str, str], set[str]],
 ) -> list[BypassDetourViolation]:
-    stations = graph.stations
-    members = [
-        sid
-        for sid in _visible_markers(graph, leg.section_id)
-        if sid not in (leg.source, leg.target)
-    ]
-    found = _marker_strikes(graph, offsets, leg, members, drawn)
-    helper_found, displaced = _helper_clauses(graph, leg)
-    found += helper_found
-    for helper_id in displaced:
-        skipped_id = stations[helper_id].bypasses_station_id
-        if skipped_id in stations:
-            loops[(skipped_id, leg.line_id)].add(helper_id)
-    lanes = [_coord(stations[v], leg.lane) for v in displaced]
-    if lanes and max(lanes) - min(lanes) > COORD_TOLERANCE:
+    boxes = _marker_boxes(graph, offsets, leg)
+    found = _marker_strikes(leg, boxes, drawn)
+    found += _helper_clauses(graph, leg)
+    displaced = _displaced_helpers(graph, leg)
+    helper_lanes = [leg.lane.get(graph.stations[v]) for v in displaced]
+    if helper_lanes and max(helper_lanes) - min(helper_lanes) > COORD_TOLERANCE:
         found.append(
-            _leg_violation(
-                "chain_changes_lane",
-                leg,
+            leg.violation(
+                BypassClause.CHAIN_CHANGES_LANE,
                 None,
                 "its helpers sit on different lanes: "
-                + ", ".join(f"{lane:.1f}" for lane in lanes),
+                + ", ".join(f"{lane:.1f}" for lane in helper_lanes),
             )
         )
-    returns_to_lane = (
-        abs(
-            _coord(stations[leg.source], leg.lane)
-            - _coord(stations[leg.target], leg.lane)
+    skipped = [
+        (sid, leg.flow.get(graph.stations[sid]))
+        for sid, _box in boxes
+        if _strictly_between(
+            leg.flow.get(graph.stations[sid]), leg.source_flow, leg.target_flow
         )
-        <= COORD_TOLERANCE
-    )
-    skipped = _skipped_stations(graph, leg, members)
+        and _within(leg.lane.get(graph.stations[sid]), leg.source_lane, leg.target_lane)
+    ]
+    returns_to_lane = abs(leg.source_lane - leg.target_lane) <= COORD_TOLERANCE
     if displaced and returns_to_lane and skipped:
-        off_centre = _loop_off_centre(graph, leg, skipped)
+        off_centre = _loop_off_centre(
+            leg, [flow for _sid, flow in skipped], skipped[0][0]
+        )
         if off_centre is not None:
             found.append(off_centre)
     return found
+
+
+def _unshared_loops(
+    graph: MetroGraph, legs: Sequence[_BypassLeg]
+) -> list[BypassDetourViolation]:
+    """Lines that detour round one station with more than one helper."""
+    loops: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for leg in legs:
+        for helper_id in _displaced_helpers(graph, leg):
+            skipped_id = graph.stations[helper_id].bypasses_station_id
+            if skipped_id in graph.stations:
+                loops[(skipped_id, leg.line_id)].add(helper_id)
+    return [
+        BypassDetourViolation(
+            BypassClause.UNSHARED_LOOP,
+            line_id,
+            f"{len(helpers)} helpers detour round it separately: "
+            + ", ".join(sorted(helpers)),
+            station_id=station_id,
+        )
+        for (station_id, line_id), helpers in loops.items()
+        if len(helpers) > 1
+    ]
 
 
 def check_bypass_is_one_whole_lane_detour(
@@ -7636,32 +7621,12 @@ def check_bypass_is_one_whole_lane_detour(
     A line passing a station it does not stop at is drawn as one detour: a
     single helper path displaced a whole lane pitch, centred over the stations
     it skips, and drawn once.  Each authored edge's resolved paths are cut into
-    legs at the real stations they reach, and a leg is measured on the drawn
-    geometry of its section against these clauses:
-
-    ``marker_strike``
-        a route of the leg runs through another station's drawn marker, whichever
-        line it carries.
-    ``drawn_twice``
-        one authored edge resolves to more than one path.
-    ``stray_helper``
-        a helper serves a station outside the flow span between the leg's ends.
-    ``part_lane_detour``
-        a displaced helper sits less than a whole row pitch off the lane of a
-        section whose lanes run along Y.
-    ``needless_detour``
-        a helper detours round a station that is on neither end lane.
-    ``chain_changes_lane``
-        a leg's displaced helpers do not share one lane.
-    ``unshared_loop``
-        one line has several displaced helpers round the same station.
-    ``loop_off_centre``
-        a loop that returns to its lane has its flat run off the centre of the
-        stations it skips.
+    legs at the real stations they reach, and a leg drawn inside one section is
+    measured on that section's drawn geometry against :class:`BypassClause`.
 
     Reported against the corpus, not the render path: the defects render without
     aborting, so ``tests/test_bypass_detour_oracle_2140.py`` lists the fixtures
-    that still carry one.
+    that carry one.
     """
     resolution = graph.route_resolution
     if resolution is None:
@@ -7672,23 +7637,22 @@ def check_bypass_is_one_whole_lane_detour(
             route
         )
     drawn = {id(route): apply_route_offsets(route, offsets) for route in routes}
-    loops: dict[tuple[str, str], set[str]] = defaultdict(set)
+    legs: list[_BypassLeg] = []
     violations: list[BypassDetourViolation] = []
     for record in resolution.authored_edges:
         if len(record.edge_paths) > 1:
             first = record.edge_paths[0]
             violations.append(
                 BypassDetourViolation(
-                    "drawn_twice",
+                    BypassClause.DRAWN_TWICE,
                     first[0].line_id,
-                    first[0].source,
-                    first[-1].target,
-                    None,
                     f"authored edge {record.authored_edge_id} is drawn along "
                     f"{len(record.edge_paths)} paths",
+                    source_id=first[0].source,
+                    target_id=first[-1].target,
                 )
             )
-        seen: set[tuple[Any, ...]] = set()
+        seen: set[tuple[ResolvedEdge, ...]] = set()
         for path in record.edge_paths:
             for edges in _bypass_legs(path):
                 if edges in seen:
@@ -7696,21 +7660,9 @@ def check_bypass_is_one_whole_lane_detour(
                 seen.add(edges)
                 leg = _make_bypass_leg(graph, edges, routes_by_edge)
                 if leg is not None:
-                    violations += _leg_clauses(graph, offsets, leg, drawn, loops)
-    for (station_id, line_id), helpers in loops.items():
-        if len(helpers) > 1:
-            violations.append(
-                BypassDetourViolation(
-                    "unshared_loop",
-                    line_id,
-                    None,
-                    None,
-                    station_id,
-                    f"{len(helpers)} helpers detour round it separately: "
-                    + ", ".join(sorted(helpers)),
-                )
-            )
-    return violations
+                    legs.append(leg)
+                    violations += _leg_clauses(graph, offsets, leg, drawn)
+    return violations + _unshared_loops(graph, legs)
 
 
 def _summarise(label: str, violations: Sequence[_HasMessage], out: list[str]) -> None:
@@ -7967,9 +7919,9 @@ CHECK_REGISTRY: tuple[GuardSpec, ...] = (
         issue_pin=("#2140", "#2219"),
         narrow_reason=(
             "A corpus oracle over the drawn bypass rather than a render guard: "
-            "the defects it names render without aborting, and the corpus carries "
-            "them today, so a novel map would abort for a bypass that is "
-            "imperfect rather than undrawable. Reported per clause against the "
+            "the defects it names render without aborting, so a novel map would "
+            "abort for a bypass that is imperfect rather than undrawable. "
+            "Reported per clause against the "
             "witness list in `tests/test_bypass_detour_oracle_2140.py`, and "
             "restricted to legs drawn inside one section, measured on the lane "
             "axis of that section."
@@ -7981,7 +7933,7 @@ CHECK_REGISTRY: tuple[GuardSpec, ...] = (
 __all__ = [
     "CHECK_REGISTRY",
     "GuardSpec",
-    "BYPASS_DETOUR_CLAUSES",
+    "BypassClause",
     "BypassDetourViolation",
     "BottomRowClimbDive",
     "BottomRowClimbOffTrack",
