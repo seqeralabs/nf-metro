@@ -1514,6 +1514,14 @@ function highlightSelection() {
       .querySelectorAll('[data-station-id="' + cssEsc(pendingSource) + '"]')
       .forEach((n) => n.classList.add("nfm-edge-src"));
   }
+  preview
+    .querySelectorAll(".nfm-touch-drag")
+    .forEach((n) => n.classList.remove("nfm-touch-drag"));
+  if (editMode === "select" && selection?.kind === "section") {
+    preview
+      .querySelectorAll(`[data-section-id="${cssEsc(selection.id)}"]`)
+      .forEach((n) => n.classList.add("nfm-touch-drag"));
+  }
   drawOverlay();
 }
 
