@@ -383,14 +383,13 @@ test("line color swatch rewrites the hex in the editor", async () => {
       "%%metro line: a | A | #abcdef\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
     ),
   );
-  await expect(
-    page.locator('#line-colors input[type="color"]').first(),
-  ).toBeVisible();
-  await page.evaluate(() => {
-    const input = document.querySelector('#line-colors input[type="color"]');
+  const swatch = '#line-colors label[title="A (#abcdef)"] input[type="color"]';
+  await expect(page.locator(swatch)).toBeVisible();
+  await page.evaluate((selector) => {
+    const input = document.querySelector(selector);
     input.value = "#123456";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  }, swatch);
   await expect
     .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
     .toContain("#123456");
@@ -1221,6 +1220,87 @@ test("Cmd/Ctrl+Z undoes and redoes a hand edit outside the editor", async () => 
     window.__nfMetro.resetEdits();
     window.__nfMetro.setMode("select");
   });
+});
+
+test("rapid changes keep one render in flight and end on the latest source", async () => {
+  await loadFreeMap();
+  const posted = await page.evaluate(() => {
+    const sent = [];
+    const post = renderWorker.postMessage.bind(renderWorker);
+    renderWorker.postMessage = (message) => {
+      if (message.type === "render") sent.push(message.mmd);
+      post(message);
+    };
+    window.__nfRenderLog = sent;
+    for (let i = 0; i < 12; i++) {
+      window.__nfMetro.setValue(
+        `%%metro line: a | A | #f00\ngraph LR\n  burst${i}[Burst${i}] -->|a| tail[Tail]\n`,
+      );
+      window.__nfMetro.render();
+    }
+    return sent.length;
+  });
+  expect(posted).toBe(1);
+  await expect(page.locator("#preview")).toContainText("Burst11");
+  await renderIdle();
+  const sent = await page.evaluate(() => window.__nfRenderLog);
+  expect(sent.length).toBeLessThanOrEqual(3);
+  expect(sent.at(-1)).toContain("burst11");
+  await expect(page.locator("#preview")).not.toContainText("Burst10");
+});
+
+test("a graphical edit renders once, not again when the editor settles", async () => {
+  await loadEditMap();
+  await page.evaluate(() => {
+    window.__nfRenderLog = [];
+    const post = renderWorker.postMessage.bind(renderWorker);
+    renderWorker.postMessage = (message) => {
+      if (message.type === "render") window.__nfRenderLog.push(message.mmd);
+      post(message);
+    };
+    window.__nfMetro.renameStation("n1", "Renamed once");
+  });
+  await expect(page.locator("#preview")).toContainText("Renamed once");
+  await page.waitForTimeout(700);
+  expect(await page.evaluate(() => window.__nfRenderLog.length)).toBe(1);
+});
+
+test("a render the worker throws on clears its gestures and offers a retry", async () => {
+  await loadFreeMap();
+  const n2 = (await geometry()).stations.n2;
+  await page.evaluate(() => {
+    const post = renderWorker.postMessage.bind(renderWorker);
+    renderWorker.postMessage = (message) => {
+      if (message.type === "render") {
+        renderWorker.postMessage = post;
+        message.options = "{not json";
+      }
+      post(message);
+    };
+  });
+  const settled = page.evaluate(
+    (after) =>
+      window.__nfMetro.gesture({ op: "move_station", station: "n2", after }),
+    [n2.x, n2.y + 40],
+  );
+  await expect(page.locator("#error")).toContainText("Renderer error");
+  await settled;
+  await expect(page.locator("#preview")).not.toHaveClass(/rendering/);
+  await expect(page.locator("#render-status")).toContainText("Render failed");
+  await expect(page.locator("#stale-preview")).toBeVisible();
+
+  await page.locator("#error button", { hasText: "Retry" }).click();
+  await expect(page.locator("#error")).toBeHidden();
+  await expect(page.locator("#render-status")).toContainText("Rendered");
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 40],
+  });
+  expect((await edits()).length).toBe(1);
+  expect(await page.evaluate(() => window.__nfMetro.undoEdit())).toBe(true);
+  await renderIdle();
+  expect(await edits()).toEqual([]);
 });
 
 test("Escape closes a dialog without leaving free edit", async () => {

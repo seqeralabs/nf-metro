@@ -291,6 +291,18 @@ self.onmessage = async ({ data }) => {
       id,
       operation: type,
       error: String(error),
+      fatal: type !== "boot" && !runtimeAlive(),
     });
   }
 };
+
+// After a fatal error (out of memory, a wasm trap) Pyodide refuses to run
+// anything more, and only a fresh worker recovers.
+function runtimeAlive() {
+  try {
+    pyodide.runPython("0");
+    return true;
+  } catch (_) {
+    return false;
+  }
+}

@@ -121,7 +121,7 @@ const asset = (path: string) => `${base}playground/${path}`;
           <a class="source-help" href={`${base}guide/`} target="_blank">Syntax guide ↗</a>
         </div>
         <textarea id="editor"></textarea>
-        <div id="error" class="hidden" role="alert"></div>
+        <div id="error" class="hidden" aria-live="polite"></div>
       </section>
 
       <section id="preview-pane">

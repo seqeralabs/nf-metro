@@ -110,8 +110,13 @@ let renderWorker = null;
 let workerReady = false;
 let workerRequestId = 0;
 let bootTimeout = null;
-let latestRenderId = 0;
-let queuedRender = null;
+// At most one render is in flight; requests made meanwhile collapse into one
+// follow-up render of whatever the state is when the first one returns.
+let renderInFlight = 0;
+let renderQueued = false;
+// The source the latest render request was made for, so the editor's
+// debounced change render can skip a source an explicit render already sent.
+let requestedSource = null;
 const workerRequests = new Map();
 let lastSvg = "";
 // The engine's own drawing, returned only while the engine view is on;
@@ -192,7 +197,9 @@ function initEditor() {
   lastSavedSource = editor.getValue();
   loadHashMap();
   window.addEventListener("hashchange", loadHashMap);
-  const renderAfterChange = debounce(doRender, 300);
+  const renderAfterChange = debounce(() => {
+    if (editor.getValue() !== requestedSource) doRender();
+  }, 300);
   editor.on("change", () => {
     dropMapHash();
     renderAfterChange();
@@ -422,8 +429,14 @@ async function openSourceFile(file) {
       return;
     }
     setRenderStatus("Converting Nextflow DAG", "loading");
-    const result = await workerCall("convert", { source });
+    let result;
+    try {
+      result = await workerCall("convert", { source });
+    } catch (err) {
+      result = { ok: false, error: err.message };
+    }
     if (!result.ok) {
+      setRenderStatus("Conversion failed", "error");
       showError(`Conversion failed: ${result.error}`);
       return;
     }
@@ -503,10 +516,19 @@ function workerCall(type, payload = {}) {
   });
 }
 
+function rejectWorkerRequests(reason) {
+  workerRequests.forEach(({ reject }) => reject(new Error(reason)));
+  workerRequests.clear();
+}
+
 function boot() {
   clearTimeout(bootTimeout);
-  if (renderWorker) renderWorker.terminate();
+  if (renderWorker) {
+    renderWorker.terminate();
+    rejectWorkerRequests("The renderer restarted");
+  }
   workerReady = false;
+  renderInFlight = 0;
   el("boot").classList.remove("hidden");
   el("boot").querySelector(".spinner").classList.remove("hidden");
   el("boot-retry").classList.add("hidden");
@@ -537,6 +559,10 @@ function boot() {
     }
     if (data.type === "render-result") {
       handleRenderResult(data);
+      return;
+    }
+    if (data.type === "worker-error" && data.operation === "render") {
+      handleRenderFailure(data);
       return;
     }
     const pending = workerRequests.get(data.id);
@@ -597,8 +623,18 @@ function clearDiagnosticMarker() {
   editor.clearGutter("nfm-diagnostics");
 }
 
-function showError(msg, severity = "error") {
+let errorText = "";
+
+// `action` ({ label, run }) adds a button after the message; `title` replaces
+// the default heading. The box is a polite live region, so it is rebuilt (and
+// announced) only when its content changes.
+function showError(msg, severity = "error", { action = null, title } = {}) {
   const box = el("error");
+  const heading =
+    title || (severity === "warning" ? "Layout warning" : "Source error");
+  const text = msg ? [severity, heading, msg, action?.label].join("\n") : "";
+  if (text === errorText) return;
+  errorText = text;
   clearDiagnosticMarker();
   if (!msg) {
     box.classList.add("hidden");
@@ -608,8 +644,7 @@ function showError(msg, severity = "error") {
     box.replaceChildren();
     box.dataset.severity = severity;
     const label = document.createElement("strong");
-    label.textContent =
-      severity === "warning" ? "Layout warning" : "Source error";
+    label.textContent = heading;
     const text = document.createElement("span");
     text.textContent = msg;
     box.append(label, text);
@@ -629,35 +664,92 @@ function showError(msg, severity = "error") {
       });
       box.append(jump);
     }
+    if (action) {
+      const button = document.createElement("button");
+      button.className = "diagnostic-jump";
+      button.textContent = action.label;
+      button.addEventListener("click", () => {
+        showError(null);
+        action.run();
+      });
+      box.append(button);
+    }
     box.classList.remove("hidden");
   }
 }
 
 function doRender() {
-  queuedRender = {
-    mmd: editor.getValue(),
-    options: JSON.stringify(currentOptions()),
-  };
-  if (!workerReady) return;
+  requestedSource = editor.getValue();
+  if (!workerReady || renderInFlight) {
+    renderQueued = true;
+    return;
+  }
+  renderQueued = false;
   const id = ++workerRequestId;
-  latestRenderId = id;
+  renderInFlight = id;
   noteRenderGestures(id);
-  const payload = queuedRender;
-  queuedRender = null;
   el("preview").classList.add("rendering");
   el("stale-preview").classList.toggle("hidden", !lastSvg);
   setRenderStatus("Rendering map", "loading");
   el("route-layout").classList.add("active");
-  renderWorker.postMessage({ type: "render", id, ...payload });
+  renderWorker.postMessage({
+    type: "render",
+    id,
+    mmd: requestedSource,
+    options: JSON.stringify(currentOptions()),
+  });
   logoFilesSent = logoFilesVersion;
-  return id;
+}
+
+// Sends the render requested while the last one was in flight, if any. Runs
+// only once a result has been applied, so the follow-up carries its state.
+function settleRenderQueue() {
+  if (renderQueued) {
+    doRender();
+    return;
+  }
+  el("preview").classList.remove("rendering");
+  el("route-layout").classList.remove("active");
+}
+
+// The worker threw instead of returning a result: the gestures that render
+// carried are dropped, and a runtime that cannot recover is restarted.
+function handleRenderFailure({ id, error, fatal }) {
+  if (id !== renderInFlight) return;
+  renderInFlight = 0;
+  renderQueued = false;
+  el("preview").classList.remove("rendering");
+  el("route-layout").classList.remove("active");
+  el("route-layout").classList.add("error");
+  el("stale-preview").classList.toggle("hidden", !lastSvg);
+  if (pendingGestures.length) {
+    pendingGestures = [];
+    gestureWaiters.splice(0).forEach((resolve) => resolve(freeEdits));
+    updateFreeEditStatus();
+  }
+  setRenderStatus("Render failed", "error");
+  if (fatal) {
+    showError(`It crashed and is restarting: ${error}`, "error", {
+      title: "Renderer error",
+    });
+    boot();
+    return;
+  }
+  showError(error, "error", {
+    title: "Renderer error",
+    action: { label: "Retry", run: doRender },
+  });
 }
 
 function handleRenderResult({ id, result: res, duration }) {
-  if (id !== latestRenderId) return;
-  el("preview").classList.remove("rendering");
-  el("stale-preview").classList.add("hidden");
-  el("route-layout").classList.remove("active");
+  if (id !== renderInFlight) return;
+  renderInFlight = 0;
+  // A newer render is queued: draw this one, but report only the newer one.
+  const stillRendering = renderQueued;
+  el("stale-preview").classList.toggle(
+    "hidden",
+    stillRendering || res.ok || !lastSvg,
+  );
   if (res.svg) {
     lastSvg = res.svg;
     lastEngineSvg = res.engine_svg || "";
@@ -666,7 +758,9 @@ function handleRenderResult({ id, result: res, duration }) {
   }
   const warnings =
     res.warnings && res.warnings.length ? res.warnings.join("\n\n") : "";
-  if (!res.ok) {
+  if (stillRendering) {
+    // A newer render is on its way; only its outcome is reported.
+  } else if (!res.ok) {
     const parts = warnings ? [warnings, res.error] : [res.error];
     showError(friendlyRenderError(parts.join("\n\n")), "error");
     setRenderStatus(`Render failed after ${duration} ms`, "error");
@@ -692,6 +786,7 @@ function handleRenderResult({ id, result: res, duration }) {
   refreshLineOrder();
   reapplySelection();
   onFreeEditRender(id, res);
+  settleRenderQueue();
 }
 
 /* --------------------------------- zoom -------------------------------- */
@@ -941,7 +1036,7 @@ function refreshLineColors() {
     const input = document.createElement("input");
     input.type = "color";
     input.value = value;
-    input.addEventListener("input", () => setLineColor(def.line, input.value));
+    wireColorInput(input, def.id);
     const span = document.createElement("span");
     span.textContent = def.id;
     label.append(input, span);
@@ -989,16 +1084,33 @@ function refreshLineOrder() {
   box.append(lineOrderControl());
 }
 
-function setLineColor(lineNo, hex) {
-  const text = editor.getLine(lineNo);
-  if (text === undefined) return;
-  const updated = text.replace(/#[0-9a-fA-F]{3,8}/, hex);
+// CodeMirror folds consecutive changes sharing an origin that starts with
+// "*" into one undo step, so a whole drag in the picker undoes at once.
+function setLineColor(lineId, hex, origin = "*line-colour") {
+  const def = parseLineDefs().find((d) => d.id === lineId);
+  if (!def) return;
+  const text = editor.getLine(def.line);
   editor.replaceRange(
-    updated,
-    { line: lineNo, ch: 0 },
-    { line: lineNo, ch: text.length },
+    text.replace(/#[0-9a-fA-F]{3,8}/, () => hex),
+    { line: def.line, ch: 0 },
+    { line: def.line, ch: text.length },
+    origin,
   );
   doRender();
+}
+
+let colorDrags = 0;
+
+// A colour picker fires `input` continuously while dragged; the source is
+// rewritten at most every 100 ms, and `change` ends the drag's undo step.
+function wireColorInput(input, lineId) {
+  let origin = `*line-colour-${++colorDrags}`;
+  const apply = throttle(() => setLineColor(lineId, input.value, origin), 100);
+  input.addEventListener("input", apply);
+  input.addEventListener("change", () => {
+    apply.flush();
+    origin = `*line-colour-${++colorDrags}`;
+  });
 }
 
 /* ------------------------------- snippets ------------------------------ */
@@ -1961,7 +2073,7 @@ function renderLineProps(body, id) {
     color.type = "color";
     const hex = expandHex(def.color);
     if (hex) color.value = hex;
-    color.addEventListener("input", () => setLineColor(def.line, color.value));
+    wireColorInput(color, def.id);
     body.append(propRow("Colour", color));
     body.append(
       propRow(
@@ -4791,6 +4903,27 @@ function friendlyRenderError(msg) {
 }
 
 /* -------------------------------- utils -------------------------------- */
+
+function throttle(fn, ms) {
+  let last = 0;
+  let timer = null;
+  const run = () => {
+    clearTimeout(timer);
+    timer = null;
+    last = Date.now();
+    fn();
+  };
+  const throttled = () => {
+    if (timer) return;
+    const wait = last + ms - Date.now();
+    if (wait <= 0) run();
+    else timer = setTimeout(run, wait);
+  };
+  throttled.flush = () => {
+    if (timer) run();
+  };
+  return throttled;
+}
 
 function debounce(fn, ms) {
   let t;
