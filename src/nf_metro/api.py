@@ -15,13 +15,14 @@ string.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from nf_metro.convert import InputFormat
+    from nf_metro.edits import ApplyReport, Edit
 
 from nf_metro.errors import EmptyGraphError, UnknownInactiveLineError
 from nf_metro.layout import PhaseInvariantError, compute_layout
@@ -78,6 +79,8 @@ class RenderConfig:
     # set) replaces that default outright, so ``frozenset()`` forces every line
     # active regardless of the directive.
     inactive_line_ids: frozenset[str] | None = None
+    # Hand edits (nf_metro.edits) override the finished plan, after routing.
+    edits: tuple[Edit, ...] = ()
 
     @property
     def font_portability(self) -> Literal["embed", "paths"] | None:
@@ -126,6 +129,7 @@ class RenderResult:
 
     content: str
     plan: RenderPlan
+    edit_report: ApplyReport | None = None
 
 
 def _emit_svg_plan(graph: MetroGraph, plan: RenderPlan, cfg: RenderConfig) -> str:
@@ -160,6 +164,7 @@ def render_graph_result(
             metrics_face=cfg.metrics_face,
             inactive_line_ids=effective_inactive,
         )
+        plan, report = _apply_config_edits(plan, cfg)
         content = emit_render_plan_html(
             plan,
             animate=graph.animate,
@@ -169,7 +174,7 @@ def render_graph_result(
             self_color_scheme=cfg.self_color_scheme,
             baked_mode=cfg.baked_mode,
         )
-        return RenderResult(content, plan)
+        return RenderResult(content, plan, report)
 
     plan = build_render_plan(
         graph,
@@ -180,7 +185,18 @@ def render_graph_result(
         metrics_face=cfg.metrics_face,
         inactive_line_ids=effective_inactive,
     )
-    return RenderResult(_emit_svg_plan(graph, plan, cfg), plan)
+    plan, report = _apply_config_edits(plan, cfg)
+    return RenderResult(_emit_svg_plan(graph, plan, cfg), plan, report)
+
+
+def _apply_config_edits(
+    plan: RenderPlan, cfg: RenderConfig
+) -> tuple[RenderPlan, ApplyReport | None]:
+    if not cfg.edits:
+        return plan, None
+    from nf_metro.edits import rebase_and_apply
+
+    return rebase_and_apply(plan, cfg.edits)
 
 
 def render_graph(graph: MetroGraph, theme_obj: Theme, cfg: RenderConfig) -> str:
@@ -556,3 +572,86 @@ def render_string(
         effective_cfg.baked_mode = graph.mode.strip() or None
     theme_obj = resolve_theme(graph, mode=mode)
     return render_graph(graph, theme_obj, effective_cfg)
+
+
+def editable_engine_plan(
+    graph: MetroGraph, theme_obj: Theme, *, debug: bool = False
+) -> RenderPlan:
+    """Return the engine's unedited plan as the playground draws it.
+
+    It is measured with the embedded font the playground ships, and it does
+    not depend on any edit, so a caller can keep it across edits to one map.
+    """
+    return build_render_plan(
+        graph,
+        theme_obj,
+        debug=debug,
+        metrics_face=metrics_face_for_portability("embed"),
+        inactive_line_ids=graph.resolve_inactive_line_ids(None),
+    )
+
+
+def render_editable(
+    engine_plan: RenderPlan,
+    edits: Sequence[Mapping[str, Any]] = (),
+    gestures: Sequence[Mapping[str, Any]] = (),
+    *,
+    include_baseline: bool = True,
+    rebase: bool = True,
+    anchor: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Render an engine plan with hand edits for the playground's editor.
+
+    *edits* is the current changeset as JSON edits and *gestures* new editor
+    gestures (edits naming only a target and ``after``) to fold into it, in
+    order.  *rebase* carries the changeset onto *engine_plan* first; a caller
+    whose changeset came back from this same plan can skip it.  *anchor*, when
+    given, is the changeset as the user last edited it, carried instead of
+    *edits*, so carrying is never chained through other layouts.  Returns
+    JSON-ready data: the SVG, the canonical changeset, the edited geometry,
+    the engine's geometry (``baseline``, when asked for), which edits were
+    skipped or found drifted, which geometry rules the result breaks, and why
+    any gesture was refused.
+    """
+    from nf_metro.edits import (
+        EditsFormatError,
+        apply_edits,
+        edit_to_json,
+        edits_from_json_list,
+        fold_edit,
+        rebase_edits,
+        snapshot_geometry,
+    )
+
+    changeset = edits_from_json_list(edits)
+    drifted: tuple[Any, ...] = ()
+    if rebase:
+        source = changeset if anchor is None else edits_from_json_list(anchor)
+        changeset, drifted = rebase_edits(engine_plan, source)
+    gesture_errors: list[str] = []
+    for gesture in gestures:
+        try:
+            changeset = fold_edit(engine_plan, changeset, gesture)
+        except EditsFormatError as e:
+            gesture_errors.append(str(e))
+    plan, report = apply_edits(engine_plan, changeset)
+    svg = emit_render_plan(
+        plan, animate=plan.graph.animate, responsive=True, self_color_scheme=False
+    )
+    geometry = snapshot_geometry(plan)
+    payload: dict[str, Any] = {
+        "svg": apply_font_portability(svg, "embed"),
+        "edits": [edit_to_json(e) for e in changeset],
+        "geometry": geometry,
+        "skipped": [
+            {"edit": edit_to_json(s.edit), "reason": s.reason} for s in report.skipped
+        ],
+        "drifted": [edit_to_json(e) for e in (*drifted, *report.drifted)],
+        "rule_warnings": list(report.warnings),
+        "gesture_errors": gesture_errors,
+    }
+    if include_baseline:
+        payload["baseline"] = (
+            geometry if plan is engine_plan else snapshot_geometry(engine_plan)
+        )
+    return payload
