@@ -47,7 +47,14 @@ They live in `tests/test_seam_lane_x.py`.
 The third is `check_merge_feeders_land_on_trunk`, in `tests/test_merge_branch_trunk_invariant.py`.
 It requires exact contact between a feeder and its trunk.
 Its Tier-A counterpart allows a small tolerance, because an alternate routing handler can produce a valid map without exact contact.
-Every other guard and check is reachable from `compute_layout` or rendering.
+
+`check_bypass_is_one_whole_lane_detour`, in `tests/test_bypass_detour_oracle_2140.py`, is another.
+It states what a bypass has to be on the drawn geometry: one detour, a whole lane pitch off the line's lane, centred over the stations it skips, drawn once, and clear of every station marker.
+The corpus carries real violations, so the oracle is report-only.
+A committed witness list, `KNOWN_BYPASS_WITNESSES`, records each `(fixture, clause)` pair that fires and the issue behind it.
+An unlisted violation fails the sweep, and so does a listed pair its fixture does not exhibit, so closing a defect means deleting its entry.
+The routing-checks table under the cost audit lists every Tier C check with the test module that runs it.
+Every guard and check outside Tier C is reachable from `compute_layout` or rendering.
 
 ## Registries
 
@@ -152,35 +159,40 @@ python scripts/guard_cost_audit.py --json /tmp/guard_cost.json
 
 ### Routing checks (`CHECK_REGISTRY`)
 
-| check                                                      | tier | mean us | runs                                                           |
-| ---------------------------------------------------------- | ---- | ------: | -------------------------------------------------------------- |
-| `check_bundle_order_preserved`                             | A    |    34.9 | render chokepoint (always-on)                                  |
-| `check_concentric_bundle_corners`                          | A    |    41.1 | render chokepoint (always-on)                                  |
-| `check_collinear_distinct_lines`                           | A    |   200.0 | render chokepoint (always-on)                                  |
-| `check_no_same_line_parallel_descents`                     | A    |     5.6 | render chokepoint (always-on)                                  |
-| `check_no_fused_cotravelling_lines`                        | A    |    63.5 | render chokepoint (always-on)                                  |
-| `check_merge_branches_meet_trunk`                          | A    |     6.9 | render chokepoint (always-on)                                  |
-| `check_no_hanging_routes`                                  | A    |   430.0 | render chokepoint (always-on)                                  |
-| `check_bottom_row_climb_stays_at_row_level`                | A    |     2.9 | render chokepoint (always-on)                                  |
-| `check_gap_channels_materialized`                          | A    |    22.5 | render chokepoint (always-on)                                  |
-| `check_trunks_declared`                                    | A    |     1.8 | render chokepoint (always-on)                                  |
-| `check_peeloff_concentric`                                 | A    |     4.2 | render chokepoint (always-on)                                  |
-| `check_tb_exit_corner_preserves_column_order`              | B    |     1.5 | via `_guard_*` wrapper                                         |
-| `check_fanout_tail_join`                                   | B    |     2.3 | via `_guard_*` wrapper                                         |
-| `check_merge_port_approach_side`                           | B    |     4.6 | via `_guard_*` wrapper                                         |
-| `check_merge_port_outgoing_side_preserved`                 | B    |     4.6 | via `_guard_*` wrapper                                         |
-| `check_exit_inherits_entry_bundle_order`                   | B    |     1.6 | via `_guard_*` wrapper                                         |
-| `check_partial_branch_offset_gaps`                         | B    |     1.8 | via `_guard_*` wrapper                                         |
-| `check_no_split_same_line_fanout_descents`                 | B    |     2.0 | via `_guard_*` wrapper                                         |
-| `check_no_distinct_line_fanout_crossing`                   | B    |     2.9 | via `_guard_*` wrapper                                         |
-| `check_no_dogleg_crosses_exempt_trunk`                     | B    |     1.5 | via `_guard_*` wrapper                                         |
-| `check_stacked_elbow_clearance`                            | B    |     7.1 | via `_guard_*` wrapper                                         |
-| `check_perp_entry_boundary_consistent`                     | B    |     6.9 | via `_guard_*` wrapper                                         |
-| `check_perp_exit_over_leadin_clears_only_spanned_sections` | B    |     2.5 | via `_guard_*` wrapper                                         |
-| `check_right_entry_drop_in_when_clear`                     | B    |     2.1 | via `_guard_*` wrapper                                         |
-| `check_seam_approach_equals_departure`                     | C    |       - | test suite only (`tests/test_seam_lane_x.py`)                  |
-| `check_seam_segments_meet_at_port`                         | C    |       - | test suite only (`tests/test_seam_lane_x.py`)                  |
-| `check_merge_feeders_land_on_trunk`                        | C    |       - | test suite only (`tests/test_merge_branch_trunk_invariant.py`) |
+| check                                                      | tier | mean us | runs                                                                                                                         |
+| ---------------------------------------------------------- | ---- | ------: | ---------------------------------------------------------------------------------------------------------------------------- |
+| `check_bundle_order_preserved`                             | A    |    34.9 | render chokepoint (always-on)                                                                                                |
+| `check_concentric_bundle_corners`                          | A    |    41.1 | render chokepoint (always-on)                                                                                                |
+| `check_collinear_distinct_lines`                           | A    |   200.0 | render chokepoint (always-on)                                                                                                |
+| `check_no_same_line_parallel_descents`                     | A    |     5.6 | render chokepoint (always-on)                                                                                                |
+| `check_no_fused_cotravelling_lines`                        | A    |    63.5 | render chokepoint (always-on)                                                                                                |
+| `check_merge_branches_meet_trunk`                          | A    |     6.9 | render chokepoint (always-on)                                                                                                |
+| `check_no_hanging_routes`                                  | A    |   430.0 | render chokepoint (always-on)                                                                                                |
+| `check_bottom_row_climb_stays_at_row_level`                | A    |     2.9 | render chokepoint (always-on)                                                                                                |
+| `check_gap_channels_materialized`                          | A    |    22.5 | render chokepoint (always-on)                                                                                                |
+| `check_trunks_declared`                                    | A    |     1.8 | render chokepoint (always-on)                                                                                                |
+| `check_peeloff_concentric`                                 | A    |     4.2 | render chokepoint (always-on)                                                                                                |
+| `check_tb_exit_corner_preserves_column_order`              | B    |     1.5 | via `_guard_*` wrapper                                                                                                       |
+| `check_fanout_tail_join`                                   | B    |     2.3 | via `_guard_*` wrapper                                                                                                       |
+| `check_merge_port_approach_side`                           | B    |     4.6 | via `_guard_*` wrapper                                                                                                       |
+| `check_merge_port_outgoing_side_preserved`                 | B    |     4.6 | via `_guard_*` wrapper                                                                                                       |
+| `check_exit_inherits_entry_bundle_order`                   | B    |     1.6 | via `_guard_*` wrapper                                                                                                       |
+| `check_partial_branch_offset_gaps`                         | B    |     1.8 | via `_guard_*` wrapper                                                                                                       |
+| `check_no_split_same_line_fanout_descents`                 | B    |     2.0 | via `_guard_*` wrapper                                                                                                       |
+| `check_no_distinct_line_fanout_crossing`                   | B    |     2.9 | via `_guard_*` wrapper                                                                                                       |
+| `check_no_dogleg_crosses_exempt_trunk`                     | B    |     1.5 | via `_guard_*` wrapper                                                                                                       |
+| `check_stacked_elbow_clearance`                            | B    |     7.1 | via `_guard_*` wrapper                                                                                                       |
+| `check_perp_entry_boundary_consistent`                     | B    |     6.9 | via `_guard_*` wrapper                                                                                                       |
+| `check_perp_exit_over_leadin_clears_only_spanned_sections` | B    |     2.5 | via `_guard_*` wrapper                                                                                                       |
+| `check_right_entry_drop_in_when_clear`                     | B    |     2.1 | via `_guard_*` wrapper                                                                                                       |
+| `check_seam_approach_equals_departure`                     | C    |       - | test suite only (`tests/test_seam_lane_x.py`)                                                                                |
+| `check_seam_segments_meet_at_port`                         | C    |       - | test suite only (`tests/test_seam_lane_x.py`)                                                                                |
+| `check_diamond_fan_in_diverges_together`                   | C    |       - | test suite only (`tests/test_diamond_fan_in_divergence.py`)                                                                  |
+| `check_shared_run_turn_preserves_bundle_order`             | C    |       - | test suite only (`tests/test_bundle_order_invariant.py`)                                                                     |
+| `check_merge_feeders_land_on_trunk`                        | C    |       - | test suite only (`tests/test_merge_branch_trunk_invariant.py`)                                                               |
+| `check_bundle_corner_radius_floor`                         | C    |       - | test suite only (`tests/test_bundle_shared_radius_vocabulary_1958.py`, `tests/test_bundle_shared_radius_vocabulary_1961.py`) |
+| `check_merge_confluence_band_order`                        | C    |       - | test suite only (`tests/test_merge_confluence_band_order_1835.py`)                                                           |
+| `check_bypass_is_one_whole_lane_detour`                    | C    |       - | test suite only (`tests/test_bypass_detour_oracle_2140.py`)                                                                  |
 
 ### Inline guards (`INLINE_GUARD_REGISTRY`)
 
