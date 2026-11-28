@@ -230,6 +230,7 @@ function initEditor() {
     parseEdges,
     gesture: sendGesture,
     getEdits: () => freeEdits,
+    getFreeSelection: () => freeSelected,
     setEdits: (edits) => setFreeEdits(edits),
     undoEdit: undoFreeEdit,
     redoEdit: redoFreeEdit,
@@ -1432,11 +1433,8 @@ function reapplySelection() {
 function highlightSelection() {
   const preview = el("preview");
   preview
-    .querySelectorAll(".nfm-sel, .nfm-edge-src")
-    .forEach((n) => n.classList.remove("nfm-sel", "nfm-edge-src"));
-  const sel = selectorFor(selection);
-  if (sel)
-    preview.querySelectorAll(sel).forEach((n) => n.classList.add("nfm-sel"));
+    .querySelectorAll(".nfm-edge-src")
+    .forEach((n) => n.classList.remove("nfm-edge-src"));
   if (pendingSource) {
     preview
       .querySelectorAll('[data-station-id="' + cssEsc(pendingSource) + '"]')
@@ -1469,12 +1467,44 @@ function setMode(mode) {
   preview.classList.toggle("mode-free-edit", mode === "free-edit");
   el("free-edit-bar").classList.toggle("hidden", mode !== "free-edit");
   syncSourceForFreeEdit(mode);
-  if (mode === "free-edit") selection = null;
-  else freeSelected = [];
+  if (mode === "free-edit") {
+    if (selection) freeSelected = freeSelectionFrom(selection);
+    selection = null;
+  } else {
+    if (freeSelected.length) selection = selectionFromFree(primarySelection());
+    freeSelected = [];
+  }
   highlightSelection();
   renderPropPanel();
   updateFreeEditStatus();
   setEditHint(MODE_HINTS[mode]);
+}
+
+// Stations and sections are the same targets in both modes, and a free-edit
+// route is a source edge, so a selection carries across a mode switch.
+function freeSelectionFrom(sel) {
+  const geo = lastGeometry;
+  if (!geo) return [];
+  if (sel.kind === "station" && geo.stations[sel.id]) return [sel];
+  if (sel.kind === "section" && geo.sections[sel.id]) return [sel];
+  if (sel.kind === "edge" && sel.route && geo.routes[sel.route])
+    return [{ kind: "route", id: sel.route }];
+  return [];
+}
+
+function selectionFromFree(sel) {
+  if (!sel) return null;
+  if (sel.kind === "station" || sel.kind === "section") return sel;
+  const route = sel.kind === "route" && lastGeometry?.routes[sel.id];
+  if (!route || findEdgeLineNo(route.from, route.to, route.line) < 0)
+    return null;
+  return {
+    kind: "edge",
+    src: route.from,
+    tgt: route.to,
+    line: route.line,
+    route: sel.id,
+  };
 }
 
 // A short prompt under the toolbar; the full explanation of each mode is in
@@ -1493,7 +1523,8 @@ const MODE_HELP = [
     [
       "Click a station, line, edge or section to see and edit its properties.",
       "Drag a section onto another grid cell to move it; this writes a %%metro grid: line.",
-      "Drag a selected section's right or bottom handle to make it span more cells.",
+      "Drag a selected section's right or bottom edge to make it span more cells.",
+      "Cmd/Ctrl+Z undoes a source change; Escape clears the selection.",
     ],
   ],
   ["add-station", "Add station", ["Click a section to add a station to it."]],
@@ -1513,6 +1544,7 @@ const MODE_HELP = [
       "Moves snap to half a station step and onto straight lines; hold Alt to move freely.",
       "Shift-click or Shift-drag to select several; arrow keys nudge the selection.",
       "Click a route for its bends and lane order.",
+      "Cmd/Ctrl+Z undoes a hand edit and Cmd/Ctrl+Shift+Z redoes it.",
     ],
   ],
 ];
@@ -1612,8 +1644,8 @@ function onPreviewClick(e) {
         src: edge.src,
         tgt: edge.tgt,
         line: edge.line,
+        route: lineEl.getAttribute("data-route-id"),
       });
-      lineEl.classList.add("nfm-sel");
     } else {
       setSelection({ kind: "line", id: lineId });
     }
@@ -1946,7 +1978,7 @@ function wireEditTools() {
     .forEach((b) =>
       b.addEventListener("click", () =>
         setMode(
-          b.dataset.mode === "free-edit" && editMode === "free-edit"
+          b.dataset.mode === editMode && editMode !== "select"
             ? "select"
             : b.dataset.mode,
         ),
@@ -1965,20 +1997,6 @@ function wireEditTools() {
     else if (editMode === "free-edit") setFreeSelection([]);
     else clearSelection();
   });
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
-    if (!el("line-picker").classList.contains("hidden")) {
-      closeLinePicker();
-      pendingSource = null;
-      highlightSelection();
-    } else if (editMode === "free-edit" && freeSelected.length) {
-      setFreeSelection([]);
-    } else if (editMode !== "select") {
-      setMode("select");
-    } else if (selection) {
-      clearSelection();
-    }
-  });
   // A click outside the picker that is also outside the canvas dismisses it; a
   // click inside the canvas is the connect flow itself, so it is left alone.
   document.addEventListener("click", (e) => {
@@ -1987,6 +2005,22 @@ function wireEditTools() {
     if (!picker.contains(e.target) && !e.target.closest("#preview"))
       closeLinePicker();
   });
+}
+
+// Escape steps back one level: the line picker, then the selection, then the
+// mode.
+function editEscape() {
+  if (!el("line-picker").classList.contains("hidden")) {
+    closeLinePicker();
+    pendingSource = null;
+    highlightSelection();
+  } else if (editMode === "free-edit" && freeSelected.length) {
+    setFreeSelection([]);
+  } else if (editMode !== "select") {
+    setMode("select");
+  } else if (selection) {
+    clearSelection();
+  }
 }
 
 /* ------------------------------ free edit ------------------------------ */
@@ -2154,6 +2188,17 @@ function redoFreeEdit() {
   pushUndo(editUndo, freeEdits);
   setFreeEdits(JSON.parse(editRedo.pop()), { record: false });
   return true;
+}
+
+// Undo follows the mode: hand edits in free edit, the source everywhere else.
+function undoAny() {
+  if (editMode === "free-edit") undoFreeEdit();
+  else editor.undo();
+}
+
+function redoAny() {
+  if (editMode === "free-edit") redoFreeEdit();
+  else editor.redo();
 }
 
 function resetFreeEdits() {
@@ -2537,13 +2582,66 @@ function drawOverlay() {
   svg.querySelector("#nfm-overlay")?.remove();
   if (!lastGeometry) return;
   const free = editMode === "free-edit";
-  const gridSelected =
-    editMode === "select" && selection && selection.kind === "section";
-  if (!free && !gridSelected) return;
+  if (!free && !(editMode === "select" && selection)) return;
   const g = svgEl("g", { id: "nfm-overlay" }, svg);
   const s = handleSize();
   if (free) drawFreeHandles(g, s);
-  else drawSpanHandles(g, s, selection.id);
+  else drawSelectionMarks(g, s, selection);
+}
+
+// Select mode marks its selection with the same shapes free edit uses, so a
+// selected target looks the same in either mode.
+function drawSelectionMarks(g, s, sel) {
+  const geo = lastGeometry;
+  if (sel.kind === "section" && geo.sections[sel.id]) {
+    sectionOutline(g, s, geo.sections[sel.id].bbox);
+    drawSpanHandles(g, s, sel.id);
+  } else if (sel.kind === "station" && geo.stations[sel.id]) {
+    const st = geo.stations[sel.id];
+    svgEl(
+      "circle",
+      {
+        cx: st.x,
+        cy: st.y,
+        r: s * 0.9,
+        class: "nfm-h-station nfm-h-selected nfm-h-mark",
+      },
+      g,
+    );
+  } else if (sel.kind === "edge" || sel.kind === "line") {
+    Object.entries(geo.routes)
+      .filter(([id, r]) =>
+        sel.kind === "edge" ? id === sel.route : r.line === sel.id,
+      )
+      .forEach(([, r]) => routeTrace(g, s, r.points));
+  }
+}
+
+function sectionOutline(g, s, b) {
+  svgEl(
+    "rect",
+    {
+      x: b.x,
+      y: b.y,
+      width: b.w,
+      height: b.h,
+      class: "nfm-section-outline",
+      "stroke-width": s / 3,
+    },
+    g,
+  );
+}
+
+function routeTrace(g, s, pts) {
+  svgEl(
+    "polyline",
+    {
+      points: pts.map((p) => p.join(",")).join(" "),
+      class: "nfm-route-trace",
+      "stroke-width": s / 3,
+    },
+    g,
+  );
 }
 
 function drawStationGrid(g, s) {
@@ -2593,19 +2691,7 @@ function drawFreeHandles(g, s) {
   drawStationGrid(g, s);
   Object.entries(geo.sections).forEach(([id, sec]) => {
     const b = sec.bbox;
-    if (isFreeSelected("section", id))
-      svgEl(
-        "rect",
-        {
-          x: b.x,
-          y: b.y,
-          width: b.w,
-          height: b.h,
-          class: "nfm-section-outline",
-          "stroke-width": s / 3,
-        },
-        g,
-      );
+    if (isFreeSelected("section", id)) sectionOutline(g, s, b);
     sectionEdgeStrips(b, s).forEach(([x, y, w, h, edge]) =>
       svgEl(
         "rect",
@@ -2695,15 +2781,7 @@ function drawFreeHandles(g, s) {
 }
 
 function drawRouteHandles(g, s, id, pts) {
-  svgEl(
-    "polyline",
-    {
-      points: pts.map((p) => p.join(",")).join(" "),
-      class: "nfm-route-trace",
-      "stroke-width": s / 3,
-    },
-    g,
-  );
+  routeTrace(g, s, pts);
   for (let i = 0; i + 1 < pts.length; i++) {
     squareHandle(
       g,
@@ -3900,6 +3978,24 @@ function drawGridGhost(g, drag, p, s) {
 function drawSpanHandles(g, s, id) {
   const sec = lastGeometry.sections[id];
   if (!sec) return;
+  sectionEdgeStrips(sec.bbox, s)
+    .filter(([, , , , edge]) => edge === "e" || edge === "s")
+    .forEach(([x, y, w, h, edge]) =>
+      svgEl(
+        "rect",
+        {
+          x,
+          y,
+          width: w,
+          height: h,
+          class: "nfm-h nfm-h-edge",
+          "data-h": "span",
+          "data-edge": edge,
+          "data-id": id,
+        },
+        g,
+      ),
+    );
   sectionResizeHandles(sec.bbox)
     .filter(([, , edge]) => edge === "e" || edge === "s")
     .forEach(([x, y, edge]) =>
@@ -4828,12 +4924,8 @@ function wireControls() {
     openSourceFile(event.target.files[0]);
     event.target.value = "";
   });
-  el("btn-undo").addEventListener("click", () =>
-    editMode === "free-edit" ? undoFreeEdit() : editor.undo(),
-  );
-  el("btn-redo").addEventListener("click", () =>
-    editMode === "free-edit" ? redoFreeEdit() : editor.redo(),
-  );
+  el("btn-undo").addEventListener("click", undoAny);
+  el("btn-redo").addEventListener("click", redoAny);
   el("btn-commands").addEventListener("click", openCommands);
   el("boot-retry").addEventListener("click", boot);
   el("command-search").addEventListener("input", () => {
@@ -4950,11 +5042,20 @@ function wireControls() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (!el("command-modal").classList.contains("hidden")) closeCommands();
-      if (!el("report-modal").classList.contains("hidden")) closeReport();
-      if (!el("convert-modal").classList.contains("hidden")) closeConvert();
-      if (!el("logo-modal").classList.contains("hidden")) closeLogo();
-      if (!el("help-modal").classList.contains("hidden")) closeHelp();
+      const open = [
+        ["command-modal", closeCommands],
+        ["report-modal", closeReport],
+        ["convert-modal", closeConvert],
+        ["logo-modal", closeLogo],
+        ["help-modal", closeHelp],
+      ].filter(([id]) => !el(id).classList.contains("hidden"));
+      open.forEach(([, close]) => close());
+      if (
+        !open.length &&
+        !e.defaultPrevented &&
+        el("welcome-modal").classList.contains("hidden")
+      )
+        editEscape();
       return;
     }
     if (e.key === "?" && !isTypingTarget(e.target)) {
@@ -4972,6 +5073,13 @@ function wireControls() {
     } else if (e.key.toLowerCase() === "o") {
       e.preventDefault();
       el("file-open").click();
+    } else if (
+      ["z", "y"].includes(e.key.toLowerCase()) &&
+      !isTypingTarget(e.target)
+    ) {
+      e.preventDefault();
+      if (e.key.toLowerCase() === "y" || e.shiftKey) redoAny();
+      else undoAny();
     }
   });
 

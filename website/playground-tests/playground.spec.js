@@ -1053,6 +1053,79 @@ test("share link round-trips hand edits", async () => {
   });
 });
 
+const MOD = process.platform === "darwin" ? "Meta" : "Control";
+
+test("Cmd/Ctrl+Z undoes and redoes a hand edit outside the editor", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 20],
+  });
+  await expect.poll(async () => (await edits()).length).toBe(1);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press(`${MOD}+z`);
+  await expect.poll(async () => (await edits()).length).toBe(0);
+  await page.keyboard.press(`${MOD}+Shift+z`);
+  await expect.poll(async () => (await edits()).length).toBe(1);
+  expect(await getValue()).toBe(FREE_MAP);
+  await page.evaluate(() => {
+    window.__nfMetro.resetEdits();
+    window.__nfMetro.setMode("select");
+  });
+});
+
+test("Escape closes a dialog without leaving free edit", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  await page.locator("#btn-edit-help").click();
+  await expect(page.locator("#help-modal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#help-modal")).toBeHidden();
+  expect(await page.evaluate(() => window.__nfMetro.getMode())).toBe(
+    "free-edit",
+  );
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Escape");
+  expect(await page.evaluate(() => window.__nfMetro.getMode())).toBe("select");
+});
+
+test("a selection carries across switching free edit on and off", async () => {
+  await loadFreeMap();
+  await page.evaluate(() =>
+    window.__nfMetro.select({ kind: "station", id: "n2" }),
+  );
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  expect(
+    await page.evaluate(() => window.__nfMetro.getFreeSelection()),
+  ).toEqual([{ kind: "station", id: "n2" }]);
+  await expect(page.locator("#prop-kind")).toHaveText("station");
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  expect(await page.evaluate(() => window.__nfMetro.getSelection())).toEqual({
+    kind: "station",
+    id: "n2",
+  });
+  await expect(
+    page.locator("#nfm-overlay circle.nfm-h-station.nfm-h-selected"),
+  ).toHaveCount(1);
+  await page.evaluate(() => window.__nfMetro.select(null));
+});
+
+test("clicking an active mode button again returns to select", async () => {
+  await loadFreeMap();
+  for (const mode of ["add-station", "add-edge", "free-edit"]) {
+    const button = page.locator(`.mode-btn[data-mode="${mode}"]`);
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await button.click();
+    expect(await page.evaluate(() => window.__nfMetro.getMode())).toBe(
+      "select",
+    );
+  }
+});
+
 test("dragging a section border in free edit resizes it at any zoom", async () => {
   await loadFreeMap();
   await page.locator('.mode-btn[data-mode="free-edit"]').click();

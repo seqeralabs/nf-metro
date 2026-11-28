@@ -1129,11 +1129,7 @@ import { base } from "../site";
     cursor: default;
   }
 
-  /* Selection + connect-source highlight */
-  #preview .nfm-sel {
-    outline: 2px solid var(--accent);
-    outline-offset: 3px;
-  }
+  /* Connect-source highlight */
   #preview .nfm-edge-src {
     outline: 2px dashed #ffcb6b;
     outline-offset: 3px;
@@ -1982,23 +1978,26 @@ import { base } from "../site";
     stroke: none;
     pointer-events: all;
   }
+  #preview .nfm-h-mark {
+    pointer-events: none;
+  }
   #preview .nfm-h-edge:hover {
     fill-opacity: 0.35;
   }
-  #preview [data-h="section-resize"][data-edge="e"],
-  #preview [data-h="section-resize"][data-edge="w"] {
+  #preview .nfm-h-edge[data-edge="e"],
+  #preview .nfm-h-edge[data-edge="w"] {
     cursor: ew-resize;
   }
-  #preview [data-h="section-resize"][data-edge="n"],
-  #preview [data-h="section-resize"][data-edge="s"] {
+  #preview .nfm-h-edge[data-edge="n"],
+  #preview .nfm-h-edge[data-edge="s"] {
     cursor: ns-resize;
   }
-  #preview [data-h="section-resize"][data-edge="nw"],
-  #preview [data-h="section-resize"][data-edge="se"] {
+  #preview .nfm-h-edge[data-edge="nw"],
+  #preview .nfm-h-edge[data-edge="se"] {
     cursor: nwse-resize;
   }
-  #preview [data-h="section-resize"][data-edge="ne"],
-  #preview [data-h="section-resize"][data-edge="sw"] {
+  #preview .nfm-h-edge[data-edge="ne"],
+  #preview .nfm-h-edge[data-edge="sw"] {
     cursor: nesw-resize;
   }
   #preview .nfm-section-outline {
