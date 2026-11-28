@@ -15,6 +15,35 @@ history.
 
 ## [Unreleased]
 
+### Added
+
+- Playground **free edit** mode (Edit toolbar → Free edit): drag section
+  boxes, stations, ports, junctions, the legend and any stretch of line, and
+  reorder a bundle's lanes along its whole run, without changing the source.
+  Every change is held to map rules (octilinear angles, continuous lines,
+  parallel bundles, symmetric fans, one coordinate per line per row).
+  **Fit box**, **Fit all boxes** and **Fit canvas** tidy the result. Edits
+  follow the map through theme changes, are saved with the draft, carried in
+  share links and drawn into exports.
+- **Save → Map with hand edits** writes one `.edits.json` file holding the
+  map, the net change per target (no record of intermediate drags) and any
+  uploaded logos; **Open** reads it back.
+- The playground's **Logo** dialog takes the path a logo will have in your
+  repo, so the map keeps that path while the preview shows the uploaded image
+  (or a placeholder).
+- Playground layout: one editing toolbar above the map, map settings (theme,
+  colours, logo, layout options) in the side panel, Save and Export menus,
+  and a help dialog (`?`).
+- Playground grid dragging: in Select mode, drag a section onto another grid
+  cell (or onto an occupied cell to swap) and drag its right or bottom handle
+  to set spans. Each drag writes a `%%metro grid:` directive.
+- `nf-metro render FILE.edits.json` renders an edits file on its own;
+  `nf-metro render --edits FILE` applies one to a map, and
+  `nf-metro check-edits FILE` reports which hand edits the current engine
+  reproduces.
+- Drawn routes carry `data-route-id` (`<source>-><target>:<line>`); the
+  driver contract is `1.1`.
+
 ---
 
 ## [3.0.0] — 2026-11-25

@@ -5,7 +5,7 @@ description: "Produce, size, theme, and drive an nf-metro SVG map inside your ow
 
 :::note[Stable as of nf-metro 1.0]
 The embedding surface (the `--nfm-*` properties, the `data-*` contract, and the manifest schema) is a public, versioned surface.
-The manifest schema version (`MANIFEST_SCHEMA_VERSION`) and driver contract version (`DRIVER_CONTRACT_VERSION`) are both `1.0` and change under `major.minor` semantics.
+The manifest schema version (`MANIFEST_SCHEMA_VERSION`, `1.0`) and driver contract version (`DRIVER_CONTRACT_VERSION`, `1.1`) change under `major.minor` semantics.
 See [Versioning and stability](#versioning-and-stability).
 :::
 

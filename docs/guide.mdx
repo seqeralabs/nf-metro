@@ -418,6 +418,7 @@ Leave either side of the pair empty, as in `%%metro logo: light.png |`, for an a
 The other mode then shows no logo.
 Both paths resolve relative to the `.mmd` file, and either one failing to resolve is an error.
 `--logo` sets the single-path form only, does not replace a pair declared in the file, and takes a path from the working directory rather than from the `.mmd`.
+In the playground, which cannot read your disk, the **Logo** button takes an image and the path it will have in your repo (relative to the `.mmd`, light and optionally dark). The map keeps that path, so rendering in the repo uses the real file, while the playground shows the uploaded image in its place; a logo path with nothing uploaded shows a placeholder of the same size. Leave the path empty to embed the image in the map text instead.
 
 **Compact offsets.** By default each line reserves a fixed vertical slot across the whole map, based on its declaration order.
 Define three lines and every station carrying even one of them grows to fit all three.
@@ -662,6 +663,15 @@ $ nf-metro render broken.mmd -o broken.svg --strict
 ```
 
 `--strict` has the same meaning for `nf-metro validate --with-layout`, which checks a map without rendering it.
+
+### Fix it by hand in the playground
+
+When the layout is close but not right, fix it in the playground. The toolbar above the map holds the edit modes, and **Map settings** opens the theme, colours, logo and layout options in the side panel, which also shows whatever you select:
+
+- In **Select** mode, drag a section onto another grid cell to move it, or drag a selected section's right or bottom handle to make it span more cells. Each drag writes a `%%metro grid:` directive, so the fix lives in the `.mmd`.
+- In **Free edit** mode, drag section boxes, stations, ports, and route segments or bends wherever you want them, and reorder the lanes of a bundle (the new order holds along the whole run). **Fit box** and **Fit all boxes** tighten section boxes round their content, and **Fit canvas** trims the canvas to the map. The source does not change. The edits are saved with your draft, carried in share links, and drawn into SVG and PNG exports. Edits follow the map through a theme change: each keeps its adjustment relative to where the new theme's layout puts things, and lines settle onto the new lane spacing. **Save → Map with hand edits** downloads one file holding the map, its hand edits and any uploaded logos; `nf-metro render <file>.edits.json` renders it directly, or keep the `.mmd` in a pipeline repo and add `--edits <file>` to its `nf-metro render` command. Opening (or dropping) a downloaded `.edits.json` in the playground brings back its map with the hand edits in place, and any logos uploaded for it.
+
+**Download edits** saves an `.edits.json` file that holds the map, the engine's layout and your changes. Render with it from the command line using `nf-metro render map.mmd --edits map.edits.json`. If the engine got your map wrong, **Report layout problem** and attach the file: it shows exactly what you expected.
 
 ## Bridge glyphs
 
