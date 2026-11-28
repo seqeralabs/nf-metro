@@ -653,10 +653,11 @@ class _Working:
         """Redraw a bundle's lanes as parallel offsets of one lane.
 
         The reference is an untouched lane when there is one, else the middle
-        lane.  Each lane keeps its own end points, which may sit further
-        along their runs than the reference's; a lane whose ends no longer
-        sit at its offset from the reference (the bundle closes up or opens
-        out along the way) keeps its own shape.
+        lane, and a lane the user drew by hand keeps its shape.  Each lane
+        keeps its own end points, which may sit further along their runs than
+        the reference's; a lane whose ends no longer sit at its offset from
+        the reference (the bundle closes up or opens out along the way) keeps
+        its own shape.
         """
         if any(len(self.polylines[i]) < 2 for i in lanes):
             return
@@ -670,7 +671,7 @@ class _Working:
         if len(base) < 2:
             return
         for i in ordered:
-            if i == reference:
+            if i == reference or i in self.explicit:
                 continue
             lane = self.polylines[i]
             candidate = offset_polyline(base, lateral_offset(base, lane))

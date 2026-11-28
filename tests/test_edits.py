@@ -651,3 +651,22 @@ def test_cli_renders_an_edits_file_on_its_own(tmp_path, engine_plan):
     bad = runner.invoke(cli, ["render", str(tmp_path / "other.json")])
     assert bad.exit_code != 0
     assert "not an nf-metro edits file" in bad.output
+
+
+def test_a_hand_drawn_lane_keeps_its_shape_inside_a_bundle(engine_plan):
+    rid = "n1->n2:a"
+    points = snapshot_geometry(engine_plan)["routes"][rid]["points"]
+    (x0, y0), (x1, y1) = points[0], points[-1]
+    top = min(y0, y1) - 30
+    drawn = [
+        [x0, y0],
+        [x0 + 12, y0],
+        [x0 + 12, top],
+        [x1 - 12, top],
+        [x1 - 12, y1],
+        [x1, y1],
+    ]
+    out = render_editable(
+        engine_plan, [], [{"op": "route_shape", "route": rid, "after": drawn}]
+    )
+    assert out["geometry"]["routes"][rid]["points"] == drawn

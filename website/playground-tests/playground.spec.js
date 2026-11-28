@@ -324,14 +324,25 @@ const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4" +
   "nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=";
 
-test("a logo path the playground cannot resolve gets a friendly hint", async () => {
+test("a relative logo path with no upload renders a placeholder", async () => {
   await page.evaluate(() => {
     window.__nfMetro.setValue(
       "%%metro logo: does/not/exist.png\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
     );
   });
+  await expect(page.locator("#render-status")).toContainText("placeholder");
+  await expect(page.locator("#error")).toBeHidden();
+  await expect(page.locator("#preview svg image")).toHaveCount(1);
+});
+
+test("a logo path outside the map gets a friendly hint", async () => {
+  await page.evaluate(() => {
+    window.__nfMetro.setValue(
+      "%%metro logo: /does/not/exist.png\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    );
+  });
   await expect(page.locator("#error")).toContainText("not found");
-  await expect(page.locator("#error")).toContainText("+ Logo");
+  await expect(page.locator("#error")).toContainText("Logo button");
 });
 
 test("attaching a logo embeds it as a data URI and renders it", async () => {
@@ -696,11 +707,16 @@ test("clicking an in-section edge selects it as an edge", async () => {
   // on both stations, so it resolves to a specific edge rather than the line. A
   // positional click at the stroke centre matches a real click on a thin route
   // (element-level .click() is flaky on near-zero-height SVG paths).
-  const box = await page
-    .locator('#preview [data-line-id="a"]')
-    .first()
-    .boundingBox();
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const route = page.locator('#preview [data-line-id="a"]').first();
+  await expect(route).toBeAttached();
+  // A straight route's box has zero height, so take its midpoint from the
+  // path itself rather than from boundingBox().
+  const mid = await route.evaluate((path) => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2);
+    const m = path.getScreenCTM();
+    return { x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f };
+  });
+  await page.mouse.click(mid.x, mid.y);
   await expect(page.locator("#prop-panel")).toBeVisible();
   await expect(page.locator("#prop-kind")).toHaveText("edge");
   await expect(page.locator("#prop-body")).toContainText("n1");
@@ -844,15 +860,25 @@ test("each free-edit op moves the drawn geometry without touching the source", a
     .poll(async () => (await geometry()).ports[portId].y)
     .toBeCloseTo(port.y + 20);
   const route = (await geometry()).routes["n1->n2:a"].points;
+  const [x0, y0] = route[0];
+  const [x1, y1] = route[route.length - 1];
+  const top = Math.min(y0, y1) - 30;
   const bent = [
-    route[0],
-    [route[0][0] + 10, route[0][1] - 25],
-    route[route.length - 1],
+    [x0, y0],
+    [x0 + 12, y0],
+    [x0 + 12, top],
+    [x1 - 12, top],
+    [x1 - 12, y1],
+    [x1, y1],
   ];
   await gesture({ op: "route_shape", route: "n1->n2:a", after: bent });
   await expect
-    .poll(async () => (await geometry()).routes["n1->n2:a"].points.length)
-    .toBe(3);
+    .poll(async () =>
+      (await geometry()).routes["n1->n2:a"].points.some(
+        (p) => Math.abs(p[1] - top) < 0.5,
+      ),
+    )
+    .toBe(true);
   expect((await edits()).map((e) => e.op).sort()).toEqual([
     "move_port",
     "move_station",
@@ -1033,12 +1059,8 @@ test("dragging a section border in free edit resizes it at any zoom", async () =
   await page.locator("#zoom-in").click();
   await page.locator("#zoom-in").click();
   const before = (await geometry()).sections.s1.bbox;
-  const edge = page.locator(
-    '#nfm-overlay [data-h="section-move"][data-id="s1"]',
-  );
-  await edge.click({ position: { x: 2, y: 30 }, force: true });
   const handle = page.locator(
-    '#nfm-overlay [data-h="section-resize"][data-id="s1"][data-edge="e"]',
+    '#nfm-overlay rect.nfm-h-edge[data-id="s1"][data-edge="e"]',
   );
   await handle.scrollIntoViewIfNeeded();
   const hb = await handle.boundingBox();
@@ -1046,21 +1068,20 @@ test("dragging a section border in free edit resizes it at any zoom", async () =
     const svg = document.querySelector("#preview svg");
     return svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
   });
-  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  // Grab the edge near its top (the exit port on the edge midpoint takes the
+  // drag there) and hold Alt so snapping leaves the exact drag distance.
+  const x = hb.x + hb.width / 2;
+  const y = hb.y + hb.height * 0.15;
+  await page.mouse.move(x, y);
+  await page.keyboard.down("Alt");
   await page.mouse.down();
-  await page.mouse.move(hb.x + hb.width / 2 + 20, hb.y + hb.height / 2, {
-    steps: 5,
-  });
-  await page.mouse.move(
-    hb.x + hb.width / 2 + 40 * scale,
-    hb.y + hb.height / 2,
-    { steps: 5 },
-  );
+  await page.mouse.move(x + 20, y, { steps: 5 });
+  await page.mouse.move(x + 40 * scale, y, { steps: 5 });
   await page.mouse.up();
+  await page.keyboard.up("Alt");
   await expect
     .poll(async () => (await geometry()).sections.s1.bbox.w)
     .toBeCloseTo(before.w + 40, 0);
-  await page.locator("#prop-close").click();
   await page.locator("#zoom-fit").click();
   await page.locator('.mode-btn[data-mode="select"]').click();
   await page.evaluate(() => window.__nfMetro.resetEdits());
@@ -1238,7 +1259,7 @@ test("source completion exposes directives and graph snippets", async () => {
 test("the command palette filters and runs keyboard-first actions", async () => {
   await page.keyboard.press("Control+k");
   await expect(page.locator("#command-modal")).toBeVisible();
-  await page.locator("#command-search").fill("layout controls");
+  await page.locator("#command-search").fill("layout settings");
   await expect(page.locator(".command-item")).toHaveCount(1);
   await page.keyboard.press("Enter");
   await expect(page.locator("#command-modal")).toBeHidden();

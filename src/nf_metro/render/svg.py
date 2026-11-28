@@ -3762,16 +3762,19 @@ def _render_edges(
     curve_radius: float | None = None,
     *,
     inactive_line_ids: frozenset[str] = frozenset(),
-    drawn_route_ids: Sequence[str],
+    drawn_route_ids: Sequence[str] | None = None,
 ) -> None:
     """Render metro line edges with smooth curves at direction changes.
 
     ``drawn_route_ids`` (aligned with *routes*) tags each drawn route with
-    ``data-route-id``, the stable id an edits changeset names it by.
+    ``data-route-id``, the stable id an edits changeset names it by; without
+    it the ids are worked out from *routes* themselves.
     """
 
     if curve_radius is None:
         curve_radius = active_curve_radius()
+    if drawn_route_ids is None:
+        drawn_route_ids = route_ids(routes)
     for route, pts, route_radii, breaks, rid in zip(
         routes, polylines, drawable_radii, bridge_breaks, drawn_route_ids, strict=True
     ):
