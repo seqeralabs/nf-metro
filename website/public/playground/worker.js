@@ -189,6 +189,7 @@ def nfm_render(mmd, opts_json):
             rebase=opts.get("have_plan") != plan_key
             or opts.get("anchor") is not None,
             anchor=opts.get("anchor"),
+            engine_svg=bool(opts.get("engine_svg")),
         )
         payload["plan_key"] = plan_key
         payload["logo_placeholders"] = placeholders

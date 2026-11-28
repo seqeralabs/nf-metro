@@ -1155,6 +1155,68 @@ test("reordering lines in Edit rewrites their declarations and restacks bundles"
   expect(await getValue()).toBe(FREE_MAP);
 });
 
+test("full window covers the page, follows the URL, and Escape leaves it", async () => {
+  await loadFreeMap();
+  const isFull = () =>
+    page.evaluate(() =>
+      document.documentElement.classList.contains("nfm-full"),
+    );
+  await page.locator("#btn-full-window").click();
+  expect(await isFull()).toBe(true);
+  expect(new URL(page.url()).searchParams.get("full")).toBe("1");
+  await expect(page.locator("#btn-full-window")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Escape");
+  expect(await isFull()).toBe(false);
+  expect(new URL(page.url()).searchParams.has("full")).toBe(false);
+  const url = new URL(page.url());
+  url.searchParams.set("full", "1");
+  await page.goto(url.pathname + url.search + url.hash);
+  await waitReady(page);
+  expect(await isFull()).toBe(true);
+  await page.locator("#btn-full-window").click();
+  expect(await isFull()).toBe(false);
+});
+
+test("the engine layout view hides hand edits without dropping them", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  const shownY = () =>
+    page.evaluate(
+      () =>
+        JSON.parse(
+          document.querySelector("#diagram-manifest").textContent,
+        ).nodes.find((x) => x.id === "n2").y,
+    );
+  const engineY = await shownY();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 40],
+  });
+  await expect.poll(shownY).toBeCloseTo(engineY + 40);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("e");
+  await expect(page.locator("#btn-engine-view")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect.poll(shownY).toBeCloseTo(engineY);
+  await expect(page.locator("#nfm-overlay")).toHaveCount(0);
+  expect(await edits()).toHaveLength(1);
+  await page.locator("#btn-engine-view").click();
+  await expect.poll(shownY).toBeCloseTo(engineY + 40);
+  await page.keyboard.press("e");
+  await expect.poll(shownY).toBeCloseTo(engineY);
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  await expect.poll(shownY).toBeCloseTo(engineY + 40);
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+});
+
 test("dragging a section border in free edit resizes it at any zoom", async () => {
   await loadFreeMap();
   await page.locator('.mode-btn[data-mode="free-edit"]').click();

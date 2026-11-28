@@ -666,12 +666,14 @@ $ nf-metro render broken.mmd -o broken.svg --strict
 
 ### Fix it by hand in the playground
 
-When the layout is close but not right, fix it in the playground. The toolbar above the map holds the edit modes, and **Map settings** opens the theme, colours, logo and layout options in the side panel, which also shows whatever you select:
+When the layout is close but not right, fix it in the playground. The toolbar above the map holds the edit modes, and **Map settings** opens the theme, colours, logo and layout options in the side panel, which also shows whatever you select.:
 
-- In **Select** mode, drag a section onto another grid cell to move it, or drag a selected section's right or bottom handle to make it span more cells. Each drag writes a `%%metro grid:` directive, so the fix lives in the `.mmd`.
+- In **Select** mode, drag a section onto another grid cell to move it, or drag a selected section's right or bottom edge to make it span more cells. Selecting a line lets you drag the lines into a new order, which is the order they stack in every bundle. Each of these edits the `.mmd` (a `%%metro grid:` directive, or the order of the `%%metro line:` lines), so the fix lives in the source.
 - In **Free edit** mode, drag section boxes, stations, ports, and route segments or bends wherever you want them, and reorder the lanes of a bundle (the new order holds along the whole run). **Fit box** and **Fit all boxes** tighten section boxes round their content, and **Fit canvas** trims the canvas to the map. The source does not change. The edits are saved with your draft, carried in share links, and drawn into SVG and PNG exports. Edits follow the map through a theme change: each keeps its adjustment relative to where the new theme's layout puts things, and lines settle onto the new lane spacing. **Save → Map with hand edits (.json)** downloads one file holding the map, its hand edits and any uploaded logos; `nf-metro render <file>.edits.json` renders it directly, or keep the `.mmd` in a pipeline repo and add `--edits <file>` to its `nf-metro render` command. Opening (or dropping) a downloaded `.edits.json` in the playground brings back its map with the hand edits in place, and any logos uploaded for it.
 
 **Save → Map with hand edits (.json)** saves an `.edits.json` file that holds the map, the engine's layout and your changes. To send someone the map with its hand edits, **Share link** carries them too. Render with it from the command line using `nf-metro render map.mmd --edits map.edits.json`. If the engine got your map wrong, **Report layout problem** and attach the file: it shows exactly what you expected.
+
+For more room, the **⤢** button gives the playground the whole browser window, over the site's header and sidebar, and from there **⛶** goes full screen. A playground link ending in `?full=1` opens straight into the full window.
 
 ## Bridge glyphs
 

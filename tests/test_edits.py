@@ -385,6 +385,17 @@ def test_render_editable_folds_gestures_and_reports(engine_plan):
     assert 'data-route-id="n1->n2:a"' in result["svg"]
 
 
+def test_render_editable_returns_the_engine_drawing_when_asked(engine_plan):
+    n2 = snapshot_geometry(engine_plan)["stations"]["n2"]
+    gesture = {"op": "move_station", "station": "n2", "after": [n2["x"], n2["y"] + 10]}
+    result = render_editable(engine_plan, [], [gesture], engine_svg=True)
+    plain = render_editable(engine_plan, engine_svg=True)
+    assert result["edits"]
+    assert result["engine_svg"] != result["svg"]
+    assert result["engine_svg"] == plain["svg"] == plain["engine_svg"]
+    assert "engine_svg" not in render_editable(engine_plan)
+
+
 def test_render_editable_omits_the_baseline_when_not_asked(engine_plan):
     result = render_editable(engine_plan, include_baseline=False)
     assert "baseline" not in result

@@ -599,6 +599,7 @@ def render_editable(
     include_baseline: bool = True,
     rebase: bool = True,
     anchor: Sequence[Mapping[str, Any]] | None = None,
+    engine_svg: bool = False,
 ) -> dict[str, Any]:
     """Render an engine plan with hand edits for the playground's editor.
 
@@ -611,7 +612,8 @@ def render_editable(
     JSON-ready data: the SVG, the canonical changeset, the edited geometry,
     the engine's geometry (``baseline``, when asked for), which edits were
     skipped or found drifted, which geometry rules the result breaks, and why
-    any gesture was refused.
+    any gesture was refused.  *engine_svg* also returns the engine's own
+    drawing (``engine_svg``), so the editor can show it without the edits.
     """
     from nf_metro.edits import (
         EditsFormatError,
@@ -635,12 +637,17 @@ def render_editable(
         except EditsFormatError as e:
             gesture_errors.append(str(e))
     plan, report = apply_edits(engine_plan, changeset)
-    svg = emit_render_plan(
-        plan, animate=plan.graph.animate, responsive=True, self_color_scheme=False
-    )
+
+    def drawn(p: RenderPlan) -> str:
+        svg = emit_render_plan(
+            p, animate=p.graph.animate, responsive=True, self_color_scheme=False
+        )
+        return apply_font_portability(svg, "embed")
+
+    svg = drawn(plan)
     geometry = snapshot_geometry(plan)
     payload: dict[str, Any] = {
-        "svg": apply_font_portability(svg, "embed"),
+        "svg": svg,
         "edits": [edit_to_json(e) for e in changeset],
         "geometry": geometry,
         "skipped": [
@@ -650,6 +657,8 @@ def render_editable(
         "rule_warnings": list(report.warnings),
         "gesture_errors": gesture_errors,
     }
+    if engine_svg:
+        payload["engine_svg"] = svg if plan is engine_plan else drawn(engine_plan)
     if include_baseline:
         payload["baseline"] = (
             geometry if plan is engine_plan else snapshot_geometry(engine_plan)

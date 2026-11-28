@@ -146,11 +146,14 @@ import { base } from "../site";
               <button id="btn-free-undo" title="Undo the last hand edit" disabled>Undo</button>
               <button id="btn-free-redo" title="Redo a hand edit" disabled>Redo</button>
               <button id="btn-free-reset" title="Clear every hand edit and show the engine's layout" disabled>Reset</button>
+              <button id="btn-engine-view" aria-pressed="false" title="Show the engine's layout without your hand edits, and back again; the edits are kept (E)">Engine layout</button>
               <button id="btn-fit-sections" title="Fit every section box to its content, with the engine's padding all round">Fit all boxes</button>
               <button id="btn-fit-canvas" aria-pressed="false" title="Fit the canvas to the content (click again to undo)">Fit canvas</button>
             </span>
             <span class="toolbar-end">
               <button id="btn-map-settings" class="map-settings-toggle" aria-pressed="false" title="Theme, colours, logo and layout options for the whole map">Map settings</button>
+              <button id="btn-screen" class="icon-btn hidden" aria-pressed="false" title="Fill the whole screen (Escape leaves)" aria-label="Full screen">⛶</button>
+              <button id="btn-full-window" class="icon-btn" aria-pressed="false" title="Fill the browser window, over the site header and sidebar (add ?full=1 to the link to open this way)" aria-label="Full window">⤢</button>
               <button id="btn-edit-help" class="help-btn" title="How the edit tools work (?)" aria-label="Help">?</button>
             </span>
           </div>
@@ -473,6 +476,24 @@ import { base } from "../site";
   html:has(#split) .page {
     height: 100vh;
     overflow: hidden;
+  }
+
+  /* Full window: the playground covers the site header and sidebar. */
+  html.nfm-full {
+    overflow: hidden;
+  }
+  html.nfm-full .header,
+  html.nfm-full .sidebar-pane,
+  html.nfm-full starlight-menu-button {
+    display: none;
+  }
+  html.nfm-full .nfm-playground {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+  }
+  html.nfm-full .CodeMirror-hints {
+    z-index: 101;
   }
 
   /* Hide the site footer; the playground is a full-height interactive tool */
@@ -1473,6 +1494,10 @@ import { base } from "../site";
     align-items: center;
     gap: 6px;
   }
+  .nfm-playground .icon-btn {
+    min-width: 28px;
+    padding: 4px 6px;
+  }
   .nfm-playground .help-btn {
     width: 28px;
     padding: 4px 0;
@@ -1979,6 +2004,9 @@ import { base } from "../site";
     fill-opacity: 0;
     stroke: none;
     pointer-events: all;
+  }
+  #preview.engine-view {
+    box-shadow: inset 0 0 0 3px #ffcb6b;
   }
   #preview .nfm-h-mark {
     pointer-events: none;

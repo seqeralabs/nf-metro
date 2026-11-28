@@ -114,6 +114,10 @@ let latestRenderId = 0;
 let queuedRender = null;
 const workerRequests = new Map();
 let lastSvg = "";
+// The engine's own drawing, returned only while the engine view is on;
+// lastSvg (what exports use) keeps the hand edits either way.
+let lastEngineSvg = "";
+let engineView = false;
 let nfMetroVersion = "";
 let buildSha = "";
 let draftTimer = null;
@@ -557,6 +561,7 @@ function currentOptions() {
     gestures: pendingGestures.slice(),
     have_plan: lastPlanKey,
     files: logoFilesSent === logoFilesVersion ? undefined : logoFiles,
+    engine_svg: engineView,
   };
 }
 
@@ -638,7 +643,8 @@ function handleRenderResult({ id, result: res, duration }) {
   el("route-layout").classList.remove("active");
   if (res.svg) {
     lastSvg = res.svg;
-    el("preview").innerHTML = res.svg;
+    lastEngineSvg = res.engine_svg || "";
+    el("preview").innerHTML = shownSvg();
     applyZoom();
   }
   const warnings =
@@ -1508,6 +1514,7 @@ function setMode(mode) {
   preview.classList.toggle("mode-free-edit", mode === "free-edit");
   el("free-edit-bar").classList.toggle("hidden", mode !== "free-edit");
   syncSourceForFreeEdit(mode);
+  if (mode !== "free-edit" && engineView) setEngineView(false);
   if (mode === "free-edit") {
     if (selection) freeSelected = freeSelectionFrom(selection);
     selection = null;
@@ -1586,6 +1593,7 @@ const MODE_HELP = [
       "Shift-click or Shift-drag to select several; arrow keys nudge the selection.",
       "Click a route for its bends and lane order.",
       "Cmd/Ctrl+Z undoes a hand edit and Cmd/Ctrl+Shift+Z redoes it.",
+      "Engine layout (or the E key) flips to the layout without your hand edits and back; the edits are kept.",
     ],
   ],
 ];
@@ -2067,7 +2075,53 @@ function editEscape() {
     setMode("select");
   } else if (selection) {
     clearSelection();
+  } else if (fullWindow()) {
+    setFullWindow(false);
   }
+}
+
+/* ---------------------------- full window ---------------------------- */
+
+// Full window covers the site's header and sidebar and is kept in the URL
+// (`?full=1`), so a reload or a shared link opens the same way. Browser full
+// screen needs a click, so it is a separate button shown only in full window.
+function fullWindow() {
+  return document.documentElement.classList.contains("nfm-full");
+}
+
+function setFullWindow(on) {
+  document.documentElement.classList.toggle("nfm-full", on);
+  el("btn-full-window").setAttribute("aria-pressed", String(on));
+  el("btn-screen").classList.toggle(
+    "hidden",
+    !on || !document.fullscreenEnabled,
+  );
+  const url = new URL(location.href);
+  if (on) url.searchParams.set("full", "1");
+  else url.searchParams.delete("full");
+  history.replaceState(history.state, "", url);
+  if (!on && document.fullscreenElement) document.exitFullscreen();
+  requestAnimationFrame(() => editor.refresh());
+}
+
+function toggleScreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+}
+
+function wireFullWindow() {
+  el("btn-full-window").addEventListener("click", () =>
+    setFullWindow(!fullWindow()),
+  );
+  el("btn-screen").addEventListener("click", toggleScreen);
+  document.addEventListener("fullscreenchange", () =>
+    el("btn-screen").setAttribute(
+      "aria-pressed",
+      String(Boolean(document.fullscreenElement)),
+    ),
+  );
+  const full = new URLSearchParams(location.search).get("full");
+  if (full !== null && full !== "0" && full !== "false") setFullWindow(true);
 }
 
 /* ------------------------------ free edit ------------------------------ */
@@ -2159,6 +2213,7 @@ function plural(n, word) {
 function sendGesture(gesture) {
   const gestures = Array.isArray(gesture) ? gesture : [gesture];
   if (!gestures.length) return Promise.resolve(freeEdits);
+  if (engineView) setEngineView(false);
   pendingGestures.push(...gestures);
   doRender();
   return new Promise((resolve) => gestureWaiters.push(resolve));
@@ -2213,6 +2268,7 @@ function pushUndo(stack, edits) {
 }
 
 function setFreeEdits(edits, { record = true } = {}) {
+  if (engineView) setEngineView(false);
   if (record) {
     pushUndo(editUndo, freeEdits);
     editRedo = [];
@@ -2628,6 +2684,7 @@ function drawOverlay() {
   svg.querySelector("#nfm-overlay")?.remove();
   if (!lastGeometry) return;
   const free = editMode === "free-edit";
+  if (free && engineView) return;
   if (!free && !(editMode === "select" && selection)) return;
   const g = svgEl("g", { id: "nfm-overlay" }, svg);
   const s = handleSize();
@@ -2919,6 +2976,7 @@ function onOverlayPointerDown(e) {
   const svg = previewSvg();
   if (!svg || e.button !== 0) return;
   const handle = e.target.closest("[data-h]");
+  if (editMode === "free-edit" && engineView) return;
   if (editMode === "free-edit") {
     const section =
       !handle &&
@@ -3463,6 +3521,7 @@ function selectInMarquee(drag, p) {
 /* ----------------------- free-edit clicks and keys --------------------- */
 
 function onFreeEditClick(e) {
+  if (engineView) return;
   const svg = previewSvg();
   const inside = svg && !e.shiftKey && sectionAt(svgPoint(svg, e));
   const hit =
@@ -3508,15 +3567,36 @@ function isTypingTarget(target) {
   );
 }
 
-// Arrow keys nudge the selection by half a station pitch; Shift moves a whole
-// pitch and Alt a single pixel.
-function onFreeEditKey(e) {
-  if (
-    editMode !== "free-edit" ||
-    !freeSelected.length ||
-    isTypingTarget(e.target)
-  )
+function shownSvg() {
+  return engineView && lastEngineSvg ? lastEngineSvg : lastSvg;
+}
+
+// Show the engine's layout in place of the hand-edited one; the edits stay
+// as they are and come back when the view is turned off.
+function setEngineView(on) {
+  engineView = on && editMode === "free-edit";
+  el("btn-engine-view").setAttribute("aria-pressed", String(engineView));
+  el("preview").classList.toggle("engine-view", engineView);
+  if (engineView && !lastEngineSvg) {
+    doRender();
     return;
+  }
+  if (!lastSvg) return;
+  el("preview").innerHTML = shownSvg();
+  applyZoom();
+  highlightSelection();
+}
+
+// Arrow keys nudge the selection by half a station pitch; Shift moves a whole
+// pitch and Alt a single pixel. E flips to the engine's layout and back.
+function onFreeEditKey(e) {
+  if (editMode !== "free-edit" || isTypingTarget(e.target)) return;
+  if (e.key.toLowerCase() === "e" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    setEngineView(!engineView);
+    return;
+  }
+  if (!freeSelected.length || engineView) return;
   const dir = {
     ArrowLeft: [-1, 0],
     ArrowRight: [1, 0],
@@ -4093,6 +4173,9 @@ function wireFreeEdit() {
   el("btn-free-undo").addEventListener("click", undoFreeEdit);
   el("btn-free-redo").addEventListener("click", redoFreeEdit);
   el("btn-free-reset").addEventListener("click", resetFreeEdits);
+  el("btn-engine-view").addEventListener("click", () =>
+    setEngineView(!engineView),
+  );
   el("btn-fit-canvas").addEventListener("click", () =>
     sendGesture({
       op: "fit_canvas",
@@ -4871,6 +4954,7 @@ function commandActions() {
     ],
     ["Report a layout problem", "Preview", reportFromFreeEdit],
     ["Fit map to view", "Preview", zoomFit],
+    ["Toggle full window", "Preview", () => setFullWindow(!fullWindow())],
     ["Share this map", "Export", shareLink],
     ["Download SVG", "Export", exportSvg],
     ["Download PNG", "Export", exportPng],
@@ -5128,6 +5212,7 @@ function wireControls() {
 
   wireFileDrop();
   wireEditTools();
+  wireFullWindow();
 }
 
 /* --------------------------- light / dark theme ----------------------- */

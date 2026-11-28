@@ -944,6 +944,9 @@ button:disabled {
   stroke: none;
   pointer-events: all;
 }
+#preview.engine-view {
+  box-shadow: inset 0 0 0 3px #ffcb6b;
+}
 #preview .nfm-h-mark {
   pointer-events: none;
 }
