@@ -2132,6 +2132,16 @@ function wireFullWindow() {
   if (full !== null && full !== "0" && full !== "false") setFullWindow(true);
 }
 
+// `?mode=<mode>` (for example `?mode=free-edit`) opens in that edit mode.
+function applyModeParam() {
+  const mode = new URLSearchParams(location.search).get("mode");
+  if (
+    mode &&
+    document.querySelector(`.mode-btn[data-mode="${CSS.escape(mode)}"]`)
+  )
+    setMode(mode);
+}
+
 /* ------------------------------ free edit ------------------------------ */
 
 // Free edit moves the rendered geometry by hand without touching the source.
@@ -4375,8 +4385,15 @@ async function loadEditsFromHash() {
   }
 }
 
+// A link made in free edit opens in free edit (`?mode=free-edit`).
 function _pageUrl(hash) {
-  return location.origin + location.pathname + location.search + hash;
+  const params = new URLSearchParams(location.search);
+  if (editMode === "free-edit") params.set("mode", "free-edit");
+  else params.delete("mode");
+  const search = params.toString();
+  return (
+    location.origin + location.pathname + (search ? "?" + search : "") + hash
+  );
 }
 
 async function compressedShareUrl(source = editor.getValue()) {
@@ -5221,6 +5238,7 @@ function wireControls() {
   wireFileDrop();
   wireEditTools();
   wireFullWindow();
+  applyModeParam();
 }
 
 /* --------------------------- light / dark theme ----------------------- */
