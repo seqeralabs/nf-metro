@@ -59,16 +59,29 @@ import { base } from "../site";
       </div>
       <div class="document-actions">
         <button id="btn-new" title="Start a new map">New</button>
-        <button id="btn-open" title="Open a .mmd or Nextflow DAG file">Open</button>
-        <input id="file-open" class="hidden" type="file" accept=".mmd,.mermaid,.txt,text/plain" />
+        <button id="btn-open" title="Open a .mmd, a Nextflow DAG, or an .edits.json file">Open</button>
+        <input id="file-open" class="hidden" type="file" accept=".mmd,.mermaid,.txt,.json,text/plain,application/json" />
         <button id="btn-convert" class="primary" title="Convert a Nextflow -with-dag Mermaid into a metro map">
           Import DAG
         </button>
+        <details class="menu" id="menu-save">
+          <summary title="Save the map">Save</summary>
+          <div class="menu-items">
+            <button id="btn-edits-download" title="The map source with its hand edits and logos, in one file (.edits.json)">Map with hand edits</button>
+            <button id="btn-save-mmd" title="The map source alone (.mmd)">Source only (.mmd)</button>
+            <button id="btn-edits-copy" title="Copy the map with its hand edits as JSON">Copy map with hand edits</button>
+            <button id="btn-copy-source" title="Copy the metro source">Copy source</button>
+          </div>
+        </details>
+        <details class="menu" id="menu-export">
+          <summary title="Export the rendered map">Export</summary>
+          <div class="menu-items">
+            <button id="btn-svg">SVG</button>
+            <button id="btn-png">PNG</button>
+          </div>
+        </details>
         <span class="command-sep"></span>
         <button id="btn-share">Share</button>
-        <button id="btn-svg">SVG</button>
-        <button id="btn-png">PNG</button>
-        <button id="btn-copy-source" title="Copy the metro source">Copy source</button>
         <button id="btn-commands" title="Open commands (Ctrl or Command + K)">Commands</button>
       </div>
       <div class="app-meta">
@@ -92,6 +105,7 @@ import { base } from "../site";
           <div class="history-actions">
             <button id="btn-undo" title="Undo (Ctrl or Command + Z)">Undo</button>
             <button id="btn-redo" title="Redo (Ctrl or Command + Shift + Z)">Redo</button>
+            <button id="btn-hide-source" class="ghost" title="Hide the source panel to give the map the full width">Hide ‹</button>
           </div>
         </div>
         <div class="pane-toolbar source-toolbar">
@@ -119,89 +133,35 @@ import { base } from "../site";
       </section>
 
       <section id="preview-pane">
-        <div class="pane-heading preview-heading">
-          <div>
-            <span class="pane-kicker">Preview</span>
-            <strong>Rendered map</strong>
-          </div>
-          <div class="preview-tabs" role="tablist" aria-label="Preview controls">
-            <button class="preview-tab active" data-panel="style" role="tab" aria-selected="true">Style</button>
-            <button class="preview-tab" data-panel="layout" role="tab" aria-selected="false">Layout</button>
-            <button class="preview-tab" data-panel="inspect" role="tab" aria-selected="false">Edit</button>
-          </div>
-        </div>
 
-        <div class="preview-control-rail" aria-label="Preview controls">
-        <div id="panel-style" class="control-panel active">
-          <div class="control-row">
-            <span class="control-title">Style</span>
-            <label>Theme
-              <select id="opt-theme">
-                <option value="default">Default</option>
-                <option value="seqera">Seqera</option>
-                <option value="london-tube">London tube</option>
-                <option value="nyc-subway">NYC subway</option>
-                <option value="paris-metro">Paris metro</option>
-                <option value="tokyo-metro">Tokyo metro</option>
-                <option value="washington-metro">Washington metro</option>
-              </select>
-            </label>
-            <label>Mode
-              <select id="opt-mode">
-                <option value="dark">dark</option>
-                <option value="light">light</option>
-              </select>
-            </label>
-            <label class="check"><input type="checkbox" id="opt-animate" /> Animate</label>
-            <label class="check"><input type="checkbox" id="opt-directional" /> Chevrons</label>
-            <span class="sep"></span>
-            <span class="group-label">Lines</span>
-            <div id="line-colors" class="swatches"></div>
-          </div>
-        </div>
-
-        <div id="panel-layout" class="control-panel" hidden>
-          <details id="advanced" class="advanced" open>
-            <summary>Layout controls</summary>
-            <div class="control-row advanced-controls">
-              <span class="control-title">Layout</span>
-              <label>Line spread
-                <select id="opt-line-spread"><option value="">auto</option><option value="bundle">bundle</option><option value="centered">centered</option><option value="rails">rails</option></select>
-              </label>
-              <label>Diamonds
-                <select id="opt-diamond-style"><option value="">auto</option><option value="straight">straight</option><option value="symmetric">symmetric</option></select>
-              </label>
-              <label>Line order
-                <select id="opt-line-order"><option value="">auto</option><option value="definition">definition</option><option value="span">span</option></select>
-              </label>
-              <label class="check"><input type="checkbox" id="opt-compact-offsets" /> Compact offsets</label>
-              <label class="check"><input type="checkbox" id="opt-center-ports" /> Centre ports</label>
-              <label class="check"><input type="checkbox" id="opt-debug" /> Debug geometry</label>
-              <label>Line gap <input type="number" id="opt-track-gap" min="0" max="3" step="0.5" placeholder="1.0" /></label>
-              <label>Font scale <input type="number" id="opt-font-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
-              <label>Stroke scale <input type="number" id="opt-stroke-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
-              <label>Fold cols <input type="number" id="opt-fold-threshold" min="1" step="1" placeholder="auto" /></label>
-              <label>X-spacing <input type="number" id="opt-x-spacing" min="1" step="10" placeholder="auto" /></label>
-              <label>Y-spacing <input type="number" id="opt-y-spacing" min="1" step="10" placeholder="auto" /></label>
-            </div>
-          </details>
-        </div>
-
-        <div id="panel-inspect" class="control-panel" hidden>
+        <div class="preview-control-rail" aria-label="Edit tools">
           <div class="control-row edit-toolbar">
-            <span class="control-title">Edit map</span>
             <button class="mode-btn" data-mode="select" aria-pressed="true" title="Select an element to inspect or edit it">Select</button>
             <button class="mode-btn" data-mode="add-station" aria-pressed="false" title="Click a section to add a station to it">Add station</button>
             <button class="mode-btn" data-mode="add-edge" aria-pressed="false" title="Click a source station, then a target, to connect them">Connect</button>
             <button id="btn-add-section" title="Add a new section">Add section</button>
-            <span class="sep"></span>
-            <span id="edit-hint" class="muted small">Click an element to select it.</span>
+            <button class="mode-btn" data-mode="free-edit" aria-pressed="false" title="Move the drawn layout by hand without changing the source">Free edit</button>
+            <span id="free-edit-bar" class="free-edit-bar hidden">
+              <span class="sep"></span>
+              <span id="free-edit-count" class="muted small">0 hand edits</span>
+              <button id="btn-free-undo" title="Undo the last hand edit" disabled>Undo</button>
+              <button id="btn-free-redo" title="Redo a hand edit" disabled>Redo</button>
+              <button id="btn-free-reset" title="Clear every hand edit and show the engine's layout" disabled>Reset</button>
+              <button id="btn-fit-sections" title="Fit every section box to its content, with the engine's padding all round">Fit all boxes</button>
+              <button id="btn-fit-canvas" aria-pressed="false" title="Fit the canvas to the content (click again to undo)">Fit canvas</button>
+            </span>
+            <span class="toolbar-end">
+              <button id="btn-map-settings" class="map-settings-toggle" aria-pressed="false" title="Theme, colours, logo and layout options for the whole map">Map settings</button>
+              <button id="btn-edit-help" class="help-btn" title="How the edit tools work (?)" aria-label="Help">?</button>
+            </span>
           </div>
-        </div>
+          <div id="edit-hint" class="muted small edit-hint hidden"></div>
         </div>
 
         <div class="canvas-shell" id="drop-target">
+          <button id="btn-show-source" class="show-source hidden" title="Show the source panel">› Source</button>
           <div id="stale-preview" class="stale-preview hidden">Showing the previous render</div>
+          <div id="free-edit-status" class="free-edit-status hidden" role="status"></div>
           <div id="preview"></div>
           <div class="drop-invitation hidden" id="drop-invitation">Drop a .mmd file or Nextflow DAG</div>
         </div>
@@ -223,9 +183,62 @@ import { base } from "../site";
         >
           <div class="prop-head">
             <span id="prop-kind" class="prop-kind"></span>
-            <button id="prop-close" class="ghost" title="Deselect">×</button>
+            <button id="prop-close" class="ghost" title="Close">×</button>
           </div>
           <div id="prop-body"></div>
+          <div id="map-settings" class="map-settings hidden">
+            <section class="settings-group">
+              <h3>Style</h3>
+              <label>Theme
+                <select id="opt-theme">
+                  <option value="default">Default</option>
+                  <option value="seqera">Seqera</option>
+                  <option value="london-tube">London tube</option>
+                  <option value="nyc-subway">NYC subway</option>
+                  <option value="paris-metro">Paris metro</option>
+                  <option value="tokyo-metro">Tokyo metro</option>
+                  <option value="washington-metro">Washington metro</option>
+                </select>
+              </label>
+              <label>Mode
+                <select id="opt-mode">
+                  <option value="dark">dark</option>
+                  <option value="light">light</option>
+                </select>
+              </label>
+              <button id="btn-style-logo" title="Add or change the map's logo">Logo…</button>
+              <label class="check"><input type="checkbox" id="opt-animate" /> Animate</label>
+              <label class="check"><input type="checkbox" id="opt-directional" /> Chevrons</label>
+              <span class="group-label">Line colours</span>
+              <div id="line-colors" class="swatches"></div>
+            </section>
+            <details id="advanced" class="settings-group advanced">
+              <summary>Layout</summary>
+              <label>Line spread
+                <select id="opt-line-spread"><option value="">auto</option><option value="bundle">bundle</option><option value="centered">centered</option><option value="rails">rails</option></select>
+              </label>
+              <label>Diamonds
+                <select id="opt-diamond-style"><option value="">auto</option><option value="straight">straight</option><option value="symmetric">symmetric</option></select>
+              </label>
+              <label>Line order
+                <select id="opt-line-order"><option value="">auto</option><option value="definition">definition</option><option value="span">span</option></select>
+              </label>
+              <label class="check"><input type="checkbox" id="opt-compact-offsets" /> Compact offsets</label>
+              <label class="check"><input type="checkbox" id="opt-center-ports" /> Centre ports</label>
+              <label class="check"><input type="checkbox" id="opt-debug" /> Debug geometry</label>
+              <label>Line gap <input type="number" id="opt-track-gap" min="0" max="3" step="0.5" placeholder="1.0" /></label>
+              <label>Font scale <input type="number" id="opt-font-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
+              <label>Stroke scale <input type="number" id="opt-stroke-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
+              <label>Fold cols <input type="number" id="opt-fold-threshold" min="1" step="1" placeholder="auto" /></label>
+              <label>X-spacing <input type="number" id="opt-x-spacing" min="1" step="10" placeholder="auto" /></label>
+              <label>Y-spacing <input type="number" id="opt-y-spacing" min="1" step="10" placeholder="auto" /></label>
+            </details>
+            <section id="hand-edit-settings" class="settings-group">
+              <h3>Hand edits</h3>
+              <input id="free-edit-comment" type="text" placeholder="What looked wrong? (saved with the edits)" />
+              <button id="btn-edits-report" title="Report the layout problem on GitHub">Report layout problem</button>
+            </section>
+          </div>
         </aside>
 
         <div
@@ -350,6 +363,22 @@ import { base } from "../site";
     </div>
 
     <div
+      id="help-modal"
+      class="modal-overlay hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="help-title"
+    >
+      <div class="modal help-modal">
+        <h2 id="help-title">Edit tools</h2>
+        <div id="help-body" class="help-body"></div>
+        <div class="modal-actions">
+          <button id="help-close">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div
       id="logo-modal"
       class="modal-overlay hidden"
       role="dialog"
@@ -359,18 +388,36 @@ import { base } from "../site";
       <div class="modal">
         <h2 id="logo-title">Attach a logo</h2>
         <p class="muted small">
-          Embeds the image directly into the
-          <code>%%metro logo:</code> directive as inline data, so it travels
-          with the map text. The playground runs entirely in your browser and
-          cannot read a logo file from your computer's disk by path.
+          Give the path the logo will have in your repo, relative to the
+          <code>.mmd</code> (for example
+          <code>../docs/images/logo_light.png</code>). The map keeps that path,
+          so <code>nf-metro render</code> in the repo picks up the real file;
+          here the uploaded image stands in at that path, and a path with no
+          upload shows a placeholder. Leave the path empty to embed the image in
+          the map text instead.
         </p>
-        <label for="logo-file">Image file</label>
+        <label for="logo-file">Logo image</label>
         <input
           type="file"
           id="logo-file"
           accept="image/png,image/svg+xml,image/jpeg,image/gif,image/webp"
         />
+        <label for="logo-path">Path in your repo</label>
+        <input type="text" id="logo-path" placeholder="../docs/images/logo_light.png" />
         <img id="logo-preview" class="logo-preview hidden" alt="Logo preview" />
+        <label for="logo-file-dark">Dark-mode variant (optional)</label>
+        <input
+          type="file"
+          id="logo-file-dark"
+          accept="image/png,image/svg+xml,image/jpeg,image/gif,image/webp"
+        />
+        <label for="logo-path-dark">Dark variant path in your repo</label>
+        <input type="text" id="logo-path-dark" placeholder="../docs/images/logo_dark.png" />
+        <img
+          id="logo-preview-dark"
+          class="logo-preview hidden"
+          alt="Dark logo preview"
+        />
         <div id="logo-warn" class="hidden modal-error">
           This image is large; embedding it will make the map source (and any
           share link) much bigger. A small logo (under ~50&nbsp;KB) works
@@ -1062,7 +1109,8 @@ import { base } from "../site";
     border-radius: 6px;
   }
 
-  .mode-btn[aria-pressed="true"] {
+  .mode-btn[aria-pressed="true"],
+  #btn-fit-canvas[aria-pressed="true"] {
     background: var(--accent) !important;
     border-color: var(--accent) !important;
     color: #02120f !important;
@@ -1308,8 +1356,7 @@ import { base } from "../site";
     50% { box-shadow: 0 0 0 5px color-mix(in srgb, #8b6fcf 20%, transparent); }
   }
   .document-actions,
-  .history-actions,
-  .preview-tabs {
+  .history-actions {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1379,37 +1426,112 @@ import { base } from "../site";
     white-space: nowrap;
   }
   .source-help:hover { color: var(--accent); }
-  .preview-tabs {
-    padding: 3px;
+  .menu {
+    position: relative;
+  }
+  .menu > summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-2);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .menu > summary::-webkit-details-marker { display: none; }
+  .menu > summary::after { content: " ▾"; color: var(--muted); }
+  .menu[open] > summary { border-color: var(--accent); }
+  .menu-items {
+    position: fixed;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 200px;
+    margin-top: 4px;
+    padding: 4px;
     border: 1px solid var(--border);
     border-radius: 8px;
-    background: var(--bg);
+    background: var(--panel);
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
   }
-  .nfm-playground .preview-tab {
+  .nfm-playground .menu-items button {
+    text-align: left;
     border: 0;
-    padding: 4px 9px;
     background: transparent;
   }
-  .nfm-playground .preview-tab.active {
+  .nfm-playground .menu-items button:hover:not(:disabled) {
     background: var(--panel-2);
+  }
+  .nfm-playground .map-settings-toggle[aria-pressed="true"] {
+    border-color: var(--accent);
     color: var(--accent);
   }
-  .control-panel {
-    min-height: 48px;
-    background: var(--panel);
-    border-right: 1px solid var(--border);
+  .edit-hint {
+    padding: 0 12px 6px;
   }
+  .toolbar-end {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .nfm-playground .help-btn {
+    width: 28px;
+    padding: 4px 0;
+    border-radius: 50%;
+  }
+  .help-body h3 {
+    margin: 12px 0 4px;
+    color: var(--accent);
+    font-size: 13px;
+  }
+  .help-body ul {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .map-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .settings-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .settings-group h3,
+  .settings-group > summary {
+    margin: 0;
+    color: var(--accent);
+    font: 700 10px/1.4 "SF Mono", Menlo, monospace;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    cursor: default;
+  }
+  .settings-group > summary { cursor: pointer; }
+  .settings-group label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .settings-group label.check { justify-content: flex-start; }
+  .settings-group input[type="number"],
+  .settings-group select { max-width: 130px; }
+  .prop-panel.map-mode { width: 280px; }
   .preview-control-rail {
     display: block;
     flex: 0 0 auto;
     border-bottom: 1px solid var(--border);
     background: var(--panel);
   }
-  .preview-control-rail .control-panel {
-    border-right: 0;
-    border-bottom: 0;
-  }
-  .preview-control-rail .control-panel[hidden] { display: none; }
   .preview-control-rail .control-row {
     flex-wrap: wrap;
     min-height: 44px;
@@ -1439,8 +1561,12 @@ import { base } from "../site";
     white-space: nowrap;
   }
   .control-row.edit-toolbar { border: 0; }
-  .advanced { border: 0; }
-  .advanced > summary { display: none; }
+  .free-edit-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
   .canvas-shell {
     position: relative;
     flex: 1;
@@ -1695,12 +1821,6 @@ import { base } from "../site";
     }
     .source-toolbar::-webkit-scrollbar,
     .control-row::-webkit-scrollbar { display: none; }
-    .preview-heading { align-items: center; }
-    .preview-heading > div:first-child { display: none; }
-    .preview-tabs { width: 100%; }
-    .preview-tab { flex: 1; min-height: 34px; }
-    .control-panel { min-height: 49px; }
-    .advanced .advanced-controls { flex-wrap: nowrap; }
     .start-options { grid-template-columns: 1fr; }
     .nfm-playground .start-option { min-height: 96px; }
     .modal-overlay { padding: 12px; }
@@ -1708,5 +1828,293 @@ import { base } from "../site";
     .status-bar { padding-inline: 9px; }
     #runtime-version { display: none; }
     #error { grid-template-columns: 1fr; }
+  }
+  /* Free edit and grid-drag overlay, drawn in the map's own SVG units. */
+  #preview.mode-free-edit [data-route-id] {
+    cursor: pointer;
+  }
+  #preview .nfm-h {
+    fill: var(--accent);
+    stroke: #02120f;
+    stroke-width: 0.6;
+    vector-effect: non-scaling-stroke;
+    cursor: grab;
+  }
+  #preview .nfm-h-section {
+    fill: none;
+    stroke: transparent;
+    pointer-events: stroke;
+    vector-effect: none;
+    cursor: move;
+  }
+  #preview .nfm-h-section:hover,
+  #preview .nfm-h-section.nfm-h-selected {
+    stroke: var(--accent);
+    stroke-opacity: 0.35;
+  }
+  #preview .nfm-h-station {
+    fill-opacity: 0.25;
+    stroke: var(--accent);
+    stroke-width: 1.5;
+  }
+  #preview .nfm-h-port {
+    fill: #ffcb6b;
+  }
+  #preview .nfm-h-segment {
+    fill: #ffffff;
+    stroke: var(--accent);
+    stroke-width: 1.5;
+  }
+  #preview .nfm-h-vertex {
+    fill: var(--accent);
+  }
+  #preview .nfm-h-resize {
+    fill: #ffffff;
+    stroke: var(--accent);
+    stroke-width: 1.5;
+  }
+  #preview .nfm-h-resize[data-edge="e"],
+  #preview .nfm-h-resize[data-edge="w"] {
+    cursor: ew-resize;
+  }
+  #preview .nfm-h-resize[data-edge="n"],
+  #preview .nfm-h-resize[data-edge="s"] {
+    cursor: ns-resize;
+  }
+  #preview .nfm-h-resize[data-edge="nw"],
+  #preview .nfm-h-resize[data-edge="se"] {
+    cursor: nwse-resize;
+  }
+  #preview .nfm-h-resize[data-edge="ne"],
+  #preview .nfm-h-resize[data-edge="sw"] {
+    cursor: nesw-resize;
+  }
+  #preview .nfm-h-selected {
+    fill: #ffcb6b;
+  }
+  #preview .nfm-h-section.nfm-h-selected {
+    fill: none;
+    stroke: #ffcb6b;
+    stroke-opacity: 0.6;
+  }
+  .prop-grid.prop-grid-dense {
+    gap: 4px;
+  }
+  .prop-grid.prop-grid-dense input[type="number"] {
+    min-width: 0;
+    padding-left: 4px;
+    padding-right: 2px;
+    font-size: 0.75rem;
+  }
+  #split.source-hidden {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #split.source-hidden #editor-pane {
+    display: none;
+  }
+  #preview .nfm-h-station.nfm-h-selected {
+    fill: #ffcb6b;
+    fill-opacity: 0.85;
+    stroke: #ff9e3b;
+    stroke-width: 2.5;
+  }
+  #preview .nfm-h-port.nfm-h-selected {
+    fill: #ff9e3b;
+    stroke-width: 2.5;
+  }
+  #preview .nfm-marquee {
+    fill: var(--accent);
+    fill-opacity: 0.08;
+    stroke: var(--accent);
+    stroke-dasharray: 4 3;
+    pointer-events: none;
+  }
+  #preview .nfm-guide {
+    stroke: #ff4fa3;
+    stroke-dasharray: 6 4;
+    pointer-events: none;
+  }
+  .lane-row {
+    cursor: grab;
+    padding: 3px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+  }
+  .lane-row.dragging {
+    opacity: 0.4;
+  }
+  .lane-row.drop-target {
+    border-color: var(--accent);
+  }
+  .lane-swatch {
+    display: inline-block;
+    width: 18px;
+    height: 4px;
+    border-radius: 2px;
+    background: currentColor;
+  }
+  .show-source {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 4;
+  }
+  #preview .nfm-h-junction {
+    fill: #b48cff;
+    stroke: #2b1a4a;
+    stroke-width: 1;
+  }
+  #preview .nfm-h-junction.nfm-h-selected {
+    fill: #ffcb6b;
+    stroke: #ff9e3b;
+    stroke-width: 2.5;
+  }
+  #preview .nfm-grid {
+    pointer-events: none;
+  }
+  #preview .nfm-grid-dot {
+    fill: var(--muted, #7a8899);
+    fill-opacity: 0.55;
+  }
+  #preview .nfm-h-edge {
+    fill: var(--accent);
+    fill-opacity: 0;
+    stroke: none;
+    pointer-events: all;
+  }
+  #preview .nfm-h-edge:hover {
+    fill-opacity: 0.35;
+  }
+  #preview [data-h="section-resize"][data-edge="e"],
+  #preview [data-h="section-resize"][data-edge="w"] {
+    cursor: ew-resize;
+  }
+  #preview [data-h="section-resize"][data-edge="n"],
+  #preview [data-h="section-resize"][data-edge="s"] {
+    cursor: ns-resize;
+  }
+  #preview [data-h="section-resize"][data-edge="nw"],
+  #preview [data-h="section-resize"][data-edge="se"] {
+    cursor: nwse-resize;
+  }
+  #preview [data-h="section-resize"][data-edge="ne"],
+  #preview [data-h="section-resize"][data-edge="sw"] {
+    cursor: nesw-resize;
+  }
+  #preview .nfm-section-outline {
+    fill: none;
+    stroke: #ffcb6b;
+    stroke-dasharray: 6 4;
+    pointer-events: none;
+  }
+  #preview.mode-free-edit [data-section-id]:not(rect):not([data-station-id]) {
+    cursor: move;
+  }
+  .lane-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--panel-2, rgba(127, 127, 127, 0.08));
+    border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+  }
+  .lane-row:hover {
+    border-color: var(--accent);
+  }
+  .lane-grip {
+    cursor: grab;
+    opacity: 0.6;
+    font-size: 0.9rem;
+  }
+  .lane-name {
+    flex: 1;
+  }
+  .lane-row button {
+    padding: 0 6px;
+    min-width: 0;
+    line-height: 1.4;
+  }
+  #preview .nfm-h-legend {
+    fill: var(--accent);
+    fill-opacity: 0;
+    stroke: var(--accent);
+    stroke-opacity: 0;
+    stroke-dasharray: 5 4;
+    pointer-events: all;
+    cursor: move;
+  }
+  #preview .nfm-h-legend:hover,
+  #preview .nfm-h-legend.nfm-h-selected {
+    fill-opacity: 0.08;
+    stroke-opacity: 0.8;
+  }
+  #preview .nfm-route-trace {
+    fill: none;
+    stroke: var(--accent);
+    stroke-dasharray: 4 3;
+    pointer-events: none;
+  }
+  #preview .nfm-ghost {
+    fill: none;
+    stroke: #ffcb6b;
+    stroke-dasharray: 6 4;
+    pointer-events: none;
+  }
+  #preview .nfm-grid-track {
+    fill: none;
+    stroke: var(--accent);
+    stroke-opacity: 0.35;
+    stroke-dasharray: 4 4;
+    pointer-events: none;
+  }
+  #preview .nfm-grid-target {
+    fill: var(--accent);
+    fill-opacity: 0.15;
+    stroke: var(--accent);
+    pointer-events: none;
+  }
+  #preview svg {
+    touch-action: none;
+  }
+
+  .free-edit-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .free-edit-bar input[type="text"] {
+    flex: 1 1 14rem;
+    min-width: 10rem;
+  }
+  .free-edit-status {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
+    max-width: min(90%, 40rem);
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--accent);
+    background: var(--panel, #10181c);
+    font-size: 0.8rem;
+  }
+  .lane-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .lane-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .lane-row span {
+    flex: 1;
+    font-family: var(--mono, monospace);
+    font-size: 0.8rem;
+  }
+  .lane-flips {
+    display: flex;
+    gap: 4px;
+    margin-top: 4px;
   }
 </style>

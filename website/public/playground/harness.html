@@ -64,6 +64,13 @@
       <main id="split">
         <section id="editor-pane">
           <div class="pane-toolbar">
+            <button
+              id="btn-hide-source"
+              class="ghost"
+              title="Hide the source panel to give the map the full width"
+            >
+              Hide ‹
+            </button>
             <label
               >Load
               <select id="example-select">
@@ -122,6 +129,9 @@
                 <option value="light">light</option>
               </select>
             </label>
+            <button id="btn-style-logo" title="Add or change the map's logo">
+              Logo
+            </button>
             <label class="check"
               ><input type="checkbox" id="opt-animate" /> Animate</label
             >
@@ -139,6 +149,7 @@
 
           <div class="pane-toolbar">
             <span class="group-label">Export</span>
+            <button id="btn-save-mmd">Source only (.mmd)</button>
             <button id="btn-svg">SVG</button>
             <button id="btn-png">PNG</button>
             <button id="btn-share">Share link</button>
@@ -285,14 +296,93 @@
             <button id="btn-add-section" title="Add a new section">
               + Section
             </button>
+            <button
+              class="mode-btn"
+              data-mode="free-edit"
+              aria-pressed="false"
+              title="Move the drawn layout by hand without changing the source"
+            >
+              Free edit
+            </button>
+            <button id="btn-map-settings" aria-pressed="false">
+              Map settings
+            </button>
+            <button id="btn-edit-help" aria-label="Help">?</button>
             <span class="sep"></span>
             <span id="edit-hint" class="muted small"
               >Click an element to select it.</span
             >
           </div>
+          <div id="free-edit-bar" class="control-row free-edit-bar hidden">
+            <span id="free-edit-count" class="muted small">0 hand edits</span>
+            <button id="btn-free-undo" title="Undo the last hand edit" disabled>
+              Undo
+            </button>
+            <button id="btn-free-redo" title="Redo a hand edit" disabled>
+              Redo
+            </button>
+            <button
+              id="btn-free-reset"
+              title="Clear every hand edit and show the engine's layout"
+              disabled
+            >
+              Reset
+            </button>
+            <button
+              id="btn-fit-sections"
+              title="Fit every section box to its content, with the engine's padding all round"
+            >
+              Fit all boxes
+            </button>
+            <button
+              id="btn-fit-canvas"
+              aria-pressed="false"
+              title="Fit the canvas to the content (click again to undo)"
+            >
+              Fit canvas
+            </button>
+            <span class="sep"></span>
+            <input
+              id="free-edit-comment"
+              type="text"
+              placeholder="What looked wrong? (saved in the edits file)"
+            />
+            <button
+              id="btn-edits-download"
+              title="Download the edits file (.edits.json)"
+              disabled
+            >
+              Download edits
+            </button>
+            <button
+              id="btn-edits-copy"
+              title="Copy the edits file as JSON"
+              disabled
+            >
+              Copy edits
+            </button>
+            <button
+              id="btn-edits-report"
+              title="Report the layout problem on GitHub"
+            >
+              Report layout problem
+            </button>
+          </div>
 
           <div id="drop-target">
+            <button
+              id="btn-show-source"
+              class="show-source hidden"
+              title="Show the source panel"
+            >
+              › Source
+            </button>
             <div id="stale-preview" class="hidden"></div>
+            <div
+              id="free-edit-status"
+              class="free-edit-status hidden"
+              role="status"
+            ></div>
             <div id="preview"></div>
             <div id="drop-invitation" class="hidden"></div>
           </div>
@@ -314,9 +404,12 @@
           >
             <div class="prop-head">
               <span id="prop-kind" class="prop-kind"></span>
-              <button id="prop-close" class="ghost" title="Deselect">×</button>
+              <button id="prop-close" class="ghost" title="Close">×</button>
             </div>
             <div id="prop-body"></div>
+            <div id="map-settings" class="hidden">
+              <div id="hand-edit-settings"></div>
+            </div>
           </aside>
 
           <div
@@ -434,6 +527,12 @@
         </div>
       </div>
 
+      <div id="help-modal" class="modal-overlay hidden" role="dialog">
+        <div class="modal">
+          <div id="help-body"></div>
+          <button id="help-close">Close</button>
+        </div>
+      </div>
       <div
         id="logo-modal"
         class="modal-overlay hidden"
@@ -444,21 +543,47 @@
         <div class="modal">
           <h2 id="logo-title">Attach a logo</h2>
           <p class="muted small">
-            Embeds the image directly into the
-            <code>%%metro logo:</code> directive as inline data, so it travels
-            with the map text. The playground runs entirely in your browser and
-            cannot read a logo file from your computer's disk by path.
+            Give the path the logo will have in your repo, relative to the
+            <code>.mmd</code> (for example
+            <code>../docs/images/logo_light.png</code>). The map keeps that
+            path, so <code>nf-metro render</code> in the repo picks up the real
+            file; here the uploaded image stands in at that path, and a path
+            with no upload shows a placeholder. Leave the path empty to embed
+            the image in the map text instead.
           </p>
-          <label for="logo-file">Image file</label>
+          <label for="logo-file">Logo image</label>
           <input
             type="file"
             id="logo-file"
             accept="image/png,image/svg+xml,image/jpeg,image/gif,image/webp"
           />
+          <label for="logo-path">Path in your repo</label>
+          <input
+            type="text"
+            id="logo-path"
+            placeholder="../docs/images/logo_light.png"
+          />
           <img
             id="logo-preview"
             class="logo-preview hidden"
             alt="Logo preview"
+          />
+          <label for="logo-file-dark">Dark-mode variant (optional)</label>
+          <input
+            type="file"
+            id="logo-file-dark"
+            accept="image/png,image/svg+xml,image/jpeg,image/gif,image/webp"
+          />
+          <label for="logo-path-dark">Dark variant path in your repo</label>
+          <input
+            type="text"
+            id="logo-path-dark"
+            placeholder="../docs/images/logo_dark.png"
+          />
+          <img
+            id="logo-preview-dark"
+            class="logo-preview hidden"
+            alt="Dark logo preview"
           />
           <div id="logo-warn" class="hidden modal-error">
             This image is large; embedding it will make the map source (and any

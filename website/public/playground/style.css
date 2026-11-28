@@ -575,7 +575,8 @@ button:disabled {
   border-radius: 6px;
 }
 
-.mode-btn[aria-pressed="true"] {
+.mode-btn[aria-pressed="true"],
+#btn-fit-canvas[aria-pressed="true"] {
   background: var(--accent);
   border-color: var(--accent);
   color: #02120f;
@@ -789,4 +790,293 @@ button:disabled {
   #editor-pane {
     border-right: none;
   }
+}
+
+/* Free edit and grid-drag overlay, drawn in the map's own SVG units. */
+#preview.mode-free-edit [data-route-id] {
+  cursor: pointer;
+}
+#preview .nfm-h {
+  fill: var(--accent);
+  stroke: #02120f;
+  stroke-width: 0.6;
+  vector-effect: non-scaling-stroke;
+  cursor: grab;
+}
+#preview .nfm-h-section {
+  fill: none;
+  stroke: transparent;
+  pointer-events: stroke;
+  vector-effect: none;
+  cursor: move;
+}
+#preview .nfm-h-section:hover,
+#preview .nfm-h-section.nfm-h-selected {
+  stroke: var(--accent);
+  stroke-opacity: 0.35;
+}
+#preview .nfm-h-station {
+  fill-opacity: 0.25;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+#preview .nfm-h-port {
+  fill: #ffcb6b;
+}
+#preview .nfm-h-segment {
+  fill: #ffffff;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+#preview .nfm-h-vertex {
+  fill: var(--accent);
+}
+#preview .nfm-h-resize {
+  fill: #ffffff;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+#preview .nfm-h-resize[data-edge="e"],
+#preview .nfm-h-resize[data-edge="w"] {
+  cursor: ew-resize;
+}
+#preview .nfm-h-resize[data-edge="n"],
+#preview .nfm-h-resize[data-edge="s"] {
+  cursor: ns-resize;
+}
+#preview .nfm-h-resize[data-edge="nw"],
+#preview .nfm-h-resize[data-edge="se"] {
+  cursor: nwse-resize;
+}
+#preview .nfm-h-resize[data-edge="ne"],
+#preview .nfm-h-resize[data-edge="sw"] {
+  cursor: nesw-resize;
+}
+#preview .nfm-h-selected {
+  fill: #ffcb6b;
+}
+#preview .nfm-h-section.nfm-h-selected {
+  fill: none;
+  stroke: #ffcb6b;
+  stroke-opacity: 0.6;
+}
+.prop-grid.prop-grid-dense {
+  gap: 4px;
+}
+.prop-grid.prop-grid-dense input[type="number"] {
+  min-width: 0;
+  padding-left: 4px;
+  padding-right: 2px;
+  font-size: 0.75rem;
+}
+#split.source-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+#split.source-hidden #editor-pane {
+  display: none;
+}
+#preview .nfm-h-station.nfm-h-selected {
+  fill: #ffcb6b;
+  fill-opacity: 0.85;
+  stroke: #ff9e3b;
+  stroke-width: 2.5;
+}
+#preview .nfm-h-port.nfm-h-selected {
+  fill: #ff9e3b;
+  stroke-width: 2.5;
+}
+#preview .nfm-marquee {
+  fill: var(--accent);
+  fill-opacity: 0.08;
+  stroke: var(--accent);
+  stroke-dasharray: 4 3;
+  pointer-events: none;
+}
+#preview .nfm-guide {
+  stroke: #ff4fa3;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+.lane-row {
+  cursor: grab;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+}
+.lane-row.dragging {
+  opacity: 0.4;
+}
+.lane-row.drop-target {
+  border-color: var(--accent);
+}
+.lane-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.show-source {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 4;
+}
+#preview .nfm-h-junction {
+  fill: #b48cff;
+  stroke: #2b1a4a;
+  stroke-width: 1;
+}
+#preview .nfm-h-junction.nfm-h-selected {
+  fill: #ffcb6b;
+  stroke: #ff9e3b;
+  stroke-width: 2.5;
+}
+#preview .nfm-grid {
+  pointer-events: none;
+}
+#preview .nfm-grid-dot {
+  fill: var(--muted, #7a8899);
+  fill-opacity: 0.55;
+}
+#preview .nfm-h-edge {
+  fill: var(--accent);
+  fill-opacity: 0;
+  stroke: none;
+  pointer-events: all;
+}
+#preview .nfm-h-edge:hover {
+  fill-opacity: 0.35;
+}
+#preview [data-h="section-resize"][data-edge="e"],
+#preview [data-h="section-resize"][data-edge="w"] {
+  cursor: ew-resize;
+}
+#preview [data-h="section-resize"][data-edge="n"],
+#preview [data-h="section-resize"][data-edge="s"] {
+  cursor: ns-resize;
+}
+#preview [data-h="section-resize"][data-edge="nw"],
+#preview [data-h="section-resize"][data-edge="se"] {
+  cursor: nwse-resize;
+}
+#preview [data-h="section-resize"][data-edge="ne"],
+#preview [data-h="section-resize"][data-edge="sw"] {
+  cursor: nesw-resize;
+}
+#preview .nfm-section-outline {
+  fill: none;
+  stroke: #ffcb6b;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+#preview.mode-free-edit [data-section-id]:not(rect):not([data-station-id]) {
+  cursor: move;
+}
+.lane-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--panel-2, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
+}
+.lane-row:hover {
+  border-color: var(--accent);
+}
+.lane-grip {
+  cursor: grab;
+  opacity: 0.6;
+  font-size: 0.9rem;
+}
+.lane-name {
+  flex: 1;
+}
+.lane-row button {
+  padding: 0 6px;
+  min-width: 0;
+  line-height: 1.4;
+}
+#preview .nfm-h-legend {
+  fill: var(--accent);
+  fill-opacity: 0;
+  stroke: var(--accent);
+  stroke-opacity: 0;
+  stroke-dasharray: 5 4;
+  pointer-events: all;
+  cursor: move;
+}
+#preview .nfm-h-legend:hover,
+#preview .nfm-h-legend.nfm-h-selected {
+  fill-opacity: 0.08;
+  stroke-opacity: 0.8;
+}
+#preview .nfm-route-trace {
+  fill: none;
+  stroke: var(--accent);
+  stroke-dasharray: 4 3;
+  pointer-events: none;
+}
+#preview .nfm-ghost {
+  fill: none;
+  stroke: #ffcb6b;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+#preview .nfm-grid-track {
+  fill: none;
+  stroke: var(--accent);
+  stroke-opacity: 0.35;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+}
+#preview .nfm-grid-target {
+  fill: var(--accent);
+  fill-opacity: 0.15;
+  stroke: var(--accent);
+  pointer-events: none;
+}
+#preview svg {
+  touch-action: none;
+}
+
+.free-edit-bar {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.free-edit-bar input[type="text"] {
+  flex: 1 1 14rem;
+  min-width: 10rem;
+}
+.free-edit-status {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  max-width: min(90%, 40rem);
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--panel, #10181c);
+  font-size: 0.8rem;
+}
+.lane-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lane-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.lane-row span {
+  flex: 1;
+  font-family: var(--mono, monospace);
+  font-size: 0.8rem;
+}
+.lane-flips {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
 }
