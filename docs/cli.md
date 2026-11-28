@@ -185,6 +185,22 @@ A flag given an out-of-range value exits with an error, while the equivalent `%%
 | `--duration FLOAT`                 | the map's loop          | Video formats only: length of one loop in seconds, compressing (or stretching) the map's own animation loop into it                                                                                                                                                                                                       |
 | `--directional / --no-directional` | off                     | Draw static chevrons along each route pointing in the flow direction (source to target)                                                                                                                                                                                                                                   |
 
+### Hand edits
+
+A **Map with hand edits** file saved from the playground carries its map, so it renders on its own:
+
+```bash frame="terminal"
+nf-metro render map.edits.json
+```
+
+This writes `map.svg` unless the map declares its outputs. It uses the theme and layout options the edits were made with, unless you set them on the command line.
+
+To keep the `.mmd` as the source in a repo, render it and apply the edits file with `--edits`:
+
+| Option         | Default | Description                                                                                                                                                                                                                           |
+| -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--edits PATH` | none    | Apply a playground edits file (`*.edits.json`). Single input file only. Warns if the file was made for another version of the map or of nf-metro, and lists edits whose target is missing. See [Hand edits](/nf-metro/dev/free_edit/) |
+
 ### Live-progress metadata
 
 These carry into the rendered SVG's manifest and drive [live progress](/nf-metro/live/).
@@ -506,6 +522,23 @@ nf-metro check-mapping [OPTIONS] INPUT_FILE
 | `--dag PATH`       | none    | Nextflow `-with-dag` Mermaid file. Process names are read from its stadium nodes                       |
 | `--processes PATH` | none    | Newline-delimited process names, for example captured from a run. Authoritative alternative to `--dag` |
 | `--ignore TEXT`    | none    | Regex for processes deliberately left unmapped (plumbing). Repeatable                                  |
+
+## `nf-metro check-edits`
+
+Measure how close the current engine gets to a user's hand edits.
+It renders the map inside an edits file without the edits, using the file's theme and options.
+For each edit it reports how far the engine's layout is from the user's, in pixels, or in lanes out of place for a bundle.
+Use it to test a layout change; see [Hand edits](/nf-metro/dev/free_edit/).
+
+```bash frame="terminal"
+nf-metro check-edits [OPTIONS] EDITS_FILE
+```
+
+| Option              | Default                    | Description                                                                           |
+| ------------------- | -------------------------- | ------------------------------------------------------------------------------------- |
+| `--source-dir DIR`  | the edits file's directory | Directory the embedded map's relative paths (such as logos) resolve against           |
+| `--tolerance FLOAT` | `2.0`                      | Largest distance in pixels that counts as reproduced. Bundle order must match exactly |
+| `--json`            | off                        | Emit the results as JSON                                                              |
 
 ## `nf-metro validate-svg`
 

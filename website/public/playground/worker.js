@@ -3,25 +3,131 @@
 const PYODIDE_VERSION = "v0.27.2";
 
 const PY_GLUE = `
+import base64
 import hashlib
+import io
 import json
+import os
+import posixpath
 import re as _re
 import warnings
-from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.api import (
+    editable_engine_plan,
+    prepare_graph,
+    render_editable,
+    resolve_theme,
+)
 from nf_metro.convert import convert_nextflow_dag
 from nf_metro.parser.model import PermissiveGuardWarning, split_guard_warnings
-from nf_metro.render import render_svg
 from nf_metro.themes import resolve_stack
 
 _cached_graph = None
 _cached_key = None
+# The engine plan depends on the map and its render options, never on hand
+# edits, so a drag reuses it (and the guard warnings building it raised).
+_cached_plan = None
+_cached_plan_key = None
+_cached_plan_warnings = []
 _RENDER_ONLY = frozenset({"animate", "directional"})
+# The map is read as if its .mmd sat here: a %%metro logo: path written
+# relative to the map's place in its repo names a file under this folder.
+_SANDBOX = "/nfm"
+_MAP_DIR = _SANDBOX + "/map"
+_files = {}
+_files_version = 0
+_LOGO_RE = _re.compile(r"^\\s*%%metro\\s+logo:\\s*(.+)$", _re.MULTILINE)
+_IMAGE_URI_RE = _re.compile(r"^data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\\s]*$")
+
+def _sandbox_path(path):
+    """Where *path*, relative to the map, lands; None when it escapes the sandbox."""
+    if not isinstance(path, str) or not _is_local(path):
+        return None
+    full = posixpath.normpath(posixpath.join(_MAP_DIR, path))
+    return full if full.startswith(_SANDBOX + "/") else None
+
+def _write_file(path, data):
+    full = _sandbox_path(path)
+    if full is None:
+        return False
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "wb") as handle:
+        handle.write(data)
+    return True
+
+def _sync_files(files):
+    """Write each uploaded image (path to data URI) where the map points.
+
+    Only image data URIs at paths inside the sandbox are written; anything
+    else in an edits file is ignored.
+    """
+    global _files_version
+    if not isinstance(files, dict):
+        return
+    for path, uri in files.items():
+        if _files.get(path) == uri:
+            continue
+        if not isinstance(uri, str) or not _IMAGE_URI_RE.match(uri):
+            continue
+        try:
+            data = base64.b64decode(uri.split(",", 1)[1])
+        except ValueError:
+            continue
+        if _write_file(path, data):
+            _files[path] = uri
+            _files_version += 1
+
+def _placeholder_png(label):
+    from PIL import Image, ImageDraw
+    image = Image.new("RGBA", (600, 260), (225, 225, 225, 255))
+    draw = ImageDraw.Draw(image)
+    for x in range(0, 600, 24):
+        draw.line([(x, 0), (x + 12, 0)], fill=(140, 140, 140), width=6)
+        draw.line([(x, 259), (x + 12, 259)], fill=(140, 140, 140), width=6)
+    for y in range(0, 260, 24):
+        draw.line([(0, y), (0, y + 12)], fill=(140, 140, 140), width=6)
+        draw.line([(599, y), (599, y + 12)], fill=(140, 140, 140), width=6)
+    draw.text((24, 110), "logo: " + label, fill=(90, 90, 90))
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+def _is_local(path):
+    return bool(path) and ":" not in path.split("/")[0] and not posixpath.isabs(path)
+
+def _sandboxed_logos(mmd):
+    """The map with each relative logo path pointing into the sandbox."""
+    def swap(match):
+        paths = [p.strip() for p in match.group(1).split("|")]
+        return "%%metro logo: " + " | ".join(_sandbox_path(p) or p for p in paths)
+    return _LOGO_RE.sub(swap, mmd)
+
+def _logo_placeholders(mmd):
+    """Stand a placeholder in for each logo path with no uploaded file."""
+    missing = []
+    for match in _LOGO_RE.finditer(mmd):
+        for raw in match.group(1).split("|"):
+            path = raw.strip()
+            full = _sandbox_path(path)
+            if full is None or path in _files:
+                continue
+            if not os.path.isfile(full):
+                _write_file(path, _placeholder_png(posixpath.basename(path)))
+            missing.append(path)
+    return missing
 _STYLE_RE = _re.compile(r"^\\s*%%metro\\s+(?:style|mode):.*$", _re.MULTILINE)
 _MODE_RE = _re.compile(r"^\\s*%%metro\\s+mode:.*$", _re.MULTILINE)
 
 def nfm_render(mmd, opts_json):
     global _cached_graph, _cached_key
+    global _cached_plan, _cached_plan_key, _cached_plan_warnings
     opts = json.loads(opts_json)
+    try:
+        _sync_files(opts.get("files"))
+        placeholders = _logo_placeholders(mmd)
+    except Exception as e:
+        return json.dumps(
+            {"ok": False, "error": f"{type(e).__name__}: {e}", "warnings": []}
+        )
     all_layout = {k: v for k, v in (opts.get("layout_options") or {}).items() if v is not None}
 
     layout_geom = {k: v for k, v in all_layout.items() if k not in _RENDER_ONLY}
@@ -38,38 +144,63 @@ def nfm_render(mmd, opts_json):
     else:
         mmd_norm = _MODE_RE.sub("", mmd).strip()
         theme_key = ""
-    cache_key = hashlib.md5((mmd_norm + "\\x00" + json.dumps(layout_geom, sort_keys=True) + "\\x00" + theme_key).encode()).hexdigest()
+    cache_key = hashlib.md5((mmd_norm + "\\x00" + json.dumps(layout_geom, sort_keys=True) + "\\x00" + theme_key + "\\x00" + str(_files_version) + json.dumps(placeholders)).encode()).hexdigest()
 
-    svg = None
+    plan_key = hashlib.md5(
+        json.dumps(
+            [cache_key, render_only, opts.get("mode"), bool(opts.get("debug"))],
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+
+    payload = None
     error = None
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.filterwarnings("always", category=PermissiveGuardWarning)
-        try:
-            if cache_key != _cached_key:
-                graph = prepare_graph(mmd, layout_options=layout_geom, theme=theme_sel)
-                _cached_graph = graph
-                _cached_key = cache_key
-            else:
+    guard_warnings = []
+    caught = []
+    try:
+        if plan_key != _cached_plan_key:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.filterwarnings("always", category=PermissiveGuardWarning)
+                if cache_key != _cached_key:
+                    _cached_graph = prepare_graph(
+                        _sandboxed_logos(mmd),
+                        layout_options=layout_geom,
+                        theme=theme_sel,
+                    )
+                    _cached_key = cache_key
                 graph = _cached_graph
+                for k, v in render_only.items():
+                    setattr(graph, k, bool(v))
+                theme_obj = resolve_theme(graph, opts.get("mode") or None)
+                plan = editable_engine_plan(
+                    graph, theme_obj, debug=bool(opts.get("debug"))
+                )
+            _cached_plan_warnings = [
+                str(w.message) for w in split_guard_warnings(caught)[0]
+            ]
+            _cached_plan = plan
+            _cached_plan_key = plan_key
+        guard_warnings = _cached_plan_warnings
+        payload = render_editable(
+            _cached_plan,
+            opts.get("edits") or [],
+            opts.get("gestures") or [],
+            include_baseline=opts.get("have_plan") != plan_key,
+            rebase=opts.get("have_plan") != plan_key
+            or opts.get("anchor") is not None,
+            anchor=opts.get("anchor"),
+            engine_svg=bool(opts.get("engine_svg")),
+        )
+        payload["plan_key"] = plan_key
+        payload["logo_placeholders"] = placeholders
+    except Exception as e:
+        error = f"{type(e).__name__}: {e}"
+        guard_warnings = guard_warnings or [
+            str(w.message) for w in split_guard_warnings(caught)[0]
+        ]
 
-            for k, v in render_only.items():
-                setattr(graph, k, bool(v))
-
-            theme_obj = resolve_theme(graph, opts.get("mode") or None)
-            svg = render_svg(
-                graph,
-                theme_obj,
-                debug=bool(opts.get("debug")),
-                responsive=True,
-                font_portability="embed",
-                self_color_scheme=False,
-            )
-        except Exception as e:
-            error = f"{type(e).__name__}: {e}"
-
-    guard_warnings = [str(w.message) for w in split_guard_warnings(caught)[0]]
-    if svg is not None:
-        return json.dumps({"ok": True, "svg": svg, "warnings": guard_warnings})
+    if payload is not None:
+        return json.dumps({"ok": True, **payload, "warnings": guard_warnings})
     return json.dumps({"ok": False, "error": error, "warnings": guard_warnings})
 
 def nfm_convert(nextflow_dag):

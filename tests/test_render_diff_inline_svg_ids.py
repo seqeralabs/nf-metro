@@ -265,6 +265,22 @@ def test_watermark_version_only_difference_is_not_a_change(tmp_path):
     assert not build_diff(base_dir, pr_dir, tmp_path / "out")
 
 
+def test_route_id_only_difference_is_not_a_change(tmp_path):
+    """Renders that differ only in their routes' data-route-id are unchanged."""
+    svg_text = _render_inactive_lines_svg()
+    assert "data-route-id" in svg_text, "fixture must carry route ids"
+    bare_svg_text = re.sub(r' data-route-id="[^"]*"', "", svg_text)
+
+    base_dir = tmp_path / "base"
+    pr_dir = tmp_path / "pr"
+    base_dir.mkdir()
+    pr_dir.mkdir()
+    (base_dir / "inactive_lines.svg").write_text(bare_svg_text)
+    (pr_dir / "inactive_lines.svg").write_text(svg_text)
+
+    assert not build_diff(base_dir, pr_dir, tmp_path / "out")
+
+
 def test_geometry_difference_is_still_a_change_when_versions_also_differ(tmp_path):
     svg_text = _render_inactive_lines_svg()
     defective_svg_text = _strip_muted_rule(svg_text).replace(

@@ -1,0 +1,169 @@
+---
+title: "Hand edits"
+description: "The playground's free-edit mode, the edits file it produces, and how to turn a user's hand edits into layout engine work."
+sidebar:
+  order: 11
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+The playground's **Select** mode edits the source (see [Fix it by hand in the playground](/nf-metro/guide/#fix-it-by-hand-in-the-playground)).
+**Free edit** changes only the drawn geometry.
+Its result is an **edits file**, which records where the user put things the engine placed elsewhere.
+The file has two jobs:
+
+- Reproduce the user's map, in the playground, in share links and with `nf-metro render`.
+- Show the engine's developers what the user wanted.
+
+## How edits apply
+
+Edits override the finished `RenderPlan`. `nf_metro.edits.rebase_and_apply` applies them between `build_render_plan` and `emit_render_plan`. Routing does not run again, so the output is exactly the edited geometry. The normal renderer draws it and recomputes bridges, chevrons and the canvas size from the edited routes.
+
+The editor snaps each drag to the grid and the angle rules, then sends it to the Pyodide worker as a **gesture**: the target and its `after` value. The worker builds the engine's plan once per map and set of render options (`nf_metro.api.editable_engine_plan`) and keeps it across edits. `nf_metro.api.render_editable` folds each gesture into the changeset with `fold_edit`, applies it, and returns the SVG, the canonical changeset and the geometry for the overlay handles.
+
+## Editing rules
+
+A gesture can put things where the engine would not, but the result always follows these rules. `apply_edits` ends with one pass (`nf_metro.edits.rules`) over every route an edit changed, so every gesture gets the same rules.
+
+| Rule                 | What it means                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Where it lives                                                                                                                   |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Map angles           | Every segment an edit makes is horizontal, vertical, 45 degrees, or an S-transition between parallel runs no wider than `diagonal_run`. Inside a section an S-transition may rise any distance, like engine fans. Between sections, a step of more than one row becomes a riser: straight across with a rounded turn at each end, like the engine's L-shaped corridors. Any other segment is replaced by a connector in that style. Untouched engine segments stay as drawn. Dragging a transition slides it along its runs.                                                                                                                                                                                                                                                                                               | `rules.normalize`, `rules.allowed_segment`; transition sliding and octilinear bends in the editor                                |
+| No doubling back     | No zero-length segments, no spikes, no climb that reverses. When a moved end passes the point a climb started, the climb and its corner are dropped and the end attaches further along.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `rules.normalize`, `rules.moved_endpoint`                                                                                        |
+| Anchors and riders   | Stations anchor routes. Ports, junctions and terminus file icons ride with a dragged run. A file icon joined straight to a station moves with it; one joined through turns stays put. A section move carries its content and any free node that only fans its lines in or out. A free node moved sideways without room to turn is pushed along its line until an S-transition fits.                                                                                                                                                                                                                                                                                                                                                                                                                                        | `apply.carried_nodes`, `apply._rides_along`, `apply._riders`                                                                     |
+| Minimal disturbance  | A moved end reshapes its route only up to the nearest point it can attach to; the far end is untouched. The vertex before the end slides along its segment so both keep their angles. If that fails, the end becomes a 45-degree connector. A short route that is only a connector is redrawn whole, keeping its curve where it was while it fits.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `rules.moved_endpoint`                                                                                                           |
+| Bundles stay bundles | A bundle with a reshaped lane is rebuilt as parallel offsets of one lane (an untouched one if possible), keeping lane order and spacing. A bundle that closes up or opens out keeps each lane's own shape. Corners are concentric: the inner lane takes the base radius and each outer lane adds its offset. A drag moves the whole bundle; hold Cmd/Ctrl to move one lane. A lane reorder covers the whole run of those lines and spreads to every bundle on that run where the lines had the same relative order. Hand-drawn lane shapes move with their lanes. Where edits leave one line's route ends apart at a node, the ends move onto one of them (a hand-drawn route first, then a reordered lane, then the widest bundle), so a line never breaks at a node. Touched rows then settle (see Same line, same row). | `rules.offset_polyline`, `_Working.rebuild_bundle`, `_Working.nest_corners`, `apply._reordered_with`, `_Working.reconnect_lines` |
+| Fans stay symmetric  | Only diagonal transitions a move shifted are realigned; risers and engine transitions that still fit stay. A realigned route leaves or joins a shared node at the same transition distance as its untouched siblings (same line first). If every route there was reshaped, they share the tightest distance, so splits and merges stay mirrored. Lanes of one bundle move as one and are never aligned to each other. Sliding a transition by hand snaps to its siblings, with a guide.                                                                                                                                                                                                                                                                                                                                    | `_Working.align_fans`, `rules.aligned_transition`; the editor (`alignToFan`)                                                     |
+| Same line, same row  | Along a row, each line joined by straight runs sits on one coordinate. Lines of one colour joining a node from the same side share one transition. After a move or lane reorder, nodes joined by near-straight runs (within the map's lane spread) settle so those runs are exactly straight, moving as little as possible. Stations weigh far more than ports and junctions, and the node just moved is favoured. Transitions on other lines absorb the step. Only steps the edits made are settled; engine-drawn steps (fans, rail spreads) stay. The threshold stays below the editor's snap step, so a deliberate move is never undone. A settle that would stack two nodes, or a row whose runs disagree, is left as drawn. Ports never leave their section edge.                                                     | `_settle_around`, `_row_shifts`, `_section_lane_step`, `_Working.align_fans`                                                     |
+| Grid                 | Moves snap to half the station pitch (`geometry.pitch`). Every move then snaps, within half a step, into a straight line with the fixed run at its far end; this beats section-edge alignment. A straight run dragged sideways snaps its bundle to the centre of the gap between the sections on either side, within half a step. Alt turns off the grid, not the angle rules.                                                                                                                                                                                                                                                                                                                                                                                                                                             | the editor (`snapDelta`)                                                                                                         |
+| Containment          | A section grows to keep its stations at the engine's clearance from its edges, unless the user resized it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `_Working.grow_sections`                                                                                                         |
+| Stations stay clear  | A changed route drawn through a station it does not serve is reported (`ApplyReport.warnings`, shown in the editor and by `nf-metro render --edits`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `rules.crossed_stations`                                                                                                         |
+
+Every edit already follows these rules, so a difference from the engine is a layout decision to examine, not a drawing quirk.
+
+## The edits file
+
+An edits file stores the **net change from the engine's layout to the user's map**, never the steps taken. Each changed target has one entry with the engine's value (`before`) and the user's (`after`). Ten drags of one section give one entry; a station dragged away and back gives none. Undo history stays in the browser. `canonicalize` applies these rules for every producer, including the CLI.
+
+```json
+{
+  "format": "nf-metro-edits",
+  "version": 1,
+  "nf_metro_version": "3.0.0",
+  "source_sha256": "…",
+  "source": "%%metro title: …",
+  "render_options": {
+    "theme": "nfcore",
+    "mode": null,
+    "layout_options": { "permissive": true }
+  },
+  "comment": "The QC branch should sit below the trunk, not above it",
+  "baseline": {
+    "sections": {},
+    "stations": {},
+    "ports": {},
+    "routes": {},
+    "bundles": {}
+  },
+  "edits": [
+    {
+      "op": "section_bbox",
+      "section": "align",
+      "before": { "x": 0, "y": 0, "w": 300, "h": 120 },
+      "after": { "x": 0, "y": 0, "w": 340, "h": 150 }
+    },
+    {
+      "op": "bundle_order",
+      "bundle": "trim->align",
+      "before": ["dna", "rna"],
+      "after": ["rna", "dna"]
+    },
+    {
+      "op": "route_shape",
+      "route": "fastqc->trim:qc",
+      "before": [
+        [80, 136],
+        [140, 136]
+      ],
+      "after": [
+        [80, 136],
+        [100, 136],
+        [124, 160],
+        [140, 160]
+      ]
+    }
+  ],
+  "result": { "…": "same shape as baseline" }
+}
+```
+
+The file includes the full source and the version of nf-metro that made it, so nobody needs the playground to read it. The JSON Schema ships as `nf_metro/edits/schema.json` (`nf_metro.edits.edits_schema()`).
+
+An optional `files` object maps a path the source names (a `%%metro logo:` image's place in its repo) to the image the playground previewed there, as a data URI, so opening the file restores the preview; nf-metro itself always reads the real file.
+
+`baseline` and `result` are geometry snapshots (`snapshot_geometry`) of the engine's plan and the edited plan. Sections, stations and ports are kept in full as layout context. Routes and bundles are kept only where the edits changed them.
+
+### Edit operations
+
+| `op`            | Target                                           | Values                                                 | Meaning                                                                                                                                                                                                                                   |
+| --------------- | ------------------------------------------------ | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `move_section`  | `section` id                                     | `[x, y]` box top-left                                  | The section belongs here. Its stations, ports, labels and internal routes move with it, and routes crossing its border stay attached.                                                                                                     |
+| `section_bbox`  | `section` id                                     | `{x, y, w, h}`                                         | The section box should be this size and shape. Its content stays where it is; the header moves with the box's top-left corner.                                                                                                            |
+| `move_station`  | `station` id                                     | `[x, y]` marker centre                                 | The station belongs here. Its label moves with it, and the ends of its routes follow.                                                                                                                                                     |
+| `move_port`     | `port` id (`<section>__<entry/exit>_<side>_<n>`) | `[x, y]`                                               | The section's entry or exit point belongs here. The ends of routes on it follow.                                                                                                                                                          |
+| `move_junction` | `junction` id (a hidden merge or split node)     | `[x, y]`                                               | Lines should merge or split here. The ends of routes on it follow.                                                                                                                                                                        |
+| `move_legend`   | `legend` (always `"legend"`)                     | `[x, y]` box top-left                                  | The legend belongs here. The canvas grows to hold it.                                                                                                                                                                                     |
+| `bundle_order`  | `bundle` id (`<source>-><target>`)               | line ids, left to right across the direction of travel | The lines on this edge should run in this lane order.                                                                                                                                                                                     |
+| `route_shape`   | `route` id (`<source>-><target>:<line>`)         | the whole drawn polyline, end points included          | This route should be drawn along this path. Source or target may be a port or junction id; the snapshot's `from`/`to` give the real stations at either end.                                                                               |
+| `fit_canvas`    | `canvas` (always `"canvas"`)                     | `true` or `false`                                      | Fit the canvas to the content: the content moves back to where the engine started it (clear of the title) and the canvas trims to it. Computed from the final geometry, so it holds as other edits change. Not measured by `check-edits`. |
+
+### Applying a changeset
+
+Ids come from topology and routing order, which are deterministic, so they are the same on every render of the same source.
+
+`rebase_and_apply` runs three steps:
+
+1. **Rebase.** `rebase_edits` carries the changeset onto the current plan. An edit whose `before` no longer matches the engine (the theme, options or source changed) keeps the user's adjustment relative to the engine's new value. A move keeps its offset, a route shape follows its ends, and a lane order stays the same. These edits are reported as **drifted**.
+2. **Apply.** Ops apply in the order of the table above. A section move carries its content before that content's own edits apply. A route's explicit shape wins over the end adjustment that a node move or lane reorder would make.
+3. **Reattach and settle.** Every route end is reattached to its node at the engine's offset for its lane, so a line never comes away from a station, port, junction or file icon. Rows then settle (see **Same line, same row**). This happens on every load, not only after a gesture.
+
+An edit whose target is missing is skipped and reported. A gesture that moves a node onto a visible station, or onto a node it shares a route with, is refused.
+
+The playground keeps the changeset as the user last edited it, not a rebased copy. Switching to another theme and back restores the edits exactly.
+
+Two playground actions are gestures that fold into existing ops:
+
+- **Fit box to content** (`fit_section`) sets the section's `section_bbox` to its content with the engine's usual padding, and moves its ports onto the new edges.
+- A lane reorder writes one `bundle_order` entry for each bundle it covers.
+
+## Reading an edits file as engine feedback
+
+<Aside type="tip">
+  Treat each edit as a statement: "the engine should have put this target here".
+  The file shows what the user wanted. Which stage should have produced it is
+  yours to work out.
+</Aside>
+
+1. **Measure.** Run `nf-metro check-edits FILE.edits.json`. It renders the embedded `source` with its `render_options` and no edits, then reports how far the engine is from each edit's `after` (in pixels, or lanes out of place for a bundle). `--json` gives the same report for scripts.
+2. **Read each edit for its layout meaning.** A resized or moved `section_bbox` is usually a placement or spacing complaint, so check section placement and gaps. A `bundle_order` is a lane-order decision (line order, fan and convergence planning). A `route_shape` is a routing complaint: compare `before` and `after` for a kink, detour, crossing or missing runway. A `move_port` names a port-side or port-position decision. The `comment` field is the user's own words. Use `nf-metro explain` and `src/nf_metro/layout/CONTRACT.md` to find the stage that owns the decision.
+3. **Fix the engine, not the map.** Write a failing invariant test that captures the edit's intent, then fix the stage that owns the decision. Follow the usual layout-change gates in [Testing](/nf-metro/dev/testing/).
+4. **Accept by measurement.** The fix is done when `check-edits` reports the edit as reproduced and the gallery render diff shows no regressions. Some edits are aesthetic preferences rather than defects. Say so instead of bending the engine to fit one map.
+
+```bash frame="terminal" placeholder="map.edits.json"
+nf-metro check-edits map.edits.json
+nf-metro render map.mmd --edits map.edits.json -o fixed.svg
+```
+
+## Code map
+
+| Piece                        | Where                                                                                                             |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Model, JSON, canonical form  | `src/nf_metro/edits/model.py`                                                                                     |
+| Ids and bundles              | `route_ids`, `bundle_members`, `RenderPlan.route_index` and `RenderPlan.bundles` in `src/nf_metro/render/plan.py` |
+| Snapshots, engine values     | `src/nf_metro/edits/geometry.py`                                                                                  |
+| Editing rules and routing    | `src/nf_metro/edits/rules.py`                                                                                     |
+| Applying and folding         | `src/nf_metro/edits/apply.py`                                                                                     |
+| Measuring against the engine | `src/nf_metro/edits/check.py`                                                                                     |
+| Render hook                  | `render_svg(..., edits=)`, `RenderConfig.edits`                                                                   |
+| Playground entry points      | `nf_metro.api.editable_engine_plan` and `render_editable`, called from `website/public/playground/worker.js`      |
+| Playground UI                | the "free edit" and "grid dragging" sections of `website/public/playground/app.js`                                |
+| CLI                          | `nf-metro render --edits`, `nf-metro check-edits`                                                                 |

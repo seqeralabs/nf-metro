@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, fields, is_dataclass
 from enum import Enum
+from functools import cached_property
 from types import MappingProxyType
 from typing import Any
 
@@ -72,6 +74,18 @@ class FrozenRecord:
             if self.kind == "Section" and name == "has_badge":
                 return self.draws_box and self.number > 0
             raise AttributeError(name) from exc
+
+
+def with_fields(record: FrozenRecord, **changes: Any) -> FrozenRecord:
+    """Return a copy of *record* with *changes* replacing its named values.
+
+    A frozen record holds its values in a map rather than dataclass fields, so
+    ``dataclasses.replace`` cannot copy it.
+    """
+    values = FrozenMap(
+        tuple((key, changes.get(key, value)) for key, value in record.values.entries)
+    )
+    return type(record)(record.kind, values)
 
 
 @dataclass(frozen=True)
@@ -219,6 +233,16 @@ class RenderPlan:
     # directional.
     directional_chevrons: tuple[tuple[ChevronVertices, ...], ...] = ()
 
+    @cached_property
+    def route_index(self) -> Mapping[str, int]:
+        """Each route's stable id (see :func:`route_ids`) to its index."""
+        return {rid: i for i, rid in enumerate(route_ids(self.routes))}
+
+    @cached_property
+    def bundles(self) -> Mapping[str, Mapping[str, int]]:
+        """Each bundle id to its routes' indices by line id."""
+        return bundle_members(self.routes)
+
     @property
     def edge_routes(self) -> tuple[FrozenRecord, ...]:
         """Return routes in SVG drawing order."""
@@ -349,3 +373,48 @@ def contains_mutable_model_reference(value: Any) -> bool:
     if isinstance(value, tuple | frozenset):
         return any(contains_mutable_model_reference(item) for item in value)
     return False
+
+
+def route_id(source: str, target: str, line_id: str) -> str:
+    """Return the base id of the route drawing *line_id* from source to target."""
+    return f"{source}->{target}:{line_id}"
+
+
+def route_ids(routes: Sequence[Any]) -> tuple[str, ...]:
+    """Return one stable id per route, aligned with *routes*.
+
+    A route is named by its routed edge; the rare repeat of one edge gets a
+    ``#n`` suffix by order of appearance, so ids depend only on topology and
+    the deterministic routing order.
+    """
+    bases = [route_id(r.edge.source, r.edge.target, r.line_id) for r in routes]
+    totals = Counter(bases)
+    seen: Counter[str] = Counter()
+    ids: list[str] = []
+    for base in bases:
+        seen[base] += 1
+        ids.append(base if totals[base] == 1 else f"{base}#{seen[base]}")
+    return tuple(ids)
+
+
+def bundle_id(source: str, target: str) -> str:
+    """Return the id of the bundle of routes from *source* to *target*."""
+    return f"{source}->{target}"
+
+
+def bundle_members(routes: Sequence[Any]) -> dict[str, dict[str, int]]:
+    """Map each bundle id to its routes' indices by line id.
+
+    A bundle is two or more lines routed over the same edge.  An edge that
+    carries one line twice has no single lane per line, so it is not one.
+    """
+    groups: dict[str, list[tuple[str, int]]] = {}
+    for index, route in enumerate(routes):
+        bid = bundle_id(route.edge.source, route.edge.target)
+        groups.setdefault(bid, []).append((route.line_id, index))
+    bundles: dict[str, dict[str, int]] = {}
+    for bid, members in groups.items():
+        by_line = dict(members)
+        if len(members) >= 2 and len(by_line) == len(members):
+            bundles[bid] = by_line
+    return bundles

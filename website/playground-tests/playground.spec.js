@@ -177,7 +177,11 @@ test("mode dropdown writes the %%metro mode directive and re-renders", async () 
 
   // Pick the mode the page is not already showing (the default tracks the UI
   // theme), so the render genuinely changes.
-  const start = await page.locator("#opt-mode").inputValue();
+  const start =
+    (await page.locator("#opt-mode").inputValue()) ||
+    (await page.evaluate(() =>
+      document.documentElement.dataset.theme === "light" ? "light" : "dark",
+    ));
   const other = start === "dark" ? "light" : "dark";
   await page.locator("#opt-mode").selectOption(other);
   await expect
@@ -195,6 +199,37 @@ test("mode dropdown syncs from the source mode directive", async () => {
     ),
   );
   await expect(page.locator("#opt-mode")).toHaveValue("light");
+});
+
+test("auto mode follows the site theme and drops the mode directive", async () => {
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro mode: dark\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    ),
+  );
+  await expect(page.locator("#opt-mode")).toHaveValue("dark");
+  await page.locator("#opt-mode").selectOption("");
+  await expect
+    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
+    .not.toContain("%%metro mode:");
+  const scheme = () =>
+    page.evaluate(
+      () => getComputedStyle(document.getElementById("preview")).colorScheme,
+    );
+  const original = await page.evaluate(
+    () => document.documentElement.dataset.theme,
+  );
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(
+      (t) => (document.documentElement.dataset.theme = t),
+      theme,
+    );
+    await expect.poll(scheme).toBe(theme);
+  }
+  await page.evaluate(
+    (t) => (document.documentElement.dataset.theme = t),
+    original,
+  );
 });
 
 test("debug toggle adds the debug overlay", async () => {
@@ -324,14 +359,25 @@ const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4" +
   "nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=";
 
-test("a logo path the playground cannot resolve gets a friendly hint", async () => {
+test("a relative logo path with no upload renders a placeholder", async () => {
   await page.evaluate(() => {
     window.__nfMetro.setValue(
       "%%metro logo: does/not/exist.png\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
     );
   });
+  await expect(page.locator("#render-status")).toContainText("placeholder");
+  await expect(page.locator("#error")).toBeHidden();
+  await expect(page.locator("#preview svg image")).toHaveCount(1);
+});
+
+test("a logo path outside the map gets a friendly hint", async () => {
+  await page.evaluate(() => {
+    window.__nfMetro.setValue(
+      "%%metro logo: /does/not/exist.png\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    );
+  });
   await expect(page.locator("#error")).toContainText("not found");
-  await expect(page.locator("#error")).toContainText("+ Logo");
+  await expect(page.locator("#error")).toContainText("Logo button");
 });
 
 test("attaching a logo embeds it as a data URI and renders it", async () => {
@@ -573,6 +619,7 @@ async function loadEditMap() {
     window.__nfMetro.setMode("select");
     window.__nfMetro.setValue(m);
   }, EDIT_MAP);
+  await renderIdle();
   await expect(
     page.locator('#preview [data-station-id="n1"]').first(),
   ).toBeVisible();
@@ -696,11 +743,16 @@ test("clicking an in-section edge selects it as an edge", async () => {
   // on both stations, so it resolves to a specific edge rather than the line. A
   // positional click at the stroke centre matches a real click on a thin route
   // (element-level .click() is flaky on near-zero-height SVG paths).
-  const box = await page
-    .locator('#preview [data-line-id="a"]')
-    .first()
-    .boundingBox();
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const route = page.locator('#preview [data-line-id="a"]').first();
+  await expect(route).toBeAttached();
+  // A straight route's box has zero height, so take its midpoint from the
+  // path itself rather than from boundingBox().
+  const mid = await route.evaluate((path) => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2);
+    const m = path.getScreenCTM();
+    return { x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f };
+  });
+  await page.mouse.click(mid.x, mid.y);
   await expect(page.locator("#prop-panel")).toBeVisible();
   await expect(page.locator("#prop-kind")).toHaveText("edge");
   await expect(page.locator("#prop-body")).toContainText("n1");
@@ -746,6 +798,591 @@ test("the line panel offers add and delete on each edge", async () => {
   await expect(page.locator(".prop-edge button.del").first()).toBeVisible();
   await page.locator(".prop-edge button.add").first().click();
   expect(await getValue()).toContain("node1");
+});
+
+const FREE_MAP =
+  "%%metro line: a | A | #f00\n" +
+  "%%metro line: b | B | #0af\n" +
+  "graph LR\n" +
+  "  subgraph s1 [One]\n" +
+  "    n1[N1]\n" +
+  "    n2[N2]\n" +
+  "    n3[N3]\n" +
+  "    n1 -->|a,b| n2\n" +
+  "    n2 -->|a,b| n3\n" +
+  "  end\n" +
+  "  subgraph s2 [Two]\n" +
+  "    n4[N4]\n" +
+  "  end\n" +
+  "  n3 -->|a,b| n4\n";
+
+const geometry = () => page.evaluate(() => window.__nfMetro.getGeometry());
+
+// setValue re-renders after a debounce, so wait past it for the preview to
+// settle before reading geometry or dragging.
+async function renderIdle() {
+  await page.waitForTimeout(400);
+  await page.waitForFunction(
+    () => !document.getElementById("preview").classList.contains("rendering"),
+  );
+}
+const edits = () => page.evaluate(() => window.__nfMetro.getEdits());
+
+async function loadFreeMap() {
+  await page.evaluate((m) => {
+    window.__nfMetro.setMode("select");
+    window.__nfMetro.resetEdits();
+    window.__nfMetro.setValue(m);
+  }, FREE_MAP);
+  await renderIdle();
+  await expect
+    .poll(async () => Object.keys((await geometry())?.stations || {}).sort())
+    .toEqual(["n1", "n2", "n3", "n4"]);
+}
+
+async function gesture(g) {
+  return page.evaluate((x) => window.__nfMetro.gesture(x), g);
+}
+
+test("drawn routes carry stable route ids", async () => {
+  await loadFreeMap();
+  await expect(
+    page.locator('#preview [data-route-id="n1->n2:a"]').first(),
+  ).toBeAttached();
+});
+
+test("free edit is a mode with its own toolbar", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  await expect(page.locator("#free-edit-bar")).toBeVisible();
+  await expect(page.locator("#preview #nfm-overlay")).toBeAttached();
+  await page.locator("#btn-edit-help").click();
+  await expect(page.locator("#help-body")).toContainText(/drag/i);
+  await page.locator("#help-close").click();
+  await expect(page.locator("#help-modal")).toBeHidden();
+  await page.locator('.mode-btn[data-mode="select"]').click();
+  await expect(page.locator("#free-edit-bar")).toBeHidden();
+});
+
+test("each free-edit op moves the drawn geometry without touching the source", async () => {
+  await loadFreeMap();
+  const source = await getValue();
+  const geo = await geometry();
+  const box = geo.sections.s1.bbox;
+  await gesture({
+    op: "section_bbox",
+    section: "s1",
+    after: { ...box, w: box.w + 60, h: box.h + 40 },
+  });
+  await expect
+    .poll(async () => (await geometry()).sections.s1.bbox.w)
+    .toBeCloseTo(box.w + 60);
+  const n2 = geo.stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 30],
+  });
+  await expect
+    .poll(async () => (await geometry()).stations.n2.y)
+    .toBeCloseTo(n2.y + 30);
+  const [portId, port] = Object.entries(geo.ports)[0];
+  await gesture({
+    op: "move_port",
+    port: portId,
+    after: [port.x, port.y + 20],
+  });
+  await expect
+    .poll(async () => (await geometry()).ports[portId].y)
+    .toBeCloseTo(port.y + 20);
+  const route = (await geometry()).routes["n1->n2:a"].points;
+  const [x0, y0] = route[0];
+  const [x1, y1] = route[route.length - 1];
+  const top = Math.min(y0, y1) - 30;
+  const bent = [
+    [x0, y0],
+    [x0 + 12, y0],
+    [x0 + 12, top],
+    [x1 - 12, top],
+    [x1 - 12, y1],
+    [x1, y1],
+  ];
+  await gesture({ op: "route_shape", route: "n1->n2:a", after: bent });
+  await expect
+    .poll(async () =>
+      (await geometry()).routes["n1->n2:a"].points.some(
+        (p) => Math.abs(p[1] - top) < 0.5,
+      ),
+    )
+    .toBe(true);
+  expect((await edits()).map((e) => e.op).sort()).toEqual([
+    "move_port",
+    "move_station",
+    "route_shape",
+    "section_bbox",
+  ]);
+  expect(await getValue()).toBe(source);
+  const d = await page
+    .locator('#preview [data-route-id="n1->n2:a"]')
+    .first()
+    .getAttribute("d");
+  expect(d).toBeTruthy();
+});
+
+test("repeated drags of one target fold into a single canonical edit", async () => {
+  await loadFreeMap();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 10],
+  });
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 25],
+  });
+  let list = await edits();
+  expect(list).toHaveLength(1);
+  expect(list[0].before).toEqual([n2.x, n2.y]);
+  expect(list[0].after).toEqual([n2.x, n2.y + 25]);
+  await gesture({ op: "move_station", station: "n2", after: [n2.x, n2.y] });
+  list = await edits();
+  expect(list).toHaveLength(0);
+});
+
+test("bundle lanes flip along the whole run", async () => {
+  await loadFreeMap();
+  const bundle = (await geometry()).bundles["n1->n2"];
+  expect(bundle.lines).toHaveLength(2);
+  const flipped = bundle.lines.slice().reverse();
+  await gesture({
+    op: "bundle_order",
+    bundle: "n1->n2",
+    after: flipped,
+    run: true,
+  });
+  await expect
+    .poll(async () => (await geometry()).bundles["n2->n3"].lines)
+    .toEqual(flipped);
+  const ops = (await edits()).filter((e) => e.op === "bundle_order");
+  expect(ops.length).toBeGreaterThanOrEqual(2);
+});
+
+test("free-edit undo, redo and reset restore earlier changesets", async () => {
+  await loadFreeMap();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 20],
+  });
+  expect(await edits()).toHaveLength(1);
+  await page.evaluate(() => window.__nfMetro.undoEdit());
+  await expect.poll(async () => (await edits()).length).toBe(0);
+  await page.evaluate(() => window.__nfMetro.redoEdit());
+  await expect.poll(async () => (await edits()).length).toBe(1);
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+  await expect.poll(async () => (await edits()).length).toBe(0);
+  await expect
+    .poll(async () => (await geometry()).stations.n2.y)
+    .toBeCloseTo(n2.y);
+});
+
+test("a source change reports edits whose target is gone", async () => {
+  await loadFreeMap();
+  const n4 = (await geometry()).stations.n4;
+  await gesture({
+    op: "move_station",
+    station: "n4",
+    after: [n4.x + 15, n4.y],
+  });
+  await page.evaluate(
+    (m) => window.__nfMetro.setValue(m.replace(/n4/g, "n5")),
+    FREE_MAP,
+  );
+  await expect
+    .poll(
+      async () =>
+        (await page.evaluate(() => window.__nfMetro.getEditReport())).skipped
+          .length,
+    )
+    .toBe(1);
+  await expect(page.locator("#free-edit-status")).toContainText(
+    /no longer appl/,
+  );
+  expect(await edits()).toHaveLength(1);
+});
+
+test("the edits document carries source, baseline and the canonical changeset", async () => {
+  await loadFreeMap();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 20],
+  });
+  const doc = await page.evaluate(() => window.__nfMetro.editsDocument());
+  expect(doc.format).toBe("nf-metro-edits");
+  expect(doc.version).toBe(1);
+  expect(doc.source).toBe(FREE_MAP);
+  expect(doc.source_sha256).toMatch(/^[0-9a-f]{64}$/);
+  expect(doc.edits).toHaveLength(1);
+  expect(doc.baseline.stations.n2.y).toBeCloseTo(n2.y);
+  expect(doc.result.stations.n2.y).toBeCloseTo(n2.y + 20);
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#btn-edits-download").click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/\.edits\.json$/);
+  await page.locator('.mode-btn[data-mode="select"]').click();
+});
+
+test("exported SVG draws the hand-edited geometry", async () => {
+  await loadFreeMap();
+  const n2 = (await geometry()).stations.n2;
+  const markerY = await page.evaluate(
+    () =>
+      JSON.parse(
+        document.querySelector("#diagram-manifest").textContent,
+      ).nodes.find((x) => x.id === "n2").y,
+  );
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 40],
+  });
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#btn-svg").click(),
+  ]);
+  const svg = fs.readFileSync(await download.path(), "utf8");
+  const manifest = JSON.parse(
+    svg.match(
+      /<metadata id="diagram-manifest"[^>]*><!\[CDATA\[([\s\S]*?)\]\]>/,
+    )[1],
+  );
+  const node = manifest.nodes.find((x) => x.id === "n2");
+  expect(node.y).toBeCloseTo(markerY + 40);
+});
+
+test("share link round-trips hand edits", async () => {
+  await loadFreeMap();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 20],
+  });
+  const url = await page.evaluate(() => window.__nfMetro.shareUrl());
+  expect(url).toContain("&edits-gz=");
+  await page.goto(url.replace(/^https?:\/\/[^/]+/, ""));
+  await waitReady(page);
+  await expect.poll(async () => (await edits()).length).toBe(1);
+  await expect
+    .poll(async () => (await geometry())?.stations.n2.y)
+    .toBeCloseTo(n2.y + 20);
+  await page.evaluate(() => {
+    window.__nfMetro.resetEdits();
+    history.replaceState(null, "", location.pathname);
+  });
+});
+
+const MOD = process.platform === "darwin" ? "Meta" : "Control";
+
+test("Cmd/Ctrl+Z undoes and redoes a hand edit outside the editor", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 20],
+  });
+  await expect.poll(async () => (await edits()).length).toBe(1);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press(`${MOD}+z`);
+  await expect.poll(async () => (await edits()).length).toBe(0);
+  await page.keyboard.press(`${MOD}+Shift+z`);
+  await expect.poll(async () => (await edits()).length).toBe(1);
+  expect(await getValue()).toBe(FREE_MAP);
+  await page.evaluate(() => {
+    window.__nfMetro.resetEdits();
+    window.__nfMetro.setMode("select");
+  });
+});
+
+test("Escape closes a dialog without leaving free edit", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  await page.locator("#btn-edit-help").click();
+  await expect(page.locator("#help-modal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#help-modal")).toBeHidden();
+  expect(await page.evaluate(() => window.__nfMetro.getMode())).toBe(
+    "free-edit",
+  );
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Escape");
+  expect(await page.evaluate(() => window.__nfMetro.getMode())).toBe("select");
+});
+
+test("a selection carries across switching free edit on and off", async () => {
+  await loadFreeMap();
+  await page.evaluate(() =>
+    window.__nfMetro.select({ kind: "station", id: "n2" }),
+  );
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  expect(
+    await page.evaluate(() => window.__nfMetro.getFreeSelection()),
+  ).toEqual([{ kind: "station", id: "n2" }]);
+  await expect(page.locator("#prop-kind")).toHaveText("station");
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  expect(await page.evaluate(() => window.__nfMetro.getSelection())).toEqual({
+    kind: "station",
+    id: "n2",
+  });
+  await expect(
+    page.locator("#nfm-overlay circle.nfm-h-station.nfm-h-selected"),
+  ).toHaveCount(1);
+  await page.evaluate(() => window.__nfMetro.select(null));
+});
+
+test("clicking an active mode button again returns to select", async () => {
+  await loadFreeMap();
+  for (const mode of ["add-station", "add-edge", "free-edit"]) {
+    const button = page.locator(`.mode-btn[data-mode="${mode}"]`);
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await button.click();
+    expect(await page.evaluate(() => window.__nfMetro.getMode())).toBe(
+      "select",
+    );
+  }
+});
+
+test("reordering lines in Edit rewrites their declarations and restacks bundles", async () => {
+  await loadFreeMap();
+  const laneY = async (line) =>
+    (await geometry()).routes[`n1->n2:${line}`].points[0][1];
+  expect(await laneY("a")).toBeLessThan(await laneY("b"));
+  await page.evaluate(() => window.__nfMetro.select({ kind: "line", id: "a" }));
+  const rows = page.locator("#prop-body .lane-row");
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator("#prop-body .lane-row.current")).toHaveText(/a/);
+  await rows.first().getByRole("button", { name: "↓" }).click();
+  const text = await getValue();
+  expect(text.indexOf("%%metro line: b")).toBeLessThan(
+    text.indexOf("%%metro line: a"),
+  );
+  await expect
+    .poll(async () => (await laneY("b")) < (await laneY("a")))
+    .toBe(true);
+  await expect(
+    page.locator("#line-order-list .lane-row").first(),
+  ).toHaveAttribute("data-line", "b");
+  await page.evaluate(() => {
+    window.__nfMetro.select(null);
+    document.activeElement?.blur();
+  });
+  await page.keyboard.press(`${MOD}+z`);
+  expect(await getValue()).toBe(FREE_MAP);
+});
+
+test("full window covers the page, follows the URL, and Escape leaves it", async () => {
+  await loadFreeMap();
+  const isFull = () =>
+    page.evaluate(() =>
+      document.documentElement.classList.contains("nfm-full"),
+    );
+  await page.locator("#btn-full-window").click();
+  expect(await isFull()).toBe(true);
+  expect(new URL(page.url()).searchParams.get("full")).toBe("1");
+  await expect(page.locator("#btn-full-window")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Escape");
+  expect(await isFull()).toBe(false);
+  expect(new URL(page.url()).searchParams.has("full")).toBe(false);
+  const url = new URL(page.url());
+  url.searchParams.set("full", "1");
+  await page.goto(url.pathname + url.search + url.hash);
+  await waitReady(page);
+  expect(await isFull()).toBe(true);
+  await page.locator("#btn-full-window").click();
+  expect(await isFull()).toBe(false);
+});
+
+test("the engine layout view hides hand edits without dropping them", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  const shownY = () =>
+    page.evaluate(
+      () =>
+        JSON.parse(
+          document.querySelector("#diagram-manifest").textContent,
+        ).nodes.find((x) => x.id === "n2").y,
+    );
+  const engineY = await shownY();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 40],
+  });
+  await expect.poll(shownY).toBeCloseTo(engineY + 40);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("e");
+  await expect(page.locator("#btn-engine-view")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect.poll(shownY).toBeCloseTo(engineY);
+  await expect(page.locator("#nfm-overlay")).toHaveCount(0);
+  expect(await edits()).toHaveLength(1);
+  await page.locator("#btn-engine-view").click();
+  await expect.poll(shownY).toBeCloseTo(engineY + 40);
+  await page.keyboard.press("e");
+  await expect.poll(shownY).toBeCloseTo(engineY);
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  await expect.poll(shownY).toBeCloseTo(engineY + 40);
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+});
+
+test("dragging a section border in free edit resizes it at any zoom", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  await page.locator("#zoom-in").click();
+  await page.locator("#zoom-in").click();
+  const before = (await geometry()).sections.s1.bbox;
+  const handle = page.locator(
+    '#nfm-overlay rect.nfm-h-edge[data-id="s1"][data-edge="e"]',
+  );
+  await handle.scrollIntoViewIfNeeded();
+  const hb = await handle.boundingBox();
+  const scale = await page.evaluate(() => {
+    const svg = document.querySelector("#preview svg");
+    return svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+  });
+  // Grab the edge near its top (the exit port on the edge midpoint takes the
+  // drag there) and hold Alt so snapping leaves the exact drag distance.
+  const x = hb.x + hb.width / 2;
+  const y = hb.y + hb.height * 0.15;
+  await page.mouse.move(x, y);
+  await page.keyboard.down("Alt");
+  await page.mouse.down();
+  await page.mouse.move(x + 20, y, { steps: 5 });
+  await page.mouse.move(x + 40 * scale, y, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await expect
+    .poll(async () => (await geometry()).sections.s1.bbox.w)
+    .toBeCloseTo(before.w + 40, 0);
+  await page.locator("#zoom-fit").click();
+  await page.locator('.mode-btn[data-mode="select"]').click();
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+});
+
+const GRID_MAP =
+  "%%metro line: a | A | #f00\n" +
+  "graph LR\n" +
+  "  subgraph s1 [One]\n    n1[N1]\n  end\n" +
+  "  subgraph s2 [Two]\n    n2[N2]\n  end\n" +
+  "  subgraph s3 [Three]\n    n3[N3]\n  end\n" +
+  "  n1 -->|a| n2\n  n2 -->|a| n3\n";
+
+async function loadGridMap() {
+  await page.evaluate((m) => {
+    window.__nfMetro.setMode("select");
+    window.__nfMetro.resetEdits();
+    window.__nfMetro.setValue(m);
+  }, GRID_MAP);
+  await renderIdle();
+  await expect
+    .poll(async () => Object.keys((await geometry())?.sections || {}).sort())
+    .toEqual(["s1", "s2", "s3"]);
+}
+
+test("dragging a section to an empty grid cell writes one grid directive", async () => {
+  await loadGridMap();
+  const grid = (await geometry()).sections.s3.grid;
+  await page.evaluate(
+    ([col, row]) => window.__nfMetro.dragSectionToCell("s3", col, row),
+    [grid.col, grid.row + 1],
+  );
+  const text = await getValue();
+  expect(text.match(/%%metro grid:/g)).toHaveLength(1);
+  expect(text).toContain(`%%metro grid: s3 | ${grid.col},${grid.row + 1}`);
+  await expect
+    .poll(async () => (await geometry()).sections.s3.grid.row)
+    .toBe(grid.row + 1);
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(window.__nfMetro.getValue()),
+  );
+});
+
+test("dropping a section on an occupied cell swaps the two", async () => {
+  await loadGridMap();
+  const geo = await geometry();
+  const a = geo.sections.s1.grid;
+  const b = geo.sections.s2.grid;
+  await page.evaluate(
+    ([col, row]) => window.__nfMetro.dragSectionToCell("s1", col, row),
+    [b.col, b.row],
+  );
+  const text = await getValue();
+  expect(text).toContain(`%%metro grid: s1 | ${b.col},${b.row}`);
+  expect(text).toContain(`%%metro grid: s2 | ${a.col},${a.row}`);
+});
+
+test("a span drag writes row and column spans, and undo removes it", async () => {
+  await loadGridMap();
+  const g = (await geometry()).sections.s1.grid;
+  await page.evaluate(() => window.__nfMetro.setSectionSpan("s1", 2, 1));
+  expect(await getValue()).toContain(
+    `%%metro grid: s1 | ${g.col},${g.row},2,1`,
+  );
+  await page.locator(".CodeMirror").click();
+  await page.keyboard.press(
+    process.platform === "darwin" ? "Meta+Z" : "Control+Z",
+  );
+  expect(await getValue()).not.toContain("grid: s1");
+});
+
+test("a real pointer drag of a section moves it to another cell", async () => {
+  await loadGridMap();
+  const geo = await geometry();
+  const target = geo.sections.s3.grid;
+  const box = page.locator('#preview rect[data-section-id="s1"]').first();
+  const from = await box.boundingBox();
+  const to = await page
+    .locator('#preview rect[data-section-id="s3"]')
+    .first()
+    .boundingBox();
+  await page.mouse.move(from.x + 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 30, from.y + from.height / 2, { steps: 4 });
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await expect
+    .poll(getValue)
+    .toContain(`%%metro grid: s1 | ${target.col},${target.row}`);
+});
+
+test("a plain click on a section selects it without writing a directive", async () => {
+  await loadGridMap();
+  const box = await page
+    .locator('#preview rect[data-section-id="s2"]')
+    .first()
+    .boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + 6);
+  await expect(page.locator("#prop-kind")).toHaveText("section");
+  expect(await getValue()).not.toContain("%%metro grid:");
 });
 
 test("rendering runs off the main browser thread", async () => {
@@ -821,7 +1458,7 @@ test("source completion exposes directives and graph snippets", async () => {
 test("the command palette filters and runs keyboard-first actions", async () => {
   await page.keyboard.press("Control+k");
   await expect(page.locator("#command-modal")).toBeVisible();
-  await page.locator("#command-search").fill("layout controls");
+  await page.locator("#command-search").fill("layout settings");
   await expect(page.locator(".command-item")).toHaveCount(1);
   await page.keyboard.press("Enter");
   await expect(page.locator("#command-modal")).toBeHidden();

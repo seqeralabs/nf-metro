@@ -15,6 +15,34 @@ history.
 
 ## [Unreleased]
 
+### Added
+
+- Playground **Free edit** mode: drag section boxes, stations, ports,
+  junctions, the legend and any stretch of line, and reorder a bundle's
+  lanes, without changing the source. Edits keep the map's rules (45-degree
+  angles, parallel bundles, symmetric fans). **Fit box to content**,
+  **Fit all boxes** and **Fit canvas** tidy the result, and **Engine layout**
+  (`E`) flips to the map without the edits and back. Edits survive theme
+  changes and are kept in drafts, share links and exports.
+- **Save → Map with hand edits (.json)** writes one `.edits.json` file with
+  the map, its net edits and any uploaded logos. **Open** reads it back.
+- `nf-metro render map.edits.json` renders an edits file.
+  `nf-metro render --edits FILE` applies one to a map.
+  `nf-metro check-edits FILE` reports which edits the engine reproduces.
+- Playground grid dragging: in Select mode, drag a section to another grid
+  cell (or onto an occupied one to swap) and drag its right or bottom edge to
+  set its span. Each drag writes a `%%metro grid:` directive.
+- Playground line order: drag lines into a new order from a selected line or
+  **Map settings**. This reorders the `%%metro line:` directives.
+- The **Logo** dialog takes the logo's path in your repo. The map keeps that
+  path while the preview shows the uploaded image (or a placeholder).
+- Playground layout: one editing toolbar above the map, map settings in the
+  side panel, **Save** and **Export** menus, a help dialog (`?`), and a full
+  window mode (**⤢**, or `?full=1` in the link). With no `%%metro mode:`, the
+  Mode setting is **auto** and the map follows the site's light or dark theme.
+- Drawn routes carry `data-route-id` (`<source>-><target>:<line>`); the
+  driver contract is `1.1`.
+
 ---
 
 ## [3.0.0] — 2026-11-25

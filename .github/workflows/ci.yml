@@ -110,6 +110,7 @@ jobs:
             nf_metro/fonts/Inter-Bold.woff2 \
             nf_metro/fonts/LICENSE.txt \
             nf_metro/live/state_schema.json \
+            nf_metro/edits/schema.json \
             nf_metro/manifest/schema.json \
             nf_metro/render/driver.js \
             nf_metro/render/inline.html \
