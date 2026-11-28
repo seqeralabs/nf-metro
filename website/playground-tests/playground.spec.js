@@ -177,7 +177,11 @@ test("mode dropdown writes the %%metro mode directive and re-renders", async () 
 
   // Pick the mode the page is not already showing (the default tracks the UI
   // theme), so the render genuinely changes.
-  const start = await page.locator("#opt-mode").inputValue();
+  const start =
+    (await page.locator("#opt-mode").inputValue()) ||
+    (await page.evaluate(() =>
+      document.documentElement.dataset.theme === "light" ? "light" : "dark",
+    ));
   const other = start === "dark" ? "light" : "dark";
   await page.locator("#opt-mode").selectOption(other);
   await expect
@@ -195,6 +199,37 @@ test("mode dropdown syncs from the source mode directive", async () => {
     ),
   );
   await expect(page.locator("#opt-mode")).toHaveValue("light");
+});
+
+test("auto mode follows the site theme and drops the mode directive", async () => {
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro mode: dark\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    ),
+  );
+  await expect(page.locator("#opt-mode")).toHaveValue("dark");
+  await page.locator("#opt-mode").selectOption("");
+  await expect
+    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
+    .not.toContain("%%metro mode:");
+  const scheme = () =>
+    page.evaluate(
+      () => getComputedStyle(document.getElementById("preview")).colorScheme,
+    );
+  const original = await page.evaluate(
+    () => document.documentElement.dataset.theme,
+  );
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(
+      (t) => (document.documentElement.dataset.theme = t),
+      theme,
+    );
+    await expect.poll(scheme).toBe(theme);
+  }
+  await page.evaluate(
+    (t) => (document.documentElement.dataset.theme = t),
+    original,
+  );
 });
 
 test("debug toggle adds the debug overlay", async () => {

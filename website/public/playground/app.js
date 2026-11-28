@@ -831,21 +831,29 @@ function setThemeDirective(themeKey) {
 // Render mode (light/dark) is a property of the produced map, distinct from the
 // playground UI theme. It defaults to the UI theme but is set independently via
 // the Mode control, persisted as %%metro mode: so it travels with the map.
-function modeFromSource() {
+// The map's own `%%metro mode:`, or "" when it sets none and follows the site.
+function declaredMode() {
   const value = (readDirective("mode") || "").toLowerCase();
-  if (value === "light" || value === "dark") return value;
-  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  return value === "light" || value === "dark" ? value : "";
+}
+
+function modeFromSource() {
+  return (
+    declaredMode() ||
+    (document.documentElement.dataset.theme === "light" ? "light" : "dark")
+  );
 }
 
 // The preview SVG inherits the preview container's color-scheme (it carries no
-// scheme of its own), so its light-dark() chrome shows the chosen render mode
-// regardless of the surrounding UI theme.
+// scheme of its own). A declared mode pins it; with none the container
+// inherits the playground's scheme, which tracks the site theme, so the map
+// follows a theme switch with no re-render.
 function applyPreviewMode(mode) {
   el("preview").style.colorScheme = mode;
 }
 
 function setModeDirective(mode) {
-  setDirective("mode", mode);
+  setDirective("mode", mode || null);
   applyPreviewMode(mode);
   doRender();
 }
@@ -856,7 +864,7 @@ function syncDirectiveControls() {
   const focused = document.activeElement;
   const themeControl = el("opt-theme");
   if (themeControl !== focused) themeControl.value = themeKeyFromSource();
-  const mode = modeFromSource();
+  const mode = declaredMode();
   const modeControl = el("opt-mode");
   if (modeControl !== focused) modeControl.value = mode;
   applyPreviewMode(mode);
