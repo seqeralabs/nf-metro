@@ -418,7 +418,10 @@ Leave either side of the pair empty, as in `%%metro logo: light.png |`, for an a
 The other mode then shows no logo.
 Both paths resolve relative to the `.mmd` file, and either one failing to resolve is an error.
 `--logo` sets the single-path form only, does not replace a pair declared in the file, and takes a path from the working directory rather than from the `.mmd`.
-In the playground, which cannot read your disk, the **Logo** button takes an image and the path it will have in your repo (relative to the `.mmd`, light and optionally dark). The map keeps that path, so rendering in the repo uses the real file, while the playground shows the uploaded image in its place; a logo path with nothing uploaded shows a placeholder of the same size. Leave the path empty to embed the image in the map text instead.
+In the playground, the **Logo** button takes an image and the path it will have in your repo, relative to the `.mmd`.
+The map keeps that path, so a render in the repo uses the real file.
+The playground shows the uploaded image at that path, or a placeholder if nothing is uploaded.
+Leave the path empty to embed the image in the map instead.
 
 **Compact offsets.** By default each line reserves a fixed vertical slot across the whole map, based on its declaration order.
 Define three lines and every station carrying even one of them grows to fit all three.
@@ -666,20 +669,36 @@ $ nf-metro render broken.mmd -o broken.svg --strict
 
 ### Fix it by hand in the playground
 
-When the layout is close but not right, fix it in the playground. The toolbar above the map holds the edit modes, and **Map settings** opens the theme, colours, logo and layout options in the side panel, which also shows whatever you select.:
+When the layout is close but not right, fix it in the playground.
+The toolbar above the map holds the edit modes.
+**Map settings** opens the theme, colours, logo and layout options in the side panel.
 
-- In **Select** mode, drag a section onto another grid cell to move it, or drag a selected section's right or bottom edge to make it span more cells. Selecting a line lets you drag the lines into a new order, which is the order they stack in every bundle. Each of these edits the `.mmd` (a `%%metro grid:` directive, or the order of the `%%metro line:` lines), so the fix lives in the source.
-- In **Free edit** mode, drag section boxes, stations, ports, and route segments or bends wherever you want them, and reorder the lanes of a bundle (the new order holds along the whole run). **Fit box** and **Fit all boxes** tighten section boxes round their content, and **Fit canvas** trims the canvas to the map. The source does not change. The edits are saved with your draft, carried in share links, and drawn into SVG and PNG exports. Edits follow the map through a theme change: each keeps its adjustment relative to where the new theme's layout puts things, and lines settle onto the new lane spacing. **Save → Map with hand edits (.json)** downloads one file holding the map, its hand edits and any uploaded logos; `nf-metro render <file>.edits.json` renders it directly, or keep the `.mmd` in a pipeline repo and add `--edits <file>` to its `nf-metro render` command. Opening (or dropping) a downloaded `.edits.json` in the playground brings back its map with the hand edits in place, and any logos uploaded for it.
+**Select** mode edits the `.mmd`, so the fix lives in the source:
+
+- Drag a section onto another grid cell to move it. Drop it on an occupied cell to swap the two. Each move writes a `%%metro grid:` directive.
+- Drag a selected section's right or bottom edge to make it span more cells.
+- Select a line, or open **Map settings**, and drag the lines into a new order. Bundles stack lines in this order. This reorders the `%%metro line:` directives.
 
 ![Edit mode with a line selected: the side panel lists every line in its stacking order, ready to drag](assets/img/playground-edit-line-order.webp)
+
+**Free edit** mode changes the drawn map and leaves the source alone:
+
+- Drag section boxes, stations, ports, and line segments or bends.
+- Reorder the lanes of a bundle. The new order holds along the whole run.
+- **Fit box to content** (on a selected section) and **Fit all boxes** shrink section boxes to their content. **Fit canvas** trims the canvas to the map.
+- **Engine layout** (or the `E` key) shows the map without your hand edits, and back again. The edits are kept.
 
 ![Free edit with a section selected: a dashed outline and resize handles on the box, and its position and size in the side panel](assets/img/playground-free-edit-section.webp)
 
 ![Free edit with a bundled route selected: the side panel lists the bundle's lanes, left to right of travel, to drag into a new order](assets/img/playground-free-edit-lanes.webp)
 
-**Save → Map with hand edits (.json)** saves an `.edits.json` file that holds the map, the engine's layout and your changes. To send someone the map with its hand edits, **Share link** carries them too. Render with it from the command line using `nf-metro render map.mmd --edits map.edits.json`. If the engine got your map wrong, **Report layout problem** and attach the file: it shows exactly what you expected.
+Hand edits are kept in your draft and in **Share** links. They are drawn into SVG and PNG exports and survive a theme change.
 
-For more room, the **⤢** button gives the playground the whole browser window, over the site's header and sidebar, and from there **⛶** goes full screen. A playground link ending in `?full=1` opens straight into the full window.
+**Save → Map with hand edits (.json)** downloads one `.edits.json` file with the map, your edits and any uploaded logos. **Open** it, or drop it on the playground, to keep editing. To render it from the command line, see [Hand edits](/nf-metro/cli/#hand-edits).
+
+If the engine got your map wrong, click **Report layout problem** in the side panel and attach the edits file. It shows exactly what you expected.
+
+For more room, **⤢** fills the browser window and **⛶** then goes full screen. Add `?full=1` to a playground link to open it in the full window.
 
 ## Bridge glyphs
 

@@ -187,11 +187,19 @@ A flag given an out-of-range value exits with an error, while the equivalent `%%
 
 ### Hand edits
 
-An edits file saved from the playground ("Map with hand edits") carries the map it was made on, so it renders on its own: `nf-metro render map.edits.json` draws that map with its hand edits, writing `map.svg` unless the map declares outputs. To keep the `.mmd` as the source of truth in a repo, render the map and apply the edits file beside it instead:
+A **Map with hand edits** file saved from the playground carries its map, so it renders on its own:
 
-| Option         | Default | Description                                                                                                                                                                                                                                                                                |
-| -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--edits PATH` | none    | Apply an edits file saved from the playground's free-edit mode (`*.edits.json`) to the render. Single input file only. Warns when the file was made for a different version of the map or of nf-metro, and lists edits whose target is missing. See [Hand edits](/nf-metro/dev/free_edit/) |
+```bash frame="terminal"
+nf-metro render map.edits.json
+```
+
+This writes `map.svg` unless the map declares its outputs. It uses the theme and layout options the edits were made with, unless you set them on the command line.
+
+To keep the `.mmd` as the source in a repo, render it and apply the edits file with `--edits`:
+
+| Option         | Default | Description                                                                                                                                                                                                                           |
+| -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--edits PATH` | none    | Apply a playground edits file (`*.edits.json`). Single input file only. Warns if the file was made for another version of the map or of nf-metro, and lists edits whose target is missing. See [Hand edits](/nf-metro/dev/free_edit/) |
 
 ### Live-progress metadata
 
@@ -517,19 +525,20 @@ nf-metro check-mapping [OPTIONS] INPUT_FILE
 
 ## `nf-metro check-edits`
 
-Check whether the current engine lays a map out the way a user hand-edited it.
-It renders the map embedded in a playground edits file with no edits applied and reports, for each edit, how far the engine's own layout is from where the user put that target.
-Use it to measure a layout change against the edits users made to work around the engine; see [Hand edits](/nf-metro/dev/free_edit/).
+Measure how close the current engine gets to a user's hand edits.
+It renders the map inside an edits file without the edits, using the file's theme and options.
+For each edit it reports how far the engine's layout is from the user's, in pixels, or in lanes out of place for a bundle.
+Use it to test a layout change; see [Hand edits](/nf-metro/dev/free_edit/).
 
 ```bash frame="terminal"
 nf-metro check-edits [OPTIONS] EDITS_FILE
 ```
 
-| Option              | Default                    | Description                                                                 |
-| ------------------- | -------------------------- | --------------------------------------------------------------------------- |
-| `--source-dir DIR`  | the edits file's directory | Directory the embedded map's relative paths (such as logos) resolve against |
-| `--tolerance FLOAT` | `2.0`                      | Distance in pixels within which the engine matches an edit                  |
-| `--json`            | off                        | Emit the results as JSON                                                    |
+| Option              | Default                    | Description                                                                           |
+| ------------------- | -------------------------- | ------------------------------------------------------------------------------------- |
+| `--source-dir DIR`  | the edits file's directory | Directory the embedded map's relative paths (such as logos) resolve against           |
+| `--tolerance FLOAT` | `2.0`                      | Largest distance in pixels that counts as reproduced. Bundle order must match exactly |
+| `--json`            | off                        | Emit the results as JSON                                                              |
 
 ## `nf-metro validate-svg`
 
