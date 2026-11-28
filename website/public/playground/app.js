@@ -5310,3 +5310,6 @@ window.addEventListener("pagehide", () => {
   if (editor) saveDraft();
 });
 boot();
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}

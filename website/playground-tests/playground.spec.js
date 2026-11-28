@@ -14,11 +14,32 @@ async function waitReady(p) {
   });
 }
 
-// Advanced controls live in a collapsed <details>; open it before driving them.
+// Map-wide controls live in the Map settings panel, which shows while
+// nothing is selected.
+async function openMapSettings() {
+  await page.evaluate(() => {
+    window.__nfMetro.setMode("select");
+    window.__nfMetro.select(null);
+    if (document.getElementById("map-settings").classList.contains("hidden"))
+      document.getElementById("btn-map-settings").click();
+  });
+}
+
+// Layout controls live in a collapsed <details> in Map settings; open it
+// before driving them.
 async function openAdvanced() {
+  await openMapSettings();
   await page.evaluate(() => {
     document.getElementById("advanced").open = true;
   });
+}
+
+// Save and Export actions sit in <details> menus.
+async function clickMenuItem(id) {
+  await page.evaluate((itemId) => {
+    document.getElementById(itemId).closest("details").open = true;
+  }, id);
+  await page.locator(`#${id}`).click();
 }
 
 async function suppressNextPopup() {
@@ -103,6 +124,7 @@ test("live edit re-renders with the new station", async () => {
 });
 
 test("animate toggle adds motion elements", async () => {
+  await openMapSettings();
   const balls = page.locator('#preview circle[style*="offset-path"]');
   await expect(balls).toHaveCount(0);
   await page.locator("#opt-animate").check();
@@ -118,6 +140,7 @@ test("animate toggle adds motion elements", async () => {
 });
 
 test("a map's own animate and directional directives tick their boxes", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro animate: true\n%%metro directional: true\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -139,12 +162,15 @@ test("a map's own animate and directional directives tick their boxes", async ()
 });
 
 test("layout options are disclosed in their dedicated control panel", async () => {
+  await openMapSettings();
+  await page.evaluate(() => (document.getElementById("advanced").open = false));
   await expect(page.locator("#opt-line-spread")).toBeHidden();
   await openAdvanced();
   await expect(page.locator("#opt-line-spread")).toBeVisible();
 });
 
 test("directional toggle adds direction markers", async () => {
+  await openMapSettings();
   const markers = page.locator('#preview [class*="metro-direction-"]');
   await expect(markers).toHaveCount(0);
 
@@ -157,6 +183,7 @@ test("directional toggle adds direction markers", async () => {
 });
 
 test("brand dropdown writes the %%metro style directive and re-renders", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -179,6 +206,7 @@ test("brand dropdown writes the %%metro style directive and re-renders", async (
 });
 
 test("brand dropdown syncs from the source style directive", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro style: seqera\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -195,6 +223,7 @@ test("brand dropdown syncs from the source style directive", async () => {
 });
 
 test("mode dropdown writes the %%metro mode directive and re-renders", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -220,6 +249,7 @@ test("mode dropdown writes the %%metro mode directive and re-renders", async () 
 });
 
 test("mode dropdown syncs from the source mode directive", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro mode: light\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -229,6 +259,7 @@ test("mode dropdown syncs from the source mode directive", async () => {
 });
 
 test("auto mode follows the site theme and drops the mode directive", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro mode: dark\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -260,6 +291,7 @@ test("auto mode follows the site theme and drops the mode directive", async () =
 });
 
 test("debug toggle adds the debug overlay", async () => {
+  await openMapSettings();
   // A sectioned map has ports/waypoints for the overlay to draw.
   await page.evaluate(() =>
     window.__nfMetro.setValue(
@@ -345,6 +377,7 @@ test("Nextflow DAG import converts the seeded sample into a metro map", async ()
 });
 
 test("line color swatch rewrites the hex in the editor", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro line: a | A | #abcdef\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -454,13 +487,13 @@ test("SVG and PNG export produce non-empty downloads", async () => {
 
   const [svg] = await Promise.all([
     page.waitForEvent("download"),
-    page.locator("#btn-svg").click(),
+    clickMenuItem("btn-svg"),
   ]);
   expect(svg.suggestedFilename()).toMatch(/\.svg$/);
 
   const [png] = await Promise.all([
     page.waitForEvent("download"),
-    page.locator("#btn-png").click(),
+    clickMenuItem("btn-png"),
   ]);
   expect(png.suggestedFilename()).toMatch(/\.png$/);
   const fs = require("fs");
@@ -658,7 +691,15 @@ const EDIT_MAP =
 
 const getValue = () => page.evaluate(() => window.__nfMetro.getValue());
 
+async function closeMapSettings() {
+  await page.evaluate(() => {
+    const toggle = document.getElementById("btn-map-settings");
+    if (toggle.getAttribute("aria-pressed") === "true") toggle.click();
+  });
+}
+
 async function loadEditMap() {
+  await closeMapSettings();
   await page.evaluate((m) => {
     window.__nfMetro.setMode("select");
     window.__nfMetro.setValue(m);
@@ -1077,7 +1118,7 @@ test("the edits document carries source, baseline and the canonical changeset", 
   await page.locator('.mode-btn[data-mode="free-edit"]').click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.locator("#btn-edits-download").click(),
+    clickMenuItem("btn-edits-download"),
   ]);
   expect(download.suggestedFilename()).toMatch(/\.edits\.json$/);
   await page.locator('.mode-btn[data-mode="select"]').click();
@@ -1099,7 +1140,7 @@ test("exported SVG draws the hand-edited geometry", async () => {
   });
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.locator("#btn-svg").click(),
+    clickMenuItem("btn-svg"),
   ]);
   const svg = fs.readFileSync(await download.path(), "utf8");
   const manifest = JSON.parse(
