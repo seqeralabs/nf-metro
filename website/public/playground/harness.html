@@ -71,6 +71,9 @@
             >
               Hide ‹
             </button>
+            <button id="btn-copy-source" title="Copy the metro source">
+              Copy
+            </button>
             <label
               >Load
               <select id="example-select">
@@ -149,11 +152,10 @@
 
           <div class="pane-toolbar">
             <span class="group-label">Export</span>
-            <button id="btn-save-mmd">Source only (.mmd)</button>
+            <button id="btn-save-mmd">Map (.mmd)</button>
             <button id="btn-svg">SVG</button>
             <button id="btn-png">PNG</button>
             <button id="btn-share">Share link</button>
-            <button id="btn-copy-source">Copy source</button>
             <a
               id="build-hint"
               class="muted small build-hint hidden"
@@ -350,17 +352,10 @@
             />
             <button
               id="btn-edits-download"
-              title="Download the edits file (.edits.json)"
+              title="The map source with its hand edits and uploaded logos, in one file (.edits.json)"
               disabled
             >
-              Download edits
-            </button>
-            <button
-              id="btn-edits-copy"
-              title="Copy the edits file as JSON"
-              disabled
-            >
-              Copy edits
+              Map with hand edits (.json)
             </button>
             <button
               id="btn-edits-report"

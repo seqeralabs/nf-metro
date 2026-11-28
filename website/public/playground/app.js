@@ -2323,7 +2323,6 @@ function updateFreeEditStatus() {
   const fitted = canvasFitted();
   el("btn-fit-canvas").setAttribute("aria-pressed", String(fitted));
   el("btn-edits-download").disabled = !n;
-  el("btn-edits-copy").disabled = !n;
   const parts = [];
   if (n && editMode !== "free-edit")
     parts.push(`${plural(n, "hand edit")} applied.`);
@@ -3859,16 +3858,6 @@ async function downloadEdits() {
   );
 }
 
-async function copyEdits() {
-  const text = JSON.stringify(await editsDocument(), null, 2);
-  try {
-    await navigator.clipboard.writeText(text);
-    toast("Edits JSON copied to clipboard");
-  } catch (_) {
-    downloadEdits();
-  }
-}
-
 function reportFromFreeEdit() {
   openReport();
   const comment = el("free-edit-comment").value.trim();
@@ -4117,7 +4106,6 @@ function wireFreeEdit() {
       sendGesture(ids.map((id) => ({ op: "fit_section", section: id })));
   });
   el("btn-edits-download").addEventListener("click", downloadEdits);
-  el("btn-edits-copy").addEventListener("click", copyEdits);
   el("btn-edits-report").addEventListener("click", reportFromFreeEdit);
   el("btn-hide-source").addEventListener("click", () => setSourceHidden(true));
   el("btn-show-source").addEventListener("click", () => setSourceHidden(false));

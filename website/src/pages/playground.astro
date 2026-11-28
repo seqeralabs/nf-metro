@@ -67,10 +67,8 @@ import { base } from "../site";
         <details class="menu" id="menu-save">
           <summary title="Save the map">Save</summary>
           <div class="menu-items">
-            <button id="btn-edits-download" title="The map source with its hand edits and logos, in one file (.edits.json)">Map with hand edits</button>
-            <button id="btn-save-mmd" title="The map source alone (.mmd)">Source only (.mmd)</button>
-            <button id="btn-edits-copy" title="Copy the map with its hand edits as JSON">Copy map with hand edits</button>
-            <button id="btn-copy-source" title="Copy the metro source">Copy source</button>
+            <button id="btn-save-mmd" title="The map source alone (.mmd)">Map (.mmd)</button>
+            <button id="btn-edits-download" title="The map source with its hand edits and uploaded logos, in one file (.edits.json). Make a hand edit in Free edit to enable it." disabled>Map with hand edits (.json)</button>
           </div>
         </details>
         <details class="menu" id="menu-export">
@@ -103,6 +101,7 @@ import { base } from "../site";
             <strong id="document-name">Example Pipeline</strong>
           </div>
           <div class="history-actions">
+            <button id="btn-copy-source" title="Copy the metro source">Copy</button>
             <button id="btn-undo" title="Undo (Ctrl or Command + Z)">Undo</button>
             <button id="btn-redo" title="Redo (Ctrl or Command + Shift + Z)">Redo</button>
             <button id="btn-hide-source" class="ghost" title="Hide the source panel to give the map the full width">Hide ‹</button>
@@ -1780,8 +1779,7 @@ import { base } from "../site";
     .route-stop:not(:last-child)::after { width: 11px; margin-inline: 4px; }
     .document-actions { flex: 1; }
     .document-actions button { min-height: 38px; white-space: nowrap; }
-    .document-actions .command-sep,
-    #btn-copy-source { display: none; }
+    .document-actions .command-sep { display: none; }
     .mobile-view-switch {
       min-height: 43px;
       display: grid;
