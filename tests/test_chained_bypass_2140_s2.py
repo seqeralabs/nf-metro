@@ -8,6 +8,7 @@ is the minimal map of one way that fails.
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from nf_metro.layout.bypass_requests import (
     seat_position,
     section_seats,
 )
+from nf_metro.layout.constants import graph_offset_step
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.layout.routing.common import apply_route_offsets
@@ -30,6 +32,8 @@ from nf_metro.layout.routing.invariants import (
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph, is_bypass_v
+from nf_metro.render.svg import station_marker_box
+from nf_metro.themes import resolve_theme
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
@@ -178,23 +182,79 @@ def test_2117_two_edges_of_one_line_share_one_loop() -> None:
     assert BypassClause.UNSHARED_LOOP not in _clauses(graph)
 
 
-def test_2117_both_legs_of_a_shared_loop_rise_on_one_lane() -> None:
+def _drawn_runs(
+    graph: MetroGraph, source: str, line_id: str
+) -> dict[str, list[tuple[float, float]]]:
+    """Each run of *line_id* from *source* through helpers, keyed by its end."""
+    offsets = compute_station_offsets(graph)
+    legs = {
+        (route.edge.source, route.edge.target): apply_route_offsets(route, offsets)
+        for route in route_edges_centred(graph, station_offsets=offsets)
+        if route.line_id == line_id
+    }
+    runs: dict[str, list[tuple[float, float]]] = {}
+    stack = [(source, [graph.stations[source].x, graph.stations[source].y], [])]
+    while stack:
+        at, _, points = stack.pop()
+        for (a, b), leg in legs.items():
+            if a != at:
+                continue
+            path = [*points, *leg]
+            if is_bypass_v(b):
+                stack.append((b, [], path))
+            elif points:
+                runs[b] = path
+    return runs
+
+
+def _pill_clearance(
+    graph: MetroGraph, station_id: str, run: list[tuple[float, float]]
+) -> float:
+    """The gap between *run*'s stroke and *station_id*'s drawn pill edge."""
+    theme = resolve_theme(graph)
+    offsets = compute_station_offsets(graph)
+    cx, cy, w, h, rx = station_marker_box(
+        graph, theme, graph.stations[station_id], offsets
+    )
+    rx = min(rx, w / 2, h / 2)
+    half_w, half_h = w / 2 - rx, h / 2 - rx
+    nearest = min(
+        math.hypot(
+            max(abs(a[0] + (b[0] - a[0]) * t / 50 - cx) - half_w, 0.0),
+            max(abs(a[1] + (b[1] - a[1]) * t / 50 - cy) - half_h, 0.0),
+        )
+        for a, b in zip(run, run[1:])
+        for t in range(51)
+    )
+    return nearest - rx - theme.station_stroke_width / 2 - theme.line_width / 2
+
+
+def test_2117_a_branch_on_the_loop_stays_on_it_past_its_lines_dead_end() -> None:
+    """C stops at pca_report, so its exit branch passes it on the loop.
+
+    Both of C's edges from Q leave on the loop round vcf_fastqc; the leg to
+    pca_report rises into it, and the exit leg runs on past it, a whole bundle
+    lane clear of its pill and never on its slot.
+    """
     graph = _laid_out(TWO_EDGES_ONE_SKIP)
     offsets = compute_station_offsets(graph)
-    routes = route_edges_centred(graph, station_offsets=offsets)
-    (helper,) = _helpers_round(graph, "r", "c")
-    legs = {
-        route.edge.target: apply_route_offsets(route, offsets)
-        for route in routes
-        if route.edge.source == helper
-    }
-    station_leg = legs.pop("s")
-    ((exit_id, exit_leg),) = legs.items()
-    assert offsets[(helper, "c")] == offsets[("q", "c")] == offsets[("s", "c")]
-    assert offsets[(exit_id, "c")] == offsets[("s", "c")]
-    assert exit_leg[:-1] == station_leg[:-1]
-    slot_y = graph.stations["s"].y + offsets[("s", "c")]
-    assert [y for _, y in exit_leg[-2:]] == pytest.approx([slot_y, slot_y])
+    runs = _drawn_runs(graph, "q", "c")
+    station_run = runs.pop("s")
+    ((_, exit_run),) = runs.items()
+    s = graph.stations["s"]
+    slot_y = s.y + offsets[("s", "c")]
+    assert station_run[-1] == pytest.approx((s.x, slot_y))
+    assert _pill_clearance(graph, "s", exit_run) >= graph_offset_step(graph)
+    _cx, _cy, pill_w, _h, _rx = station_marker_box(
+        graph, resolve_theme(graph), s, offsets
+    )
+    assert not any(
+        abs(a[1] - slot_y) < 0.5
+        and abs(b[1] - slot_y) < 0.5
+        and min(a[0], b[0]) < s.x + pill_w / 2
+        and max(a[0], b[0]) > s.x - pill_w / 2
+        for a, b in zip(exit_run, exit_run[1:])
+    )
 
 
 def test_2115_left_exit_upstream_of_the_section_gets_no_helper() -> None:

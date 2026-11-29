@@ -259,17 +259,14 @@ graph LR
 """
 
 
-def test_a_shared_loop_still_strikes_the_station_a_line_stops_at() -> None:
-    """C's loop round vcf_fastqc is shared and centred; its exit leg passes pca_report.
+def test_a_shared_loop_runs_on_past_the_station_a_line_stops_at() -> None:
+    """C's loop round vcf_fastqc is shared and centred, and runs on past pca_report.
 
-    C stops at pca_report and does not run on from it to the exit, so the
-    exit leg gets no helper there and runs through its marker on C's slot: one
-    line, two paths in one grid row (#2171 group 7).
+    C stops at pca_report and does not run on from it to the exit, so the exit
+    leg, already on the loop, stays on it past pca_report instead of rejoining
+    C's slot through its marker.
     """
-    violations = _violations(STACKED_HELPERS)
-    assert _clauses(violations) == {"marker_strike"}
-    (strike,) = [v for v in violations if v.clause == "marker_strike"]
-    assert (strike.line_id, strike.station_id) == ("c", "s")
+    assert _violations(STACKED_HELPERS) == []
 
 
 def test_chained_skip_is_one_whole_lane_detour() -> None:
@@ -277,13 +274,18 @@ def test_chained_skip_is_one_whole_lane_detour() -> None:
 
 
 def test_violation_message_names_clause_line_and_station() -> None:
-    (violation,) = [
-        v for v in _violations(STACKED_HELPERS) if v.clause == "marker_strike"
-    ]
+    tight = _tight_bypass()
+    graph = tight.graph
+    skipped_id = graph.stations[tight.helper].bypasses_station_id
+    assert skipped_id is not None
+    graph.stations[skipped_id].y += 3 * graph._resolved_y_spacing
+    (violation,) = check_bypass_is_one_whole_lane_detour(
+        graph, tight.routes, tight.offsets
+    )
     message = violation.message()
     assert violation.clause in message
-    assert "'c'" in message
-    assert "'s'" in message
+    assert f"'{violation.line_id}'" in message
+    assert f"'{skipped_id}'" in message
 
 
 # ---------------------------------------------------------------------------

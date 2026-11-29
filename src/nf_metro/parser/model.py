@@ -222,7 +222,9 @@ class BypassRequest:
     parser records the request and leaves the authored edge direct; the layout
     resolves it once the skipped stations are seated.  ``skipped`` holds the
     stations of the columns no other helper serves, and ``chain`` the helpers
-    the parser already routed the edge through, in flow order.
+    the parser already routed the edge through, in flow order.  ``dead_ends``
+    holds the stations the edge passes where its line stops: a loop the edge
+    already rides runs on past them rather than rejoining through them.
     """
 
     source: str
@@ -231,6 +233,7 @@ class BypassRequest:
     section_id: str
     skipped: frozenset[str]
     chain: tuple[str, ...] = ()
+    dead_ends: frozenset[str] = frozenset()
 
 
 @dataclass

@@ -522,13 +522,22 @@ def _insert_bypass_stations(
             replaced = ResolvedEdge(edge.source, edge.target, edge.line_id)
             bypass_replacements.setdefault(replaced, []).append(path)
 
-        for idx, sids in same_line.items():
+        for idx in [
+            *same_line,
+            *(i for i, c in chains.items() if c and i not in same_line),
+        ]:
             edge = graph.edges[idx]
             foreign_columns = {ctx.sec_layers[sid] for sid in foreign.get(idx, ())}
-            own = frozenset(
-                sid for sid in sids if ctx.sec_layers[sid] not in foreign_columns
+            own, dead = (
+                frozenset(
+                    sid for sid in sids if ctx.sec_layers[sid] not in foreign_columns
+                )
+                for sids in (
+                    same_line.get(idx, set()),
+                    _dead_ends_passed(graph, ctx, edge, pending_terminus_ids),
+                )
             )
-            if own:
+            if own or (dead and chains.get(idx)):
                 requests.append(
                     BypassRequest(
                         source=edge.source,
@@ -537,6 +546,7 @@ def _insert_bypass_stations(
                         section_id=section.id,
                         skipped=own,
                         chain=tuple(chains.get(idx, ())),
+                        dead_ends=dead,
                     )
                 )
 
@@ -769,6 +779,39 @@ def _same_line_skips(
             if sids:
                 found[i] = sids
     return found
+
+
+def _dead_ends_passed(
+    graph: MetroGraph,
+    ctx: _BypassSectionCtx,
+    edge: Edge,
+    pending_terminus_ids: set[str],
+) -> set[str]:
+    """Stations *edge* passes inside its section where its own line stops.
+
+    A station S lies strictly between the edge's ends along the flow, is
+    reached from the edge's source inside the section, carries the edge's
+    line, and sends that line nowhere.
+    """
+    p_layer = ctx.sec_layers.get(edge.source)
+    t_layer = ctx.sec_layers.get(edge.target)
+    if p_layer is None or t_layer is None or edge.source not in ctx.station_ids:
+        return set()
+    reached = nx.descendants(
+        directed_graph(
+            sorted(ctx.station_ids),
+            ((e.source, e.target) for e in ctx.in_section_edges),
+        ),
+        edge.source,
+    )
+    return {
+        sid
+        for sid in reached
+        if p_layer < ctx.sec_layers.get(sid, p_layer) < t_layer
+        and _skippable(graph, sid, pending_terminus_ids)
+        and edge.line_id in graph.station_lines(sid)
+        and not any(e.line_id == edge.line_id for e in graph.edges_from(sid))
+    }
 
 
 def _station_bypass_groups(

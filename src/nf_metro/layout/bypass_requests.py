@@ -609,7 +609,11 @@ def _plan_request(
     layers: Mapping[str, int],
     tracks: Mapping[str, float],
 ) -> _Plan | None:
-    """Where *request* detours on the section's current tracks, if anywhere."""
+    """Where *request* detours on the section's current tracks, if anywhere.
+
+    A dead end the edge passes is a column of the detour only once the edge
+    rides a loop: its parser chain, or a skipped column its leg strikes.
+    """
 
     def flow(sid: str) -> float | None:
         return _flow_position(graph, section, sid, layers)
@@ -618,9 +622,10 @@ def _plan_request(
     if p_flow is None or t_flow is None:
         return None
     low, high = sorted((p_flow, t_flow))
+    passed = request.skipped | request.dead_ends
     by_column: dict[int, list[str]] = defaultdict(list)
     for sid in section.station_ids:
-        if sid in request.skipped and sid in layers and low < layers[sid] < high:
+        if sid in passed and sid in layers and low < layers[sid] < high:
             by_column[layers[sid]].append(sid)
     if not any(
         request.line_id in graph.station_lines(sid)
@@ -643,10 +648,16 @@ def _plan_request(
             carriers or members,
             key=lambda sid: (abs(tracks[sid] - near_track), sid),
         )
+    loop_columns = (
+        set(columns)
+        if request.chain
+        else {layers[sid] for sid in request.skipped if sid in layers}
+    )
     struck = [
         column
         for column in columns
-        if all(
+        if column in loop_columns
+        and all(
             abs(tracks[end] - tracks[anchors[column]]) <= TRACK_TOLERANCE
             for end in known
         )

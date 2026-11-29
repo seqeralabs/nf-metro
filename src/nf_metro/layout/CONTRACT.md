@@ -414,6 +414,15 @@ section raises `HelperSeatTaken`.  From then on every request helper is in
 `graph._bypass_request_state.helper_ids`, and routing, offsets, labels and the
 guards read the same stations whatever their kind.
 
+**Dead ends a loop passes.**  The parser records on a request the stations its
+edge passes where its line stops (`BypassRequest.dead_ends`: the line arrives
+and runs nowhere from there).  Such a station is a column of the edge's chain
+only once the edge rides a loop: its parser chain, or a skipped column its leg
+strikes on the section's tracks.  The branch then stays on the loop past it
+instead of rejoining the line's slot through its marker, and the branch that
+ends there rises from the loop into it.  An edge riding no loop leaves its dead
+ends alone.
+
 ## Stage overview
 
 The pipeline groups into six stages aligned with the coord-regime
