@@ -1473,6 +1473,11 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
                 continue
             cols[round(st.x, 3)].append(sid)
         cols = _fan_columns(graph, cols)
+        looped = {
+            graph.stations[sid].bypasses_station_id
+            for sid in section.station_ids
+            if sid in graph._bypass_request_state.helper_ids
+        }
 
         def _has_pred(sid: str) -> bool:
             return bool(graph.edges_to(sid))
@@ -1550,12 +1555,14 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
                 # The file is offset away from its producer, so an above-trunk
                 # file on an up-fanned branch protrudes past the row's top band
                 # and shifts the whole map off the trunk; fanning that branch
-                # down keeps the file within the section's existing band.
+                # down keeps the file within the section's existing band.  A
+                # branch with a request loop beside it holds its seated order:
+                # the loop's slot is taken, so its sibling cannot fan into it.
                 sides = [
                     _fork_offtrack_side(graph, section, p, anchor_y)
                     for p in participants
                 ]
-                if sides[0] == -1 or sides[1] == 1:
+                if (sides[0] == -1 or sides[1] == 1) and not looped & set(participants):
                     participants.reverse()
             scale = 0.5 if half else 1.0
             offsets = _column_fan_offsets(graph, participants)
