@@ -270,17 +270,21 @@ function progress(message, stage) {
   postMessage({ type: "progress", message, stage });
 }
 
-async function resolveWheel() {
+// What to install: the deployed wheel plus the exact dependency versions the
+// docs build pinned for it (scripts/build_playground_lock.py), installed
+// together so micropip resolves those versions rather than PyPI's latest.
+async function resolveRequirements() {
   try {
     const response = await fetch("wheels/index.json", { cache: "no-store" });
     if (response.ok) {
-      const { wheel } = await response.json();
-      if (wheel) return new URL(`wheels/${wheel}`, self.location.href).href;
+      const { wheel, pinned = [] } = await response.json();
+      if (wheel)
+        return [new URL(`wheels/${wheel}`, self.location.href).href, ...pinned];
     }
   } catch (_) {
     // A deployed release can fall back to PyPI when no development wheel exists.
   }
-  return "nf-metro";
+  return ["nf-metro"];
 }
 
 async function boot() {
@@ -304,7 +308,7 @@ async function boot() {
   // av (PyAV) bundles native FFmpeg with no wasm wheel either -- same fix
   // as resvg-py above.
   micropip.add_mock_package("av", "13.0.0");
-  await micropip.install(await resolveWheel());
+  await micropip.install(await resolveRequirements());
   pyodide.runPython(PY_GLUE);
   pyRender = pyodide.globals.get("nfm_render");
   pyConvert = pyodide.globals.get("nfm_convert");
