@@ -41,15 +41,21 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
 
-_STRIKES_OWN_STATION = (
-    "#2219: a line's direct leg past a station it stops at gets no bypass node, so "
-    "it runs straight through that station's marker"
+_ONE_LINE_TWO_PATHS = (
+    "#2171 group 7: one line, two paths in one grid row - the line splits at a "
+    "station and one branch ends at a station on the row the other runs along, "
+    "or the station is fed by an independent feeder; the through branch runs "
+    "through its marker"
+)
+_SKIP_SEEN_ONLY_ON_THE_ROW_GRID = (
+    "#2219: the skipped station lands on the leg's row only on the Stage 1.2 row "
+    "grid, after the Stage 1.1 track test found no station to detour round"
 )
 
 # (fixture path relative to the repo root, clause) -> "#issue: why it fires".
 KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
     **{
-        (path, "marker_strike"): _STRIKES_OWN_STATION
+        (path, "marker_strike"): _ONE_LINE_TWO_PATHS
         for path in (
             "examples/differentialabundance.mmd",
             "examples/differentialabundance_default.mmd",
@@ -66,10 +72,9 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
             "examples/topologies/multicarrier_offrow_exit_climb.mmd",
             "examples/topologies/packed_cell_left_entry_under_neighbour.mmd",
             "examples/topologies/render_labelwrap_row_gap.mmd",
-            "examples/topologies/symmetric_join_exit_port_centre.mmd",
             "examples/variantbenchmarking.mmd",
             "examples/variantbenchmarking_auto.mmd",
-            "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd",
+            "tests/fixtures/bt_entry_bypass_wide_diagonal_run.mmd",
             "tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd",
             "tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd",
             "tests/fixtures/da_pipeline.mmd",
@@ -83,18 +88,29 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         )
     },
     (
+        "examples/topologies/symmetric_join_exit_port_centre.mmd",
+        "marker_strike",
+    ): _SKIP_SEEN_ONLY_ON_THE_ROW_GRID,
+    (
+        "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd",
+        "marker_strike",
+    ): (
+        f"{_SKIP_SEEN_ONLY_ON_THE_ROW_GRID} (rnaseq past salmon); "
+        f"{_ONE_LINE_TWO_PATHS} (riboseq past salmon and psite_counts_gene)"
+    ),
+    (
         "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd",
         "marker_strike",
     ): (
-        f"{_STRIKES_OWN_STATION}; #2130: l2 rides l3's lane through s2n2 because "
-        "its helper sits a layer early"
+        "#2140 S3, #2130: l2 rides l3's lane through s2n2 because its helper sits "
+        "a layer early"
     ),
     (
         "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd",
         "marker_strike",
     ): (
-        f"{_STRIKES_OWN_STATION}; #2140: l2 runs from its entry port through s1n1, "
-        "which it does not stop at, with no bypass helper"
+        f"{_ONE_LINE_TWO_PATHS} (l1 past s2n1); #2140: l2 runs from its entry port "
+        "through s1n1, which it does not stop at, with no bypass helper"
     ),
     **{
         (path, "loop_off_centre"): (
@@ -244,13 +260,14 @@ graph LR
 
 
 def test_a_shared_loop_still_strikes_the_station_a_line_stops_at() -> None:
-    """C's loop round vcf_fastqc is shared, but its exit leg passes pca_report.
+    """C's loop round vcf_fastqc is shared and centred; its exit leg passes pca_report.
 
     C stops at pca_report and does not run on from it to the exit, so the
-    exit leg gets no helper there and runs through its marker.
+    exit leg gets no helper there and runs through its marker on C's slot: one
+    line, two paths in one grid row (#2171 group 7).
     """
     violations = _violations(STACKED_HELPERS)
-    assert _clauses(violations) == {"marker_strike", "loop_off_centre"}
+    assert _clauses(violations) == {"marker_strike"}
     (strike,) = [v for v in violations if v.clause == "marker_strike"]
     assert (strike.line_id, strike.station_id) == ("c", "s")
 
