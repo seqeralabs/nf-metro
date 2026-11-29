@@ -19,7 +19,8 @@ from nf_metro.api import (
 )
 from nf_metro.convert import convert_nextflow_dag
 from nf_metro.parser.model import PermissiveGuardWarning, split_guard_warnings
-from nf_metro.themes import STYLE_NAMES
+from nf_metro.render.style import is_adaptive
+from nf_metro.themes import STYLE_NAMES, THEMES
 
 _cached_graph = None
 _cached_key = None
@@ -255,7 +256,10 @@ def nfm_render(mmd, opts_json):
     return json.dumps({"ok": False, "error": error, "warnings": guard_warnings})
 
 def nfm_theme_names():
-    return json.dumps(sorted(STYLE_NAMES))
+    """The built-ins the theme picker offers: those with a light and a dark
+    palette, so the Mode control means something. Others (transparent)
+    still render when a map's %%metro style: names them."""
+    return json.dumps(sorted(n for n in STYLE_NAMES if is_adaptive(THEMES[n])))
 
 def nfm_convert(nextflow_dag):
     try:
