@@ -131,9 +131,8 @@ def _unabsorb(
     edges: list[Edge] = []
     seen: set[ResolvedEdge] = set()
     for e in graph.edges:
-        for hop in unabsorbed.get(ResolvedEdge(e.source, e.target, e.line_id), []) or [
-            ResolvedEdge(e.source, e.target, e.line_id)
-        ]:
+        key = ResolvedEdge(e.source, e.target, e.line_id)
+        for hop in unabsorbed.get(key, [key]):
             if hop not in seen:
                 seen.add(hop)
                 edges.append(Edge(hop.source, hop.target, hop.line_id))
@@ -144,6 +143,8 @@ def _unabsorb(
         node = path[0].source
         for i, hop in enumerate(path):
             options = unabsorbed.get(hop, [hop])
+            if not options:
+                continue
             later = path[i + 1] if i + 1 < len(path) else None
             pick = next(
                 (
@@ -496,6 +497,15 @@ def _chain_ends(graph: MetroGraph, helper_id: str, line_id: str) -> tuple[str, s
     return source, target
 
 
+def _side_of_row(
+    graph: MetroGraph, chain: _Chain, helper_id: str, tracks: Mapping[str, float]
+) -> float:
+    """The side of *chain*'s near end that *helper_id* detours on."""
+    near = _near_end(graph, chain.request, tracks)
+    row = tracks[near] if near is not None else tracks[helper_id]
+    return 1.0 if tracks[helper_id] > row else -1.0
+
+
 def _foreign_hosts(
     graph: MetroGraph,
     foreign: list[str],
@@ -509,8 +519,9 @@ def _foreign_hosts(
 
     A foreign helper on the side of its anchor that a request helper already
     loops round joins that loop: two loops never nest round one station.  A
-    foreign chain between the same two stations as a request chain is one
-    bundle with it, so it rides that chain in every column the chain loops.
+    foreign chain between the same two stations as a request chain, detouring
+    to the same side of the row it leaves, is one bundle with it, so it rides
+    that chain in every column the chain loops.
     """
     joined: dict[str, str] = {}
     for sid in foreign:
@@ -533,6 +544,7 @@ def _foreign_hosts(
                     for chain in chains
                     if (chain.request.source, chain.request.target) == ends
                     and column in chain.columns
+                    and _side_of_row(graph, chain, sid, tracks) == chain.side
                 ),
                 None,
             )
@@ -810,6 +822,10 @@ def resolve_section_bypass_requests(
                     for u, v in zip(inner, inner[1:])
                 ]
     _apply_replacements(graph, sub, replacements)
+    for (a, b, line_id), hops in replacements.items():
+        if any(hop.target in foreign for hop in hops[:-1]):
+            state.unabsorbed[hops[0]] = [ResolvedEdge(a, b, line_id)]
+            state.unabsorbed.update({hop: [] for hop in hops[1:]})
     for chain in chains:
         for sid in chain.request.chain:
             carried_anchor = (

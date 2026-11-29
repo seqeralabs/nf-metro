@@ -275,3 +275,21 @@ def test_overlapping_loops_of_one_line_take_opposite_sides() -> None:
     assert len(side("fl2")) == len(side("fl3")) == 1
     assert side("fl2") != side("fl3")
     assert BypassClause.MARKER_STRIKE not in _clauses(graph)
+
+
+def test_a_request_loop_and_foreign_loops_round_one_station_are_one_loop() -> None:
+    """Lines detouring round one station on one side share one loop.
+
+    In Gather 0, Trim's request loop and Qc's parser-made loops leave bin for
+    the exit on the same side, and Trim's second loop round gather_normalize
+    nests under the first: each is one bundle on one lane.
+    """
+    graph = parse_metro_mermaid(
+        (FIXTURES / "regressions" / "perp_entry_column_feeder_conflict.mmd").read_text()
+    )
+    compute_layout(graph)
+    clauses = _clauses(graph)
+    assert BypassClause.CHAIN_CHANGES_LANE not in clauses
+    assert BypassClause.UNSHARED_LOOP not in clauses
+    assert len(_helpers_round(graph, "s0n4", "l3")) == 1
+    assert _helpers_round(graph, "s0n2", "l3") == _helpers_round(graph, "s0n2", "l4")
