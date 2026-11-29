@@ -293,10 +293,14 @@ def _compute_base_offsets(ctx: _OffsetCtx) -> None:
     #
     # Additional guard: stations sharing a Y row with another single-
     # line station keep priority offsets to stay visually distinct.
+    #
+    # A bypass request's helper is margin round its anchor's row, not a row
+    # of its own: it takes its line's priority offset like that row does.
     sec_has_multi: dict[str | None, bool] = {}
     sec_y_candidates: dict[tuple[str | None, float], list[str]] = {}
+    request_helpers = graph._bypass_request_state.helper_ids
     for sid_s, st in graph.stations.items():
-        if st.is_port:
+        if st.is_port or sid_s in request_helpers:
             continue
         if len(graph.station_lines(sid_s)) > 1:
             sec_has_multi[st.section_id] = True

@@ -518,6 +518,9 @@ def _apply_replacements(
                 seen.add(hop)
                 out.append(Edge(hop.source, hop.target, hop.line_id))
     graph.replace_edges(out)
+    graph._bypass_request_state.replacements.update(
+        {ResolvedEdge(*key): tuple(hops) for key, hops in replacements.items()}
+    )
 
     sub_ids = set(sub.stations)
     existing = {(e.source, e.target, e.line_id) for e in sub.edges}
@@ -539,6 +542,31 @@ def _apply_replacements(
             {ResolvedEdge(*key): [tuple(hops)] for key, hops in replacements.items()},
         ),
     )
+
+
+def authored_hops(graph: MetroGraph, edge: ResolvedEdge) -> tuple[ResolvedEdge, ...]:
+    """The hops that realise the authored hop *edge* in this pass."""
+    return graph._bypass_request_state.replacements.get(edge, (edge,))
+
+
+def authored_targets(graph: MetroGraph, station_id: str) -> set[str]:
+    """The targets of *station_id*'s edges, read through request helpers.
+
+    A hop into a request helper stands for the authored hop it detours, so its
+    target is that hop's target, not the helper.
+    """
+    state = graph._bypass_request_state
+    targets = {
+        edge.target
+        for edge in graph.edges_from(station_id)
+        if edge.target not in state.helper_ids
+    }
+    targets.update(
+        authored.target
+        for authored, hops in state.replacements.items()
+        if authored.source == station_id and hops[0].target in state.helper_ids
+    )
+    return targets
 
 
 def record_request_helper_seats(

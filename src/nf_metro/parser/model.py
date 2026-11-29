@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from nf_metro.layout.pass_metrics import LayoutMetrics
     from nf_metro.layout.route_plan import FanPlan
     from nf_metro.parser.route_topology import (
+        ResolvedEdge,
         RouteResolutionTrace,
         RouteTopology,
         RouteTopologyQuery,
@@ -239,8 +240,9 @@ class BypassRequestState:
     before the pass resolved any request, and ``resolved_edges`` the edges
     after, so the next pass can restore the authored edges exactly when nothing
     else rewrote them in between.  ``known_ids`` accumulates every request
-    helper id any pass has made, and ``offsets`` each current helper's seat as
-    ``(x anchor, dx, y anchor, dy)``.
+    helper id any pass has made, ``offsets`` each current helper's seat as
+    ``(x anchor, dx, y anchor, dy)``, and ``replacements`` each authored hop
+    the pass rewrote, with the hops through its helpers that replace it.
     """
 
     helper_ids: set[str] = field(default_factory=set)
@@ -249,6 +251,9 @@ class BypassRequestState:
     authored_edges: list[Edge] | None = None
     resolved_edges: list[Edge] | None = None
     authored_trace: RouteResolutionTrace | None = None
+    replacements: dict[ResolvedEdge, tuple[ResolvedEdge, ...]] = field(
+        default_factory=dict
+    )
 
 
 CONVERGE_PREFIX = "__converge_"
