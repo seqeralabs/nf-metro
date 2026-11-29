@@ -23,6 +23,7 @@ import math
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
+from nf_metro.layout.bypass_requests import request_helper_ids
 from nf_metro.layout.constants import (
     COLLISION_MULTIPLIER,
     DESCENDER_CLEARANCE,
@@ -1183,7 +1184,7 @@ def _request_helper_side(
     other side, so the helper's lane never runs between the label and its
     marker.
     """
-    for helper_id in sorted(graph._bypass_request_state.helper_ids):
+    for helper_id in sorted(request_helper_ids(graph)):
         helper = graph.stations.get(helper_id)
         if helper is None or helper.bypasses_station_id != station.id:
             continue
@@ -1206,7 +1207,7 @@ def _request_helper_lanes(
     """
     boxes: list[tuple[float, float, float, float]] = []
     half_flat = min_station_flat_length() / 2
-    for helper_id in sorted(graph._bypass_request_state.helper_ids):
+    for helper_id in sorted(request_helper_ids(graph)):
         helper = graph.stations.get(helper_id)
         section = graph.sections.get(helper.section_id or "") if helper else None
         if helper is None or section is None:

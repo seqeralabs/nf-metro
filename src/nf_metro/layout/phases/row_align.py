@@ -102,10 +102,9 @@ def _row_group_grid_spacing(
     if grid_slots <= 1:
         return None
 
+    helpers = row_helpers(graph)
     section_class = {
-        sec_id: _classify_multi_station_ys(
-            section_subgraphs[sec_id], row_helpers(graph)
-        )
+        sec_id: _classify_multi_station_ys(section_subgraphs[sec_id], helpers)
         for sec_id in sec_ids
     }
 

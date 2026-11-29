@@ -6,7 +6,11 @@ import math
 from collections import defaultdict, deque
 from collections.abc import Iterable, Iterator
 
-from nf_metro.layout.bypass_requests import SeatKind, section_seats
+from nf_metro.layout.bypass_requests import (
+    SeatKind,
+    request_helper_ids,
+    section_seats,
+)
 from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
 )
@@ -1360,7 +1364,7 @@ def _column_fan_offsets(graph: MetroGraph, participants: list[str]) -> list[int]
     symmetric :func:`_fan_offsets` hold.
     """
     n = len(participants)
-    helpers = graph._bypass_request_state.helper_ids
+    helpers = request_helper_ids(graph)
     middle = {(n - 1) // 2, n // 2}
     on_trunk = next(
         (i for i, sid in enumerate(participants) if sid in helpers and i in middle),

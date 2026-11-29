@@ -22,11 +22,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from conftest import route_graph
 
 from nf_metro.convert.nextflow import convert_nextflow_dag
 from nf_metro.convert.snakemake import convert_snakemake_dag
 from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.layout.routing.invariants import (
     CHECK_REGISTRY,
     BypassClause,
@@ -139,8 +139,7 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
 
 def _routed(graph: MetroGraph) -> tuple[list, dict]:
     compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    return route_edges_centred(graph, station_offsets=offsets), offsets
+    return route_graph(graph)
 
 
 def _violations(text: str) -> list[BypassDetourViolation]:
@@ -322,7 +321,7 @@ def _tight_bypass() -> _TightBypass:
     text = (EXAMPLES / "topologies" / "bypass_v_tight.mmd").read_text()
     graph = parse_metro_mermaid(text)
     routes, offsets = _routed(graph)
-    (helper,) = [sid for sid in graph.stations if sid.startswith("__bypass_")]
+    (helper,) = [sid for sid in graph.stations if is_bypass_v(sid)]
     tight = _TightBypass(graph, routes, offsets, helper)
     assert tight.clauses() == set()
     return tight
@@ -429,8 +428,7 @@ def test_unshared_loop_counts_helpers_on_either_side() -> None:
 def _displaced_chain() -> tuple[MetroGraph, list, dict, tuple[str, str]]:
     """``CHAINED_SKIP`` routed, its two-helper chain moved one lane off its leg.
 
-    The skipped stations are seated on the leg's lane, so the detour is needed
-    until a test moves them away.
+    The skipped stations sit on the leg's lane, so the detour is needed.
     """
     graph = parse_metro_mermaid(CHAINED_SKIP)
     routes, offsets = _routed(graph)

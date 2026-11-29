@@ -2,8 +2,7 @@
 
 A line that skips stations on one edge is one planned route round them: one
 helper per skipped column, chained, displaced a whole column slot, and shared
-by every edge of that line that skips the same column.  Each reproduction below
-is the minimal map of one way that fails.
+by every edge of that line that skips the same column.
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from conftest import parse_and_layout, route_graph
 
 from nf_metro.layout.bypass_requests import (
     HelperSeat,
@@ -22,8 +22,7 @@ from nf_metro.layout.bypass_requests import (
     section_seats,
 )
 from nf_metro.layout.constants import graph_offset_step
-from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
+from nf_metro.layout.routing import compute_station_offsets
 from nf_metro.layout.routing.common import apply_route_offsets
 from nf_metro.layout.routing.invariants import (
     BypassClause,
@@ -138,14 +137,11 @@ graph LR
 
 
 def _laid_out(text: str) -> MetroGraph:
-    graph = parse_metro_mermaid(text)
-    compute_layout(graph, validate=True)
-    return graph
+    return parse_and_layout(text, validate=True)
 
 
-def _clauses(graph: MetroGraph) -> set[str]:
-    offsets = compute_station_offsets(graph)
-    routes = route_edges_centred(graph, station_offsets=offsets)
+def _bypass_clauses(graph: MetroGraph) -> set[str]:
+    routes, offsets = route_graph(graph)
     return {
         v.clause for v in check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
     }
@@ -161,9 +157,9 @@ def _helpers_round(graph: MetroGraph, station_id: str, line_id: str) -> set[str]
     }
 
 
-def test_2219_direct_leg_loops_one_slot_round_the_station_it_stops_at() -> None:
+def test_direct_leg_loops_one_slot_round_the_station_it_stops_at() -> None:
     graph = _laid_out(CO_ROW_FEEDERS)
-    assert not _clauses(graph) & {
+    assert not _bypass_clauses(graph) & {
         BypassClause.MARKER_STRIKE,
         BypassClause.PART_LANE_DETOUR,
         BypassClause.NEEDLESS_DETOUR,
@@ -176,20 +172,20 @@ def test_2219_direct_leg_loops_one_slot_round_the_station_it_stops_at() -> None:
     assert graph.stations[blue].y == pytest.approx(skipped.y + pitch)
 
 
-def test_2117_two_edges_of_one_line_share_one_loop() -> None:
+def test_two_edges_of_one_line_share_one_loop() -> None:
     graph = _laid_out(TWO_EDGES_ONE_SKIP)
     assert len(_helpers_round(graph, "r", "c")) == 1
-    assert BypassClause.UNSHARED_LOOP not in _clauses(graph)
+    assert BypassClause.UNSHARED_LOOP not in _bypass_clauses(graph)
 
 
 def _drawn_runs(
     graph: MetroGraph, source: str, line_id: str
 ) -> dict[str, list[tuple[float, float]]]:
     """Each run of *line_id* from *source* through helpers, keyed by its end."""
-    offsets = compute_station_offsets(graph)
+    routes, offsets = route_graph(graph)
     legs = {
         (route.edge.source, route.edge.target): apply_route_offsets(route, offsets)
-        for route in route_edges_centred(graph, station_offsets=offsets)
+        for route in routes
         if route.line_id == line_id
     }
     runs: dict[str, list[tuple[float, float]]] = {}
@@ -229,13 +225,8 @@ def _pill_clearance(
     return nearest - rx - theme.station_stroke_width / 2 - theme.line_width / 2
 
 
-def test_2117_a_branch_on_the_loop_stays_on_it_past_its_lines_dead_end() -> None:
-    """C stops at pca_report, so its exit branch passes it on the loop.
-
-    Both of C's edges from Q leave on the loop round vcf_fastqc; the leg to
-    pca_report rises into it, and the exit leg runs on past it, a whole bundle
-    lane clear of its pill and never on its slot.
-    """
+def test_a_branch_on_the_loop_stays_on_it_past_its_lines_dead_end() -> None:
+    """C stops at pca_report: its exit leg runs past it on the loop."""
     graph = _laid_out(TWO_EDGES_ONE_SKIP)
     offsets = compute_station_offsets(graph)
     runs = _drawn_runs(graph, "q", "c")
@@ -271,8 +262,7 @@ def test_2117_a_branch_on_the_loop_stays_on_it_past_its_lines_dead_end() -> None
 )
 def test_a_loop_carries_each_line_on_its_sources_slot(text: str) -> None:
     """A helper has no slot of its own: each line rides its loop source's."""
-    graph = parse_metro_mermaid(text)
-    compute_layout(graph)
+    graph = parse_and_layout(text)
     offsets = compute_station_offsets(graph)
     checked = 0
     for helper_id in graph.stations:
@@ -292,16 +282,15 @@ def test_a_loop_carries_each_line_on_its_sources_slot(text: str) -> None:
     assert checked
 
 
-def test_2115_left_exit_upstream_of_the_section_gets_no_helper() -> None:
+def test_left_exit_upstream_of_the_section_gets_no_helper() -> None:
     graph = _laid_out(LEFT_EXIT_UPSTREAM)
     assert not any(is_bypass_v(sid) for sid in graph.stations)
-    assert _clauses(graph) == set()
+    assert _bypass_clauses(graph) == set()
 
 
-def test_2080_one_edge_skipping_two_columns_is_one_chain() -> None:
-    graph = parse_metro_mermaid(CHAINED_SKIP)
-    compute_layout(graph, validate=True)
-    clauses = _clauses(graph)
+def test_one_edge_skipping_two_columns_is_one_chain() -> None:
+    graph = _laid_out(CHAINED_SKIP)
+    clauses = _bypass_clauses(graph)
     assert BypassClause.DRAWN_TWICE not in clauses
     assert BypassClause.MARKER_STRIKE not in clauses
     (record,) = [
@@ -348,7 +337,7 @@ def test_every_layout_pass_seats_the_same_request_helpers(
         return found
 
     monkeypatch.setattr(single_section, "resolve_section_bypass_requests", recording)
-    compute_layout(parse_metro_mermaid(text))
+    parse_and_layout(text)
     assert any(any(per_pass) for per_pass in seats.values())
     for per_pass in seats.values():
         assert all(found == per_pass[0] for found in per_pass)
@@ -375,20 +364,12 @@ def test_a_loop_into_a_flow_exit_rejoins_on_its_stations_row(name: str) -> None:
                 graph.stations[lane_anchor].y
             )
     assert checked
-    assert BypassClause.MARKER_STRIKE not in _clauses(graph)
+    assert BypassClause.MARKER_STRIKE not in _bypass_clauses(graph)
 
 
 def test_overlapping_loops_of_one_line_take_opposite_sides() -> None:
-    """Loops of one line round different stations never share a row.
-
-    In Feeder L1 the entry's leg loops round FL1 and FL2 into FL3 while FL2's
-    leg loops round FL3 to the exit: on one side the climb into FL3 would
-    cross the dip out of FL2.
-    """
-    graph = parse_metro_mermaid(
-        (FIXTURES / "target_entry_runway_bypass.mmd").read_text()
-    )
-    compute_layout(graph, validate=True)
+    """Loops of one line round different stations never share a row."""
+    graph = _laid_out((FIXTURES / "target_entry_runway_bypass.mmd").read_text())
 
     def side(station_id: str) -> set[int]:
         anchor = graph.stations[station_id].y
@@ -400,8 +381,7 @@ def test_overlapping_loops_of_one_line_take_opposite_sides() -> None:
     assert side("fl1") == side("fl2")
     assert len(side("fl2")) == len(side("fl3")) == 1
     assert side("fl2") != side("fl3")
-    offsets = compute_station_offsets(graph)
-    routes = route_edges_centred(graph, station_offsets=offsets)
+    routes, offsets = route_graph(graph)
     assert not [
         v
         for v in check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
@@ -421,34 +401,22 @@ def test_overlapping_loops_of_one_line_take_opposite_sides() -> None:
 def test_a_vertical_request_loop_is_centred_on_the_stations_it_passes(
     path: Path,
 ) -> None:
-    """Both legs of a loop keep one clearance from the stations it passes.
-
-    In Work, DNA's leg from the bottom entry leaves its lane before Call and
-    rejoins after Align: the port's runway is longer than Sort's straight, so
-    a leg placed only by its own end's minimum leaves the flat off centre.
-    """
+    """Both legs of a loop keep one clearance from the stations it passes."""
     graph = _laid_out(path.read_text())
     assert graph._bypass_request_state.helper_ids
-    assert BypassClause.LOOP_OFF_CENTRE not in _clauses(graph)
+    assert BypassClause.LOOP_OFF_CENTRE not in _bypass_clauses(graph)
 
 
 def test_a_chain_lane_between_the_rows_is_a_peer_of_every_column_it_crosses() -> None:
-    """A helper between a section's rows fans with its column-mates.
-
-    In P-site identification the entry's leg to Quantify ORF runs on the trunk
-    row between riboWaltz and plastid P-site, then beside plastid wiggle: as
-    wiggle's peer it sets wiggle's row level with Gene in-frame P-sites, so
-    wiggle's two riboseq branches leave without crossing.
-    """
+    """A helper between a section's rows fans with its column-mates."""
     graph = _laid_out(
         (
             FIXTURES / "curve_invariant_repros" / "riboseq_inter_row_corridor.mmd"
         ).read_text()
     )
-    offsets = compute_station_offsets(graph)
     routes = [
         route.points
-        for route in route_edges_centred(graph, station_offsets=offsets)
+        for route in route_graph(graph)[0]
         if route.edge.source == "plastid_wiggle"
     ]
     assert len(routes) == 2

@@ -14,7 +14,10 @@ from collections.abc import (
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple
 
-from nf_metro.layout.bypass_requests import margin_seated_view
+from nf_metro.layout.bypass_requests import (
+    margin_seated_view,
+    request_helper_ids,
+)
 from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
     OFFSET_STEP,
@@ -196,7 +199,7 @@ def _build_offset_ctx(graph: MetroGraph, offset_step: float) -> _OffsetCtx:
     return _OffsetCtx(
         graph=graph,
         topology=topology,
-        offsets=LoopLaneSlots.of(graph),
+        offsets=_loop_lane_slots(graph),
         divergence_exit_ports=divergence_exit_ports,
         bundle_re_slots_whole=bundle_re_slots_whole,
         line_priority=line_priority,
@@ -297,11 +300,11 @@ def _compute_base_offsets(ctx: _OffsetCtx) -> None:
     # Additional guard: stations sharing a Y row with another single-
     # line station keep priority offsets to stay visually distinct.
     #
-    # A bypass request's helper is margin round its anchor's row, not a row
-    # of its own: it takes its line's priority offset like that row does.
+    # A request helper is a lane beside its anchor's row, not a row of its own:
+    # it takes its line's priority offset like that row does.
     sec_has_multi: dict[str | None, bool] = {}
     sec_y_candidates: dict[tuple[str | None, float], list[str]] = {}
-    request_helpers = graph._bypass_request_state.helper_ids
+    request_helpers = request_helper_ids(graph)
     for sid_s, st in graph.stations.items():
         if st.is_port or sid_s in request_helpers:
             continue
@@ -1911,29 +1914,27 @@ class LoopLaneSlots(dict[_SlotKey, float]):
         self[key] = self.get(key, default)
         return self.get(key, default)
 
-    @classmethod
-    def of(cls, graph: MetroGraph) -> LoopLaneSlots:
-        """Empty offsets binding each of *graph*'s loops to its source."""
-        sources: dict[_SlotKey, _SlotKey] = {}
-        for helper_id in graph.stations:
-            if not is_bypass_v(helper_id):
-                continue
-            for line_id in graph.station_lines(helper_id):
-                source = (_loop_source(graph, helper_id, line_id), line_id)
-                sources[(helper_id, line_id)] = source
-                for edge in graph.edges_from(helper_id):
-                    port = graph.ports.get(edge.target)
-                    if (
-                        edge.line_id == line_id
-                        and port is not None
-                        and not port.is_entry
-                        and len(graph.station_lines(edge.target)) == 1
-                        and all(
-                            e.source == helper_id for e in graph.edges_to(edge.target)
-                        )
-                    ):
-                        sources[(edge.target, line_id)] = source
-        return cls(sources)
+
+def _loop_lane_slots(graph: MetroGraph) -> dict[_SlotKey, float]:
+    """Empty offsets for *graph*: a :class:`LoopLaneSlots` when it has loops."""
+    sources: dict[_SlotKey, _SlotKey] = {}
+    for helper_id in graph.stations:
+        if not is_bypass_v(helper_id):
+            continue
+        for line_id in graph.station_lines(helper_id):
+            source = (_loop_source(graph, helper_id, line_id), line_id)
+            sources[(helper_id, line_id)] = source
+            for edge in graph.edges_from(helper_id):
+                port = graph.ports.get(edge.target)
+                if (
+                    edge.line_id == line_id
+                    and port is not None
+                    and not port.is_entry
+                    and len(graph.station_lines(edge.target)) == 1
+                    and all(e.source == helper_id for e in graph.edges_to(edge.target))
+                ):
+                    sources[(edge.target, line_id)] = source
+    return LoopLaneSlots(sources) if sources else {}
 
 
 def _compute_exit_port_offsets(ctx: _OffsetCtx) -> None:
@@ -5713,9 +5714,11 @@ def compute_station_offsets(
     """Per-station offsets of each line, at the radius *graph* was laid out
     with (:func:`_compute_station_offsets`)."""
     with graph_radius_context(graph):
-        offsets = _compute_station_offsets(margin_seated_view(graph), offset_step)
-    for key in [key for key in offsets if key[0] not in graph.stations]:
-        dict.__delitem__(offsets, key)
+        view = margin_seated_view(graph)
+        offsets = _compute_station_offsets(view, offset_step)
+    if view is not graph:
+        for key in [key for key in offsets if key[0] not in graph.stations]:
+            dict.__delitem__(offsets, key)
     return offsets
 
 

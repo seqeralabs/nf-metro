@@ -6,6 +6,7 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
+from nf_metro.layout.bypass_requests import request_helper_ids
 from nf_metro.layout.constants import (
     COORD_GROUP_DIGITS_FINE,
     COORD_TOLERANCE,
@@ -889,6 +890,7 @@ def _apply_station_moves(
     the routes bounding the station are adjusted here, since those are routing
     output.  ``graph.stations`` is left untouched so routing is placement-pure.
     """
+    request_helpers = request_helper_ids(graph)
     for sid, (
         new_x,
         in_routes,
@@ -896,7 +898,7 @@ def _apply_station_moves(
         out_routes,
         flat_out,
     ) in candidates.items():
-        if sid in graph._bypass_request_state.helper_ids:
+        if sid in request_helpers:
             continue
         station = graph.stations[sid]
         seated = fan_room.seat(graph, sid, new_x, moves)

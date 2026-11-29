@@ -433,7 +433,7 @@ def _layout_single_section(
 
     # Detect fork/join layers and add extra spacing so stations
     # aren't too close to divergence/convergence points.
-    # A MARGIN loop is no station here, but its line still leaves the trunk
+    # A MARGIN loop is no station here, but its line leaves the trunk
     # onto the loop's lane and back, so its diagonals need the same room.  A
     # helper seated on its lane anchor's own lane (no offset) holds the row
     # its leg already runs on, so its line leaves no lane there.
@@ -495,7 +495,7 @@ def _layout_single_section(
         section,
         x_spacing,
         effective_y_spacing,
-        lanes=requested.helper_ids | set(requested.lane_anchors.values()),
+        lanes=requested.lanes,
     )
 
     _seat_fan_in_branches_on_lane_side(sub, graph, frame, priority_lane_sign)

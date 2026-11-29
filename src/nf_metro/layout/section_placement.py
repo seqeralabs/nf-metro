@@ -1900,8 +1900,7 @@ def _find_downstream_bundle_y(
 
     # Fan-in exits stay centred: 2+ distinct internal source Ys means
     # the visual convergence is meaningful and downstream anchoring
-    # would collapse the bundle onto one source.  A feed through a request
-    # loop not yet seated as a station arrives from the loop's lane.
+    # would collapse the bundle onto one source.
     internal_ids = (
         set(section.station_ids) - set(section.entry_ports) - set(section.exit_ports)
     )

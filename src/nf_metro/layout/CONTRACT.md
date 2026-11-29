@@ -359,15 +359,14 @@ through a chain of hidden `__bypass_` helpers, one per skipped column.
 as an immutable `HelperSeat` (held per section in a `SectionSeats` on
 `graph._bypass_request_state.seats`): its column anchor (the station it skips,
 whose column it sits in), its lane anchor (the station whose row its lane is
-offset from), its signed cross-axis `slots` (at most one lane), its planned
-layer and track, its lines, and its kind.  A lane is one whole row of the grid
-the section is drawn on (`seat_position`): the Stage 1.2 row-group pitch for a
-section in a shared row grid, else the section's Stage 1.1 lane pitch, so a
-helper never sits a fraction of a row off the rows its section's stations
-take.  `section_seats`
-raises `HelperSeatsUndecided` for a section whose Stage 1.1 has not run in the
-pass; `withdraw_bypass_requests` drops the record with the helpers at the start
-of every pass, so each pass decides afresh.
+offset from), and its signed cross-axis `slots` (at most one lane).  A lane is
+one whole row of the grid the section is drawn on (`seat_position`): the Stage
+1.2 row-group pitch for a section in a shared row grid, else the section's
+Stage 1.1 lane pitch, so a helper never sits a fraction of a row off the rows
+its section's stations take.  `section_seats` raises `HelperSeatsUndecided` for
+a section whose Stage 1.1 has not run in the pass; `withdraw_bypass_requests`
+drops the record with the helpers at the start of every pass, so each pass
+decides afresh.
 
 **Kind, decided once on tracks.**
 - `ROW`: the helper's track lies strictly between the section's real stations'
@@ -408,10 +407,10 @@ of every pass, so each pass decides afresh.
 **Materialisation.**  `seat_margin_helpers` runs once per pass at Stage 6.18a,
 after the last stage that moves a station within its row.  Each MARGIN helper
 takes the column anchor's flow coordinate and its lane anchor's cross
-coordinate plus its `slots` in lanes, joins `graph.stations` and its section, and the edges
-and trace are rewritten through it; a seat that holds another station of its
-section raises `HelperSeatTaken`.  From then on every request helper is in
-`graph._bypass_request_state.helper_ids`, and routing, offsets, labels and the
+coordinate plus its `slots` in lanes, joins `graph.stations` and its section,
+and the edges and trace are rewritten through it; a seat that holds another
+station of its section raises `HelperSeatTaken`.  From then on every request
+helper is in `request_helper_ids(graph)`, and routing, offsets, labels and the
 guards read the same stations whatever their kind.  Before then
 `compute_station_offsets` reads its slots off `margin_seated_view`, a copy of
 the graph with every MARGIN helper in its seat beside its anchors as they
@@ -431,7 +430,8 @@ ends alone.
 no slot of its own: each line rides a loop on the slot it holds at the loop's
 source (the visible station the run through the helpers leaves from), and so
 does a single-line exit port the loop alone feeds.  `compute_station_offsets`
-builds its map as a `LoopLaneSlots`, which binds each such `(station, line)` key
+builds its map as a `LoopLaneSlots` (a plain dict when the graph has no loop),
+which binds each such `(station, line)` key
 to its source's key: every write of the source's slot writes theirs, and a
 write to a bound key is dropped.  No offsets phase (exit-port hub propagation
 and corridor-entry re-anchoring among them), and no later writer of the

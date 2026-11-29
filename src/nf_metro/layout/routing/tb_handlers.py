@@ -8,6 +8,7 @@ import math
 from collections.abc import Callable
 from typing import NamedTuple
 
+from nf_metro.layout.bypass_requests import request_helper_ids
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
@@ -471,7 +472,7 @@ def _request_loop_placement(
     real end.
     """
     graph = ctx.graph
-    helpers = graph._bypass_request_state.helper_ids
+    helpers = request_helper_ids(graph)
     if (edge.source in helpers) == (edge.target in helpers):
         return None
     helper = tgt if edge.target in helpers else src

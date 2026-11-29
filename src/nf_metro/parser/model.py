@@ -238,26 +238,23 @@ class BypassRequest:
 
 @dataclass
 class BypassRequestState:
-    """The helpers one layout pass resolved its bypass requests to.
+    """The helpers one layout pass resolved its bypass requests to."""
 
-    ``authored_edges`` and ``authored_trace`` are the graph's edges and trace
-    before the pass resolved any request, and ``resolved_edges`` the edges
-    after, so the next pass can restore the authored edges exactly when nothing
-    else rewrote them in between.  ``known_ids`` accumulates every request
-    helper id any pass has made, ``helper_ids`` the request helpers present in
-    the graph, ``seats`` each section's seat record, decided at Stage 1.1,
-    ``margin_seated`` whether Stage 6.18a has seated its MARGIN helpers, and
-    ``replacements`` each authored hop the pass rewrote, with the hops through
-    its helpers that replace it.
-    """
-
+    # Request helpers present in the graph.
     helper_ids: set[str] = field(default_factory=set)
+    # Every request helper id any pass has made.
     known_ids: set[str] = field(default_factory=set)
+    # Each section's seat record, decided at Stage 1.1.
     seats: dict[str, SectionSeats] = field(default_factory=dict)
+    # Whether Stage 6.18a has seated the MARGIN helpers.
     margin_seated: bool = False
+    # The graph's edges and trace before the pass resolved any request, and its
+    # edges after: the next pass restores the authored edges exactly when
+    # nothing else rewrote them in between.
     authored_edges: list[Edge] | None = None
     resolved_edges: list[Edge] | None = None
     authored_trace: RouteResolutionTrace | None = None
+    # Each authored hop the pass rewrote, with the hops through its helpers.
     replacements: dict[ResolvedEdge, tuple[ResolvedEdge, ...]] = field(
         default_factory=dict
     )

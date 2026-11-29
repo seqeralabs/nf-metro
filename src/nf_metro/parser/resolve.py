@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import warnings
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 
 import networkx as nx
 
@@ -598,6 +599,8 @@ def _bypass_flow_layers(graph: MetroGraph, section: Section) -> dict[str, int]:
     flow-exit-side port after every station, and a perpendicular port one layer
     outside the station it connects to.  Empty if the section is cyclic.
     """
+    from nf_metro.layout.geometry import flow_port_sides
+
     port_ids = set(section.entry_ports) | set(section.exit_ports)
     section_ids = set(section.station_ids)
     internal = [
@@ -620,7 +623,7 @@ def _bypass_flow_layers(graph: MetroGraph, section: Section) -> dict[str, int]:
     except nx.NetworkXUnfeasible:
         return {}
     last = max(layers.values(), default=0)
-    entry_side, exit_side = _flow_port_sides(section.direction)
+    entry_side, exit_side = flow_port_sides(section.direction)
     for pid in sorted(port_ids):
         port = graph.ports.get(pid)
         side = port.side if port is not None else None
@@ -641,17 +644,6 @@ def _bypass_flow_layers(graph: MetroGraph, section: Section) -> dict[str, int]:
     return layers
 
 
-def _flow_port_sides(direction: str) -> tuple[PortSide, PortSide]:
-    """The boundary sides a *direction* section's flow enters and leaves by."""
-    sides = {
-        "LR": (PortSide.LEFT, PortSide.RIGHT),
-        "RL": (PortSide.RIGHT, PortSide.LEFT),
-        "TB": (PortSide.TOP, PortSide.BOTTOM),
-        "BT": (PortSide.BOTTOM, PortSide.TOP),
-    }
-    return sides.get(direction, sides["LR"])
-
-
 @dataclass
 class _BypassSectionCtx:
     """Per-section state the bypass trigger reads for each candidate station."""
@@ -663,6 +655,21 @@ class _BypassSectionCtx:
     consumed_lines_by_target: dict[str, set[str]]
     in_section_edges: list[Edge]
     single_trunk_section: bool
+    _reached: dict[str, set[str]] = field(default_factory=dict, init=False)
+
+    @cached_property
+    def reach_graph(self) -> nx.DiGraph[str]:
+        """The section's stations joined by its in-section edges, any line."""
+        return directed_graph(
+            sorted(self.station_ids),
+            ((e.source, e.target) for e in self.in_section_edges),
+        )
+
+    def reached_from(self, sid: str) -> set[str]:
+        """The stations reachable from *sid* inside the section.  Do not mutate."""
+        if sid not in self._reached:
+            self._reached[sid] = nx.descendants(self.reach_graph, sid)
+        return self._reached[sid]
 
 
 def _build_bypass_section_ctx(
@@ -729,11 +736,8 @@ def _same_line_skips(
     inside the section on any line, and L runs on from S to T inside the
     section.
     """
-    reach_graph = directed_graph(
-        sorted(ctx.station_ids),
-        ((e.source, e.target) for e in ctx.in_section_edges),
-    )
     line_graphs: dict[str, nx.DiGraph[str]] = {}
+    feeders_of: dict[tuple[str, str], set[str]] = {}
 
     def line_graph(line_id: str) -> nx.DiGraph[str]:
         if line_id not in line_graphs:
@@ -752,6 +756,8 @@ def _same_line_skips(
         for sid in section.station_ids
         if sid in ctx.sec_layers and _skippable(graph, sid, pending_terminus_ids)
     ]
+    if not candidates:
+        return {}
     found: dict[int, set[str]] = {}
     for pred_id in sorted(ctx.station_ids):
         pred = graph.stations.get(pred_id)
@@ -762,12 +768,16 @@ def _same_line_skips(
         p_layer = ctx.sec_layers.get(pred_id)
         if p_layer is None:
             continue
-        reached = nx.descendants(reach_graph, pred_id)
+        reached = ctx.reached_from(pred_id)
         for i, edge in edges_by_source.get(pred_id, []):
             t_layer = ctx.sec_layers.get(edge.target)
             if edge.target not in ctx.station_ids or t_layer is None:
                 continue
-            feeders = nx.ancestors(line_graph(edge.line_id), edge.target)
+            if (edge.line_id, edge.target) not in feeders_of:
+                feeders_of[edge.line_id, edge.target] = nx.ancestors(
+                    line_graph(edge.line_id), edge.target
+                )
+            feeders = feeders_of[edge.line_id, edge.target]
             sids = {
                 sid
                 for sid in candidates
@@ -797,16 +807,9 @@ def _dead_ends_passed(
     t_layer = ctx.sec_layers.get(edge.target)
     if p_layer is None or t_layer is None or edge.source not in ctx.station_ids:
         return set()
-    reached = nx.descendants(
-        directed_graph(
-            sorted(ctx.station_ids),
-            ((e.source, e.target) for e in ctx.in_section_edges),
-        ),
-        edge.source,
-    )
     return {
         sid
-        for sid in reached
+        for sid in ctx.reached_from(edge.source)
         if p_layer < ctx.sec_layers.get(sid, p_layer) < t_layer
         and _skippable(graph, sid, pending_terminus_ids)
         and edge.line_id in graph.station_lines(sid)
