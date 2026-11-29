@@ -363,17 +363,21 @@ offset from), and its signed cross-axis `slots` (at most one lane).  A lane is
 one whole row of the grid the section is drawn on (`seat_position`): the Stage
 1.2 row-group pitch for a section in a shared row grid, else the section's
 Stage 1.1 lane pitch, so a helper never sits a fraction of a row off the rows
-its section's stations take.  `section_seats` raises `HelperSeatsUndecided` for
+its section's stations take.  The lane is decided against every column the
+chain crosses: when a station (a skipped station or another line's parser
+helper among them) or a run holds it in any of them, the stations from the
+lane outward are moved one lane further out first, so the seat is free by
+construction.  `section_seats` raises `HelperSeatsUndecided` for
 a section whose Stage 1.1 has not run in the pass; `withdraw_bypass_requests`
 drops the record with the helpers at the start of every pass, so each pass
 decides afresh.
 
 **Kind, decided once on tracks.**
-- `ROW`: the helper's track lies strictly between the section's real stations'
-  tracks (not ports, not off-track, not `__bypass_` helpers).  Its lane is a
-  row other content contends for, so it is an ordinary station from Stage 1.1
-  on: it joins the subgraph, `graph.stations` and the edges there, and every
-  stage moves it like any station.  Three rules are keyed on it: in the Stage
+- `ROW`: the helper's track lies strictly between the tracks of the section's
+  stations (not ports, not off-track, not request helpers; a parser helper
+  counts).  Its lane is a row other content contends for, so it is an ordinary
+  station from Stage 1.1 on: it joins the subgraph, `graph.stations` and the
+  edges there, and every stage moves it like any station.  Three rules are keyed on it: in the Stage
   1.1 collision pass it and its lane anchor keep their planned slots unless
   other stations of their cell group lie on both sides, it rides the Stage
   1.2 row grid without making its layer multi-station (`row_helpers`), and

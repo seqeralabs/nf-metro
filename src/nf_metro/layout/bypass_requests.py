@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import copy
 from collections import defaultdict
-from collections.abc import Container, Iterable, Mapping, Sequence
+from collections.abc import Collection, Container, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -37,7 +37,6 @@ from nf_metro.parser.model import (
     MetroGraph,
     Section,
     Station,
-    is_bypass_v,
 )
 from nf_metro.parser.route_topology import (
     ResolvedAuthoredEdge,
@@ -586,18 +585,19 @@ def _slot_occupied(
     sub: MetroGraph,
     slot: float,
     pitch: float,
-    column: int,
+    columns: Collection[int],
     layers: Mapping[str, int],
     tracks: Mapping[str, float],
     exclude: set[str],
 ) -> bool:
-    """Whether a station, or an edge between two stations, holds *slot* there.
+    """Whether a station, or an edge between two stations, holds *slot* in
+    any of *columns*.
 
-    A station of the column nearer the slot than one *pitch* holds it too: the
+    A station of a column nearer the slot than one *pitch* holds it too: the
     two would share the lane, so the helper would leave no whole slot.
     """
     if any(
-        layers.get(sid) == column and abs(track - slot) < pitch - TRACK_TOLERANCE
+        layers.get(sid) in columns and abs(track - slot) < pitch - TRACK_TOLERANCE
         for sid, track in tracks.items()
         if sid not in exclude
     ):
@@ -610,9 +610,12 @@ def _slot_occupied(
     return any(
         e.source in on_slot
         and e.target in on_slot
-        and min(layers[e.source], layers[e.target])
-        < column
-        < max(layers[e.source], layers[e.target])
+        and any(
+            min(layers[e.source], layers[e.target])
+            < column
+            < max(layers[e.source], layers[e.target])
+            for column in columns
+        )
         for e in sub.edges
     )
 
@@ -719,7 +722,8 @@ def resolve_section_bypass_requests(
     a station it skips: its seated ends share the track of the nearest
     station of a skipped column.  The chain holds one helper per skipped
     column, all on one lane beside the first such column's nearest station; a
-    slot is opened there first when a station or run already holds the lane.
+    slot is opened first when a station or run holds that lane in any column
+    the chain crosses.
     Requests of any line crossing a column on the same side share its helper.
 
     Each helper's seat is decided here, once, as the section's
@@ -786,7 +790,7 @@ def resolve_section_bypass_requests(
             pitch = _column_pitch(sub, anchor, members, tracks)
             lane = tracks[anchor] + side * pitch
             if _slot_occupied(
-                sub, lane, pitch, first, layers, tracks, set(helper_anchor)
+                sub, lane, pitch, columns, layers, tracks, set(helper_anchor)
             ):
                 for sid in tracks:
                     if side * (tracks[sid] - lane) >= -TRACK_TOLERANCE:
@@ -820,13 +824,13 @@ def resolve_section_bypass_requests(
     if not chains:
         return _seat_nothing(state, section)
 
-    real = [
+    content = [
         tracks[sid]
         for sid, station in sub.stations.items()
         if sid in tracks
+        and sid not in helper_anchor
         and not station.is_port
         and not station.off_track
-        and not is_bypass_v(sid)
     ]
     seats = {
         helper_id: HelperSeat(
@@ -836,7 +840,7 @@ def resolve_section_bypass_requests(
             lane_anchor=helper_lane_anchor[helper_id],
             slots=_lane_slots(tracks, helper_id, helper_lane_anchor),
             lane_step=lane_step,
-            kind=_seat_kind(tracks[helper_id], real),
+            kind=_seat_kind(tracks[helper_id], content),
             layer=layers[helper_id],
             track=tracks[helper_id],
             lines=tuple(helper_lines[helper_id]),
@@ -895,9 +899,12 @@ def _seat_nothing(state: BypassRequestState, section: Section) -> SectionBypassH
     return SectionBypassHelpers(frozenset(), frozenset())
 
 
-def _seat_kind(track: float, real: list[float]) -> SeatKind:
-    """ROW for a lane strictly between the section's real stations' tracks."""
-    if real and min(real) + TRACK_TOLERANCE < track < max(real) - TRACK_TOLERANCE:
+def _seat_kind(track: float, content: list[float]) -> SeatKind:
+    """ROW for a lane strictly between the tracks of the section's stations."""
+    if (
+        content
+        and min(content) + TRACK_TOLERANCE < track < max(content) - TRACK_TOLERANCE
+    ):
         return SeatKind.ROW
     return SeatKind.MARGIN
 
