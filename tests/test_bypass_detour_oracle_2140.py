@@ -86,9 +86,7 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         "marker_strike",
     ): (
         f"{_STRIKES_OWN_STATION}; #2130: l2 rides l3's lane through s2n2 because "
-        "its helper sits a layer early; #2080, #2130: l4's one edge to the exit "
-        "gets four parallel helpers, all in s0n1's column, so it climbs back to "
-        "the trunk before s0n2 and runs through s0n2 to s0n4"
+        "its helper sits a layer early"
     ),
     (
         "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd",
@@ -106,14 +104,6 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
             "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd",
         )
     },
-    (
-        "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd",
-        "needless_detour",
-    ): ("#2118: a leg detours round a station that is on neither of its end lanes"),
-    (
-        "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd",
-        "unshared_loop",
-    ): "#2117: two edges of one line skipping a station get separate bypass helpers",
 }
 
 
