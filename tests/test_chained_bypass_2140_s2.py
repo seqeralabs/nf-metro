@@ -227,3 +227,26 @@ def test_every_layout_pass_seats_the_same_request_helpers(
     assert any(any(per_pass) for per_pass in seats.values())
     for per_pass in seats.values():
         assert all(found == per_pass[0] for found in per_pass)
+
+
+@pytest.mark.parametrize(
+    "name", ["variant_calling.mmd", "variant_calling_tuned.mmd"], ids=str
+)
+def test_a_loop_into_a_flow_exit_rejoins_on_its_stations_row(name: str) -> None:
+    """The exit a loop and its station both feed sits on that station's row."""
+    graph = _laid_out((EXAMPLES / name).read_text())
+    state = graph._bypass_request_state
+    checked = 0
+    for helper_id in state.helper_ids:
+        _x_anchor, _dx, lane_anchor, _dy = state.offsets[helper_id]
+        for edge in graph.edges_from(helper_id):
+            if edge.target not in graph.ports or not any(
+                e.source == lane_anchor for e in graph.edges_to(edge.target)
+            ):
+                continue
+            checked += 1
+            assert graph.stations[edge.target].y == pytest.approx(
+                graph.stations[lane_anchor].y
+            )
+    assert checked
+    assert BypassClause.MARKER_STRIKE not in _clauses(graph)

@@ -611,6 +611,17 @@ def authored_targets(graph: MetroGraph, station_id: str) -> set[str]:
     return targets
 
 
+def request_helper_lane_anchor(
+    graph: MetroGraph, station_id: str, flow_on_x: bool
+) -> str | None:
+    """The station whose lane *station_id* rides, if it is a request helper."""
+    state = graph._bypass_request_state
+    seat = state.offsets.get(station_id)
+    if station_id not in state.helper_ids or seat is None:
+        return None
+    return seat[2] if flow_on_x else seat[0]
+
+
 def record_request_helper_seats(
     graph: MetroGraph, sub: MetroGraph, helpers: SectionBypassHelpers
 ) -> None:

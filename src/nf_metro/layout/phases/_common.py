@@ -8,6 +8,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
+from nf_metro.layout.bypass_requests import request_helper_lane_anchor
 from nf_metro.layout.constants import (
     BOUNDARY_CROSSING_INSET,
     COORD_GROUP_DIGITS_COARSE,
@@ -2245,11 +2246,21 @@ def exit_entry_ports_face(
 def _in_section_exit_carriers(
     graph: MetroGraph, exit_port_id: str, section: Section
 ) -> dict[str, float]:
-    """Y of each non-port station inside *section* that feeds *exit_port_id*."""
+    """Y of each non-port station inside *section* that feeds *exit_port_id*.
+
+    A request helper is a lane of the station it loops round, so its loop
+    rejoins on that station's row: it counts as that station.
+    """
+    flow_on_x = section.direction in ("LR", "RL")
     carriers: dict[str, float] = {}
     for e in graph.edges_to(exit_port_id):
         s = graph.station_for_edge_source(e)
-        if not s.is_port and s.section_id == section.id:
+        if s.is_port or s.section_id != section.id:
+            continue
+        lane_anchor = request_helper_lane_anchor(graph, e.source, flow_on_x)
+        if lane_anchor is not None:
+            carriers[lane_anchor] = graph.stations[lane_anchor].y
+        else:
             carriers[e.source] = s.y
     return carriers
 
