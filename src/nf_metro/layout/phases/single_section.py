@@ -1158,29 +1158,33 @@ def _adjust_lr_exit_gap(
     # Collect Y positions of internal stations that feed into flow-side
     # exit ports.  If they all share the same Y, no diagonal convergence
     # is needed and the gap can be skipped.  When the feeder is a bypass
-    # V helper (``__bypass_`` id), trace back to its visible predecessor
-    # so the diagonal at the V is collapsed back onto the predecessor's
-    # Y - the V exists only because the line couldn't cross a consumer
-    # marker, but the diagonal still terminates at a visible station.
-    feeder_ys: set[float] = set()
+    # V helper (``__bypass_`` id), trace back through the helper chain to
+    # its visible predecessor so the diagonal at the V is collapsed back
+    # onto the predecessor's Y - the V exists only because the line
+    # couldn't cross a consumer marker, and the diagonal terminates
+    # at a visible station.
     real_ids = set(sub.stations)
+
+    def visible_feeder(station_id: str) -> str | None:
+        while is_bypass_v(station_id):
+            preds = [
+                e.source for e in graph.edges_to(station_id) if e.source in real_ids
+            ]
+            visible = [p for p in preds if not is_bypass_v(p)]
+            if visible:
+                return visible[0]
+            if not preds:
+                return None
+            station_id = preds[0]
+        return station_id
+
+    feeder_ys: set[float] = set()
     for pid in flow_exit_port_ids:
         for edge in graph.edges_to(pid):
             if edge.source not in real_ids:
                 continue
-            src_id = edge.source
-            if is_bypass_v(src_id):
-                pred_y = None
-                for pe in graph.edges_to(src_id):
-                    if pe.source in real_ids and not is_bypass_v(pe.source):
-                        ps = sub.stations.get(pe.source)
-                        if ps is not None:
-                            pred_y = ps.y
-                            break
-                if pred_y is None:
-                    continue
-                feeder_ys.add(pred_y)
-            else:
+            src_id = visible_feeder(edge.source)
+            if src_id is not None:
                 feeder_ys.add(sub.stations[src_id].y)
 
     if len(feeder_ys) <= 1:

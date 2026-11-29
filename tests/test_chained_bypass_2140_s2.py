@@ -185,7 +185,7 @@ def test_2115_left_exit_upstream_of_the_section_gets_no_helper() -> None:
 
 def test_2080_one_edge_skipping_two_columns_is_one_chain() -> None:
     graph = parse_metro_mermaid(CHAINED_SKIP)
-    compute_layout(graph)
+    compute_layout(graph, validate=True)
     clauses = _clauses(graph)
     assert BypassClause.DRAWN_TWICE not in clauses
     assert BypassClause.MARKER_STRIKE not in clauses
@@ -201,6 +201,10 @@ def test_2080_one_edge_skipping_two_columns_is_one_chain() -> None:
         if is_bypass_v(e.target)
     ]
     assert skipped == ["q1x2", "q1x3"]
+    # The chain feeds the exit from Q1X1's row while Q1X3 sits a row lower, so
+    # the exit keeps the label-clearance runway of a converging bundle.
+    exit_x = graph.stations["z1__exit_right_1"].x
+    assert exit_x - graph.stations["q1x3"].x == pytest.approx(86)
 
 
 @pytest.mark.parametrize(
