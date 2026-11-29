@@ -278,6 +278,44 @@ def test_overlapping_loops_of_one_line_take_opposite_sides() -> None:
     assert BypassClause.MARKER_STRIKE not in _clauses(graph)
 
 
+def test_every_pass_starts_from_the_foreign_loops_a_request_folded_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Folding a foreign loop into a request's loop lasts one pass.
+
+    Gather 0's request loops absorb Qc's and Trim's parser-made loops; each
+    pass must start again from those loops and their hops, whatever the
+    previous pass rewired.
+    """
+    import nf_metro.layout.bypass_requests as bypass_requests
+
+    graph = parse_metro_mermaid(
+        (FIXTURES / "regressions" / "perp_entry_column_feeder_conflict.mmd").read_text()
+    )
+    section = set(graph.sections["sec0"].station_ids)
+
+    def local(g: MetroGraph) -> tuple[set[str], set[tuple[str, str, str]]]:
+        return section & set(g.stations), {
+            (e.source, e.target, e.line_id)
+            for e in g.edges
+            if e.source in section or e.target in section
+        }
+
+    parsed = local(graph)
+    starts: list[tuple[set[str], set[tuple[str, str, str]]]] = []
+    withdraw = bypass_requests.withdraw_bypass_requests
+
+    def recording(g: MetroGraph) -> None:
+        withdraw(g)
+        starts.append(local(g))
+
+    monkeypatch.setattr(bypass_requests, "withdraw_bypass_requests", recording)
+    compute_layout(graph)
+    assert graph._bypass_request_state.absorbed
+    assert len(starts) > 1
+    assert all(start == parsed for start in starts)
+
+
 def test_a_chain_lane_between_the_rows_is_a_peer_of_every_column_it_crosses() -> None:
     """A helper between a section's rows fans with its column-mates.
 

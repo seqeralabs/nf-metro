@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
 
 from nf_metro.layout.bypass_requests import (
     carry_request_helpers,
@@ -481,7 +482,13 @@ def _layout_single_section(
     # Resolve same-cell station collisions: two stations on the same line
     # priority can land on identical (x,y) when the track allocator collapses
     # distinct line tracks at a layer with only one occupant per line.
-    _resolve_station_collisions(sub, section, x_spacing, effective_y_spacing)
+    _resolve_station_collisions(
+        sub,
+        section,
+        x_spacing,
+        effective_y_spacing,
+        lanes=requested.helper_ids | set(requested.lane_anchors.values()),
+    )
 
     _seat_fan_in_branches_on_lane_side(sub, graph, frame, priority_lane_sign)
 
@@ -784,6 +791,7 @@ def _resolve_station_collisions(
     section: Section,
     x_spacing: float,
     y_spacing: float,
+    lanes: Collection[str] = (),
 ) -> None:
     """Push stations apart when track compaction collides them in the same cell.
 
@@ -793,6 +801,10 @@ def _resolve_station_collisions(
     they end up at the same (x, y), causing visual overlap. This pass detects
     such collisions and shifts the later-defined station along the section's
     secondary axis by one spacing unit, repeating until the cell is unique.
+
+    The helpers in *lanes* hold a bypass request's lane, whose slot was
+    planned on the tracks: they keep it, and a later station that collides
+    with one moves instead.
     """
     frame = AxisFrame.for_direction(section.direction, x_spacing, y_spacing)
     primary, secondary = frame.primary, frame.secondary
@@ -835,7 +847,7 @@ def _resolve_station_collisions(
         for s in stations:
             pos = secondary.get(s)
             s_is_v = is_bypass_v(s.id)
-            while any(
+            while s.id not in lanes and any(
                 abs(pos - u) < secondary.step - EPS and not (s_is_v and u_is_v)
                 for u, u_is_v in used
             ):
