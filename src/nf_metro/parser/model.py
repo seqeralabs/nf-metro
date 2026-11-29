@@ -218,8 +218,9 @@ class BypassRequest:
 
     Whether the edge detours, and where, needs the section's tracks, so the
     parser records the request and leaves the authored edge direct; the layout
-    resolves it once the skipped stations are seated.  ``skipped`` holds every
-    station the edge passes, whichever lines they carry.
+    resolves it once the skipped stations are seated.  ``skipped`` holds the
+    stations of the columns no other helper serves, and ``chain`` the helpers
+    the parser already routed the edge through, in flow order.
     """
 
     source: str
@@ -227,6 +228,7 @@ class BypassRequest:
     line_id: str
     section_id: str
     skipped: frozenset[str]
+    chain: tuple[str, ...] = ()
 
 
 @dataclass
@@ -237,11 +239,13 @@ class BypassRequestState:
     before the pass resolved any request, and ``resolved_edges`` the edges
     after, so the next pass can restore the authored edges exactly when nothing
     else rewrote them in between.  ``known_ids`` accumulates every request
-    helper id any pass has made.
+    helper id any pass has made, and ``offsets`` each current helper's seat as
+    ``(x anchor, dx, y anchor, dy)``.
     """
 
     helper_ids: set[str] = field(default_factory=set)
     known_ids: set[str] = field(default_factory=set)
+    offsets: dict[str, tuple[str, float, str, float]] = field(default_factory=dict)
     authored_edges: list[Edge] | None = None
     resolved_edges: list[Edge] | None = None
     authored_trace: RouteResolutionTrace | None = None

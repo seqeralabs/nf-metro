@@ -430,18 +430,17 @@ def _insert_bypass_stations(
     An edge ``P -> T`` on line L skips a station S of P's section when S lies
     strictly between P and T along the section's flow.  Two kinds of skip:
 
+    * S does not carry L (see :func:`_station_bypass_groups`).  The edge is
+      rewritten here as one chain ``P -> V1 -> ... -> Vm -> T``, one hidden
+      helper per skipped column, so the line is drawn once whatever the
+      number of stations it passes.  Edges from one source that skip the same
+      stations of a column share that column's helper.
     * S carries L and L runs on from S to T inside the section (see
-      :func:`_same_line_skips`).  The edge is recorded as a
-      :class:`BypassRequest` and left direct: whether it needs a detour, and on
-      which lane, depends on the tracks the section's stations take, so the
-      layout resolves it.  Every station the edge skips, whichever lines it
-      carries, belongs to that request.
-    * S does not carry L (see :func:`_station_bypass_groups`).  When no
-      station the edge skips carries L, the edge is rewritten here as one
-      chain ``P -> V1 -> ... -> Vm -> T``, one hidden helper per skipped
-      column, so the line is drawn once whatever the number of stations it
-      passes.  Edges from one source that skip the same stations of a column
-      share that column's helper.
+      :func:`_same_line_skips`).  The columns of such stations that hold no
+      helper of the first kind are recorded as a :class:`BypassRequest`:
+      whether the edge detours there, and on which lane, depends on the tracks
+      the section's stations take, so the layout resolves it and splices its
+      helpers into the edge's chain.
     """
     if not graph.sections:
         return route_resolution
@@ -483,22 +482,9 @@ def _insert_bypass_stations(
                         edge_order.append(idx)
                     foreign[idx].add(sid)
 
-        for idx, sids in same_line.items():
-            edge = graph.edges[idx]
-            requests.append(
-                BypassRequest(
-                    source=edge.source,
-                    target=edge.target,
-                    line_id=edge.line_id,
-                    section_id=section.id,
-                    skipped=frozenset(sids | foreign.get(idx, set())),
-                )
-            )
-
         helper_of: dict[tuple[str, int, frozenset[str]], str] = {}
+        chains: dict[int, list[str]] = {}
         for idx in edge_order:
-            if idx in same_line:
-                continue
             edge = graph.edges[idx]
             by_column: dict[int, list[str]] = defaultdict(list)
             for sid in section.station_ids:
@@ -523,6 +509,7 @@ def _insert_bypass_stations(
                         )
                     )
                 chain.append(v_id)
+            chains[idx] = chain
             edges_to_remove.add(idx)
             hops = [edge.source, *chain, edge.target]
             path = tuple(
@@ -534,6 +521,24 @@ def _insert_bypass_stations(
                     new_edges.append(Edge(hop.source, hop.target, hop.line_id))
             replaced = ResolvedEdge(edge.source, edge.target, edge.line_id)
             bypass_replacements.setdefault(replaced, []).append(path)
+
+        for idx, sids in same_line.items():
+            edge = graph.edges[idx]
+            foreign_columns = {ctx.sec_layers[sid] for sid in foreign.get(idx, ())}
+            own = frozenset(
+                sid for sid in sids if ctx.sec_layers[sid] not in foreign_columns
+            )
+            if own:
+                requests.append(
+                    BypassRequest(
+                        source=edge.source,
+                        target=edge.target,
+                        line_id=edge.line_id,
+                        section_id=section.id,
+                        skipped=own,
+                        chain=tuple(chains.get(idx, ())),
+                    )
+                )
 
     graph.bypass_requests = tuple(requests)
     if not new_stations:
