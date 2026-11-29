@@ -15,6 +15,7 @@
     "topologies/tb_offtrack_fork_baseline.mmd"
   ],
   "bypass": [
+    "bt_entry_bypass_wide_diagonal_run.mmd",
     "da_pipeline.mmd",
     "differentialabundance.mmd",
     "differentialabundance_default.mmd",
