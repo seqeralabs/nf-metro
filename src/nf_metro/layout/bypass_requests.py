@@ -416,7 +416,9 @@ def withdraw_bypass_requests(graph: MetroGraph) -> None:
                 authored_edges=tuple(
                     _contract_record(record, helpers) for record in trace.authored_edges
                 ),
-                request_helper_ids=trace.request_helper_ids - helpers,
+                request_helper_ids=tuple(
+                    sid for sid in trace.request_helper_ids if sid not in helpers
+                ),
             )
     for helper_id in sorted(helpers):
         station = graph.stations.pop(helper_id, None)
@@ -1088,7 +1090,7 @@ def _apply_replacements(
             trace.authored_edges,
             {edge: [tuple(hops)] for edge, hops in replacements.items()},
         ),
-        request_helper_ids=trace.request_helper_ids | helper_ids,
+        request_helper_ids=tuple(sorted({*trace.request_helper_ids, *helper_ids})),
     )
 
 

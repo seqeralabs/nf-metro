@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple, NewType, TypeVar
@@ -301,15 +302,15 @@ class RouteResolutionTrace:
     # Request helpers (see ``MetroGraph.bypass_requests``) a layout pass spliced
     # into authored hops; the query reads each run through them as the hop it
     # subdivides.
-    request_helper_ids: frozenset[str] = frozenset()
+    request_helper_ids: tuple[str, ...] = ()
 
 
 def _fold_helper_runs(
-    path: tuple[ResolvedEdge, ...], helper_ids: frozenset[str]
+    path: tuple[ResolvedEdge, ...], helper_ids: AbstractSet[str]
 ) -> tuple[ResolvedEdge, ...]:
     """*path* with each run through a helper in *helper_ids* read as one leg."""
     nodes = [path[0].source, *(edge.target for edge in path)]
-    if not helper_ids.intersection(nodes):
+    if helper_ids.isdisjoint(nodes):
         return path
     kept = [node for node in nodes if node not in helper_ids]
     line_id = path[0].line_id
@@ -317,7 +318,7 @@ def _fold_helper_runs(
 
 
 def _folded_record(
-    record: ResolvedAuthoredEdge, helper_ids: frozenset[str]
+    record: ResolvedAuthoredEdge, helper_ids: AbstractSet[str]
 ) -> ResolvedAuthoredEdge:
     if not helper_ids:
         return record
@@ -684,7 +685,7 @@ class RouteTopologyQuery:
             )
         resolved_authored_edges = _exact_index(
             tuple(
-                _folded_record(record, resolution.request_helper_ids)
+                _folded_record(record, set(resolution.request_helper_ids))
                 for record in resolution.authored_edges
             ),
             tuple(item.id for item in topology.authored_edges),
