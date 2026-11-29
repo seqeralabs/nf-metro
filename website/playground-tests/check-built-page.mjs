@@ -6,7 +6,7 @@
 //   cd website && npm run build && node playground-tests/check-built-page.mjs
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 
@@ -26,7 +26,11 @@ const TYPES = {
 
 const server = createServer((request, response) => {
   const path = decodeURIComponent(new URL(request.url, "http://x").pathname);
-  let file = path.startsWith(BASE) ? join(DIST, path.slice(BASE.length)) : "";
+  let file = path.startsWith(BASE)
+    ? resolve(DIST, path.slice(BASE.length))
+    : "";
+  if (file && !file.startsWith(DIST.endsWith(sep) ? DIST : DIST + sep))
+    file = "";
   if (file && existsSync(file) && statSync(file).isDirectory())
     file = join(file, "index.html");
   if (!file || !existsSync(file)) {
