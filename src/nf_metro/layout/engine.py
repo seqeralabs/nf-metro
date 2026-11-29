@@ -1569,10 +1569,6 @@ def _compute_section_layout(
         if sub is not None:
             section_subgraphs[sec_id] = sub
 
-    # Fan plans built before Stage 1.1 name a request's authored edge; once
-    # its helpers are seated, every later stage plans over the resolved one.
-    if graph._bypass_request_state.helper_ids:
-        _install_fan_plans(graph, x_spacing, y_spacing)
     _snap(graph, "1.1")
     _guard_no_same_row_backward_feed(graph)
     _guard_no_mixed_entry_directions(graph)
