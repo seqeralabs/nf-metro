@@ -1,5 +1,6 @@
 // @ts-check
-import { readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, fontProviders } from "astro/config";
 import starlight from "@astrojs/starlight";
@@ -15,6 +16,7 @@ import { starlightGitFix } from "./src/lib/starlight-git-fix.mjs";
 import { remarkRebaseLinks } from "./src/lib/rebase-links.mjs";
 import { ogImageMetaTags } from "./src/lib/og-meta-tags.mjs";
 import { GITHUB_URL, PAGES_ORIGIN } from "./src/repo";
+import { contentSecurityPolicy } from "./src/lib/playground-assets.mjs";
 
 // Expressive Code options (custom grammars + the codeblocks EC plugin) live in
 // ec.config.mjs - the <Code> component requires them to be loadable separately.
@@ -57,6 +59,52 @@ function playgroundUrl(code) {
       : "",
   );
   return `${base}playground/#mmd=${Buffer.from(source).toString("base64url")}`;
+}
+
+// The playground's scripts and stylesheet are plain files in public/, served
+// with a few minutes' HTTP caching. The page requests them with a hash of
+// their contents (app.js passes it on to worker.js), so a deploy never mixes
+// a fresh page with a cached script, or the reverse.
+const playgroundDir = new URL("./public/playground/", import.meta.url);
+const playgroundBuild = ["app.js", "worker.js", "style.css"]
+  .reduce(
+    (hash, file) => hash.update(readFileSync(new URL(file, playgroundDir))),
+    createHash("sha256"),
+  )
+  .digest("hex")
+  .slice(0, 12);
+
+// Writes the playground page's Content Security Policy once the page is
+// built, hashing whatever inline scripts Astro and Starlight put on it.
+function playgroundCsp() {
+  return {
+    name: "playground-csp",
+    hooks: {
+      /** @param {{ dir: URL }} options */
+      "astro:build:done": ({ dir }) => {
+        const page = new URL("playground/index.html", dir);
+        const html = readFileSync(page, "utf8");
+        const hashes = new Set(
+          [
+            ...html.matchAll(
+              /<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g,
+            ),
+          ].map(
+            ([, body]) =>
+              `sha256-${createHash("sha256").update(body).digest("base64")}`,
+          ),
+        );
+        const meta = `<meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy([...hashes])}">`;
+        const charset = /<meta charset="[^"]*"\s*\/?>/i;
+        if (!charset.test(html))
+          throw new Error("playground/index.html has no <meta charset>");
+        writeFileSync(
+          page,
+          html.replace(charset, (tag) => tag + meta),
+        );
+      },
+    },
+  };
 }
 
 // Compare two dotted version strings (e.g. "0.7.2", "0.1") so the larger sorts
@@ -121,6 +169,9 @@ export default defineConfig({
   vite: {
     // Renders `<path>.mmd?metro` imports to inline SVG via the nf-metro CLI.
     plugins: [starlightGitFix(), metroVitePlugin()],
+    define: {
+      "import.meta.env.PLAYGROUND_BUILD": JSON.stringify(playgroundBuild),
+    },
     resolve: {
       alias: {
         "@examples": examplesDir,
@@ -311,5 +362,6 @@ export default defineConfig({
       ],
     }),
     metroGeneratedAssetsIntegration(),
+    playgroundCsp(),
   ],
 });

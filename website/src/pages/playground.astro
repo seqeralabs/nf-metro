@@ -10,7 +10,8 @@ import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import { base } from "../site";
 import { scripts, stylesheets } from "../lib/playground-assets.mjs";
 
-const asset = (path: string) => `${base}playground/${path}`;
+const asset = (path: string) =>
+  `${base}playground/${path}?v=${import.meta.env.PLAYGROUND_BUILD}`;
 ---
 
 <StarlightPage

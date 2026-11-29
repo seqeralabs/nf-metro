@@ -198,6 +198,11 @@ const SOURCE_COMPLETIONS = [
 ].map(([text, detail]) => ({ text, displayText: `${text}  -  ${detail}` }));
 
 const el = (id) => document.getElementById(id);
+// The site loads app.js with a build hash in its query string; the worker is
+// requested with the same one, so both come from the same deploy.
+const ASSET_QUERY = document.currentScript
+  ? new URL(document.currentScript.src).search
+  : "";
 let editor = null;
 let renderWorker = null;
 let workerReady = false;
@@ -647,7 +652,7 @@ function boot() {
   el("boot").querySelector(".spinner").classList.remove("hidden");
   el("boot-retry").classList.add("hidden");
   setBootMsg("Loading the browser runtime");
-  renderWorker = new Worker("worker.js");
+  renderWorker = new Worker(`worker.js${ASSET_QUERY}`);
   logoFilesSent = -1;
   renderWorker.onmessage = ({ data }) => {
     if (data.type === "progress") {

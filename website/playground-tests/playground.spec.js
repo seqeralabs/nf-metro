@@ -64,6 +64,12 @@ async function replaceEditorText(source) {
 test.beforeAll(async ({ browser }) => {
   // axe needs the page to come from an explicit context.
   page = await (await browser.newContext()).newPage();
+  await page.addInitScript(() => {
+    window.__nfCspViolations = [];
+    document.addEventListener("securitypolicyviolation", (e) =>
+      window.__nfCspViolations.push(`${e.violatedDirective} ${e.blockedURI}`),
+    );
+  });
   await page.goto("/harness.html");
   await waitReady(page);
   if (await page.locator("#welcome-modal").isVisible()) {
@@ -1959,6 +1965,14 @@ test("a station or section can be selected from the keyboard", async () => {
   await expect(page.locator("#prop-body input").first()).toHaveValue("N1");
   await expect(page.locator("#prop-body input").first()).toBeFocused();
   await page.evaluate(() => window.__nfMetro.select(null));
+});
+
+test("the playground runs under its Content Security Policy", async () => {
+  await expect(
+    page.locator('meta[http-equiv="Content-Security-Policy"]'),
+  ).toHaveCount(1);
+  const violations = await page.evaluate(() => window.__nfCspViolations || []);
+  expect(violations).toEqual([]);
 });
 
 test("toasts are announced as status messages", async () => {

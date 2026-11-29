@@ -34,3 +34,28 @@ export const scripts = [
       "sha384-qCnKPgNYgVO8RO19jShRRAfU75+KVnN1cQy+8CPX/TTwJsUEJ/EpnwKx2UOyLx8c",
   },
 ];
+
+// The playground page's Content Security Policy, a defence in depth for the
+// rendered map it injects as markup. GitHub Pages cannot send headers, so it
+// travels as a <meta http-equiv>; `scriptHashes` lists the page's inline
+// scripts, which the docs build hashes once the page is written. Workers are
+// governed by their own (absent) policy, so Pyodide's WebAssembly and CDN
+// loads in worker.js are unaffected; 'wasm-unsafe-eval' is for Pagefind's
+// search, which runs WebAssembly on the page.
+export function contentSecurityPolicy(scriptHashes = []) {
+  return [
+    "default-src 'self'",
+    [
+      "script-src 'self' https://cdnjs.cloudflare.com 'wasm-unsafe-eval'",
+      ...scriptHashes.map((hash) => `'${hash}'`),
+    ].join(" "),
+    "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "worker-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join("; ");
+}

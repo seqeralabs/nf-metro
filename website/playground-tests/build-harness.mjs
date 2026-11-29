@@ -1,10 +1,15 @@
 // Writes public/playground/harness.html from the Astro playground page, so the
 // e2e suite drives the markup, stylesheet and third-party assets the site
-// ships, without a full Astro build. Only the Starlight chrome is missing; the
-// small inline style below stands in for its full-height layout.
+// ships, under the page's Content Security Policy, without a full Astro build.
+// Only the Starlight chrome is missing; the small inline style below stands in
+// for its full-height layout.
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { scripts, stylesheets } from "../src/lib/playground-assets.mjs";
+import {
+  contentSecurityPolicy,
+  scripts,
+  stylesheets,
+} from "../src/lib/playground-assets.mjs";
 
 export default function buildHarness() {
   const page = readFileSync(
@@ -32,6 +37,7 @@ export default function buildHarness() {
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy()}" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>nf-metro playground (test harness)</title>
 ${stylesheets
