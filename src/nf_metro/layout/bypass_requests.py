@@ -244,18 +244,15 @@ def _known_ends(
     return known
 
 
-def _line_side(
-    graph: MetroGraph, line_id: str, anchor: str, priority_lane_sign: float | None
-) -> float:
+def _line_side(graph: MetroGraph, line_id: str, anchor: str, lane_sign: float) -> float:
     """The track-axis side of *anchor* that *line_id*'s lane stacks on.
 
-    Lanes stack in line-priority order toward ``priority_lane_sign``; a line
-    ranked after the anchor's other lines lies on that side, one ranked before
-    on the other.  Without a priority order, or a line alone at the anchor,
-    the allocator's default ``+1`` holds.
+    Lanes stack in line-priority order toward ``lane_sign``; a line ranked
+    after the anchor's other lines lies on that side, one ranked before on the
+    other.  A seam that delivers several lines may reorder them later, but
+    its order is not known before routing, so priority is the order a helper
+    is seated on.  A line alone at the anchor takes the ``+1`` default.
     """
-    if priority_lane_sign is None:
-        return 1.0
     others = [lid for lid in graph.station_lines(anchor) if lid != line_id]
     if not others:
         return 1.0
@@ -265,7 +262,7 @@ def _line_side(
     ) / len(others)
     if gap == 0.0:
         return 1.0
-    return priority_lane_sign if gap > 0 else -priority_lane_sign
+    return lane_sign if gap > 0 else -lane_sign
 
 
 def _column_pitch(
@@ -324,7 +321,7 @@ def resolve_section_bypass_requests(
     sub: MetroGraph,
     layers: dict[str, int],
     tracks: dict[str, float],
-    priority_lane_sign: float | None,
+    lane_sign: float,
 ) -> SectionBypassHelpers:
     """Seat a helper chain for every request of *section* whose leg needs one.
 
@@ -406,7 +403,7 @@ def resolve_section_bypass_requests(
             continue
         first = struck[0]
         anchor = anchor_of(first)
-        side = _line_side(graph, request.line_id, anchor, priority_lane_sign)
+        side = _line_side(graph, request.line_id, anchor, lane_sign)
         carried = [sid for sid in request.chain if sid in tracks]
         if carried:
             lane_anchor = carried[0]

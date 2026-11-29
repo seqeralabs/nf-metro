@@ -52,7 +52,9 @@ from nf_metro.parser.model import (
     PortSide,
     Section,
     Station,
-    is_bypass_v,
+)
+from nf_metro.parser.model import (
+    is_bypass_v as _is_bypass_v,
 )
 
 # A producer this far off the trunk's baseline (on the fan side of the cross
@@ -559,6 +561,7 @@ def _detect_fork_join_layers(
     in_sources: dict[str, set[str]],
     layers: dict[str, int],
     tracks: dict[str, float],
+    request_helpers: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[set[int], set[int]]:
     """Layers where tracks diverge (forks) or converge (joins).
 
@@ -575,8 +578,14 @@ def _detect_fork_join_layers(
     off-trunk track must not flip an otherwise single-track section into
     multi-track, so its track is excluded and the owner's own track folded in,
     making a visible-vs-owner diagonal trigger a gap while a V-only off-trunk
-    peer does not.
+    peer does not.  A helper in *request_helpers* is no such V: a bypass
+    request seated it on its own lane at this stage, so the line diverges onto
+    that lane and back like any branch, and its diagonals need the same room.
     """
+
+    def is_bypass_v(sid: str) -> bool:
+        return _is_bypass_v(sid) and sid not in request_helpers
+
     visible_tracks = {t for sid, t in tracks.items() if not is_bypass_v(sid)}
     is_single_track = len(visible_tracks) <= 1
 
@@ -1103,7 +1112,13 @@ def _compute_fork_join_gaps(
     label_angle = (full_graph or sub).label_angle or 0.0
     out_targets, in_sources = _fork_join_adjacency(sub, full_graph, section_station_ids)
     fork_layers, join_layers = _detect_fork_join_layers(
-        out_targets, in_sources, layers, tracks
+        out_targets,
+        in_sources,
+        layers,
+        tracks,
+        full_graph._bypass_request_state.helper_ids
+        if full_graph is not None
+        else set(),
     )
 
     if not fork_layers and not join_layers:

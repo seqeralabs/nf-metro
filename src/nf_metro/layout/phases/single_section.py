@@ -367,7 +367,7 @@ def _layout_single_section(
         contenders=(G, contenders),
     )
     requested = resolve_section_bypass_requests(
-        graph, section, sub, layers, tracks, priority_lane_sign
+        graph, section, sub, layers, tracks, _lane_sign(section, graph)
     )
     section.lane_ends, section.lane_end_seeds = peel_lane_ends(
         sub, G, contenders, tracks, _lane_sign(section, graph)
