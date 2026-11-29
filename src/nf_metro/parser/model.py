@@ -243,6 +243,10 @@ class BypassRequestState:
     helper id any pass has made, ``offsets`` each current helper's seat as
     ``(x anchor, dx, y anchor, dy)``, and ``replacements`` each authored hop
     the pass rewrote, with the hops through its helpers that replace it.
+    ``absorbed`` holds the foreign helpers the pass folded into request
+    helpers, ``unabsorbed`` the hops each folded hop stands for, and
+    ``station_order`` / ``section_station_ids`` the station order before it
+    did, so the next pass restores them exactly.
     """
 
     helper_ids: set[str] = field(default_factory=set)
@@ -254,6 +258,10 @@ class BypassRequestState:
     replacements: dict[ResolvedEdge, tuple[ResolvedEdge, ...]] = field(
         default_factory=dict
     )
+    absorbed: dict[str, Station] = field(default_factory=dict)
+    station_order: list[str] | None = None
+    section_station_ids: dict[str, list[str]] = field(default_factory=dict)
+    unabsorbed: dict[ResolvedEdge, list[ResolvedEdge]] = field(default_factory=dict)
 
 
 CONVERGE_PREFIX = "__converge_"

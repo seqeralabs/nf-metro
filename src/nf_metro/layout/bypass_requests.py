@@ -85,7 +85,7 @@ def withdraw_bypass_requests(graph: MetroGraph) -> None:
     request's leg stays on the contracted leg.
     """
     state = graph._bypass_request_state
-    if not state.helper_ids:
+    if not state.helper_ids and not state.absorbed:
         return
     helpers = state.known_ids
     trace = graph.route_resolution
@@ -94,6 +94,8 @@ def withdraw_bypass_requests(graph: MetroGraph) -> None:
         graph.replace_edges(list(state.authored_edges))
         graph.route_resolution = state.authored_trace
     else:
+        if state.unabsorbed:
+            trace = _unabsorb(graph, state.unabsorbed)
         graph.replace_edges(_contracted_edges(graph.edges, trace, helpers))
         if trace is not None:
             graph.route_resolution = replace(
@@ -109,7 +111,72 @@ def withdraw_bypass_requests(graph: MetroGraph) -> None:
         section = graph.sections.get(station.section_id)
         if section is not None and helper_id in section.station_ids:
             section.station_ids.remove(helper_id)
+    if state.absorbed:
+        assert state.station_order is not None
+        graph.stations.update(state.absorbed)
+        ordered = [sid for sid in state.station_order if sid in graph.stations]
+        graph.stations = {
+            sid: graph.stations[sid]
+            for sid in dict.fromkeys([*ordered, *graph.stations])
+        }
+        for section_id, station_ids in state.section_station_ids.items():
+            graph.sections[section_id].station_ids = list(station_ids)
     graph._bypass_request_state = BypassRequestState(known_ids=helpers)
+
+
+def _unabsorb(
+    graph: MetroGraph, unabsorbed: Mapping[ResolvedEdge, list[ResolvedEdge]]
+) -> RouteResolutionTrace | None:
+    """Put back the hops through foreign helpers a pass folded into hosts."""
+    edges: list[Edge] = []
+    seen: set[ResolvedEdge] = set()
+    for e in graph.edges:
+        for hop in unabsorbed.get(ResolvedEdge(e.source, e.target, e.line_id), []) or [
+            ResolvedEdge(e.source, e.target, e.line_id)
+        ]:
+            if hop not in seen:
+                seen.add(hop)
+                edges.append(Edge(hop.source, hop.target, hop.line_id))
+    graph.replace_edges(edges)
+
+    def restored(path: tuple[ResolvedEdge, ...]) -> tuple[ResolvedEdge, ...]:
+        out: list[ResolvedEdge] = []
+        node = path[0].source
+        for i, hop in enumerate(path):
+            options = unabsorbed.get(hop, [hop])
+            later = path[i + 1] if i + 1 < len(path) else None
+            pick = next(
+                (
+                    o
+                    for o in options
+                    if o.source == node
+                    and (
+                        later is None
+                        or any(
+                            n.source == o.target for n in unabsorbed.get(later, [later])
+                        )
+                    )
+                ),
+                options[0],
+            )
+            out.append(pick)
+            node = pick.target
+        return tuple(out)
+
+    trace = graph.route_resolution
+    if trace is not None:
+        trace = replace(
+            trace,
+            authored_edges=tuple(
+                ResolvedAuthoredEdge(
+                    record.authored_edge_id,
+                    tuple(dict.fromkeys(restored(p) for p in record.edge_paths)),
+                )
+                for record in trace.authored_edges
+            ),
+        )
+        graph.route_resolution = trace
+    return trace
 
 
 def _contract_path(
@@ -389,6 +456,163 @@ def _plan_request(
     return _Plan(columns, anchors, struck[0])
 
 
+def _foreign_on_slot(
+    graph: MetroGraph,
+    foreign: list[str],
+    column: int,
+    anchor: str,
+    lane: float,
+    layers: Mapping[str, int],
+    tracks: Mapping[str, float],
+) -> str | None:
+    """The foreign helper round *anchor* nearest it inside the slot to *lane*.
+
+    A request whose slot already holds a loop of another line round the same
+    station on the same side shares that loop rather than nesting a second
+    one outside it.
+    """
+    reach = lane - tracks[anchor]
+    within = [
+        sid
+        for sid in foreign
+        if layers.get(sid) == column
+        and graph.stations[sid].bypasses_station_id == anchor
+        and 0 < (tracks[sid] - tracks[anchor]) / reach <= 1 + TRACK_TOLERANCE
+    ]
+    return min(
+        within, key=lambda sid: (abs(tracks[sid] - tracks[anchor]), sid), default=None
+    )
+
+
+def _chain_ends(graph: MetroGraph, helper_id: str, line_id: str) -> tuple[str, str]:
+    """The stations a helper chain of *line_id* through *helper_id* joins."""
+    source = target = helper_id
+    while is_bypass_v(source):
+        source = next(e.source for e in graph.edges_to(source) if e.line_id == line_id)
+    while is_bypass_v(target):
+        target = next(
+            e.target for e in graph.edges_from(target) if e.line_id == line_id
+        )
+    return source, target
+
+
+def _foreign_hosts(
+    graph: MetroGraph,
+    foreign: list[str],
+    hosts: Mapping[str, str],
+    helper_of: Mapping[tuple[int, float], str],
+    chains: list[_Chain],
+    layers: Mapping[str, int],
+    tracks: Mapping[str, float],
+) -> dict[str, str]:
+    """The request-side helper each foreign helper joins, where it joins one.
+
+    A foreign helper on the side of its anchor that a request helper already
+    loops round joins that loop: two loops never nest round one station.  A
+    foreign chain between the same two stations as a request chain is one
+    bundle with it, so it rides that chain in every column the chain loops.
+    """
+    joined: dict[str, str] = {}
+    for sid in foreign:
+        if sid in hosts:
+            continue
+        anchor = graph.stations[sid].bypasses_station_id
+        if anchor is None or anchor not in tracks:
+            continue
+        column = layers[sid]
+        side = 1.0 if tracks[sid] > tracks[anchor] else -1.0
+        host = helper_of.get((column, side))
+        if host is not None and hosts.get(host) == anchor:
+            joined[sid] = host
+            continue
+        for line_id in sorted(graph.station_lines(sid)):
+            ends = _chain_ends(graph, sid, line_id)
+            host = next(
+                (
+                    chain.helpers[chain.columns.index(column)]
+                    for chain in chains
+                    if (chain.request.source, chain.request.target) == ends
+                    and column in chain.columns
+                ),
+                None,
+            )
+            if host is not None:
+                joined[sid] = host
+                break
+    return joined
+
+
+def _absorb_foreign_helpers(
+    graph: MetroGraph,
+    section: Section,
+    sub: MetroGraph,
+    layers: dict[str, int],
+    tracks: dict[str, float],
+    joined: Mapping[str, str],
+) -> None:
+    """Fold each foreign helper in *joined* into its host, for this pass."""
+    if not joined:
+        return
+    state = graph._bypass_request_state
+    if state.station_order is None:
+        state.station_order = list(graph.stations)
+    state.section_station_ids.setdefault(section.id, list(section.station_ids))
+
+    def mapped(sid: str) -> str:
+        return joined.get(sid, sid)
+
+    originals: dict[ResolvedEdge, list[ResolvedEdge]] = defaultdict(list)
+    for e in graph.edges:
+        hop = ResolvedEdge(e.source, e.target, e.line_id)
+        originals[ResolvedEdge(mapped(e.source), mapped(e.target), e.line_id)].append(
+            hop
+        )
+    state.unabsorbed.update(
+        {key: hops for key, hops in originals.items() if hops != [key]}
+    )
+
+    def rewired(edges: list[Edge]) -> list[Edge]:
+        out: list[Edge] = []
+        seen: set[tuple[str, str, str]] = set()
+        for e in edges:
+            key = (mapped(e.source), mapped(e.target), e.line_id)
+            if key not in seen:
+                seen.add(key)
+                out.append(Edge(*key))
+        return out
+
+    graph.replace_edges(rewired(graph.edges))
+    sub.replace_edges(rewired(sub.edges))
+    trace = graph.route_resolution
+    if trace is not None:
+        graph.route_resolution = replace(
+            trace,
+            authored_edges=tuple(
+                ResolvedAuthoredEdge(
+                    record.authored_edge_id,
+                    tuple(
+                        dict.fromkeys(
+                            tuple(
+                                ResolvedEdge(
+                                    mapped(e.source), mapped(e.target), e.line_id
+                                )
+                                for e in path
+                            )
+                            for path in record.edge_paths
+                        )
+                    ),
+                )
+                for record in trace.authored_edges
+            ),
+        )
+    for sid in joined:
+        state.absorbed[sid] = graph.stations.pop(sid)
+        sub.stations.pop(sid, None)
+        section.station_ids.remove(sid)
+        tracks.pop(sid, None)
+        layers.pop(sid, None)
+
+
 def _flow_span(
     graph: MetroGraph,
     section: Section,
@@ -457,6 +681,11 @@ def resolve_section_bypass_requests(
     if not requests or not tracks:
         return SectionBypassHelpers(frozenset(), {}, {}, True)
     state = graph._bypass_request_state
+    foreign = sorted(
+        sid
+        for sid in section.station_ids
+        if is_bypass_v(sid) and sid in tracks and sid not in state.known_ids
+    )
 
     helper_of: dict[tuple[int, float], str] = {}
     helper_track: dict[str, float] = {}
@@ -507,7 +736,11 @@ def resolve_section_bypass_requests(
             members = [sid for sid, layer in layers.items() if layer == first]
             pitch = _column_pitch(sub, anchor, members, tracks)
             lane = tracks[anchor] + side * pitch
-            if _slot_occupied(sub, lane, first, layers, tracks, set(helper_track)):
+            held = _foreign_on_slot(graph, foreign, first, anchor, lane, layers, tracks)
+            if held is not None:
+                helper_of[(first, side)] = shared = held
+                helper_track[held] = lane = tracks[held]
+            elif _slot_occupied(sub, lane, first, layers, tracks, set(helper_track)):
                 for sid in tracks:
                     if side * (tracks[sid] - lane) >= -TRACK_TOLERANCE:
                         tracks[sid] += side * pitch
@@ -530,9 +763,9 @@ def resolve_section_bypass_requests(
                 helper_lane_anchor[helper_id] = (
                     lane_anchor
                     if carried
+                    else helper_lane_anchor.get(shared, anchor)
+                    if shared is not None
                     else anchor
-                    if shared is None
-                    else helper_lane_anchor[shared]
                 )
             if request.line_id not in helper_lines[helper_id]:
                 helper_lines[helper_id].append(request.line_id)
@@ -577,6 +810,31 @@ def resolve_section_bypass_requests(
                     for u, v in zip(inner, inner[1:])
                 ]
     _apply_replacements(graph, sub, replacements)
+    for chain in chains:
+        for sid in chain.request.chain:
+            carried_anchor = (
+                graph.stations[sid].bypasses_station_id if sid in tracks else None
+            )
+            if carried_anchor in tracks and is_bypass_v(sid):
+                assert carried_anchor is not None
+                side = 1.0 if tracks[sid] > tracks[carried_anchor] else -1.0
+                helper_of.setdefault((layers[sid], side), sid)
+    hosts = {
+        **{h: a for h, a in helper_anchor.items()},
+        **{
+            h: graph.stations[h].bypasses_station_id or ""
+            for h in helper_of.values()
+            if h not in helper_anchor
+        },
+    }
+    _absorb_foreign_helpers(
+        graph,
+        section,
+        sub,
+        layers,
+        tracks,
+        _foreign_hosts(graph, foreign, hosts, helper_of, chains, layers, tracks),
+    )
     state.resolved_edges = list(graph.edges)
     return SectionBypassHelpers(
         frozenset(helper_anchor),
