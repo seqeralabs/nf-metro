@@ -215,6 +215,8 @@ let renderQueued = false;
 // The source the latest render request was made for, so the editor's
 // debounced change render can skip a source an explicit render already sent.
 let requestedSource = null;
+// The source the render in flight carries.
+let inFlightSource = null;
 const workerRequests = new Map();
 let lastSvg = "";
 // The engine's own drawing, returned only while the engine view is on;
@@ -683,6 +685,7 @@ function boot() {
         doRender();
       } else {
         renderQueued = false;
+        settleRenderQueue();
         setRenderStatus("Renderer restarted; Retry renders the map", "error");
       }
       window.__nfMetroReady = true;
@@ -828,6 +831,7 @@ function doRender() {
   renderQueued = false;
   const id = ++workerRequestId;
   renderInFlight = id;
+  inFlightSource = requestedSource;
   noteRenderGestures(id);
   el("preview").classList.add("rendering");
   el("stale-preview").classList.toggle("hidden", !lastSvg);
@@ -854,8 +858,6 @@ function settleRenderQueue() {
 }
 
 // The worker threw instead of returning a result: the gestures that render
-// carried are dropped, and a runtime that cannot recover is restarted.
-// The worker threw instead of returning a result: the gestures that render
 // carried are dropped. A newer queued render is still sent, and reports for
 // itself. A runtime that cannot recover is restarted, but the source that
 // crashed it is not re-rendered on its own (it would crash it again).
@@ -870,7 +872,7 @@ function handleRenderFailure({ id, error, fatal }) {
   }
   const retry = { label: "Retry", run: retryRender };
   if (fatal) {
-    crashedSource = requestedSource;
+    crashedSource = inFlightSource;
     renderQueued = false;
     showError(`It crashed and was restarted: ${error}`, "error", {
       title: "Renderer error",

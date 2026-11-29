@@ -237,11 +237,11 @@ test("brand dropdown syncs from the source style directive", async () => {
   await expect(page.locator("#opt-theme")).toHaveValue("default");
 });
 
-test("a built-in theme the markup does not list renders as the map's own style", async () => {
+test("a built-in theme outside the picker renders as the map's own style", async () => {
   await openMapSettings();
   await expect(
     page.locator('#opt-theme option[value="transparent"]'),
-  ).toHaveCount(1);
+  ).toHaveCount(0);
   const plain =
     "%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n";
   await page.evaluate((m) => window.__nfMetro.setValue(m), plain);
@@ -264,7 +264,7 @@ test("a built-in theme the markup does not list renders as the map's own style",
     plain,
   );
   expect(options).not.toHaveProperty("theme");
-  await expect(page.locator("#opt-theme")).toHaveValue("transparent");
+  await expect(page.locator("#opt-theme")).toHaveValue("");
   await expect
     .poll(async () => page.locator("#preview").innerHTML())
     .not.toBe(defaultSvg);
@@ -1466,14 +1466,14 @@ test("a newer source queued behind a failed render still renders", async () => {
   expect((await renderLog()).at(-1)).toContain("AfterFailure");
 });
 
-test("a source that crashes the runtime is not re-rendered by the restart", async () => {
-  await loadEditMap();
-  await settleRenders();
+// Makes the next render the worker receives come back as a fatal crash, as
+// an out-of-memory or wasm trap would; every render posted is logged in
+// window.__nfRenderLog. Returns a function that removes the fake.
+async function fakeFatalRender() {
   await page.evaluate(() => {
     window.__nfRenderLog = [];
     window.__nfFatalNext = true;
-    const post = Worker.prototype.postMessage;
-    window.__nfPost = post;
+    window.__nfPost = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (message) {
       if (message.type === "render") {
         window.__nfRenderLog.push(message.mmd);
@@ -1493,26 +1493,61 @@ test("a source that crashes the runtime is not re-rendered by the restart", asyn
           return;
         }
       }
-      return post.call(this, message);
+      return window.__nfPost.call(this, message);
     };
-    window.__nfMetro.render();
   });
+  return () =>
+    page.evaluate(() => (Worker.prototype.postMessage = window.__nfPost));
+}
+
+async function waitForRestart() {
+  await page.waitForFunction(
+    () =>
+      workerReady &&
+      document.getElementById("boot").classList.contains("hidden"),
+    null,
+    { timeout: 160_000 },
+  );
+}
+
+test("a source that crashes the runtime is not re-rendered by the restart", async () => {
+  await loadEditMap();
+  await settleRenders();
+  const restore = await fakeFatalRender();
   try {
+    await page.evaluate(() => window.__nfMetro.render());
     await expect(page.locator("#error")).toContainText("crashed");
-    await page.waitForFunction(
-      () =>
-        workerReady &&
-        document.getElementById("boot").classList.contains("hidden"),
-      null,
-      { timeout: 160_000 },
-    );
+    await waitForRestart();
     expect((await renderLog()).length).toBe(1);
     await expect(page.locator("#render-status")).toContainText("Retry");
+    await expect(page.locator("#preview")).not.toHaveClass(/rendering/);
+    await expect(page.locator("#route-layout")).not.toHaveClass(/active/);
     await page.locator("#error button", { hasText: "Retry" }).click();
     await expect(page.locator("#render-status")).toContainText("Rendered");
     expect((await renderLog()).length).toBe(2);
   } finally {
-    await page.evaluate(() => (Worker.prototype.postMessage = window.__nfPost));
+    await restore();
+  }
+});
+
+test("a newer source queued behind a crash renders after the restart", async () => {
+  await loadEditMap();
+  await settleRenders();
+  const restore = await fakeFatalRender();
+  try {
+    await page.evaluate(() => {
+      window.__nfMetro.render();
+      window.__nfMetro.setValue(
+        "%%metro line: a | A | #f00\ngraph LR\n  later1[AfterCrash] -->|a| later2[Next]\n",
+      );
+      window.__nfMetro.render();
+    });
+    await expect(page.locator("#error")).toContainText("crashed");
+    await waitForRestart();
+    await expect(page.locator("#preview")).toContainText("AfterCrash");
+    expect((await renderLog()).at(-1)).toContain("AfterCrash");
+  } finally {
+    await restore();
   }
 });
 
