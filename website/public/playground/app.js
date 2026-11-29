@@ -999,7 +999,7 @@ function readDirective(key) {
 // value === null removes the directive line; otherwise it is set (inserted
 // after a %%metro title: line if present, else at the top - directives must
 // precede the graph block).
-function setDirective(key, value) {
+const setDirective = asOneEdit(function setDirective(key, value) {
   const lines = editor.getValue().split("\n");
   const idx = lines.findIndex((l) =>
     new RegExp(`^\\s*%%metro\\s+${key}:`).test(l),
@@ -1010,7 +1010,7 @@ function setDirective(key, value) {
   } else if (idx >= 0) {
     const updated = lines[idx].replace(
       new RegExp(`(%%metro\\s+${key}:\\s*).*`),
-      `$1${value}`,
+      (_, head) => head + value,
     );
     editor.replaceRange(
       updated,
@@ -1022,7 +1022,7 @@ function setDirective(key, value) {
     const at = titleIdx >= 0 ? titleIdx + 1 : 0;
     editor.replaceRange(`%%metro ${key}: ${value}\n`, { line: at, ch: 0 });
   }
-}
+});
 
 function applyDirectiveControl(id, key, kind) {
   const control = el(id);
@@ -1466,6 +1466,12 @@ function sectionOf(id) {
 
 /* ---------------------------- text mutations -------------------------- */
 
+// A graphical edit is one CodeMirror operation, so it is one undo step
+// however many lines it touches.
+function asOneEdit(fn) {
+  return (...args) => editor.operation(() => fn(...args));
+}
+
 function replaceLine(n, text) {
   editor.replaceRange(
     text,
@@ -1486,17 +1492,22 @@ function removeLines(indices) {
     );
 }
 
-function addStationToSection(sectionId, label) {
-  const block = findSectionBlock(sectionId);
-  if (!block) return null;
-  const id = uniqueId("node");
-  insertLineAt(block.end, "        " + id + "[" + (label || "New node") + "]");
-  doRender();
-  setSelection({ kind: "station", id });
-  return id;
-}
+const addStationToSection = asOneEdit(
+  function addStationToSection(sectionId, label) {
+    const block = findSectionBlock(sectionId);
+    if (!block) return null;
+    const id = uniqueId("node");
+    insertLineAt(
+      block.end,
+      "        " + id + "[" + (label || "New node") + "]",
+    );
+    doRender();
+    setSelection({ kind: "station", id });
+    return id;
+  },
+);
 
-function addSection(name) {
+const addSection = asOneEdit(function addSection(name) {
   const id = uniqueId("section");
   const nodeId = uniqueId("node");
   const lines = docLines();
@@ -1523,9 +1534,9 @@ function addSection(name) {
   doRender();
   setSelection({ kind: "section", id });
   return id;
-}
+});
 
-function connect(src, tgt, line) {
+const connect = asOneEdit(function connect(src, tgt, line) {
   if (!src || !tgt || !line || src === tgt) return false;
   const bs = sectionOf(src);
   const bt = sectionOf(tgt);
@@ -1545,16 +1556,19 @@ function connect(src, tgt, line) {
   }
   doRender();
   return true;
-}
+});
 
-function reassignEdgeLine(lineNo, newLine) {
+const reassignEdgeLine = asOneEdit(function reassignEdgeLine(lineNo, newLine) {
   const text = editor.getLine(lineNo);
   if (text == null) return;
-  replaceLine(lineNo, text.replace(/\|([^|]*)\|/, "|" + newLine + "|"));
+  replaceLine(
+    lineNo,
+    text.replace(/\|([^|]*)\|/, () => `|${newLine}|`),
+  );
   doRender();
-}
+});
 
-function renameStation(id, label) {
+const renameStation = asOneEdit(function renameStation(id, label) {
   const n = findStationDecl(id);
   if (n < 0) return false;
   const line = editor.getLine(n);
@@ -1565,28 +1579,28 @@ function renameStation(id, label) {
     n,
     shaped
       ? shaped[1] + shaped[2] + label + shaped[4] + shaped[5]
-      : line.replace(/^(\s*[A-Za-z0-9_]+)\s*$/, "$1[" + label + "]"),
+      : line.replace(/^(\s*[A-Za-z0-9_]+)\s*$/, (_, id) => `${id}[${label}]`),
   );
   doRender();
   return true;
-}
+});
 
-function renameSection(id, name) {
+const renameSection = asOneEdit(function renameSection(id, name) {
   const b = findSectionBlock(id);
   if (!b) return false;
   const line = editor.getLine(b.start);
   replaceLine(
     b.start,
     /\[.*\]\s*$/.test(line)
-      ? line.replace(/\[.*\]\s*$/, "[" + name + "]")
+      ? line.replace(/\[.*\]\s*$/, () => `[${name}]`)
       : line.replace(
           /(subgraph\s+(?:"[^"]*"|[A-Za-z0-9_]+))\s*$/,
-          "$1 [" + name + "]",
+          (_, head) => `${head} [${name}]`,
         ),
   );
   doRender();
   return true;
-}
+});
 
 // col === null removes the grid directive (back to auto placement).
 function writeSectionGrid(id, col, row, rowspan = 1, colspan = 1) {
@@ -1612,12 +1626,18 @@ function writeSectionGrid(id, col, row, rowspan = 1, colspan = 1) {
   }
 }
 
-function setSectionGrid(id, col, row, rowspan = 1, colspan = 1) {
+const setSectionGrid = asOneEdit(function setSectionGrid(
+  id,
+  col,
+  row,
+  rowspan = 1,
+  colspan = 1,
+) {
   writeSectionGrid(id, col, row, rowspan, colspan);
   doRender();
-}
+});
 
-function deleteStation(id) {
+const deleteStation = asOneEdit(function deleteStation(id) {
   const remove = new Set();
   const decl = findStationDecl(id);
   if (decl >= 0) remove.add(decl);
@@ -1627,14 +1647,14 @@ function deleteStation(id) {
   removeLines([...remove]);
   doRender();
   clearSelection();
-}
+});
 
-function deleteEdge(lineNo) {
+const deleteEdge = asOneEdit(function deleteEdge(lineNo) {
   removeLines([lineNo]);
   doRender();
-}
+});
 
-function deleteSection(id) {
+const deleteSection = asOneEdit(function deleteSection(id) {
   const b = findSectionBlock(id);
   if (!b) return;
   const lines = docLines();
@@ -1662,13 +1682,13 @@ function deleteSection(id) {
   removeLines([...remove]);
   doRender();
   clearSelection();
-}
+});
 
 // Splice a new station into an edge: src -->|L| tgt becomes src -->|L| new and
 // new -->|L| tgt. When both ends share a section the new node is declared there
 // (for a friendly label); otherwise the edge is inter-section and the node is
 // left to its edge-implied placement.
-function splitEdge(src, tgt, line) {
+const splitEdge = asOneEdit(function splitEdge(src, tgt, line) {
   const lineNo = findEdgeLineNo(src, tgt, line);
   if (lineNo < 0) return;
   const text = editor.getLine(lineNo);
@@ -1686,7 +1706,7 @@ function splitEdge(src, tgt, line) {
   }
   doRender();
   setSelection({ kind: "station", id: newId });
-}
+});
 
 /* ------------------------------ selection ----------------------------- */
 
@@ -2365,7 +2385,7 @@ function currentGrid(id) {
     : null;
 }
 
-function renameLine(lineId, name) {
+const renameLine = asOneEdit(function renameLine(lineId, name) {
   const def = parseLineDefs().find((d) => d.id === lineId);
   if (!def) return;
   replaceLine(
@@ -2378,7 +2398,7 @@ function renameLine(lineId, name) {
       ),
   );
   doRender();
-}
+});
 
 function wireEditTools() {
   document
@@ -4534,7 +4554,7 @@ function drawSpanHandles(g, s, id) {
     );
 }
 
-function applyGridDrop(drop) {
+const applyGridDrop = asOneEdit(function applyGridDrop(drop) {
   const cur = lastGeometry && lastGeometry.sections[drop.id]?.grid;
   if (!cur) return;
   if (drop.kind === "span") {
@@ -4553,7 +4573,7 @@ function applyGridDrop(drop) {
     writeSectionGrid(sid, cur.col, cur.row, sec.grid.rowspan, sec.grid.colspan);
   }
   setSectionGrid(drop.id, col, row, cur.rowspan, cur.colspan);
-}
+});
 
 function dragSectionToCell(id, col, row) {
   applyGridDrop({ kind: "move", id, cell: { col, row } });

@@ -867,6 +867,25 @@ test("delete station removes its declaration and incident edges", async () => {
   await expect(page.locator("#error")).toBeHidden();
 });
 
+test("a multi-line graphical edit undoes in one step", async () => {
+  await loadEditMap();
+  await page.evaluate(() => window.__nfMetro.deleteSection("s1"));
+  expect(await getValue()).not.toContain("subgraph s1");
+  await page.evaluate(() => document.getElementById("btn-undo").click());
+  expect(await getValue()).toBe(EDIT_MAP);
+});
+
+test("names with $ sequences are written literally", async () => {
+  await loadEditMap();
+  await page.evaluate(() => {
+    window.__nfMetro.renameStation("n1", "Cost $1 and $&");
+    window.__nfMetro.renameSection("s2", "Two $1");
+  });
+  const value = await getValue();
+  expect(value).toContain("n1[Cost $1 and $&]");
+  expect(value).toContain("subgraph s2 [Two $1]");
+});
+
 test("delete section removes the block and its inter-section edges", async () => {
   await loadEditMap();
   await page.evaluate(() => window.__nfMetro.deleteSection("s2"));
