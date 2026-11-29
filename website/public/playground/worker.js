@@ -272,16 +272,16 @@ function progress(message, stage) {
   postMessage({ type: "progress", message, stage });
 }
 
-// What to install: the deployed wheel plus the exact dependency versions the
-// docs build pinned for it (scripts/build_playground_lock.py), installed
-// together so micropip resolves those versions rather than PyPI's latest.
+// What to install: the deployed wheel plus the dependency wheels the docs
+// build pinned and shipped beside it (scripts/build_playground_lock.py), all
+// from this origin, so micropip installs those versions without asking PyPI.
 async function resolveRequirements() {
+  const wheelUrl = (file) => new URL(`wheels/${file}`, self.location.href).href;
   try {
     const response = await fetch("wheels/index.json", { cache: "no-store" });
     if (response.ok) {
       const { wheel, pinned = [] } = await response.json();
-      if (wheel)
-        return [new URL(`wheels/${wheel}`, self.location.href).href, ...pinned];
+      if (wheel) return [wheel, ...pinned].map(wheelUrl);
     }
   } catch (_) {
     // A deployed release can fall back to PyPI when no development wheel exists.

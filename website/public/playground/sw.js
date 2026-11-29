@@ -16,6 +16,11 @@ const CACHE_NAME = `${CACHE_PREFIX}${PYODIDE_VERSION}@${SCOPE}`;
 // wheel URL names one immutable build and is safe to cache indefinitely.
 const WHEEL_URL = /\/wheels\/[^/]+\.whl$/;
 
+// A wheel file name starts with its distribution name, up to the first "-".
+function wheelProject(url) {
+  return url.split("/").pop().split("-")[0].toLowerCase();
+}
+
 function shouldCache(url) {
   // wheels/index.json is fetched with cache: "no-store" by app.js for wheel
   // discovery, so it is excluded by WHEEL_URL requiring the .whl suffix.
@@ -66,12 +71,18 @@ self.addEventListener("fetch", (event) => {
       const response = await fetch(event.request);
       if (response.ok) {
         await cache.put(url, response.clone());
-        // A fresh wheel hash supersedes earlier builds of this scope; drop
-        // their entries so the cache holds only the current wheel rather
-        // than one per deploy.
+        // A new build of a distribution (a fresh hash or version in its
+        // file name) supersedes its earlier ones in this scope; drop those so
+        // the cache holds one wheel per distribution rather than one per
+        // deploy.
         if (WHEEL_URL.test(url)) {
+          const project = wheelProject(url);
           for (const req of await cache.keys()) {
-            if (req.url !== url && WHEEL_URL.test(req.url)) {
+            if (
+              req.url !== url &&
+              WHEEL_URL.test(req.url) &&
+              wheelProject(req.url) === project
+            ) {
               await cache.delete(req);
             }
           }

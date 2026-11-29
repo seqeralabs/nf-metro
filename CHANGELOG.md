@@ -67,7 +67,8 @@ history.
 - Playground: touch scrolling works outside drag targets, the status bar
   shows, and the zoom controls are no longer hidden behind the side panel.
 - Playground: docs versions no longer evict each other's cached runtime,
-  the runtime installs the dependency versions the docs build pinned, and
+  the runtime installs the dependency wheels the docs build pinned and
+  ships beside its own (so it no longer waits on PyPI to start), and
   the page loads its scripts with a build hash, CodeMirror with SRI, and
   under a Content Security Policy.
 

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Pin the playground's runtime dependencies to the versions this build used.
+"""Ship the playground's runtime dependencies beside its wheel, pinned.
 
 The browser playground installs the nf-metro wheel with micropip, which would
 otherwise resolve every dependency from PyPI at page load, so a release made
-upstream could change (or break) a deployed playground overnight. This records
-the exact version of each runtime dependency installed in the build
-environment, walking the dependency tree from the built wheel's requirements, and
-writes them as ``pinned`` into ``website/public/playground/wheels/index.json``
-(written by the deploy workflow alongside the wheel). The worker passes them to
-``micropip.install``.
+upstream could change (or break) a deployed playground overnight, and a slow
+PyPI stalls its start. This takes the exact version of each runtime dependency
+installed in the build environment, walking the dependency tree from the built
+wheel's requirements, downloads that version's pure-Python wheel from PyPI
+(checking its published SHA-256) into the wheels folder, and lists the files
+as ``pinned`` in ``website/public/playground/wheels/index.json`` (written by the
+deploy workflow alongside the wheel). The worker installs them with the wheel,
+from the same origin, where the service worker caches them.
 
 Packages Pyodide ships (read from its lockfile) are left out: the pinned
 Pyodide release fixes their versions, and micropip keeps using its builds. So
@@ -18,6 +20,7 @@ are the packages the worker mocks because they have no WebAssembly wheel.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import urllib.request
@@ -80,7 +83,7 @@ def wheel_requirements(wheel: Path) -> list[str]:
     return headers.get_all("Requires-Dist") or []
 
 
-def runtime_pins(requirements: list[str], lock: dict) -> list[str]:
+def runtime_pins(requirements: list[str], lock: dict) -> list[tuple[str, str]]:
     bundled = {canonicalize_name(name) for name in lock["packages"]}
     markers = pyodide_markers(lock)
     pins: dict[str, str] = {}
@@ -95,7 +98,23 @@ def runtime_pins(requirements: list[str], lock: dict) -> list[str]:
         version = metadata.version(req.name)
         pins[name] = version
         pending.extend(Requirement(r) for r in metadata.requires(req.name) or [])
-    return [f"{name}=={pins[name]}" for name in sorted(pins)]
+    return [(name, pins[name]) for name in sorted(pins)]
+
+
+def download_wheel(name: str, version: str, folder: Path) -> str:
+    """Fetch *name* *version*'s pure-Python wheel into *folder*; its file name."""
+    url = f"https://pypi.org/pypi/{name}/{version}/json"
+    with urllib.request.urlopen(url, timeout=60) as response:
+        files = json.load(response)["urls"]
+    wheel = next((f for f in files if f["filename"].endswith("-none-any.whl")), None)
+    if wheel is None:
+        raise SystemExit(f"{name} {version} has no pure-Python wheel on PyPI")
+    with urllib.request.urlopen(wheel["url"], timeout=120) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != wheel["digests"]["sha256"]:
+        raise SystemExit(f"{wheel['filename']} does not match its PyPI digest")
+    (folder / wheel["filename"]).write_bytes(data)
+    return wheel["filename"]
 
 
 def main() -> None:
@@ -105,9 +124,10 @@ def main() -> None:
 
     index = json.loads(args.index.read_text())
     wheel = args.index.parent / index["wheel"]
-    index["pinned"] = runtime_pins(
-        wheel_requirements(wheel), pyodide_lock(pyodide_version())
-    )
+    pins = runtime_pins(wheel_requirements(wheel), pyodide_lock(pyodide_version()))
+    index["pinned"] = [
+        download_wheel(name, version, args.index.parent) for name, version in pins
+    ]
     args.index.write_text(json.dumps(index, indent=2) + "\n")
     print(f"pinned {len(index['pinned'])} packages -> {args.index}")
     for pin in index["pinned"]:
