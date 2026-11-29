@@ -212,6 +212,41 @@ def is_bypass_v(station_id: str) -> bool:
     return station_id.startswith(BYPASS_V_PREFIX)
 
 
+@dataclass(frozen=True, slots=True)
+class BypassRequest:
+    """An edge of one line that skips stations its line also runs through.
+
+    Whether the edge detours, and where, needs the section's tracks, so the
+    parser records the request and leaves the authored edge direct; the layout
+    resolves it once the skipped stations are seated.  ``skipped`` holds every
+    station the edge passes, whichever lines they carry.
+    """
+
+    source: str
+    target: str
+    line_id: str
+    section_id: str
+    skipped: frozenset[str]
+
+
+@dataclass
+class BypassRequestState:
+    """The helpers one layout pass resolved its bypass requests to.
+
+    ``authored_edges`` and ``authored_trace`` are the graph's edges and trace
+    before the pass resolved any request, and ``resolved_edges`` the edges
+    after, so the next pass can restore the authored edges exactly when nothing
+    else rewrote them in between.  ``known_ids`` accumulates every request
+    helper id any pass has made.
+    """
+
+    helper_ids: set[str] = field(default_factory=set)
+    known_ids: set[str] = field(default_factory=set)
+    authored_edges: list[Edge] | None = None
+    resolved_edges: list[Edge] | None = None
+    authored_trace: RouteResolutionTrace | None = None
+
+
 CONVERGE_PREFIX = "__converge_"
 
 
@@ -542,6 +577,12 @@ class MetroGraph:
     )
     fan_plan_execution: FanPlanExecution | None = field(
         default=None, compare=False, repr=False
+    )
+    bypass_requests: tuple[BypassRequest, ...] = field(
+        default=(), compare=False, repr=False
+    )
+    _bypass_request_state: BypassRequestState = field(
+        default_factory=BypassRequestState, compare=False, repr=False
     )
     _linear_entry_pill_lines_cache: dict[str, tuple[str, ...]] = field(
         default_factory=dict, compare=False, repr=False
