@@ -222,6 +222,41 @@ test("brand dropdown syncs from the source style directive", async () => {
   await expect(page.locator("#opt-theme")).toHaveValue("default");
 });
 
+test("a built-in theme the markup does not list renders as the map's own style", async () => {
+  await openMapSettings();
+  await expect(
+    page.locator('#opt-theme option[value="transparent"]'),
+  ).toHaveCount(1);
+  const plain =
+    "%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n";
+  await page.evaluate((m) => window.__nfMetro.setValue(m), plain);
+  await renderIdle();
+  const defaultSvg = await page.locator("#preview").innerHTML();
+  const options = await page.evaluate(
+    (m) =>
+      new Promise((resolve) => {
+        const post = renderWorker.postMessage.bind(renderWorker);
+        renderWorker.postMessage = (message) => {
+          if (message.type === "render") {
+            renderWorker.postMessage = post;
+            resolve(JSON.parse(message.options));
+          }
+          post(message);
+        };
+        window.__nfMetro.setValue(`%%metro style: transparent\n${m}`);
+        window.__nfMetro.render();
+      }),
+    plain,
+  );
+  expect(options).not.toHaveProperty("theme");
+  await expect(page.locator("#opt-theme")).toHaveValue("transparent");
+  await expect
+    .poll(async () => page.locator("#preview").innerHTML())
+    .not.toBe(defaultSvg);
+  await expect(page.locator("#error")).toBeHidden();
+  await page.evaluate((m) => window.__nfMetro.setValue(m), plain);
+});
+
 test("mode dropdown writes the %%metro mode directive and re-renders", async () => {
   await openMapSettings();
   await page.evaluate(() =>

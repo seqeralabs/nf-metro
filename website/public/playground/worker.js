@@ -19,7 +19,7 @@ from nf_metro.api import (
 )
 from nf_metro.convert import convert_nextflow_dag
 from nf_metro.parser.model import PermissiveGuardWarning, split_guard_warnings
-from nf_metro.themes import resolve_stack
+from nf_metro.themes import STYLE_NAMES
 
 _cached_graph = None
 _cached_key = None
@@ -173,7 +173,6 @@ def _logo_placeholders(mmd, sizes):
                 _placeholder_sizes[path] = size
             missing.append([path, size])
     return missing
-_STYLE_RE = _re.compile(r"^\\s*%%metro\\s+(?:style|mode):.*$", _re.MULTILINE)
 _MODE_RE = _re.compile(r"^\\s*%%metro\\s+mode:.*$", _re.MULTILINE)
 
 def nfm_render(mmd, opts_json):
@@ -192,18 +191,10 @@ def nfm_render(mmd, opts_json):
     layout_geom = {k: v for k, v in all_layout.items() if k not in _RENDER_ONLY}
     render_only = {k: v for k, v in all_layout.items() if k in _RENDER_ONLY}
 
-    # Layout measures with the picked theme, so the layout is keyed on its name
-    # and options, or on the map's own style line when none is picked.
-    theme_sel = opts.get("theme") or None
-    if theme_sel:
-        mmd_norm = _STYLE_RE.sub("", mmd).strip()
-        theme_key = theme_sel + "\\x00" + json.dumps(
-            dict(resolve_stack(theme_sel).layout), sort_keys=True
-        )
-    else:
-        mmd_norm = _MODE_RE.sub("", mmd).strip()
-        theme_key = ""
-    cache_key = hashlib.md5((mmd_norm + "\\x00" + json.dumps(layout_geom, sort_keys=True) + "\\x00" + theme_key + "\\x00" + str(_files_version) + json.dumps(placeholders)).encode()).hexdigest()
+    # The map's own style line picks its theme, which the layout measures
+    # with; the mode only colours it, so a mode change reuses the layout.
+    mmd_norm = _MODE_RE.sub("", mmd).strip()
+    cache_key = hashlib.md5((mmd_norm + "\\x00" + json.dumps(layout_geom, sort_keys=True) + "\\x00" + str(_files_version) + json.dumps(placeholders)).encode()).hexdigest()
 
     plan_key = hashlib.md5(
         json.dumps(
@@ -224,7 +215,6 @@ def nfm_render(mmd, opts_json):
                     _cached_graph = prepare_graph(
                         _sandboxed_logos(mmd),
                         layout_options=layout_geom,
-                        theme=theme_sel,
                     )
                     _cached_key = cache_key
                 graph = _cached_graph
@@ -261,6 +251,9 @@ def nfm_render(mmd, opts_json):
     if payload is not None:
         return json.dumps({"ok": True, **payload, "warnings": guard_warnings})
     return json.dumps({"ok": False, "error": error, "warnings": guard_warnings})
+
+def nfm_theme_names():
+    return json.dumps(sorted(STYLE_NAMES))
 
 def nfm_convert(nextflow_dag):
     try:
@@ -316,7 +309,8 @@ async function boot() {
   pyRender = pyodide.globals.get("nfm_render");
   pyConvert = pyodide.globals.get("nfm_convert");
   const version = pyodide.runPython("import nf_metro; nf_metro.__version__");
-  postMessage({ type: "ready", version });
+  const themes = JSON.parse(pyodide.globals.get("nfm_theme_names")());
+  postMessage({ type: "ready", version, themes });
 }
 
 self.onmessage = async ({ data }) => {

@@ -658,6 +658,7 @@ function boot() {
       workerReady = true;
       nfMetroVersion = data.version;
       el("runtime-version").textContent = `nf-metro ${nfMetroVersion}`;
+      setThemeOptions(data.themes);
       setRenderStatus("Renderer ready", "ready");
       el("route-layout").classList.add("complete");
       showWelcomeIfNeeded();
@@ -703,7 +704,6 @@ function currentOptions() {
   // Layout/style directives live in the source (parsed on render); only the
   // preview-overlay toggles are passed as render overrides here.
   return {
-    theme: themeKeyFromSource(),
     mode: modeFromSource(),
     debug: el("opt-debug").checked,
     layout_options: {
@@ -961,16 +961,23 @@ function zoomFit() {
 // animate/chevrons/debug toggles are preview overlays handled separately.)
 
 // The selector picks the theme; light/dark is the separate Mode control, so
-// theme and mode stay independent.
-const THEME_KEYS = [
-  "default",
-  "seqera",
-  "london-tube",
-  "nyc-subway",
-  "paris-metro",
-  "tokyo-metro",
-  "washington-metro",
-];
+// theme and mode stay independent. Its options are the built-in themes the
+// loaded nf-metro reports (see setThemeOptions); the markup lists the common
+// ones so the selector is usable before the renderer starts.
+function themeKeys() {
+  return [...el("opt-theme").options].map((option) => option.value);
+}
+
+function setThemeOptions(names) {
+  const select = el("opt-theme");
+  const known = new Set(themeKeys());
+  for (const name of names || []) {
+    if (known.has(name)) continue;
+    const label = name.replace(/-/g, " ");
+    select.append(new Option(label[0].toUpperCase() + label.slice(1), name));
+  }
+  select.value = themeKeyFromSource();
+}
 
 // [control id, directive key, kind]
 const DIRECTIVE_CONTROLS = [
@@ -1037,17 +1044,13 @@ function applyDirectiveControl(id, key, kind) {
   doRender();
 }
 
-// A stack (`seqera, london-tube`) passes through when every entry is a
-// built-in theme; the selector then shows no single theme.
+// The selector's value for the map's `%%metro style:`: "default" with none,
+// else the style itself, which matches no option (so the selector shows
+// none) for a stack, a theme file, or a name this nf-metro does not know.
+// The renderer always reads the style from the source itself.
 function themeKeyFromSource() {
-  const entries = (readDirective("style") || "")
-    .toLowerCase()
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
-  if (entries.length && entries.every((key) => THEME_KEYS.includes(key)))
-    return entries.join(", ");
-  return "default";
+  const style = (readDirective("style") || "").trim().toLowerCase();
+  return style || "default";
 }
 
 // Every stack starts from `default`, so picking it drops the directive.
@@ -4334,7 +4337,6 @@ async function editsDocument() {
     source_sha256: await sha256Hex(source),
     source,
     render_options: {
-      theme: opts.theme,
       mode: opts.mode,
       layout_options: opts.layout_options,
     },
@@ -4910,7 +4912,7 @@ The reporter hand-edited ${freeEdits.length} part(s) of the layout in free-edit 
 
 - nf-metro: ${nfMetroVersion || "unknown"}
 - build: ${buildSha || "unknown"}
-- theme: ${opts.theme}
+- style: ${readDirective("style") || "default"}
 - debug: ${opts.debug}
 - page: ${location.href.split("#")[0]}
 - user agent: ${navigator.userAgent}
