@@ -247,6 +247,21 @@ def test_unfused_blocked_fan_keeps_its_peel_off_band(
     assert found == []
 
 
+def test_rl_bypass_v_leg_clears_its_label_without_turning_back() -> None:
+    """An RL leg into a bypass V seats its diagonal clear of the bypassed label
+    on its far end's side.
+
+    ``s1n0``'s ``l3`` leg runs leftward into the V that bypasses ``s1n1``, whose
+    spread diagonal ends past the V inside the label box; clearing it toward the
+    wrong side turns the leg back behind ``s1n0``, which envelope settlement
+    rejects as a changed route.
+    """
+    with warnings.catch_warnings(), curve_abort_softened():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(PEELOFF_FAN_MMD)
+        render_graph_result(graph, resolve_theme(graph, "light"), RenderConfig())
+
+
 @known_curve_abort(
     "#2148",
     "#2149",
