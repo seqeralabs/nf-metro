@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 from nf_metro.layout.constants import LINE_GAP
+from nf_metro.layout.geometry import lanes_run_along_y
 from nf_metro.parser.model import (
     BYPASS_V_PREFIX,
     BypassRequest,
@@ -856,7 +857,7 @@ def resolve_section_bypass_requests(
         frozenset(helper_anchor),
         dict(helper_anchor),
         dict(helper_lane_anchor),
-        section.direction in ("LR", "RL"),
+        lanes_run_along_y(section.direction),
     )
 
 

@@ -2251,7 +2251,7 @@ def _in_section_exit_carriers(
     A request helper is a lane of the station it loops round, so its loop
     rejoins on that station's row: it counts as that station.
     """
-    flow_on_x = section.direction in ("LR", "RL")
+    flow_on_x = lanes_run_along_y(section.direction)
     carriers: dict[str, float] = {}
     for e in graph.edges_to(exit_port_id):
         s = graph.station_for_edge_source(e)
