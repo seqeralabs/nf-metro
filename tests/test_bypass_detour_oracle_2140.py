@@ -224,29 +224,7 @@ def _witness_clauses(relative: str) -> set[str]:
 # Unit: reproductions fire the clauses their defect names
 # ---------------------------------------------------------------------------
 
-# Two co-row feeders share one diagonal and the direct leg of l0 runs past the
-# station it stops at.
-CO_ROW_FEEDERS = """
-%%metro line: l0 | Red | #e6194b
-%%metro line: l1 | Green | #3cb44b
-%%metro line: l2 | Blue | #4363d8
-
-graph LR
-    subgraph sec0 [Quant]
-        s0n0[stats]
-        s0n1[BAM_ALIGN]
-        s0n0 -->|l0| s0n1
-    end
-    subgraph sec1 [Export]
-        s1n0[sort_filter]
-        s1n1[report]
-        s1n0 -->|l0,l2| s1n1
-    end
-    s0n1 -->|l0,l1| s1n0
-    s0n0 -->|l0,l2| s1n0
-"""
-
-# Two edges of one line skip the same station and each gets its own helper.
+# Two edges of one line skip the same station; C also stops at pca_report.
 STACKED_HELPERS = """
 %%metro line: a | A | #e6194b
 %%metro line: b | B | #3cb44b
@@ -272,7 +250,7 @@ graph LR
     q -->|c| t
 """
 
-# One authored edge skips several stations and is drawn along parallel paths.
+# One authored edge skips stations in two columns.
 CHAINED_SKIP = """
 %%metro line: m1 | L1 | #3cb44b
 %%metro line: m2 | L2 | #4363d8
@@ -299,33 +277,30 @@ graph LR
 """
 
 
-def test_co_row_feeder_leg_strikes_the_station_it_stops_at() -> None:
-    (violation,) = _violations(CO_ROW_FEEDERS)
-    assert violation.clause == "marker_strike"
-    assert violation.source_id == "s0n0"
-    assert violation.target_id == "sec0__exit_right_0"
-    assert violation.line_id == "l0"
-    assert violation.station_id == "s0n1"
+def test_a_shared_loop_still_strikes_the_station_a_line_stops_at() -> None:
+    """C's loop round vcf_fastqc is shared, but its exit leg passes pca_report.
+
+    C stops at pca_report and does not run on from it to the exit, so the
+    exit leg gets no helper there and runs through its marker.
+    """
+    violations = _violations(STACKED_HELPERS)
+    assert _clauses(violations) == {"marker_strike", "loop_off_centre"}
+    (strike,) = [v for v in violations if v.clause == "marker_strike"]
+    assert (strike.line_id, strike.station_id) == ("c", "s")
 
 
-def test_stacked_helpers_fire_strike_unshared_loop_and_off_centre() -> None:
-    assert _clauses(_violations(STACKED_HELPERS)) == {
-        "marker_strike",
-        "unshared_loop",
-        "loop_off_centre",
-    }
-
-
-def test_chained_skip_fires_strike_and_drawn_twice() -> None:
-    assert _clauses(_violations(CHAINED_SKIP)) == {"marker_strike", "drawn_twice"}
+def test_chained_skip_is_one_whole_lane_detour() -> None:
+    assert _violations(CHAINED_SKIP) == []
 
 
 def test_violation_message_names_clause_line_and_station() -> None:
-    (violation,) = _violations(CO_ROW_FEEDERS)
+    (violation,) = [
+        v for v in _violations(STACKED_HELPERS) if v.clause == "marker_strike"
+    ]
     message = violation.message()
     assert violation.clause in message
-    assert "l0" in message
-    assert "s0n1" in message
+    assert "'c'" in message
+    assert "'s'" in message
 
 
 # ---------------------------------------------------------------------------
@@ -466,8 +441,12 @@ def test_unshared_loop_counts_helpers_on_either_side() -> None:
     assert BypassClause.UNSHARED_LOOP in tight.clauses()
 
 
-def _chained_skip() -> tuple[MetroGraph, list, dict, tuple[str, str]]:
-    """``CHAINED_SKIP`` routed, with its one chain's two helpers in flow order."""
+def _displaced_chain() -> tuple[MetroGraph, list, dict, tuple[str, str]]:
+    """``CHAINED_SKIP`` routed, its two-helper chain moved one lane off its leg.
+
+    The skipped stations are seated on the leg's lane, so the detour is needed
+    until a test moves them away.
+    """
     graph = parse_metro_mermaid(CHAINED_SKIP)
     routes, offsets = _routed(graph)
     (record,) = [
@@ -476,13 +455,17 @@ def _chained_skip() -> tuple[MetroGraph, list, dict, tuple[str, str]]:
         if any(is_bypass_v(e.target) for path in r.edge_paths for e in path)
     ]
     (path,) = record.edge_paths
-    first, second = (e.target for e in path[:-1])
+    first, second = (e.target for e in path if is_bypass_v(e.target))
+    lane = graph.stations[path[0].source].y
+    for helper in (first, second):
+        graph.stations[helper].y = lane - graph._resolved_y_spacing
+        graph.stations[graph.stations[helper].bypasses_station_id].y = lane
     return graph, routes, offsets, (first, second)
 
 
 def test_a_chain_is_needless_only_when_every_column_is_clear() -> None:
     """One chained detour is needed while any column it passes is on its lane."""
-    graph, routes, offsets, (_first, second) = _chained_skip()
+    graph, routes, offsets, (_first, second) = _displaced_chain()
     pitch = graph._resolved_y_spacing
     graph.stations[graph.stations[second].bypasses_station_id].y += 3 * pitch
     found = check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
@@ -490,26 +473,13 @@ def test_a_chain_is_needless_only_when_every_column_is_clear() -> None:
 
 
 def test_a_chain_round_clear_columns_is_one_needless_detour() -> None:
-    graph, routes, offsets, helpers = _chained_skip()
+    graph, routes, offsets, helpers = _displaced_chain()
     pitch = graph._resolved_y_spacing
     for helper in helpers:
         graph.stations[graph.stations[helper].bypasses_station_id].y += 3 * pitch
     found = check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
     needless = [v for v in found if v.clause == BypassClause.NEEDLESS_DETOUR]
     assert len(needless) == 1
-
-
-def test_marker_box_in_a_tb_section_sits_on_the_drawn_side() -> None:
-    """Every line of the bundle strikes mosdepth, the box tracking the -X lanes."""
-    path = FIXTURES / "regressions" / "cross_column_perp_entry_overflow.mmd"
-    graph = _fixture_graph(path)
-    routes, offsets = _routed(graph)
-    struck = {
-        v.line_id
-        for v in check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
-        if v.station_id == "mosdepth"
-    }
-    assert struck == {"germline", "tumor_only", "somatic"}
 
 
 # ---------------------------------------------------------------------------

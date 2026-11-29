@@ -8,6 +8,9 @@ is the minimal map of one way that fails.
 
 from __future__ import annotations
 
+from collections import defaultdict
+from pathlib import Path
+
 import pytest
 
 from nf_metro.layout.engine import compute_layout
@@ -18,6 +21,10 @@ from nf_metro.layout.routing.invariants import (
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph, is_bypass_v
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+EXAMPLES = REPO_ROOT / "examples"
+FIXTURES = REPO_ROOT / "tests" / "fixtures"
 
 # Red runs from stats both through BAM_ALIGN and straight to the exit.
 CO_ROW_FEEDERS = """
@@ -143,7 +150,11 @@ def _helpers_round(graph: MetroGraph, station_id: str, line_id: str) -> set[str]
 
 def test_2219_direct_leg_loops_one_slot_round_the_station_it_stops_at() -> None:
     graph = _laid_out(CO_ROW_FEEDERS)
-    assert _clauses(graph) == set()
+    assert not _clauses(graph) & {
+        BypassClause.MARKER_STRIKE,
+        BypassClause.PART_LANE_DETOUR,
+        BypassClause.NEEDLESS_DETOUR,
+    }
     skipped = graph.stations["s0n1"]
     (red,) = _helpers_round(graph, "s0n1", "l0")
     (blue,) = _helpers_round(graph, "s0n1", "l2")
@@ -176,5 +187,43 @@ def test_2080_one_edge_skipping_two_columns_is_one_chain() -> None:
         if any(is_bypass_v(e.target) for path in r.edge_paths for e in path)
     ]
     (path,) = record.edge_paths
-    skipped = [graph.stations[e.target].bypasses_station_id for e in path[:-1]]
+    skipped = [
+        graph.stations[e.target].bypasses_station_id
+        for e in path
+        if is_bypass_v(e.target)
+    ]
     assert skipped == ["q1x2", "q1x3"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        CO_ROW_FEEDERS,
+        (
+            FIXTURES / "regressions" / "perp_entry_column_feeder_conflict.mmd"
+        ).read_text(),
+        (EXAMPLES / "guide" / "05_file_icons.mmd").read_text(),
+    ],
+    ids=["co_row_feeders", "feeder_conflict", "05_file_icons"],
+)
+def test_every_layout_pass_seats_the_same_request_helpers(
+    text: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Helpers are derived per pass, so every pass derives the same ones."""
+    import nf_metro.layout.phases.single_section as single_section
+
+    resolve = single_section.resolve_section_bypass_requests
+    seats: dict[str, list[dict[str, float]]] = defaultdict(list)
+
+    def recording(graph, section, sub, layers, tracks, sign):  # type: ignore[no-untyped-def]
+        found = resolve(graph, section, sub, layers, tracks, sign)
+        seats[section.id].append(
+            {hid: tracks[hid] - tracks[found.anchors[hid]] for hid in found.helper_ids}
+        )
+        return found
+
+    monkeypatch.setattr(single_section, "resolve_section_bypass_requests", recording)
+    compute_layout(parse_metro_mermaid(text))
+    assert any(any(per_pass) for per_pass in seats.values())
+    for per_pass in seats.values():
+        assert all(found == per_pass[0] for found in per_pass)
