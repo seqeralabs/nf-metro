@@ -9,27 +9,120 @@ let logoFiles = {};
 let logoFilesVersion = 0;
 let logoFilesSent = -1;
 
-// An edits file's images are kept only as image data URIs at relative paths
-// that stay inside the worker's sandbox (its map folder and the one above,
-// where a repo's docs/ sits beside assets/).
+// Logo paths are kept only when relative and inside the worker's sandbox
+// (its map folder and the one above, where a repo's docs/ sits beside
+// assets/).
+function sandboxedLogoPath(path) {
+  if (!path || path.startsWith("/") || path.split("/")[0].includes(":"))
+    return false;
+  let depth = 0;
+  for (const part of path.split("/")) {
+    if (part === "..") depth -= 1;
+    else if (part && part !== ".") depth += 1;
+    if (depth < -1) return false;
+  }
+  return true;
+}
+
+// An edits file's images are kept only as image data URIs at sandboxed paths.
 function acceptedLogoFiles(files) {
   if (!files || typeof files !== "object" || Array.isArray(files)) return {};
   const accepted = {};
   for (const [path, uri] of Object.entries(files)) {
     if (typeof uri !== "string" || !/^data:image\/[\w.+-]+;base64,/.test(uri))
       continue;
-    if (!path || path.startsWith("/") || path.split("/")[0].includes(":"))
-      continue;
-    let depth = 0;
-    let escapes = false;
-    for (const part of path.split("/")) {
-      if (part === "..") depth -= 1;
-      else if (part && part !== ".") depth += 1;
-      if (depth < -1) escapes = true;
-    }
-    if (!escapes) accepted[path] = uri;
+    if (sandboxedLogoPath(path)) accepted[path] = uri;
   }
   return accepted;
+}
+
+// Pixel sizes ([width, height]) of logos this browser has no file for, as a
+// share link reported them. nf-metro draws a logo at a fixed height with its
+// image's aspect ratio, so the placeholder standing in for one is drawn at
+// this size to take the same room in the layout. A link carries only these
+// sizes, never the images.
+let logoSizes = {};
+const MAX_LOGO_SIDE = 20000;
+
+function acceptedLogoSizes(sizes) {
+  if (!sizes || typeof sizes !== "object" || Array.isArray(sizes)) return {};
+  const accepted = {};
+  for (const [path, size] of Object.entries(sizes).slice(0, 16)) {
+    if (!sandboxedLogoPath(path) || !Array.isArray(size)) continue;
+    const [w, h] = size;
+    const valid = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_LOGO_SIDE;
+    if (valid(w) && valid(h)) accepted[path] = [w, h];
+  }
+  return accepted;
+}
+
+// `path:WxH` entries, comma-separated, each path URI-encoded so commas and
+// colons in it survive.
+function encodeLogoSizes(sizes) {
+  return Object.entries(sizes)
+    .map(([path, [w, h]]) => `${encodeURIComponent(path)}:${w}x${h}`)
+    .join(",");
+}
+
+function decodeLogoSizes(text) {
+  const sizes = {};
+  for (const entry of (text || "").split(",")) {
+    const match = entry.match(/^(.+):(\d{1,5})x(\d{1,5})$/);
+    if (!match) continue;
+    try {
+      sizes[decodeURIComponent(match[1])] = [
+        Number(match[2]),
+        Number(match[3]),
+      ];
+    } catch (_) {
+      // A path that is not valid percent-encoding is skipped.
+    }
+  }
+  return acceptedLogoSizes(sizes);
+}
+
+const imageSizes = new Map();
+
+function imageSize(uri) {
+  if (!imageSizes.has(uri)) {
+    imageSizes.set(
+      uri,
+      new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () =>
+          resolve(
+            img.naturalWidth && img.naturalHeight
+              ? [img.naturalWidth, img.naturalHeight]
+              : null,
+          );
+        img.onerror = () => resolve(null);
+        img.src = uri;
+      }),
+    );
+  }
+  return imageSizes.get(uri);
+}
+
+// The size of each logo the map names by path: measured from the uploaded
+// file when there is one, else as an earlier link reported it.
+async function mapLogoSizes() {
+  const sizes = {};
+  for (const path of logoDirectivePaths()) {
+    const measured = logoFiles[path] ? await imageSize(logoFiles[path]) : null;
+    const size = measured || (!logoFiles[path] && logoSizes[path]);
+    if (size) sizes[path] = size;
+  }
+  return acceptedLogoSizes(sizes);
+}
+
+// The placeholder sizes the worker needs: paths the map names that have no
+// uploaded file but a known size.
+function placeholderSizes() {
+  return Object.fromEntries(
+    logoDirectivePaths()
+      .filter((path) => !logoFiles[path] && logoSizes[path])
+      .map((path) => [path, logoSizes[path]]),
+  );
 }
 
 function setLogoFiles(next) {
@@ -287,6 +380,7 @@ function loadInitialSource() {
   logoFiles = acceptedLogoFiles(
     storedJson(LOGO_KEY, null) || draft?.logoFiles || {},
   );
+  logoSizes = acceptedLogoSizes(draft?.logoSizes);
   return draft && draft.source ? draft.source : SEED;
 }
 
@@ -313,6 +407,7 @@ function saveDraft() {
       JSON.stringify({
         source,
         edits: freeEdits,
+        logoSizes: placeholderSizes(),
         title: mapTitle(source),
         updatedAt: Date.now(),
       }),
@@ -354,6 +449,7 @@ async function loadHashMap() {
   discardFreeEdits();
   freeEdits = map.edits;
   editsAnchor = freeEdits;
+  logoSizes = map.logoSizes;
   if (map.editsUnreadable) toast("This link's hand edits couldn't be read");
   if (current === map.source) {
     saveDraft();
@@ -621,6 +717,7 @@ function currentOptions() {
     gestures: pendingGestures.slice(),
     have_plan: lastPlanKey,
     files: logoFilesSent === logoFilesVersion ? undefined : logoFiles,
+    logo_sizes: placeholderSizes(),
     engine_svg: engineView,
   };
 }
@@ -4544,7 +4641,12 @@ async function readHashMap() {
   const plain = params.get("mmd");
   if (!gz && !plain) return null;
   const source = gz ? await b64urlDecodeGz(gz) : b64urlDecode(plain);
-  const map = { source, edits: [], editsUnreadable: false };
+  const map = {
+    source,
+    edits: [],
+    editsUnreadable: false,
+    logoSizes: decodeLogoSizes(params.get("logos")),
+  };
   const edits = params.get("edits-gz");
   if (edits) {
     try {
@@ -4570,12 +4672,14 @@ function _pageUrl(hash) {
 }
 
 async function compressedShareUrl(source = editor.getValue()) {
-  let hash = "#mmd-gz=" + encodeURIComponent(await b64urlEncodeGz(source));
+  const params = new URLSearchParams({
+    "mmd-gz": await b64urlEncodeGz(source),
+  });
   if (freeEdits.length)
-    hash +=
-      "&edits-gz=" +
-      encodeURIComponent(await b64urlEncodeGz(JSON.stringify(freeEdits)));
-  return _pageUrl(hash);
+    params.set("edits-gz", await b64urlEncodeGz(JSON.stringify(freeEdits)));
+  const sizes = encodeLogoSizes(await mapLogoSizes());
+  if (sizes) params.set("logos", sizes);
+  return _pageUrl(`#${params}`);
 }
 
 // Logos uploaded for a repo path stay in this browser; a link carries only
@@ -4583,7 +4687,7 @@ async function compressedShareUrl(source = editor.getValue()) {
 function logoShareNote() {
   const paths = (readDirective("logo") || "").split("|").map((p) => p.trim());
   return paths.some((p) => p && logoFiles[p])
-    ? ". Uploaded logos are not in links; Save → Map with hand edits keeps them."
+    ? ". Uploaded logos are not in links (recipients see a same-size placeholder); Save → Map with hand edits keeps them."
     : "";
 }
 
@@ -4898,6 +5002,7 @@ function submitLogo() {
     if (pendingLogo.light) next[path] = pendingLogo.light;
     if (darkPath && pendingLogo.dark) next[darkPath] = pendingLogo.dark;
     setLogoFiles(next);
+    for (const uploaded of Object.keys(next)) delete logoSizes[uploaded];
     value = darkPath ? `${path} | ${darkPath}` : path;
   } else if (pendingLogo.light) {
     value = pendingLogo.dark
@@ -4914,7 +5019,10 @@ function submitLogo() {
 
 function removeLogo() {
   const next = { ...logoFiles };
-  for (const path of logoDirectivePaths()) delete next[path];
+  for (const path of logoDirectivePaths()) {
+    delete next[path];
+    delete logoSizes[path];
+  }
   setLogoFiles(next);
   setDirective("logo", null);
   closeLogo();

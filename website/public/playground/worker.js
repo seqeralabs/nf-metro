@@ -55,14 +55,23 @@ def _write_file(path, data):
     return True
 
 def _sync_files(files):
-    """Write each uploaded image (path to data URI) where the map points.
+    """Make the sandbox hold exactly the uploaded images in *files*.
 
-    Only image data URIs at paths inside the sandbox are written; anything
-    else in an edits file is ignored.
+    *files* maps each path to an image data URI and is the whole set: a path
+    no longer in it is removed, so a placeholder takes its place. Only image
+    data URIs at paths inside the sandbox are written; anything else in an
+    edits file is ignored.
     """
     global _files_version
     if not isinstance(files, dict):
         return
+    for path in [p for p in _files if p not in files]:
+        del _files[path]
+        _placeholder_sizes.pop(path, None)
+        full = _sandbox_path(path)
+        if full and os.path.isfile(full):
+            os.remove(full)
+        _files_version += 1
     for path, uri in files.items():
         if _files.get(path) == uri:
             continue
@@ -76,17 +85,53 @@ def _sync_files(files):
             _files[path] = uri
             _files_version += 1
 
-def _placeholder_png(label):
+# Each placeholder written, by path, with the image size it was drawn for.
+_placeholder_sizes = {}
+_DEFAULT_PLACEHOLDER = (600, 260)
+
+def _placeholder_shape(size):
+    """Pixel size for a placeholder: the logo's aspect ratio, clamped to 1:10
+    either way, with the short side at least 240 px and the long side at
+    most 2400 px so the label stays legible."""
+    if not size:
+        return _DEFAULT_PLACEHOLDER
+    ratio = min(max(size[0] / size[1], 0.1), 10.0)
+    stretch = max(ratio, 1 / ratio)
+    short = 240
+    long_side = round(short * stretch)
+    return (long_side, short) if ratio >= 1 else (short, long_side)
+
+def _label_font(draw, text, width, height):
+    from PIL import ImageFont
+    size = max(10, min(height // 5, 40))
+    while True:
+        try:
+            font = ImageFont.load_default(size=size)
+        except (TypeError, OSError):
+            return ImageFont.load_default()
+        if size <= 10 or draw.textlength(text, font=font) <= width * 0.9:
+            return font
+        size -= 2
+
+def _placeholder_png(label, size=None):
     from PIL import Image, ImageDraw
-    image = Image.new("RGBA", (600, 260), (225, 225, 225, 255))
+    w, h = _placeholder_shape(size)
+    image = Image.new("RGBA", (w, h), (225, 225, 225, 255))
     draw = ImageDraw.Draw(image)
-    for x in range(0, 600, 24):
-        draw.line([(x, 0), (x + 12, 0)], fill=(140, 140, 140), width=6)
-        draw.line([(x, 259), (x + 12, 259)], fill=(140, 140, 140), width=6)
-    for y in range(0, 260, 24):
-        draw.line([(0, y), (0, y + 12)], fill=(140, 140, 140), width=6)
-        draw.line([(599, y), (599, y + 12)], fill=(140, 140, 140), width=6)
-    draw.text((24, 110), "logo: " + label, fill=(90, 90, 90))
+    grey = (140, 140, 140)
+    for x in range(0, w, 24):
+        draw.line([(x, 0), (x + 12, 0)], fill=grey, width=6)
+        draw.line([(x, h - 1), (x + 12, h - 1)], fill=grey, width=6)
+    for y in range(0, h, 24):
+        draw.line([(0, y), (0, y + 12)], fill=grey, width=6)
+        draw.line([(w - 1, y), (w - 1, y + 12)], fill=grey, width=6)
+    text = "logo: " + label
+    font = _label_font(draw, text, w, h)
+    while len(text) > 8 and draw.textlength(text, font=font) > w * 0.9:
+        text = text[:-2] + "\u2026"
+    left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+    origin = ((w - right - left) / 2, (h - bottom - top) / 2)
+    draw.text(origin, text, fill=(90, 90, 90), font=font)
     out = io.BytesIO()
     image.save(out, format="PNG")
     return out.getvalue()
@@ -101,18 +146,32 @@ def _sandboxed_logos(mmd):
         return "%%metro logo: " + " | ".join(_sandbox_path(p) or p for p in paths)
     return _LOGO_RE.sub(swap, mmd)
 
-def _logo_placeholders(mmd):
-    """Stand a placeholder in for each logo path with no uploaded file."""
+def _logo_placeholders(mmd, sizes):
+    """Stand a placeholder in for each logo path with no uploaded file.
+
+    *sizes* gives the pixel size of logos known only by size, so their
+    placeholder takes the logo's aspect ratio. Returns the paths and the
+    size each placeholder was drawn for.
+    """
     missing = []
+    sizes = sizes if isinstance(sizes, dict) else {}
     for match in _LOGO_RE.finditer(mmd):
         for raw in match.group(1).split("|"):
             path = raw.strip()
             full = _sandbox_path(path)
             if full is None or path in _files:
                 continue
-            if not os.path.isfile(full):
-                _write_file(path, _placeholder_png(posixpath.basename(path)))
-            missing.append(path)
+            size = sizes.get(path)
+            if not (
+                isinstance(size, list)
+                and len(size) == 2
+                and all(isinstance(n, int) and 0 < n <= 20000 for n in size)
+            ):
+                size = None
+            if _placeholder_sizes.get(path, False) != size or not os.path.isfile(full):
+                _write_file(path, _placeholder_png(posixpath.basename(path), size))
+                _placeholder_sizes[path] = size
+            missing.append([path, size])
     return missing
 _STYLE_RE = _re.compile(r"^\\s*%%metro\\s+(?:style|mode):.*$", _re.MULTILINE)
 _MODE_RE = _re.compile(r"^\\s*%%metro\\s+mode:.*$", _re.MULTILINE)
@@ -123,7 +182,7 @@ def nfm_render(mmd, opts_json):
     opts = json.loads(opts_json)
     try:
         _sync_files(opts.get("files"))
-        placeholders = _logo_placeholders(mmd)
+        placeholders = _logo_placeholders(mmd, opts.get("logo_sizes"))
     except Exception as e:
         return json.dumps(
             {"ok": False, "error": f"{type(e).__name__}: {e}", "warnings": []}
@@ -192,7 +251,7 @@ def nfm_render(mmd, opts_json):
             engine_svg=bool(opts.get("engine_svg")),
         )
         payload["plan_key"] = plan_key
-        payload["logo_placeholders"] = placeholders
+        payload["logo_placeholders"] = [path for path, _size in placeholders]
     except Exception as e:
         error = f"{type(e).__name__}: {e}"
         guard_warnings = guard_warnings or [

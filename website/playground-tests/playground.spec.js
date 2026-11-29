@@ -643,6 +643,61 @@ test("share link round-trips the editor content", async () => {
   await expect.poll(() => page.evaluate(() => location.hash)).toBe("");
 });
 
+test("a share link sizes the placeholder for an uploaded logo it leaves out", async ({
+  browser,
+}) => {
+  await page.evaluate(() => {
+    window.__nfMetro.setValue(
+      "%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    );
+  });
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 100;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#c33";
+    ctx.fillRect(0, 0, 400, 100);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  await page.locator("#btn-logo").click();
+  await page.locator("#logo-path").fill("../docs/images/wide_logo.png");
+  await page.locator("#logo-file").setInputFiles({
+    name: "wide_logo.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
+  await page.locator("#logo-submit").click();
+  const aspect = (p) =>
+    p
+      .locator("#preview svg image")
+      .first()
+      .evaluate(
+        (img) => img.getAttribute("width") / img.getAttribute("height"),
+      );
+  await expect.poll(() => aspect(page)).toBeCloseTo(4, 1);
+
+  const url = await page.evaluate(() => window.__nfMetro.shareUrl());
+  expect(url).toContain("logos=");
+  expect(url).not.toContain(png.slice(20, 60));
+  expect(url.length).toBeLessThan(2000);
+
+  const context = await browser.newContext();
+  const recipient = await context.newPage();
+  await recipient.goto(url);
+  await waitReady(recipient);
+  await expect(recipient.locator("#render-status")).toContainText(
+    "placeholder",
+  );
+  await expect.poll(() => aspect(recipient)).toBeCloseTo(4, 1);
+  const forwarded = await recipient.evaluate(() => window.__nfMetro.shareUrl());
+  const logosParam = (link) =>
+    new URLSearchParams(new URL(link).hash.slice(1)).get("logos");
+  expect(logosParam(url)).toBe("..%2Fdocs%2Fimages%2Fwide_logo.png:400x100");
+  expect(logosParam(forwarded)).toBe(logosParam(url));
+  await context.close();
+});
+
 test("share link round-trips an attached logo", async () => {
   await page.evaluate(() => {
     window.__nfMetro.setValue(
