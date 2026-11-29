@@ -304,7 +304,7 @@ def _column_pitch(
         & hubs
         and abs(tracks[sid] - tracks[anchor]) > TRACK_TOLERANCE
     ]
-    return min([*gaps, LINE_GAP])
+    return min(gaps, default=LINE_GAP)
 
 
 def _slot_occupied(

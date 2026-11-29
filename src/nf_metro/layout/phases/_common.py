@@ -1259,8 +1259,9 @@ def _runs_along_section_line_trunk(
 
 def is_loop_side_branch_station(graph: MetroGraph, sid: str) -> bool:
     """Mirror ``_recenter_loop_side_stations``'s precondition: a station
-    with exactly one in-edge and one out-edge, whose predecessor and
-    successor share Y, sitting off the trunk Y between them in X.
+    with one distinct predecessor and one distinct successor (any number of
+    co-travelling line edges to each), which share Y, sitting off the trunk
+    Y between them in X.
 
     The engine moves such stations to the midpoint of their loop's
     diagonal corners; that move legitimately decouples their X from the
@@ -1271,12 +1272,12 @@ def is_loop_side_branch_station(graph: MetroGraph, sid: str) -> bool:
     st = graph.stations.get(sid)
     if st is None:
         return False
-    ins = graph.edges_to(sid)
-    outs = graph.edges_from(sid)
-    if len(ins) != 1 or len(outs) != 1:
+    source_ids = {edge.source for edge in graph.edges_to(sid)}
+    target_ids = {edge.target for edge in graph.edges_from(sid)}
+    if len(source_ids) != 1 or len(target_ids) != 1:
         return False
-    src = graph.stations.get(ins[0].source)
-    tgt = graph.stations.get(outs[0].target)
+    src = graph.stations.get(next(iter(source_ids)))
+    tgt = graph.stations.get(next(iter(target_ids)))
     if src is None or tgt is None:
         return False
     if abs(src.y - tgt.y) > SAME_COORD_TOLERANCE:
