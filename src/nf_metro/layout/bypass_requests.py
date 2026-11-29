@@ -617,20 +617,37 @@ def record_request_helper_seats(
     """Record each request helper's seat relative to the stations it follows.
 
     Along the flow a helper follows the column anchor it skips; across the
-    flow it follows its lane anchor, so a chain keeps one lane.  The seat is
-    taken from the coordinates the section's tracks give, before any pass
-    that moves single stations runs.
+    flow it follows its lane anchor, so a chain keeps one lane: every helper on
+    a lane takes the offset of the lane's helper in the lane anchor's own
+    column.  The seat is taken once the section's tracks are seated, before
+    any pass that moves single stations runs.
     """
     seats = graph._bypass_request_state.offsets
+    cross = "y" if helpers.flow_on_x else "x"
+    lane_offset: dict[tuple[str, float], float] = {}
     for helper_id, column_id in helpers.anchors.items():
         lane_id = helpers.lane_anchors[helper_id]
-        x_id, y_id = (column_id, lane_id) if helpers.flow_on_x else (lane_id, column_id)
+        if column_id == lane_id:
+            helper = sub.stations[helper_id]
+            lane_offset[(lane_id, helper.track)] = getattr(helper, cross) - getattr(
+                sub.stations[lane_id], cross
+            )
+    for helper_id, column_id in helpers.anchors.items():
+        lane_id = helpers.lane_anchors[helper_id]
         helper = sub.stations[helper_id]
+        along = (
+            helper.x - sub.stations[column_id].x
+            if helpers.flow_on_x
+            else helper.y - sub.stations[column_id].y
+        )
+        across = lane_offset.get(
+            (lane_id, helper.track),
+            getattr(helper, cross) - getattr(sub.stations[lane_id], cross),
+        )
         seats[helper_id] = (
-            x_id,
-            helper.x - sub.stations[x_id].x,
-            y_id,
-            helper.y - sub.stations[y_id].y,
+            (column_id, along, lane_id, across)
+            if helpers.flow_on_x
+            else (lane_id, across, column_id, along)
         )
 
 
@@ -660,7 +677,8 @@ def request_helpers_out_of_row_grid(
 
     Such a helper is margin round its column, so it takes no row in the shared
     row grid; it is re-seated from its anchor once the grid is applied.  A
-    helper inside the real extent is a peer of its column and stays.
+    helper inside the real extent is a peer of its column: it takes its row in
+    the grid like its peers, and its seat is re-read from that row.
     """
     state = graph._bypass_request_state
     held: list[tuple[MetroGraph, Station, list[Edge]]] = []
@@ -695,6 +713,14 @@ def request_helpers_out_of_row_grid(
     try:
         yield
     finally:
+        held_ids = {station.id for _sub, station, _edges in held}
+        for sub in section_subgraphs.values():
+            for sid, station in sub.stations.items():
+                seat = state.offsets.get(sid)
+                if seat is None or sid in held_ids or seat[2] not in sub.stations:
+                    continue
+                x_id, dx, y_id, _dy = seat
+                state.offsets[sid] = (x_id, dx, y_id, station.y - sub.stations[y_id].y)
         for sub, station, edges in held:
             sub.stations[station.id] = station
             sub.replace_edges(edges)

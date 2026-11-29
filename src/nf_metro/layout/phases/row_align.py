@@ -102,7 +102,9 @@ def _row_group_grid_spacing(
         return None
 
     section_class = {
-        sec_id: _classify_multi_station_ys(section_subgraphs[sec_id])
+        sec_id: _classify_multi_station_ys(
+            section_subgraphs[sec_id], graph._bypass_request_state.helper_ids
+        )
         for sec_id in sec_ids
     }
 

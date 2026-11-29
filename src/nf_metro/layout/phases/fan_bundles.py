@@ -1345,10 +1345,29 @@ def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> No
             else:
                 continue
             participants.sort(key=lambda s: (graph.stations[s].track, s))
-            n = len(participants)
-            offsets = _fan_offsets(n)
+            offsets = _column_fan_offsets(graph, participants)
             for sid, off in zip(participants, offsets):
                 graph.stations[sid].y = trunk_y + off * y_spacing
+
+
+def _column_fan_offsets(graph: MetroGraph, participants: list[str]) -> list[int]:
+    """Trunk-relative slots for a column fanned about its trunk, in order.
+
+    A bypass request's helper in the middle of the column carries the line
+    the trunk row is held for, so it takes that row and its column-mates
+    stack outward from it in order, leaving no row empty.  Otherwise the
+    symmetric :func:`_fan_offsets` hold.
+    """
+    n = len(participants)
+    helpers = graph._bypass_request_state.helper_ids
+    middle = {(n - 1) // 2, n // 2}
+    on_trunk = next(
+        (i for i, sid in enumerate(participants) if sid in helpers and i in middle),
+        None,
+    )
+    if on_trunk is None:
+        return _fan_offsets(n)
+    return [i - on_trunk for i in range(n)]
 
 
 def _section_row_pitch(graph: MetroGraph, section_id: str, default: float) -> float:
@@ -1515,7 +1534,7 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
                 if sides[0] == -1 or sides[1] == 1:
                     participants.reverse()
             scale = 0.5 if half else 1.0
-            offsets = _fan_offsets(n)
+            offsets = _column_fan_offsets(graph, participants)
             for sid, off in zip(participants, offsets):
                 graph.stations[sid].y = anchor_y + off * scale * pitch
                 if half:

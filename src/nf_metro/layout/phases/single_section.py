@@ -478,14 +478,14 @@ def _layout_single_section(
         )
         frame.secondary.set(station, rank * rank_step)
 
-    record_request_helper_seats(graph, sub, requested)
-
     # Resolve same-cell station collisions: two stations on the same line
     # priority can land on identical (x,y) when the track allocator collapses
     # distinct line tracks at a layer with only one occupant per line.
     _resolve_station_collisions(sub, section, x_spacing, effective_y_spacing)
 
     _seat_fan_in_branches_on_lane_side(sub, graph, frame, priority_lane_sign)
+
+    record_request_helper_seats(graph, sub, requested)
 
     apply_planned_fans_to_section_subgraph(graph, sub, section)
     carry_request_helpers(graph, sub.stations)

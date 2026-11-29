@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import heapq
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
@@ -1310,20 +1310,24 @@ def _grid_group_section_ids(graph: MetroGraph) -> set[str]:
 
 
 def _classify_multi_station_ys(
-    sub: MetroGraph,
+    sub: MetroGraph, riders: Collection[str] = ()
 ) -> tuple[dict[int, list[float]], set[float]]:
     """Classify Y values by layer and identify multi-station-layer Ys.
 
     Returns (layer_stations, multi_layer_ys) where layer_stations maps
     layer -> list of Y values, and multi_layer_ys is the set of Y values
-    that appear in layers with >1 station.
+    that appear in layers with >1 station.  A station in *riders* rides a
+    layer without making it multi-station: its Y joins the grid only where
+    the stations it rides beside already form one.
     """
     layer_stations: dict[int, list[float]] = defaultdict(list)
+    counted: dict[int, int] = defaultdict(int)
     for s in sub.stations.values():
         layer_stations[s.layer].append(s.y)
+        counted[s.layer] += s.id not in riders
     multi_layer_ys: set[float] = set()
-    for ys_at_layer in layer_stations.values():
-        if len(ys_at_layer) > 1:
+    for layer, ys_at_layer in layer_stations.items():
+        if counted[layer] > 1:
             multi_layer_ys.update(ys_at_layer)
     return layer_stations, multi_layer_ys
 
