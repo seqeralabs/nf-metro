@@ -19,7 +19,6 @@
     "differentialabundance.mmd",
     "differentialabundance_default.mmd",
     "inactive_lines.mmd",
-    "topologies/bt_entry_bypass_steps_off_at_port.mmd",
     "topologies/bypass_label_rake.mmd",
     "topologies/bypass_label_rake_left.mmd",
     "topologies/bypass_label_rake_wide.mmd",
@@ -42,7 +41,18 @@
     "guide/05f_banner_labels.mmd",
     "guide/06a_without_hidden.mmd",
     "guide/06b_with_hidden.mmd",
-    "topologies/centered_flat_skip_over_marker.mmd"
+    "topologies/centered_flat_skip_over_marker.mmd",
+    "topologies/bt_entry_same_line_bypass_on_chain.mmd",
+    "target_entry_runway_bypass.mmd",
+    "tb_exit_terminal_on_carrier.mmd",
+    "variant_calling.mmd",
+    "variant_calling_tuned.mmd",
+    "genomic_pipeline.mmd",
+    "topologies/single_line_dual_source_stacked_exit.mmd",
+    "variantbenchmarking.mmd",
+    "topologies/symmetric_join_exit_port_centre.mmd",
+    "topologies/top_entry_two_corridors_split_targets.mmd",
+    "variantbenchmarking_auto.mmd"
   ],
   "corridor_solo": [
     "group_band_over_row_corridor.mmd",
