@@ -52,6 +52,16 @@ class _Chain:
 
 
 @dataclass(frozen=True)
+class _Plan:
+    """Where one request detours: its skipped columns in flow order, each
+    column's anchor, and the first column whose anchor its leg would strike."""
+
+    columns: list[int]
+    anchors: dict[int, str]
+    first: int
+
+
+@dataclass(frozen=True)
 class SectionBypassHelpers:
     """The helpers one section's requests resolved to.
 
@@ -244,16 +254,24 @@ def _known_ends(
     return known
 
 
-def _line_side(graph: MetroGraph, line_id: str, anchor: str, lane_sign: float) -> float:
+def _line_side(
+    graph: MetroGraph,
+    line_id: str,
+    anchor: str,
+    lane_sign: float,
+    detouring: set[str],
+) -> float:
     """The track-axis side of *anchor* that *line_id*'s lane stacks on.
 
     Lanes stack in line-priority order toward ``lane_sign``; a line ranked
-    after the anchor's other lines lies on that side, one ranked before on the
-    other.  A seam that delivers several lines may reorder them later, but
-    its order is not known before routing, so priority is the order a helper
-    is seated on.  A line alone at the anchor takes the ``+1`` default.
+    after the anchor's lines that stay on it lies on that side, one ranked
+    before on the other.  Lines that all detour round the anchor leave as one
+    bundle, so only the lines not in *detouring* part them.  A seam that
+    delivers several lines may reorder them later, but its order is not known
+    before routing, so priority is the order a helper is seated on.  With no
+    line staying on the anchor the ``+1`` default holds.
     """
-    others = [lid for lid in graph.station_lines(anchor) if lid != line_id]
+    others = [lid for lid in graph.station_lines(anchor) if lid not in detouring]
     if not others:
         return 1.0
     rank = {lid: i for i, lid in enumerate(graph.lines)}
@@ -315,6 +333,60 @@ def _slot_occupied(
     )
 
 
+def _plan_request(
+    graph: MetroGraph,
+    section: Section,
+    request: BypassRequest,
+    layers: Mapping[str, int],
+    tracks: Mapping[str, float],
+) -> _Plan | None:
+    """Where *request* detours on the section's current tracks, if anywhere."""
+
+    def flow(sid: str) -> float | None:
+        return _flow_position(graph, section, sid, layers)
+
+    p_flow, t_flow = flow(request.source), flow(request.target)
+    if p_flow is None or t_flow is None:
+        return None
+    low, high = sorted((p_flow, t_flow))
+    by_column: dict[int, list[str]] = defaultdict(list)
+    for sid in section.station_ids:
+        if sid in request.skipped and sid in layers and low < layers[sid] < high:
+            by_column[layers[sid]].append(sid)
+    if not any(
+        request.line_id in graph.station_lines(sid)
+        for members in by_column.values()
+        for sid in members
+    ):
+        return None
+    columns = sorted(by_column, reverse=p_flow > t_flow)
+    known = _known_ends(graph, request, tracks)
+    near = _near_end(graph, request, tracks)
+    if not known or near is None:
+        return None
+    near_track = tracks[near]
+    anchors = {}
+    for column, members in by_column.items():
+        carriers = [
+            sid for sid in members if request.line_id in graph.station_lines(sid)
+        ]
+        anchors[column] = min(
+            carriers or members,
+            key=lambda sid: (abs(tracks[sid] - near_track), sid),
+        )
+    struck = [
+        column
+        for column in columns
+        if all(
+            abs(tracks[end] - tracks[anchors[column]]) <= TRACK_TOLERANCE
+            for end in known
+        )
+    ]
+    if not struck:
+        return None
+    return _Plan(columns, anchors, struck[0])
+
+
 def resolve_section_bypass_requests(
     graph: MetroGraph,
     section: Section,
@@ -358,52 +430,25 @@ def resolve_section_bypass_requests(
     def flow(sid: str) -> float | None:
         return _flow_position(graph, section, sid, layers)
 
-    for request in sorted(
+    ordered = sorted(
         requests,
         key=lambda r: (flow(r.source) or 0.0, r.source, r.target, r.line_id),
-    ):
-        p_flow, t_flow = flow(request.source), flow(request.target)
-        if p_flow is None or t_flow is None:
-            continue
-        low, high = sorted((p_flow, t_flow))
-        by_column: dict[int, list[str]] = defaultdict(list)
-        for sid in section.station_ids:
-            if sid in request.skipped and sid in layers and low < layers[sid] < high:
-                by_column[layers[sid]].append(sid)
-        if not any(
-            request.line_id in graph.station_lines(sid)
-            for members in by_column.values()
-            for sid in members
-        ):
-            continue
-        columns = sorted(by_column, reverse=p_flow > t_flow)
-        known = _known_ends(graph, request, tracks)
-        near = _near_end(graph, request, tracks)
-        if not known or near is None:
-            continue
-        near_track = tracks[near]
+    )
+    detouring: dict[int, set[str]] = defaultdict(set)
+    for request in ordered:
+        planned = _plan_request(graph, section, request, layers, tracks)
+        if planned is not None:
+            for column in planned.columns:
+                detouring[column].add(request.line_id)
 
-        def anchor_of(column: int) -> str:
-            members = by_column[column]
-            carriers = [
-                sid for sid in members if request.line_id in graph.station_lines(sid)
-            ]
-            pool = carriers or members
-            return min(pool, key=lambda sid: (abs(tracks[sid] - near_track), sid))
-
-        struck = [
-            column
-            for column in columns
-            if all(
-                abs(tracks[end] - tracks[anchor_of(column)]) <= TRACK_TOLERANCE
-                for end in known
-            )
-        ]
-        if not struck:
+    for request in ordered:
+        planned = _plan_request(graph, section, request, layers, tracks)
+        if planned is None:
             continue
-        first = struck[0]
+        columns, first = planned.columns, planned.first
+        anchor_of = planned.anchors.__getitem__
         anchor = anchor_of(first)
-        side = _line_side(graph, request.line_id, anchor, lane_sign)
+        side = _line_side(graph, request.line_id, anchor, lane_sign, detouring[first])
         carried = [sid for sid in request.chain if sid in tracks]
         if carried:
             lane_anchor = carried[0]
