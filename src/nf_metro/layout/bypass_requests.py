@@ -555,19 +555,28 @@ def _column_pitch(
 def _slot_occupied(
     sub: MetroGraph,
     slot: float,
+    pitch: float,
     column: int,
     layers: Mapping[str, int],
     tracks: Mapping[str, float],
     exclude: set[str],
 ) -> bool:
-    """Whether a station, or an edge between two stations, holds *slot* there."""
+    """Whether a station, or an edge between two stations, holds *slot* there.
+
+    A station of the column nearer the slot than one *pitch* holds it too: the
+    two would share the lane, so the helper would leave no whole slot.
+    """
+    if any(
+        layers.get(sid) == column and abs(track - slot) < pitch - TRACK_TOLERANCE
+        for sid, track in tracks.items()
+        if sid not in exclude
+    ):
+        return True
     on_slot = {
         sid
         for sid, track in tracks.items()
         if sid not in exclude and abs(track - slot) <= TRACK_TOLERANCE
     }
-    if any(layers.get(sid) == column for sid in on_slot):
-        return True
     return any(
         e.source in on_slot
         and e.target in on_slot
@@ -757,7 +766,9 @@ def resolve_section_bypass_requests(
             members = [sid for sid, layer in layers.items() if layer == first]
             pitch = _column_pitch(sub, anchor, members, tracks)
             lane = tracks[anchor] + side * pitch
-            if _slot_occupied(sub, lane, first, layers, tracks, set(helper_track)):
+            if _slot_occupied(
+                sub, lane, pitch, first, layers, tracks, set(helper_track)
+            ):
                 for sid in tracks:
                     if side * (tracks[sid] - lane) >= -TRACK_TOLERANCE:
                         tracks[sid] += side * pitch
