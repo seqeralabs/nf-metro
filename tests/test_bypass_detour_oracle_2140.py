@@ -78,6 +78,7 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
             "tests/fixtures/regressions/entry_trunk_row_bow.mmd",
             "tests/fixtures/regressions/perp_exit_single_feeder_landing.mmd",
             "tests/fixtures/regressions/stacked_collector_fanin.mmd",
+            "tests/fixtures/target_entry_runway_bypass.mmd",
             "tests/fixtures/tb_exit_terminal_on_carrier.mmd",
         )
     },

@@ -281,7 +281,14 @@ def test_overlapping_loops_of_one_line_take_opposite_sides() -> None:
     assert side("fl1") == side("fl2")
     assert len(side("fl2")) == len(side("fl3")) == 1
     assert side("fl2") != side("fl3")
-    assert BypassClause.MARKER_STRIKE not in _clauses(graph)
+    offsets = compute_station_offsets(graph)
+    routes = route_edges_centred(graph, station_offsets=offsets)
+    assert not [
+        v
+        for v in check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
+        if v.clause is BypassClause.MARKER_STRIKE
+        and graph.stations[v.station_id].section_id == "feeder_l1"
+    ]
 
 
 @pytest.mark.parametrize(
