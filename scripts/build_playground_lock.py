@@ -125,17 +125,32 @@ def runtime_pins(requirements: list[str], lock: dict) -> list[tuple[str, str]]:
         name = canonicalize_name(req.name)
         if name in MOCKED:
             continue
+        extras = frozenset(req.extras)
         if name in bundled:
             if not req.specifier.contains(bundled[name], prereleases=True):
                 raise SystemExit(
                     f"{req} is not met by Pyodide's {name} {bundled[name]}"
                 )
+            # Pyodide installs its own dependencies, but not those an extra
+            # adds, which are walked like any other requirement.
+            if extras and (name, extras) not in expanded:
+                expanded.add((name, extras))
+                pending.extend(
+                    (extra_req, extras)
+                    for extra_req in map(Requirement, metadata.requires(req.name) or [])
+                    if applies(extra_req, markers, extras)
+                    and not applies(extra_req, markers, frozenset())
+                )
             continue
-        extras = frozenset(req.extras)
         if (name, extras) in expanded:
             continue
         expanded.add((name, extras))
-        pins[name] = metadata.version(req.name)
+        try:
+            pins[name] = metadata.version(req.name)
+        except metadata.PackageNotFoundError:
+            raise SystemExit(
+                f"{req.name} is needed by the playground but not installed here"
+            ) from None
         pending.extend(
             (Requirement(r), extras) for r in metadata.requires(req.name) or []
         )
