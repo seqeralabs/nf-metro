@@ -286,6 +286,7 @@ function initEditor() {
       "Cmd-Space": showSourceCompletions,
     },
   });
+  editor.getInputField().setAttribute("aria-label", "Map source");
   editor.setValue(loadInitialSource());
   lastSavedSource = editor.getValue();
   loadHashMap();
@@ -900,7 +901,87 @@ function handleRenderResult({ id, result: res, duration }) {
   refreshLineOrder();
   reapplySelection();
   onFreeEditRender(id, res);
+  refreshElementSelect();
   settleRenderQueue();
+}
+
+/* ------------------------- keyboard selection ------------------------- */
+
+// The canvas is pointer-driven, so this list is the keyboard route to the
+// selection: every drawn section and station, by name. Choosing one selects
+// it exactly as a click would, and the selection panel follows.
+let elementSelectSignature = "";
+
+function refreshElementSelect() {
+  const select = el("element-select");
+  const geo = lastGeometry;
+  if (!geo) return;
+  const groups = [
+    [
+      "Sections",
+      Object.keys(geo.sections).map((id) => [
+        `section:${id}`,
+        (findSectionBlock(id)?.name || id).trim(),
+      ]),
+    ],
+    [
+      "Stations",
+      Object.keys(geo.stations).map((id) => [
+        `station:${id}`,
+        stationLabel(id),
+      ]),
+    ],
+  ];
+  const signature = JSON.stringify(groups);
+  if (
+    signature !== elementSelectSignature &&
+    document.activeElement !== select
+  ) {
+    elementSelectSignature = signature;
+    const placeholder = new Option("Find element…", "");
+    select.replaceChildren(placeholder);
+    for (const [label, entries] of groups) {
+      if (!entries.length) continue;
+      const group = document.createElement("optgroup");
+      group.label = label;
+      for (const [value, text] of entries)
+        group.append(
+          new Option(
+            text === value.split(":")[1]
+              ? text
+              : `${text} (${value.split(":")[1]})`,
+            value,
+          ),
+        );
+      select.append(group);
+    }
+  }
+  syncElementSelect();
+}
+
+function syncElementSelect() {
+  const select = el("element-select");
+  if (document.activeElement === select) return;
+  const sel = editMode === "free-edit" ? primarySelection() : selection;
+  const value = sel && `${sel.kind}:${sel.id}`;
+  select.value =
+    value && select.querySelector(`option[value="${cssEsc(value)}"]`)
+      ? value
+      : "";
+}
+
+function selectFromList(value) {
+  if (!value) return;
+  const [kind, id] = [
+    value.slice(0, value.indexOf(":")),
+    value.slice(value.indexOf(":") + 1),
+  ];
+  if (editMode === "free-edit") {
+    setFreeSelection([{ kind, id }]);
+    return;
+  }
+  if (editMode !== "select") setMode("select");
+  setSelection({ kind, id });
 }
 
 /* --------------------------------- zoom -------------------------------- */
@@ -1901,12 +1982,11 @@ function openHelp() {
     }
     body.append(heading, list);
   }
-  el("help-modal").classList.remove("hidden");
-  el("help-close").focus();
+  openDialog("help-modal", "help-close");
 }
 
 function closeHelp() {
-  el("help-modal").classList.add("hidden");
+  closeDialog("help-modal");
 }
 
 function setEditHint(text) {
@@ -2006,8 +2086,10 @@ function openLinePicker(e, src, tgt) {
     return;
   }
   const picker = el("line-picker");
+  pickerReturnFocus = document.activeElement;
   picker.textContent = "";
   const title = document.createElement("div");
+  title.id = "line-picker-title";
   title.className = "picker-title";
   title.textContent = "Connect " + src + " → " + tgt + " on:";
   picker.append(title);
@@ -2028,14 +2110,36 @@ function openLinePicker(e, src, tgt) {
     });
     picker.append(b);
   });
-  const pane = el("preview-pane").getBoundingClientRect();
-  picker.style.left = Math.min(e.clientX - pane.left, pane.width - 160) + "px";
-  picker.style.top = Math.min(e.clientY - pane.top, pane.height - 90) + "px";
-  picker.classList.remove("hidden");
+  const at = (v, room, size) => Math.max(8, Math.min(v, room - size - 8));
+  picker.style.left = at(e.clientX, innerWidth, 168) + "px";
+  picker.style.top = at(e.clientY, innerHeight, 40 + 32 * defs.length) + "px";
+  if (!linePickerOpen()) picker.showPopover();
+  picker.querySelector("button")?.focus();
+}
+
+let pickerReturnFocus = null;
+
+function linePickerOpen() {
+  return el("line-picker").matches(":popover-open");
 }
 
 function closeLinePicker() {
-  el("line-picker").classList.add("hidden");
+  if (!linePickerOpen()) return;
+  const picker = el("line-picker");
+  const hadFocus = picker.contains(document.activeElement);
+  picker.hidePopover();
+  if (hadFocus && pickerReturnFocus?.isConnected) pickerReturnFocus.focus();
+  pickerReturnFocus = null;
+}
+
+// Arrow keys move between the picker's lines; Enter or Space picks one.
+function onLinePickerKey(e) {
+  const buttons = [...el("line-picker").querySelectorAll("button")];
+  const at = buttons.indexOf(document.activeElement);
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!step || !buttons.length) return;
+  e.preventDefault();
+  buttons[(at + step + buttons.length) % buttons.length].focus();
 }
 
 /* --------------------------- property panel --------------------------- */
@@ -2124,6 +2228,7 @@ function renderPropPanel() {
   else body.replaceChildren(...fresh.childNodes);
   panelKey = key;
   restoreLaneFocus(body);
+  syncElementSelect();
 }
 
 let panelKey = null;
@@ -2420,6 +2525,9 @@ function wireEditTools() {
     addSection();
   });
   el("preview").addEventListener("click", onPreviewClick);
+  el("element-select").addEventListener("change", (e) =>
+    selectFromList(e.target.value),
+  );
   wireFreeEdit();
   el("prop-close").addEventListener("click", () => {
     const selected =
@@ -2432,7 +2540,7 @@ function wireEditTools() {
   // click inside the canvas is the connect flow itself, so it is left alone.
   document.addEventListener("click", (e) => {
     const picker = el("line-picker");
-    if (picker.classList.contains("hidden")) return;
+    if (!linePickerOpen()) return;
     if (!picker.contains(e.target) && !e.target.closest("#preview"))
       closeLinePicker();
   });
@@ -2441,7 +2549,7 @@ function wireEditTools() {
 // Escape steps back one level: the line picker, then the selection, then the
 // mode.
 function editEscape() {
-  if (!el("line-picker").classList.contains("hidden")) {
+  if (linePickerOpen()) {
     closeLinePicker();
     pendingSource = null;
     highlightSelection();
@@ -5000,12 +5108,11 @@ async function buildIssueUrl(explanation) {
 function openReport() {
   el("report-text").value = "";
   el("report-submit").disabled = true;
-  el("report-modal").classList.remove("hidden");
-  el("report-text").focus();
+  openDialog("report-modal", "report-text");
 }
 
 function closeReport() {
-  el("report-modal").classList.add("hidden");
+  closeDialog("report-modal");
 }
 
 async function submitReport() {
@@ -5029,12 +5136,11 @@ async function submitReport() {
 function openConvert() {
   el("convert-text").value = SAMPLE_NEXTFLOW_DAG;
   el("convert-error").classList.add("hidden");
-  el("convert-modal").classList.remove("hidden");
-  el("convert-text").focus();
+  openDialog("convert-modal", "convert-text");
 }
 
 function closeConvert() {
-  el("convert-modal").classList.add("hidden");
+  closeDialog("convert-modal");
 }
 
 async function submitConvert() {
@@ -5107,11 +5213,11 @@ function openLogo() {
   pendingLogo.light = null;
   pendingLogo.dark = null;
   updateLogoSubmit();
-  el("logo-modal").classList.remove("hidden");
+  openDialog("logo-modal", "logo-file");
 }
 
 function closeLogo() {
-  el("logo-modal").classList.add("hidden");
+  closeDialog("logo-modal");
 }
 
 function updateLogoSubmit() {
@@ -5226,9 +5332,12 @@ let toastTimer;
 function toast(msg) {
   const t = el("toast");
   t.textContent = msg;
-  t.classList.remove("hidden");
+  t.classList.remove("is-hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add("hidden"), 1800);
+  toastTimer = setTimeout(() => {
+    t.classList.add("is-hidden");
+    toastTimer = setTimeout(() => (t.textContent = ""), 200);
+  }, 2400);
 }
 
 /* ------------------------------ examples ------------------------------ */
@@ -5316,7 +5425,10 @@ function loadExample(value) {
 }
 
 function closeWelcome() {
-  el("welcome-modal")?.classList.add("hidden");
+  closeDialog("welcome-modal");
+}
+
+function markWelcomeSeen() {
   try {
     localStorage.setItem(WELCOME_KEY, "seen");
   } catch (_) {}
@@ -5334,8 +5446,7 @@ function showWelcomeIfNeeded() {
       "hidden",
       !draft?.source || draft.source === SEED,
     );
-    el("welcome-modal").classList.remove("hidden");
-    el("welcome-import").focus();
+    openDialog("welcome-modal", "welcome-import");
   }
 }
 
@@ -5389,22 +5500,42 @@ function wireFileDrop() {
   );
 }
 
-function cycleFocusInModal(event) {
-  if (event.key !== "Tab") return;
-  const modal = event.currentTarget;
-  const focusable = [
-    ...modal.querySelectorAll("button, input, textarea, select, a[href]"),
-  ].filter((node) => !node.disabled && !node.classList.contains("hidden"));
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable.at(-1);
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
+// Modal dialogs are native <dialog>s: showModal() makes the rest of the page
+// inert and keeps focus inside, and Escape closes them. Focus goes back to
+// what had it before the dialog opened (or before the dialog that opened
+// this one).
+const dialogReturnFocus = new Map();
+
+function openDialog(id, focusId) {
+  const dialog = el(id);
+  if (!dialog.open) {
+    let back = document.activeElement;
+    const host = back?.closest("dialog");
+    if (host && dialogReturnFocus.has(host)) back = dialogReturnFocus.get(host);
+    dialogReturnFocus.set(dialog, back);
+    dialog.showModal();
   }
+  if (focusId) el(focusId).focus();
+}
+
+function closeDialog(id) {
+  const dialog = el(id);
+  if (dialog.open) dialog.close();
+}
+
+function wireDialogs() {
+  document.querySelectorAll("dialog.modal-dialog").forEach((dialog) => {
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+    dialog.addEventListener("close", () => {
+      const back = dialogReturnFocus.get(dialog);
+      dialogReturnFocus.delete(dialog);
+      if (back?.isConnected && !document.querySelector("dialog[open]"))
+        back.focus();
+    });
+  });
+  el("welcome-modal").addEventListener("close", markWelcomeSeen);
 }
 
 let commandSelection = 0;
@@ -5490,12 +5621,11 @@ function openCommands() {
   commandSelection = 0;
   el("command-search").value = "";
   renderCommands();
-  el("command-modal").classList.remove("hidden");
-  el("command-search").focus();
+  openDialog("command-modal", "command-search");
 }
 
 function closeCommands() {
-  el("command-modal").classList.add("hidden");
+  closeDialog("command-modal");
 }
 
 function handleCommandKeys(event) {
@@ -5533,8 +5663,8 @@ function wireControls() {
     openSourceFile(event.target.files[0]);
     event.target.value = "";
   });
-  el("btn-undo").addEventListener("click", undoAny);
-  el("btn-redo").addEventListener("click", redoAny);
+  el("btn-undo").addEventListener("click", () => editor.undo());
+  el("btn-redo").addEventListener("click", () => editor.redo());
   el("btn-commands").addEventListener("click", openCommands);
   el("boot-retry").addEventListener("click", boot);
   el("command-search").addEventListener("input", () => {
@@ -5542,9 +5672,6 @@ function wireControls() {
     renderCommands();
   });
   el("command-search").addEventListener("keydown", handleCommandKeys);
-  el("command-modal").addEventListener("click", (event) => {
-    if (event.target === el("command-modal")) closeCommands();
-  });
   el("btn-map-settings").addEventListener("click", () =>
     setMapSettingsOpen(!mapSettingsOpen),
   );
@@ -5552,9 +5679,6 @@ function wireControls() {
   el("btn-save-mmd").addEventListener("click", exportSourceFile);
   el("btn-edit-help").addEventListener("click", openHelp);
   el("help-close").addEventListener("click", closeHelp);
-  el("help-modal").addEventListener("click", (event) => {
-    if (event.target === el("help-modal")) closeHelp();
-  });
   document.querySelectorAll(".menu").forEach((menu) =>
     menu.addEventListener("click", (event) => {
       if (event.target.closest(".menu-items button")) menu.open = false;
@@ -5602,16 +5726,10 @@ function wireControls() {
   el("report-text").addEventListener("input", (e) => {
     el("report-submit").disabled = e.target.value.trim() === "";
   });
-  el("report-modal").addEventListener("click", (e) => {
-    if (e.target === el("report-modal")) closeReport();
-  });
 
   el("btn-convert").addEventListener("click", openConvert);
   el("convert-cancel").addEventListener("click", closeConvert);
   el("convert-submit").addEventListener("click", submitConvert);
-  el("convert-modal").addEventListener("click", (e) => {
-    if (e.target === el("convert-modal")) closeConvert();
-  });
 
   el("btn-logo").addEventListener("click", openLogo);
   el("btn-style-logo").addEventListener("click", openLogo);
@@ -5625,9 +5743,6 @@ function wireControls() {
   el("logo-cancel").addEventListener("click", closeLogo);
   el("logo-remove").addEventListener("click", removeLogo);
   el("logo-submit").addEventListener("click", submitLogo);
-  el("logo-modal").addEventListener("click", (e) => {
-    if (e.target === el("logo-modal")) closeLogo();
-  });
 
   el("welcome-import").addEventListener("click", () => {
     closeWelcome();
@@ -5643,25 +5758,12 @@ function wireControls() {
   });
   el("welcome-continue").addEventListener("click", closeWelcome);
 
-  document
-    .querySelectorAll(".modal-overlay")
-    .forEach((modal) => modal.addEventListener("keydown", cycleFocusInModal));
+  wireDialogs();
+  el("line-picker").addEventListener("keydown", onLinePickerKey);
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      const open = [
-        ["command-modal", closeCommands],
-        ["report-modal", closeReport],
-        ["convert-modal", closeConvert],
-        ["logo-modal", closeLogo],
-        ["help-modal", closeHelp],
-      ].filter(([id]) => !el(id).classList.contains("hidden"));
-      open.forEach(([, close]) => close());
-      if (
-        !open.length &&
-        !e.defaultPrevented &&
-        el("welcome-modal").classList.contains("hidden")
-      )
+      if (!document.querySelector("dialog[open]") && !e.defaultPrevented)
         editEscape();
       return;
     }

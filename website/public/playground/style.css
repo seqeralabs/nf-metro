@@ -130,6 +130,7 @@ html:has(#split) #split {
   --pg-text: #e5ebf2;
   --pg-muted: #8e9bae;
   --pg-accent: #19b7a5;
+  --pg-accent-text: #19b7a5;
   --pg-accent-press: #129887;
   --pg-danger: #d95d57;
   --pg-danger-bg: #2a1414;
@@ -144,6 +145,8 @@ html:has(#split) #split {
   --text: var(--pg-text);
   --muted: var(--pg-muted);
   --accent: var(--pg-accent);
+  /* Accent for text, at 4.5:1 or more against the panels (WCAG 1.4.3). */
+  --accent-text: var(--pg-accent-text);
   --accent-press: var(--pg-accent-press);
   --danger: var(--pg-danger);
   --danger-bg: var(--pg-danger-bg);
@@ -180,6 +183,7 @@ html:has(#split) #split {
   --pg-text: #172234;
   --pg-muted: #5c6879;
   --pg-accent: #0b8f82;
+  --pg-accent-text: #097a6f;
   --pg-accent-press: #0f766e;
   --pg-danger: #b84742;
   --pg-danger-bg: #fdeaea;
@@ -365,6 +369,9 @@ html:has(#split) #split {
   background: var(--panel);
   border-right: 1px solid var(--border);
 }
+.nfm-playground .CodeMirror-linenumber {
+  color: var(--muted);
+}
 .nfm-playground .CodeMirror-cursor {
   border-left: 2px solid var(--text);
 }
@@ -542,6 +549,13 @@ html:has(#split) #split {
   font-size: 13px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
   z-index: 20;
+  transition: opacity 0.15s ease;
+}
+/* Hidden visually only: the live region stays in the accessibility tree so
+   the next message is announced. */
+#toast.is-hidden {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .toolbar-right {
@@ -569,18 +583,29 @@ html:has(#split) #split {
   text-decoration: underline;
 }
 
-.modal-overlay {
-  position: fixed;
-  inset: 0;
+/* Native modal dialogs: the inner .modal draws the box, so a click on the
+   dialog element itself is a click on the backdrop. */
+.modal-dialog {
+  width: min(560px, calc(100% - 48px));
+  max-width: none;
+  max-height: calc(100% - 48px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  overflow: visible;
+}
+.modal-dialog::backdrop {
   background: rgba(4, 6, 10, 0.66);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  z-index: 30;
+}
+#welcome-modal {
+  width: min(720px, calc(100% - 48px));
+}
+#command-modal {
+  width: min(520px, calc(100% - 48px));
 }
 .nfm-playground .modal {
-  width: min(560px, 100%);
+  width: 100%;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -631,7 +656,7 @@ html:has(#split) #split {
   color: var(--muted);
 }
 .nfm-playground .modal a {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .nfm-playground .modal code {
   background: var(--bg);
@@ -717,7 +742,7 @@ html:has(#split) #split {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.6px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .prop-head button.ghost {
   border: none;
@@ -807,8 +832,10 @@ html:has(#split) #split {
 }
 
 .line-picker {
-  position: absolute;
-  z-index: 18;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  color: var(--text);
   min-width: 140px;
   background: var(--panel);
   border: 1px solid var(--border);
@@ -978,7 +1005,7 @@ html:has(#split) #split {
   white-space: nowrap;
 }
 .pane-kicker {
-  color: var(--accent);
+  color: var(--accent-text);
   font:
     700 10px/1.1 "SF Mono",
     Menlo,
@@ -998,7 +1025,7 @@ html:has(#split) #split {
   white-space: nowrap;
 }
 .source-help:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .menu {
   position: relative;
@@ -1047,7 +1074,10 @@ html:has(#split) #split {
 }
 .nfm-playground .map-settings-toggle[aria-pressed="true"] {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
+}
+.nfm-playground select.element-select {
+  max-width: 11rem;
 }
 .edit-hint {
   padding: 0 12px 6px;
@@ -1069,7 +1099,7 @@ html:has(#split) #split {
 }
 .help-body h3 {
   margin: 12px 0 4px;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 13px;
 }
 .help-body ul {
@@ -1092,7 +1122,7 @@ html:has(#split) #split {
 .settings-group h3,
 .settings-group > summary {
   margin: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   font:
     700 10px/1.4 "SF Mono",
     Menlo,
@@ -1134,7 +1164,7 @@ html:has(#split) #split {
   padding-block: 5px;
 }
 .control-title {
-  color: var(--accent);
+  color: var(--accent-text);
   font:
     700 10px/1 "SF Mono",
     Menlo,
@@ -1375,7 +1405,7 @@ html:has(#split) li.CodeMirror-hint-active {
   color: white;
 }
 .modal-kicker {
-  color: var(--accent);
+  color: var(--accent-text);
   font:
     700 10px/1 "SF Mono",
     Menlo,
@@ -1492,7 +1522,7 @@ html:has(#split) li.CodeMirror-hint-active {
   }
   .nfm-playground .mobile-view.active {
     background: var(--panel-2);
-    color: var(--accent);
+    color: var(--accent-text);
   }
   #split {
     grid-template-columns: 1fr;
@@ -1525,8 +1555,11 @@ html:has(#split) li.CodeMirror-hint-active {
   .nfm-playground .start-option {
     min-height: 96px;
   }
-  .modal-overlay {
-    padding: 12px;
+  .modal-dialog,
+  #welcome-modal,
+  #command-modal {
+    width: calc(100% - 24px);
+    max-height: calc(100% - 24px);
   }
   .welcome-modal {
     max-height: calc(100vh - 24px);

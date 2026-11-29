@@ -95,8 +95,8 @@ const asset = (path: string) => `${base}playground/${path}`;
           </div>
           <div class="history-actions">
             <button id="btn-copy-source" title="Copy the metro source">Copy</button>
-            <button id="btn-undo" title="Undo (Ctrl or Command + Z)">Undo</button>
-            <button id="btn-redo" title="Redo (Ctrl or Command + Shift + Z)">Redo</button>
+            <button id="btn-undo" aria-label="Undo source edit" title="Undo the last source edit (Ctrl or Command + Z in the editor)">Undo</button>
+            <button id="btn-redo" aria-label="Redo source edit" title="Redo a source edit (Ctrl or Command + Shift + Z in the editor)">Redo</button>
             <button id="btn-hide-source" class="ghost" title="Hide the source panel to give the map the full width">Hide ‹</button>
           </div>
         </div>
@@ -134,11 +134,14 @@ const asset = (path: string) => `${base}playground/${path}`;
             <button class="mode-btn" data-mode="add-edge" aria-pressed="false" title="Click a source station, then a target, to connect them">Connect</button>
             <button id="btn-add-section" title="Add a new section">Add section</button>
             <button class="mode-btn" data-mode="free-edit" aria-pressed="false" title="Move the drawn layout by hand without changing the source">Free edit</button>
+            <select id="element-select" class="element-select" aria-label="Select a station or section" title="Select a station or section from the keyboard">
+              <option value="">Find element…</option>
+            </select>
             <span id="free-edit-bar" class="free-edit-bar hidden">
               <span class="sep"></span>
               <span id="free-edit-count" class="muted small">0 hand edits</span>
-              <button id="btn-free-undo" title="Undo the last hand edit" disabled>Undo</button>
-              <button id="btn-free-redo" title="Redo a hand edit" disabled>Redo</button>
+              <button id="btn-free-undo" aria-label="Undo hand edit" title="Undo the last hand edit" disabled>Undo</button>
+              <button id="btn-free-redo" aria-label="Redo hand edit" title="Redo a hand edit" disabled>Redo</button>
               <button id="btn-free-reset" title="Clear every hand edit and show the engine's layout" disabled>Reset</button>
               <button id="btn-engine-view" aria-pressed="false" title="Show the engine's layout without your hand edits, and back again; the edits are kept (E)">Engine layout</button>
               <button id="btn-fit-sections" title="Fit every section box to its content, with the engine's padding all round">Fit all boxes</button>
@@ -240,11 +243,11 @@ const asset = (path: string) => `${base}playground/${path}`;
 
         <div
           id="line-picker"
-          class="line-picker hidden"
-          role="menu"
-          aria-label="Choose a line"
-        >
-        </div>
+          class="line-picker"
+          popover="manual"
+          role="group"
+          aria-labelledby="line-picker-title"
+        ></div>
 
         <div id="boot" class="overlay">
           <div class="spinner"></div>
@@ -263,9 +266,9 @@ const asset = (path: string) => `${base}playground/${path}`;
       <button id="btn-report" class="status-action" title="Report a bug with this map">Report a problem</button>
     </div>
 
-    <div id="toast" class="hidden"></div>
+    <div id="toast" class="is-hidden" role="status" aria-atomic="true"></div>
 
-    <div id="command-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="command-title">
+    <dialog id="command-modal" class="modal-dialog" aria-labelledby="command-title">
       <div class="modal command-modal">
         <h2 id="command-title">Commands</h2>
         <label class="command-search-label" for="command-search">Search actions</label>
@@ -273,9 +276,9 @@ const asset = (path: string) => `${base}playground/${path}`;
         <div id="command-list" class="command-list" role="listbox"></div>
         <p class="command-hint">↑↓ choose · Enter run · Esc close</p>
       </div>
-    </div>
+    </dialog>
 
-    <div id="welcome-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+    <dialog id="welcome-modal" class="modal-dialog" aria-labelledby="welcome-title">
       <div class="modal welcome-modal">
         <p class="modal-kicker">nf-metro playground</p>
         <h2 id="welcome-title">Where do you want to start?</h2>
@@ -296,15 +299,9 @@ const asset = (path: string) => `${base}playground/${path}`;
         </div>
         <button id="welcome-continue" class="welcome-continue">Continue with the recovered draft</button>
       </div>
-    </div>
+    </dialog>
 
-    <div
-      id="report-modal"
-      class="modal-overlay hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="report-title"
-    >
+    <dialog id="report-modal" class="modal-dialog" aria-labelledby="report-title">
       <div class="modal">
         <h2 id="report-title">Report a bug</h2>
         <p class="muted small">
@@ -325,15 +322,9 @@ const asset = (path: string) => `${base}playground/${path}`;
           <button id="report-submit" disabled>Open GitHub issue</button>
         </div>
       </div>
-    </div>
+    </dialog>
 
-    <div
-      id="convert-modal"
-      class="modal-overlay hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="convert-title"
-    >
+    <dialog id="convert-modal" class="modal-dialog" aria-labelledby="convert-title">
       <div class="modal">
         <h2 id="convert-title">Import Nextflow DAG</h2>
         <p class="muted small">
@@ -357,15 +348,9 @@ const asset = (path: string) => `${base}playground/${path}`;
           <button id="convert-submit">Convert</button>
         </div>
       </div>
-    </div>
+    </dialog>
 
-    <div
-      id="help-modal"
-      class="modal-overlay hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="help-title"
-    >
+    <dialog id="help-modal" class="modal-dialog" aria-labelledby="help-title">
       <div class="modal help-modal">
         <h2 id="help-title">Edit tools</h2>
         <div id="help-body" class="help-body"></div>
@@ -373,15 +358,9 @@ const asset = (path: string) => `${base}playground/${path}`;
           <button id="help-close">Close</button>
         </div>
       </div>
-    </div>
+    </dialog>
 
-    <div
-      id="logo-modal"
-      class="modal-overlay hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="logo-title"
-    >
+    <dialog id="logo-modal" class="modal-dialog" aria-labelledby="logo-title">
       <div class="modal">
         <h2 id="logo-title">Attach a logo</h2>
         <p class="muted small">
@@ -427,7 +406,7 @@ const asset = (path: string) => `${base}playground/${path}`;
           <button id="logo-submit" disabled>Use this logo</button>
         </div>
       </div>
-    </div>
+    </dialog>
   </div>
 
   <!-- playground:end -->

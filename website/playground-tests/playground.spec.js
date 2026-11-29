@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const AxeBuilder = require("@axe-core/playwright").default;
 const fs = require("fs");
 const path = require("path");
 
@@ -61,7 +62,8 @@ async function replaceEditorText(source) {
 }
 
 test.beforeAll(async ({ browser }) => {
-  page = await browser.newPage();
+  // axe needs the page to come from an explicit context.
+  page = await (await browser.newContext()).newPage();
   await page.goto("/harness.html");
   await waitReady(page);
   if (await page.locator("#welcome-modal").isVisible()) {
@@ -70,7 +72,7 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async () => {
-  await page.close();
+  await page.context().close();
 });
 
 test("service worker precaches pyodide.js during install", async () => {
@@ -1879,6 +1881,106 @@ test("the command palette filters and runs keyboard-first actions", async () => 
   await expect(page.locator(".command-item")).toHaveCount(1);
   await page.keyboard.press("Enter");
   await expect(page.locator("#command-modal")).toBeHidden();
+});
+
+test("dialogs close with Escape and return focus to what opened them", async () => {
+  await loadEditMap();
+  for (const [opener, dialog] of [
+    ["#btn-report", "#report-modal"],
+    ["#btn-convert", "#convert-modal"],
+    ["#btn-edit-help", "#help-modal"],
+    ["#btn-logo", "#logo-modal"],
+    ["#btn-commands", "#command-modal"],
+  ]) {
+    await page.locator(opener).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(dialog)).toBeVisible();
+    expect(
+      await page.evaluate(
+        (d) => document.querySelector(d).contains(document.activeElement),
+        dialog,
+      ),
+    ).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(dialog)).toBeHidden();
+    await expect(page.locator(opener)).toBeFocused();
+  }
+});
+
+test("the welcome dialog closes with Escape and stays dismissed", async () => {
+  await page.evaluate(() => {
+    localStorage.removeItem("nf-metro-playground-welcome-v1");
+    showWelcomeIfNeeded();
+  });
+  await expect(page.locator("#welcome-modal")).toBeVisible();
+  await expect(page.locator("#welcome-import")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#welcome-modal")).toBeHidden();
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("nf-metro-playground-welcome-v1"),
+    ),
+  ).toBe("seen");
+});
+
+test("the line picker works from the keyboard", async () => {
+  await loadEditMap();
+  await page.locator('.mode-btn[data-mode="add-edge"]').click();
+  await page.locator('#preview [data-station-id="n1"]').first().click();
+  await page.locator('#preview [data-station-id="n3"]').first().click();
+  await expect(page.locator("#line-picker")).toBeVisible();
+  await expect(page.locator("#line-picker button").first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("#line-picker button").nth(1)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#line-picker")).toBeHidden();
+  await expect.poll(getValue).toContain("n1 -->|b| n3");
+  await page.keyboard.press("Escape");
+});
+
+test("a station or section can be selected from the keyboard", async () => {
+  await loadEditMap();
+  await page.locator("#element-select").focus();
+  await page.locator("#element-select").selectOption("section:s2");
+  await expect(page.locator("#prop-kind")).toHaveText("section");
+  await expect(page.locator("#prop-body")).toContainText("id: s2");
+  await page.locator("#element-select").selectOption("station:n1");
+  await expect(page.locator("#prop-kind")).toHaveText("station");
+  await expect(page.locator("#prop-body input").first()).toHaveValue("N1");
+  await page.evaluate(() => window.__nfMetro.select(null));
+});
+
+test("toasts are announced as status messages", async () => {
+  await expect(page.locator("#toast")).toHaveAttribute("role", "status");
+});
+
+async function axeViolations() {
+  const results = await new AxeBuilder({ page })
+    .include(".nfm-playground")
+    .exclude("#preview")
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  return results.violations.map(
+    (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+  );
+}
+
+test("the playground and its dialogs pass axe's WCAG A and AA checks", async () => {
+  await loadEditMap();
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(
+      (t) => (document.documentElement.dataset.theme = t),
+      theme,
+    );
+    expect(await axeViolations()).toEqual([]);
+    await page.locator("#btn-report").click();
+    await expect(page.locator("#report-modal")).toBeVisible();
+    expect(await axeViolations()).toEqual([]);
+    await page.keyboard.press("Escape");
+    await page.locator("#btn-map-settings").click();
+    expect(await axeViolations()).toEqual([]);
+    await closeMapSettings();
+  }
 });
 
 test("mobile switches between full-height source and preview views", async () => {
