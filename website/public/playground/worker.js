@@ -58,7 +58,7 @@ def _sync_files(files):
     """Make the sandbox hold exactly the uploaded images in *files*.
 
     *files* maps each path to an image data URI and is the whole set: a path
-    no longer in it is removed, so a placeholder takes its place. Only image
+    absent from it is removed, so a placeholder takes its place. Only image
     data URIs at paths inside the sandbox are written; anything else in an
     edits file is ignored.
     """
@@ -85,7 +85,8 @@ def _sync_files(files):
             _files[path] = uri
             _files_version += 1
 
-# Each placeholder written, by path, with the image size it was drawn for.
+# The image size each placeholder was drawn for, by path; None for the
+# default shape.
 _placeholder_sizes = {}
 _DEFAULT_PLACEHOLDER = (600, 260)
 
@@ -168,7 +169,8 @@ def _logo_placeholders(mmd, sizes):
                 and all(isinstance(n, int) and 0 < n <= 20000 for n in size)
             ):
                 size = None
-            if _placeholder_sizes.get(path, False) != size or not os.path.isfile(full):
+            stale = path not in _placeholder_sizes or _placeholder_sizes[path] != size
+            if stale or not os.path.isfile(full):
                 _write_file(path, _placeholder_png(posixpath.basename(path), size))
                 _placeholder_sizes[path] = size
             missing.append([path, size])

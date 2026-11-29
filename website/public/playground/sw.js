@@ -43,7 +43,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      // Unscoped names came from workers that shared one cache per origin.
+      // A name with no scope belongs to no current worker.
       const stale = (k) =>
         k.startsWith(CACHE_PREFIX) &&
         k !== CACHE_NAME &&

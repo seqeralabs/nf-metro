@@ -11,6 +11,8 @@ import {
   stylesheets,
 } from "../src/lib/playground-assets.mjs";
 
+const PREFIX = "playground/";
+
 export default function buildHarness() {
   const page = readFileSync(
     new URL("../src/pages/playground.astro", import.meta.url),
@@ -25,7 +27,7 @@ export default function buildHarness() {
   // site, so `${base}x` is ../x and `${base}playground/x` is x.
   const markup = match[1].replace(/\{`\$\{base\}([^`]*)`\}/g, (_, path) =>
     JSON.stringify(
-      path.startsWith("playground/") ? path.slice(11) : `../${path}`,
+      path.startsWith(PREFIX) ? path.slice(PREFIX.length) : `../${path}`,
     ),
   );
   const leftover = markup.match(/=\{[^}]*\}/);

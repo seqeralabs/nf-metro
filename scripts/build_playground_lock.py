@@ -37,11 +37,10 @@ WORKER = ROOT / "website" / "public" / "playground" / "worker.js"
 # Mocked in worker.js: native code with no WebAssembly build.
 MOCKED = {"av", "resvg-py"}
 
-# Pyodide is CPython 3.12 compiled to WebAssembly.
+# Pyodide is CPython compiled to WebAssembly; its Python version comes from
+# its lockfile (see pyodide_markers).
 PYODIDE_MARKERS = {
     **default_environment(),
-    "python_version": "3.12",
-    "python_full_version": "3.12.7",
     "sys_platform": "emscripten",
     "platform_system": "Emscripten",
     "platform_machine": "wasm32",
@@ -58,11 +57,20 @@ def pyodide_version() -> str:
     return match.group(1)
 
 
-def pyodide_packages(version: str) -> set[str]:
+def pyodide_lock(version: str) -> dict:
     url = f"https://cdn.jsdelivr.net/pyodide/{version}/full/pyodide-lock.json"
     with urllib.request.urlopen(url, timeout=60) as response:
-        lock = json.load(response)
-    return {canonicalize_name(name) for name in lock["packages"]}
+        return json.load(response)
+
+
+def pyodide_markers(lock: dict) -> dict[str, str]:
+    full = lock["info"]["python"]
+    return {
+        **PYODIDE_MARKERS,
+        "python_full_version": full,
+        "python_version": ".".join(full.split(".")[:2]),
+        "extra": "",
+    }
 
 
 def wheel_requirements(wheel: Path) -> list[str]:
@@ -72,12 +80,14 @@ def wheel_requirements(wheel: Path) -> list[str]:
     return headers.get_all("Requires-Dist") or []
 
 
-def runtime_pins(requirements: list[str], bundled: set[str]) -> list[str]:
+def runtime_pins(requirements: list[str], lock: dict) -> list[str]:
+    bundled = {canonicalize_name(name) for name in lock["packages"]}
+    markers = pyodide_markers(lock)
     pins: dict[str, str] = {}
     pending = [Requirement(r) for r in requirements]
     while pending:
         req = pending.pop()
-        if req.marker and not req.marker.evaluate({**PYODIDE_MARKERS, "extra": ""}):
+        if req.marker and not req.marker.evaluate(markers):
             continue
         name = canonicalize_name(req.name)
         if name in pins or name in MOCKED or name in bundled:
@@ -96,7 +106,7 @@ def main() -> None:
     index = json.loads(args.index.read_text())
     wheel = args.index.parent / index["wheel"]
     index["pinned"] = runtime_pins(
-        wheel_requirements(wheel), pyodide_packages(pyodide_version())
+        wheel_requirements(wheel), pyodide_lock(pyodide_version())
     )
     args.index.write_text(json.dumps(index, indent=2) + "\n")
     print(f"pinned {len(index['pinned'])} packages -> {args.index}")

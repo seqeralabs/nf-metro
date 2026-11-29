@@ -21,8 +21,8 @@ async function openMapSettings() {
   await page.evaluate(() => {
     window.__nfMetro.setMode("select");
     window.__nfMetro.select(null);
-    if (document.getElementById("map-settings").classList.contains("hidden"))
-      document.getElementById("btn-map-settings").click();
+    const toggle = document.getElementById("btn-map-settings");
+    if (toggle.getAttribute("aria-pressed") !== "true") toggle.click();
   });
 }
 

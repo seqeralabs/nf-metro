@@ -74,9 +74,7 @@ function decodeLogoSizes(text) {
         Number(match[2]),
         Number(match[3]),
       ];
-    } catch (_) {
-      // A path that is not valid percent-encoding is skipped.
-    }
+    } catch (_) {}
   }
   return acceptedLogoSizes(sizes);
 }
@@ -84,6 +82,9 @@ function decodeLogoSizes(text) {
 const imageSizes = new Map();
 
 function imageSize(uri) {
+  const current = new Set(Object.values(logoFiles));
+  for (const key of imageSizes.keys())
+    if (!current.has(key)) imageSizes.delete(key);
   if (!imageSizes.has(uri)) {
     imageSizes.set(
       uri,
@@ -106,10 +107,9 @@ function imageSize(uri) {
 // The size of each logo the map names by path: measured from the uploaded
 // file when there is one, else as an earlier link reported it.
 async function mapLogoSizes() {
-  const sizes = {};
+  const sizes = placeholderSizes();
   for (const path of logoDirectivePaths()) {
-    const measured = logoFiles[path] ? await imageSize(logoFiles[path]) : null;
-    const size = measured || (!logoFiles[path] && logoSizes[path]);
+    const size = logoFiles[path] && (await imageSize(logoFiles[path]));
     if (size) sizes[path] = size;
   }
   return acceptedLogoSizes(sizes);
@@ -838,13 +838,12 @@ function handleRenderFailure({ id, error, fatal }) {
   if (id !== renderInFlight) return;
   renderInFlight = 0;
   renderQueued = false;
-  el("preview").classList.remove("rendering");
-  el("route-layout").classList.remove("active");
+  settleRenderQueue();
   el("route-layout").classList.add("error");
   el("stale-preview").classList.toggle("hidden", !lastSvg);
   if (pendingGestures.length) {
     pendingGestures = [];
-    gestureWaiters.splice(0).forEach((resolve) => resolve(freeEdits));
+    releaseGestureWaiters();
     updateFreeEditStatus();
   }
   setRenderStatus("Render failed", "error");
@@ -864,11 +863,9 @@ function handleRenderFailure({ id, error, fatal }) {
 function handleRenderResult({ id, result: res, duration }) {
   if (id !== renderInFlight) return;
   renderInFlight = 0;
-  // A newer render is queued: draw this one, but report only the newer one.
-  const stillRendering = renderQueued;
   el("stale-preview").classList.toggle(
     "hidden",
-    stillRendering || res.ok || !lastSvg,
+    renderQueued || res.ok || !lastSvg,
   );
   if (res.svg) {
     lastSvg = res.svg;
@@ -878,8 +875,9 @@ function handleRenderResult({ id, result: res, duration }) {
   }
   const warnings =
     res.warnings && res.warnings.length ? res.warnings.join("\n\n") : "";
-  if (stillRendering) {
-    // A newer render is on its way; only its outcome is reported.
+  // With a newer render queued, this one is drawn but only that one reports.
+  if (renderQueued) {
+    // Status and errors wait for it.
   } else if (!res.ok) {
     const parts = warnings ? [warnings, res.error] : [res.error];
     showError(friendlyRenderError(parts.join("\n\n")), "error");
@@ -922,12 +920,18 @@ function selectionCommands() {
     group: `Select ${kind}`,
     run: () => selectFromKeyboard(kind, id),
   });
+  const sectionNames = new Map(sectionBlocks().map((b) => [b.id, b.name]));
+  const stationLabels = new Map();
+  for (const line of docLines()) {
+    const m = !HAS_ARROW.test(line) && line.match(STATION_LABEL_RE);
+    if (m && !stationLabels.has(m[1])) stationLabels.set(m[1], m[2].trim());
+  }
   return [
     ...Object.keys(geo.sections).map((id) =>
-      named("section", id, (findSectionBlock(id)?.name || "").trim()),
+      named("section", id, (sectionNames.get(id) || "").trim()),
     ),
     ...Object.keys(geo.stations).map((id) =>
-      named("station", id, stationLabel(id)),
+      named("station", id, stationLabels.get(id)),
     ),
   ];
 }
@@ -938,12 +942,8 @@ function selectFromKeyboard(kind, id) {
     if (editMode !== "select") setMode("select");
     setSelection({ kind, id });
   }
-  const panel = el("prop-panel");
-  (
-    panel.querySelector(
-      "#prop-body input, #prop-body select, #prop-body button",
-    ) || el("prop-close")
-  ).focus();
+  const target = el("prop-body").querySelector("input, select, button");
+  (target || el("prop-close")).focus();
 }
 
 /* --------------------------------- zoom -------------------------------- */
@@ -1246,10 +1246,8 @@ function refreshLineOrder() {
   restoreLaneFocus(box);
 }
 
-// CodeMirror folds consecutive changes sharing an origin that starts with
-// "*" into one undo step, so a whole drag in the picker undoes at once.
-function setLineColor(lineId, hex, origin = "*line-colour") {
-  const def = parseLineDefs().find((d) => d.id === lineId);
+function setLineColor(lineId, hex, origin) {
+  const def = lineDef(lineId);
   if (!def) return;
   const text = editor.getLine(def.line);
   editor.replaceRange(
@@ -1264,7 +1262,9 @@ function setLineColor(lineId, hex, origin = "*line-colour") {
 let colorDrags = 0;
 
 // A colour picker fires `input` continuously while dragged; the source is
-// rewritten at most every 100 ms, and `change` ends the drag's undo step.
+// rewritten at most every 100 ms. CodeMirror folds consecutive changes whose
+// shared origin starts with "*" into one undo step, so each drag (ended by
+// `change`) undoes at once.
 function wireColorInput(input, lineId) {
   let origin = `*line-colour-${++colorDrags}`;
   const apply = throttle(() => setLineColor(lineId, input.value, origin), 100);
@@ -1390,13 +1390,13 @@ function findStationDecl(id) {
   return -1;
 }
 
+const STATION_LABEL_RE = /^\s*([A-Za-z0-9_]+)\s*[[({]+(.*?)[\])}]+\s*$/;
+
 function stationLabel(id) {
   const n = findStationDecl(id);
   if (n < 0) return id;
-  const m = editor
-    .getLine(n)
-    .match(/^\s*[A-Za-z0-9_]+\s*[[({]+(.*?)[\])}]+\s*$/);
-  return m ? m[1].trim() : id;
+  const m = editor.getLine(n).match(STATION_LABEL_RE);
+  return m ? m[2].trim() : id;
 }
 
 function existingIds() {
@@ -1795,7 +1795,8 @@ function reapplySelection() {
     }
   }
   highlightSelection();
-  renderPropPanel();
+  // Free edit refreshes the panel once its geometry is in (onFreeEditRender).
+  if (editMode !== "free-edit") renderPropPanel();
 }
 
 function highlightSelection() {
@@ -2406,7 +2407,8 @@ function edgeRow(edge, lineId, defs) {
       select.append(opt);
     });
     select.addEventListener("change", () => {
-      if (lineNo() >= 0) reassignEdgeLine(lineNo(), select.value);
+      const n = lineNo();
+      if (n >= 0) reassignEdgeLine(n, select.value);
     });
     row.append(select);
   }
@@ -2423,7 +2425,8 @@ function edgeRow(edge, lineId, defs) {
   del.textContent = "×";
   del.title = "Delete edge";
   del.addEventListener("click", () => {
-    if (lineNo() >= 0) deleteEdge(lineNo());
+    const n = lineNo();
+    if (n >= 0) deleteEdge(n);
   });
   row.append(del);
   return row;
@@ -2455,7 +2458,7 @@ function currentGrid(id) {
 }
 
 const renameLine = asOneEdit(function renameLine(lineId, name) {
-  const def = parseLineDefs().find((d) => d.id === lineId);
+  const def = lineDef(lineId);
   if (!def) return;
   replaceLine(
     def.line,
@@ -2662,6 +2665,10 @@ function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+function releaseGestureWaiters() {
+  gestureWaiters.splice(0).forEach((resolve) => resolve(freeEdits));
+}
+
 function sendGesture(gesture) {
   const gestures = Array.isArray(gesture) ? gesture : [gesture];
   if (!gestures.length) return Promise.resolve(freeEdits);
@@ -2769,7 +2776,7 @@ function discardFreeEdits() {
   freeEdits = [];
   editsAnchor = null;
   pendingGestures = [];
-  gestureWaiters.splice(0).forEach((resolve) => resolve(freeEdits));
+  releaseGestureWaiters();
   editUndo = [];
   editRedo = [];
   freeSelected = [];
@@ -2808,9 +2815,7 @@ function onFreeEditRender(id, res) {
     toast("That edit could not be drawn; it was dropped.");
   }
   pendingGestures.splice(0, sent);
-  if (!pendingGestures.length) {
-    gestureWaiters.splice(0).forEach((resolve) => resolve(freeEdits));
-  }
+  if (!pendingGestures.length) releaseGestureWaiters();
   freeSelected = freeSelected.filter((s) => geometryEntry(s.kind, s.id));
   updateFreeEditStatus();
   drawOverlay();
@@ -4248,9 +4253,8 @@ function laneControl(bundle) {
 }
 
 // A reorderable list of line ids (drag a row, or use its arrows); `onOrder`
-// receives the whole new order.
-// Handlers read the order from the rows themselves, which the panel patch
-// keeps current.
+// receives the whole new order. Handlers read the order from the rows
+// themselves, which the panel patch keeps current.
 function orderList(order, onOrder, { before, after, flip, current } = {}) {
   const wrap = document.createElement("div");
   wrap.className = "lane-list";
@@ -4262,11 +4266,11 @@ function orderList(order, onOrder, { before, after, flip, current } = {}) {
     next.splice(to, 0, ...next.splice(from, 1));
     onOrder(next);
   };
-  const step = (row, by, direction) => {
+  const step = (row, by) => {
     const from = rows().indexOf(row);
     laneFocus = {
       line: row.dataset.line,
-      direction,
+      direction: by < 0 ? "up" : "down",
       from,
       list: wrap.closest("#prop-body, #line-order-list")?.id,
     };
@@ -4290,12 +4294,12 @@ function orderList(order, onOrder, { before, after, flip, current } = {}) {
     name.className = "lane-name";
     name.textContent = line;
     const up = laneButton("↑", `Move this line one place ${before}`, () =>
-      step(row, -1, "up"),
+      step(row, -1),
     );
     up.dataset.direction = "up";
     up.disabled = i === 0;
     const down = laneButton("↓", `Move this line one place ${after}`, () =>
-      step(row, 1, "down"),
+      step(row, 1),
     );
     down.dataset.direction = "down";
     down.disabled = i === order.length - 1;
@@ -4352,8 +4356,12 @@ function restoreLaneFocus(container) {
   laneFocus = null;
 }
 
+function lineDef(lineId) {
+  return parseLineDefs().find((d) => d.id === lineId);
+}
+
 function lineColor(lineId) {
-  const def = parseLineDefs().find((d) => d.id === lineId);
+  const def = lineDef(lineId);
   return def ? expandHex(def.color) : null;
 }
 
@@ -4838,13 +4846,7 @@ async function b64urlDecodeGz(b64) {
     }
     chunks.push(value);
   }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return strictUtf8.decode(bytes);
+  return strictUtf8.decode(await new Blob(chunks).arrayBuffer());
 }
 
 // The map a link's hash carries, or null when it carries none. Throws when
@@ -4900,8 +4902,7 @@ async function compressedShareUrl(source = editor.getValue()) {
 // Logos uploaded for a repo path stay in this browser; a link carries only
 // the path, so the recipient sees a placeholder.
 function logoShareNote() {
-  const paths = (readDirective("logo") || "").split("|").map((p) => p.trim());
-  return paths.some((p) => p && logoFiles[p])
+  return logoDirectivePaths().some((p) => logoFiles[p])
     ? ". Uploaded logos are not in links (recipients see a same-size placeholder); Save → Map with hand edits keeps them."
     : "";
 }
@@ -5486,7 +5487,7 @@ function wireDialogs() {
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog) dialog.close();
     });
-    // Unless what the dialog did moved focus on purpose.
+    // Focus goes back only if the dialog's action left it unclaimed.
     dialog.addEventListener("close", () => {
       const back = dialogReturnFocus.get(dialog);
       dialogReturnFocus.delete(dialog);
@@ -5505,6 +5506,8 @@ function wireDialogs() {
 }
 
 let commandSelection = 0;
+// The actions, built once each time the palette opens.
+let commandList = [];
 
 function commandActions() {
   return [
@@ -5546,7 +5549,7 @@ function commandActions() {
 
 function visibleCommands() {
   const query = el("command-search").value.trim().toLowerCase();
-  return commandActions().filter(({ label, group }) =>
+  return commandList.filter(({ label, group }) =>
     `${label} ${group}`.toLowerCase().includes(query),
   );
 }
@@ -5570,13 +5573,20 @@ function renderCommands() {
         textContent: action.group,
       }),
     );
-    button.addEventListener("mouseenter", () => {
-      commandSelection = index;
-      renderCommands();
-    });
+    button.addEventListener("mouseenter", () => highlightCommand(index));
     button.addEventListener("click", () => runCommand(action));
     list.append(button);
   });
+}
+
+function highlightCommand(index) {
+  commandSelection = index;
+  el("command-list")
+    .querySelectorAll(".command-item")
+    .forEach((item, i) => {
+      item.classList.toggle("selected", i === index);
+      item.setAttribute("aria-selected", String(i === index));
+    });
 }
 
 function runCommand(action = visibleCommands()[commandSelection]) {
@@ -5586,6 +5596,7 @@ function runCommand(action = visibleCommands()[commandSelection]) {
 }
 
 function openCommands() {
+  commandList = commandActions();
   commandSelection = 0;
   el("command-search").value = "";
   renderCommands();
@@ -5600,12 +5611,10 @@ function handleCommandKeys(event) {
   const actions = visibleCommands();
   if (event.key === "ArrowDown") {
     event.preventDefault();
-    commandSelection = Math.min(actions.length - 1, commandSelection + 1);
-    renderCommands();
+    highlightCommand(Math.min(actions.length - 1, commandSelection + 1));
   } else if (event.key === "ArrowUp") {
     event.preventDefault();
-    commandSelection = Math.max(0, commandSelection - 1);
-    renderCommands();
+    highlightCommand(Math.max(0, commandSelection - 1));
   } else if (event.key === "Enter") {
     event.preventDefault();
     runCommand(actions[commandSelection]);
