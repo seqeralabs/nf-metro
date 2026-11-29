@@ -15,6 +15,65 @@ history.
 
 ## [Unreleased]
 
+### Added
+
+- Playground **Free edit** mode: drag section boxes, stations, ports,
+  junctions, the legend and any stretch of line, and reorder a bundle's
+  lanes, without changing the source. Edits keep the map's rules (45-degree
+  angles, parallel bundles, symmetric fans). **Fit box to content**,
+  **Fit all boxes** and **Fit canvas** tidy the result, and **Engine layout**
+  (`E`) flips to the map without the edits and back. Edits survive theme
+  changes and are kept in drafts, share links and exports.
+- **Save → Map with hand edits (.json)** writes one `.edits.json` file with
+  the map, its net edits and any uploaded logos. **Open** reads it back.
+- `nf-metro render map.edits.json` renders an edits file.
+  `nf-metro render --edits FILE` applies one to a map.
+  `nf-metro check-edits FILE` reports which edits the engine reproduces.
+- Playground grid dragging: in Select mode, drag a section to another grid
+  cell (or onto an occupied one to swap) and drag its right or bottom edge to
+  set its span. Each drag writes a `%%metro grid:` directive.
+- Playground line order: drag lines into a new order from a selected line or
+  **Map settings**. This reorders the `%%metro line:` directives.
+- The **Logo** dialog takes the logo's path in your repo. The map keeps that
+  path while the preview shows the uploaded image (or a placeholder).
+- Playground layout: one editing toolbar above the map, map settings in the
+  side panel, **Save** and **Export** menus, a help dialog (`?`), and a full
+  window mode (**⤢**, or `?full=1` in the link). With no `%%metro mode:`, the
+  Mode setting is **auto** and the map follows the site's light or dark theme.
+- Drawn routes carry `data-route-id` (`<source>-><target>:<line>`); the
+  driver contract is `1.1`.
+- Playground share links carry the pixel size of each uploaded logo they
+  leave out, so the recipient's placeholder takes the logo's shape.
+- Playground command palette (`Ctrl`/`Cmd` + `K`) lists every station and
+  section: choosing one selects it and moves focus into its panel, so the
+  selection is reachable from the keyboard.
+
+### Fixed
+
+- Playground: opening a share link keeps the draft it replaces, with its
+  hand edits, in **Recent**; a malformed or oversized link says so instead
+  of stopping the page.
+- Playground: a burst of edits (typing, colour dragging, held arrow keys)
+  runs one render at a time instead of queueing dozens, and a render the
+  worker fails on offers **Retry** instead of hanging free-edit undo.
+- Playground: the selection panel keeps focus and half-typed values across
+  renders.
+- Playground: a map's own `%%metro style:` renders as written, including
+  `transparent`, theme stacks and theme files.
+- Playground: each graphical edit is one undo step, and names containing `$`
+  are written literally.
+- Playground: dialogs are native modal dialogs (Escape closes, focus
+  returns), the line picker works from the keyboard, toasts and errors are
+  announced politely, and form fields and small accent text meet WCAG
+  contrast.
+- Playground: touch scrolling works outside drag targets, the status bar
+  shows, and the zoom controls are no longer hidden behind the side panel.
+- Playground: docs versions no longer evict each other's cached runtime,
+  the runtime installs the dependency wheels the docs build pinned and
+  ships beside its own (so it no longer waits on PyPI to start), and
+  the page loads its scripts with a build hash, CodeMirror with SRI, and
+  under a Content Security Policy.
+
 ---
 
 ## [3.0.0] — 2026-11-25

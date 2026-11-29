@@ -577,11 +577,14 @@ def _build_metrics_html(
 # The renderer stamps its own version into the attribution watermark, so a
 # version bump alone makes every SVG differ while the drawing stays the same.
 _WATERMARK_VERSION_RE = re.compile(rb"(created with nf-metro )v[^<]*")
+# Route ids name routes by topology; a change in them alone draws nothing new.
+_ROUTE_ID_RE = re.compile(rb' data-route-id="[^"]*"')
 
 
 def _comparable_bytes(path: Path) -> bytes:
-    """*path*'s bytes with the watermark version masked, for change detection."""
-    return _WATERMARK_VERSION_RE.sub(rb"\1v", path.read_bytes())
+    """*path*'s bytes with the watermark version and route ids masked."""
+    content = _WATERMARK_VERSION_RE.sub(rb"\1v", path.read_bytes())
+    return _ROUTE_ID_RE.sub(b"", content)
 
 
 _TOGGLE_BAR = (

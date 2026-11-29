@@ -138,7 +138,7 @@ The embed snippet scopes CSS under a per-render hash (`.nfmm-<sha1[:8]>`) so mul
 
 ## Manifest (`manifest.py`)
 
-Plan construction maps the final render geometry onto the [embedded-manifest standard](/nf-metro/manifest/): stations become nodes, sections become groups, and visual regions (section bboxes) become regions.
+Plan construction maps the final render geometry onto the [embedded-manifest standard](/nf-metro/manifest/): stations become nodes, lines become groups, and sections become regions (by id and label; the manifest carries no section boxes).
 The manifest is serialized to JSON and injected as a `<metadata>` element inside the SVG, keyed by `MANIFEST_ELEMENT_ID`.
 
 The tool-neutral serialization and deserialization logic lives in `nf_metro.manifest`, a dependency-free package built to be lifted into its own distribution.

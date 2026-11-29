@@ -5,6 +5,7 @@ const path = require("path");
 // so timeouts are generous and tests run serially against one shared page.
 module.exports = defineConfig({
   testDir: __dirname,
+  globalSetup: "./build-harness.mjs",
   fullyParallel: false,
   workers: 1,
   timeout: 200_000,
@@ -19,10 +20,9 @@ module.exports = defineConfig({
     command: "python3 -m http.server 8765",
     // Serve from public/playground/ so wheels/ and examples.json are reachable
     // at their relative paths (app.js resolves them against the page URL).
-    // harness.html is a standalone test fixture; the deployed site uses the
-    // Astro page at website/src/pages/playground.astro instead.
+    // harness.html is generated there from the Astro page by globalSetup.
     cwd: path.join(__dirname, "..", "public", "playground"),
-    url: "http://127.0.0.1:8765/harness.html",
+    url: "http://127.0.0.1:8765/app.js",
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
   },
