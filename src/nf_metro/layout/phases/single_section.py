@@ -803,8 +803,10 @@ def _resolve_station_collisions(
     secondary axis by one spacing unit, repeating until the cell is unique.
 
     The helpers in *lanes* hold a bypass request's lane, whose slot was
-    planned on the tracks: they keep it, and a later station that collides
-    with one moves instead.
+    planned on the tracks.  One between two other stations of its column is
+    their peer and spreads with them; one beyond them is margin round the
+    column and keeps its slot, so a later station that collides with it moves
+    instead.
     """
     frame = AxisFrame.for_direction(section.direction, x_spacing, y_spacing)
     primary, secondary = frame.primary, frame.secondary
@@ -843,11 +845,18 @@ def _resolve_station_collisions(
         # bypass-V helpers carrying one tight exit-bound bundle may stack on a
         # single track (the offset engine spreads their lines by track_gap),
         # but a bypass-V and a real marker, or two real markers, may not.
+        others = [secondary.get(s) for s in stations if s.id not in lanes]
+        held = {
+            s.id
+            for s in stations
+            if s.id in lanes
+            and not (others and min(others) < secondary.get(s) < max(others))
+        }
         used: list[tuple[float, bool]] = []
         for s in stations:
             pos = secondary.get(s)
             s_is_v = is_bypass_v(s.id)
-            while s.id not in lanes and any(
+            while s.id not in held and any(
                 abs(pos - u) < secondary.step - EPS and not (s_is_v and u_is_v)
                 for u, u_is_v in used
             ):
