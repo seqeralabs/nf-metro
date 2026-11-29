@@ -6,7 +6,7 @@ import math
 from collections import defaultdict, deque
 from collections.abc import Iterable, Iterator
 
-from nf_metro.layout.bypass_requests import section_seats
+from nf_metro.layout.bypass_requests import SeatKind, section_seats
 from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
 )
@@ -1450,9 +1450,12 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
             if st is None or st.off_track:
                 continue
             cols[round(st.x, 3)].append(sid)
-        looped = {
-            seat.column_anchor for seat in section_seats(graph, section.id).values()
-        }
+        # Stage 1.1 seated a ROW loop's lane as one of the section's rows, so
+        # re-fanning a column about the trunk would split the rows it spans.
+        seats = section_seats(graph, section.id).values()
+        if any(seat.kind is SeatKind.ROW for seat in seats):
+            continue
+        looped = {seat.column_anchor for seat in seats}
 
         def _has_pred(sid: str) -> bool:
             return bool(graph.edges_to(sid))

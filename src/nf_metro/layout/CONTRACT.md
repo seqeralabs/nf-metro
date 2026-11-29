@@ -370,10 +370,12 @@ of every pass, so each pass decides afresh.
   tracks (not ports, not off-track, not `__bypass_` helpers).  Its lane is a
   row other content contends for, so it is an ordinary station from Stage 1.1
   on: it joins the subgraph, `graph.stations` and the edges there, and every
-  stage moves it like any station.  Two rules are keyed on it: in the Stage
+  stage moves it like any station.  Three rules are keyed on it: in the Stage
   1.1 collision pass it and its lane anchor keep their planned slots unless
-  other stations of their cell group lie on both sides, and it rides the Stage
-  1.2 row grid without making its layer multi-station (`row_helpers`).
+  other stations of their cell group lie on both sides, it rides the Stage
+  1.2 row grid without making its layer multi-station (`row_helpers`), and
+  Stage 6.7 (`_recenter_full_bundle_columns`) re-fans no column of its
+  section, whose rows Stage 1.1 seated with the loop's lane among them.
 - `MARGIN`: the helper's track lies beyond them.  It is no station during
   layout: absent from the subgraph, `graph.stations`, the section's
   `station_ids`, the edges and the canonical trace, which keep the authored
@@ -390,8 +392,8 @@ of every pass, so each pass decides afresh.
   - Exit carriers (`_in_section_exit_carriers`, read at Stage 4.8a and by
     `flow_exit_carrier_anchor`): a feed through a loop counts as its lane
     anchor.
-  - Stage 6.7 (`_recenter_full_bundle_columns`): a column anchor with a loop
-    holds its seated order.
+  - Stage 6.7 (`_recenter_full_bundle_columns`): a column anchor with a
+    MARGIN loop holds its seated order.
   - The box sizers (`_predict_section_content_bottom`,
     `_section_content_hug_top`, `_section_band_is_empty`): the loop's lane,
     its lines' reach on that lane (their offsets on the lane anchor's row) and
