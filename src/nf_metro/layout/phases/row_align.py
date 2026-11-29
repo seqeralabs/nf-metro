@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 from nf_metro.layout.bypass_requests import row_helpers
 from nf_metro.layout.constants import (
+    COORD_TOLERANCE_FINE,
     MIN_PORT_STATION_GAP,
     PERP_PORT_EDGE_INSET,
     SAME_COORD_TOLERANCE,
@@ -39,7 +40,7 @@ from nf_metro.layout.phases._common import (
     flow_exit_carrier_anchor,
     iter_stacked_rows_in_rowspan_band,
 )
-from nf_metro.layout.phases.bbox import level_group_anchor_edges
+from nf_metro.layout.phases.bbox import level_group_anchor_edges, row_flush_tops
 from nf_metro.layout.phases.ports import _internal_station_ys, _set_port_y
 from nf_metro.layout.phases.single_section import (
     _multiline_label_padding,
@@ -544,10 +545,11 @@ def _top_align_row_sections(graph: MetroGraph, rows: set[int] | None = None) -> 
         for group in groups:
             if len(group) < 2:
                 continue
-            min_top = min(s.bbox_y for s in group)
+            tops = row_flush_tops(graph, group)
+            min_top = min(tops.values())
             for section in group:
-                delta = section.bbox_y - min_top
-                if delta <= 0:
+                delta = tops[section.id] - min_top
+                if delta <= COORD_TOLERANCE_FINE:
                     continue
                 shift_section(graph, section, dy=-delta)
 
@@ -608,7 +610,9 @@ def _top_align_row_bboxes_only(
     for group in _row_contiguous_column_groups(graph):
         if rows is not None and group[0].grid_row not in rows:
             continue
-        level_group_anchor_edges(graph, group, "y", 1.0)
+        level_group_anchor_edges(
+            graph, group, "y", 1.0, anchors=row_flush_tops(graph, group)
+        )
 
 
 def _packed_row_header_groups(graph: MetroGraph) -> list[list[Section]]:

@@ -407,6 +407,10 @@ decides afresh.
     `_section_content_hug_top`, `_section_band_is_empty`): the loop's lane,
     its lines' reach on that lane (their offsets on the lane anchor's row) and
     the curve clearance lie inside the box.
+  - The Stage 4.7 and 5.3 row flushes (`row_flush_tops`): a box a loop holds
+    above its content stands in its row's header line at the top its content
+    alone would take, so the flush neither lifts a row-mate to the loop's band
+    nor undoes the Stage 6.15a hug that lowers a row-mate's empty band below it.
 
 **Materialisation.**  `seat_margin_helpers` runs once per pass at Stage 6.18a,
 after the last stage that moves a station within its row.  Each MARGIN helper
