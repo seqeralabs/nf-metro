@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import math
 
-from nf_metro.layout.bypass_requests import resolve_section_bypass_requests
+from nf_metro.layout.bypass_requests import (
+    carry_request_helpers,
+    record_request_helper_seats,
+    resolve_section_bypass_requests,
+)
 from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
     ENTRY_SHIFT_LR,
@@ -474,6 +478,8 @@ def _layout_single_section(
         )
         frame.secondary.set(station, rank * rank_step)
 
+    record_request_helper_seats(graph, sub, requested)
+
     # Resolve same-cell station collisions: two stations on the same line
     # priority can land on identical (x,y) when the track allocator collapses
     # distinct line tracks at a layer with only one occupant per line.
@@ -482,16 +488,18 @@ def _layout_single_section(
     _seat_fan_in_branches_on_lane_side(sub, graph, frame, priority_lane_sign)
 
     apply_planned_fans_to_section_subgraph(graph, sub, section)
+    carry_request_helpers(graph, sub.stations)
 
-    # Normalize Y so minimum is 0 (raw tracks can be negative)
-    _normalize_min(sub, axis="y")
+    # Normalize Y so minimum is 0 (raw tracks can be negative).  A request
+    # helper is margin round its column, not part of the section's frame.
+    _normalize_min(sub, axis="y", exclude=requested.helper_ids)
 
     # RL runs the primary axis in reverse: mirror it so layer 0 is at the far end.
     if frame.primary_sign < 0:
         _mirror_primary(sub, frame.primary)
 
     # Normalize local X so leftmost station is at x=0
-    _normalize_min(sub, axis="x")
+    _normalize_min(sub, axis="x", exclude=requested.helper_ids)
 
     # Ensure minimum inner extent so stations sit on visible track
     _enforce_min_extent(sub, section, x_spacing, y_spacing)
@@ -509,8 +517,15 @@ def _layout_single_section(
     real_for_bbox = [s for s in sub.stations.values() if not is_bypass_v(s.id)]
     if not real_for_bbox:
         real_for_bbox = list(sub.stations.values())
-    bypass_v_ys = [s.y for s in sub.stations.values() if is_bypass_v(s.id)]
-    bypass_v_xs = [s.x for s in sub.stations.values() if is_bypass_v(s.id)]
+    # A request helper is margin: its slot lies inside the section padding, so
+    # it does not grow the box that placement and top alignment read.
+    margin_vs = [
+        s
+        for s in sub.stations.values()
+        if is_bypass_v(s.id) and s.id not in requested.helper_ids
+    ]
+    bypass_v_ys = [s.y for s in margin_vs]
+    bypass_v_xs = [s.x for s in margin_vs]
     xs = [s.x for s in real_for_bbox]
     ys = [s.y for s in real_for_bbox]
     extra_label_h = _multiline_label_padding(sub)
@@ -937,9 +952,14 @@ def _angled_label_bottom_padding(sub: MetroGraph, label_angle: float) -> float:
     )
 
 
-def _normalize_min(sub: MetroGraph, axis: str) -> None:
-    """Shift all stations so the minimum coordinate on the given axis is 0."""
-    vals = [getattr(s, axis) for s in sub.stations.values()]
+def _normalize_min(
+    sub: MetroGraph, axis: str, exclude: frozenset[str] = frozenset()
+) -> None:
+    """Shift all stations so the minimum coordinate on the given axis is 0.
+
+    Stations in *exclude* move with the rest but do not set the minimum.
+    """
+    vals = [getattr(s, axis) for sid, s in sub.stations.items() if sid not in exclude]
     if vals:
         min_val = min(vals)
         if min_val != 0:

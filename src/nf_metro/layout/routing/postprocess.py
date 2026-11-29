@@ -882,6 +882,9 @@ def _apply_station_moves(
     diagonal can both be candidates, and each alone may leave the room that
     both together would take.
 
+    A helper a bypass request seated belongs to the column of the station it
+    skips, so it is never moved.
+
     The X-target is recorded in ``moves`` (a request the render path applies);
     the routes bounding the station are adjusted here, since those are routing
     output.  ``graph.stations`` is left untouched so routing is placement-pure.
@@ -893,6 +896,8 @@ def _apply_station_moves(
         out_routes,
         flat_out,
     ) in candidates.items():
+        if sid in graph._bypass_request_state.helper_ids:
+            continue
         station = graph.stations[sid]
         seated = fan_room.seat(graph, sid, new_x, moves)
         if seated is None:

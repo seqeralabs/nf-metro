@@ -17,7 +17,8 @@ reader that runs before track assignment ever sees a helper.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 from nf_metro.layout.constants import LINE_GAP
@@ -30,6 +31,7 @@ from nf_metro.parser.model import (
     PortSide,
     Section,
     Station,
+    is_bypass_v,
 )
 from nf_metro.parser.route_topology import (
     ResolvedAuthoredEdge,
@@ -51,11 +53,16 @@ class _Chain:
 
 @dataclass(frozen=True)
 class SectionBypassHelpers:
-    """The helpers one section's requests resolved to, with their seats."""
+    """The helpers one section's requests resolved to.
+
+    ``anchors`` names the station each helper skips, whose column it sits in;
+    ``lane_anchors`` the station whose track the helper's lane is offset from.
+    """
 
     helper_ids: frozenset[str]
     anchors: Mapping[str, str]
-    offsets: Mapping[str, float]
+    lane_anchors: Mapping[str, str]
+    flow_on_x: bool
 
 
 def withdraw_bypass_requests(graph: MetroGraph) -> None:
@@ -152,6 +159,11 @@ def _contracted_edges(
                 seen.add(hop)
                 out.append(Edge(hop.source, hop.target, hop.line_id))
     return out
+
+
+def _path(request: BypassRequest) -> list[str]:
+    """The nodes the request's edge runs through before any of its helpers."""
+    return [request.source, *request.chain, request.target]
 
 
 def _flow_sides(direction: str) -> tuple[PortSide, PortSide]:
@@ -332,15 +344,17 @@ def resolve_section_bypass_requests(
     requests = [
         r
         for r in graph.bypass_requests
-        if r.section_id == section.id and (r.source, r.target, r.line_id) in present
+        if r.section_id == section.id
+        and all((a, b, r.line_id) in present for a, b in zip(_path(r), _path(r)[1:]))
     ]
     if not requests or not tracks:
-        return SectionBypassHelpers(frozenset(), {}, {})
+        return SectionBypassHelpers(frozenset(), {}, {}, True)
     state = graph._bypass_request_state
 
     helper_of: dict[tuple[int, float], str] = {}
     helper_track: dict[str, float] = {}
     helper_anchor: dict[str, str] = {}
+    helper_lane_anchor: dict[str, str] = {}
     helper_lines: dict[str, list[str]] = defaultdict(list)
     chains: list[_Chain] = []
 
@@ -420,13 +434,16 @@ def resolve_section_bypass_requests(
                 tracks[helper_id] = lane
                 layers[helper_id] = column
                 helper_anchor[helper_id] = column_anchor
+                helper_lane_anchor[helper_id] = (
+                    anchor if shared is None else helper_lane_anchor[shared]
+                )
             if request.line_id not in helper_lines[helper_id]:
                 helper_lines[helper_id].append(request.line_id)
             helpers.append(helper_id)
         chains.append(_Chain(request, columns, helpers))
 
     if not chains:
-        return SectionBypassHelpers(frozenset(), {}, {})
+        return SectionBypassHelpers(frozenset(), {}, {}, True)
 
     if state.authored_edges is None:
         state.authored_edges = list(graph.edges)
@@ -448,16 +465,27 @@ def resolve_section_bypass_requests(
     replacements: dict[tuple[str, str, str], list[ResolvedEdge]] = {}
     for chain in chains:
         request = chain.request
-        hops = [request.source, *chain.helpers, request.target]
-        replacements[(request.source, request.target, request.line_id)] = [
-            ResolvedEdge(a, b, request.line_id) for a, b in zip(hops, hops[1:])
-        ]
+        nodes = _path(request)
+        spliced = sorted(
+            [*nodes[1:-1], *chain.helpers],
+            key=lambda sid: layers[sid],
+            reverse=chain.columns[0] > chain.columns[-1],
+        )
+        merged = [nodes[0], *spliced, nodes[-1]]
+        for a, b in zip(nodes, nodes[1:]):
+            inner = merged[merged.index(a) : merged.index(b) + 1]
+            if len(inner) > 2:
+                replacements[(a, b, request.line_id)] = [
+                    ResolvedEdge(u, v, request.line_id)
+                    for u, v in zip(inner, inner[1:])
+                ]
     _apply_replacements(graph, sub, replacements)
     state.resolved_edges = list(graph.edges)
     return SectionBypassHelpers(
         frozenset(helper_anchor),
         dict(helper_anchor),
-        {hid: tracks[hid] - tracks[a] for hid, a in helper_anchor.items()},
+        dict(helper_lane_anchor),
+        section.direction in ("LR", "RL"),
     )
 
 
@@ -500,3 +528,100 @@ def _apply_replacements(
             {ResolvedEdge(*key): [tuple(hops)] for key, hops in replacements.items()},
         ),
     )
+
+
+def record_request_helper_seats(
+    graph: MetroGraph, sub: MetroGraph, helpers: SectionBypassHelpers
+) -> None:
+    """Record each request helper's seat relative to the stations it follows.
+
+    Along the flow a helper follows the column anchor it skips; across the
+    flow it follows its lane anchor, so a chain keeps one lane.  The seat is
+    taken from the coordinates the section's tracks give, before any pass
+    that moves single stations runs.
+    """
+    seats = graph._bypass_request_state.offsets
+    for helper_id, column_id in helpers.anchors.items():
+        lane_id = helpers.lane_anchors[helper_id]
+        x_id, y_id = (column_id, lane_id) if helpers.flow_on_x else (lane_id, column_id)
+        helper = sub.stations[helper_id]
+        seats[helper_id] = (
+            x_id,
+            helper.x - sub.stations[x_id].x,
+            y_id,
+            helper.y - sub.stations[y_id].y,
+        )
+
+
+def carry_request_helpers(
+    graph: MetroGraph, stations: Mapping[str, Station] | None = None
+) -> None:
+    """Seat every request helper at its recorded offsets from its anchors.
+
+    A helper belongs to its column and its lane: whatever moves the stations
+    it follows moves the helper with them.  *stations* defaults to the main
+    graph's.
+    """
+    stations = graph.stations if stations is None else stations
+    for helper_id, (x_id, dx, y_id, dy) in graph._bypass_request_state.offsets.items():
+        helper = stations.get(helper_id)
+        x_anchor, y_anchor = stations.get(x_id), stations.get(y_id)
+        if helper is None or x_anchor is None or y_anchor is None:
+            continue
+        helper.x, helper.y = x_anchor.x + dx, y_anchor.y + dy
+
+
+@contextmanager
+def request_helpers_out_of_row_grid(
+    graph: MetroGraph, section_subgraphs: Mapping[str, MetroGraph]
+) -> Iterator[None]:
+    """Hold request helpers beyond their section's real extent out of the grid.
+
+    Such a helper is margin round its column, so it takes no row in the shared
+    row grid; it is re-seated from its anchor once the grid is applied.  A
+    helper inside the real extent is a peer of its column and stays.
+    """
+    state = graph._bypass_request_state
+    held: list[tuple[MetroGraph, Station, list[Edge]]] = []
+    for sub in section_subgraphs.values():
+        ids = [sid for sid in sub.stations if sid in state.offsets]
+        if not ids:
+            continue
+        real = [
+            s.y
+            for sid, s in sub.stations.items()
+            if not is_bypass_v(sid) and not s.is_port
+        ]
+        if not real:
+            continue
+        low, high = min(real), max(real)
+        margin = [
+            sid
+            for sid in ids
+            if not low - TRACK_TOLERANCE
+            <= sub.stations[sid].y
+            <= high + TRACK_TOLERANCE
+        ]
+        if not margin:
+            continue
+        edges = list(sub.edges)
+        removed = [sub.stations.pop(sid) for sid in margin]
+        sub.replace_edges(
+            [e for e in edges if e.source in sub.stations and e.target in sub.stations]
+        )
+        for station in removed:
+            held.append((sub, station, edges))
+    try:
+        yield
+    finally:
+        for sub, station, edges in held:
+            sub.stations[station.id] = station
+            sub.replace_edges(edges)
+        carry_request_helpers(
+            graph,
+            {
+                sid: s
+                for sub in section_subgraphs.values()
+                for sid, s in sub.stations.items()
+            },
+        )
