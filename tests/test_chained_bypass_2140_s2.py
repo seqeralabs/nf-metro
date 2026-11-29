@@ -250,3 +250,28 @@ def test_a_loop_into_a_flow_exit_rejoins_on_its_stations_row(name: str) -> None:
             )
     assert checked
     assert BypassClause.MARKER_STRIKE not in _clauses(graph)
+
+
+def test_overlapping_loops_of_one_line_take_opposite_sides() -> None:
+    """Loops of one line round different stations never share a row.
+
+    In Feeder L1 the entry's leg loops round FL1 and FL2 into FL3 while FL2's
+    leg loops round FL3 to the exit: on one side the climb into FL3 would
+    cross the dip out of FL2.
+    """
+    graph = parse_metro_mermaid(
+        (FIXTURES / "target_entry_runway_bypass.mmd").read_text()
+    )
+    compute_layout(graph, validate=True)
+
+    def side(station_id: str) -> set[int]:
+        anchor = graph.stations[station_id].y
+        return {
+            1 if graph.stations[h].y > anchor else -1
+            for h in _helpers_round(graph, station_id, "l1")
+        }
+
+    assert side("fl1") == side("fl2")
+    assert len(side("fl2")) == len(side("fl3")) == 1
+    assert side("fl2") != side("fl3")
+    assert BypassClause.MARKER_STRIKE not in _clauses(graph)

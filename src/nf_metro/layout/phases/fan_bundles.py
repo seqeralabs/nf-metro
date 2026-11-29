@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 
 from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
@@ -1270,6 +1270,7 @@ def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> No
                 # column slot in the fan-out logic.
                 continue
             cols[round(st.x, 3)].append(sid)
+        cols = _fan_columns(graph, cols)
 
         def _has_pred(sid: str) -> bool:
             return bool(graph.edges_to(sid))
@@ -1348,6 +1349,22 @@ def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> No
             offsets = _column_fan_offsets(graph, participants)
             for sid, off in zip(participants, offsets):
                 graph.stations[sid].y = trunk_y + off * y_spacing
+
+
+def _fan_columns(
+    graph: MetroGraph, cols: Mapping[float, list[str]]
+) -> dict[float, list[str]]:
+    """*cols* with request helpers kept only in columns that fan without them.
+
+    A request helper is a peer of a fan it sits in, but a station it loops
+    round alone is not a fan: that column keeps its station where it is.
+    """
+    helpers = graph._bypass_request_state.helper_ids
+    out: dict[float, list[str]] = {}
+    for x, sids in cols.items():
+        real = [sid for sid in sids if sid not in helpers]
+        out[x] = sids if len(real) >= 2 else real
+    return out
 
 
 def _column_fan_offsets(graph: MetroGraph, participants: list[str]) -> list[int]:
@@ -1449,6 +1466,7 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
             if st is None or st.off_track:
                 continue
             cols[round(st.x, 3)].append(sid)
+        cols = _fan_columns(graph, cols)
 
         def _has_pred(sid: str) -> bool:
             return bool(graph.edges_to(sid))

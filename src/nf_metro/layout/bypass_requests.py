@@ -49,6 +49,8 @@ class _Chain:
     request: BypassRequest
     columns: list[int]
     helpers: list[str]
+    side: float
+    span: tuple[float, float]
 
 
 @dataclass(frozen=True)
@@ -387,6 +389,42 @@ def _plan_request(
     return _Plan(columns, anchors, struck[0])
 
 
+def _flow_span(
+    graph: MetroGraph,
+    section: Section,
+    request: BypassRequest,
+    layers: Mapping[str, int],
+) -> tuple[float, float]:
+    ends = [
+        _flow_position(graph, section, sid, layers)
+        for sid in (request.source, request.target)
+    ]
+    low, high = sorted(e for e in ends if e is not None)
+    return low, high
+
+
+def _crosses_loop(
+    chain: _Chain,
+    line_id: str,
+    columns: list[int],
+    span: tuple[float, float],
+    side: float,
+) -> bool:
+    """Whether a loop of *line_id* on *side* would cross *chain*'s loop.
+
+    Two loops of one line that skip different columns but overlap along the
+    flow leave and rejoin the line inside each other's span; on one side they
+    would run in one row and cross where one rises as the other dips.
+    """
+    return (
+        chain.request.line_id == line_id
+        and chain.side == side
+        and not set(chain.columns) & set(columns)
+        and chain.span[0] < span[1]
+        and span[0] < chain.span[1]
+    )
+
+
 def resolve_section_bypass_requests(
     graph: MetroGraph,
     section: Section,
@@ -449,6 +487,12 @@ def resolve_section_bypass_requests(
         anchor_of = planned.anchors.__getitem__
         anchor = anchor_of(first)
         side = _line_side(graph, request.line_id, anchor, lane_sign, detouring[first])
+        span = _flow_span(graph, section, request, layers)
+        if any(
+            _crosses_loop(chain, request.line_id, columns, span, side)
+            for chain in chains
+        ):
+            side = -side
         carried = [sid for sid in request.chain if sid in tracks]
         if carried:
             lane_anchor = carried[0]
@@ -493,7 +537,7 @@ def resolve_section_bypass_requests(
             if request.line_id not in helper_lines[helper_id]:
                 helper_lines[helper_id].append(request.line_id)
             helpers.append(helper_id)
-        chains.append(_Chain(request, columns, helpers))
+        chains.append(_Chain(request, columns, helpers, side, span))
 
     if not chains:
         return SectionBypassHelpers(frozenset(), {}, {}, True)
