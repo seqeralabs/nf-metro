@@ -16,6 +16,7 @@ deleting its entry.
 from __future__ import annotations
 
 import warnings
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -33,7 +34,8 @@ from nf_metro.layout.routing.invariants import (
     check_bypass_is_one_whole_lane_detour,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
-from nf_metro.parser.model import MetroGraph
+from nf_metro.parser.model import MetroGraph, Station, is_bypass_v
+from nf_metro.parser.route_topology import ResolvedAuthoredEdge, ResolvedEdge
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
@@ -386,6 +388,115 @@ def test_stray_helper_fires_alone() -> None:
     tight = _tight_bypass()
     tight.graph.stations[tight.helper].bypasses_station_id = "s1"
     assert tight.clauses() == {BypassClause.STRAY_HELPER}
+
+
+def _add_column_peer(tight: _TightBypass, lane: float) -> None:
+    """Seat an unlined station in the skipped station's column at *lane*."""
+    graph = tight.graph
+    skipped = graph.stations[graph.stations[tight.helper].bypasses_station_id]
+    peer = Station(id="peer", label="peer", section_id=skipped.section_id)
+    peer.x, peer.y = skipped.x, lane
+    graph.stations[peer.id] = peer
+    graph.sections[skipped.section_id].station_ids.append(peer.id)
+
+
+@pytest.mark.parametrize("pitch_fraction", [0.653, 0.5])
+def test_part_lane_detour_is_measured_in_the_column_slot(
+    pitch_fraction: float,
+) -> None:
+    """A helper one column slot off its neighbour is a whole-slot detour.
+
+    The column packs its stations ``pitch_fraction`` of a row pitch apart, so a
+    helper that far beyond the skipped station sits one whole slot of that
+    column away from it, the way a fan's sibling does.
+    """
+    tight = _tight_bypass()
+    graph = tight.graph
+    skipped = graph.stations[graph.stations[tight.helper].bypasses_station_id]
+    slot = pitch_fraction * graph._resolved_y_spacing
+    _add_column_peer(tight, skipped.y - slot)
+    graph.stations[tight.helper].y = skipped.y + slot
+    assert tight.clauses() == set()
+
+
+def test_part_lane_detour_fires_inside_the_column_slot() -> None:
+    tight = _tight_bypass()
+    graph = tight.graph
+    skipped = graph.stations[graph.stations[tight.helper].bypasses_station_id]
+    slot = 0.653 * graph._resolved_y_spacing
+    _add_column_peer(tight, skipped.y - slot)
+    graph.stations[tight.helper].y = skipped.y + slot / 2
+    assert tight.clauses() == {BypassClause.PART_LANE_DETOUR}
+
+
+def test_unshared_loop_counts_helpers_on_either_side() -> None:
+    """Two helpers of one line round one station are two loops, whatever side."""
+    tight = _tight_bypass()
+    graph = tight.graph
+    first = graph.stations[tight.helper]
+    skipped = graph.stations[first.bypasses_station_id]
+    twin = Station(
+        id="__bypass_twin",
+        label="",
+        section_id=first.section_id,
+        is_hidden=True,
+        bypasses_station_id=skipped.id,
+    )
+    twin.x, twin.y = first.x, 2 * skipped.y - first.y
+    graph.stations[twin.id] = twin
+    graph.sections[twin.section_id].station_ids.append(twin.id)
+    (record,) = [
+        r
+        for r in graph.route_resolution.authored_edges
+        if any(e.target == tight.helper for path in r.edge_paths for e in path)
+    ]
+    (path,) = record.edge_paths
+    source, target, line = path[0].source, path[-1].target, path[0].line_id
+    twin_path = (
+        ResolvedEdge(source, twin.id, line),
+        ResolvedEdge(twin.id, target, line),
+    )
+    graph.route_resolution = replace(
+        graph.route_resolution,
+        authored_edges=(
+            *graph.route_resolution.authored_edges,
+            ResolvedAuthoredEdge(record.authored_edge_id, (twin_path,)),
+        ),
+    )
+    assert BypassClause.UNSHARED_LOOP in tight.clauses()
+
+
+def _chained_skip() -> tuple[MetroGraph, list, dict, tuple[str, str]]:
+    """``CHAINED_SKIP`` routed, with its one chain's two helpers in flow order."""
+    graph = parse_metro_mermaid(CHAINED_SKIP)
+    routes, offsets = _routed(graph)
+    (record,) = [
+        r
+        for r in graph.route_resolution.authored_edges
+        if any(is_bypass_v(e.target) for path in r.edge_paths for e in path)
+    ]
+    (path,) = record.edge_paths
+    first, second = (e.target for e in path[:-1])
+    return graph, routes, offsets, (first, second)
+
+
+def test_a_chain_is_needless_only_when_every_column_is_clear() -> None:
+    """One chained detour is needed while any column it passes is on its lane."""
+    graph, routes, offsets, (_first, second) = _chained_skip()
+    pitch = graph._resolved_y_spacing
+    graph.stations[graph.stations[second].bypasses_station_id].y += 3 * pitch
+    found = check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
+    assert BypassClause.NEEDLESS_DETOUR not in _clauses(found)
+
+
+def test_a_chain_round_clear_columns_is_one_needless_detour() -> None:
+    graph, routes, offsets, helpers = _chained_skip()
+    pitch = graph._resolved_y_spacing
+    for helper in helpers:
+        graph.stations[graph.stations[helper].bypasses_station_id].y += 3 * pitch
+    found = check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
+    needless = [v for v in found if v.clause == BypassClause.NEEDLESS_DETOUR]
+    assert len(needless) == 1
 
 
 def test_marker_box_in_a_tb_section_sits_on_the_drawn_side() -> None:
