@@ -6,6 +6,7 @@ import math
 from collections.abc import Collection, Iterable
 
 from nf_metro.layout.bypass_requests import (
+    lane_changing_helpers,
     margin_loop_view,
     resolve_section_bypass_requests,
     seat_position,
@@ -433,7 +434,9 @@ def _layout_single_section(
     # Detect fork/join layers and add extra spacing so stations
     # aren't too close to divergence/convergence points.
     # A MARGIN loop is no station here, but its line still leaves the trunk
-    # onto the loop's lane and back, so its diagonals need the same room.
+    # onto the loop's lane and back, so its diagonals need the same room.  A
+    # helper seated on its lane anchor's own lane (no offset) holds the row
+    # its leg already runs on, so its line leaves no lane there.
     loops = margin_loop_view(graph, section.id, sub)
     flow_spacing = x_spacing if section.direction in ("LR", "RL") else y_spacing
     layer_extra = _compute_fork_join_gaps(
@@ -445,7 +448,7 @@ def _layout_single_section(
         set(section.station_ids) | set(loops.layers),
         direction=section.direction,
         edges=loops.edges,
-        request_helpers=requested.helper_ids | set(loops.layers),
+        request_helpers=lane_changing_helpers(graph, section.id),
     )
 
     # Label-strike clearance: a gap declared before layer ``L`` pushes ``L`` and

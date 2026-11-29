@@ -160,6 +160,15 @@ def row_helpers(graph: MetroGraph) -> set[str]:
     }
 
 
+def lane_changing_helpers(graph: MetroGraph, section_id: str) -> set[str]:
+    """*section_id*'s request helpers seated off their lane anchor's lane."""
+    return {
+        helper_id
+        for helper_id, seat in section_seats(graph, section_id).items()
+        if seat.offset
+    }
+
+
 def unseated_margin_loops(graph: MetroGraph, section_id: str) -> list[HelperSeat]:
     """*section_id*'s MARGIN helpers while they are not yet stations."""
     if graph._bypass_request_state.margin_seated:
