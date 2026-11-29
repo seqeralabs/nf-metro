@@ -278,6 +278,28 @@ def test_overlapping_loops_of_one_line_take_opposite_sides() -> None:
     assert BypassClause.MARKER_STRIKE not in _clauses(graph)
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        EXAMPLES / "topologies" / "bt_entry_same_line_bypass_on_chain.mmd",
+        FIXTURES / "tb_exit_terminal_on_carrier.mmd",
+    ],
+    ids=lambda path: path.stem,
+)
+def test_a_vertical_request_loop_is_centred_on_the_stations_it_passes(
+    path: Path,
+) -> None:
+    """Both legs of a loop keep one clearance from the stations it passes.
+
+    In Work, DNA's leg from the bottom entry leaves its lane before Call and
+    rejoins after Align: the port's runway is longer than Sort's straight, so
+    a leg placed only by its own end's minimum leaves the flat off centre.
+    """
+    graph = _laid_out(path.read_text())
+    assert graph._bypass_request_state.helper_ids
+    assert BypassClause.LOOP_OFF_CENTRE not in _clauses(graph)
+
+
 def test_every_pass_starts_from_the_foreign_loops_a_request_folded_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
