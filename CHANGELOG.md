@@ -44,13 +44,15 @@ history.
   driver contract is `1.1`.
 - Playground share links carry the pixel size of each uploaded logo they
   leave out, so the recipient's placeholder takes the logo's shape.
-- Playground **Find element** list: select any station or section from the
-  keyboard.
+- Playground command palette (`Ctrl`/`Cmd` + `K`) lists every station and
+  section: choosing one selects it and moves focus into its panel, so the
+  selection is reachable from the keyboard.
 
 ### Fixed
 
-- Playground: opening a share link keeps the draft it replaces in **Recent**;
-  a malformed or oversized link says so instead of stopping the page.
+- Playground: opening a share link keeps the draft it replaces, with its
+  hand edits, in **Recent**; a malformed or oversized link says so instead
+  of stopping the page.
 - Playground: a burst of edits (typing, colour dragging, held arrow keys)
   runs one render at a time instead of queueing dozens, and a render the
   worker fails on offers **Retry** instead of hanging free-edit undo.
