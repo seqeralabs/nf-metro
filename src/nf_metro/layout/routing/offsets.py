@@ -83,6 +83,7 @@ from nf_metro.parser.model import (
     Section,
     Station,
     agreed_lane_end,
+    is_bypass_v,
 )
 from nf_metro.parser.provenance import DecisionReason
 from nf_metro.parser.route_topology import (
@@ -1854,6 +1855,44 @@ def _exit_trunk_feeder(
         if all(abs(y - trunk_y) <= _SAME_Y_TOLERANCE for y in unforwarded_ys):
             return feeder_id
     return None
+
+
+def _loop_source(graph: MetroGraph, helper_id: str, line_id: str) -> str:
+    """The visible station *line_id*'s run through *helper_id* leaves from."""
+    station_id = helper_id
+    while is_bypass_v(station_id):
+        station_id = next(
+            e.source for e in graph.edges_to(station_id) if e.line_id == line_id
+        )
+    return station_id
+
+
+def _seat_bypass_loop_lanes(ctx: _OffsetCtx) -> None:
+    """Carry each line round a bypass loop on the slot it leaves on.
+
+    A helper is not a station its line stops at: the loop is the line
+    displaced a whole row round the stations it skips, so the line holds the
+    slot it has where the loop leaves, and the loop's legs back to that row
+    land on one lane.  A single-line exit port fed by the loop alone is where the loop's
+    line leaves the section, so it carries the same slot on.
+    """
+    graph = ctx.graph
+    for helper_id in graph.stations:
+        if not is_bypass_v(helper_id):
+            continue
+        for line_id in graph.station_lines(helper_id):
+            slot = ctx.offsets[(_loop_source(graph, helper_id, line_id), line_id)]
+            ctx.offsets[(helper_id, line_id)] = slot
+            for edge in graph.edges_from(helper_id):
+                port = graph.ports.get(edge.target)
+                if (
+                    edge.line_id == line_id
+                    and port is not None
+                    and not port.is_entry
+                    and len(graph.station_lines(edge.target)) == 1
+                    and all(e.source == helper_id for e in graph.edges_to(edge.target))
+                ):
+                    ctx.offsets[(edge.target, line_id)] = slot
 
 
 def _compute_exit_port_offsets(ctx: _OffsetCtx) -> None:
@@ -5672,6 +5711,9 @@ def _compute_station_offsets(
     4. **Station gap compaction** - closes per-station offset gaps
        where intermediate lines are absent, propagating along same-Y
        edges with conservative safety checks (non-compact only).
+    4a. **Bypass loop lanes** - a bypass helper carries each line on the
+       slot it holds where its loop leaves, and so does a single-line exit
+       port the loop alone feeds.
     5. **Exit port offsets** - TB reversed offsets and LR/RL spatial
        Y ordering with hub propagation.
     6. **Junction inheritance** - copies exit port offsets to junctions.
@@ -5778,6 +5820,7 @@ def _compute_station_offsets(
     _reorder_fanout_divergence(ctx)
     _apply_compact_section_consistency(ctx)
     _compact_station_gaps(ctx, same_y_adj, sec_layer_stations)
+    _seat_bypass_loop_lanes(ctx)
     _compute_exit_port_offsets(ctx)
     _propagate_to_junctions(ctx)
     _compute_entry_port_offsets(ctx)

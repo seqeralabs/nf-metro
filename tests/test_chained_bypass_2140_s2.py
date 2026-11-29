@@ -22,6 +22,7 @@ from nf_metro.layout.bypass_requests import (
 )
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
+from nf_metro.layout.routing.common import apply_route_offsets
 from nf_metro.layout.routing.invariants import (
     BypassClause,
     _routes_first_crossing,
@@ -175,6 +176,25 @@ def test_2117_two_edges_of_one_line_share_one_loop() -> None:
     graph = _laid_out(TWO_EDGES_ONE_SKIP)
     assert len(_helpers_round(graph, "r", "c")) == 1
     assert BypassClause.UNSHARED_LOOP not in _clauses(graph)
+
+
+def test_2117_both_legs_of_a_shared_loop_rise_on_one_lane() -> None:
+    graph = _laid_out(TWO_EDGES_ONE_SKIP)
+    offsets = compute_station_offsets(graph)
+    routes = route_edges_centred(graph, station_offsets=offsets)
+    (helper,) = _helpers_round(graph, "r", "c")
+    legs = {
+        route.edge.target: apply_route_offsets(route, offsets)
+        for route in routes
+        if route.edge.source == helper
+    }
+    station_leg = legs.pop("s")
+    ((exit_id, exit_leg),) = legs.items()
+    assert offsets[(helper, "c")] == offsets[("q", "c")] == offsets[("s", "c")]
+    assert offsets[(exit_id, "c")] == offsets[("s", "c")]
+    assert exit_leg[:-1] == station_leg[:-1]
+    slot_y = graph.stations["s"].y + offsets[("s", "c")]
+    assert [y for _, y in exit_leg[-2:]] == pytest.approx([slot_y, slot_y])
 
 
 def test_2115_left_exit_upstream_of_the_section_gets_no_helper() -> None:
