@@ -9,27 +9,120 @@ let logoFiles = {};
 let logoFilesVersion = 0;
 let logoFilesSent = -1;
 
-// An edits file's images are kept only as image data URIs at relative paths
-// that stay inside the worker's sandbox (its map folder and the one above,
-// where a repo's docs/ sits beside assets/).
+// Logo paths are kept only when relative and inside the worker's sandbox
+// (its map folder and the one above, where a repo's docs/ sits beside
+// assets/).
+function sandboxedLogoPath(path) {
+  if (!path || path.startsWith("/") || path.split("/")[0].includes(":"))
+    return false;
+  let depth = 0;
+  for (const part of path.split("/")) {
+    if (part === "..") depth -= 1;
+    else if (part && part !== ".") depth += 1;
+    if (depth < -1) return false;
+  }
+  return true;
+}
+
+// An edits file's images are kept only as image data URIs at sandboxed paths.
 function acceptedLogoFiles(files) {
   if (!files || typeof files !== "object" || Array.isArray(files)) return {};
   const accepted = {};
   for (const [path, uri] of Object.entries(files)) {
     if (typeof uri !== "string" || !/^data:image\/[\w.+-]+;base64,/.test(uri))
       continue;
-    if (!path || path.startsWith("/") || path.split("/")[0].includes(":"))
-      continue;
-    let depth = 0;
-    let escapes = false;
-    for (const part of path.split("/")) {
-      if (part === "..") depth -= 1;
-      else if (part && part !== ".") depth += 1;
-      if (depth < -1) escapes = true;
-    }
-    if (!escapes) accepted[path] = uri;
+    if (sandboxedLogoPath(path)) accepted[path] = uri;
   }
   return accepted;
+}
+
+// Pixel sizes ([width, height]) of logos this browser has no file for, as a
+// share link reported them. nf-metro draws a logo at a fixed height with its
+// image's aspect ratio, so the placeholder standing in for one is drawn at
+// this size to take the same room in the layout. A link carries only these
+// sizes, never the images.
+let logoSizes = {};
+const MAX_LOGO_SIDE = 20000;
+
+function acceptedLogoSizes(sizes) {
+  if (!sizes || typeof sizes !== "object" || Array.isArray(sizes)) return {};
+  const accepted = {};
+  for (const [path, size] of Object.entries(sizes).slice(0, 16)) {
+    if (!sandboxedLogoPath(path) || !Array.isArray(size)) continue;
+    const [w, h] = size;
+    const valid = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_LOGO_SIDE;
+    if (valid(w) && valid(h)) accepted[path] = [w, h];
+  }
+  return accepted;
+}
+
+// `path:WxH` entries, comma-separated, each path URI-encoded so commas and
+// colons in it survive.
+function encodeLogoSizes(sizes) {
+  return Object.entries(sizes)
+    .map(([path, [w, h]]) => `${encodeURIComponent(path)}:${w}x${h}`)
+    .join(",");
+}
+
+function decodeLogoSizes(text) {
+  const sizes = {};
+  for (const entry of (text || "").split(",")) {
+    const match = entry.match(/^(.+):(\d{1,5})x(\d{1,5})$/);
+    if (!match) continue;
+    try {
+      sizes[decodeURIComponent(match[1])] = [
+        Number(match[2]),
+        Number(match[3]),
+      ];
+    } catch (_) {}
+  }
+  return acceptedLogoSizes(sizes);
+}
+
+const imageSizes = new Map();
+
+function imageSize(uri) {
+  const current = new Set(Object.values(logoFiles));
+  for (const key of imageSizes.keys())
+    if (!current.has(key)) imageSizes.delete(key);
+  if (!imageSizes.has(uri)) {
+    imageSizes.set(
+      uri,
+      new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () =>
+          resolve(
+            img.naturalWidth && img.naturalHeight
+              ? [img.naturalWidth, img.naturalHeight]
+              : null,
+          );
+        img.onerror = () => resolve(null);
+        img.src = uri;
+      }),
+    );
+  }
+  return imageSizes.get(uri);
+}
+
+// The size of each logo the map names by path: measured from the uploaded
+// file when there is one, else as an earlier link reported it.
+async function mapLogoSizes() {
+  const sizes = placeholderSizes();
+  for (const path of logoDirectivePaths()) {
+    const size = logoFiles[path] && (await imageSize(logoFiles[path]));
+    if (size) sizes[path] = size;
+  }
+  return acceptedLogoSizes(sizes);
+}
+
+// The placeholder sizes the worker needs: paths the map names that have no
+// uploaded file but a known size.
+function placeholderSizes() {
+  return Object.fromEntries(
+    logoDirectivePaths()
+      .filter((path) => !logoFiles[path] && logoSizes[path])
+      .map((path) => [path, logoSizes[path]]),
+  );
 }
 
 function setLogoFiles(next) {
@@ -105,13 +198,25 @@ const SOURCE_COMPLETIONS = [
 ].map(([text, detail]) => ({ text, displayText: `${text}  -  ${detail}` }));
 
 const el = (id) => document.getElementById(id);
+// The site loads app.js with a build hash in its query string; the worker is
+// requested with the same one, so both come from the same deploy.
+const ASSET_QUERY = document.currentScript
+  ? new URL(document.currentScript.src).search
+  : "";
 let editor = null;
 let renderWorker = null;
 let workerReady = false;
 let workerRequestId = 0;
 let bootTimeout = null;
-let latestRenderId = 0;
-let queuedRender = null;
+// At most one render is in flight; requests made meanwhile collapse into one
+// follow-up render of whatever the state is when the first one returns.
+let renderInFlight = 0;
+let renderQueued = false;
+// The source the latest render request was made for, so the editor's
+// debounced change render can skip a source an explicit render already sent.
+let requestedSource = null;
+// The source the render in flight carries.
+let inFlightSource = null;
 const workerRequests = new Map();
 let lastSvg = "";
 // The engine's own drawing, returned only while the engine view is on;
@@ -188,11 +293,14 @@ function initEditor() {
       "Cmd-Space": showSourceCompletions,
     },
   });
+  editor.getInputField().setAttribute("aria-label", "Map source");
   editor.setValue(loadInitialSource());
   lastSavedSource = editor.getValue();
   loadHashMap();
   window.addEventListener("hashchange", loadHashMap);
-  const renderAfterChange = debounce(doRender, 300);
+  const renderAfterChange = debounce(() => {
+    if (editor.getValue() !== requestedSource) doRender();
+  }, 300);
   editor.on("change", () => {
     dropMapHash();
     renderAfterChange();
@@ -245,6 +353,7 @@ function initEditor() {
     setLogoFile: (path, uri) => setLogoFiles({ ...logoFiles, [path]: uri }),
     previewMove: (kind, id, dx, dy) =>
       groupMove({ kind, id }, dx, dy, false).gestures,
+    settle: () => renderAfterChange.flush(),
   };
 }
 
@@ -274,14 +383,13 @@ function storedJson(key, fallback) {
 }
 
 function loadInitialSource() {
-  const shared = loadFromHash();
-  if (shared != null) return shared;
   const draft = storedJson(DRAFT_KEY, null);
   if (draft && Array.isArray(draft.edits)) freeEdits = draft.edits;
   editsAnchor = freeEdits;
   logoFiles = acceptedLogoFiles(
     storedJson(LOGO_KEY, null) || draft?.logoFiles || {},
   );
+  logoSizes = acceptedLogoSizes(draft?.logoSizes);
   return draft && draft.source ? draft.source : SEED;
 }
 
@@ -308,6 +416,7 @@ function saveDraft() {
       JSON.stringify({
         source,
         edits: freeEdits,
+        logoSizes: placeholderSizes(),
         title: mapTitle(source),
         updatedAt: Date.now(),
       }),
@@ -329,16 +438,36 @@ function dropMapHash() {
 
 // Load the map a link carries (#mmd-gz=, with #edits-gz=, or plain #mmd=),
 // on page load and when a link is opened in a tab already on the playground.
+// The draft it replaces is kept in Recent maps.
 async function loadHashMap() {
-  const src = (await loadFromHashGz()) ?? loadFromHash();
-  if (src == null) return;
-  freeEdits = (await loadEditsFromHash()) || [];
+  let map;
+  try {
+    map = await readHashMap();
+  } catch (err) {
+    dropMapHash();
+    toast(
+      err instanceof LinkTooLarge
+        ? "This link's map is too large to open"
+        : "This link couldn't be read",
+    );
+    return;
+  }
+  if (!map) return;
+  const current = editor.getValue();
+  if (current !== map.source) archiveSource();
+  discardFreeEdits();
+  freeEdits = map.edits;
   editsAnchor = freeEdits;
-  if (editor.getValue() === src) {
+  logoSizes = map.logoSizes;
+  if (map.editsUnreadable) toast("This link's hand edits couldn't be read");
+  if (current === map.source) {
     saveDraft();
     dropMapHash();
     doRender();
-  } else editor.setValue(src);
+  } else {
+    editor.setValue(map.source);
+    editor.clearHistory();
+  }
 }
 
 function scheduleDraftSave() {
@@ -350,13 +479,18 @@ function recentDocuments() {
   return storedJson(RECENTS_KEY, []);
 }
 
-function archiveSource(source = editor.getValue()) {
+// Keeps the open map in Recent maps with its hand edits and the logo sizes
+// its placeholders use, so reopening it restores both.
+function archiveSource() {
+  const source = editor.getValue();
   if (!source.trim() || source === SEED) return;
   const recents = recentDocuments().filter((entry) => entry.source !== source);
   recents.unshift({
     id: String(Date.now()),
     title: mapTitle(source),
     source,
+    edits: freeEdits,
+    logoSizes: placeholderSizes(),
     updatedAt: Date.now(),
   });
   try {
@@ -381,6 +515,9 @@ function loadRecent(id) {
   if (!entry) return;
   archiveSource();
   discardFreeEdits();
+  freeEdits = Array.isArray(entry.edits) ? entry.edits : [];
+  editsAnchor = freeEdits;
+  logoSizes = { ...logoSizes, ...acceptedLogoSizes(entry.logoSizes) };
   editor.setValue(entry.source);
   el("recent-select").value = "";
   toast(`Opened ${entry.title}`);
@@ -422,8 +559,14 @@ async function openSourceFile(file) {
       return;
     }
     setRenderStatus("Converting Nextflow DAG", "loading");
-    const result = await workerCall("convert", { source });
+    let result;
+    try {
+      result = await workerCall("convert", { source });
+    } catch (err) {
+      result = { ok: false, error: err.message };
+    }
     if (!result.ok) {
+      setRenderStatus("Conversion failed", "error");
       showError(`Conversion failed: ${result.error}`);
       return;
     }
@@ -503,15 +646,24 @@ function workerCall(type, payload = {}) {
   });
 }
 
+function rejectWorkerRequests(reason) {
+  workerRequests.forEach(({ reject }) => reject(new Error(reason)));
+  workerRequests.clear();
+}
+
 function boot() {
   clearTimeout(bootTimeout);
-  if (renderWorker) renderWorker.terminate();
+  if (renderWorker) {
+    renderWorker.terminate();
+    rejectWorkerRequests("The renderer restarted");
+  }
   workerReady = false;
+  renderInFlight = 0;
   el("boot").classList.remove("hidden");
   el("boot").querySelector(".spinner").classList.remove("hidden");
   el("boot-retry").classList.add("hidden");
   setBootMsg("Loading the browser runtime");
-  renderWorker = new Worker("worker.js");
+  renderWorker = new Worker(`worker.js${ASSET_QUERY}`);
   logoFilesSent = -1;
   renderWorker.onmessage = ({ data }) => {
     if (data.type === "progress") {
@@ -523,11 +675,19 @@ function boot() {
       workerReady = true;
       nfMetroVersion = data.version;
       el("runtime-version").textContent = `nf-metro ${nfMetroVersion}`;
+      setThemeOptions(data.themes);
       setRenderStatus("Renderer ready", "ready");
       el("route-layout").classList.add("complete");
       showWelcomeIfNeeded();
       el("boot").classList.add("hidden");
-      doRender();
+      if (crashedSource === null || editor.getValue() !== crashedSource) {
+        crashedSource = null;
+        doRender();
+      } else {
+        renderQueued = false;
+        settleRenderQueue();
+        setRenderStatus("Renderer restarted; Retry renders the map", "error");
+      }
       window.__nfMetroReady = true;
       return;
     }
@@ -537,6 +697,10 @@ function boot() {
     }
     if (data.type === "render-result") {
       handleRenderResult(data);
+      return;
+    }
+    if (data.type === "worker-error" && data.operation === "render") {
+      handleRenderFailure(data);
       return;
     }
     const pending = workerRequests.get(data.id);
@@ -564,7 +728,6 @@ function currentOptions() {
   // Layout/style directives live in the source (parsed on render); only the
   // preview-overlay toggles are passed as render overrides here.
   return {
-    theme: themeKeyFromSource(),
     mode: modeFromSource(),
     debug: el("opt-debug").checked,
     layout_options: {
@@ -578,6 +741,7 @@ function currentOptions() {
     gestures: pendingGestures.slice(),
     have_plan: lastPlanKey,
     files: logoFilesSent === logoFilesVersion ? undefined : logoFiles,
+    logo_sizes: placeholderSizes(),
     engine_svg: engineView,
   };
 }
@@ -593,13 +757,35 @@ function diagnosticPosition(message) {
   };
 }
 
+function setDiagnosticMarker(position, severity) {
+  const marker = document.createElement("span");
+  marker.className = `diagnostic-marker ${severity}`;
+  marker.textContent = severity === "warning" ? "!" : "×";
+  marker.title = severity === "warning" ? "Layout warning" : "Source error";
+  editor.setGutterMarker(position.line, "nfm-diagnostics", marker);
+}
+
 function clearDiagnosticMarker() {
   editor.clearGutter("nfm-diagnostics");
 }
 
-function showError(msg, severity = "error") {
+let errorText = "";
+
+// `action` ({ label, run }) adds a button after the message; `title` replaces
+// the default heading. The box is a polite live region, so it is rebuilt (and
+// announced) only when its content changes.
+function showError(msg, severity = "error", { action = null, title } = {}) {
   const box = el("error");
+  const heading =
+    title || (severity === "warning" ? "Layout warning" : "Source error");
+  const text = msg ? [severity, heading, msg, action?.label].join("\n") : "";
+  // The gutter marker goes whenever the editor rewrites that line, so it is
+  // put back even when the message itself is unchanged.
+  const position = msg ? diagnosticPosition(msg) : null;
   clearDiagnosticMarker();
+  if (position) setDiagnosticMarker(position, severity);
+  if (text === errorText) return;
+  errorText = text;
   if (!msg) {
     box.classList.add("hidden");
     box.textContent = "";
@@ -608,18 +794,11 @@ function showError(msg, severity = "error") {
     box.replaceChildren();
     box.dataset.severity = severity;
     const label = document.createElement("strong");
-    label.textContent =
-      severity === "warning" ? "Layout warning" : "Source error";
+    label.textContent = heading;
     const text = document.createElement("span");
     text.textContent = msg;
     box.append(label, text);
-    const position = diagnosticPosition(msg);
     if (position) {
-      const marker = document.createElement("span");
-      marker.className = `diagnostic-marker ${severity}`;
-      marker.textContent = severity === "warning" ? "!" : "×";
-      marker.title = severity === "warning" ? "Layout warning" : "Source error";
-      editor.setGutterMarker(position.line, "nfm-diagnostics", marker);
       const jump = document.createElement("button");
       jump.className = "diagnostic-jump";
       jump.textContent = `Go to line ${position.line + 1}`;
@@ -629,41 +808,97 @@ function showError(msg, severity = "error") {
       });
       box.append(jump);
     }
+    if (action) {
+      const button = document.createElement("button");
+      button.className = "diagnostic-jump";
+      button.textContent = action.label;
+      button.addEventListener("click", () => {
+        showError(null);
+        action.run();
+      });
+      box.append(button);
+    }
     box.classList.remove("hidden");
   }
 }
 
 function doRender() {
-  queuedRender = {
-    mmd: editor.getValue(),
-    options: JSON.stringify(currentOptions()),
-  };
-  if (!workerReady) return;
+  requestedSource = editor.getValue();
+  if (!workerReady || renderInFlight) {
+    renderQueued = true;
+    return;
+  }
+  renderQueued = false;
   const id = ++workerRequestId;
-  latestRenderId = id;
+  renderInFlight = id;
+  inFlightSource = requestedSource;
   noteRenderGestures(id);
-  const payload = queuedRender;
-  queuedRender = null;
   el("preview").classList.add("rendering");
   el("stale-preview").classList.toggle("hidden", !lastSvg);
   setRenderStatus("Rendering map", "loading");
   el("route-layout").classList.add("active");
-  renderWorker.postMessage({ type: "render", id, ...payload });
+  renderWorker.postMessage({
+    type: "render",
+    id,
+    mmd: requestedSource,
+    options: JSON.stringify(currentOptions()),
+  });
   logoFilesSent = logoFilesVersion;
-  return id;
 }
 
-function handleRenderResult({ id, result: res, duration }) {
-  if (id !== latestRenderId) return;
-  el("preview").classList.remove("rendering");
-  el("stale-preview").classList.add("hidden");
-  el("route-layout").classList.remove("active");
-  if (res.svg) {
-    lastSvg = res.svg;
-    lastEngineSvg = res.engine_svg || "";
-    el("preview").innerHTML = shownSvg();
-    applyZoom();
+// Sends the render requested while the last one was in flight, if any. Runs
+// only once a result has been applied, so the follow-up carries its state.
+function settleRenderQueue() {
+  if (renderQueued) {
+    doRender();
+    return;
   }
+  el("preview").classList.remove("rendering");
+  el("route-layout").classList.remove("active");
+}
+
+// The worker threw instead of returning a result: the gestures that render
+// carried are dropped. A newer queued render is still sent, and reports for
+// itself. A runtime that cannot recover is restarted, but the source that
+// crashed it is not re-rendered on its own (it would crash it again).
+function handleRenderFailure({ id, error, fatal }) {
+  if (id !== renderInFlight) return;
+  renderInFlight = 0;
+  const sent = id === gestureRenderId ? gesturesInFlight : 0;
+  if (sent) {
+    pendingGestures.splice(0, sent);
+    if (!pendingGestures.length) releaseGestureWaiters();
+    updateFreeEditStatus();
+  }
+  const retry = { label: "Retry", run: retryRender };
+  if (fatal) {
+    crashedSource = inFlightSource;
+    renderQueued = false;
+    showError(`It crashed and was restarted: ${error}`, "error", {
+      title: "Renderer error",
+      action: retry,
+    });
+    boot();
+    return;
+  }
+  settleRenderQueue();
+  if (renderQueued || renderInFlight) return;
+  el("route-layout").classList.add("error");
+  el("stale-preview").classList.toggle("hidden", !lastSvg);
+  setRenderStatus("Render failed", "error");
+  showError(error, "error", { title: "Renderer error", action: retry });
+}
+
+// The source whose render crashed the runtime, held back from the automatic
+// render a restarted worker would otherwise send.
+let crashedSource = null;
+
+function retryRender() {
+  crashedSource = null;
+  doRender();
+}
+
+function reportRender(res, duration) {
   const warnings =
     res.warnings && res.warnings.length ? res.warnings.join("\n\n") : "";
   if (!res.ok) {
@@ -687,11 +922,68 @@ function handleRenderResult({ id, result: res, duration }) {
     el("route-layout").classList.remove("error", "warning");
     el("route-layout").classList.add("complete");
   }
+}
+
+function handleRenderResult({ id, result: res, duration }) {
+  if (id !== renderInFlight) return;
+  renderInFlight = 0;
+  el("stale-preview").classList.toggle(
+    "hidden",
+    renderQueued || res.ok || !lastSvg,
+  );
+  if (res.svg) {
+    lastSvg = res.svg;
+    lastEngineSvg = res.engine_svg || "";
+    el("preview").innerHTML = shownSvg();
+    applyZoom();
+  }
+  // With a newer render queued, this one is drawn but only that one reports.
+  if (!renderQueued) reportRender(res, duration);
   refreshLineColors();
   syncDirectiveControls();
   refreshLineOrder();
   reapplySelection();
   onFreeEditRender(id, res);
+  settleRenderQueue();
+}
+
+/* ------------------------- keyboard selection ------------------------- */
+
+// The canvas is pointer-driven, so the command palette is the keyboard route
+// to the selection: it lists every drawn section and station by name, and
+// choosing one selects it as a click would and moves focus into its panel.
+function selectionCommands() {
+  const geo = lastGeometry;
+  if (!geo) return [];
+  const named = (kind, id, name) => ({
+    label: name && name !== id ? `${name} (${id})` : id,
+    group: `Select ${kind}`,
+    run: () => selectFromKeyboard(kind, id),
+  });
+  const sectionNames = new Map(sectionBlocks().map((b) => [b.id, b.name]));
+  const stationLabels = new Map();
+  for (const line of docLines()) {
+    const m = !HAS_ARROW.test(line) && line.match(STATION_LABEL_RE);
+    if (m && !stationLabels.has(m[1])) stationLabels.set(m[1], m[2].trim());
+  }
+  return [
+    ...Object.keys(geo.sections).map((id) =>
+      named("section", id, (sectionNames.get(id) || "").trim()),
+    ),
+    ...Object.keys(geo.stations).map((id) =>
+      named("station", id, stationLabels.get(id)),
+    ),
+  ];
+}
+
+function selectFromKeyboard(kind, id) {
+  if (editMode === "free-edit") setFreeSelection([{ kind, id }]);
+  else {
+    if (editMode !== "select") setMode("select");
+    setSelection({ kind, id });
+  }
+  const target = el("prop-body").querySelector("input, select, button");
+  (target || el("prop-close")).focus();
 }
 
 /* --------------------------------- zoom -------------------------------- */
@@ -752,16 +1044,23 @@ function zoomFit() {
 // animate/chevrons/debug toggles are preview overlays handled separately.)
 
 // The selector picks the theme; light/dark is the separate Mode control, so
-// theme and mode stay independent.
-const THEME_KEYS = [
-  "default",
-  "seqera",
-  "london-tube",
-  "nyc-subway",
-  "paris-metro",
-  "tokyo-metro",
-  "washington-metro",
-];
+// theme and mode stay independent. Its options are the built-in themes the
+// loaded nf-metro reports (see setThemeOptions); the markup lists the common
+// ones so the selector is usable before the renderer starts.
+function themeKeys() {
+  return [...el("opt-theme").options].map((option) => option.value);
+}
+
+function setThemeOptions(names) {
+  const select = el("opt-theme");
+  const known = new Set(themeKeys());
+  for (const name of names || []) {
+    if (known.has(name)) continue;
+    const label = name.replace(/-/g, " ");
+    select.append(new Option(label[0].toUpperCase() + label.slice(1), name));
+  }
+  select.value = themeKeyFromSource();
+}
 
 // [control id, directive key, kind]
 const DIRECTIVE_CONTROLS = [
@@ -790,7 +1089,7 @@ function readDirective(key) {
 // value === null removes the directive line; otherwise it is set (inserted
 // after a %%metro title: line if present, else at the top - directives must
 // precede the graph block).
-function setDirective(key, value) {
+const setDirective = asOneEdit(function setDirective(key, value) {
   const lines = editor.getValue().split("\n");
   const idx = lines.findIndex((l) =>
     new RegExp(`^\\s*%%metro\\s+${key}:`).test(l),
@@ -801,7 +1100,7 @@ function setDirective(key, value) {
   } else if (idx >= 0) {
     const updated = lines[idx].replace(
       new RegExp(`(%%metro\\s+${key}:\\s*).*`),
-      `$1${value}`,
+      (_, head) => head + value,
     );
     editor.replaceRange(
       updated,
@@ -813,7 +1112,7 @@ function setDirective(key, value) {
     const at = titleIdx >= 0 ? titleIdx + 1 : 0;
     editor.replaceRange(`%%metro ${key}: ${value}\n`, { line: at, ch: 0 });
   }
-}
+});
 
 function applyDirectiveControl(id, key, kind) {
   const control = el(id);
@@ -828,17 +1127,13 @@ function applyDirectiveControl(id, key, kind) {
   doRender();
 }
 
-// A stack (`seqera, london-tube`) passes through when every entry is a
-// built-in theme; the selector then shows no single theme.
+// The selector's value for the map's `%%metro style:`: "default" with none,
+// else the style itself, which matches no option (so the selector shows
+// none) for a stack, a theme file, or a name this nf-metro does not know.
+// The renderer always reads the style from the source itself.
 function themeKeyFromSource() {
-  const entries = (readDirective("style") || "")
-    .toLowerCase()
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
-  if (entries.length && entries.every((key) => THEME_KEYS.includes(key)))
-    return entries.join(", ");
-  return "default";
+  const style = (readDirective("style") || "").trim().toLowerCase();
+  return style || "default";
 }
 
 // Every stack starts from `default`, so picking it drops the directive.
@@ -941,7 +1236,7 @@ function refreshLineColors() {
     const input = document.createElement("input");
     input.type = "color";
     input.value = value;
-    input.addEventListener("input", () => setLineColor(def.line, input.value));
+    wireColorInput(input, def.id);
     const span = document.createElement("span");
     span.textContent = def.id;
     label.append(input, span);
@@ -985,20 +1280,39 @@ function lineOrderControl(current) {
 
 function refreshLineOrder() {
   const box = el("line-order-list");
-  box.textContent = "";
-  box.append(lineOrderControl());
+  const fresh = document.createElement("div");
+  fresh.append(lineOrderControl());
+  patchChildren(box, fresh);
+  restoreLaneFocus(box);
 }
 
-function setLineColor(lineNo, hex) {
-  const text = editor.getLine(lineNo);
-  if (text === undefined) return;
-  const updated = text.replace(/#[0-9a-fA-F]{3,8}/, hex);
+function setLineColor(lineId, hex, origin) {
+  const def = lineDef(lineId);
+  if (!def) return;
+  const text = editor.getLine(def.line);
   editor.replaceRange(
-    updated,
-    { line: lineNo, ch: 0 },
-    { line: lineNo, ch: text.length },
+    text.replace(/#[0-9a-fA-F]{3,8}/, () => hex),
+    { line: def.line, ch: 0 },
+    { line: def.line, ch: text.length },
+    origin,
   );
   doRender();
+}
+
+let colorDrags = 0;
+
+// A colour picker fires `input` continuously while dragged; the source is
+// rewritten at most every 100 ms. CodeMirror folds consecutive changes whose
+// shared origin starts with "*" into one undo step, so each drag (ended by
+// `change`) undoes at once.
+function wireColorInput(input, lineId) {
+  let origin = `*line-colour-${++colorDrags}`;
+  const apply = throttle(() => setLineColor(lineId, input.value, origin), 100);
+  input.addEventListener("input", apply);
+  input.addEventListener("change", () => {
+    apply.flush();
+    origin = `*line-colour-${++colorDrags}`;
+  });
 }
 
 /* ------------------------------- snippets ------------------------------ */
@@ -1116,13 +1430,13 @@ function findStationDecl(id) {
   return -1;
 }
 
+const STATION_LABEL_RE = /^\s*([A-Za-z0-9_]+)\s*[[({]+(.*?)[\])}]+\s*$/;
+
 function stationLabel(id) {
   const n = findStationDecl(id);
   if (n < 0) return id;
-  const m = editor
-    .getLine(n)
-    .match(/^\s*[A-Za-z0-9_]+\s*[[({]+(.*?)[\])}]+\s*$/);
-  return m ? m[1].trim() : id;
+  const m = editor.getLine(n).match(STATION_LABEL_RE);
+  return m ? m[2].trim() : id;
 }
 
 function existingIds() {
@@ -1238,6 +1552,12 @@ function sectionOf(id) {
 
 /* ---------------------------- text mutations -------------------------- */
 
+// A graphical edit is one CodeMirror operation, so it is one undo step
+// however many lines it touches.
+function asOneEdit(fn) {
+  return (...args) => editor.operation(() => fn(...args));
+}
+
 function replaceLine(n, text) {
   editor.replaceRange(
     text,
@@ -1258,17 +1578,22 @@ function removeLines(indices) {
     );
 }
 
-function addStationToSection(sectionId, label) {
-  const block = findSectionBlock(sectionId);
-  if (!block) return null;
-  const id = uniqueId("node");
-  insertLineAt(block.end, "        " + id + "[" + (label || "New node") + "]");
-  doRender();
-  setSelection({ kind: "station", id });
-  return id;
-}
+const addStationToSection = asOneEdit(
+  function addStationToSection(sectionId, label) {
+    const block = findSectionBlock(sectionId);
+    if (!block) return null;
+    const id = uniqueId("node");
+    insertLineAt(
+      block.end,
+      "        " + id + "[" + (label || "New node") + "]",
+    );
+    doRender();
+    setSelection({ kind: "station", id });
+    return id;
+  },
+);
 
-function addSection(name) {
+const addSection = asOneEdit(function addSection(name) {
   const id = uniqueId("section");
   const nodeId = uniqueId("node");
   const lines = docLines();
@@ -1295,9 +1620,9 @@ function addSection(name) {
   doRender();
   setSelection({ kind: "section", id });
   return id;
-}
+});
 
-function connect(src, tgt, line) {
+const connect = asOneEdit(function connect(src, tgt, line) {
   if (!src || !tgt || !line || src === tgt) return false;
   const bs = sectionOf(src);
   const bt = sectionOf(tgt);
@@ -1317,16 +1642,19 @@ function connect(src, tgt, line) {
   }
   doRender();
   return true;
-}
+});
 
-function reassignEdgeLine(lineNo, newLine) {
+const reassignEdgeLine = asOneEdit(function reassignEdgeLine(lineNo, newLine) {
   const text = editor.getLine(lineNo);
   if (text == null) return;
-  replaceLine(lineNo, text.replace(/\|([^|]*)\|/, "|" + newLine + "|"));
+  replaceLine(
+    lineNo,
+    text.replace(/\|([^|]*)\|/, () => `|${newLine}|`),
+  );
   doRender();
-}
+});
 
-function renameStation(id, label) {
+const renameStation = asOneEdit(function renameStation(id, label) {
   const n = findStationDecl(id);
   if (n < 0) return false;
   const line = editor.getLine(n);
@@ -1337,28 +1665,28 @@ function renameStation(id, label) {
     n,
     shaped
       ? shaped[1] + shaped[2] + label + shaped[4] + shaped[5]
-      : line.replace(/^(\s*[A-Za-z0-9_]+)\s*$/, "$1[" + label + "]"),
+      : line.replace(/^(\s*[A-Za-z0-9_]+)\s*$/, (_, id) => `${id}[${label}]`),
   );
   doRender();
   return true;
-}
+});
 
-function renameSection(id, name) {
+const renameSection = asOneEdit(function renameSection(id, name) {
   const b = findSectionBlock(id);
   if (!b) return false;
   const line = editor.getLine(b.start);
   replaceLine(
     b.start,
     /\[.*\]\s*$/.test(line)
-      ? line.replace(/\[.*\]\s*$/, "[" + name + "]")
+      ? line.replace(/\[.*\]\s*$/, () => `[${name}]`)
       : line.replace(
           /(subgraph\s+(?:"[^"]*"|[A-Za-z0-9_]+))\s*$/,
-          "$1 [" + name + "]",
+          (_, head) => `${head} [${name}]`,
         ),
   );
   doRender();
   return true;
-}
+});
 
 // col === null removes the grid directive (back to auto placement).
 function writeSectionGrid(id, col, row, rowspan = 1, colspan = 1) {
@@ -1384,12 +1712,18 @@ function writeSectionGrid(id, col, row, rowspan = 1, colspan = 1) {
   }
 }
 
-function setSectionGrid(id, col, row, rowspan = 1, colspan = 1) {
+const setSectionGrid = asOneEdit(function setSectionGrid(
+  id,
+  col,
+  row,
+  rowspan = 1,
+  colspan = 1,
+) {
   writeSectionGrid(id, col, row, rowspan, colspan);
   doRender();
-}
+});
 
-function deleteStation(id) {
+const deleteStation = asOneEdit(function deleteStation(id) {
   const remove = new Set();
   const decl = findStationDecl(id);
   if (decl >= 0) remove.add(decl);
@@ -1399,14 +1733,14 @@ function deleteStation(id) {
   removeLines([...remove]);
   doRender();
   clearSelection();
-}
+});
 
-function deleteEdge(lineNo) {
+const deleteEdge = asOneEdit(function deleteEdge(lineNo) {
   removeLines([lineNo]);
   doRender();
-}
+});
 
-function deleteSection(id) {
+const deleteSection = asOneEdit(function deleteSection(id) {
   const b = findSectionBlock(id);
   if (!b) return;
   const lines = docLines();
@@ -1434,13 +1768,13 @@ function deleteSection(id) {
   removeLines([...remove]);
   doRender();
   clearSelection();
-}
+});
 
 // Splice a new station into an edge: src -->|L| tgt becomes src -->|L| new and
 // new -->|L| tgt. When both ends share a section the new node is declared there
 // (for a friendly label); otherwise the edge is inter-section and the node is
 // left to its edge-implied placement.
-function splitEdge(src, tgt, line) {
+const splitEdge = asOneEdit(function splitEdge(src, tgt, line) {
   const lineNo = findEdgeLineNo(src, tgt, line);
   if (lineNo < 0) return;
   const text = editor.getLine(lineNo);
@@ -1458,7 +1792,7 @@ function splitEdge(src, tgt, line) {
   }
   doRender();
   setSelection({ kind: "station", id: newId });
-}
+});
 
 /* ------------------------------ selection ----------------------------- */
 
@@ -1501,7 +1835,8 @@ function reapplySelection() {
     }
   }
   highlightSelection();
-  renderPropPanel();
+  // Free edit refreshes the panel once its geometry is in (onFreeEditRender).
+  if (editMode !== "free-edit") renderPropPanel();
 }
 
 function highlightSelection() {
@@ -1513,6 +1848,14 @@ function highlightSelection() {
     preview
       .querySelectorAll('[data-station-id="' + cssEsc(pendingSource) + '"]')
       .forEach((n) => n.classList.add("nfm-edge-src"));
+  }
+  preview
+    .querySelectorAll(".nfm-touch-drag")
+    .forEach((n) => n.classList.remove("nfm-touch-drag"));
+  if (editMode === "select" && selection?.kind === "section") {
+    preview
+      .querySelectorAll(`[data-section-id="${cssEsc(selection.id)}"]`)
+      .forEach((n) => n.classList.add("nfm-touch-drag"));
   }
   drawOverlay();
 }
@@ -1642,12 +1985,11 @@ function openHelp() {
     }
     body.append(heading, list);
   }
-  el("help-modal").classList.remove("hidden");
-  el("help-close").focus();
+  openDialog("help-modal", "help-close");
 }
 
 function closeHelp() {
-  el("help-modal").classList.add("hidden");
+  closeDialog("help-modal");
 }
 
 function setEditHint(text) {
@@ -1747,8 +2089,10 @@ function openLinePicker(e, src, tgt) {
     return;
   }
   const picker = el("line-picker");
+  pickerReturnFocus = document.activeElement;
   picker.textContent = "";
   const title = document.createElement("div");
+  title.id = "line-picker-title";
   title.className = "picker-title";
   title.textContent = "Connect " + src + " → " + tgt + " on:";
   picker.append(title);
@@ -1769,14 +2113,36 @@ function openLinePicker(e, src, tgt) {
     });
     picker.append(b);
   });
-  const pane = el("preview-pane").getBoundingClientRect();
-  picker.style.left = Math.min(e.clientX - pane.left, pane.width - 160) + "px";
-  picker.style.top = Math.min(e.clientY - pane.top, pane.height - 90) + "px";
-  picker.classList.remove("hidden");
+  const at = (v, room, size) => Math.max(8, Math.min(v, room - size - 8));
+  picker.style.left = at(e.clientX, innerWidth, 168) + "px";
+  picker.style.top = at(e.clientY, innerHeight, 40 + 32 * defs.length) + "px";
+  if (!linePickerOpen()) picker.showPopover();
+  picker.querySelector("button")?.focus();
+}
+
+let pickerReturnFocus = null;
+
+function linePickerOpen() {
+  return el("line-picker").matches(":popover-open");
 }
 
 function closeLinePicker() {
-  el("line-picker").classList.add("hidden");
+  if (!linePickerOpen()) return;
+  const picker = el("line-picker");
+  const hadFocus = picker.contains(document.activeElement);
+  picker.hidePopover();
+  if (hadFocus && pickerReturnFocus?.isConnected) pickerReturnFocus.focus();
+  pickerReturnFocus = null;
+}
+
+// Arrow keys move between the picker's lines; Enter or Space picks one.
+function onLinePickerKey(e) {
+  const buttons = [...el("line-picker").querySelectorAll("button")];
+  const at = buttons.indexOf(document.activeElement);
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!step || !buttons.length) return;
+  e.preventDefault();
+  buttons[(at + step + buttons.length) % buttons.length].focus();
 }
 
 /* --------------------------- property panel --------------------------- */
@@ -1843,23 +2209,103 @@ function renderPropPanel() {
     "hidden",
     !free && !freeEdits.length,
   );
-  body.textContent = "";
+  const fresh = document.createElement("div");
   if (showMap) {
     el("prop-kind").textContent = "Map";
-    return;
-  }
-  if (!selected) return;
-  if (free) {
+  } else if (selected && free) {
     el("prop-kind").textContent =
       freeSelected.length > 1 ? "selection" : primarySelection().kind;
-    renderFreeProps(body);
+    renderFreeProps(fresh);
+  } else if (selected) {
+    el("prop-kind").textContent = selection.kind;
+    if (selection.kind === "station") renderStationProps(fresh, selection.id);
+    else if (selection.kind === "section")
+      renderSectionProps(fresh, selection.id);
+    else if (selection.kind === "line") renderLineProps(fresh, selection.id);
+    else if (selection.kind === "edge") renderEdgeProps(fresh, selection);
+  }
+  // The same selection is patched in place, so a render never takes focus
+  // or a half-typed value from the panel; a new selection starts afresh.
+  const key = JSON.stringify([free, showMap, free ? freeSelected : selection]);
+  if (key === panelKey) patchChildren(body, fresh);
+  else body.replaceChildren(...fresh.childNodes);
+  panelKey = key;
+  restoreLaneFocus(body);
+}
+
+let panelKey = null;
+
+// Gives `container` the children of `fresh`. When both have the same shape
+// (tags, input types, child counts) the existing nodes stay and only their
+// attributes, text and values change, so focus, an open colour picker and
+// a half-typed value survive; the focused control's value is never
+// overwritten. Panel handlers therefore read the state they act on when
+// they fire, not from closures over the render that built them. A changed
+// shape replaces the children, carrying focus and a typed value over to the
+// control in the same place.
+function patchChildren(container, fresh) {
+  if (sameShape(container, fresh)) {
+    syncChildren(container, fresh);
     return;
   }
-  el("prop-kind").textContent = selection.kind;
-  if (selection.kind === "station") renderStationProps(body, selection.id);
-  else if (selection.kind === "section") renderSectionProps(body, selection.id);
-  else if (selection.kind === "line") renderLineProps(body, selection.id);
-  else if (selection.kind === "edge") renderEdgeProps(body, selection);
+  const focused = document.activeElement;
+  const path = container.contains(focused)
+    ? nodePath(container, focused)
+    : null;
+  container.replaceChildren(...fresh.childNodes);
+  const twin = path && nodeAt(container, path);
+  if (twin && twin.tagName === focused.tagName && twin.type === focused.type) {
+    if ("value" in focused && focused.type !== "button") {
+      twin.value = focused.value;
+    }
+    twin.focus();
+  }
+}
+
+function sameShape(a, b) {
+  if (a.nodeType !== b.nodeType) return false;
+  if (a.nodeType !== Node.ELEMENT_NODE) return true;
+  if (
+    a.tagName !== b.tagName ||
+    a.getAttribute("type") !== b.getAttribute("type")
+  )
+    return false;
+  if (a.childNodes.length !== b.childNodes.length) return false;
+  for (let i = 0; i < a.childNodes.length; i++)
+    if (!sameShape(a.childNodes[i], b.childNodes[i])) return false;
+  return true;
+}
+
+function syncChildren(a, b) {
+  a.childNodes.forEach((child, i) => syncNode(child, b.childNodes[i]));
+}
+
+function syncNode(a, b) {
+  if (a.nodeType !== Node.ELEMENT_NODE) {
+    if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue;
+    return;
+  }
+  for (const { name } of [...a.attributes])
+    if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name, value } of [...b.attributes])
+    if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  syncChildren(a, b);
+  if (a === document.activeElement) return;
+  if (a.matches("input, select, textarea")) {
+    if (a.value !== b.value) a.value = b.value;
+    if (a.checked !== b.checked) a.checked = b.checked;
+  }
+}
+
+function nodePath(root, node) {
+  const path = [];
+  for (let n = node; n !== root; n = n.parentNode)
+    path.unshift([...n.parentNode.childNodes].indexOf(n));
+  return path;
+}
+
+function nodeAt(root, path) {
+  return path.reduce((n, i) => n?.childNodes[i], root);
 }
 
 function renderEdgeProps(body, sel) {
@@ -1916,14 +2362,15 @@ function renderSectionProps(body, id) {
     const commit = () => {
       const c = colInput.value.trim();
       const r = rowInput.value.trim();
+      const now = currentGrid(id);
       if (c === "" && r === "") setSectionGrid(id, null);
       else
         setSectionGrid(
           id,
           c === "" ? 0 : c,
           r === "" ? 0 : r,
-          grid ? grid.rowspan : 1,
-          grid ? grid.colspan : 1,
+          now ? now.rowspan : 1,
+          now ? now.colspan : 1,
         );
     };
     colInput.addEventListener("change", commit);
@@ -1946,14 +2393,14 @@ function renderLineProps(body, id) {
     body.append(
       propRow(
         "Display name",
-        textControl(def.name, (v) => renameLine(def.line, v.trim() || id)),
+        textControl(def.name, (v) => renameLine(id, v.trim() || id)),
       ),
     );
     const color = document.createElement("input");
     color.type = "color";
     const hex = expandHex(def.color);
     if (hex) color.value = hex;
-    color.addEventListener("input", () => setLineColor(def.line, color.value));
+    wireColorInput(color, def.id);
     body.append(propRow("Colour", color));
     body.append(
       propRow(
@@ -1982,6 +2429,9 @@ function renderLineProps(body, id) {
 function edgeRow(edge, lineId, defs) {
   const row = document.createElement("div");
   row.className = "prop-edge";
+  row.dataset.src = edge.src;
+  row.dataset.tgt = edge.tgt;
+  const lineNo = () => findEdgeLineNo(row.dataset.src, row.dataset.tgt, lineId);
   const ends = document.createElement("span");
   ends.className = "ends";
   ends.textContent = edge.src + " → " + edge.tgt;
@@ -1996,22 +2446,28 @@ function edgeRow(edge, lineId, defs) {
       if (d.id === lineId) opt.selected = true;
       select.append(opt);
     });
-    select.addEventListener("change", () =>
-      reassignEdgeLine(edge.lineNo, select.value),
-    );
+    select.addEventListener("change", () => {
+      const n = lineNo();
+      if (n >= 0) reassignEdgeLine(n, select.value);
+    });
     row.append(select);
   }
   const add = document.createElement("button");
   add.className = "add";
   add.textContent = "+";
   add.title = "Add a station on this edge";
-  add.addEventListener("click", () => splitEdge(edge.src, edge.tgt, lineId));
+  add.addEventListener("click", () =>
+    splitEdge(row.dataset.src, row.dataset.tgt, lineId),
+  );
   row.append(add);
   const del = document.createElement("button");
   del.className = "del";
   del.textContent = "×";
   del.title = "Delete edge";
-  del.addEventListener("click", () => deleteEdge(edge.lineNo));
+  del.addEventListener("click", () => {
+    const n = lineNo();
+    if (n >= 0) deleteEdge(n);
+  });
   row.append(del);
   return row;
 }
@@ -2041,18 +2497,20 @@ function currentGrid(id) {
     : null;
 }
 
-function renameLine(lineNo, name) {
-  const text = editor.getLine(lineNo);
-  if (text == null) return;
+const renameLine = asOneEdit(function renameLine(lineId, name) {
+  const def = lineDef(lineId);
+  if (!def) return;
   replaceLine(
-    lineNo,
-    text.replace(
-      /^(\s*%%metro\s+line:\s*[^|]+\|\s*)([^|]+?)(\s*\|)/,
-      "$1" + name + "$3",
-    ),
+    def.line,
+    editor
+      .getLine(def.line)
+      .replace(
+        /^(\s*%%metro\s+line:\s*[^|]+\|\s*)([^|]+?)(\s*\|)/,
+        (_, head, _name, tail) => head + name + tail,
+      ),
   );
   doRender();
-}
+});
 
 function wireEditTools() {
   document
@@ -2083,7 +2541,7 @@ function wireEditTools() {
   // click inside the canvas is the connect flow itself, so it is left alone.
   document.addEventListener("click", (e) => {
     const picker = el("line-picker");
-    if (picker.classList.contains("hidden")) return;
+    if (!linePickerOpen()) return;
     if (!picker.contains(e.target) && !e.target.closest("#preview"))
       closeLinePicker();
   });
@@ -2092,7 +2550,7 @@ function wireEditTools() {
 // Escape steps back one level: the line picker, then the selection, then the
 // mode.
 function editEscape() {
-  if (!el("line-picker").classList.contains("hidden")) {
+  if (linePickerOpen()) {
     closeLinePicker();
     pendingSource = null;
     highlightSelection();
@@ -2247,6 +2705,10 @@ function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+function releaseGestureWaiters() {
+  gestureWaiters.splice(0).forEach((resolve) => resolve(freeEdits));
+}
+
 function sendGesture(gesture) {
   const gestures = Array.isArray(gesture) ? gesture : [gesture];
   if (!gestures.length) return Promise.resolve(freeEdits);
@@ -2354,9 +2816,11 @@ function discardFreeEdits() {
   freeEdits = [];
   editsAnchor = null;
   pendingGestures = [];
+  releaseGestureWaiters();
   editUndo = [];
   editRedo = [];
   freeSelected = [];
+  lastPlanKey = null;
 }
 
 function noteRenderGestures(id) {
@@ -2391,9 +2855,7 @@ function onFreeEditRender(id, res) {
     toast("That edit could not be drawn; it was dropped.");
   }
   pendingGestures.splice(0, sent);
-  if (!pendingGestures.length) {
-    gestureWaiters.splice(0).forEach((resolve) => resolve(freeEdits));
-  }
+  if (!pendingGestures.length) releaseGestureWaiters();
   freeSelected = freeSelected.filter((s) => geometryEntry(s.kind, s.id));
   updateFreeEditStatus();
   drawOverlay();
@@ -3699,13 +4161,14 @@ function renderFreeProps(body) {
       ),
       propRow(
         "Size w, h",
-        numberInputs([b.w, b.h], ([w, h]) =>
+        numberInputs([b.w, b.h], ([w, h]) => {
+          const { x, y } = geometryEntry("section", sel.id).bbox;
           sendGesture({
             op: "section_bbox",
             section: sel.id,
-            after: { x: b.x, y: b.y, w, h },
-          }),
-        ),
+            after: { x, y, w, h },
+          });
+        }),
       ),
       actionControl("Fit box to content", () =>
         sendGesture({ op: "fit_section", section: sel.id }),
@@ -3787,11 +4250,11 @@ function renderGroupProps(body) {
   body.append(
     idRow("Drag any selected item or use the arrow keys to move them all."),
   );
-  const edited = freeSelected.filter((s) => hasEdits(s.kind, s.id));
-  if (edited.length)
+  const edited = () => freeSelected.filter((s) => hasEdits(s.kind, s.id));
+  if (edited().length)
     body.append(
       actionControl("Reset selection to engine layout", () =>
-        sendGesture(edited.flatMap((s) => resetGestures(s.kind, s.id))),
+        sendGesture(edited().flatMap((s) => resetGestures(s.kind, s.id))),
       ),
     );
 }
@@ -3830,15 +4293,28 @@ function laneControl(bundle) {
 }
 
 // A reorderable list of line ids (drag a row, or use its arrows); `onOrder`
-// receives the whole new order.
+// receives the whole new order. Handlers read the order from the rows
+// themselves, which the panel patch keeps current.
 function orderList(order, onOrder, { before, after, flip, current } = {}) {
   const wrap = document.createElement("div");
   wrap.className = "lane-list";
+  const rows = () => [...wrap.querySelectorAll(".lane-row")];
+  const currentOrder = () => rows().map((r) => r.dataset.line);
   const move = (from, to) => {
-    if (from === to || to < 0 || to >= order.length) return;
-    const next = order.slice();
+    const next = currentOrder();
+    if (from === to || to < 0 || to >= next.length) return;
     next.splice(to, 0, ...next.splice(from, 1));
     onOrder(next);
+  };
+  const step = (row, by) => {
+    const from = rows().indexOf(row);
+    laneFocus = {
+      line: row.dataset.line,
+      direction: by < 0 ? "up" : "down",
+      from,
+      list: wrap.closest("#prop-body, #line-order-list")?.id,
+    };
+    move(from, from + by);
   };
   let dragging = null;
   order.forEach((line, i) => {
@@ -3858,16 +4334,18 @@ function orderList(order, onOrder, { before, after, flip, current } = {}) {
     name.className = "lane-name";
     name.textContent = line;
     const up = laneButton("↑", `Move this line one place ${before}`, () =>
-      move(i, i - 1),
+      step(row, -1),
     );
+    up.dataset.direction = "up";
     up.disabled = i === 0;
     const down = laneButton("↓", `Move this line one place ${after}`, () =>
-      move(i, i + 1),
+      step(row, 1),
     );
+    down.dataset.direction = "down";
     down.disabled = i === order.length - 1;
     row.append(grip, swatch, name, up, down);
     row.addEventListener("dragstart", (e) => {
-      dragging = i;
+      dragging = rows().indexOf(row);
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", line);
       row.classList.add("dragging");
@@ -3883,7 +4361,7 @@ function orderList(order, onOrder, { before, after, flip, current } = {}) {
     row.addEventListener("drop", (e) => {
       e.preventDefault();
       row.classList.remove("drop-target");
-      if (dragging !== null) move(dragging, i);
+      if (dragging !== null) move(dragging, rows().indexOf(row));
     });
     wrap.append(row);
   });
@@ -3892,7 +4370,7 @@ function orderList(order, onOrder, { before, after, flip, current } = {}) {
     footer.className = "lane-flips";
     footer.append(
       laneButton("Flip", "Reverse the order", () =>
-        onOrder(order.slice().reverse()),
+        onOrder(currentOrder().reverse()),
       ),
     );
     wrap.append(footer);
@@ -3900,8 +4378,30 @@ function orderList(order, onOrder, { before, after, flip, current } = {}) {
   return wrap;
 }
 
+// The line a row's arrow button just moved, so focus can follow it to its
+// new row once the reordered list is drawn.
+let laneFocus = null;
+
+function restoreLaneFocus(container) {
+  if (!laneFocus || laneFocus.list !== container.id) return;
+  const rows = [...container.querySelectorAll(".lane-row")];
+  const row = rows.find((r) => r.dataset.line === laneFocus.line);
+  if (!row || rows.indexOf(row) === laneFocus.from) return;
+  const buttons = [...row.querySelectorAll("button[data-direction]")];
+  const target =
+    buttons.find(
+      (b) => b.dataset.direction === laneFocus.direction && !b.disabled,
+    ) || buttons.find((b) => !b.disabled);
+  if (target && document.activeElement !== target) target.focus();
+  laneFocus = null;
+}
+
+function lineDef(lineId) {
+  return parseLineDefs().find((d) => d.id === lineId);
+}
+
 function lineColor(lineId) {
-  const def = parseLineDefs().find((d) => d.id === lineId);
+  const def = lineDef(lineId);
   return def ? expandHex(def.color) : null;
 }
 
@@ -3951,7 +4451,6 @@ async function editsDocument() {
     source_sha256: await sha256Hex(source),
     source,
     render_options: {
-      theme: opts.theme,
       mode: opts.mode,
       layout_options: opts.layout_options,
     },
@@ -4171,7 +4670,7 @@ function drawSpanHandles(g, s, id) {
     );
 }
 
-function applyGridDrop(drop) {
+const applyGridDrop = asOneEdit(function applyGridDrop(drop) {
   const cur = lastGeometry && lastGeometry.sections[drop.id]?.grid;
   if (!cur) return;
   if (drop.kind === "span") {
@@ -4190,7 +4689,7 @@ function applyGridDrop(drop) {
     writeSectionGrid(sid, cur.col, cur.row, sec.grid.rowspan, sec.grid.colspan);
   }
   setSectionGrid(drop.id, col, row, cur.rowspan, cur.colspan);
-}
+});
 
 function dragSectionToCell(id, col, row) {
   applyGridDrop({ kind: "move", id, cell: { col, row } });
@@ -4346,8 +4845,17 @@ function _b64urlToBytes(b64) {
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
+// A link's map is read with a cap on its size, so a crafted link cannot make
+// the page decompress gigabytes.
+const MAX_LINK_BYTES = 4 * 1024 * 1024;
+
+class LinkTooLarge extends Error {}
+
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+
 function b64urlDecode(b64) {
-  return new TextDecoder().decode(_b64urlToBytes(b64));
+  if ((b64.length * 3) / 4 > MAX_LINK_BYTES) throw new LinkTooLarge();
+  return strictUtf8.decode(_b64urlToBytes(b64));
 }
 
 async function b64urlEncodeGz(str) {
@@ -4363,47 +4871,50 @@ async function b64urlEncodeGz(str) {
 async function b64urlDecodeGz(b64) {
   const ds = new DecompressionStream("gzip");
   const writer = ds.writable.getWriter();
-  writer.write(_b64urlToBytes(b64));
-  writer.close();
-  return new TextDecoder().decode(
-    await new Response(ds.readable).arrayBuffer(),
-  );
-}
-
-function _hashParam(key) {
-  const m = location.hash.match(new RegExp("[#&]" + key + "=([^&]+)"));
-  return m ? decodeURIComponent(m[1]) : null;
-}
-
-function loadFromHash() {
-  const raw = _hashParam("mmd");
-  if (!raw) return null;
-  try {
-    return b64urlDecode(raw);
-  } catch (_) {
-    return null;
+  writer.write(_b64urlToBytes(b64)).catch(() => {});
+  writer.close().catch(() => {});
+  const reader = ds.readable.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_LINK_BYTES) {
+      reader.cancel().catch(() => {});
+      throw new LinkTooLarge();
+    }
+    chunks.push(value);
   }
+  return strictUtf8.decode(await new Blob(chunks).arrayBuffer());
 }
 
-async function loadFromHashGz() {
-  const raw = _hashParam("mmd-gz");
-  if (!raw) return null;
-  try {
-    return await b64urlDecodeGz(raw);
-  } catch (_) {
-    return null;
+// The map a link's hash carries, or null when it carries none. Throws when
+// the map is there but cannot be decoded; unreadable hand edits only flag
+// `editsUnreadable`, since the map itself still opens.
+async function readHashMap() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const gz = params.get("mmd-gz");
+  const plain = params.get("mmd");
+  if (!gz && !plain) return null;
+  const source = gz ? await b64urlDecodeGz(gz) : b64urlDecode(plain);
+  const map = {
+    source,
+    edits: [],
+    editsUnreadable: false,
+    logoSizes: decodeLogoSizes(params.get("logos")),
+  };
+  const edits = params.get("edits-gz");
+  if (edits) {
+    try {
+      const parsed = JSON.parse(await b64urlDecodeGz(edits));
+      if (!Array.isArray(parsed)) throw new Error("not a changeset");
+      map.edits = parsed;
+    } catch (_) {
+      map.editsUnreadable = true;
+    }
   }
-}
-
-async function loadEditsFromHash() {
-  const raw = _hashParam("edits-gz");
-  if (!raw) return null;
-  try {
-    const edits = JSON.parse(await b64urlDecodeGz(raw));
-    return Array.isArray(edits) ? edits : null;
-  } catch (_) {
-    return null;
-  }
+  return map;
 }
 
 // A link made in free edit opens in free edit (`?mode=free-edit`).
@@ -4418,20 +4929,21 @@ function _pageUrl(hash) {
 }
 
 async function compressedShareUrl(source = editor.getValue()) {
-  let hash = "#mmd-gz=" + encodeURIComponent(await b64urlEncodeGz(source));
+  const params = new URLSearchParams({
+    "mmd-gz": await b64urlEncodeGz(source),
+  });
   if (freeEdits.length)
-    hash +=
-      "&edits-gz=" +
-      encodeURIComponent(await b64urlEncodeGz(JSON.stringify(freeEdits)));
-  return _pageUrl(hash);
+    params.set("edits-gz", await b64urlEncodeGz(JSON.stringify(freeEdits)));
+  const sizes = encodeLogoSizes(await mapLogoSizes());
+  if (sizes) params.set("logos", sizes);
+  return _pageUrl(`#${params}`);
 }
 
 // Logos uploaded for a repo path stay in this browser; a link carries only
 // the path, so the recipient sees a placeholder.
 function logoShareNote() {
-  const paths = (readDirective("logo") || "").split("|").map((p) => p.trim());
-  return paths.some((p) => p && logoFiles[p])
-    ? ". Uploaded logos are not in links; Save → Map with hand edits keeps them."
+  return logoDirectivePaths().some((p) => logoFiles[p])
+    ? ". Uploaded logos are not in links (recipients see a same-size placeholder); Save → Map with hand edits keeps them."
     : "";
 }
 
@@ -4507,7 +5019,7 @@ The reporter hand-edited ${freeEdits.length} part(s) of the layout in free-edit 
 
 - nf-metro: ${nfMetroVersion || "unknown"}
 - build: ${buildSha || "unknown"}
-- theme: ${opts.theme}
+- style: ${readDirective("style") || "default"}
 - debug: ${opts.debug}
 - page: ${location.href.split("#")[0]}
 - user agent: ${navigator.userAgent}
@@ -4595,12 +5107,11 @@ async function buildIssueUrl(explanation) {
 function openReport() {
   el("report-text").value = "";
   el("report-submit").disabled = true;
-  el("report-modal").classList.remove("hidden");
-  el("report-text").focus();
+  openDialog("report-modal", "report-text");
 }
 
 function closeReport() {
-  el("report-modal").classList.add("hidden");
+  closeDialog("report-modal");
 }
 
 async function submitReport() {
@@ -4624,12 +5135,11 @@ async function submitReport() {
 function openConvert() {
   el("convert-text").value = SAMPLE_NEXTFLOW_DAG;
   el("convert-error").classList.add("hidden");
-  el("convert-modal").classList.remove("hidden");
-  el("convert-text").focus();
+  openDialog("convert-modal", "convert-text");
 }
 
 function closeConvert() {
-  el("convert-modal").classList.add("hidden");
+  closeDialog("convert-modal");
 }
 
 async function submitConvert() {
@@ -4702,11 +5212,11 @@ function openLogo() {
   pendingLogo.light = null;
   pendingLogo.dark = null;
   updateLogoSubmit();
-  el("logo-modal").classList.remove("hidden");
+  openDialog("logo-modal", "logo-file");
 }
 
 function closeLogo() {
-  el("logo-modal").classList.add("hidden");
+  closeDialog("logo-modal");
 }
 
 function updateLogoSubmit() {
@@ -4746,6 +5256,7 @@ function submitLogo() {
     if (pendingLogo.light) next[path] = pendingLogo.light;
     if (darkPath && pendingLogo.dark) next[darkPath] = pendingLogo.dark;
     setLogoFiles(next);
+    for (const uploaded of Object.keys(next)) delete logoSizes[uploaded];
     value = darkPath ? `${path} | ${darkPath}` : path;
   } else if (pendingLogo.light) {
     value = pendingLogo.dark
@@ -4762,7 +5273,10 @@ function submitLogo() {
 
 function removeLogo() {
   const next = { ...logoFiles };
-  for (const path of logoDirectivePaths()) delete next[path];
+  for (const path of logoDirectivePaths()) {
+    delete next[path];
+    delete logoSizes[path];
+  }
   setLogoFiles(next);
   setDirective("logo", null);
   closeLogo();
@@ -4784,21 +5298,58 @@ function friendlyRenderError(msg) {
 
 /* -------------------------------- utils -------------------------------- */
 
-function debounce(fn, ms) {
-  let t;
-  return (...args) => {
-    clearTimeout(t);
-    t = setTimeout(() => fn(...args), ms);
+function throttle(fn, ms) {
+  let last = 0;
+  let timer = null;
+  const run = () => {
+    clearTimeout(timer);
+    timer = null;
+    last = Date.now();
+    fn();
   };
+  const throttled = () => {
+    if (timer) return;
+    const wait = last + ms - Date.now();
+    if (wait <= 0) run();
+    else timer = setTimeout(run, wait);
+  };
+  throttled.flush = () => {
+    if (timer) run();
+  };
+  return throttled;
+}
+
+function debounce(fn, ms) {
+  let t = null;
+  let pending = null;
+  const run = () => {
+    clearTimeout(t);
+    t = null;
+    const args = pending;
+    pending = null;
+    fn(...args);
+  };
+  const debounced = (...args) => {
+    pending = args;
+    clearTimeout(t);
+    t = setTimeout(run, ms);
+  };
+  debounced.flush = () => {
+    if (t !== null) run();
+  };
+  return debounced;
 }
 
 let toastTimer;
 function toast(msg) {
   const t = el("toast");
   t.textContent = msg;
-  t.classList.remove("hidden");
+  t.classList.remove("is-hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add("hidden"), 1800);
+  toastTimer = setTimeout(() => {
+    t.classList.add("is-hidden");
+    toastTimer = setTimeout(() => (t.textContent = ""), 200);
+  }, 2400);
 }
 
 /* ------------------------------ examples ------------------------------ */
@@ -4886,7 +5437,10 @@ function loadExample(value) {
 }
 
 function closeWelcome() {
-  el("welcome-modal")?.classList.add("hidden");
+  closeDialog("welcome-modal");
+}
+
+function markWelcomeSeen() {
   try {
     localStorage.setItem(WELCOME_KEY, "seen");
   } catch (_) {}
@@ -4904,8 +5458,7 @@ function showWelcomeIfNeeded() {
       "hidden",
       !draft?.source || draft.source === SEED,
     );
-    el("welcome-modal").classList.remove("hidden");
-    el("welcome-import").focus();
+    openDialog("welcome-modal", "welcome-import");
   }
 }
 
@@ -4959,25 +5512,59 @@ function wireFileDrop() {
   );
 }
 
-function cycleFocusInModal(event) {
-  if (event.key !== "Tab") return;
-  const modal = event.currentTarget;
-  const focusable = [
-    ...modal.querySelectorAll("button, input, textarea, select, a[href]"),
-  ].filter((node) => !node.disabled && !node.classList.contains("hidden"));
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable.at(-1);
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
+// Modal dialogs are native <dialog>s: showModal() makes the rest of the page
+// inert and keeps focus inside, and Escape closes them. Focus goes back to
+// what had it before the dialog opened (or before the dialog that opened
+// this one).
+const dialogReturnFocus = new Map();
+
+// Where focus returns for a dialog opened by a palette action, which runs
+// after the palette has closed.
+let paletteReturnFocus = null;
+
+function openDialog(id, focusId) {
+  const dialog = el(id);
+  if (!dialog.open) {
+    let back = paletteReturnFocus || document.activeElement;
+    const host = back?.closest("dialog");
+    if (host && dialogReturnFocus.has(host)) back = dialogReturnFocus.get(host);
+    dialogReturnFocus.set(dialog, back);
+    dialog.showModal();
   }
+  if (focusId) el(focusId).focus();
+}
+
+function closeDialog(id) {
+  const dialog = el(id);
+  if (dialog.open) dialog.close();
+}
+
+function wireDialogs() {
+  document.querySelectorAll("dialog.modal-dialog").forEach((dialog) => {
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+    // Focus goes back only if the dialog's action left it unclaimed.
+    dialog.addEventListener("close", () => {
+      const back = dialogReturnFocus.get(dialog);
+      dialogReturnFocus.delete(dialog);
+      const active = document.activeElement;
+      const unclaimed =
+        active === document.body || active === back || dialog.contains(active);
+      if (
+        back?.isConnected &&
+        unclaimed &&
+        !document.querySelector("dialog[open]")
+      )
+        back.focus();
+    });
+  });
+  el("welcome-modal").addEventListener("close", markWelcomeSeen);
 }
 
 let commandSelection = 0;
+// The actions, built once each time the palette opens.
+let commandList = [];
 
 function commandActions() {
   return [
@@ -5012,12 +5599,14 @@ function commandActions() {
     ["Download PNG", "Export", exportPng],
     ["Download metro source", "Export", exportSourceFile],
     ["Report a problem", "Help", openReport],
-  ].map(([label, group, run]) => ({ label, group, run }));
+  ]
+    .map(([label, group, run]) => ({ label, group, run }))
+    .concat(selectionCommands());
 }
 
 function visibleCommands() {
   const query = el("command-search").value.trim().toLowerCase();
-  return commandActions().filter(({ label, group }) =>
+  return commandList.filter(({ label, group }) =>
     `${label} ${group}`.toLowerCase().includes(query),
   );
 }
@@ -5041,43 +5630,53 @@ function renderCommands() {
         textContent: action.group,
       }),
     );
-    button.addEventListener("mouseenter", () => {
-      commandSelection = index;
-      renderCommands();
-    });
+    button.addEventListener("mouseenter", () => highlightCommand(index));
     button.addEventListener("click", () => runCommand(action));
     list.append(button);
   });
 }
 
+function highlightCommand(index) {
+  commandSelection = index;
+  el("command-list")
+    .querySelectorAll(".command-item")
+    .forEach((item, i) => {
+      item.classList.toggle("selected", i === index);
+      item.setAttribute("aria-selected", String(i === index));
+    });
+}
+
 function runCommand(action = visibleCommands()[commandSelection]) {
   if (!action) return;
+  paletteReturnFocus = dialogReturnFocus.get(el("command-modal")) || null;
   closeCommands();
-  action.run();
+  try {
+    action.run();
+  } finally {
+    paletteReturnFocus = null;
+  }
 }
 
 function openCommands() {
+  commandList = commandActions();
   commandSelection = 0;
   el("command-search").value = "";
   renderCommands();
-  el("command-modal").classList.remove("hidden");
-  el("command-search").focus();
+  openDialog("command-modal", "command-search");
 }
 
 function closeCommands() {
-  el("command-modal").classList.add("hidden");
+  closeDialog("command-modal");
 }
 
 function handleCommandKeys(event) {
   const actions = visibleCommands();
   if (event.key === "ArrowDown") {
     event.preventDefault();
-    commandSelection = Math.min(actions.length - 1, commandSelection + 1);
-    renderCommands();
+    highlightCommand(Math.min(actions.length - 1, commandSelection + 1));
   } else if (event.key === "ArrowUp") {
     event.preventDefault();
-    commandSelection = Math.max(0, commandSelection - 1);
-    renderCommands();
+    highlightCommand(Math.max(0, commandSelection - 1));
   } else if (event.key === "Enter") {
     event.preventDefault();
     runCommand(actions[commandSelection]);
@@ -5103,8 +5702,8 @@ function wireControls() {
     openSourceFile(event.target.files[0]);
     event.target.value = "";
   });
-  el("btn-undo").addEventListener("click", undoAny);
-  el("btn-redo").addEventListener("click", redoAny);
+  el("btn-undo").addEventListener("click", () => editor.undo());
+  el("btn-redo").addEventListener("click", () => editor.redo());
   el("btn-commands").addEventListener("click", openCommands);
   el("boot-retry").addEventListener("click", boot);
   el("command-search").addEventListener("input", () => {
@@ -5112,9 +5711,6 @@ function wireControls() {
     renderCommands();
   });
   el("command-search").addEventListener("keydown", handleCommandKeys);
-  el("command-modal").addEventListener("click", (event) => {
-    if (event.target === el("command-modal")) closeCommands();
-  });
   el("btn-map-settings").addEventListener("click", () =>
     setMapSettingsOpen(!mapSettingsOpen),
   );
@@ -5122,9 +5718,6 @@ function wireControls() {
   el("btn-save-mmd").addEventListener("click", exportSourceFile);
   el("btn-edit-help").addEventListener("click", openHelp);
   el("help-close").addEventListener("click", closeHelp);
-  el("help-modal").addEventListener("click", (event) => {
-    if (event.target === el("help-modal")) closeHelp();
-  });
   document.querySelectorAll(".menu").forEach((menu) =>
     menu.addEventListener("click", (event) => {
       if (event.target.closest(".menu-items button")) menu.open = false;
@@ -5172,16 +5765,10 @@ function wireControls() {
   el("report-text").addEventListener("input", (e) => {
     el("report-submit").disabled = e.target.value.trim() === "";
   });
-  el("report-modal").addEventListener("click", (e) => {
-    if (e.target === el("report-modal")) closeReport();
-  });
 
   el("btn-convert").addEventListener("click", openConvert);
   el("convert-cancel").addEventListener("click", closeConvert);
   el("convert-submit").addEventListener("click", submitConvert);
-  el("convert-modal").addEventListener("click", (e) => {
-    if (e.target === el("convert-modal")) closeConvert();
-  });
 
   el("btn-logo").addEventListener("click", openLogo);
   el("btn-style-logo").addEventListener("click", openLogo);
@@ -5195,9 +5782,6 @@ function wireControls() {
   el("logo-cancel").addEventListener("click", closeLogo);
   el("logo-remove").addEventListener("click", removeLogo);
   el("logo-submit").addEventListener("click", submitLogo);
-  el("logo-modal").addEventListener("click", (e) => {
-    if (e.target === el("logo-modal")) closeLogo();
-  });
 
   el("welcome-import").addEventListener("click", () => {
     closeWelcome();
@@ -5213,25 +5797,12 @@ function wireControls() {
   });
   el("welcome-continue").addEventListener("click", closeWelcome);
 
-  document
-    .querySelectorAll(".modal-overlay")
-    .forEach((modal) => modal.addEventListener("keydown", cycleFocusInModal));
+  wireDialogs();
+  el("line-picker").addEventListener("keydown", onLinePickerKey);
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      const open = [
-        ["command-modal", closeCommands],
-        ["report-modal", closeReport],
-        ["convert-modal", closeConvert],
-        ["logo-modal", closeLogo],
-        ["help-modal", closeHelp],
-      ].filter(([id]) => !el(id).classList.contains("hidden"));
-      open.forEach(([, close]) => close());
-      if (
-        !open.length &&
-        !e.defaultPrevented &&
-        el("welcome-modal").classList.contains("hidden")
-      )
+      if (!document.querySelector("dialog[open]") && !e.defaultPrevented)
         editEscape();
       return;
     }
@@ -5310,3 +5881,6 @@ window.addEventListener("pagehide", () => {
   if (editor) saveDraft();
 });
 boot();
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
