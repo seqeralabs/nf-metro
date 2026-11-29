@@ -362,13 +362,13 @@ def test_short_same_destination_overlap_is_refused_atomically() -> None:
     suffix_overlap = suffix_hi - suffix_lo
     threshold = 2 * CURVE_RADIUS - COORD_TOLERANCE
 
-    assert overlap == pytest.approx(18.0)
+    assert overlap == pytest.approx(10.0)
     assert suffix_overlap >= threshold
     assert overlap < threshold
-    assert all(
-        min(resolve_curve_radii(route.points, route.curve_radii)) == CURVE_RADIUS
-        for route in destination.values()
-    )
+    assert {
+        line_id: resolve_curve_radii(route.points, route.curve_radii)
+        for line_id, route in destination.items()
+    } == {"assembly": [14.0, CURVE_RADIUS], "audit": [7.0, 7.0]}
 
     before = copy.deepcopy(routes)
     routing_normalize._stagger_convergent_distinct_lines(
@@ -399,15 +399,14 @@ def test_short_same_destination_overlap_settles_as_one_planned_cohort(
         ("source",),
         ("target",),
     )
-    assert requirement.required == pytest.approx(221.591)
+    assert requirement.required == pytest.approx(229.591)
     assert baseline_target_y - source_bottom == pytest.approx(219.591)
-    assert demand.deficit == pytest.approx(2.0)
-    # Every deficit at or under two quanta settles to the same width, so the
-    # coordinate below is the ledger's floor and not a measurement.  The
-    # deficit assertion above is what a 1px clearance error has to get past.
-    assert quantised_allocation(demand.deficit) == pytest.approx(2.0)
+    assert demand.deficit == pytest.approx(10.0)
+    # A deficit above two quanta settles to its own width, so the target's
+    # move below is the measured deficit and a 1px clearance error moves it.
+    assert quantised_allocation(demand.deficit) == pytest.approx(10.0)
     assert first.plan.graph.sections["target"].bbox_y == pytest.approx(
-        baseline_target_y + 2.0
+        baseline_target_y + 10.0
     )
     assert first.route_plan.boundary_clearance_requirements == ()
     assert len(first.route_plan.boundary_clearance_owner_ids) == 1
@@ -425,14 +424,14 @@ def test_short_same_destination_overlap_settles_as_one_planned_cohort(
         "assembly": (
             (206.0, 120.0),
             (663.0, 120.0),
-            (663.0, 567.182),
-            (696.0, 567.182),
+            (663.0, 575.182),
+            (696.0, 575.182),
         ),
         "audit": (
-            (630.0, 547.182),
-            (659.0, 547.182),
-            (659.0, 571.182),
-            (696.0, 571.182),
+            (630.0, 555.182),
+            (659.0, 555.182),
+            (659.0, 579.182),
+            (696.0, 579.182),
         ),
     }
     assert {
