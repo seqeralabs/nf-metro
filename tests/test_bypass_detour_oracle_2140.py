@@ -55,13 +55,9 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
             "examples/differentialabundance_default.mmd",
             "examples/genomeassembly.mmd",
             "examples/genomic_pipeline.mmd",
-            "examples/guide/05_file_icons.mmd",
-            "examples/guide/05c_files_icon.mmd",
-            "examples/guide/05d_folder_icon.mmd",
             "examples/guide/05f_banner_labels.mmd",
             "examples/longread_variant_calling.mmd",
             "examples/riboseq_metro.mmd",
-            "examples/showcase/seqinspector.mmd",
             "examples/topologies/bt_entry_bypass_on_spread_diagonal.mmd",
             "examples/topologies/bt_entry_same_line_bypass_on_chain.mmd",
             "examples/topologies/convergent_offrow_exit_climb.mmd",
@@ -72,7 +68,6 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
             "examples/topologies/render_labelwrap_row_gap.mmd",
             "examples/topologies/single_line_dual_source_stacked_exit.mmd",
             "examples/topologies/symmetric_join_exit_port_centre.mmd",
-            "examples/topologies/top_entry_two_corridors_split_targets.mmd",
             "examples/variantbenchmarking.mmd",
             "examples/variantbenchmarking_auto.mmd",
             "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd",
@@ -85,7 +80,6 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
             "tests/fixtures/regressions/perp_entry_column_merge_feeder.mmd",
             "tests/fixtures/regressions/perp_exit_single_feeder_landing.mmd",
             "tests/fixtures/regressions/stacked_collector_fanin.mmd",
-            "tests/fixtures/target_entry_runway_bypass.mmd",
             "tests/fixtures/tb_exit_terminal_on_carrier.mmd",
         )
     },
@@ -105,40 +99,15 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         f"{_STRIKES_OWN_STATION}; #2140: l2 runs from its entry port through s1n1, "
         "which it does not stop at, with no bypass helper"
     ),
-    (
-        "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd",
-        "marker_strike",
-    ): (
-        "#2080: l0's edge resolves to three parallel helper paths "
-        "(__bypass_s4n{1,2,3}_s4n0_*) and its leg runs through the markers of "
-        "s4n2 and s4n3, which it does not stop at"
-    ),
     **{
         (path, "loop_off_centre"): (
             "#2114: the bypassed stations sit off the centre of their bypass loop"
         )
         for path in (
-            "examples/guide/05_file_icons.mmd",
-            "examples/guide/05c_files_icon.mmd",
-            "examples/guide/05d_folder_icon.mmd",
             "examples/topologies/sectionless_skip_over_two_markers.mmd",
             "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd",
         )
     },
-    **{
-        (path, "drawn_twice"): (
-            "#2080: one authored edge resolves to several parallel helper paths "
-            "instead of one chained bypass"
-        )
-        for path in (
-            "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd",
-            "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd",
-        )
-    },
-    (
-        "examples/topologies/bt_entry_bypass_steps_off_at_port.mmd",
-        "stray_helper",
-    ): "#2115: a bypass helper sits outside the flow span of the leg it serves",
     (
         "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd",
         "needless_detour",
