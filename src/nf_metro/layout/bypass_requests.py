@@ -407,8 +407,15 @@ def resolve_section_bypass_requests(
         first = struck[0]
         anchor = anchor_of(first)
         side = _line_side(graph, request.line_id, anchor, priority_lane_sign)
+        carried = [sid for sid in request.chain if sid in tracks]
+        if carried:
+            lane_anchor = carried[0]
+            lane = tracks[lane_anchor]
+            side = 1.0 if lane >= tracks[anchor] else -1.0
         shared = helper_of.get((first, side))
-        if shared is not None:
+        if carried:
+            pass
+        elif shared is not None:
             lane = helper_track[shared]
         else:
             members = [sid for sid, layer in layers.items() if layer == first]
@@ -435,7 +442,11 @@ def resolve_section_bypass_requests(
                 layers[helper_id] = column
                 helper_anchor[helper_id] = column_anchor
                 helper_lane_anchor[helper_id] = (
-                    anchor if shared is None else helper_lane_anchor[shared]
+                    lane_anchor
+                    if carried
+                    else anchor
+                    if shared is None
+                    else helper_lane_anchor[shared]
                 )
             if request.line_id not in helper_lines[helper_id]:
                 helper_lines[helper_id].append(request.line_id)

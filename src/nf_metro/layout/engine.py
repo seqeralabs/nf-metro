@@ -1322,28 +1322,10 @@ def _layout_once(
     against the pass's final boxes after, so it holds only this pass's bridges.
     """
     from nf_metro.layout.bypass_requests import withdraw_bypass_requests
-    from nf_metro.layout.fan_plans import (
-        build_fan_plan_execution,
-        install_fan_plan_execution,
-    )
-    from nf_metro.parser.route_topology import build_route_topology_query
 
     graph._cross_column_perp_bridge_ports.clear()
     withdraw_bypass_requests(graph)
-    topology = build_route_topology_query(graph)
-    if topology is not None:
-        install_fan_plan_execution(
-            graph,
-            build_fan_plan_execution(
-                graph,
-                topology,
-                x_spacing=x_spacing,
-                y_spacing=y_spacing,
-                minimum_runway=inter_row_edge_clearance(),
-            ),
-        )
-    else:
-        graph.fan_plan_execution = None
+    _install_fan_plans(graph, x_spacing, y_spacing)
     if not graph.sections:
         _compute_flat_layout(
             graph,
@@ -1367,6 +1349,30 @@ def _layout_once(
         validate=validate,
     )
     prune_settled_cross_column_perp_bridges(graph)
+
+
+def _install_fan_plans(graph: MetroGraph, x_spacing: float, y_spacing: float) -> None:
+    """Plan the graph's fans over its current resolved routes."""
+    from nf_metro.layout.fan_plans import (
+        build_fan_plan_execution,
+        install_fan_plan_execution,
+    )
+    from nf_metro.parser.route_topology import build_route_topology_query
+
+    topology = build_route_topology_query(graph)
+    if topology is None:
+        graph.fan_plan_execution = None
+        return
+    install_fan_plan_execution(
+        graph,
+        build_fan_plan_execution(
+            graph,
+            topology,
+            x_spacing=x_spacing,
+            y_spacing=y_spacing,
+            minimum_runway=inter_row_edge_clearance(),
+        ),
+    )
 
 
 def _compute_flat_layout(
@@ -1563,6 +1569,10 @@ def _compute_section_layout(
         if sub is not None:
             section_subgraphs[sec_id] = sub
 
+    # Fan plans built before Stage 1.1 name a request's authored edge; once
+    # its helpers are seated, every later stage plans over the resolved one.
+    if graph._bypass_request_state.helper_ids:
+        _install_fan_plans(graph, x_spacing, y_spacing)
     _snap(graph, "1.1")
     _guard_no_same_row_backward_feed(graph)
     _guard_no_mixed_entry_directions(graph)
