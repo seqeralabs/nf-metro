@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const AxeBuilder = require("@axe-core/playwright").default;
 const fs = require("fs");
 const path = require("path");
 
@@ -14,11 +15,32 @@ async function waitReady(p) {
   });
 }
 
-// Advanced controls live in a collapsed <details>; open it before driving them.
+// Map-wide controls live in the Map settings panel, which shows while
+// nothing is selected.
+async function openMapSettings() {
+  await page.evaluate(() => {
+    window.__nfMetro.setMode("select");
+    window.__nfMetro.select(null);
+    const toggle = document.getElementById("btn-map-settings");
+    if (toggle.getAttribute("aria-pressed") !== "true") toggle.click();
+  });
+}
+
+// Layout controls live in a collapsed <details> in Map settings; open it
+// before driving them.
 async function openAdvanced() {
+  await openMapSettings();
   await page.evaluate(() => {
     document.getElementById("advanced").open = true;
   });
+}
+
+// Save and Export actions sit in <details> menus.
+async function clickMenuItem(id) {
+  await page.evaluate((itemId) => {
+    document.getElementById(itemId).closest("details").open = true;
+  }, id);
+  await page.locator(`#${id}`).click();
 }
 
 async function suppressNextPopup() {
@@ -39,8 +61,22 @@ async function replaceEditorText(source) {
   await page.keyboard.insertText(source);
 }
 
+// Every request the shared page (and any reload of it) makes to PyPI.
+const pypiRequests = [];
+
 test.beforeAll(async ({ browser }) => {
-  page = await browser.newPage();
+  // axe needs the page to come from an explicit context.
+  page = await (await browser.newContext()).newPage();
+  page.on("request", (request) => {
+    if (/^https:\/\/(pypi\.org|files\.pythonhosted\.org)\//.test(request.url()))
+      pypiRequests.push(request.url());
+  });
+  await page.addInitScript(() => {
+    window.__nfCspViolations = [];
+    document.addEventListener("securitypolicyviolation", (e) =>
+      window.__nfCspViolations.push(`${e.violatedDirective} ${e.blockedURI}`),
+    );
+  });
   await page.goto("/harness.html");
   await waitReady(page);
   if (await page.locator("#welcome-modal").isVisible()) {
@@ -49,7 +85,7 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async () => {
-  await page.close();
+  await page.context().close();
 });
 
 test("service worker precaches pyodide.js during install", async () => {
@@ -103,6 +139,7 @@ test("live edit re-renders with the new station", async () => {
 });
 
 test("animate toggle adds motion elements", async () => {
+  await openMapSettings();
   const balls = page.locator('#preview circle[style*="offset-path"]');
   await expect(balls).toHaveCount(0);
   await page.locator("#opt-animate").check();
@@ -118,6 +155,7 @@ test("animate toggle adds motion elements", async () => {
 });
 
 test("a map's own animate and directional directives tick their boxes", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro animate: true\n%%metro directional: true\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -139,12 +177,15 @@ test("a map's own animate and directional directives tick their boxes", async ()
 });
 
 test("layout options are disclosed in their dedicated control panel", async () => {
+  await openMapSettings();
+  await page.evaluate(() => (document.getElementById("advanced").open = false));
   await expect(page.locator("#opt-line-spread")).toBeHidden();
   await openAdvanced();
   await expect(page.locator("#opt-line-spread")).toBeVisible();
 });
 
 test("directional toggle adds direction markers", async () => {
+  await openMapSettings();
   const markers = page.locator('#preview [class*="metro-direction-"]');
   await expect(markers).toHaveCount(0);
 
@@ -157,6 +198,7 @@ test("directional toggle adds direction markers", async () => {
 });
 
 test("brand dropdown writes the %%metro style directive and re-renders", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -179,6 +221,7 @@ test("brand dropdown writes the %%metro style directive and re-renders", async (
 });
 
 test("brand dropdown syncs from the source style directive", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro style: seqera\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -194,7 +237,43 @@ test("brand dropdown syncs from the source style directive", async () => {
   await expect(page.locator("#opt-theme")).toHaveValue("default");
 });
 
+test("a built-in theme outside the picker renders as the map's own style", async () => {
+  await openMapSettings();
+  await expect(
+    page.locator('#opt-theme option[value="transparent"]'),
+  ).toHaveCount(0);
+  const plain =
+    "%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n";
+  await page.evaluate((m) => window.__nfMetro.setValue(m), plain);
+  await renderIdle();
+  const defaultSvg = await page.locator("#preview").innerHTML();
+  const options = await page.evaluate(
+    (m) =>
+      new Promise((resolve) => {
+        const post = renderWorker.postMessage.bind(renderWorker);
+        renderWorker.postMessage = (message) => {
+          if (message.type === "render") {
+            renderWorker.postMessage = post;
+            resolve(JSON.parse(message.options));
+          }
+          post(message);
+        };
+        window.__nfMetro.setValue(`%%metro style: transparent\n${m}`);
+        window.__nfMetro.render();
+      }),
+    plain,
+  );
+  expect(options).not.toHaveProperty("theme");
+  await expect(page.locator("#opt-theme")).toHaveValue("");
+  await expect
+    .poll(async () => page.locator("#preview").innerHTML())
+    .not.toBe(defaultSvg);
+  await expect(page.locator("#error")).toBeHidden();
+  await page.evaluate((m) => window.__nfMetro.setValue(m), plain);
+});
+
 test("mode dropdown writes the %%metro mode directive and re-renders", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -220,6 +299,7 @@ test("mode dropdown writes the %%metro mode directive and re-renders", async () 
 });
 
 test("mode dropdown syncs from the source mode directive", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro mode: light\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -229,6 +309,7 @@ test("mode dropdown syncs from the source mode directive", async () => {
 });
 
 test("auto mode follows the site theme and drops the mode directive", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro mode: dark\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
@@ -260,6 +341,7 @@ test("auto mode follows the site theme and drops the mode directive", async () =
 });
 
 test("debug toggle adds the debug overlay", async () => {
+  await openMapSettings();
   // A sectioned map has ports/waypoints for the overlay to draw.
   await page.evaluate(() =>
     window.__nfMetro.setValue(
@@ -345,19 +427,19 @@ test("Nextflow DAG import converts the seeded sample into a metro map", async ()
 });
 
 test("line color swatch rewrites the hex in the editor", async () => {
+  await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
       "%%metro line: a | A | #abcdef\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
     ),
   );
-  await expect(
-    page.locator('#line-colors input[type="color"]').first(),
-  ).toBeVisible();
-  await page.evaluate(() => {
-    const input = document.querySelector('#line-colors input[type="color"]');
+  const swatch = '#line-colors label[title="A (#abcdef)"] input[type="color"]';
+  await expect(page.locator(swatch)).toBeVisible();
+  await page.evaluate((selector) => {
+    const input = document.querySelector(selector);
     input.value = "#123456";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  }, swatch);
   await expect
     .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
     .toContain("#123456");
@@ -454,13 +536,13 @@ test("SVG and PNG export produce non-empty downloads", async () => {
 
   const [svg] = await Promise.all([
     page.waitForEvent("download"),
-    page.locator("#btn-svg").click(),
+    clickMenuItem("btn-svg"),
   ]);
   expect(svg.suggestedFilename()).toMatch(/\.svg$/);
 
   const [png] = await Promise.all([
     page.waitForEvent("download"),
-    page.locator("#btn-png").click(),
+    clickMenuItem("btn-png"),
   ]);
   expect(png.suggestedFilename()).toMatch(/\.png$/);
   const fs = require("fs");
@@ -611,6 +693,61 @@ test("share link round-trips the editor content", async () => {
   await expect.poll(() => page.evaluate(() => location.hash)).toBe("");
 });
 
+test("a share link sizes the placeholder for an uploaded logo it leaves out", async ({
+  browser,
+}) => {
+  await page.evaluate(() => {
+    window.__nfMetro.setValue(
+      "%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    );
+  });
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 100;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#c33";
+    ctx.fillRect(0, 0, 400, 100);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  await page.locator("#btn-logo").click();
+  await page.locator("#logo-path").fill("../docs/images/wide_logo.png");
+  await page.locator("#logo-file").setInputFiles({
+    name: "wide_logo.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
+  await page.locator("#logo-submit").click();
+  const aspect = (p) =>
+    p
+      .locator("#preview svg image")
+      .first()
+      .evaluate(
+        (img) => img.getAttribute("width") / img.getAttribute("height"),
+      );
+  await expect.poll(() => aspect(page)).toBeCloseTo(4, 1);
+
+  const url = await page.evaluate(() => window.__nfMetro.shareUrl());
+  expect(url).toContain("logos=");
+  expect(url).not.toContain(png.slice(20, 60));
+  expect(url.length).toBeLessThan(2000);
+
+  const context = await browser.newContext();
+  const recipient = await context.newPage();
+  await recipient.goto(url);
+  await waitReady(recipient);
+  await expect(recipient.locator("#render-status")).toContainText(
+    "placeholder",
+  );
+  await expect.poll(() => aspect(recipient)).toBeCloseTo(4, 1);
+  const forwarded = await recipient.evaluate(() => window.__nfMetro.shareUrl());
+  const logosParam = (link) =>
+    new URLSearchParams(new URL(link).hash.slice(1)).get("logos");
+  expect(logosParam(url)).toBe("..%2Fdocs%2Fimages%2Fwide_logo.png:400x100");
+  expect(logosParam(forwarded)).toBe(logosParam(url));
+  await context.close();
+});
+
 test("share link round-trips an attached logo", async () => {
   await page.evaluate(() => {
     window.__nfMetro.setValue(
@@ -658,7 +795,15 @@ const EDIT_MAP =
 
 const getValue = () => page.evaluate(() => window.__nfMetro.getValue());
 
+async function closeMapSettings() {
+  await page.evaluate(() => {
+    const toggle = document.getElementById("btn-map-settings");
+    if (toggle.getAttribute("aria-pressed") === "true") toggle.click();
+  });
+}
+
 async function loadEditMap() {
+  await closeMapSettings();
   await page.evaluate((m) => {
     window.__nfMetro.setMode("select");
     window.__nfMetro.setValue(m);
@@ -770,6 +915,25 @@ test("delete station removes its declaration and incident edges", async () => {
   expect(v).not.toContain("-->|a| n2");
   expect(v).not.toContain("n2 -->|a| n3");
   await expect(page.locator("#error")).toBeHidden();
+});
+
+test("a multi-line graphical edit undoes in one step", async () => {
+  await loadEditMap();
+  await page.evaluate(() => window.__nfMetro.deleteSection("s1"));
+  expect(await getValue()).not.toContain("subgraph s1");
+  await page.evaluate(() => document.getElementById("btn-undo").click());
+  expect(await getValue()).toBe(EDIT_MAP);
+});
+
+test("names with $ sequences are written literally", async () => {
+  await loadEditMap();
+  await page.evaluate(() => {
+    window.__nfMetro.renameStation("n1", "Cost $1 and $&");
+    window.__nfMetro.renameSection("s2", "Two $1");
+  });
+  const value = await getValue();
+  expect(value).toContain("n1[Cost $1 and $&]");
+  expect(value).toContain("subgraph s2 [Two $1]");
 });
 
 test("delete section removes the block and its inter-section edges", async () => {
@@ -1077,7 +1241,7 @@ test("the edits document carries source, baseline and the canonical changeset", 
   await page.locator('.mode-btn[data-mode="free-edit"]').click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.locator("#btn-edits-download").click(),
+    clickMenuItem("btn-edits-download"),
   ]);
   expect(download.suggestedFilename()).toMatch(/\.edits\.json$/);
   await page.locator('.mode-btn[data-mode="select"]').click();
@@ -1099,7 +1263,7 @@ test("exported SVG draws the hand-edited geometry", async () => {
   });
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.locator("#btn-svg").click(),
+    clickMenuItem("btn-svg"),
   ]);
   const svg = fs.readFileSync(await download.path(), "utf8");
   const manifest = JSON.parse(
@@ -1182,6 +1346,211 @@ test("Cmd/Ctrl+Z undoes and redoes a hand edit outside the editor", async () => 
   });
 });
 
+// Taps the live worker's postMessage for one test: every render's source is
+// logged in window.__nfRenderLog, and `failNext` makes the next render fail
+// in the worker (non-JSON options). afterEach removes the tap.
+async function tapRenders({ failNext = false } = {}) {
+  await page.evaluate((fail) => {
+    window.__nfRenderLog = [];
+    let failing = fail;
+    renderWorker.postMessage = function (message) {
+      if (message.type === "render") {
+        window.__nfRenderLog.push(message.mmd);
+        if (failing) {
+          failing = false;
+          message = { ...message, options: "{not json" };
+        }
+      }
+      return Worker.prototype.postMessage.call(this, message);
+    };
+  }, failNext);
+}
+
+const renderLog = () => page.evaluate(() => window.__nfRenderLog);
+
+// Waits until no render is in flight or queued and the editor's debounced
+// change render has run.
+async function settleRenders() {
+  await page.evaluate(() => window.__nfMetro.settle());
+  await page.waitForFunction(() => !renderInFlight && !renderQueued);
+}
+
+test.afterEach(async () => {
+  await page.evaluate(() => {
+    if (
+      typeof renderWorker === "object" &&
+      Object.hasOwn(renderWorker, "postMessage")
+    )
+      delete renderWorker.postMessage;
+  });
+});
+
+test("rapid changes keep one render in flight and end on the latest source", async () => {
+  await loadFreeMap();
+  await settleRenders();
+  await tapRenders();
+  const posted = await page.evaluate(() => {
+    for (let i = 0; i < 12; i++) {
+      window.__nfMetro.setValue(
+        `%%metro line: a | A | #f00\ngraph LR\n  burst${i}[Burst${i}] -->|a| tail[Tail]\n`,
+      );
+      window.__nfMetro.render();
+    }
+    return window.__nfRenderLog.length;
+  });
+  expect(posted).toBe(1);
+  await expect(page.locator("#preview")).toContainText("Burst11");
+  await settleRenders();
+  const sent = await renderLog();
+  expect(sent.length).toBe(2);
+  expect(sent.at(-1)).toContain("burst11");
+  await expect(page.locator("#preview")).not.toContainText("Burst10");
+});
+
+test("a graphical edit renders once, not again when the editor settles", async () => {
+  await loadEditMap();
+  await settleRenders();
+  await tapRenders();
+  await page.evaluate(() =>
+    window.__nfMetro.renameStation("n1", "Renamed once"),
+  );
+  await expect(page.locator("#preview")).toContainText("Renamed once");
+  await settleRenders();
+  expect((await renderLog()).length).toBe(1);
+});
+
+test("a render the worker throws on clears its gestures and offers a retry", async () => {
+  await loadFreeMap();
+  await settleRenders();
+  const n2 = (await geometry()).stations.n2;
+  await tapRenders({ failNext: true });
+  const settled = page.evaluate(
+    (after) =>
+      window.__nfMetro.gesture({ op: "move_station", station: "n2", after }),
+    [n2.x, n2.y + 40],
+  );
+  await expect(page.locator("#error")).toContainText("Renderer error");
+  await settled;
+  await expect(page.locator("#preview")).not.toHaveClass(/rendering/);
+  await expect(page.locator("#render-status")).toContainText("Render failed");
+  await expect(page.locator("#stale-preview")).toBeVisible();
+
+  await page.locator("#error button", { hasText: "Retry" }).click();
+  await expect(page.locator("#error")).toBeHidden();
+  await expect(page.locator("#render-status")).toContainText("Rendered");
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 40],
+  });
+  expect((await edits()).length).toBe(1);
+  expect(await page.evaluate(() => window.__nfMetro.undoEdit())).toBe(true);
+  await renderIdle();
+  expect(await edits()).toEqual([]);
+});
+
+test("a newer source queued behind a failed render still renders", async () => {
+  await loadEditMap();
+  await settleRenders();
+  await tapRenders({ failNext: true });
+  await page.evaluate(() => {
+    window.__nfMetro.render();
+    window.__nfMetro.setValue(
+      "%%metro line: a | A | #f00\ngraph LR\n  after1[AfterFailure] -->|a| after2[Second]\n",
+    );
+    window.__nfMetro.render();
+  });
+  await expect(page.locator("#preview")).toContainText("AfterFailure");
+  await settleRenders();
+  await expect(page.locator("#error")).toBeHidden();
+  expect((await renderLog()).at(-1)).toContain("AfterFailure");
+});
+
+// Makes the next render the worker receives come back as a fatal crash, as
+// an out-of-memory or wasm trap would; every render posted is logged in
+// window.__nfRenderLog. Returns a function that removes the fake.
+async function fakeFatalRender() {
+  await page.evaluate(() => {
+    window.__nfRenderLog = [];
+    window.__nfFatalNext = true;
+    window.__nfPost = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message) {
+      if (message.type === "render") {
+        window.__nfRenderLog.push(message.mmd);
+        if (window.__nfFatalNext) {
+          window.__nfFatalNext = false;
+          setTimeout(() =>
+            this.onmessage({
+              data: {
+                type: "worker-error",
+                operation: "render",
+                id: message.id,
+                error: "RuntimeError: memory access out of bounds",
+                fatal: true,
+              },
+            }),
+          );
+          return;
+        }
+      }
+      return window.__nfPost.call(this, message);
+    };
+  });
+  return () =>
+    page.evaluate(() => (Worker.prototype.postMessage = window.__nfPost));
+}
+
+async function waitForRestart() {
+  await page.waitForFunction(
+    () =>
+      workerReady &&
+      document.getElementById("boot").classList.contains("hidden"),
+    null,
+    { timeout: 160_000 },
+  );
+}
+
+test("a source that crashes the runtime is not re-rendered by the restart", async () => {
+  await loadEditMap();
+  await settleRenders();
+  const restore = await fakeFatalRender();
+  try {
+    await page.evaluate(() => window.__nfMetro.render());
+    await expect(page.locator("#error")).toContainText("crashed");
+    await waitForRestart();
+    expect((await renderLog()).length).toBe(1);
+    await expect(page.locator("#render-status")).toContainText("Retry");
+    await expect(page.locator("#preview")).not.toHaveClass(/rendering/);
+    await expect(page.locator("#route-layout")).not.toHaveClass(/active/);
+    await page.locator("#error button", { hasText: "Retry" }).click();
+    await expect(page.locator("#render-status")).toContainText("Rendered");
+    expect((await renderLog()).length).toBe(2);
+  } finally {
+    await restore();
+  }
+});
+
+test("a newer source queued behind a crash renders after the restart", async () => {
+  await loadEditMap();
+  await settleRenders();
+  const restore = await fakeFatalRender();
+  try {
+    await page.evaluate(() => {
+      window.__nfMetro.render();
+      window.__nfMetro.setValue(
+        "%%metro line: a | A | #f00\ngraph LR\n  later1[AfterCrash] -->|a| later2[Next]\n",
+      );
+      window.__nfMetro.render();
+    });
+    await expect(page.locator("#error")).toContainText("crashed");
+    await waitForRestart();
+    await expect(page.locator("#preview")).toContainText("AfterCrash");
+    expect((await renderLog()).at(-1)).toContain("AfterCrash");
+  } finally {
+    await restore();
+  }
+});
+
 test("Escape closes a dialog without leaving free edit", async () => {
   await loadFreeMap();
   await page.locator('.mode-btn[data-mode="free-edit"]').click();
@@ -1229,6 +1598,51 @@ test("clicking an active mode button again returns to select", async () => {
       "select",
     );
   }
+});
+
+test("a half-typed panel value keeps focus across a render", async () => {
+  await loadEditMap();
+  await page.evaluate(() =>
+    window.__nfMetro.select({ kind: "section", id: "s1" }),
+  );
+  const col = page.locator("#prop-body .prop-grid input").first();
+  await col.click();
+  await page.keyboard.type("3");
+  await page.evaluate(() => window.__nfMetro.render());
+  await renderIdle();
+  await expect(col).toBeFocused();
+  await expect(col).toHaveValue("3");
+  expect(await getValue()).not.toContain("%%metro grid: s1");
+  await page.keyboard.press("Enter");
+  await col.blur();
+  await expect.poll(getValue).toContain("%%metro grid: s1 | 3,0");
+  await page.evaluate(() => window.__nfMetro.setSectionGrid("s1", null));
+});
+
+test("moving a line with its arrow button keeps focus on that line", async () => {
+  await loadEditMap();
+  await page.evaluate(() => window.__nfMetro.select({ kind: "line", id: "a" }));
+  const down = page.locator(
+    '#prop-body .lane-row[data-line="a"] button[data-direction="down"]',
+  );
+  await down.focus();
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () => {
+      const value = await getValue();
+      return value.indexOf("line: b") < value.indexOf("line: a");
+    })
+    .toBe(true);
+  await renderIdle();
+  expect(
+    await page.evaluate(
+      () => document.activeElement.closest(".lane-row")?.dataset.line,
+    ),
+  ).toBe("a");
+  await expect(page.locator("#prop-body .lane-row").first()).toHaveAttribute(
+    "data-line",
+    "b",
+  );
 });
 
 test("reordering lines in Edit rewrites their declarations and restacks bundles", async () => {
@@ -1510,6 +1924,106 @@ test("a local draft survives a page reload", async () => {
   ).toBeVisible();
 });
 
+function linkHash(source) {
+  return `mmd=${Buffer.from(source).toString("base64url")}`;
+}
+
+async function saveDraftNow(source) {
+  await page.evaluate((value) => window.__nfMetro.setValue(value), source);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => localStorage.getItem("nf-metro-playground-draft-v2") || "",
+      ),
+    )
+    .toContain(source.match(/title: (.*)/)[1]);
+}
+
+const recentTitles = () =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("#recent-select option")].map(
+      (o) => o.textContent,
+    ),
+  );
+
+test("opening a #mmd= link keeps the draft it replaces in Recent maps", async () => {
+  await saveDraftNow(
+    "%%metro title: Draft Before Link\n%%metro line: a | A | #f00\n" +
+      "graph LR\n  before[Before] -->|a| link[Link]\n",
+  );
+  const linked =
+    "%%metro title: Opened From Link\n%%metro line: a | A | #0f0\n" +
+    "graph LR\n  opened[Opened] -->|a| map[Map]\n";
+  await page.goto(`/harness.html?fresh=1#${linkHash(linked)}`);
+  await waitReady(page);
+  await expect
+    .poll(() => page.evaluate(() => window.__nfMetro.getValue()))
+    .toBe(linked);
+  expect(await recentTitles()).toContain("Draft Before Link");
+  await expect(
+    page.locator('#preview [data-station-id="opened"]').first(),
+  ).toBeVisible();
+});
+
+test("a link opened in a tab already on the playground keeps the draft", async () => {
+  await saveDraftNow(
+    "%%metro title: Draft Before Hashchange\n%%metro line: a | A | #f00\n" +
+      "graph LR\n  kept[Kept] -->|a| draft[Draft]\n",
+  );
+  const linked =
+    "%%metro title: Arrived By Hashchange\n%%metro line: a | A | #00f\n" +
+    "graph LR\n  arrived[Arrived] -->|a| here[Here]\n";
+  await page.evaluate((hash) => (location.hash = hash), linkHash(linked));
+  await expect
+    .poll(() => page.evaluate(() => window.__nfMetro.getValue()))
+    .toBe(linked);
+  expect(await recentTitles()).toContain("Draft Before Hashchange");
+  expect(await page.evaluate(() => location.hash)).toBe("");
+});
+
+test("a draft's hand edits come back with it from Recent maps", async () => {
+  await page.evaluate(
+    (m) => window.__nfMetro.setValue(`%%metro title: Edited Draft\n${m}`),
+    FREE_MAP,
+  );
+  await settleRenders();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 40],
+  });
+  expect((await edits()).length).toBe(1);
+  const linked =
+    "%%metro title: Replaces The Edited Draft\n%%metro line: a | A | #00f\n" +
+    "graph LR\n  x1[X1] -->|a| x2[X2]\n";
+  await page.evaluate((hash) => (location.hash = hash), linkHash(linked));
+  await expect.poll(getValue).toBe(linked);
+  expect(await edits()).toEqual([]);
+  await page.locator("#recent-select").selectOption({ label: "Edited Draft" });
+  await expect.poll(getValue).toContain("Edited Draft");
+  await settleRenders();
+  expect((await edits()).length).toBe(1);
+  expect((await geometry()).stations.n2.y).toBeCloseTo(n2.y + 40);
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+});
+
+test("a malformed link reports itself and still starts the playground", async () => {
+  await saveDraftNow(
+    "%%metro title: Draft Under Bad Link\n%%metro line: a | A | #f00\n" +
+      "graph LR\n  safe[Safe] -->|a| sound[Sound]\n",
+  );
+  await page.goto("/harness.html?fresh=2#mmd-gz=%E0%A4%A&edits-gz=%");
+  await expect(page.locator("#toast")).toContainText("couldn't be read");
+  await waitReady(page);
+  expect(await page.evaluate(() => window.__nfMetro.getValue())).toContain(
+    "Draft Under Bad Link",
+  );
+  await expect(
+    page.locator('#preview [data-station-id="safe"]').first(),
+  ).toBeVisible();
+});
+
 test("replaced documents remain available as recent maps", async () => {
   await page.evaluate(() => document.getElementById("btn-new").click());
   await expect
@@ -1531,6 +2045,140 @@ test("the command palette filters and runs keyboard-first actions", async () => 
   await expect(page.locator(".command-item")).toHaveCount(1);
   await page.keyboard.press("Enter");
   await expect(page.locator("#command-modal")).toBeHidden();
+});
+
+test("dialogs close with Escape and return focus to what opened them", async () => {
+  await loadEditMap();
+  for (const [opener, dialog] of [
+    ["#btn-report", "#report-modal"],
+    ["#btn-convert", "#convert-modal"],
+    ["#btn-edit-help", "#help-modal"],
+    ["#btn-logo", "#logo-modal"],
+    ["#btn-commands", "#command-modal"],
+  ]) {
+    await page.locator(opener).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(dialog)).toBeVisible();
+    expect(
+      await page.evaluate(
+        (d) => document.querySelector(d).contains(document.activeElement),
+        dialog,
+      ),
+    ).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(dialog)).toBeHidden();
+    await expect(page.locator(opener)).toBeFocused();
+  }
+});
+
+test("the welcome dialog closes with Escape and stays dismissed", async () => {
+  await page.evaluate(() => {
+    localStorage.removeItem("nf-metro-playground-welcome-v1");
+    showWelcomeIfNeeded();
+  });
+  await expect(page.locator("#welcome-modal")).toBeVisible();
+  await expect(page.locator("#welcome-import")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#welcome-modal")).toBeHidden();
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("nf-metro-playground-welcome-v1"),
+    ),
+  ).toBe("seen");
+});
+
+test("the line picker works from the keyboard", async () => {
+  await loadEditMap();
+  await page.locator('.mode-btn[data-mode="add-edge"]').click();
+  await page.locator('#preview [data-station-id="n1"]').first().click();
+  await page.locator('#preview [data-station-id="n3"]').first().click();
+  await expect(page.locator("#line-picker")).toBeVisible();
+  await expect(page.locator("#line-picker button").first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("#line-picker button").nth(1)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#line-picker")).toBeHidden();
+  await expect.poll(getValue).toContain("n1 -->|b| n3");
+  await page.keyboard.press("Escape");
+});
+
+test("a station or section can be selected from the keyboard", async () => {
+  await loadEditMap();
+  await page.locator("#btn-commands").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Two");
+  await expect(
+    page.locator("#command-list .command-item").first(),
+  ).toContainText("Two (s2)");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#command-modal")).toBeHidden();
+  await expect(page.locator("#prop-kind")).toHaveText("section");
+  await expect(page.locator("#prop-body")).toContainText("id: s2");
+  await expect(page.locator("#prop-body input").first()).toBeFocused();
+
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("N1");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#prop-kind")).toHaveText("station");
+  await expect(page.locator("#prop-body input").first()).toHaveValue("N1");
+  await expect(page.locator("#prop-body input").first()).toBeFocused();
+  await page.evaluate(() => window.__nfMetro.select(null));
+});
+
+test("the playground runs under its Content Security Policy", async () => {
+  await expect(
+    page.locator('meta[http-equiv="Content-Security-Policy"]'),
+  ).toHaveCount(1);
+  const violations = await page.evaluate(() => window.__nfCspViolations || []);
+  expect(violations).toEqual([]);
+});
+
+test("toasts are announced as status messages", async () => {
+  await expect(page.locator("#toast")).toHaveAttribute("role", "status");
+});
+
+async function axeViolations() {
+  const results = await new AxeBuilder({ page })
+    .include(".nfm-playground")
+    .exclude("#preview")
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  return results.violations.map(
+    (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+  );
+}
+
+test("the playground and its dialogs pass axe's WCAG A and AA checks", async () => {
+  await loadEditMap();
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(
+      (t) => (document.documentElement.dataset.theme = t),
+      theme,
+    );
+    expect(await axeViolations()).toEqual([]);
+    await page.locator("#btn-report").click();
+    await expect(page.locator("#report-modal")).toBeVisible();
+    expect(await axeViolations()).toEqual([]);
+    await page.keyboard.press("Escape");
+    await page.locator("#btn-map-settings").click();
+    expect(await axeViolations()).toEqual([]);
+    await closeMapSettings();
+  }
+});
+
+test("a dialog opened from the command palette returns focus to Commands", async () => {
+  await page.locator("#btn-commands").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Import a Nextflow");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#convert-modal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#convert-modal")).toBeHidden();
+  await expect(page.locator("#btn-commands")).toBeFocused();
+});
+
+test("booting the renderer asks nothing of PyPI", async () => {
+  expect(pypiRequests).toEqual([]);
 });
 
 test("mobile switches between full-height source and preview views", async () => {

@@ -42,6 +42,37 @@ history.
   Mode setting is **auto** and the map follows the site's light or dark theme.
 - Drawn routes carry `data-route-id` (`<source>-><target>:<line>`); the
   driver contract is `1.1`.
+- Playground share links carry the pixel size of each uploaded logo they
+  leave out, so the recipient's placeholder takes the logo's shape.
+- Playground command palette (`Ctrl`/`Cmd` + `K`) lists every station and
+  section: choosing one selects it and moves focus into its panel, so the
+  selection is reachable from the keyboard.
+
+### Fixed
+
+- Playground: opening a share link keeps the draft it replaces, with its
+  hand edits, in **Recent**; a malformed or oversized link says so instead
+  of stopping the page.
+- Playground: a burst of edits (typing, colour dragging, held arrow keys)
+  runs one render at a time instead of queueing dozens, and a render the
+  worker fails on offers **Retry** instead of hanging free-edit undo.
+- Playground: the selection panel keeps focus and half-typed values across
+  renders.
+- Playground: a map's own `%%metro style:` renders as written, including
+  `transparent`, theme stacks and theme files.
+- Playground: each graphical edit is one undo step, and names containing `$`
+  are written literally.
+- Playground: dialogs are native modal dialogs (Escape closes, focus
+  returns), the line picker works from the keyboard, toasts and errors are
+  announced politely, and form fields and small accent text meet WCAG
+  contrast.
+- Playground: touch scrolling works outside drag targets, the status bar
+  shows, and the zoom controls are no longer hidden behind the side panel.
+- Playground: docs versions no longer evict each other's cached runtime,
+  the runtime installs the dependency wheels the docs build pinned and
+  ships beside its own (so it no longer waits on PyPI to start), and
+  the page loads its scripts with a build hash, CodeMirror with SRI, and
+  under a Content Security Policy.
 
 ---
 
