@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 
-from nf_metro.layout.bypass_requests import margin_request_helpers
+from nf_metro.layout.bypass_requests import section_seats
 from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
 )
@@ -1271,7 +1271,6 @@ def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> No
                 # column slot in the fan-out logic.
                 continue
             cols[round(st.x, 3)].append(sid)
-        cols = _fan_columns(graph, section, cols)
 
         def _has_pred(sid: str) -> bool:
             return bool(graph.edges_to(sid))
@@ -1350,25 +1349,6 @@ def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> No
             offsets = _column_fan_offsets(graph, participants)
             for sid, off in zip(participants, offsets):
                 graph.stations[sid].y = trunk_y + off * y_spacing
-
-
-def _fan_columns(
-    graph: MetroGraph, section: Section, cols: Mapping[float, list[str]]
-) -> dict[float, list[str]]:
-    """*cols* without the section's margin request helpers.
-
-    A helper beyond the section's real rows is margin round its column and
-    follows its anchor, so it neither makes a column a fan nor moves the
-    stations it sits beside; one inside them is a peer of its column.
-    """
-    margin = set(
-        margin_request_helpers(
-            graph.stations,
-            section.station_ids,
-            graph._bypass_request_state.helper_ids,
-        )
-    )
-    return {x: [sid for sid in sids if sid not in margin] for x, sids in cols.items()}
 
 
 def _column_fan_offsets(graph: MetroGraph, participants: list[str]) -> list[int]:
@@ -1470,11 +1450,8 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
             if st is None or st.off_track:
                 continue
             cols[round(st.x, 3)].append(sid)
-        cols = _fan_columns(graph, section, cols)
         looped = {
-            graph.stations[sid].bypasses_station_id
-            for sid in section.station_ids
-            if sid in graph._bypass_request_state.helper_ids
+            seat.column_anchor for seat in section_seats(graph, section.id).values()
         }
 
         def _has_pred(sid: str) -> bool:

@@ -104,6 +104,14 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
             "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd",
         )
     },
+    **{
+        ("tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd", clause): (
+            "#2140 S3: Qc's and Trim's parser-made loops round s0n1-s0n4 are "
+            "foreign helpers; who owns a foreign helper beside a request loop, "
+            "and so whether the two share one loop, belongs to S3"
+        )
+        for clause in ("chain_changes_lane", "unshared_loop")
+    },
 }
 
 

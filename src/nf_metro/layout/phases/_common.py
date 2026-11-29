@@ -8,7 +8,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
-from nf_metro.layout.bypass_requests import request_helper_lane_anchor
+from nf_metro.layout.bypass_requests import request_helper_at
 from nf_metro.layout.constants import (
     BOUNDARY_CROSSING_INSET,
     COORD_GROUP_DIGITS_COARSE,
@@ -2248,18 +2248,17 @@ def _in_section_exit_carriers(
 ) -> dict[str, float]:
     """Y of each non-port station inside *section* that feeds *exit_port_id*.
 
-    A request helper is a lane of the station it loops round, so its loop
-    rejoins on that station's row: it counts as that station.
+    A request loop rides a lane of its seat's lane anchor, so it rejoins on
+    that station's row: a feed through a loop counts as that station.
     """
-    flow_on_x = lanes_run_along_y(section.direction)
     carriers: dict[str, float] = {}
     for e in graph.edges_to(exit_port_id):
         s = graph.station_for_edge_source(e)
         if s.is_port or s.section_id != section.id:
             continue
-        lane_anchor = request_helper_lane_anchor(graph, e.source, flow_on_x)
-        if lane_anchor is not None:
-            carriers[lane_anchor] = graph.stations[lane_anchor].y
+        seat = request_helper_at(graph, e, exit_port_id)
+        if seat is not None:
+            carriers[seat.lane_anchor] = graph.stations[seat.lane_anchor].y
         else:
             carriers[e.source] = s.y
     return carriers

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 
 from nf_metro.layout.bypass_requests import (
-    carry_request_helpers,
-    record_request_helper_seats,
+    margin_loop_view,
     resolve_section_bypass_requests,
+    seat_position,
+    unseated_margin_loops,
 )
 from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
@@ -367,8 +368,19 @@ def _layout_single_section(
         priority_lane_sign=priority_lane_sign,
         contenders=(G, contenders),
     )
+    # Widen track spacing when multi-line labels need more vertical room
+    effective_y_spacing = _multiline_track_spacing(sub, y_spacing)
+
+    # Assign local coordinates along the section's layer (primary) and
+    # track (secondary) axes; TB transposes which screen axis each maps to.
+    frame = AxisFrame.for_direction(section.direction, x_spacing, y_spacing)
+    # Track ranks widen for multi-line labels only when the track axis is Y
+    # (the LR/RL regime); a TB section stacks lines along X at the base step.
+    rank_step = (
+        effective_y_spacing if frame.secondary.name == "y" else frame.secondary.step
+    )
     requested = resolve_section_bypass_requests(
-        graph, section, sub, layers, tracks, _lane_sign(section, graph)
+        graph, section, sub, layers, tracks, _lane_sign(section, graph), rank_step
     )
     section.lane_ends, section.lane_end_seeds = peel_lane_ends(
         sub, G, contenders, tracks, _lane_sign(section, graph)
@@ -420,16 +432,20 @@ def _layout_single_section(
 
     # Detect fork/join layers and add extra spacing so stations
     # aren't too close to divergence/convergence points.
-    section_sids = set(section.station_ids)
+    # A MARGIN loop is no station here, but its line still leaves the trunk
+    # onto the loop's lane and back, so its diagonals need the same room.
+    loops = margin_loop_view(graph, section.id, sub)
     flow_spacing = x_spacing if section.direction in ("LR", "RL") else y_spacing
     layer_extra = _compute_fork_join_gaps(
-        sub,
-        layers,
-        tracks,
+        loops.sub,
+        {**layers, **loops.layers},
+        {**tracks, **loops.tracks},
         flow_spacing,
         graph,
-        section_sids,
+        set(section.station_ids) | set(loops.layers),
         direction=section.direction,
+        edges=loops.edges,
+        request_helpers=requested.helper_ids | set(loops.layers),
     )
 
     # Label-strike clearance: a gap declared before layer ``L`` pushes ``L`` and
@@ -445,17 +461,6 @@ def _layout_single_section(
                 if layer >= gap_layer:
                     layer_extra[layer] = layer_extra.get(layer, 0.0) + extra
 
-    # Widen track spacing when multi-line labels need more vertical room
-    effective_y_spacing = _multiline_track_spacing(sub, y_spacing)
-
-    # Assign local coordinates along the section's layer (primary) and
-    # track (secondary) axes; TB transposes which screen axis each maps to.
-    frame = AxisFrame.for_direction(section.direction, x_spacing, y_spacing)
-    # Track ranks widen for multi-line labels only when the track axis is Y
-    # (the LR/RL regime); a TB section stacks lines along X at the base step.
-    rank_step = (
-        effective_y_spacing if frame.secondary.name == "y" else frame.secondary.step
-    )
     for sid, station in sub.stations.items():
         station.layer = layers.get(sid, 0)
         station.track = tracks.get(sid, 0)
@@ -492,21 +497,17 @@ def _layout_single_section(
 
     _seat_fan_in_branches_on_lane_side(sub, graph, frame, priority_lane_sign)
 
-    record_request_helper_seats(graph, sub, requested)
-
     apply_planned_fans_to_section_subgraph(graph, sub, section)
-    carry_request_helpers(graph, sub.stations)
 
-    # Normalize Y so minimum is 0 (raw tracks can be negative).  A request
-    # helper is margin round its column, not part of the section's frame.
-    _normalize_min(sub, axis="y", exclude=requested.helper_ids)
+    # Normalize Y so minimum is 0 (raw tracks can be negative)
+    _normalize_min(sub, axis="y")
 
     # RL runs the primary axis in reverse: mirror it so layer 0 is at the far end.
     if frame.primary_sign < 0:
         _mirror_primary(sub, frame.primary)
 
     # Normalize local X so leftmost station is at x=0
-    _normalize_min(sub, axis="x", exclude=requested.helper_ids)
+    _normalize_min(sub, axis="x")
 
     # Ensure minimum inner extent so stations sit on visible track
     _enforce_min_extent(sub, section, x_spacing, y_spacing)
@@ -524,15 +525,8 @@ def _layout_single_section(
     real_for_bbox = [s for s in sub.stations.values() if not is_bypass_v(s.id)]
     if not real_for_bbox:
         real_for_bbox = list(sub.stations.values())
-    # A request helper is margin: its slot lies inside the section padding, so
-    # it does not grow the box that placement and top alignment read.
-    margin_vs = [
-        s
-        for s in sub.stations.values()
-        if is_bypass_v(s.id) and s.id not in requested.helper_ids
-    ]
-    bypass_v_ys = [s.y for s in margin_vs]
-    bypass_v_xs = [s.x for s in margin_vs]
+    bypass_v_ys = [s.y for s in sub.stations.values() if is_bypass_v(s.id)]
+    bypass_v_xs = [s.x for s in sub.stations.values() if is_bypass_v(s.id)]
     xs = [s.x for s in real_for_bbox]
     ys = [s.y for s in real_for_bbox]
     extra_label_h = _multiline_label_padding(sub)
@@ -612,7 +606,14 @@ def _layout_single_section(
     section.bbox_h = bbox_bot - bbox_top
 
     # Apply direction-specific bbox adjustments
-    _adjust_tb_labels(sub, section)
+    _adjust_tb_labels(
+        sub,
+        section,
+        [
+            seat_position(sub.stations, seat)[0]
+            for seat in unseated_margin_loops(graph, section.id)
+        ],
+    )
     _adjust_tb_entry_shifts(section, sub, graph, y_spacing)
     _adjust_lr_entry_inset(sub, section, graph, x_spacing)
     _adjust_lr_exit_gap(sub, section, graph, layers, x_spacing)
@@ -802,10 +803,10 @@ def _resolve_station_collisions(
     such collisions and shifts the later-defined station along the section's
     secondary axis by one spacing unit, repeating until the cell is unique.
 
-    The helpers in *lanes* hold a bypass request's lane, whose slot was
-    planned on the tracks.  One between two other stations of its column is
-    their peer and spreads with them; one beyond them is margin round the
-    column and keeps its slot, so a later station that collides with it moves
+    The stations in *lanes* (ROW request helpers and their lane anchors) hold
+    a bypass request's lane, whose slot was planned on the tracks.  One
+    between two other stations of its column spreads with them; one beyond
+    them keeps its slot, so a later station that collides with it moves
     instead.
     """
     frame = AxisFrame.for_direction(section.direction, x_spacing, y_spacing)
@@ -973,14 +974,9 @@ def _angled_label_bottom_padding(sub: MetroGraph, label_angle: float) -> float:
     )
 
 
-def _normalize_min(
-    sub: MetroGraph, axis: str, exclude: frozenset[str] = frozenset()
-) -> None:
-    """Shift all stations so the minimum coordinate on the given axis is 0.
-
-    Stations in *exclude* move with the rest but do not set the minimum.
-    """
-    vals = [getattr(s, axis) for sid, s in sub.stations.items() if sid not in exclude]
+def _normalize_min(sub: MetroGraph, axis: str) -> None:
+    """Shift all stations so the minimum coordinate on the given axis is 0."""
+    vals = [getattr(s, axis) for s in sub.stations.values()]
     if vals:
         min_val = min(vals)
         if min_val != 0:
@@ -1017,19 +1013,22 @@ def _enforce_min_extent(
             axis.set(station, axis.get(station) + shift)
 
 
-def _adjust_tb_labels(sub: MetroGraph, section: Section) -> None:
+def _adjust_tb_labels(
+    sub: MetroGraph, section: Section, loop_xs: Iterable[float] = ()
+) -> None:
     """Vertical-flow sections: expand bbox and shift stations along the lane
     axis so side-placed labels fit.
 
     A vertical flow (TB/BT) stacks its lines along X and places labels beside
     the pill (extending leftward, ``text_anchor=end``), so the lane-axis (X)
     extent must be reserved.  Horizontal flows place labels above/below and
-    reserve no extra X here.
+    reserve no extra X here.  *loop_xs* are the lanes of bypass loops that
+    are no stations yet; labels clear them like any lane.
     """
     if lanes_run_along_y(section.direction):
         return
 
-    xs = [s.x for s in sub.stations.values()]
+    xs = [s.x for s in sub.stations.values()] + list(loop_xs)
     max_label_extent = 0.0
     for sid, s in sub.stations.items():
         if s.label.strip():

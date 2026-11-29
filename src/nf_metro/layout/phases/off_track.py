@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 
 from nf_metro.layout.constants import (
     COORD_GROUP_DIGITS_COARSE,
@@ -531,6 +531,7 @@ def _fork_join_adjacency(
     sub: MetroGraph,
     full_graph: MetroGraph | None,
     section_station_ids: set[str] | None,
+    edges: Iterable[Edge] | None = None,
 ) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """Successor/predecessor sets used for fork/join detection.
 
@@ -538,11 +539,12 @@ def _fork_join_adjacency(
     from every section-internal edge (including those touching exit/entry
     ports), so a station feeding both an internal successor and a port counts
     as a divergence.  Otherwise it falls back to ``sub``'s own edges.
+    *edges*, when given, stands in for ``full_graph``'s edges.
     """
     out_targets: dict[str, set[str]] = defaultdict(set)
     in_sources: dict[str, set[str]] = defaultdict(set)
     if full_graph is not None and section_station_ids is not None:
-        for edge in full_graph.edges:
+        for edge in full_graph.edges if edges is None else edges:
             if (
                 edge.source in section_station_ids
                 and edge.target in section_station_ids
@@ -561,7 +563,7 @@ def _detect_fork_join_layers(
     in_sources: dict[str, set[str]],
     layers: dict[str, int],
     tracks: dict[str, float],
-    request_helpers: frozenset[str] | set[str] = frozenset(),
+    request_helpers: Collection[str] = frozenset(),
 ) -> tuple[set[int], set[int]]:
     """Layers where tracks diverge (forks) or converge (joins).
 
@@ -1092,6 +1094,8 @@ def _compute_fork_join_gaps(
     full_graph: MetroGraph | None = None,
     section_station_ids: set[str] | None = None,
     direction: str = "LR",
+    edges: Iterable[Edge] | None = None,
+    request_helpers: Collection[str] = frozenset(),
 ) -> dict[int, float]:
     """Compute extra flow-axis offset per layer at fork/join points.
 
@@ -1108,17 +1112,16 @@ def _compute_fork_join_gaps(
     In single-track sections (all stations on the same Y), port-bound
     divergences are suppressed because there are no diagonal transitions
     and the extra spacing is purely wasteful.
+
+    *edges* stands in for ``full_graph``'s edges, and *request_helpers* names
+    the bypass-request helpers seated on their own lanes.
     """
     label_angle = (full_graph or sub).label_angle or 0.0
-    out_targets, in_sources = _fork_join_adjacency(sub, full_graph, section_station_ids)
+    out_targets, in_sources = _fork_join_adjacency(
+        sub, full_graph, section_station_ids, edges
+    )
     fork_layers, join_layers = _detect_fork_join_layers(
-        out_targets,
-        in_sources,
-        layers,
-        tracks,
-        full_graph._bypass_request_state.helper_ids
-        if full_graph is not None
-        else set(),
+        out_targets, in_sources, layers, tracks, request_helpers
     )
 
     if not fork_layers and not join_layers:

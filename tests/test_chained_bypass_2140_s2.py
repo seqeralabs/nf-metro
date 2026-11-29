@@ -13,6 +13,13 @@ from pathlib import Path
 
 import pytest
 
+from nf_metro.layout.bypass_requests import (
+    HelperSeat,
+    HelperSeatsUndecided,
+    SeatKind,
+    seat_position,
+    section_seats,
+)
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.layout.routing.invariants import (
@@ -214,13 +221,11 @@ def test_every_layout_pass_seats_the_same_request_helpers(
     import nf_metro.layout.phases.single_section as single_section
 
     resolve = single_section.resolve_section_bypass_requests
-    seats: dict[str, list[dict[str, float]]] = defaultdict(list)
+    seats: dict[str, list[dict[str, HelperSeat]]] = defaultdict(list)
 
-    def recording(graph, section, sub, layers, tracks, sign):  # type: ignore[no-untyped-def]
-        found = resolve(graph, section, sub, layers, tracks, sign)
-        seats[section.id].append(
-            {hid: tracks[hid] - tracks[found.anchors[hid]] for hid in found.helper_ids}
-        )
+    def recording(graph, section, *args):  # type: ignore[no-untyped-def]
+        found = resolve(graph, section, *args)
+        seats[section.id].append(dict(section_seats(graph, section.id)))
         return found
 
     monkeypatch.setattr(single_section, "resolve_section_bypass_requests", recording)
@@ -236,10 +241,11 @@ def test_every_layout_pass_seats_the_same_request_helpers(
 def test_a_loop_into_a_flow_exit_rejoins_on_its_stations_row(name: str) -> None:
     """The exit a loop and its station both feed sits on that station's row."""
     graph = _laid_out((EXAMPLES / name).read_text())
-    state = graph._bypass_request_state
     checked = 0
-    for helper_id in state.helper_ids:
-        _x_anchor, _dx, lane_anchor, _dy = state.offsets[helper_id]
+    for helper_id in graph._bypass_request_state.helper_ids:
+        section_id = graph.stations[helper_id].section_id
+        assert section_id is not None
+        lane_anchor = section_seats(graph, section_id)[helper_id].lane_anchor
         for edge in graph.edges_from(helper_id):
             if edge.target not in graph.ports or not any(
                 e.source == lane_anchor for e in graph.edges_to(edge.target)
@@ -300,44 +306,6 @@ def test_a_vertical_request_loop_is_centred_on_the_stations_it_passes(
     assert BypassClause.LOOP_OFF_CENTRE not in _clauses(graph)
 
 
-def test_every_pass_starts_from_the_foreign_loops_a_request_folded_in(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Folding a foreign loop into a request's loop lasts one pass.
-
-    Gather 0's request loops absorb Qc's and Trim's parser-made loops; each
-    pass must start again from those loops and their hops, whatever the
-    previous pass rewired.
-    """
-    import nf_metro.layout.bypass_requests as bypass_requests
-
-    graph = parse_metro_mermaid(
-        (FIXTURES / "regressions" / "perp_entry_column_feeder_conflict.mmd").read_text()
-    )
-    section = set(graph.sections["sec0"].station_ids)
-
-    def local(g: MetroGraph) -> tuple[set[str], set[tuple[str, str, str]]]:
-        return section & set(g.stations), {
-            (e.source, e.target, e.line_id)
-            for e in g.edges
-            if e.source in section or e.target in section
-        }
-
-    parsed = local(graph)
-    starts: list[tuple[set[str], set[tuple[str, str, str]]]] = []
-    withdraw = bypass_requests.withdraw_bypass_requests
-
-    def recording(g: MetroGraph) -> None:
-        withdraw(g)
-        starts.append(local(g))
-
-    monkeypatch.setattr(bypass_requests, "withdraw_bypass_requests", recording)
-    compute_layout(graph)
-    assert graph._bypass_request_state.absorbed
-    assert len(starts) > 1
-    assert all(start == parsed for start in starts)
-
-
 def test_a_chain_lane_between_the_rows_is_a_peer_of_every_column_it_crosses() -> None:
     """A helper between a section's rows fans with its column-mates.
 
@@ -361,19 +329,63 @@ def test_a_chain_lane_between_the_rows_is_a_peer_of_every_column_it_crosses() ->
     assert _routes_first_crossing(*routes) is None
 
 
-def test_a_request_loop_and_foreign_loops_round_one_station_are_one_loop() -> None:
-    """Lines detouring round one station on one side share one loop.
+def test_helper_seats_are_undecided_before_stage_1_1() -> None:
+    graph = parse_metro_mermaid((EXAMPLES / "variant_calling.mmd").read_text())
+    with pytest.raises(HelperSeatsUndecided):
+        section_seats(graph, "alignment")
 
-    In Gather 0, Trim's request loop and Qc's parser-made loops leave bin for
-    the exit on the same side, and Trim's second loop round gather_normalize
-    nests under the first: each is one bundle on one lane.
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        EXAMPLES / "variant_calling.mmd",
+        EXAMPLES / "genomic_pipeline.mmd",
+        FIXTURES / "curve_invariant_repros" / "riboseq_inter_row_corridor.mmd",
+        FIXTURES / "target_entry_runway_bypass.mmd",
+        EXAMPLES / "topologies" / "bt_entry_same_line_bypass_on_chain.mmd",
+    ],
+    ids=lambda path: path.stem,
+)
+def test_a_margin_helper_is_no_station_until_its_seat_is_taken(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ROW helper is a station from Stage 1.1; a MARGIN one from Stage 6.18a.
+
+    Until then a MARGIN helper is in no station list, section or edge, and
+    it sits at its column anchor's flow coordinate and its lane anchor's
+    cross coordinate plus its decided offset.
     """
-    graph = parse_metro_mermaid(
-        (FIXTURES / "regressions" / "perp_entry_column_feeder_conflict.mmd").read_text()
-    )
-    compute_layout(graph)
-    clauses = _clauses(graph)
-    assert BypassClause.CHAIN_CHANGES_LANE not in clauses
-    assert BypassClause.UNSHARED_LOOP not in clauses
-    assert len(_helpers_round(graph, "s0n4", "l3")) == 1
-    assert _helpers_round(graph, "s0n2", "l3") == _helpers_round(graph, "s0n2", "l4")
+    import nf_metro.layout.engine as engine
+
+    seen: list[tuple[str, SeatKind, bool, bool]] = []
+    snap = engine._snap
+
+    def recording(graph: MetroGraph, phase_id: str) -> None:
+        state = graph._bypass_request_state
+        for record in state.seats.values():
+            for helper_id, seat in record.seats.items():
+                section = graph.sections[seat.section_id]
+                placed = {
+                    helper_id in graph.stations,
+                    helper_id in section.station_ids,
+                    any(helper_id in (e.source, e.target) for e in graph.edges),
+                }
+                assert len(placed) == 1, (phase_id, helper_id, placed)
+                seen.append((phase_id, seat.kind, placed.pop(), state.margin_seated))
+        snap(graph, phase_id)
+
+    monkeypatch.setattr(engine, "_snap", recording)
+    graph = _laid_out(path.read_text())
+    assert seen
+    for phase_id, kind, placed, seated in seen:
+        assert placed == (kind is SeatKind.ROW or seated), (phase_id, kind)
+        if phase_id == "6.18a":
+            assert seated
+    for record in graph._bypass_request_state.seats.values():
+        for helper_id, seat in record.seats.items():
+            if seat.kind is SeatKind.ROW:
+                continue
+            station = graph.stations[helper_id]
+            assert (station.x, station.y) == pytest.approx(
+                seat_position(graph.stations, seat)
+            )

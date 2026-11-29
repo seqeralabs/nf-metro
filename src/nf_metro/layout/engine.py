@@ -47,10 +47,7 @@ from nf_metro.layout.pass_metrics import (
 
 if TYPE_CHECKING:
     from nf_metro.render.style import Theme
-from nf_metro.layout.bypass_requests import (
-    carry_request_helpers,
-    request_helpers_out_of_row_grid,
-)
+from nf_metro.layout.bypass_requests import seat_margin_helpers
 from nf_metro.layout.layers import assign_layers
 from nf_metro.layout.ordering import assign_tracks
 from nf_metro.layout.phases._common import (
@@ -1580,8 +1577,7 @@ def _compute_section_layout(
         _guard_tall_anchor_stack_well_formed(graph, "after Stage 1.1")
 
     # Stage 1.2: Align Y grids across same-row, same-direction sections
-    with request_helpers_out_of_row_grid(graph, section_subgraphs):
-        _align_row_y_grids(graph, section_subgraphs, y_spacing, section_y_padding)
+    _align_row_y_grids(graph, section_subgraphs, y_spacing, section_y_padding)
     for sec_id, sub in section_subgraphs.items():
         reserve_fan_stagger_runway(
             graph,
@@ -1660,7 +1656,6 @@ def _compute_section_layout(
         section.bbox_x += section.offset_x + x_offset
         section.bbox_y += section.offset_y + y_offset
 
-    carry_request_helpers(graph)
     _snap(graph, "2.1")
     if validate:
         _guard_coordinates_finite(graph, "after Stage 2.1")
@@ -1832,7 +1827,6 @@ def _compute_section_layout(
     # Stage 4.10a: carry each fanned column's sole successor back onto its
     # predecessor's lane, which the fan just moved out from under it.
     _carry_full_bundle_continuations(graph)
-    carry_request_helpers(graph)
     _snap(graph, "4.10")
 
     _settle_pass_c(
@@ -1939,7 +1933,6 @@ def _place_pass_c_content(
     # Picks the downstream entry port's Y as the anchor since it sits
     # on the row's aligned trunk grid.
     _snap_inter_section_port_pairs(graph)
-    carry_request_helpers(graph)
     _snap(graph, "5.5")
     if validate:
         _run_pass_c_guards(graph, "after Stage 5.5")
@@ -1963,7 +1956,6 @@ def _place_pass_c_content(
     _run_placement_per_row(
         graph, validate, "6.1", _fan_free_content_upward, section_y_padding, y_spacing
     )
-    carry_request_helpers(graph)
     _snap(graph, "6.1")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.1")
@@ -2007,7 +1999,6 @@ def _place_pass_c_content(
     # On-track consumer Ys are now final/grid-snapped; the off-track
     # reanchor (Stage 6.6 / 6.8) may run from here on.
     graph._consumers_grid_snapped = True
-    carry_request_helpers(graph)
     _snap(graph, "6.4")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.4")
@@ -2071,7 +2062,6 @@ def _place_pass_c_content(
         _align_symfan_section_to_row_feeder(graph)
         _center_lr_entry_ports_on_fork(graph, y_spacing)
         _center_lr_exit_ports_on_join(graph)
-        carry_request_helpers(graph)
         _snap(graph, "6.7")
 
         # Stage 6.8: Re-anchor off-track inputs after the recenter.
@@ -2319,7 +2309,9 @@ def _finalize_layout(
         # This placement is the last mover of content, so the settled extents
         # the fidelity check reads are the ones measured here.
         _snapshot_struct_heights_below_top(graph, section_y_padding)
-    carry_request_helpers(graph)
+    # Stage 6.18a: nothing moves a station within its row from here on, so the
+    # MARGIN request helpers take their seats beside their settled anchors.
+    seat_margin_helpers(graph)
     _snap(graph, "6.18a")
 
     if validate:

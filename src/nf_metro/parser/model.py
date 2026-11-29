@@ -12,6 +12,7 @@ from nf_metro.errors import NfMetroError, UnknownInactiveLineError
 from nf_metro.parser.provenance import LayoutProvenance
 
 if TYPE_CHECKING:
+    from nf_metro.layout.bypass_requests import SectionSeats
     from nf_metro.layout.fan_plans import FanPlanExecution, FanPlanQuery
     from nf_metro.layout.pass_metrics import LayoutMetrics
     from nf_metro.layout.route_plan import FanPlan
@@ -240,28 +241,23 @@ class BypassRequestState:
     before the pass resolved any request, and ``resolved_edges`` the edges
     after, so the next pass can restore the authored edges exactly when nothing
     else rewrote them in between.  ``known_ids`` accumulates every request
-    helper id any pass has made, ``offsets`` each current helper's seat as
-    ``(x anchor, dx, y anchor, dy)``, and ``replacements`` each authored hop
-    the pass rewrote, with the hops through its helpers that replace it.
-    ``absorbed`` holds the foreign helpers the pass folded into request
-    helpers, ``unabsorbed`` the hops each folded hop stands for, and
-    ``station_order`` / ``section_station_ids`` the station order before it
-    did, so the next pass restores them exactly.
+    helper id any pass has made, ``helper_ids`` the request helpers present in
+    the graph, ``seats`` each section's seat record, decided at Stage 1.1,
+    ``margin_seated`` whether Stage 6.18a has seated its MARGIN helpers, and
+    ``replacements`` each authored hop the pass rewrote, with the hops through
+    its helpers that replace it.
     """
 
     helper_ids: set[str] = field(default_factory=set)
     known_ids: set[str] = field(default_factory=set)
-    offsets: dict[str, tuple[str, float, str, float]] = field(default_factory=dict)
+    seats: dict[str, SectionSeats] = field(default_factory=dict)
+    margin_seated: bool = False
     authored_edges: list[Edge] | None = None
     resolved_edges: list[Edge] | None = None
     authored_trace: RouteResolutionTrace | None = None
     replacements: dict[ResolvedEdge, tuple[ResolvedEdge, ...]] = field(
         default_factory=dict
     )
-    absorbed: dict[str, Station] = field(default_factory=dict)
-    station_order: list[str] | None = None
-    section_station_ids: dict[str, list[str]] = field(default_factory=dict)
-    unabsorbed: dict[ResolvedEdge, list[ResolvedEdge]] = field(default_factory=dict)
 
 
 CONVERGE_PREFIX = "__converge_"

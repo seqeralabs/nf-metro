@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from functools import partial
 
+from nf_metro.layout.bypass_requests import seat_position, unseated_margin_loops
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     MIN_BUNDLE_EDGE_CLEARANCE,
@@ -538,6 +539,30 @@ def _bypass_v_lane_reach(
     return max(0.0, -min_off), max(0.0, max_off)
 
 
+def _unseated_loop_extents(
+    graph: MetroGraph,
+    section: Section,
+    offsets: dict[tuple[str, str], float],
+    is_horizontal: bool,
+) -> list[tuple[float, float, float]]:
+    """``(y, reach above, reach below)`` of each request loop of *section*
+    that is no station yet, at its seat.
+
+    The loop is drawn through its helper like any bypass helper
+    (:func:`_bypass_v_lane_reach`); its lines keep their offsets on its lane
+    anchor's row, which it rides.
+    """
+    extents: list[tuple[float, float, float]] = []
+    for seat in unseated_margin_loops(graph, section.id):
+        y = seat_position(graph.stations, seat)[1]
+        if not is_horizontal:
+            extents.append((y, 0.0, 0.0))
+            continue
+        line_offs = [offsets.get((seat.lane_anchor, lid), 0.0) for lid in seat.lines]
+        extents.append((y, max(0.0, -min(line_offs)), max(0.0, max(line_offs))))
+    return extents
+
+
 def _predict_section_content_bottom(
     graph: MetroGraph,
     section: Section,
@@ -622,6 +647,11 @@ def _predict_section_content_bottom(
         + _bypass_v_lane_reach(graph, sid, offsets, is_horizontal)[1]
         for sid in section.station_ids
         if sid in graph.stations and is_bypass_v(sid)
+    ] + [
+        y + below
+        for y, _above, below in _unseated_loop_extents(
+            graph, section, offsets, is_horizontal
+        )
     ]
     port_max_ys = [
         graph.stations[sid].y
@@ -855,6 +885,11 @@ def _section_content_hug_top(
         - _bypass_v_lane_reach(graph, sid, offsets, is_horizontal)[0]
         for sid in section.station_ids
         if sid in graph.stations and is_bypass_v(sid)
+    ] + [
+        y - above
+        for y, above, _below in _unseated_loop_extents(
+            graph, section, offsets, is_horizontal
+        )
     ]
     port_min_ys = [
         graph.stations[sid].y
@@ -1101,7 +1136,10 @@ def _section_band_is_empty(graph: MetroGraph, section: Section) -> bool:
             continue
         if (st.is_port or is_bypass_v(sid)) and st.y < topmost - SAME_COORD_TOLERANCE:
             return False
-    return True
+    return all(
+        seat_position(graph.stations, seat)[1] >= topmost - SAME_COORD_TOLERANCE
+        for seat in unseated_margin_loops(graph, section.id)
+    )
 
 
 def _reserve_row_gap_for_top_padding(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from nf_metro.layout.bypass_requests import margin_loop_at, seat_position
 from nf_metro.layout.constants import (
     COORD_GROUP_DIGITS_COARSE,
     COORD_GROUP_DIGITS_FINE,
@@ -91,12 +92,18 @@ def _snap_inter_section_port_pairs(graph: MetroGraph) -> None:
         if abs(port_st.y - target_y) < SAME_COORD_TOLERANCE:
             continue
 
+        # A feed through a request loop not yet seated as a station arrives
+        # from the loop's lane.
         port_set = section.port_ids
         src_ys: set[float] = set()
         for edge in graph.edges_to(port_id):
             src = graph.station_for_edge_source(edge)
             if not src.is_port and edge.source not in port_set:
-                src_ys.add(quantize_coord(src.y, COORD_GROUP_DIGITS_COARSE))
+                loop = margin_loop_at(graph, edge, port_id)
+                src_y = (
+                    src.y if loop is None else seat_position(graph.stations, loop)[1]
+                )
+                src_ys.add(quantize_coord(src_y, COORD_GROUP_DIGITS_COARSE))
 
         # Fan-in exits (multiple distinct internal source Ys) want to
         # keep their centred-midpoint convergence Y, so don't move the

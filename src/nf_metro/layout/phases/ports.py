@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from nf_metro.layout.bypass_requests import margin_loop_at, seat_position
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     ENTRY_SHIFT_TB,
@@ -1179,14 +1180,19 @@ def _snap_grid_group_exit_ports(graph: MetroGraph) -> None:
             continue
 
         # Collect internal sources that feed this exit port and the
-        # line ids carried by the exit edges in a single edge pass.
+        # line ids carried by the exit edges in a single edge pass.  A feed
+        # through a request loop not yet seated as a station arrives from the
+        # loop's lane.
         source_ys: list[float] = []
         exit_lines: set[str] = set()
         for edge in graph.edges_to(port_id):
             exit_lines.add(edge.line_id)
             src = graph.station_for_edge_source(edge)
             if not src.is_port and src.section_id == section.id:
-                source_ys.append(src.y)
+                loop = margin_loop_at(graph, edge, port_id)
+                source_ys.append(
+                    src.y if loop is None else seat_position(graph.stations, loop)[1]
+                )
 
         if not source_ys:
             continue

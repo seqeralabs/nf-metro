@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 from typing import NamedTuple
 
+from nf_metro.layout.bypass_requests import row_helpers
 from nf_metro.layout.constants import (
     MIN_PORT_STATION_GAP,
     PERP_PORT_EDGE_INSET,
@@ -103,7 +104,7 @@ def _row_group_grid_spacing(
 
     section_class = {
         sec_id: _classify_multi_station_ys(
-            section_subgraphs[sec_id], graph._bypass_request_state.helper_ids
+            section_subgraphs[sec_id], row_helpers(graph)
         )
         for sec_id in sec_ids
     }
@@ -472,8 +473,6 @@ def _recompute_grid_group_bboxes(graph: MetroGraph) -> None:
     Y range, then expands for any ports that fall outside.
     """
     grid_info = graph._row_y_grid_info
-    # A bypass request's helper is margin inside the padding, not frame.
-    margin = graph._bypass_request_state.helper_ids
     for _row, info in grid_info.items():
         max_y_pad = info["max_y_pad"]
         for sec_id in info["section_ids"]:
@@ -483,9 +482,7 @@ def _recompute_grid_group_bboxes(graph: MetroGraph) -> None:
             non_port_ys = [
                 graph.stations[sid].y
                 for sid in section.station_ids
-                if sid in graph.stations
-                and not graph.stations[sid].is_port
-                and sid not in margin
+                if sid in graph.stations and not graph.stations[sid].is_port
             ]
             if not non_port_ys:
                 continue
