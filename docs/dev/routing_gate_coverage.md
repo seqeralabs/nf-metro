@@ -996,9 +996,9 @@ Gates with an un-exercised arm:
 | 5503 | `if abs(actual - expected) > _OFFSET_EQ_TOLERANCE:` | `->L5504` |  |
 | 5514 | `if gap is not None:` | `->L5515` |  |
 | 5564 | `if actual is None or abs(actual - assignment.offset) > _OFFSET_EQ_TOLERANCE:` | `->L5565` |  |
-| 5873 | `if dag is not None:` | `->L5881` |  |
-| 5877 | `if succ not in affected:` | `->L5876` |  |
-| 5886 | `if not offs:` | `->L5887` |  |
+| 5874 | `if dag is not None:` | `->L5882` |  |
+| 5878 | `if succ not in affected:` | `->L5877` |  |
+| 5887 | `if not offs:` | `->L5888` |  |
 
 ## `orientation.py`
 

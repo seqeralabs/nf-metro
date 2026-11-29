@@ -5711,11 +5711,12 @@ def _compute_station_offsets(
     4. **Station gap compaction** - closes per-station offset gaps
        where intermediate lines are absent, propagating along same-Y
        edges with conservative safety checks (non-compact only).
-    4a. **Bypass loop lanes** - a bypass helper carries each line on the
-       slot it holds where its loop leaves, and so does a single-line exit
-       port the loop alone feeds.
     5. **Exit port offsets** - TB reversed offsets and LR/RL spatial
        Y ordering with hub propagation.
+    5a. **Bypass loop lanes** - a bypass helper carries each line on the
+       slot it holds where its loop leaves, and so does a single-line exit
+       port the loop alone feeds.  Runs once phase 5's hub propagation has
+       re-slotted the stations a loop leaves from.
     6. **Junction inheritance** - copies exit port offsets to junctions.
     7. **Entry port offsets** - TOP entry override for TB BOTTOM exits,
        straight-drop TOP entry column/trunk nesting, LR/RL exit-to-entry
@@ -5820,8 +5821,8 @@ def _compute_station_offsets(
     _reorder_fanout_divergence(ctx)
     _apply_compact_section_consistency(ctx)
     _compact_station_gaps(ctx, same_y_adj, sec_layer_stations)
-    _seat_bypass_loop_lanes(ctx)
     _compute_exit_port_offsets(ctx)
+    _seat_bypass_loop_lanes(ctx)
     _propagate_to_junctions(ctx)
     _compute_entry_port_offsets(ctx)
     _align_junction_to_entry_port(ctx)
