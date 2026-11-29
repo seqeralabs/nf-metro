@@ -298,6 +298,35 @@ class RouteResolutionTrace:
     entry_ports: tuple[ResolvedEndpointPort, ...] = ()
     divergences: tuple[ResolvedDivergence, ...] = ()
     convergences: tuple[ResolvedConvergence, ...] = ()
+    # Request helpers (see ``MetroGraph.bypass_requests``) a layout pass spliced
+    # into authored hops; the query reads each run through them as the hop it
+    # subdivides.
+    request_helper_ids: frozenset[str] = frozenset()
+
+
+def _fold_helper_runs(
+    path: tuple[ResolvedEdge, ...], helper_ids: frozenset[str]
+) -> tuple[ResolvedEdge, ...]:
+    """*path* with each run through a helper in *helper_ids* read as one leg."""
+    nodes = [path[0].source, *(edge.target for edge in path)]
+    if not helper_ids.intersection(nodes):
+        return path
+    kept = [node for node in nodes if node not in helper_ids]
+    line_id = path[0].line_id
+    return tuple(ResolvedEdge(a, b, line_id) for a, b in zip(kept, kept[1:]))
+
+
+def _folded_record(
+    record: ResolvedAuthoredEdge, helper_ids: frozenset[str]
+) -> ResolvedAuthoredEdge:
+    if not helper_ids:
+        return record
+    paths: list[tuple[ResolvedEdge, ...]] = []
+    for path in record.edge_paths:
+        folded = _fold_helper_runs(path, helper_ids) if path else path
+        if folded not in paths:
+            paths.append(folded)
+    return ResolvedAuthoredEdge(record.authored_edge_id, tuple(paths))
 
 
 def snapshot_resolved_authored_edges(
@@ -654,7 +683,10 @@ class RouteTopologyQuery:
                 connectors_by_id,
             )
         resolved_authored_edges = _exact_index(
-            resolution.authored_edges,
+            tuple(
+                _folded_record(record, resolution.request_helper_ids)
+                for record in resolution.authored_edges
+            ),
             tuple(item.id for item in topology.authored_edges),
             id_getter=lambda item: item.authored_edge_id,
             label="resolved authored edge",
@@ -849,7 +881,12 @@ class RouteTopologyQuery:
     def resolved_paths(
         self, authored_edge_id: ConnectorId
     ) -> tuple[tuple[ResolvedEdge, ...], ...]:
-        """Return every final contiguous path for one authored edge."""
+        """Return every final contiguous path for one authored edge.
+
+        A run through request helpers
+        (``RouteResolutionTrace.request_helper_ids``) is one leg: the authored
+        hop it subdivides.
+        """
         return self._resolved_authored_edges[authored_edge_id].edge_paths
 
     def authored_edge_ids_for_edge(self, edge: ResolvedEdge) -> tuple[ConnectorId, ...]:

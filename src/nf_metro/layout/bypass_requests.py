@@ -367,7 +367,7 @@ def _seat(graph: MetroGraph, *, taken_raises: bool) -> None:
             station.x, station.y = x, y
             graph.register_station(station)
             state.helper_ids.add(seat.helper_id)
-        _apply_replacements(graph, record.loop_hops)
+        _apply_replacements(graph, record.loop_hops, {s.helper_id for s in margin})
         state.replacements.update(record.detours)
     if was_resolved:
         state.resolved_edges = list(graph.edges)
@@ -398,6 +398,7 @@ def withdraw_bypass_requests(graph: MetroGraph) -> None:
                 authored_edges=tuple(
                     _contract_record(record, helpers) for record in trace.authored_edges
                 ),
+                request_helper_ids=trace.request_helper_ids - helpers,
             )
     for helper_id in sorted(helpers):
         station = graph.stations.pop(helper_id, None)
@@ -877,12 +878,12 @@ def resolve_section_bypass_requests(
             if len(inner) > 2:
                 replacements[ResolvedEdge(a, b, line_id)] = _hops(inner, line_id)
 
+    row = {h: seat for h, seat in seats.items() if h not in margin}
     row_hops, loop_hops, detours = _split_at_margin(replacements, margin)
-    _apply_replacements(graph, row_hops, sub)
+    _apply_replacements(graph, row_hops, set(row), sub)
     state.replacements.update(row_hops)
     state.seats[section.id] = SectionSeats(section.id, seats, loop_hops, detours)
     state.resolved_edges = list(graph.edges)
-    row = {h: seat for h, seat in seats.items() if h not in margin}
     return SectionBypassHelpers(
         frozenset(row), frozenset(row) | {seat.lane_anchor for seat in row.values()}
     )
@@ -1007,9 +1008,13 @@ def _add_missing_hops(
 def _apply_replacements(
     graph: MetroGraph,
     replacements: Mapping[ResolvedEdge, Sequence[ResolvedEdge]],
+    helper_ids: AbstractSet[str],
     sub: MetroGraph | None = None,
 ) -> None:
-    """Rewrite each replaced edge in place as its hop chain, in graph and trace."""
+    """Rewrite each replaced edge in place as its hop chain, in graph and trace.
+
+    *helper_ids* are the request helpers the chains pass through.
+    """
     if not replacements:
         return
     graph.replace_edges(_replaced_edges(graph.edges, replacements))
@@ -1028,6 +1033,7 @@ def _apply_replacements(
             trace.authored_edges,
             {edge: [tuple(hops)] for edge, hops in replacements.items()},
         ),
+        request_helper_ids=trace.request_helper_ids | helper_ids,
     )
 
 

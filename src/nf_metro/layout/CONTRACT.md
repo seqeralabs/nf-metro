@@ -425,6 +425,13 @@ the graph with every MARGIN helper in its seat beside its anchors as they
 stand, so the slots a stage reads before Stage 6.18a are those the loop is
 drawn with.
 
+**Topology legs.**  Every request helper, ROW at Stage 1.1 and MARGIN at Stage
+6.18a, enters the canonical trace's `request_helper_ids` as it is spliced in,
+and the route topology query reads each run through them as the one authored
+hop it subdivides.  The route-plan scaffold is built at the start of the pass,
+with no request helper in the graph, so its leg ranks and the topology's agree
+by construction.
+
 **Dead ends a loop passes.**  The parser records on a request the stations its
 edge passes where its line stops (`BypassRequest.dead_ends`: the line arrives
 and runs nowhere from there).  Such a station is a column of the edge's chain
