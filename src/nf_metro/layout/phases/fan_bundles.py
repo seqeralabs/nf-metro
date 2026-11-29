@@ -1354,16 +1354,22 @@ def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> No
 def _fan_columns(
     graph: MetroGraph, cols: Mapping[float, list[str]]
 ) -> dict[float, list[str]]:
-    """*cols* with request helpers kept only in columns that fan without them.
+    """*cols* with each request helper kept only inside its column's span.
 
-    A request helper is a peer of a fan it sits in, but a station it loops
-    round alone is not a fan: that column keeps its station where it is.
+    A helper between two real stations of its column is a peer of that fan;
+    one beyond them is margin round the column and follows its anchor, so it
+    neither makes a column a fan nor moves the stations it sits beside.
     """
     helpers = graph._bypass_request_state.helper_ids
     out: dict[float, list[str]] = {}
     for x, sids in cols.items():
-        real = [sid for sid in sids if sid not in helpers]
-        out[x] = sids if len(real) >= 2 else real
+        real = [graph.stations[sid].y for sid in sids if sid not in helpers]
+        out[x] = [
+            sid
+            for sid in sids
+            if sid not in helpers
+            or (real and min(real) < graph.stations[sid].y < max(real))
+        ]
     return out
 
 
