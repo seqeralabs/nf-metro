@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+from nf_metro.layout.bypass_requests import resolve_section_bypass_requests
 from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
     ENTRY_SHIFT_LR,
@@ -361,13 +362,18 @@ def _layout_single_section(
         priority_lane_sign=priority_lane_sign,
         contenders=(G, contenders),
     )
+    requested = resolve_section_bypass_requests(
+        graph, section, sub, layers, tracks, priority_lane_sign
+    )
     section.lane_ends, section.lane_end_seeds = peel_lane_ends(
         sub, G, contenders, tracks, _lane_sign(section, graph)
     )
 
     if not layers:
         return None
-    seated_helpers = seated_contender_helpers(G, contenders, tracks)
+    seated_helpers = (
+        seated_contender_helpers(G, contenders, tracks) | requested.helper_ids
+    )
 
     lead_extra = {
         pid: cols * x_spacing for pid, cols in section.off_track_lead_extra.items()

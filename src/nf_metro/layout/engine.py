@@ -1317,6 +1317,7 @@ def _layout_once(
     Clears ``_cross_column_perp_bridge_ports`` before the pass and prunes it
     against the pass's final boxes after, so it holds only this pass's bridges.
     """
+    from nf_metro.layout.bypass_requests import withdraw_bypass_requests
     from nf_metro.layout.fan_plans import (
         build_fan_plan_execution,
         install_fan_plan_execution,
@@ -1324,6 +1325,7 @@ def _layout_once(
     from nf_metro.parser.route_topology import build_route_topology_query
 
     graph._cross_column_perp_bridge_ports.clear()
+    withdraw_bypass_requests(graph)
     topology = build_route_topology_query(graph)
     if topology is not None:
         install_fan_plan_execution(
