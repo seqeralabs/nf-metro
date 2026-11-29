@@ -554,7 +554,7 @@ def _line_side(
     anchor: str,
     lane_sign: float,
     detouring: set[str],
-) -> float:
+) -> float | None:
     """The track-axis side of *anchor* that *line_id*'s lane stacks on.
 
     Lanes stack in line-priority order toward ``lane_sign``; a line ranked
@@ -562,18 +562,51 @@ def _line_side(
     before on the other.  Lines that all detour round the anchor leave as one
     bundle, so only the lines not in *detouring* part them.  A seam that
     delivers several lines may reorder them later, but its order is not known
-    before routing, so priority is the order a helper is seated on.
+    before routing, so priority is the order a helper is seated on.  ``None``
+    when no line stays on the anchor to order *line_id* against.
     """
     others = [lid for lid in graph.station_lines(anchor) if lid not in detouring]
     if not others:
-        return 1.0
+        return None
     rank = {lid: i for i, lid in enumerate(graph.lines)}
     gap = rank.get(line_id, len(rank)) - sum(
         rank.get(lid, len(rank)) for lid in others
     ) / len(others)
     if gap == 0.0:
-        return 1.0
+        return None
     return lane_sign if gap > 0 else -lane_sign
+
+
+def _skirting_side(
+    sub: MetroGraph,
+    section: Section,
+    anchor: str,
+    columns: Collection[int],
+    layers: Mapping[str, int],
+    tracks: Mapping[str, float],
+    helpers: Container[str],
+) -> float:
+    """The side a loop passes *anchor* on when no line order picks one.
+
+    When the anchor is the outermost station of the columns the loop crosses
+    on one side only, the loop skirts those columns on that side rather than
+    running between their stations.  A vertical-flow section's labels stand
+    beside its stations on the low-track side, so no loop skirts it there.
+    """
+    if not lanes_run_along_y(section.direction):
+        return 1.0
+    beyond = {
+        sign: any(
+            sign * (tracks[sid] - tracks[anchor]) > TRACK_TOLERANCE
+            for sid in tracks
+            if layers.get(sid) in columns
+            and sid not in helpers
+            and sid in sub.stations
+            and not sub.stations[sid].is_port
+        )
+        for sign in (1.0, -1.0)
+    }
+    return -1.0 if beyond[1.0] and not beyond[-1.0] else 1.0
 
 
 def _column_pitch(
@@ -789,6 +822,10 @@ def resolve_section_bypass_requests(
         columns, first, span = planned.columns, planned.first, planned.span
         anchor = planned.anchors[first]
         side = _line_side(graph, request.line_id, anchor, lane_sign, detouring[first])
+        if side is None:
+            side = _skirting_side(
+                sub, section, anchor, columns, layers, tracks, helper_anchor
+            )
         if any(
             _crosses_loop(chain, request.line_id, columns, span, side)
             for chain in chains
