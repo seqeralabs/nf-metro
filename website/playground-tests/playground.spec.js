@@ -1940,13 +1940,24 @@ test("the line picker works from the keyboard", async () => {
 
 test("a station or section can be selected from the keyboard", async () => {
   await loadEditMap();
-  await page.locator("#element-select").focus();
-  await page.locator("#element-select").selectOption("section:s2");
+  await page.locator("#btn-commands").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Two");
+  await expect(
+    page.locator("#command-list .command-item").first(),
+  ).toContainText("Two (s2)");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#command-modal")).toBeHidden();
   await expect(page.locator("#prop-kind")).toHaveText("section");
   await expect(page.locator("#prop-body")).toContainText("id: s2");
-  await page.locator("#element-select").selectOption("station:n1");
+  await expect(page.locator("#prop-body input").first()).toBeFocused();
+
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("N1");
+  await page.keyboard.press("Enter");
   await expect(page.locator("#prop-kind")).toHaveText("station");
   await expect(page.locator("#prop-body input").first()).toHaveValue("N1");
+  await expect(page.locator("#prop-body input").first()).toBeFocused();
   await page.evaluate(() => window.__nfMetro.select(null));
 });
 

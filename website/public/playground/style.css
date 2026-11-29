@@ -586,6 +586,7 @@ html:has(#split) #split {
 /* Native modal dialogs: the inner .modal draws the box, so a click on the
    dialog element itself is a click on the backdrop. */
 .modal-dialog {
+  margin: auto;
   width: min(560px, calc(100% - 48px));
   max-width: none;
   max-height: calc(100% - 48px);
@@ -1075,9 +1076,6 @@ html:has(#split) #split {
 .nfm-playground .map-settings-toggle[aria-pressed="true"] {
   border-color: var(--accent);
   color: var(--accent-text);
-}
-.nfm-playground select.element-select {
-  max-width: 11rem;
 }
 .edit-hint {
   padding: 0 12px 6px;

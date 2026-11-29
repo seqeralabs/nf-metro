@@ -901,87 +901,44 @@ function handleRenderResult({ id, result: res, duration }) {
   refreshLineOrder();
   reapplySelection();
   onFreeEditRender(id, res);
-  refreshElementSelect();
   settleRenderQueue();
 }
 
 /* ------------------------- keyboard selection ------------------------- */
 
-// The canvas is pointer-driven, so this list is the keyboard route to the
-// selection: every drawn section and station, by name. Choosing one selects
-// it exactly as a click would, and the selection panel follows.
-let elementSelectSignature = "";
-
-function refreshElementSelect() {
-  const select = el("element-select");
+// The canvas is pointer-driven, so the command palette is the keyboard route
+// to the selection: it lists every drawn section and station by name, and
+// choosing one selects it as a click would and moves focus into its panel.
+function selectionCommands() {
   const geo = lastGeometry;
-  if (!geo) return;
-  const groups = [
-    [
-      "Sections",
-      Object.keys(geo.sections).map((id) => [
-        `section:${id}`,
-        (findSectionBlock(id)?.name || id).trim(),
-      ]),
-    ],
-    [
-      "Stations",
-      Object.keys(geo.stations).map((id) => [
-        `station:${id}`,
-        stationLabel(id),
-      ]),
-    ],
+  if (!geo) return [];
+  const named = (kind, id, name) => ({
+    label: name && name !== id ? `${name} (${id})` : id,
+    group: `Select ${kind}`,
+    run: () => selectFromKeyboard(kind, id),
+  });
+  return [
+    ...Object.keys(geo.sections).map((id) =>
+      named("section", id, (findSectionBlock(id)?.name || "").trim()),
+    ),
+    ...Object.keys(geo.stations).map((id) =>
+      named("station", id, stationLabel(id)),
+    ),
   ];
-  const signature = JSON.stringify(groups);
-  if (
-    signature !== elementSelectSignature &&
-    document.activeElement !== select
-  ) {
-    elementSelectSignature = signature;
-    const placeholder = new Option("Find element…", "");
-    select.replaceChildren(placeholder);
-    for (const [label, entries] of groups) {
-      if (!entries.length) continue;
-      const group = document.createElement("optgroup");
-      group.label = label;
-      for (const [value, text] of entries)
-        group.append(
-          new Option(
-            text === value.split(":")[1]
-              ? text
-              : `${text} (${value.split(":")[1]})`,
-            value,
-          ),
-        );
-      select.append(group);
-    }
-  }
-  syncElementSelect();
 }
 
-function syncElementSelect() {
-  const select = el("element-select");
-  if (document.activeElement === select) return;
-  const sel = editMode === "free-edit" ? primarySelection() : selection;
-  const value = sel && `${sel.kind}:${sel.id}`;
-  select.value =
-    value && select.querySelector(`option[value="${cssEsc(value)}"]`)
-      ? value
-      : "";
-}
-
-function selectFromList(value) {
-  if (!value) return;
-  const [kind, id] = [
-    value.slice(0, value.indexOf(":")),
-    value.slice(value.indexOf(":") + 1),
-  ];
-  if (editMode === "free-edit") {
-    setFreeSelection([{ kind, id }]);
-    return;
+function selectFromKeyboard(kind, id) {
+  if (editMode === "free-edit") setFreeSelection([{ kind, id }]);
+  else {
+    if (editMode !== "select") setMode("select");
+    setSelection({ kind, id });
   }
-  if (editMode !== "select") setMode("select");
-  setSelection({ kind, id });
+  const panel = el("prop-panel");
+  (
+    panel.querySelector(
+      "#prop-body input, #prop-body select, #prop-body button",
+    ) || el("prop-close")
+  ).focus();
 }
 
 /* --------------------------------- zoom -------------------------------- */
@@ -2228,7 +2185,6 @@ function renderPropPanel() {
   else body.replaceChildren(...fresh.childNodes);
   panelKey = key;
   restoreLaneFocus(body);
-  syncElementSelect();
 }
 
 let panelKey = null;
@@ -2525,9 +2481,6 @@ function wireEditTools() {
     addSection();
   });
   el("preview").addEventListener("click", onPreviewClick);
-  el("element-select").addEventListener("change", (e) =>
-    selectFromList(e.target.value),
-  );
   wireFreeEdit();
   el("prop-close").addEventListener("click", () => {
     const selected =
@@ -5528,10 +5481,18 @@ function wireDialogs() {
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog) dialog.close();
     });
+    // Unless what the dialog did moved focus on purpose.
     dialog.addEventListener("close", () => {
       const back = dialogReturnFocus.get(dialog);
       dialogReturnFocus.delete(dialog);
-      if (back?.isConnected && !document.querySelector("dialog[open]"))
+      const active = document.activeElement;
+      const unclaimed =
+        active === document.body || active === back || dialog.contains(active);
+      if (
+        back?.isConnected &&
+        unclaimed &&
+        !document.querySelector("dialog[open]")
+      )
         back.focus();
     });
   });
@@ -5573,7 +5534,9 @@ function commandActions() {
     ["Download PNG", "Export", exportPng],
     ["Download metro source", "Export", exportSourceFile],
     ["Report a problem", "Help", openReport],
-  ].map(([label, group, run]) => ({ label, group, run }));
+  ]
+    .map(([label, group, run]) => ({ label, group, run }))
+    .concat(selectionCommands());
 }
 
 function visibleCommands() {
