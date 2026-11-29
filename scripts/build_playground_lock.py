@@ -23,6 +23,7 @@ import argparse
 import hashlib
 import json
 import re
+import time
 import urllib.request
 import zipfile
 from email.parser import Parser
@@ -60,10 +61,22 @@ def pyodide_version() -> str:
     return match.group(1)
 
 
+def fetch(url: str, timeout: float = 60, attempts: int = 3) -> bytes:
+    """GET *url*, retrying a failed attempt after a short pause."""
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                return response.read()
+        except OSError:
+            if attempt == attempts:
+                raise
+            time.sleep(2 * attempt)
+    raise AssertionError("unreachable")
+
+
 def pyodide_lock(version: str) -> dict:
     url = f"https://cdn.jsdelivr.net/pyodide/{version}/full/pyodide-lock.json"
-    with urllib.request.urlopen(url, timeout=60) as response:
-        return json.load(response)
+    return json.loads(fetch(url))
 
 
 def pyodide_markers(lock: dict) -> dict[str, str]:
@@ -72,7 +85,6 @@ def pyodide_markers(lock: dict) -> dict[str, str]:
         **PYODIDE_MARKERS,
         "python_full_version": full,
         "python_version": ".".join(full.split(".")[:2]),
-        "extra": "",
     }
 
 
@@ -83,34 +95,60 @@ def wheel_requirements(wheel: Path) -> list[str]:
     return headers.get_all("Requires-Dist") or []
 
 
+def applies(req: Requirement, markers: dict[str, str], extras: frozenset[str]) -> bool:
+    """Whether *req*, listed by a package installed with *extras*, is needed."""
+    if req.marker is None:
+        return True
+    return any(
+        req.marker.evaluate({**markers, "extra": extra}) for extra in {"", *extras}
+    )
+
+
 def runtime_pins(requirements: list[str], lock: dict) -> list[tuple[str, str]]:
-    bundled = {canonicalize_name(name) for name in lock["packages"]}
+    """Each needed distribution Pyodide does not ship, at its installed version.
+
+    A requirement Pyodide does ship must accept Pyodide's version, since
+    micropip would otherwise fetch another one from PyPI at page load.
+    """
+    bundled = {
+        canonicalize_name(name): entry["version"]
+        for name, entry in lock["packages"].items()
+    }
     markers = pyodide_markers(lock)
     pins: dict[str, str] = {}
-    pending = [Requirement(r) for r in requirements]
+    expanded: set[tuple[str, frozenset[str]]] = set()
+    pending = [(Requirement(r), frozenset[str]()) for r in requirements]
     while pending:
-        req = pending.pop()
-        if req.marker and not req.marker.evaluate(markers):
+        req, parent_extras = pending.pop()
+        if not applies(req, markers, parent_extras):
             continue
         name = canonicalize_name(req.name)
-        if name in pins or name in MOCKED or name in bundled:
+        if name in MOCKED:
             continue
-        version = metadata.version(req.name)
-        pins[name] = version
-        pending.extend(Requirement(r) for r in metadata.requires(req.name) or [])
+        if name in bundled:
+            if not req.specifier.contains(bundled[name], prereleases=True):
+                raise SystemExit(
+                    f"{req} is not met by Pyodide's {name} {bundled[name]}"
+                )
+            continue
+        extras = frozenset(req.extras)
+        if (name, extras) in expanded:
+            continue
+        expanded.add((name, extras))
+        pins[name] = metadata.version(req.name)
+        pending.extend(
+            (Requirement(r), extras) for r in metadata.requires(req.name) or []
+        )
     return [(name, pins[name]) for name in sorted(pins)]
 
 
 def download_wheel(name: str, version: str, folder: Path) -> str:
     """Fetch *name* *version*'s pure-Python wheel into *folder*; its file name."""
-    url = f"https://pypi.org/pypi/{name}/{version}/json"
-    with urllib.request.urlopen(url, timeout=60) as response:
-        files = json.load(response)["urls"]
+    files = json.loads(fetch(f"https://pypi.org/pypi/{name}/{version}/json"))["urls"]
     wheel = next((f for f in files if f["filename"].endswith("-none-any.whl")), None)
     if wheel is None:
         raise SystemExit(f"{name} {version} has no pure-Python wheel on PyPI")
-    with urllib.request.urlopen(wheel["url"], timeout=120) as response:
-        data = response.read()
+    data = fetch(wheel["url"], timeout=120)
     if hashlib.sha256(data).hexdigest() != wheel["digests"]["sha256"]:
         raise SystemExit(f"{wheel['filename']} does not match its PyPI digest")
     (folder / wheel["filename"]).write_bytes(data)
