@@ -257,6 +257,41 @@ def test_2117_a_branch_on_the_loop_stays_on_it_past_its_lines_dead_end() -> None
     )
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        TWO_EDGES_ONE_SKIP,
+        (
+            FIXTURES / "curve_invariant_repros" / "ascent_fan_blocked_turn_order.mmd"
+        ).read_text(),
+        (EXAMPLES / "genomic_pipeline.mmd").read_text(),
+        (EXAMPLES / "showcase" / "seqinspector.mmd").read_text(),
+    ],
+    ids=["two_edges_one_skip", "ascent_fan", "genomic_pipeline", "seqinspector"],
+)
+def test_a_loop_carries_each_line_on_its_sources_slot(text: str) -> None:
+    """A helper has no slot of its own: each line rides its loop source's."""
+    graph = parse_metro_mermaid(text)
+    compute_layout(graph)
+    offsets = compute_station_offsets(graph)
+    checked = 0
+    for helper_id in graph.stations:
+        if not is_bypass_v(helper_id):
+            continue
+        for line_id in graph.station_lines(helper_id):
+            source = helper_id
+            while is_bypass_v(source):
+                source = next(
+                    e.source for e in graph.edges_to(source) if e.line_id == line_id
+                )
+            checked += 1
+            assert offsets[(helper_id, line_id)] == offsets[(source, line_id)], (
+                helper_id,
+                line_id,
+            )
+    assert checked
+
+
 def test_2115_left_exit_upstream_of_the_section_gets_no_helper() -> None:
     graph = _laid_out(LEFT_EXIT_UPSTREAM)
     assert not any(is_bypass_v(sid) for sid in graph.stations)

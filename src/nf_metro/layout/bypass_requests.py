@@ -292,15 +292,49 @@ def margin_loop_view(
     )
 
 
+def margin_seated_view(graph: MetroGraph) -> MetroGraph:
+    """*graph* as drawn with its MARGIN loops in their seats.
+
+    Until Stage 6.18a seats them, a MARGIN loop is no station, yet the slots
+    each line takes depend on the run it is drawn on; a stage reading slots
+    before then reads them off this copy, which seats every MARGIN helper
+    beside its anchors where they stand.  *graph* itself once they are seated.
+    """
+    state = graph._bypass_request_state
+    if state.margin_seated or not any(
+        seat.kind is SeatKind.MARGIN
+        for record in state.seats.values()
+        for seat in record.seats.values()
+    ):
+        return graph
+    view = copy.copy(graph)
+    view.stations = dict(graph.stations)
+    view.sections = {
+        sid: replace(section, station_ids=list(section.station_ids))
+        for sid, section in graph.sections.items()
+    }
+    view._bypass_request_state = replace(
+        state,
+        helper_ids=set(state.helper_ids),
+        replacements=dict(state.replacements),
+    )
+    _seat(view, taken_raises=False)
+    return view
+
+
 def seat_margin_helpers(graph: MetroGraph) -> None:
     """Add every MARGIN helper to the graph at its seat, with its hops.
 
     Runs once per layout pass, after the last stage that moves stations within
     a row, so the anchors a seat reads are settled.
     """
-    state = graph._bypass_request_state
-    if state.margin_seated:
+    if graph._bypass_request_state.margin_seated:
         raise RuntimeError("MARGIN request helpers are already seated this pass")
+    _seat(graph, taken_raises=True)
+
+
+def _seat(graph: MetroGraph, *, taken_raises: bool) -> None:
+    state = graph._bypass_request_state
     state.margin_seated = True
     was_resolved = (
         state.resolved_edges is not None and graph.edges == state.resolved_edges
@@ -319,7 +353,7 @@ def seat_margin_helpers(graph: MetroGraph) -> None:
                 and abs(graph.stations[sid].x - x) < SAME_COORD_TOLERANCE
                 and abs(graph.stations[sid].y - y) < SAME_COORD_TOLERANCE
             ]
-            if taken:
+            if taken and taken_raises:
                 raise HelperSeatTaken(
                     f"request helper {seat.helper_id!r} seats at ({x:.1f}, {y:.1f}) "
                     f"in section {record.section_id!r}, on {taken[0]!r}"

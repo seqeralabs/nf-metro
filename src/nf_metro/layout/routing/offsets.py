@@ -14,6 +14,7 @@ from collections.abc import (
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple
 
+from nf_metro.layout.bypass_requests import margin_seated_view
 from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
     OFFSET_STEP,
@@ -195,6 +196,7 @@ def _build_offset_ctx(graph: MetroGraph, offset_step: float) -> _OffsetCtx:
     return _OffsetCtx(
         graph=graph,
         topology=topology,
+        offsets=LoopLaneSlots.of(graph),
         divergence_exit_ports=divergence_exit_ports,
         bundle_re_slots_whole=bundle_re_slots_whole,
         line_priority=line_priority,
@@ -1867,32 +1869,71 @@ def _loop_source(graph: MetroGraph, helper_id: str, line_id: str) -> str:
     return station_id
 
 
-def _seat_bypass_loop_lanes(ctx: _OffsetCtx) -> None:
-    """Carry each line round a bypass loop on the slot it leaves on.
+_SlotKey = tuple[str, str]
 
-    A helper is not a station its line stops at: the loop is the line
-    displaced a whole row round the stations it skips, so the line holds the
-    slot it has where the loop leaves, and the loop's legs back to that row
-    land on one lane.  A single-line exit port fed by the loop alone is where the loop's
-    line leaves the section, so it carries the same slot on.
+
+class LoopLaneSlots(dict[_SlotKey, float]):
+    """Station offsets in which every bypass loop rides its source's slot.
+
+    A helper is not a station its line stops at: the loop is the line displaced
+    a whole row round the stations it skips, so the line keeps the slot it
+    leaves the loop's source on all the way round.  Each ``(helper, line)``
+    key, and that of a single-line exit port the loop alone feeds (where the
+    loop's line leaves the section), is bound to its source's key: writing the
+    source's slot writes theirs, and a write to a bound key is dropped, as no
+    slot of its own.  Every phase writes through this mapping, so none can part
+    a loop from its source.
     """
-    graph = ctx.graph
-    for helper_id in graph.stations:
-        if not is_bypass_v(helper_id):
-            continue
-        for line_id in graph.station_lines(helper_id):
-            slot = ctx.offsets[(_loop_source(graph, helper_id, line_id), line_id)]
-            ctx.offsets[(helper_id, line_id)] = slot
-            for edge in graph.edges_from(helper_id):
-                port = graph.ports.get(edge.target)
-                if (
-                    edge.line_id == line_id
-                    and port is not None
-                    and not port.is_entry
-                    and len(graph.station_lines(edge.target)) == 1
-                    and all(e.source == helper_id for e in graph.edges_to(edge.target))
-                ):
-                    ctx.offsets[(edge.target, line_id)] = slot
+
+    def __init__(self, sources: Mapping[_SlotKey, _SlotKey]) -> None:
+        super().__init__()
+        self._sources = dict(sources)
+        self._riders: dict[_SlotKey, list[_SlotKey]] = defaultdict(list)
+        for rider, source in sources.items():
+            self._riders[source].append(rider)
+
+    def __setitem__(self, key: _SlotKey, value: float) -> None:
+        if key in self._sources:
+            return
+        super().__setitem__(key, value)
+        for rider in self._riders.get(key, ()):
+            super().__setitem__(rider, value)
+
+    def update(  # type: ignore[override]
+        self,
+        other: Mapping[_SlotKey, float] | Iterable[tuple[_SlotKey, float]] = (),
+        /,
+    ) -> None:
+        for key, value in dict[_SlotKey, float](other).items():
+            self[key] = value
+
+    def setdefault(self, key: _SlotKey, default: float = 0.0) -> float:
+        self[key] = self.get(key, default)
+        return self.get(key, default)
+
+    @classmethod
+    def of(cls, graph: MetroGraph) -> LoopLaneSlots:
+        """Empty offsets binding each of *graph*'s loops to its source."""
+        sources: dict[_SlotKey, _SlotKey] = {}
+        for helper_id in graph.stations:
+            if not is_bypass_v(helper_id):
+                continue
+            for line_id in graph.station_lines(helper_id):
+                source = (_loop_source(graph, helper_id, line_id), line_id)
+                sources[(helper_id, line_id)] = source
+                for edge in graph.edges_from(helper_id):
+                    port = graph.ports.get(edge.target)
+                    if (
+                        edge.line_id == line_id
+                        and port is not None
+                        and not port.is_entry
+                        and len(graph.station_lines(edge.target)) == 1
+                        and all(
+                            e.source == helper_id for e in graph.edges_to(edge.target)
+                        )
+                    ):
+                        sources[(edge.target, line_id)] = source
+        return cls(sources)
 
 
 def _compute_exit_port_offsets(ctx: _OffsetCtx) -> None:
@@ -5672,7 +5713,10 @@ def compute_station_offsets(
     """Per-station offsets of each line, at the radius *graph* was laid out
     with (:func:`_compute_station_offsets`)."""
     with graph_radius_context(graph):
-        return _compute_station_offsets(graph, offset_step)
+        offsets = _compute_station_offsets(margin_seated_view(graph), offset_step)
+    for key in [key for key in offsets if key[0] not in graph.stations]:
+        dict.__delitem__(offsets, key)
+    return offsets
 
 
 def _compute_station_offsets(
@@ -5713,10 +5757,6 @@ def _compute_station_offsets(
        edges with conservative safety checks (non-compact only).
     5. **Exit port offsets** - TB reversed offsets and LR/RL spatial
        Y ordering with hub propagation.
-    5a. **Bypass loop lanes** - a bypass helper carries each line on the
-       slot it holds where its loop leaves, and so does a single-line exit
-       port the loop alone feeds.  Runs once phase 5's hub propagation has
-       re-slotted the stations a loop leaves from.
     6. **Junction inheritance** - copies exit port offsets to junctions.
     7. **Entry port offsets** - TOP entry override for TB BOTTOM exits,
        straight-drop TOP entry column/trunk nesting, LR/RL exit-to-entry
@@ -5822,7 +5862,6 @@ def _compute_station_offsets(
     _apply_compact_section_consistency(ctx)
     _compact_station_gaps(ctx, same_y_adj, sec_layer_stations)
     _compute_exit_port_offsets(ctx)
-    _seat_bypass_loop_lanes(ctx)
     _propagate_to_junctions(ctx)
     _compute_entry_port_offsets(ctx)
     _align_junction_to_entry_port(ctx)

@@ -412,7 +412,11 @@ coordinate plus its `slots` in lanes, joins `graph.stations` and its section, an
 and trace are rewritten through it; a seat that holds another station of its
 section raises `HelperSeatTaken`.  From then on every request helper is in
 `graph._bypass_request_state.helper_ids`, and routing, offsets, labels and the
-guards read the same stations whatever their kind.
+guards read the same stations whatever their kind.  Before then
+`compute_station_offsets` reads its slots off `margin_seated_view`, a copy of
+the graph with every MARGIN helper in its seat beside its anchors as they
+stand, so the slots a stage reads before Stage 6.18a are those the loop is
+drawn with.
 
 **Dead ends a loop passes.**  The parser records on a request the stations its
 edge passes where its line stops (`BypassRequest.dead_ends`: the line arrives
@@ -422,6 +426,16 @@ strikes on the section's tracks.  The branch then stays on the loop past it
 instead of rejoining the line's slot through its marker, and the branch that
 ends there rises from the loop into it.  An edge riding no loop leaves its dead
 ends alone.
+
+**One slot round a loop.**  A helper is no station its line stops at, so it has
+no slot of its own: each line rides a loop on the slot it holds at the loop's
+source (the visible station the run through the helpers leaves from), and so
+does a single-line exit port the loop alone feeds.  `compute_station_offsets`
+builds its map as a `LoopLaneSlots`, which binds each such `(station, line)` key
+to its source's key: every write of the source's slot writes theirs, and a
+write to a bound key is dropped.  No offsets phase (exit-port hub propagation
+and corridor-entry re-anchoring among them), and no later writer of the
+returned map, can part a loop from its source.
 
 ## Stage overview
 
