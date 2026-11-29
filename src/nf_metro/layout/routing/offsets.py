@@ -1741,7 +1741,11 @@ def _propagate_exit_offsets_to_hubs(
     A hub is a station feeding two or more of the port's feeders; giving it the
     port's bundle ordering keeps the in-section run consistent up to the fan-out
     point.  A copy that would only base-shift a hub already on a shared trunk row
-    is skipped; see :func:`_hub_copy_would_desync_trunk_row` for why.
+    is skipped; see :func:`_hub_copy_would_desync_trunk_row` for why.  A feeder
+    on the port's own row runs level into it, so it takes the port's slots
+    outright: horizontal reconciliation would otherwise snap that level run to
+    whichever end holds the larger offset, which can carry the port's line past
+    a line the port slotted beyond it.
     """
     graph = ctx.graph
     feeder_ids = {
@@ -1752,10 +1756,19 @@ def _propagate_exit_offsets_to_hubs(
     if len(feeder_ids) < 2:
         return
     hub_candidates = {edge.source for fid in feeder_ids for edge in graph.edges_to(fid)}
-    for hub_id in sorted(hub_candidates, key=ctx.station_rank.__getitem__):
+    port_y = graph.stations[port_id].y
+    level_feeders = {
+        fid
+        for fid in feeder_ids
+        if abs(graph.stations[fid].y - port_y) <= _SAME_Y_TOLERANCE
+    }
+    for hub_id in sorted(
+        hub_candidates | level_feeders, key=ctx.station_rank.__getitem__
+    ):
         overlap = [lid for lid in graph.station_lines(hub_id) if lid in offs]
-        if len(overlap) < 2 or _hub_copy_would_desync_trunk_row(
-            ctx, hub_id, overlap, offs
+        if len(overlap) < 2 or (
+            hub_id not in level_feeders
+            and _hub_copy_would_desync_trunk_row(ctx, hub_id, overlap, offs)
         ):
             continue
         for lid in overlap:
