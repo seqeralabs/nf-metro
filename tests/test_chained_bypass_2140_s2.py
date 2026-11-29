@@ -17,6 +17,7 @@ from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.layout.routing.invariants import (
     BypassClause,
+    _routes_first_crossing,
     check_bypass_is_one_whole_lane_detour,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
@@ -275,6 +276,29 @@ def test_overlapping_loops_of_one_line_take_opposite_sides() -> None:
     assert len(side("fl2")) == len(side("fl3")) == 1
     assert side("fl2") != side("fl3")
     assert BypassClause.MARKER_STRIKE not in _clauses(graph)
+
+
+def test_a_chain_lane_between_the_rows_is_a_peer_of_every_column_it_crosses() -> None:
+    """A helper between a section's rows fans with its column-mates.
+
+    In P-site identification the entry's leg to Quantify ORF runs on the trunk
+    row between riboWaltz and plastid P-site, then beside plastid wiggle: as
+    wiggle's peer it sets wiggle's row level with Gene in-frame P-sites, so
+    wiggle's two riboseq branches leave without crossing.
+    """
+    graph = _laid_out(
+        (
+            FIXTURES / "curve_invariant_repros" / "riboseq_inter_row_corridor.mmd"
+        ).read_text()
+    )
+    offsets = compute_station_offsets(graph)
+    routes = [
+        route.points
+        for route in route_edges_centred(graph, station_offsets=offsets)
+        if route.edge.source == "plastid_wiggle"
+    ]
+    assert len(routes) == 2
+    assert _routes_first_crossing(*routes) is None
 
 
 def test_a_request_loop_and_foreign_loops_round_one_station_are_one_loop() -> None:

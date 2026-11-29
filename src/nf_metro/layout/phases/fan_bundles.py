@@ -6,6 +6,7 @@ import math
 from collections import defaultdict, deque
 from collections.abc import Iterable, Iterator, Mapping
 
+from nf_metro.layout.bypass_requests import margin_request_helpers
 from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
 )
@@ -1270,7 +1271,7 @@ def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> No
                 # column slot in the fan-out logic.
                 continue
             cols[round(st.x, 3)].append(sid)
-        cols = _fan_columns(graph, cols)
+        cols = _fan_columns(graph, section, cols)
 
         def _has_pred(sid: str) -> bool:
             return bool(graph.edges_to(sid))
@@ -1352,25 +1353,22 @@ def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> No
 
 
 def _fan_columns(
-    graph: MetroGraph, cols: Mapping[float, list[str]]
+    graph: MetroGraph, section: Section, cols: Mapping[float, list[str]]
 ) -> dict[float, list[str]]:
-    """*cols* with each request helper kept only inside its column's span.
+    """*cols* without the section's margin request helpers.
 
-    A helper between two real stations of its column is a peer of that fan;
-    one beyond them is margin round the column and follows its anchor, so it
-    neither makes a column a fan nor moves the stations it sits beside.
+    A helper beyond the section's real rows is margin round its column and
+    follows its anchor, so it neither makes a column a fan nor moves the
+    stations it sits beside; one inside them is a peer of its column.
     """
-    helpers = graph._bypass_request_state.helper_ids
-    out: dict[float, list[str]] = {}
-    for x, sids in cols.items():
-        real = [graph.stations[sid].y for sid in sids if sid not in helpers]
-        out[x] = [
-            sid
-            for sid in sids
-            if sid not in helpers
-            or (real and min(real) < graph.stations[sid].y < max(real))
-        ]
-    return out
+    margin = set(
+        margin_request_helpers(
+            graph.stations,
+            section.station_ids,
+            graph._bypass_request_state.helper_ids,
+        )
+    )
+    return {x: [sid for sid in sids if sid not in margin] for x, sids in cols.items()}
 
 
 def _column_fan_offsets(graph: MetroGraph, participants: list[str]) -> list[int]:
@@ -1472,7 +1470,7 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
             if st is None or st.off_track:
                 continue
             cols[round(st.x, 3)].append(sid)
-        cols = _fan_columns(graph, cols)
+        cols = _fan_columns(graph, section, cols)
         looped = {
             graph.stations[sid].bypasses_station_id
             for sid in section.station_ids

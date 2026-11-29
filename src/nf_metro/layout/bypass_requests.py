@@ -17,7 +17,7 @@ reader that runs before track assignment ever sees a helper.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
@@ -998,6 +998,34 @@ def carry_request_helpers(
         helper.x, helper.y = x_anchor.x + dx, y_anchor.y + dy
 
 
+def margin_request_helpers(
+    stations: Mapping[str, Station],
+    section_station_ids: Iterable[str],
+    helper_ids: Collection[str],
+) -> list[str]:
+    """The request helpers of a section seated beyond its real stations' rows.
+
+    Such a helper is margin round its column, not one of the section's rows;
+    a helper between the section's top and bottom real stations is a peer of
+    the stations in its column.
+    """
+    ids = [sid for sid in section_station_ids if sid in stations]
+    real = [
+        stations[sid].y
+        for sid in ids
+        if not is_bypass_v(sid) and not stations[sid].is_port
+    ]
+    if not real:
+        return []
+    low, high = min(real), max(real)
+    return [
+        sid
+        for sid in ids
+        if sid in helper_ids
+        and not low - TRACK_TOLERANCE <= stations[sid].y <= high + TRACK_TOLERANCE
+    ]
+
+
 @contextmanager
 def request_helpers_out_of_row_grid(
     graph: MetroGraph, section_subgraphs: Mapping[str, MetroGraph]
@@ -1012,24 +1040,7 @@ def request_helpers_out_of_row_grid(
     state = graph._bypass_request_state
     held: list[tuple[MetroGraph, Station, list[Edge]]] = []
     for sub in section_subgraphs.values():
-        ids = [sid for sid in sub.stations if sid in state.offsets]
-        if not ids:
-            continue
-        real = [
-            s.y
-            for sid, s in sub.stations.items()
-            if not is_bypass_v(sid) and not s.is_port
-        ]
-        if not real:
-            continue
-        low, high = min(real), max(real)
-        margin = [
-            sid
-            for sid in ids
-            if not low - TRACK_TOLERANCE
-            <= sub.stations[sid].y
-            <= high + TRACK_TOLERANCE
-        ]
+        margin = margin_request_helpers(sub.stations, sub.stations, state.offsets)
         if not margin:
             continue
         edges = list(sub.edges)
