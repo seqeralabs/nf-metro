@@ -563,8 +563,8 @@ def row_flush_tops(graph: MetroGraph, sections: list[Section]) -> dict[str, floa
     row-mate's empty band down past such a loop's band, so a row flush reading
     the loop as header would pull the row-mate back up.
     """
-    tops = {section.id: section.bbox_y for section in sections}
-    looped = [s for s in sections if s.bbox_h > 0 and _margin_helper_ids(graph, s)]
+    tops = {section.id: section_anchor_edge(section, "y", 1.0) for section in sections}
+    looped = [s for s in sections if _margin_helper_ids(graph, s)]
     if not looped:
         return tops
     from nf_metro.layout.routing import compute_station_offsets
@@ -576,7 +576,7 @@ def row_flush_tops(graph: MetroGraph, sections: list[Section]) -> dict[str, floa
             graph, section, pad, offsets, margin_loops=False
         )
         if content_top is not None:
-            tops[section.id] = max(section.bbox_y, content_top)
+            tops[section.id] = max(tops[section.id], content_top)
     return tops
 
 
