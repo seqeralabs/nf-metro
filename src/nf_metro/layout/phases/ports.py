@@ -1191,7 +1191,7 @@ def _snap_grid_group_exit_ports(graph: MetroGraph) -> None:
             if not src.is_port and src.section_id == section.id:
                 loop = margin_loop_at(graph, edge, port_id)
                 source_ys.append(
-                    src.y if loop is None else seat_position(graph.stations, loop)[1]
+                    src.y if loop is None else seat_position(graph, loop)[1]
                 )
 
         if not source_ys:

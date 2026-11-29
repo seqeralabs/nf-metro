@@ -386,6 +386,4 @@ def test_a_margin_helper_is_no_station_until_its_seat_is_taken(
             if seat.kind is SeatKind.ROW:
                 continue
             station = graph.stations[helper_id]
-            assert (station.x, station.y) == pytest.approx(
-                seat_position(graph.stations, seat)
-            )
+            assert (station.x, station.y) == pytest.approx(seat_position(graph, seat))

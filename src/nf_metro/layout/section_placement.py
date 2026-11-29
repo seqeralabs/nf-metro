@@ -1916,7 +1916,7 @@ def _find_downstream_bundle_y(
                 continue
             loop = margin_loop_at(graph, edge, exit_port_id)
             if loop is not None:
-                src_ys.add(round(seat_position(stations, loop)[1], 1))
+                src_ys.add(round(seat_position(graph, loop, stations)[1], 1))
             elif not direct:
                 direct = True
                 src_ys.add(round(st.y, 1))

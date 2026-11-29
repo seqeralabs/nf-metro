@@ -554,7 +554,7 @@ def _unseated_loop_extents(
     """
     extents: list[tuple[float, float, float]] = []
     for seat in unseated_margin_loops(graph, section.id):
-        y = seat_position(graph.stations, seat)[1]
+        y = seat_position(graph, seat)[1]
         if not is_horizontal:
             extents.append((y, 0.0, 0.0))
             continue
@@ -1137,7 +1137,7 @@ def _section_band_is_empty(graph: MetroGraph, section: Section) -> bool:
         if (st.is_port or is_bypass_v(sid)) and st.y < topmost - SAME_COORD_TOLERANCE:
             return False
     return all(
-        seat_position(graph.stations, seat)[1] >= topmost - SAME_COORD_TOLERANCE
+        seat_position(graph, seat)[1] >= topmost - SAME_COORD_TOLERANCE
         for seat in unseated_margin_loops(graph, section.id)
     )
 

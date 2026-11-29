@@ -95,15 +95,18 @@ class HelperSeat:
     """Where one request helper sits, decided once at Stage 1.1 on tracks.
 
     Along the flow the helper sits in its ``column_anchor``'s column; across
-    it, ``offset`` from its ``lane_anchor`` (signed, in the section's lane
-    pitch at Stage 1.1).  ``lines`` are the lines whose loops ride it.
+    it, ``slots`` lanes from its ``lane_anchor`` (signed, at most one), a lane
+    being the pitch of the rows the section is drawn on (see
+    :func:`seat_position`); ``lane_step`` is the section's Stage 1.1 lane
+    pitch.  ``lines`` are the lines whose loops ride it.
     """
 
     helper_id: str
     section_id: str
     column_anchor: str
     lane_anchor: str
-    offset: float
+    slots: float
+    lane_step: float
     kind: SeatKind
     layer: int
     track: float
@@ -165,7 +168,7 @@ def lane_changing_helpers(graph: MetroGraph, section_id: str) -> set[str]:
     return {
         helper_id
         for helper_id, seat in section_seats(graph, section_id).items()
-        if seat.offset
+        if seat.slots
     }
 
 
@@ -181,14 +184,26 @@ def unseated_margin_loops(graph: MetroGraph, section_id: str) -> list[HelperSeat
 
 
 def seat_position(
-    stations: Mapping[str, Station], seat: HelperSeat
+    graph: MetroGraph, seat: HelperSeat, stations: Mapping[str, Station] | None = None
 ) -> tuple[float, float]:
-    """The helper's position given its anchors' positions in *stations*."""
+    """The helper's position given its anchors' positions in *stations*.
+
+    A lane is one row of the grid the section's rows are drawn on: the pitch
+    its row group's Y grid takes at Stage 1.2 when the section shares one,
+    else its Stage 1.1 lane pitch.  A vertical-flow section's lanes are its
+    Stage 1.1 lane pitch apart.
+    """
+    from nf_metro.layout.phases._common import row_slot_spacing
+
+    stations = graph.stations if stations is None else stations
     column = stations[seat.column_anchor]
     lane = stations[seat.lane_anchor]
     if seat.flow_on_x:
-        return column.x, lane.y + seat.offset
-    return lane.x + seat.offset, column.y
+        pitch = row_slot_spacing(
+            graph._row_y_grid_info, seat.section_id, seat.lane_step
+        )
+        return column.x, lane.y + seat.slots * pitch
+    return lane.x + seat.slots * seat.lane_step, column.y
 
 
 def margin_loop_at(graph: MetroGraph, edge: Edge, end: str) -> HelperSeat | None:
@@ -296,7 +311,7 @@ def seat_margin_helpers(graph: MetroGraph) -> None:
             continue
         section = graph.sections[record.section_id]
         for seat in margin:
-            x, y = seat_position(graph.stations, seat)
+            x, y = seat_position(graph, seat)
             taken = [
                 sid
                 for sid in section.station_ids
@@ -818,7 +833,8 @@ def resolve_section_bypass_requests(
             section_id=section.id,
             column_anchor=column_anchor,
             lane_anchor=helper_lane_anchor[helper_id],
-            offset=_lane_offset(tracks, helper_id, helper_lane_anchor, lane_step),
+            slots=_lane_slots(tracks, helper_id, helper_lane_anchor),
+            lane_step=lane_step,
             kind=_seat_kind(tracks[helper_id], real),
             layer=layers[helper_id],
             track=tracks[helper_id],
@@ -874,15 +890,14 @@ def _seat_kind(track: float, real: list[float]) -> SeatKind:
     return SeatKind.MARGIN
 
 
-def _lane_offset(
+def _lane_slots(
     tracks: Mapping[str, float],
     helper_id: str,
     lane_anchors: Mapping[str, str],
-    lane_step: float,
 ) -> float:
-    """The helper's signed cross offset from its lane anchor: at most one slot."""
+    """The helper's signed lane count from its lane anchor: at most one slot."""
     gap = tracks[helper_id] - tracks[lane_anchors[helper_id]]
-    return (1.0 if gap >= 0 else -1.0) * min(abs(gap), LINE_GAP) * lane_step
+    return (1.0 if gap >= 0 else -1.0) * min(abs(gap), LINE_GAP)
 
 
 def _split_at_margin(

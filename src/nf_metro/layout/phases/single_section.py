@@ -613,7 +613,7 @@ def _layout_single_section(
         sub,
         section,
         [
-            seat_position(sub.stations, seat)[0]
+            seat_position(graph, seat, sub.stations)[0]
             for seat in unseated_margin_loops(graph, section.id)
         ],
     )

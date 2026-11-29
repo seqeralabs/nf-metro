@@ -359,8 +359,12 @@ through a chain of hidden `__bypass_` helpers, one per skipped column.
 as an immutable `HelperSeat` (held per section in a `SectionSeats` on
 `graph._bypass_request_state.seats`): its column anchor (the station it skips,
 whose column it sits in), its lane anchor (the station whose row its lane is
-offset from), its signed cross-axis `offset` in the section's Stage 1.1 lane
-pitch, its planned layer and track, its lines, and its kind.  `section_seats`
+offset from), its signed cross-axis `slots` (at most one lane), its planned
+layer and track, its lines, and its kind.  A lane is one whole row of the grid
+the section is drawn on (`seat_position`): the Stage 1.2 row-group pitch for a
+section in a shared row grid, else the section's Stage 1.1 lane pitch, so a
+helper never sits a fraction of a row off the rows its section's stations
+take.  `section_seats`
 raises `HelperSeatsUndecided` for a section whose Stage 1.1 has not run in the
 pass; `withdraw_bypass_requests` drops the record with the helpers at the start
 of every pass, so each pass decides afresh.
@@ -382,7 +386,9 @@ of every pass, so each pass decides afresh.
   edge.  The stages that need the loop read the record instead:
   - Stage 1.1 fork/join room (`_compute_fork_join_gaps` over
     `margin_loop_view`): the line leaves the trunk onto the loop's lane and
-    back, so its diagonals get the room a branch would.
+    back, so its diagonals get the room a branch would.  A helper with no
+    slots (`lane_changing_helpers`), seated on its lane anchor's own lane,
+    leaves no lane, so it gets none.
   - Stage 1.1 TB/BT label room (`_adjust_tb_labels`): the loop's lane counts in
     the lane-axis extent the side labels clear.
   - Stage 3.1 port anchoring (`_find_connected_internal_coord`) skips an edge
@@ -402,7 +408,7 @@ of every pass, so each pass decides afresh.
 **Materialisation.**  `seat_margin_helpers` runs once per pass at Stage 6.18a,
 after the last stage that moves a station within its row.  Each MARGIN helper
 takes the column anchor's flow coordinate and its lane anchor's cross
-coordinate plus `offset`, joins `graph.stations` and its section, and the edges
+coordinate plus its `slots` in lanes, joins `graph.stations` and its section, and the edges
 and trace are rewritten through it; a seat that holds another station of its
 section raises `HelperSeatTaken`.  From then on every request helper is in
 `graph._bypass_request_state.helper_ids`, and routing, offsets, labels and the

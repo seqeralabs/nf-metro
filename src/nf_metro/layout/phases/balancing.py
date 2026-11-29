@@ -100,9 +100,7 @@ def _snap_inter_section_port_pairs(graph: MetroGraph) -> None:
             src = graph.station_for_edge_source(edge)
             if not src.is_port and edge.source not in port_set:
                 loop = margin_loop_at(graph, edge, port_id)
-                src_y = (
-                    src.y if loop is None else seat_position(graph.stations, loop)[1]
-                )
+                src_y = src.y if loop is None else seat_position(graph, loop)[1]
                 src_ys.add(quantize_coord(src_y, COORD_GROUP_DIGITS_COARSE))
 
         # Fan-in exits (multiple distinct internal source Ys) want to
