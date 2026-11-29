@@ -7512,8 +7512,12 @@ def _column_slot(
     A helper is an ordinary station of the column it passes, so its detour is
     measured in that column's own spacing: the lane pitch, or the narrower gap
     two neighbouring peers of the helper keep where the column packs tighter.
+    The column is the skipped station's, wherever along the flow the helper
+    itself is drawn.
     """
-    helper_flow = leg.flow.get(graph.stations[helper_id])
+    helper = graph.stations[helper_id]
+    skipped = graph.stations.get(helper.bypasses_station_id or "", helper)
+    helper_flow = leg.flow.get(skipped)
     lanes = sorted(
         leg.lane.get(station)
         for sid in graph.sections[leg.section_id].station_ids
@@ -7590,6 +7594,24 @@ def _helper_clauses(graph: MetroGraph, leg: _BypassLeg) -> list[BypassDetourViol
     return found
 
 
+def _leaves_lane_at(leg: _BypassLeg, flow: float) -> bool:
+    """Whether the leg's drawn route is off its source lane at *flow*."""
+    for route in leg.routes:
+        for a, b in zip(route.points, route.points[1:]):
+            fa, fb = leg.flow.get(_Point(*a)), leg.flow.get(_Point(*b))
+            if (
+                not min(fa, fb) - COORD_TOLERANCE
+                <= flow
+                <= max(fa, fb) + COORD_TOLERANCE
+            ):
+                continue
+            la, lb = leg.lane.get(_Point(*a)), leg.lane.get(_Point(*b))
+            t = 0.0 if abs(fb - fa) <= COORD_TOLERANCE else (flow - fa) / (fb - fa)
+            if abs(la + t * (lb - la) - leg.source_lane) > COORD_TOLERANCE:
+                return True
+    return False
+
+
 def _loop_off_centre(
     leg: _BypassLeg, skipped_flows: Sequence[float], skipped_id: str
 ) -> BypassDetourViolation | None:
@@ -7636,13 +7658,19 @@ def _leg_clauses(
                 + ", ".join(f"{lane:.1f}" for lane in helper_lanes),
             )
         )
+    # A station the leg passes on its own lane is struck, judged as one
+    # above, not skipped: the loop is centred over the ones it leaves the
+    # lane to pass.
     skipped = [
-        (sid, leg.flow.get(graph.stations[sid]))
+        (sid, flow)
         for sid, _box in boxes
         if _strictly_between(
-            leg.flow.get(graph.stations[sid]), leg.source_flow, leg.target_flow
+            flow := leg.flow.get(graph.stations[sid]),
+            leg.source_flow,
+            leg.target_flow,
         )
         and _within(leg.lane.get(graph.stations[sid]), leg.source_lane, leg.target_lane)
+        and _leaves_lane_at(leg, flow)
     ]
     returns_to_lane = abs(leg.source_lane - leg.target_lane) <= COORD_TOLERANCE
     if displaced and returns_to_lane and skipped:
