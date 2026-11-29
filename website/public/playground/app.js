@@ -351,6 +351,7 @@ function initEditor() {
     setLogoFile: (path, uri) => setLogoFiles({ ...logoFiles, [path]: uri }),
     previewMove: (kind, id, dx, dy) =>
       groupMove({ kind, id }, dx, dy, false).gestures,
+    settle: () => renderAfterChange.flush(),
   };
 }
 
@@ -451,7 +452,7 @@ async function loadHashMap() {
   }
   if (!map) return;
   const current = editor.getValue();
-  if (current !== map.source) archiveSource(current);
+  if (current !== map.source) archiveSource();
   discardFreeEdits();
   freeEdits = map.edits;
   editsAnchor = freeEdits;
@@ -476,13 +477,18 @@ function recentDocuments() {
   return storedJson(RECENTS_KEY, []);
 }
 
-function archiveSource(source = editor.getValue()) {
+// Keeps the open map in Recent maps with its hand edits and the logo sizes
+// its placeholders use, so reopening it restores both.
+function archiveSource() {
+  const source = editor.getValue();
   if (!source.trim() || source === SEED) return;
   const recents = recentDocuments().filter((entry) => entry.source !== source);
   recents.unshift({
     id: String(Date.now()),
     title: mapTitle(source),
     source,
+    edits: freeEdits,
+    logoSizes: placeholderSizes(),
     updatedAt: Date.now(),
   });
   try {
@@ -507,6 +513,9 @@ function loadRecent(id) {
   if (!entry) return;
   archiveSource();
   discardFreeEdits();
+  freeEdits = Array.isArray(entry.edits) ? entry.edits : [];
+  editsAnchor = freeEdits;
+  logoSizes = { ...logoSizes, ...acceptedLogoSizes(entry.logoSizes) };
   editor.setValue(entry.source);
   el("recent-select").value = "";
   toast(`Opened ${entry.title}`);
@@ -669,7 +678,13 @@ function boot() {
       el("route-layout").classList.add("complete");
       showWelcomeIfNeeded();
       el("boot").classList.add("hidden");
-      doRender();
+      if (crashedSource === null || editor.getValue() !== crashedSource) {
+        crashedSource = null;
+        doRender();
+      } else {
+        renderQueued = false;
+        setRenderStatus("Renderer restarted; Retry renders the map", "error");
+      }
       window.__nfMetroReady = true;
       return;
     }
@@ -739,6 +754,14 @@ function diagnosticPosition(message) {
   };
 }
 
+function setDiagnosticMarker(position, severity) {
+  const marker = document.createElement("span");
+  marker.className = `diagnostic-marker ${severity}`;
+  marker.textContent = severity === "warning" ? "!" : "×";
+  marker.title = severity === "warning" ? "Layout warning" : "Source error";
+  editor.setGutterMarker(position.line, "nfm-diagnostics", marker);
+}
+
 function clearDiagnosticMarker() {
   editor.clearGutter("nfm-diagnostics");
 }
@@ -753,9 +776,13 @@ function showError(msg, severity = "error", { action = null, title } = {}) {
   const heading =
     title || (severity === "warning" ? "Layout warning" : "Source error");
   const text = msg ? [severity, heading, msg, action?.label].join("\n") : "";
+  // The gutter marker goes whenever the editor rewrites that line, so it is
+  // put back even when the message itself is unchanged.
+  const position = msg ? diagnosticPosition(msg) : null;
+  clearDiagnosticMarker();
+  if (position) setDiagnosticMarker(position, severity);
   if (text === errorText) return;
   errorText = text;
-  clearDiagnosticMarker();
   if (!msg) {
     box.classList.add("hidden");
     box.textContent = "";
@@ -768,13 +795,7 @@ function showError(msg, severity = "error", { action = null, title } = {}) {
     const text = document.createElement("span");
     text.textContent = msg;
     box.append(label, text);
-    const position = diagnosticPosition(msg);
     if (position) {
-      const marker = document.createElement("span");
-      marker.className = `diagnostic-marker ${severity}`;
-      marker.textContent = severity === "warning" ? "!" : "×";
-      marker.title = severity === "warning" ? "Layout warning" : "Source error";
-      editor.setGutterMarker(position.line, "nfm-diagnostics", marker);
       const jump = document.createElement("button");
       jump.className = "diagnostic-jump";
       jump.textContent = `Go to line ${position.line + 1}`;
@@ -834,51 +855,51 @@ function settleRenderQueue() {
 
 // The worker threw instead of returning a result: the gestures that render
 // carried are dropped, and a runtime that cannot recover is restarted.
+// The worker threw instead of returning a result: the gestures that render
+// carried are dropped. A newer queued render is still sent, and reports for
+// itself. A runtime that cannot recover is restarted, but the source that
+// crashed it is not re-rendered on its own (it would crash it again).
 function handleRenderFailure({ id, error, fatal }) {
   if (id !== renderInFlight) return;
   renderInFlight = 0;
-  renderQueued = false;
-  settleRenderQueue();
-  el("route-layout").classList.add("error");
-  el("stale-preview").classList.toggle("hidden", !lastSvg);
-  if (pendingGestures.length) {
-    pendingGestures = [];
-    releaseGestureWaiters();
+  const sent = id === gestureRenderId ? gesturesInFlight : 0;
+  if (sent) {
+    pendingGestures.splice(0, sent);
+    if (!pendingGestures.length) releaseGestureWaiters();
     updateFreeEditStatus();
   }
-  setRenderStatus("Render failed", "error");
+  const retry = { label: "Retry", run: retryRender };
   if (fatal) {
-    showError(`It crashed and is restarting: ${error}`, "error", {
+    crashedSource = requestedSource;
+    renderQueued = false;
+    showError(`It crashed and was restarted: ${error}`, "error", {
       title: "Renderer error",
+      action: retry,
     });
     boot();
     return;
   }
-  showError(error, "error", {
-    title: "Renderer error",
-    action: { label: "Retry", run: doRender },
-  });
+  settleRenderQueue();
+  if (renderQueued || renderInFlight) return;
+  el("route-layout").classList.add("error");
+  el("stale-preview").classList.toggle("hidden", !lastSvg);
+  setRenderStatus("Render failed", "error");
+  showError(error, "error", { title: "Renderer error", action: retry });
 }
 
-function handleRenderResult({ id, result: res, duration }) {
-  if (id !== renderInFlight) return;
-  renderInFlight = 0;
-  el("stale-preview").classList.toggle(
-    "hidden",
-    renderQueued || res.ok || !lastSvg,
-  );
-  if (res.svg) {
-    lastSvg = res.svg;
-    lastEngineSvg = res.engine_svg || "";
-    el("preview").innerHTML = shownSvg();
-    applyZoom();
-  }
+// The source whose render crashed the runtime, held back from the automatic
+// render a restarted worker would otherwise send.
+let crashedSource = null;
+
+function retryRender() {
+  crashedSource = null;
+  doRender();
+}
+
+function reportRender(res, duration) {
   const warnings =
     res.warnings && res.warnings.length ? res.warnings.join("\n\n") : "";
-  // With a newer render queued, this one is drawn but only that one reports.
-  if (renderQueued) {
-    // Status and errors wait for it.
-  } else if (!res.ok) {
+  if (!res.ok) {
     const parts = warnings ? [warnings, res.error] : [res.error];
     showError(friendlyRenderError(parts.join("\n\n")), "error");
     setRenderStatus(`Render failed after ${duration} ms`, "error");
@@ -899,6 +920,23 @@ function handleRenderResult({ id, result: res, duration }) {
     el("route-layout").classList.remove("error", "warning");
     el("route-layout").classList.add("complete");
   }
+}
+
+function handleRenderResult({ id, result: res, duration }) {
+  if (id !== renderInFlight) return;
+  renderInFlight = 0;
+  el("stale-preview").classList.toggle(
+    "hidden",
+    renderQueued || res.ok || !lastSvg,
+  );
+  if (res.svg) {
+    lastSvg = res.svg;
+    lastEngineSvg = res.engine_svg || "";
+    el("preview").innerHTML = shownSvg();
+    applyZoom();
+  }
+  // With a newer render queued, this one is drawn but only that one reports.
+  if (!renderQueued) reportRender(res, duration);
   refreshLineColors();
   syncDirectiveControls();
   refreshLineOrder();
@@ -5280,11 +5318,24 @@ function throttle(fn, ms) {
 }
 
 function debounce(fn, ms) {
-  let t;
-  return (...args) => {
+  let t = null;
+  let pending = null;
+  const run = () => {
     clearTimeout(t);
-    t = setTimeout(() => fn(...args), ms);
+    t = null;
+    const args = pending;
+    pending = null;
+    fn(...args);
   };
+  const debounced = (...args) => {
+    pending = args;
+    clearTimeout(t);
+    t = setTimeout(run, ms);
+  };
+  debounced.flush = () => {
+    if (t !== null) run();
+  };
+  return debounced;
 }
 
 let toastTimer;
@@ -5465,10 +5516,14 @@ function wireFileDrop() {
 // this one).
 const dialogReturnFocus = new Map();
 
+// Where focus returns for a dialog opened by a palette action, which runs
+// after the palette has closed.
+let paletteReturnFocus = null;
+
 function openDialog(id, focusId) {
   const dialog = el(id);
   if (!dialog.open) {
-    let back = document.activeElement;
+    let back = paletteReturnFocus || document.activeElement;
     const host = back?.closest("dialog");
     if (host && dialogReturnFocus.has(host)) back = dialogReturnFocus.get(host);
     dialogReturnFocus.set(dialog, back);
@@ -5591,8 +5646,13 @@ function highlightCommand(index) {
 
 function runCommand(action = visibleCommands()[commandSelection]) {
   if (!action) return;
+  paletteReturnFocus = dialogReturnFocus.get(el("command-modal")) || null;
   closeCommands();
-  action.run();
+  try {
+    action.run();
+  } finally {
+    paletteReturnFocus = null;
+  }
 }
 
 function openCommands() {

@@ -61,9 +61,16 @@ async function replaceEditorText(source) {
   await page.keyboard.insertText(source);
 }
 
+// Every request the shared page (and any reload of it) makes to PyPI.
+const pypiRequests = [];
+
 test.beforeAll(async ({ browser }) => {
   // axe needs the page to come from an explicit context.
   page = await (await browser.newContext()).newPage();
+  page.on("request", (request) => {
+    if (/^https:\/\/(pypi\.org|files\.pythonhosted\.org)\//.test(request.url()))
+      pypiRequests.push(request.url());
+  });
   await page.addInitScript(() => {
     window.__nfCspViolations = [];
     document.addEventListener("securitypolicyviolation", (e) =>
@@ -1339,62 +1346,84 @@ test("Cmd/Ctrl+Z undoes and redoes a hand edit outside the editor", async () => 
   });
 });
 
+// Taps the live worker's postMessage for one test: every render's source is
+// logged in window.__nfRenderLog, and `failNext` makes the next render fail
+// in the worker (non-JSON options). afterEach removes the tap.
+async function tapRenders({ failNext = false } = {}) {
+  await page.evaluate((fail) => {
+    window.__nfRenderLog = [];
+    let failing = fail;
+    renderWorker.postMessage = function (message) {
+      if (message.type === "render") {
+        window.__nfRenderLog.push(message.mmd);
+        if (failing) {
+          failing = false;
+          message = { ...message, options: "{not json" };
+        }
+      }
+      return Worker.prototype.postMessage.call(this, message);
+    };
+  }, failNext);
+}
+
+const renderLog = () => page.evaluate(() => window.__nfRenderLog);
+
+// Waits until no render is in flight or queued and the editor's debounced
+// change render has run.
+async function settleRenders() {
+  await page.evaluate(() => window.__nfMetro.settle());
+  await page.waitForFunction(() => !renderInFlight && !renderQueued);
+}
+
+test.afterEach(async () => {
+  await page.evaluate(() => {
+    if (
+      typeof renderWorker === "object" &&
+      Object.hasOwn(renderWorker, "postMessage")
+    )
+      delete renderWorker.postMessage;
+  });
+});
+
 test("rapid changes keep one render in flight and end on the latest source", async () => {
   await loadFreeMap();
+  await settleRenders();
+  await tapRenders();
   const posted = await page.evaluate(() => {
-    const sent = [];
-    const post = renderWorker.postMessage.bind(renderWorker);
-    renderWorker.postMessage = (message) => {
-      if (message.type === "render") sent.push(message.mmd);
-      post(message);
-    };
-    window.__nfRenderLog = sent;
     for (let i = 0; i < 12; i++) {
       window.__nfMetro.setValue(
         `%%metro line: a | A | #f00\ngraph LR\n  burst${i}[Burst${i}] -->|a| tail[Tail]\n`,
       );
       window.__nfMetro.render();
     }
-    return sent.length;
+    return window.__nfRenderLog.length;
   });
   expect(posted).toBe(1);
   await expect(page.locator("#preview")).toContainText("Burst11");
-  await renderIdle();
-  const sent = await page.evaluate(() => window.__nfRenderLog);
-  expect(sent.length).toBeLessThanOrEqual(3);
+  await settleRenders();
+  const sent = await renderLog();
+  expect(sent.length).toBe(2);
   expect(sent.at(-1)).toContain("burst11");
   await expect(page.locator("#preview")).not.toContainText("Burst10");
 });
 
 test("a graphical edit renders once, not again when the editor settles", async () => {
   await loadEditMap();
-  await page.evaluate(() => {
-    window.__nfRenderLog = [];
-    const post = renderWorker.postMessage.bind(renderWorker);
-    renderWorker.postMessage = (message) => {
-      if (message.type === "render") window.__nfRenderLog.push(message.mmd);
-      post(message);
-    };
-    window.__nfMetro.renameStation("n1", "Renamed once");
-  });
+  await settleRenders();
+  await tapRenders();
+  await page.evaluate(() =>
+    window.__nfMetro.renameStation("n1", "Renamed once"),
+  );
   await expect(page.locator("#preview")).toContainText("Renamed once");
-  await page.waitForTimeout(700);
-  expect(await page.evaluate(() => window.__nfRenderLog.length)).toBe(1);
+  await settleRenders();
+  expect((await renderLog()).length).toBe(1);
 });
 
 test("a render the worker throws on clears its gestures and offers a retry", async () => {
   await loadFreeMap();
+  await settleRenders();
   const n2 = (await geometry()).stations.n2;
-  await page.evaluate(() => {
-    const post = renderWorker.postMessage.bind(renderWorker);
-    renderWorker.postMessage = (message) => {
-      if (message.type === "render") {
-        renderWorker.postMessage = post;
-        message.options = "{not json";
-      }
-      post(message);
-    };
-  });
+  await tapRenders({ failNext: true });
   const settled = page.evaluate(
     (after) =>
       window.__nfMetro.gesture({ op: "move_station", station: "n2", after }),
@@ -1418,6 +1447,73 @@ test("a render the worker throws on clears its gestures and offers a retry", asy
   expect(await page.evaluate(() => window.__nfMetro.undoEdit())).toBe(true);
   await renderIdle();
   expect(await edits()).toEqual([]);
+});
+
+test("a newer source queued behind a failed render still renders", async () => {
+  await loadEditMap();
+  await settleRenders();
+  await tapRenders({ failNext: true });
+  await page.evaluate(() => {
+    window.__nfMetro.render();
+    window.__nfMetro.setValue(
+      "%%metro line: a | A | #f00\ngraph LR\n  after1[AfterFailure] -->|a| after2[Second]\n",
+    );
+    window.__nfMetro.render();
+  });
+  await expect(page.locator("#preview")).toContainText("AfterFailure");
+  await settleRenders();
+  await expect(page.locator("#error")).toBeHidden();
+  expect((await renderLog()).at(-1)).toContain("AfterFailure");
+});
+
+test("a source that crashes the runtime is not re-rendered by the restart", async () => {
+  await loadEditMap();
+  await settleRenders();
+  await page.evaluate(() => {
+    window.__nfRenderLog = [];
+    window.__nfFatalNext = true;
+    const post = Worker.prototype.postMessage;
+    window.__nfPost = post;
+    Worker.prototype.postMessage = function (message) {
+      if (message.type === "render") {
+        window.__nfRenderLog.push(message.mmd);
+        if (window.__nfFatalNext) {
+          window.__nfFatalNext = false;
+          setTimeout(() =>
+            this.onmessage({
+              data: {
+                type: "worker-error",
+                operation: "render",
+                id: message.id,
+                error: "RuntimeError: memory access out of bounds",
+                fatal: true,
+              },
+            }),
+          );
+          return;
+        }
+      }
+      return post.call(this, message);
+    };
+    window.__nfMetro.render();
+  });
+  try {
+    await expect(page.locator("#error")).toContainText("crashed");
+    await page.waitForFunction(
+      () =>
+        workerReady &&
+        document.getElementById("boot").classList.contains("hidden"),
+      null,
+      { timeout: 160_000 },
+    );
+    expect((await renderLog()).length).toBe(1);
+    await expect(page.locator("#render-status")).toContainText("Retry");
+    await page.locator("#error button", { hasText: "Retry" }).click();
+    await expect(page.locator("#render-status")).toContainText("Rendered");
+    expect((await renderLog()).length).toBe(2);
+  } finally {
+    await page.evaluate(() => (Worker.prototype.postMessage = window.__nfPost));
+  }
 });
 
 test("Escape closes a dialog without leaving free edit", async () => {
@@ -1850,6 +1946,33 @@ test("a link opened in a tab already on the playground keeps the draft", async (
   expect(await page.evaluate(() => location.hash)).toBe("");
 });
 
+test("a draft's hand edits come back with it from Recent maps", async () => {
+  await page.evaluate(
+    (m) => window.__nfMetro.setValue(`%%metro title: Edited Draft\n${m}`),
+    FREE_MAP,
+  );
+  await settleRenders();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 40],
+  });
+  expect((await edits()).length).toBe(1);
+  const linked =
+    "%%metro title: Replaces The Edited Draft\n%%metro line: a | A | #00f\n" +
+    "graph LR\n  x1[X1] -->|a| x2[X2]\n";
+  await page.evaluate((hash) => (location.hash = hash), linkHash(linked));
+  await expect.poll(getValue).toBe(linked);
+  expect(await edits()).toEqual([]);
+  await page.locator("#recent-select").selectOption({ label: "Edited Draft" });
+  await expect.poll(getValue).toContain("Edited Draft");
+  await settleRenders();
+  expect((await edits()).length).toBe(1);
+  expect((await geometry()).stations.n2.y).toBeCloseTo(n2.y + 40);
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+});
+
 test("a malformed link reports itself and still starts the playground", async () => {
   await saveDraftNow(
     "%%metro title: Draft Under Bad Link\n%%metro line: a | A | #f00\n" +
@@ -2006,6 +2129,21 @@ test("the playground and its dialogs pass axe's WCAG A and AA checks", async () 
     expect(await axeViolations()).toEqual([]);
     await closeMapSettings();
   }
+});
+
+test("a dialog opened from the command palette returns focus to Commands", async () => {
+  await page.locator("#btn-commands").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Import a Nextflow");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#convert-modal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#convert-modal")).toBeHidden();
+  await expect(page.locator("#btn-commands")).toBeFocused();
+});
+
+test("booting the renderer asks nothing of PyPI", async () => {
+  expect(pypiRequests).toEqual([]);
 });
 
 test("mobile switches between full-height source and preview views", async () => {
