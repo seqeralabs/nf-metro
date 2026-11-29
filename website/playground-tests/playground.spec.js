@@ -1407,6 +1407,51 @@ test("clicking an active mode button again returns to select", async () => {
   }
 });
 
+test("a half-typed panel value keeps focus across a render", async () => {
+  await loadEditMap();
+  await page.evaluate(() =>
+    window.__nfMetro.select({ kind: "section", id: "s1" }),
+  );
+  const col = page.locator("#prop-body .prop-grid input").first();
+  await col.click();
+  await page.keyboard.type("3");
+  await page.evaluate(() => window.__nfMetro.render());
+  await renderIdle();
+  await expect(col).toBeFocused();
+  await expect(col).toHaveValue("3");
+  expect(await getValue()).not.toContain("%%metro grid: s1");
+  await page.keyboard.press("Enter");
+  await col.blur();
+  await expect.poll(getValue).toContain("%%metro grid: s1 | 3,0");
+  await page.evaluate(() => window.__nfMetro.setSectionGrid("s1", null));
+});
+
+test("moving a line with its arrow button keeps focus on that line", async () => {
+  await loadEditMap();
+  await page.evaluate(() => window.__nfMetro.select({ kind: "line", id: "a" }));
+  const down = page.locator(
+    '#prop-body .lane-row[data-line="a"] button[data-direction="down"]',
+  );
+  await down.focus();
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () => {
+      const value = await getValue();
+      return value.indexOf("line: b") < value.indexOf("line: a");
+    })
+    .toBe(true);
+  await renderIdle();
+  expect(
+    await page.evaluate(
+      () => document.activeElement.closest(".lane-row")?.dataset.line,
+    ),
+  ).toBe("a");
+  await expect(page.locator("#prop-body .lane-row").first()).toHaveAttribute(
+    "data-line",
+    "b",
+  );
+});
+
 test("reordering lines in Edit rewrites their declarations and restacks bundles", async () => {
   await loadFreeMap();
   const laneY = async (line) =>

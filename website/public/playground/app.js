@@ -1194,8 +1194,10 @@ function lineOrderControl(current) {
 
 function refreshLineOrder() {
   const box = el("line-order-list");
-  box.textContent = "";
-  box.append(lineOrderControl());
+  const fresh = document.createElement("div");
+  fresh.append(lineOrderControl());
+  patchChildren(box, fresh);
+  restoreLaneFocus(box);
 }
 
 // CodeMirror folds consecutive changes sharing an origin that starts with
@@ -2077,23 +2079,103 @@ function renderPropPanel() {
     "hidden",
     !free && !freeEdits.length,
   );
-  body.textContent = "";
+  const fresh = document.createElement("div");
   if (showMap) {
     el("prop-kind").textContent = "Map";
-    return;
-  }
-  if (!selected) return;
-  if (free) {
+  } else if (selected && free) {
     el("prop-kind").textContent =
       freeSelected.length > 1 ? "selection" : primarySelection().kind;
-    renderFreeProps(body);
+    renderFreeProps(fresh);
+  } else if (selected) {
+    el("prop-kind").textContent = selection.kind;
+    if (selection.kind === "station") renderStationProps(fresh, selection.id);
+    else if (selection.kind === "section")
+      renderSectionProps(fresh, selection.id);
+    else if (selection.kind === "line") renderLineProps(fresh, selection.id);
+    else if (selection.kind === "edge") renderEdgeProps(fresh, selection);
+  }
+  // The same selection is patched in place, so a render never takes focus
+  // or a half-typed value from the panel; a new selection starts afresh.
+  const key = JSON.stringify([free, showMap, free ? freeSelected : selection]);
+  if (key === panelKey) patchChildren(body, fresh);
+  else body.replaceChildren(...fresh.childNodes);
+  panelKey = key;
+  restoreLaneFocus(body);
+}
+
+let panelKey = null;
+
+// Gives `container` the children of `fresh`. When both have the same shape
+// (tags, input types, child counts) the existing nodes stay and only their
+// attributes, text and values change, so focus, an open colour picker and
+// a half-typed value survive; the focused control's value is never
+// overwritten. Panel handlers therefore read the state they act on when
+// they fire, not from closures over the render that built them. A changed
+// shape replaces the children, carrying focus and a typed value over to the
+// control in the same place.
+function patchChildren(container, fresh) {
+  if (sameShape(container, fresh)) {
+    syncChildren(container, fresh);
     return;
   }
-  el("prop-kind").textContent = selection.kind;
-  if (selection.kind === "station") renderStationProps(body, selection.id);
-  else if (selection.kind === "section") renderSectionProps(body, selection.id);
-  else if (selection.kind === "line") renderLineProps(body, selection.id);
-  else if (selection.kind === "edge") renderEdgeProps(body, selection);
+  const focused = document.activeElement;
+  const path = container.contains(focused)
+    ? nodePath(container, focused)
+    : null;
+  container.replaceChildren(...fresh.childNodes);
+  const twin = path && nodeAt(container, path);
+  if (twin && twin.tagName === focused.tagName && twin.type === focused.type) {
+    if ("value" in focused && focused.type !== "button") {
+      twin.value = focused.value;
+    }
+    twin.focus();
+  }
+}
+
+function sameShape(a, b) {
+  if (a.nodeType !== b.nodeType) return false;
+  if (a.nodeType !== Node.ELEMENT_NODE) return true;
+  if (
+    a.tagName !== b.tagName ||
+    a.getAttribute("type") !== b.getAttribute("type")
+  )
+    return false;
+  if (a.childNodes.length !== b.childNodes.length) return false;
+  for (let i = 0; i < a.childNodes.length; i++)
+    if (!sameShape(a.childNodes[i], b.childNodes[i])) return false;
+  return true;
+}
+
+function syncChildren(a, b) {
+  a.childNodes.forEach((child, i) => syncNode(child, b.childNodes[i]));
+}
+
+function syncNode(a, b) {
+  if (a.nodeType !== Node.ELEMENT_NODE) {
+    if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue;
+    return;
+  }
+  for (const { name } of [...a.attributes])
+    if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name, value } of [...b.attributes])
+    if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  syncChildren(a, b);
+  if (a === document.activeElement) return;
+  if (a.matches("input, select, textarea")) {
+    if (a.value !== b.value) a.value = b.value;
+    if (a.checked !== b.checked) a.checked = b.checked;
+  }
+}
+
+function nodePath(root, node) {
+  const path = [];
+  for (let n = node; n !== root; n = n.parentNode)
+    path.unshift([...n.parentNode.childNodes].indexOf(n));
+  return path;
+}
+
+function nodeAt(root, path) {
+  return path.reduce((n, i) => n?.childNodes[i], root);
 }
 
 function renderEdgeProps(body, sel) {
@@ -2150,14 +2232,15 @@ function renderSectionProps(body, id) {
     const commit = () => {
       const c = colInput.value.trim();
       const r = rowInput.value.trim();
+      const now = currentGrid(id);
       if (c === "" && r === "") setSectionGrid(id, null);
       else
         setSectionGrid(
           id,
           c === "" ? 0 : c,
           r === "" ? 0 : r,
-          grid ? grid.rowspan : 1,
-          grid ? grid.colspan : 1,
+          now ? now.rowspan : 1,
+          now ? now.colspan : 1,
         );
     };
     colInput.addEventListener("change", commit);
@@ -2180,7 +2263,7 @@ function renderLineProps(body, id) {
     body.append(
       propRow(
         "Display name",
-        textControl(def.name, (v) => renameLine(def.line, v.trim() || id)),
+        textControl(def.name, (v) => renameLine(id, v.trim() || id)),
       ),
     );
     const color = document.createElement("input");
@@ -2216,6 +2299,9 @@ function renderLineProps(body, id) {
 function edgeRow(edge, lineId, defs) {
   const row = document.createElement("div");
   row.className = "prop-edge";
+  row.dataset.src = edge.src;
+  row.dataset.tgt = edge.tgt;
+  const lineNo = () => findEdgeLineNo(row.dataset.src, row.dataset.tgt, lineId);
   const ends = document.createElement("span");
   ends.className = "ends";
   ends.textContent = edge.src + " → " + edge.tgt;
@@ -2230,22 +2316,26 @@ function edgeRow(edge, lineId, defs) {
       if (d.id === lineId) opt.selected = true;
       select.append(opt);
     });
-    select.addEventListener("change", () =>
-      reassignEdgeLine(edge.lineNo, select.value),
-    );
+    select.addEventListener("change", () => {
+      if (lineNo() >= 0) reassignEdgeLine(lineNo(), select.value);
+    });
     row.append(select);
   }
   const add = document.createElement("button");
   add.className = "add";
   add.textContent = "+";
   add.title = "Add a station on this edge";
-  add.addEventListener("click", () => splitEdge(edge.src, edge.tgt, lineId));
+  add.addEventListener("click", () =>
+    splitEdge(row.dataset.src, row.dataset.tgt, lineId),
+  );
   row.append(add);
   const del = document.createElement("button");
   del.className = "del";
   del.textContent = "×";
   del.title = "Delete edge";
-  del.addEventListener("click", () => deleteEdge(edge.lineNo));
+  del.addEventListener("click", () => {
+    if (lineNo() >= 0) deleteEdge(lineNo());
+  });
   row.append(del);
   return row;
 }
@@ -2275,15 +2365,17 @@ function currentGrid(id) {
     : null;
 }
 
-function renameLine(lineNo, name) {
-  const text = editor.getLine(lineNo);
-  if (text == null) return;
+function renameLine(lineId, name) {
+  const def = parseLineDefs().find((d) => d.id === lineId);
+  if (!def) return;
   replaceLine(
-    lineNo,
-    text.replace(
-      /^(\s*%%metro\s+line:\s*[^|]+\|\s*)([^|]+?)(\s*\|)/,
-      "$1" + name + "$3",
-    ),
+    def.line,
+    editor
+      .getLine(def.line)
+      .replace(
+        /^(\s*%%metro\s+line:\s*[^|]+\|\s*)([^|]+?)(\s*\|)/,
+        (_, head, _name, tail) => head + name + tail,
+      ),
   );
   doRender();
 }
@@ -3935,13 +4027,14 @@ function renderFreeProps(body) {
       ),
       propRow(
         "Size w, h",
-        numberInputs([b.w, b.h], ([w, h]) =>
+        numberInputs([b.w, b.h], ([w, h]) => {
+          const { x, y } = geometryEntry("section", sel.id).bbox;
           sendGesture({
             op: "section_bbox",
             section: sel.id,
-            after: { x: b.x, y: b.y, w, h },
-          }),
-        ),
+            after: { x, y, w, h },
+          });
+        }),
       ),
       actionControl("Fit box to content", () =>
         sendGesture({ op: "fit_section", section: sel.id }),
@@ -4023,11 +4116,11 @@ function renderGroupProps(body) {
   body.append(
     idRow("Drag any selected item or use the arrow keys to move them all."),
   );
-  const edited = freeSelected.filter((s) => hasEdits(s.kind, s.id));
-  if (edited.length)
+  const edited = () => freeSelected.filter((s) => hasEdits(s.kind, s.id));
+  if (edited().length)
     body.append(
       actionControl("Reset selection to engine layout", () =>
-        sendGesture(edited.flatMap((s) => resetGestures(s.kind, s.id))),
+        sendGesture(edited().flatMap((s) => resetGestures(s.kind, s.id))),
       ),
     );
 }
@@ -4067,14 +4160,28 @@ function laneControl(bundle) {
 
 // A reorderable list of line ids (drag a row, or use its arrows); `onOrder`
 // receives the whole new order.
+// Handlers read the order from the rows themselves, which the panel patch
+// keeps current.
 function orderList(order, onOrder, { before, after, flip, current } = {}) {
   const wrap = document.createElement("div");
   wrap.className = "lane-list";
+  const rows = () => [...wrap.querySelectorAll(".lane-row")];
+  const currentOrder = () => rows().map((r) => r.dataset.line);
   const move = (from, to) => {
-    if (from === to || to < 0 || to >= order.length) return;
-    const next = order.slice();
+    const next = currentOrder();
+    if (from === to || to < 0 || to >= next.length) return;
     next.splice(to, 0, ...next.splice(from, 1));
     onOrder(next);
+  };
+  const step = (row, by, direction) => {
+    const from = rows().indexOf(row);
+    laneFocus = {
+      line: row.dataset.line,
+      direction,
+      from,
+      list: wrap.closest("#prop-body, #line-order-list")?.id,
+    };
+    move(from, from + by);
   };
   let dragging = null;
   order.forEach((line, i) => {
@@ -4094,16 +4201,18 @@ function orderList(order, onOrder, { before, after, flip, current } = {}) {
     name.className = "lane-name";
     name.textContent = line;
     const up = laneButton("↑", `Move this line one place ${before}`, () =>
-      move(i, i - 1),
+      step(row, -1, "up"),
     );
+    up.dataset.direction = "up";
     up.disabled = i === 0;
     const down = laneButton("↓", `Move this line one place ${after}`, () =>
-      move(i, i + 1),
+      step(row, 1, "down"),
     );
+    down.dataset.direction = "down";
     down.disabled = i === order.length - 1;
     row.append(grip, swatch, name, up, down);
     row.addEventListener("dragstart", (e) => {
-      dragging = i;
+      dragging = rows().indexOf(row);
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", line);
       row.classList.add("dragging");
@@ -4119,7 +4228,7 @@ function orderList(order, onOrder, { before, after, flip, current } = {}) {
     row.addEventListener("drop", (e) => {
       e.preventDefault();
       row.classList.remove("drop-target");
-      if (dragging !== null) move(dragging, i);
+      if (dragging !== null) move(dragging, rows().indexOf(row));
     });
     wrap.append(row);
   });
@@ -4128,12 +4237,30 @@ function orderList(order, onOrder, { before, after, flip, current } = {}) {
     footer.className = "lane-flips";
     footer.append(
       laneButton("Flip", "Reverse the order", () =>
-        onOrder(order.slice().reverse()),
+        onOrder(currentOrder().reverse()),
       ),
     );
     wrap.append(footer);
   }
   return wrap;
+}
+
+// The line a row's arrow button just moved, so focus can follow it to its
+// new row once the reordered list is drawn.
+let laneFocus = null;
+
+function restoreLaneFocus(container) {
+  if (!laneFocus || laneFocus.list !== container.id) return;
+  const rows = [...container.querySelectorAll(".lane-row")];
+  const row = rows.find((r) => r.dataset.line === laneFocus.line);
+  if (!row || rows.indexOf(row) === laneFocus.from) return;
+  const buttons = [...row.querySelectorAll("button[data-direction]")];
+  const target =
+    buttons.find(
+      (b) => b.dataset.direction === laneFocus.direction && !b.disabled,
+    ) || buttons.find((b) => !b.disabled);
+  if (target && document.activeElement !== target) target.focus();
+  laneFocus = null;
 }
 
 function lineColor(lineId) {
