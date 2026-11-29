@@ -412,6 +412,11 @@ decides afresh.
     alone would take, so the flush neither lifts a row-mate to the loop's band
     nor undoes the Stage 6.15a hug that lowers a row-mate's empty band below it.
 
+**Entry runway.**  A loop of either kind that leaves a flow-side entry port
+(`loop_departures`) turns off the port's lane before the station it passes, so
+Stage 1.1 (`_reserve_loop_entry_runway`) stands that station's column a port
+straight, a diagonal and a station flat inside the box edge the port sits on.
+
 **Materialisation.**  `seat_margin_helpers` runs once per pass at Stage 6.18a,
 after the last stage that moves a station within its row.  Each MARGIN helper
 takes the column anchor's flow coordinate and its lane anchor's cross

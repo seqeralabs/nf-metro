@@ -7,6 +7,7 @@ from collections.abc import Collection, Iterable
 
 from nf_metro.layout.bypass_requests import (
     lane_changing_helpers,
+    loop_departures,
     margin_loop_view,
     resolve_section_bypass_requests,
     seat_position,
@@ -25,6 +26,7 @@ from nf_metro.layout.constants import (
     LABEL_MARGIN,
     LABEL_PAD,
     LINE_GAP,
+    MIN_STRAIGHT_PORT,
     SAME_COORD_TOLERANCE,
     TB_LINE_Y_OFFSET,
     TERMINUS_ICON_GAP,
@@ -35,6 +37,7 @@ from nf_metro.layout.constants import (
 from nf_metro.layout.geometry import (
     Axis,
     AxisFrame,
+    flow_entry_side,
     lanes_run_along_x,
     lanes_run_along_y,
     section_lane_sign,
@@ -619,6 +622,7 @@ def _layout_single_section(
     )
     _adjust_tb_entry_shifts(section, sub, graph, y_spacing)
     _adjust_lr_entry_inset(sub, section, graph, x_spacing)
+    _reserve_loop_entry_runway(sub, section, graph)
     _adjust_lr_exit_gap(sub, section, graph, layers, x_spacing)
     _apply_label_strike_runway(sub, section, x_spacing)
     _adjust_lr_label_clearance(sub, section)
@@ -1127,6 +1131,57 @@ def _adjust_lr_entry_inset(
                 s.x += shift
             section.bbox_w += entry_inset
             return
+
+
+def _reserve_loop_entry_runway(
+    sub: MetroGraph, section: Section, graph: MetroGraph
+) -> None:
+    """Room before the column a request loop leaving the flow-side entry turns round.
+
+    Such a loop changes lane between the entry port and the station it passes,
+    so the port's straight, the diagonal and a station's flat on the loop's
+    lane must fit between the box edge the port sits on and that station's
+    column, as they would between two columns.
+    """
+    entry_side = flow_entry_side(section.direction)
+    anchors = [
+        anchor
+        for feeder, column_anchors in loop_departures(graph, section.id).items()
+        if feeder in section.entry_ports
+        and feeder in graph.ports
+        and graph.ports[feeder].side is entry_side
+        for anchor in column_anchors
+        if anchor in sub.stations
+    ]
+    if not anchors:
+        return
+    need = (
+        active_curve_radius()
+        + MIN_STRAIGHT_PORT
+        + active_metrics().diagonal_run
+        + min_station_flat_length()
+    )
+    on_x = lanes_run_along_y(section.direction)
+    low = section.bbox_x if on_x else section.bbox_y
+    span = section.bbox_w if on_x else section.bbox_h
+    entry_low = entry_side in (PortSide.LEFT, PortSide.TOP)
+    edge = low if entry_low else low + span
+    runway = min(
+        abs((sub.stations[a].x if on_x else sub.stations[a].y) - edge) for a in anchors
+    )
+    deficit = need - runway
+    if deficit <= COORD_TOLERANCE_FINE:
+        return
+    if entry_low:
+        for station in sub.stations.values():
+            if on_x:
+                station.x += deficit
+            else:
+                station.y += deficit
+    if on_x:
+        section.bbox_w += deficit
+    else:
+        section.bbox_h += deficit
 
 
 def _adjust_lr_exit_gap(

@@ -178,6 +178,24 @@ def lane_changing_helpers(graph: MetroGraph, section_id: str) -> set[str]:
     }
 
 
+def loop_departures(graph: MetroGraph, section_id: str) -> dict[str, list[str]]:
+    """Each station a *section_id* request loop leaves its lane from.
+
+    Maps it to the column anchor of each lane-changing helper its loops reach
+    first: the station the loop turns off the lane to pass.
+    """
+    state = graph._bypass_request_state
+    record = state.seats.get(section_id)
+    if record is None:
+        return {}
+    departures: dict[str, list[str]] = defaultdict(list)
+    for authored, hops in {**state.replacements, **record.detours}.items():
+        seat = record.seats.get(hops[0].target)
+        if seat is not None and seat.slots:
+            departures[authored.source].append(seat.column_anchor)
+    return dict(departures)
+
+
 def unseated_margin_loops(graph: MetroGraph, section_id: str) -> list[HelperSeat]:
     """*section_id*'s MARGIN helpers while they are not yet stations."""
     if graph._bypass_request_state.margin_seated:
