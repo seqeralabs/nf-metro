@@ -7513,11 +7513,13 @@ def _column_slot(
     measured in that column's own spacing: the lane pitch, or the narrower gap
     two neighbouring peers of the helper keep where the column packs tighter.
     The column is the skipped station's, wherever along the flow the helper
-    itself is drawn.
+    itself is drawn, unless that station lies outside the leg's span.
     """
     helper = graph.stations[helper_id]
     skipped = graph.stations.get(helper.bypasses_station_id or "", helper)
     helper_flow = leg.flow.get(skipped)
+    if not _strictly_between(helper_flow, leg.source_flow, leg.target_flow):
+        helper_flow = leg.flow.get(helper)
     lanes = sorted(
         leg.lane.get(station)
         for sid in graph.sections[leg.section_id].station_ids
