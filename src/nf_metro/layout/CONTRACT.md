@@ -374,9 +374,9 @@ decides afresh.
 
 **Side.**  A loop stacks on its anchor's side that line priority gives it
 against the lines staying on the anchor.  When no such line orders it, a loop
-in a horizontal-flow section skirts the columns it crosses on the side where
-its anchor is their outermost station, rather than running between their
-stations.
+in a horizontal-flow section passes the stations it skips from outside: on
+the side where its anchor is the outermost of them, rather than between
+them.
 
 **Kind, decided once on tracks.**
 - `ROW`: the helper's track lies strictly between the tracks of the section's

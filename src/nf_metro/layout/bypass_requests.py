@@ -580,31 +580,24 @@ def _line_side(
 
 
 def _skirting_side(
-    sub: MetroGraph,
     section: Section,
+    request: BypassRequest,
     anchor: str,
-    columns: Collection[int],
-    layers: Mapping[str, int],
     tracks: Mapping[str, float],
-    helpers: Container[str],
 ) -> float:
     """The side a loop passes *anchor* on when no line order picks one.
 
-    When the anchor is the outermost station of the columns the loop crosses
-    on one side only, the loop skirts those columns on that side rather than
-    running between their stations.  A vertical-flow section's labels stand
-    beside its stations on the low-track side, so no loop skirts it there.
+    The loop passes the stations it skips from outside them: when the anchor
+    is the outermost of them on one side only, the loop takes that side rather
+    than running between them.  A vertical-flow section's labels stand beside
+    its stations on the low-track side, so no loop skirts it there.
     """
     if not lanes_run_along_y(section.direction):
         return 1.0
+    passed = [sid for sid in request.skipped | request.dead_ends if sid in tracks]
     beyond = {
         sign: any(
-            sign * (tracks[sid] - tracks[anchor]) > TRACK_TOLERANCE
-            for sid in tracks
-            if layers.get(sid) in columns
-            and sid not in helpers
-            and sid in sub.stations
-            and not sub.stations[sid].is_port
+            sign * (tracks[sid] - tracks[anchor]) > TRACK_TOLERANCE for sid in passed
         )
         for sign in (1.0, -1.0)
     }
@@ -825,9 +818,7 @@ def resolve_section_bypass_requests(
         anchor = planned.anchors[first]
         side = _line_side(graph, request.line_id, anchor, lane_sign, detouring[first])
         if side is None:
-            side = _skirting_side(
-                sub, section, anchor, columns, layers, tracks, helper_anchor
-            )
+            side = _skirting_side(section, request, anchor, tracks)
         if any(
             _crosses_loop(chain, request.line_id, columns, span, side)
             for chain in chains
