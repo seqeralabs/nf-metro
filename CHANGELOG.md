@@ -23,7 +23,8 @@ history.
   angles, parallel bundles, symmetric fans). **Fit box to content**,
   **Fit all boxes** and **Fit canvas** tidy the result, and **Engine layout**
   (`E`) flips to the map without the edits and back. Edits survive theme
-  changes and are kept in drafts, share links and exports.
+  changes and changes elsewhere in the source, such as a new section or line,
+  and are kept in drafts, share links and exports.
 - **Save → Map with hand edits (.json)** writes one `.edits.json` file with
   the map, its net edits and any uploaded logos. **Open** reads it back.
 - `nf-metro render map.edits.json` renders an edits file.
