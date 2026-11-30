@@ -750,7 +750,8 @@ def resolve_section_bypass_requests(
     station of a skipped column.  The chain holds one helper per skipped
     column, all on one lane beside the first such column's nearest station; a
     slot is opened first when a station or run holds that lane in any column
-    the chain crosses.
+    the chain crosses.  Every request is judged on the tracks as they stand
+    before any slot is opened.
     Requests of any line crossing a column on the same side share its helper.
 
     Each helper's seat is decided here, once, as the section's
@@ -783,17 +784,18 @@ def resolve_section_bypass_requests(
         requests,
         key=lambda r: (flow(r.source) or 0.0, r.source, r.target, r.line_id),
     )
+    plans = [
+        (request, planned)
+        for request in ordered
+        if (planned := _plan_request(graph, section, request, layers, tracks))
+        is not None
+    ]
     detouring: dict[int, set[str]] = defaultdict(set)
-    for request in ordered:
-        planned = _plan_request(graph, section, request, layers, tracks)
-        if planned is not None:
-            for column in planned.columns:
-                detouring[column].add(request.line_id)
+    for request, planned in plans:
+        for column in planned.columns:
+            detouring[column].add(request.line_id)
 
-    for request in ordered:
-        planned = _plan_request(graph, section, request, layers, tracks)
-        if planned is None:
-            continue
+    for request, planned in plans:
         columns, first, span = planned.columns, planned.first, planned.span
         anchor = planned.anchors[first]
         side = _line_side(
