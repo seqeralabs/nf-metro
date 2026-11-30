@@ -616,9 +616,9 @@ def _loop_leg_is_fan_branch(graph: MetroGraph, helper_id: str, end: Station) -> 
     *end*'s fan.
 
     It is when *end* also meets the station the loop's lane is offset from
-    directly, off *end*'s row, with the loop's lane beyond that station: the
-    loop then leaves *end* outside that branch, and parting from it later
-    would cross it.
+    directly, off *end*'s row, with the loop's lane beyond that station (on
+    the side its seat's slots take): the loop then leaves *end* outside that
+    branch, and parting from it later would cross it.
     """
     if helper_id not in request_helper_ids(graph):
         return False
@@ -632,7 +632,7 @@ def _loop_leg_is_fan_branch(graph: MetroGraph, helper_id: str, end: Station) -> 
     ):
         return False
     off_row = anchor.y - end.y
-    return abs(off_row) > COORD_TOLERANCE and (helper.y - anchor.y) * off_row > 0
+    return abs(off_row) > COORD_TOLERANCE and seat.slots * off_row > 0
 
 
 def _route_diagonal(
