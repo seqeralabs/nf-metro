@@ -579,12 +579,23 @@ def _build_metrics_html(
 _WATERMARK_VERSION_RE = re.compile(rb"(created with nf-metro )v[^<]*")
 # Route ids name routes by topology; a change in them alone draws nothing new.
 _ROUTE_ID_RE = re.compile(rb' data-route-id="[^"]*"')
+# A debug render labels each port and junction marker "<node id> (<side>)",
+# and each hidden helper with its bare "__" id, in a translucent rgba fill.
+# Those ids are engine-internal, so only they are masked; the side is
+# geometry and takes part in the comparison.
+_DEBUG_LABEL = rb'(<text\b[^>]*\bfill="rgba\([^"]*\)"[^>]*>)'
+_DEBUG_PORT_ID_RE = re.compile(
+    _DEBUG_LABEL + rb"[^<\s]+( \((?:left|right|top|bottom|\?)\)</text>)"
+)
+_DEBUG_HIDDEN_ID_RE = re.compile(_DEBUG_LABEL + rb"__[^<\s]*(</text>)")
 
 
 def _comparable_bytes(path: Path) -> bytes:
-    """*path*'s bytes with the watermark version and route ids masked."""
+    """*path*'s bytes with the watermark version and node ids masked."""
     content = _WATERMARK_VERSION_RE.sub(rb"\1v", path.read_bytes())
-    return _ROUTE_ID_RE.sub(b"", content)
+    content = _ROUTE_ID_RE.sub(b"", content)
+    content = _DEBUG_PORT_ID_RE.sub(rb"\1\2", content)
+    return _DEBUG_HIDDEN_ID_RE.sub(rb"\1\2", content)
 
 
 _TOGGLE_BAR = (
