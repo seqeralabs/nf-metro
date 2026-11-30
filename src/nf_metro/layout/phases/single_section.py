@@ -1106,17 +1106,7 @@ def _adjust_lr_entry_inset(
     """
     if lanes_run_along_x(section.direction):
         return
-    _inset_lr_entry_curves(sub, section, graph, x_spacing)
-    _reserve_loop_entry_runway(sub, section, graph)
 
-
-def _inset_lr_entry_curves(
-    sub: MetroGraph,
-    section: Section,
-    graph: MetroGraph,
-    x_spacing: float,
-) -> None:
-    """Width for a perpendicular entry, else for a flow-side entry's fan-out."""
     has_perp_entry = any(
         graph.ports[pid].side in (PortSide.TOP, PortSide.BOTTOM)
         for pid in section.entry_ports
@@ -1128,30 +1118,32 @@ def _inset_lr_entry_curves(
         # This ensures the grid column is sized correctly before the shift.
         entry_inset = x_spacing * ENTRY_SHIFT_LR
         section.bbox_w += entry_inset
-        return
-
-    # Flow-side entry that fans out to multiple internal stations at
-    # different Y positions needs extra room for the diagonal transitions.
-    for pid in section.entry_ports:
-        if pid not in graph.ports:
-            continue
-        flow_side = PortSide.LEFT if section.direction == "LR" else PortSide.RIGHT
-        if graph.ports[pid].side != flow_side:
-            continue
-        targets = {
-            e.target for e in graph.edges_from(pid) if e.target in section.station_ids
-        }
-        if len(targets) > 1:
-            entry_inset = x_spacing * EXIT_GAP_MULTIPLIER
-            # For single-layer sections the asymmetry is very visible,
-            # so split the inset between both sides to keep stations
-            # visually centered (same logic as _adjust_lr_exit_gap).
-            n_layers = len({s.layer for s in sub.stations.values()})
-            shift = entry_inset / 2 if n_layers <= 1 else entry_inset
-            for s in sub.stations.values():
-                s.x += shift
-            section.bbox_w += entry_inset
-            return
+    else:
+        # Flow-side entry that fans out to multiple internal stations at
+        # different Y positions needs extra room for the diagonal transitions.
+        for pid in section.entry_ports:
+            if pid not in graph.ports:
+                continue
+            flow_side = PortSide.LEFT if section.direction == "LR" else PortSide.RIGHT
+            if graph.ports[pid].side != flow_side:
+                continue
+            targets = {
+                e.target
+                for e in graph.edges_from(pid)
+                if e.target in section.station_ids
+            }
+            if len(targets) > 1:
+                entry_inset = x_spacing * EXIT_GAP_MULTIPLIER
+                # For single-layer sections the asymmetry is very visible,
+                # so split the inset between both sides to keep stations
+                # visually centered (same logic as _adjust_lr_exit_gap).
+                n_layers = len({s.layer for s in sub.stations.values()})
+                shift = entry_inset / 2 if n_layers <= 1 else entry_inset
+                for s in sub.stations.values():
+                    s.x += shift
+                section.bbox_w += entry_inset
+                break
+    _reserve_loop_entry_runway(sub, section, graph)
 
 
 def _reserve_loop_entry_runway(
