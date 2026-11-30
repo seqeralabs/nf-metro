@@ -5,6 +5,26 @@ do; do not read the worker references to "check their work" - that is what the
 independent gates are for, and reading them puts worker-facing bytes in the
 context that is re-read every turn.
 
+## TEMPORARY: do not contradict the #2015 planner (delete when #2015 merges)
+
+PR #2015 is replacing ad hoc geometry with a planned layout: lane order, tracks
+and corridor ownership are decided once, from typed constraints, and later
+phases consume them. A fix on `main` must not push the other way. Paste this
+into every diagnostician and writer brief:
+
+- **Plan-time, from stated inputs.** The rule must come from the plan's own
+  inputs, not from proximity ("roughly here") or from what a later pass produces.
+- **No iteration or repair in any form:** no retry, restart, veto loop, look-ahead
+  on a copy, "skip if a later pass would break it", and no later pass that
+  overrides a decision instead of consuming it.
+- **One owner per decision.** Do not add a second decider for lane order, a
+  corridor, or a trunk row; extend the existing owner.
+- **No new heuristic that #2015's compiler would replace.** If the only fix is
+  such a patch, report it as a blocker on the issue rather than landing it.
+
+Check the diagnosis and the diff against these at the post-diagnosis and
+pre-ready gates, and name any violation in the verdict.
+
 ## Step 0: Select an issue (only when none was given)
 
 Run this before Step 1 whenever the user did not name an issue - "fix
