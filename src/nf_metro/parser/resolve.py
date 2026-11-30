@@ -322,7 +322,10 @@ def _insert_terminus_convergence_stations(
                 continue
 
             converge_count += 1
-            converge_id = converge_junction_id(terminus_id, converge_count)
+            converge_id = unique_node_id(
+                converge_junction_id(terminus_id, converge_count),
+                graph.stations.keys() | {s.id for s in new_stations},
+            )
             new_stations.append(
                 Station(
                     id=converge_id,
@@ -1788,7 +1791,10 @@ def _create_port_stations(
     exit_port_map: dict[EndpointGroupId, str] = {}
 
     for group in topology.exit_groups:
-        port_id = section_port_id(group.section_id, group.side, is_entry=False)
+        port_id = unique_node_id(
+            section_port_id(group.section_id, group.side, is_entry=False),
+            graph.stations,
+        )
         port = Port(
             id=port_id,
             section_id=group.section_id,
@@ -1801,7 +1807,10 @@ def _create_port_stations(
     entry_port_map: dict[EndpointGroupId, str] = {}
 
     for group in topology.entry_groups:
-        port_id = section_port_id(group.section_id, group.side, is_entry=True)
+        port_id = unique_node_id(
+            section_port_id(group.section_id, group.side, is_entry=True),
+            graph.stations,
+        )
         port = Port(
             id=port_id,
             section_id=group.section_id,
