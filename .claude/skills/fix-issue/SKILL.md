@@ -25,26 +25,6 @@ the protocol in [`coordinator.md`](references/coordinator.md).
 - micromamba: `/opt/homebrew/bin/micromamba` (macOS Apple Silicon codesign
   workaround). On other platforms, just `micromamba` if it's on PATH.
 
-## TEMPORARY: do not contradict the #2015 planner (delete when #2015 merges)
-
-PR #2015 is replacing ad hoc geometry with a planned layout: lane order, tracks
-and corridor ownership are decided once, from typed constraints, and later
-phases consume them. A fix on `main` must not push the other way. Paste this
-into every diagnostician and writer brief:
-
-- **Plan-time, from stated inputs.** The rule must come from the plan's own
-  inputs, not from proximity ("roughly here") or from what a later pass produces.
-- **No iteration or repair in any form:** no retry, restart, veto loop, look-ahead
-  on a copy, "skip if a later pass would break it", and no later pass that
-  overrides a decision instead of consuming it.
-- **One owner per decision.** Do not add a second decider for lane order, a
-  corridor, or a trunk row; extend the existing owner.
-- **No new heuristic that #2015's compiler would replace.** If the only fix is
-  such a patch, report it as a blocker on the issue rather than landing it.
-
-Check the diagnosis and the diff against these at the post-diagnosis and
-pre-ready gates, and name any violation in the verdict.
-
 ## Reference files: load only what you own
 
 **The coordinator reads only the files marked `coord`.** The rest are
