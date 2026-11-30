@@ -15,6 +15,10 @@ history.
 
 ## [Unreleased]
 
+---
+
+## [3.1.0] — 2026-11-30
+
 ### Added
 
 - Playground **Free edit** mode: drag section boxes, stations, ports,
@@ -62,6 +66,11 @@ history.
 
 ### Fixed
 
+- A bypass is one chained path per skipping edge, with one helper per
+  skipped column; edges of a line that skip the same station share one loop.
+- The `seqera` theme follows the 2026 Seqera brand manual.
+- Docs site: each embedded map has its own SVG class prefix, so maps with
+  different palettes on one page no longer override each other.
 - Playground: lane swatches in a bundle's panel and the line order list use
   the colours the map draws, including a style's own palette (such as
   `london-tube`) and its light or dark variant.
