@@ -309,6 +309,7 @@ function initEditor() {
     renderAfterChange();
     scheduleDraftSave();
     updateDocumentState();
+    refreshEditsLine();
   });
 
   // CodeMirror measures gutter and line geometry once at creation and never
@@ -951,6 +952,7 @@ function handleRenderResult({ id, result: res, duration }) {
   refreshLineOrder();
   reapplySelection();
   onFreeEditRender(id, res);
+  refreshEditsLine();
   settleRenderQueue();
 }
 
@@ -2819,7 +2821,8 @@ function resetFreeEdits() {
 }
 
 // A saved map carries its hand edits as a last `%%metro edits:` line
-// (nf_metro.edits.embed). The editor never shows it; `freeEdits` holds them.
+// (nf_metro.edits.embed). The editor's text never holds it; `freeEdits` does,
+// and a read-only widget under the last line shows the line a save would write.
 const embeddedEditsLine = () => /^[ \t]*%%metro[ \t]+edits:[^\n]*(?:\n|$)/gm;
 
 function splitEmbeddedEdits(source) {
@@ -2859,6 +2862,49 @@ async function sourceWithEdits(source, options) {
   if (!freeEdits.length) return body;
   const line = `%%metro edits: ${await encodeEmbeddedEdits(freeEdits, options)}`;
   return `${body.trimEnd()}\n\n${line}\n`;
+}
+
+let editsLineWidget = null;
+let editsLineKey = "[]";
+let editsLineText = "";
+
+function refreshEditsLine() {
+  const key = JSON.stringify(freeEdits);
+  if (key === editsLineKey) {
+    placeEditsLine();
+    return;
+  }
+  editsLineKey = key;
+  if (!freeEdits.length) {
+    editsLineText = "";
+    placeEditsLine();
+    return;
+  }
+  encodeEmbeddedEdits(freeEdits).then((payload) => {
+    if (key !== editsLineKey) return;
+    editsLineText = `%%metro edits: ${payload}`;
+    placeEditsLine();
+  });
+}
+
+function placeEditsLine() {
+  const last = editor.lastLine();
+  const shown = editsLineWidget?.node.textContent;
+  if (
+    editsLineWidget &&
+    shown === editsLineText &&
+    editor.getLineNumber(editsLineWidget.line) === last
+  )
+    return;
+  editsLineWidget?.clear();
+  editsLineWidget = null;
+  if (!editsLineText) return;
+  const node = document.createElement("div");
+  node.className = "nfm-edits-line";
+  node.id = "edits-line";
+  node.title = "Hand edits, written as the map's last line when it is saved";
+  node.textContent = editsLineText;
+  editsLineWidget = editor.addLineWidget(last, node);
 }
 
 // Text entering the editor with an edits line (an opened file, a paste)

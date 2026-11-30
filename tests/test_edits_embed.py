@@ -22,6 +22,7 @@ from nf_metro.edits import (
     EditsDocument,
     EditsFormatError,
     MoveStationEdit,
+    edit_to_json,
     snapshot_geometry,
 )
 from nf_metro.edits.embed import (
@@ -241,6 +242,44 @@ def test_cli_render_applies_the_maps_own_edits(tmp_path, edited_map):
         result = runner.invoke(cli, ["render", str(mmd), "-o", str(out)])
         assert result.exit_code == 0, result.output
     assert plain.read_text() != edited.read_text()
+
+
+def test_cli_render_no_edits_draws_the_engines_layout(tmp_path, edited_map):
+    plain, bare = tmp_path / "plain.svg", tmp_path / "bare.svg"
+    runner = CliRunner()
+    for source, out, flags in ((MAP, plain, []), (edited_map, bare, ["--no-edits"])):
+        mmd = _write(tmp_path, source)
+        result = runner.invoke(cli, ["render", str(mmd), "-o", str(out), *flags])
+        assert result.exit_code == 0, result.output
+    assert plain.read_text() == bare.read_text()
+
+
+def test_cli_render_no_edits_refuses_an_edits_file(tmp_path, edited_map, move):
+    mmd = _write(tmp_path, edited_map)
+    edits = tmp_path / "map.edits.json"
+    edits.write_text(json.dumps({"edits": [edit_to_json(move)]}))
+    result = CliRunner().invoke(
+        cli, ["render", str(mmd), "--edits", str(edits), "--no-edits"]
+    )
+    assert result.exit_code != 0
+    assert "--no-edits" in result.output
+
+
+def test_render_many_no_edits_draws_the_engines_layout(tmp_path, edited_map):
+    plain, bare = tmp_path / "plain.svg", tmp_path / "bare.svg"
+    jobs = [
+        {"input": str(_write(tmp_path, MAP, "plain.mmd")), "output": str(plain)},
+        {
+            "input": str(_write(tmp_path, edited_map, "edited.mmd")),
+            "output": str(bare),
+            "no_edits": True,
+        },
+    ]
+    manifest = tmp_path / "jobs.json"
+    manifest.write_text(json.dumps(jobs))
+    result = CliRunner().invoke(cli, ["render-many", str(manifest)])
+    assert result.exit_code == 0, result.output
+    assert plain.read_text() == bare.read_text()
 
 
 def test_cli_check_edits_reads_the_maps_edits_line(tmp_path, edited_map):

@@ -397,6 +397,15 @@ html:has(#split) #split {
 .nfm-playground .CodeMirror-line > span::selection {
   background: #31507a;
 }
+/* Read-only: the edits line a save writes, after the blank line it leaves. */
+.nfm-playground .nfm-edits-line {
+  padding: 0 4px;
+  margin-top: 1lh;
+  white-space: pre;
+  color: var(--muted);
+  font-style: italic;
+  cursor: default;
+}
 /* Token colours match the docs' code blocks (Night Owl / Starlight light). */
 .nfm-playground .cm-s-default .cm-comment {
   color: light-dark(#5f636f, #919f9f);

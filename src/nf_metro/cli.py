@@ -741,7 +741,7 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     ],
 )
 @click.option_panel("Line styling", options=["--inactive-lines", "--directional"])
-@click.option_panel("Hand edits", options=["--edits"])
+@click.option_panel("Hand edits", options=["--edits", "--no-edits"])
 @click.option_panel(
     "Animation and raster output",
     options=["--animate", "--fps", "--duration", "--scale", "--raster-width"],
@@ -954,6 +954,13 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     help="Apply a playground edits file ([code]*.edits.json[/]) to the render.",
 )
 @click.option(
+    "--no-edits",
+    is_flag=True,
+    default=False,
+    help="Ignore the map's own [code]%%metro edits:[/] line and draw the "
+    "engine's layout.",
+)
+@click.option(
     "--reject-output-outside-source/--no-reject-output-outside-source",
     default=False,
     help="Reject a [code]%%metro output[/] path outside the "
@@ -987,6 +994,7 @@ def render(
     validate_geometry: bool,
     inactive_lines: str | None,
     edits_file: Path | None,
+    no_edits: bool,
     reject_output_outside_source: bool,
     **layout_opts: object,
 ) -> None:
@@ -1009,7 +1017,9 @@ def render(
         raise click.UsageError("-o/--output can only be used with a single INPUT_FILE.")
 
     inactive_line_ids = _parse_inactive_lines(inactive_lines)
-    edits = _render_edits(input_files, edits_file)
+    if no_edits and edits_file is not None:
+        raise click.UsageError("--edits and --no-edits cannot be combined.")
+    edits = () if no_edits else _render_edits(input_files, edits_file)
     theme = _edits_file_options(input_files, theme, layout_opts)
     if input_format == "snakemake":
         _echo_snakemake_quip()
@@ -1858,6 +1868,7 @@ def render_many(manifest_file: Path) -> None:
                 bare=bool(job.get("bare", False)),
                 validate_geometry=bool(job.get("validate", False)),
                 inactive_line_ids=_parse_inactive_lines(job.get("inactive_lines")),
+                edits=() if job.get("no_edits") else None,
                 layout_opts=dict(lo_raw) if isinstance(lo_raw, dict) else {},
                 quiet=True,
             )

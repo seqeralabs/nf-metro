@@ -9,7 +9,9 @@
  *
  * Query flags select the render mode: `?metro&debug` adds the layout overlay,
  * `?metro&nextflow` converts a Nextflow DAG first, `?metro&animate` adds the
- * `--animate` balls (still SVG - the CSS drives their motion).
+ * `--animate` balls (still SVG - the CSS drives their motion), and
+ * `?metro&noedits` draws the engine's layout without the map's own
+ * `%%metro edits:` line (null for a map that has none).
  *
  * Rendered SVGs are cached by SHA-256 of the (mode, source) pair under
  * website/.metro-cache/ (git-ignored), so re-builds only shell out on the first
@@ -92,6 +94,9 @@ try {
 /** drawsvg emits an XML prolog; strip it before inlining into HTML. */
 const XML_PROLOG_RE = /^<\?xml.*?\?>\s*/;
 
+/** A map's hand edits line, as `nf_metro.edits.embed` writes it. */
+export const EDITS_LINE_RE = /^[ \t]*%%metro[ \t]+edits:/m;
+
 /**
  * Collect files ending in `suffix` under `dir`, recursing by default.
  * @param {string} dir
@@ -148,7 +153,8 @@ export const INPUT_FORMATS = {
  * so the `class-prefix` token ties cache entries to prefixed output.
  * @param {string} source  Raw .mmd source text.
  * @param {string} mode    Render mode string: "", "d" (debug), "n"/"s" (Nextflow/Snakemake
- *   input), "G"/"S" (graph/section lines), "c" (chrome-less), "a" (animate), combinations thereof.
+ *   input), "G"/"S" (graph/section lines), "c" (chrome-less), "a" (animate), "e" (without
+ *   the map's hand edits), combinations thereof.
  * @returns {string} 16-character hex hash.
  */
 function cacheHash(source, mode) {
@@ -214,6 +220,7 @@ function findOgSourceFiles() {
  *   examples/**\/*.mmd                  → plain mode
  *   examples/*.mmd, examples/guide/*.mmd → also debug, animate
  *   tests/fixtures/*.mmd                → plain mode (top-level only)
+ *   either plain set, with an edits line → also without its edits
  *   tests/fixtures/nextflow/**          → nextflow mode
  *
  * Also renders a chrome-less ("baked colour") copy of every OG-image source
@@ -235,12 +242,14 @@ function prewarmMetroCache() {
 
   function addJob(file, mode) {
     const source = readFileSync(file, "utf-8");
+    if (mode.includes("e") && !EDITS_LINE_RE.test(source)) return;
     const hash = cacheHash(source, mode);
     const cacheFile = join(CACHE_DIR, `${hash}.svg`);
     if (!existsSync(cacheFile)) {
       const layoutOptions = { manifest: false };
       if (mode.includes("a")) layoutOptions.animate = true;
       jobs.push({
+        no_edits: mode.includes("e"),
         input: file,
         output: cacheFile,
         debug: mode.includes("d"),
@@ -258,6 +267,7 @@ function prewarmMetroCache() {
   const examplesGuideDir = join(examplesDir, "guide");
   for (const file of findFiles(examplesDir, true)) {
     addJob(file, "");
+    addJob(file, "e");
     if (dirname(file) === examplesDir || dirname(file) === examplesGuideDir) {
       addJob(file, "d");
       addJob(file, "a");
@@ -268,6 +278,7 @@ function prewarmMetroCache() {
   const fixturesDir = join(REPO_ROOT, "tests", "fixtures");
   for (const file of findFiles(fixturesDir, false)) {
     addJob(file, "");
+    addJob(file, "e");
   }
 
   // DAG-export fixtures → converted with their format's flag
@@ -312,7 +323,7 @@ function prewarmMetroCache() {
 /**
  * Render a committed `.mmd` file to inline SVG markup.
  * @param {string} file  Absolute path to the source `.mmd`.
- * @param {{ debug?: boolean, inputFormat?: keyof typeof INPUT_FORMATS | null, lines?: "graph" | "sections" | null, chromeCss?: boolean, animate?: boolean }} [opts]
+ * @param {{ debug?: boolean, inputFormat?: keyof typeof INPUT_FORMATS | null, lines?: "graph" | "sections" | null, chromeCss?: boolean, animate?: boolean, edits?: boolean }} [opts]
  *   `chromeCss: false` bakes concrete colours instead of the `--nfm-*` custom
  *   properties `<Metro>` relies on for live host recoloring - use this for
  *   standalone raster export (e.g. OG images), never for inline embeds.
@@ -320,16 +331,24 @@ function prewarmMetroCache() {
  *   is CSS, not baked frames - see `renderMetroBinary` for a looping export).
  *   `lines` (with `inputFormat`) converts with `nf-metro convert --lines` first,
  *   then renders the converted map.
+ *   `edits: false` ignores the map's own `%%metro edits:` line.
  * @returns {string} inline `<svg>` markup
  */
 export function renderMetroFile(
   file,
-  { debug = false, inputFormat = null, lines = null, chromeCss = true, animate = false } = {},
+  {
+    debug = false,
+    inputFormat = null,
+    lines = null,
+    chromeCss = true,
+    animate = false,
+    edits = true,
+  } = {},
 ) {
   const source = readFileSync(file, "utf-8");
   const converter = inputFormat ? INPUT_FORMATS[inputFormat] : null;
   const linesLetter = { graph: "G", sections: "S" }[lines] ?? "";
-  const mode = `${debug ? "d" : ""}${converter?.letter ?? ""}${linesLetter}${chromeCss ? "" : "c"}${animate ? "a" : ""}`;
+  const mode = `${debug ? "d" : ""}${converter?.letter ?? ""}${linesLetter}${chromeCss ? "" : "c"}${animate ? "a" : ""}${edits ? "" : "e"}`;
   const hash = cacheHash(source, mode);
   const cacheFile = join(CACHE_DIR, `${hash}.svg`);
 
@@ -375,6 +394,7 @@ export function renderMetroFile(
     if (converter && !converted) args.push("--from", inputFormat);
     if (!chromeCss) args.push("--no-chrome-css");
     if (animate) args.push("--animate");
+    if (!edits) args.push("--no-edits");
     runNfMetro(args, file);
     svg = readFileSync(tmpOutput, "utf-8").replace(XML_PROLOG_RE, "");
   } finally {
@@ -499,6 +519,10 @@ export function metroVitePlugin() {
       if (!params.has("metro")) return;
       const inputFormat = Object.keys(INPUT_FORMATS).find((f) => params.has(f)) ?? null;
       if (!file.endsWith(inputFormat ? INPUT_FORMATS[inputFormat].ext : ".mmd")) return;
+      const edits = !params.has("noedits");
+      if (!edits && !EDITS_LINE_RE.test(readFileSync(file, "utf-8"))) {
+        return { code: "export default null;", map: null };
+      }
       let svg;
       try {
         svg = renderMetroFile(file, {
@@ -506,6 +530,7 @@ export function metroVitePlugin() {
           animate: params.has("animate"),
           inputFormat,
           lines: params.get("lines"),
+          edits,
         });
       } catch (err) {
         // The build loads every file a glob matches, embedded or not, so a

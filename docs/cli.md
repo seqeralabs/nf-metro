@@ -197,11 +197,12 @@ nf-metro render map.edits.json
 
 This writes `map.svg` unless the map declares its outputs. It uses the theme and layout options the edits were made with, unless you set them on the command line.
 
-`--edits` applies an edits file to a map instead of the map's own edits:
+`--edits` applies an edits file to a map instead of the map's own edits, and `--no-edits` draws the engine's layout without them:
 
 | Option         | Default | Description                                                                                                                                                                                                                           |
 | -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--edits PATH` | none    | Apply a playground edits file (`*.edits.json`). Single input file only. Warns if the file was made for another version of the map or of nf-metro, and lists edits whose target is missing. See [Hand edits](/nf-metro/dev/free_edit/) |
+| `--no-edits`   | off     | Ignore the map's own `%%metro edits:` line and draw the engine's layout. Cannot be combined with `--edits`                                                                                                                            |
 
 ### Live-progress metadata
 
@@ -351,6 +352,7 @@ Each job is an object with the required `input` and `output` keys, plus any subs
 | `bare`                 | Omit the title and outer padding (default `false`)                                                                                                                           |
 | `validate`             | Run the render-geometry guards (default `false`)                                                                                                                             |
 | `inactive_lines`       | Line IDs to render inactive, as a comma-separated string or a JSON list. Omit the key to use the map's own inactive-by-directive lines. Give `[]` to force every line active |
+| `no_edits`             | Ignore the map's own `%%metro edits:` line (default `false`)                                                                                                                 |
 | `layout_options`       | Object of layout overrides, for example `{"manifest": false, "x_spacing": 60}`                                                                                               |
 
 <!-- prettier-ignore -->
