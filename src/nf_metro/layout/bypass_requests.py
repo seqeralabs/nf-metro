@@ -811,12 +811,11 @@ def resolve_section_bypass_requests(
             lane_anchor = seated_chain[0]
             lane = tracks[lane_anchor]
             side = 1.0 if lane >= tracks[anchor] else -1.0
-        shared = helper_of.get((first, side))
-        if seated_chain:
-            pass
-        elif shared is not None:
+        elif (shared := helper_of.get((first, side))) is not None:
+            lane_anchor = helper_lane_anchor[shared]
             lane = tracks[shared]
         else:
+            lane_anchor = anchor
             members = [sid for sid, layer in layers.items() if layer == first]
             pitch = _column_pitch(sub, anchor, members, tracks)
             lane = tracks[anchor] + side * pitch
@@ -840,13 +839,7 @@ def resolve_section_bypass_requests(
                 tracks[helper_id] = lane
                 layers[helper_id] = column
                 helper_anchor[helper_id] = column_anchor
-                helper_lane_anchor[helper_id] = (
-                    lane_anchor
-                    if seated_chain
-                    else anchor
-                    if shared is None
-                    else helper_lane_anchor[shared]
-                )
+                helper_lane_anchor[helper_id] = lane_anchor
             if request.line_id not in helper_lines[helper_id]:
                 helper_lines[helper_id].append(request.line_id)
             helpers.append(helper_id)
