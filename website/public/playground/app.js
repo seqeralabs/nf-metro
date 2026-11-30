@@ -4470,7 +4470,14 @@ function lineDef(lineId) {
   return parseLineDefs().find((d) => d.id === lineId);
 }
 
+// The colour the preview paints, which a style's palette or the viewer's mode
+// can make differ from the `%%metro line:` declaration.
 function lineColor(lineId) {
+  const drawn = el("preview").querySelector(
+    `[data-route-id][data-line-id="${CSS.escape(lineId)}"]`,
+  );
+  const stroke = drawn && getComputedStyle(drawn).stroke;
+  if (stroke && stroke !== "none") return stroke;
   const def = lineDef(lineId);
   return def ? expandHex(def.color) : null;
 }

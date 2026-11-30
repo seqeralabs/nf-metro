@@ -58,6 +58,9 @@ history.
 
 ### Fixed
 
+- Playground: the lane swatches in a bundle's panel and the line order list
+  show the colours the map draws, so a style with its own palette (such as
+  `london-tube`) no longer shows the declared colours beside its lanes.
 - Playground: opening a share link keeps the draft it replaces, with its
   hand edits, in **Recent**; a malformed or oversized link says so instead
   of stopping the page.

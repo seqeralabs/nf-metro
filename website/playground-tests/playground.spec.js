@@ -1776,6 +1776,33 @@ test("moving a line with its arrow button keeps focus on that line", async () =>
   );
 });
 
+test("lane swatches show the colour a style's palette draws", async () => {
+  await page.evaluate((m) => {
+    window.__nfMetro.setMode("select");
+    window.__nfMetro.resetEdits();
+    window.__nfMetro.setValue("%%metro style: london-tube\n" + m);
+  }, FREE_MAP);
+  await renderIdle();
+  await page.evaluate(() => window.__nfMetro.select({ kind: "line", id: "b" }));
+  const swatches = await page.$$eval("#prop-body .lane-row", (rows) =>
+    rows.map((r) => [
+      r.dataset.line,
+      r.querySelector(".lane-swatch").style.background,
+    ]),
+  );
+  const drawn = await page.evaluate(() =>
+    ["a", "b"].map((id) => [
+      id,
+      getComputedStyle(
+        document.querySelector(`#preview [data-route-id="n1->n2:${id}"]`),
+      ).stroke,
+    ]),
+  );
+  expect(swatches).toEqual(drawn);
+  expect(drawn.map(([, c]) => c)).not.toContain("rgb(0, 170, 255)");
+  await page.evaluate(() => window.__nfMetro.select(null));
+});
+
 test("reordering lines in Edit rewrites their declarations and restacks bundles", async () => {
   await loadFreeMap();
   const laneY = async (line) =>
