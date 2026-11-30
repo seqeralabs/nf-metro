@@ -1785,3 +1785,22 @@ def test_unique_node_id_suffixes_only_a_taken_id():
     assert unique_node_id("__bypass_a__p", {"__bypass_a__p"}) == "__bypass_a__p_2"
     taken = {"__bypass_a__p", "__bypass_a__p_2"}
     assert unique_node_id("__bypass_a__p", taken) == "__bypass_a__p_3"
+
+
+def test_a_station_named_like_a_port_keeps_its_name():
+    graph = parse_metro_mermaid(
+        "%%metro line: l1 | L1 | #ff0000\n"
+        "graph LR\n"
+        "    subgraph a [A]\n"
+        "        a__exit_right[Trim]\n"
+        "        x[X]\n"
+        "        a__exit_right -->|l1| x\n"
+        "    end\n"
+        "    subgraph b [B]\n"
+        "        y[Y]\n"
+        "    end\n"
+        "    x -->|l1| y\n"
+    )
+    assert graph.stations["a__exit_right"].label == "Trim"
+    assert "a__exit_right" not in graph.ports
+    assert [p.id for p in graph.ports.values() if not p.is_entry] == ["a__exit_right_2"]

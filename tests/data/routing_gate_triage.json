@@ -4,7 +4,7 @@
   "status": "defensive"
  },
  "centrelines.py::or edge.target not in ctx.graph.ports::#1": {
-  "note": "The lane-change step declines a run whose target is not the port the connector is drawn to: a run into a merge ends where the convergence planner re-seats it, so spending a target runway there leaves a zero-length tail. tests/fixtures/hash_seed_determinism/seed_41.mmd reaches the arm (its __junction_s11__exit_left hands lines into __merge_s12__entry_right__l0 and __merge_s11__entry_right__l2 a lane out, with room to step), but the sweep's corpus roots do not include tests/fixtures/hash_seed_determinism, so no swept fixture evaluates it.",
+  "note": "The lane-change step declines a run whose target is not the port the connector is drawn to: a run into a merge ends where the convergence planner re-seats it, so spending a target runway there leaves a zero-length tail. tests/fixtures/hash_seed_determinism/seed_41.mmd reaches the arm (its __junction_s11__exit_left hands lines into __merge_s12__entry_right__l0 and __merge_s12__entry_right__l4 a lane out, with room to step), but the sweep's corpus roots do not include tests/fixtures/hash_seed_determinism, so no swept fixture evaluates it.",
   "status": "needs-review"
  },
  "centrelines.py::or run_direction is None::#1": {
