@@ -40,6 +40,7 @@ from nf_metro.layout.geometry import (
     flow_entry_side,
     lanes_run_along_x,
     lanes_run_along_y,
+    section_bbox_span,
     section_lane_sign,
     section_lanes_follow_line_priority,
 )
@@ -1161,24 +1162,18 @@ def _reserve_loop_entry_runway(
         + active_metrics().diagonal_run
         + min_station_flat_length()
     )
-    on_x = lanes_run_along_y(section.direction)
-    low = section.bbox_x if on_x else section.bbox_y
-    span = section.bbox_w if on_x else section.bbox_h
-    entry_low = entry_side in (PortSide.LEFT, PortSide.TOP)
-    edge = low if entry_low else low + span
-    runway = min(
-        abs((sub.stations[a].x if on_x else sub.stations[a].y) - edge) for a in anchors
-    )
+    flow = AxisFrame.axes_for_direction(section.direction)[0]
+    low, high = section_bbox_span(section, flow)
+    entry_low = AxisFrame.flow_sign(section.direction) > 0
+    edge = low if entry_low else high
+    runway = min(abs(getattr(sub.stations[a], flow) - edge) for a in anchors)
     deficit = need - runway
     if deficit <= COORD_TOLERANCE_FINE:
         return
     if entry_low:
         for station in sub.stations.values():
-            if on_x:
-                station.x += deficit
-            else:
-                station.y += deficit
-    if on_x:
+            setattr(station, flow, getattr(station, flow) + deficit)
+    if flow == "x":
         section.bbox_w += deficit
     else:
         section.bbox_h += deficit

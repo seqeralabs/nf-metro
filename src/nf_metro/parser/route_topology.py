@@ -301,7 +301,9 @@ class RouteResolutionTrace:
     convergences: tuple[ResolvedConvergence, ...] = ()
     # Request helpers (see ``MetroGraph.bypass_requests``) a layout pass spliced
     # into authored hops; the query reads each run through them as the hop it
-    # subdivides.
+    # subdivides.  The layout keeps its own live set on its request state; this
+    # copy rides the trace because the query reads the trace alone and the
+    # parser cannot import the layout.
     request_helper_ids: tuple[str, ...] = ()
 
 
@@ -317,9 +319,13 @@ def _fold_helper_runs(
     return tuple(ResolvedEdge(a, b, line_id) for a, b in zip(kept, kept[1:]))
 
 
-def _folded_record(
+def fold_request_helpers(
     record: ResolvedAuthoredEdge, helper_ids: AbstractSet[str]
 ) -> ResolvedAuthoredEdge:
+    """*record* with each run through a helper in *helper_ids* read as one leg.
+
+    Paths that fold to the same legs collapse to one.
+    """
     if not helper_ids:
         return record
     paths: list[tuple[ResolvedEdge, ...]] = []
@@ -683,9 +689,10 @@ class RouteTopologyQuery:
                 convergence_group.connector_ids,
                 connectors_by_id,
             )
+        helper_ids = set(resolution.request_helper_ids)
         resolved_authored_edges = _exact_index(
             tuple(
-                _folded_record(record, set(resolution.request_helper_ids))
+                fold_request_helpers(record, helper_ids)
                 for record in resolution.authored_edges
             ),
             tuple(item.id for item in topology.authored_edges),

@@ -2106,14 +2106,12 @@ def peeloff_target_slots(
 
     Risers spread at least one bundle width re-ladder onto the pitch rather
     than merely permuting the Xs already realised: only this bundle's lines
-    descend the corridor, so a band sized by the wider fan that emitted them
-    holds lanes nothing runs in, and a band exactly one width wide can still
-    stack two risers on one X with an empty lane beside them.  Re-laddering
-    stays inside the bundle's own corridor; opening a *narrower* band up needs
-    room outboard of it, which the separation stages own, so a fused band
-    keeps its realised channels.  Port Y
-    is the destination port's own line stack rather than this bundle's to
-    choose, and stays as realised throughout.
+    descend the corridor, so they take one lane each at the pitch.
+    Re-laddering stays inside the bundle's own corridor; opening a *narrower*
+    band up needs room outboard of it, which the separation stages own, so a
+    fused band keeps its realised channels.  Port Y is the destination port's
+    own line stack rather than this bundle's to choose, and stays as realised
+    throughout.
     """
     per_line = bundle.per_line
     n = len(per_line)

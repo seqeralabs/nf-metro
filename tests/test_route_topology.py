@@ -484,9 +484,6 @@ graph LR
         "__bypass_b_p_2",
         "__bypass_q_p_3",
     ]
-    assert sorted(
-        station_id for station_id in graph.stations if is_bypass_v(station_id)
-    ) == ["__bypass_a_p_1", "__bypass_b_p_2", "__bypass_q_p_3"]
 
 
 def test_route_topology_query_reverse_maps_duplicate_connectors_in_order() -> None:

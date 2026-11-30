@@ -1118,8 +1118,8 @@ def _clear_bypass_v_label_strikes(routes: list[RoutedPath], ctx: _RoutingCtx) ->
             far_node = r.edge.target if v_idx == 1 else r.edge.source
             far_min = _far_stub_floor(ctx.graph, far_node)
             # Seat the diagonal clear of the box on the leg's far-end side.  The
-            # V corner can lie in either half of the box (a spread diagonal may
-            # pass its own V), so only the far end tells the side.
+            # V corner can lie in either half of the box, so only the far end
+            # tells the side.
             far_end_x = opts[3][0] if v_idx == 1 else opts[0][0]
             if far_end_x >= box_cx:
                 v_target = bx1 + LABEL_BBOX_MARGIN

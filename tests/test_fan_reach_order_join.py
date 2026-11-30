@@ -27,7 +27,7 @@ import nf_metro.layout.routing.invariants as invariants
 from nf_metro.api import RenderConfig, prepare_graph, render_graph_result
 from nf_metro.layout.routing.common import RoutedPath
 from nf_metro.layout.routing.normalize import _fanout_descent_order_key, _VChannel
-from nf_metro.parser.model import Edge
+from nf_metro.parser.model import Edge, is_bypass_v
 from nf_metro.themes import resolve_theme
 
 REPO = Path(__file__).resolve().parent.parent
@@ -249,17 +249,25 @@ def test_unfused_blocked_fan_keeps_its_peel_off_band(
 
 def test_rl_bypass_v_leg_clears_its_label_without_turning_back() -> None:
     """An RL leg into a bypass V seats its diagonal clear of the bypassed label
-    on its far end's side.
-
-    ``s1n0``'s ``l3`` leg runs leftward into the V that bypasses ``s1n1``, whose
-    spread diagonal ends past the V inside the label box; clearing it toward the
-    wrong side turns the leg back behind ``s1n0``, which envelope settlement
-    rejects as a changed route.
-    """
+    on its far end's side, so the leg runs leftward all the way."""
     with warnings.catch_warnings(), curve_abort_softened():
         warnings.simplefilter("ignore")
         graph = prepare_graph(PEELOFF_FAN_MMD)
-        render_graph_result(graph, resolve_theme(graph, "light"), RenderConfig())
+        plan = render_graph_result(
+            graph, resolve_theme(graph, "light"), RenderConfig()
+        ).plan
+    legs = [
+        points
+        for route, points in zip(plan.routes, plan.route_polylines)
+        if is_bypass_v(route.edge.target)
+        and not is_bypass_v(route.edge.source)
+        and graph.sections[graph.stations[route.edge.source].section_id].direction
+        == "RL"
+    ]
+    assert legs, "fixture lost its RL leg into a bypass V"
+    for points in legs:
+        xs = [x for x, _y in points]
+        assert all(b <= a + 0.5 for a, b in zip(xs, xs[1:])), points
 
 
 @known_curve_abort(

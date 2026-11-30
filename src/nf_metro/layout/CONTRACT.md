@@ -375,20 +375,20 @@ decides afresh.
 **Side.**  A loop stacks on its anchor's side that line priority gives it
 against the lines staying on the anchor.  When no such line orders it, a loop
 in a horizontal-flow section passes the stations it skips from outside: on
-the side where its anchor is the outermost of them, rather than between
-them.
+the side where its anchor is the outermost of them.
 
 **Kind, decided once on tracks.**
 - `ROW`: the helper's track lies strictly between the tracks of the section's
   stations (not ports, not off-track, not request helpers; a parser helper
   counts).  Its lane is a row other content contends for, so it is an ordinary
   station from Stage 1.1 on: it joins the subgraph, `graph.stations` and the
-  edges there, and every stage moves it like any station.  Three rules are keyed on it: in the Stage
-  1.1 collision pass it and its lane anchor keep their planned slots unless
-  other stations of their cell group lie on both sides, it rides the Stage
-  1.2 row grid without making its layer multi-station (`row_helpers`), and
-  Stage 6.7 (`_recenter_full_bundle_columns`) re-fans no column of its
-  section, whose rows Stage 1.1 seated with the loop's lane among them.
+  edges there, and every stage moves it like any station.  Three rules are
+  keyed on it: in the Stage 1.1 collision pass it and its lane anchor keep
+  their planned slots unless other stations of their cell group lie on both
+  sides, it rides the Stage 1.2 row grid without making its layer
+  multi-station (`row_helpers`), and Stage 6.7
+  (`_recenter_full_bundle_columns`) re-fans no column of its section, whose
+  rows Stage 1.1 seated with the loop's lane among them.
 - `MARGIN`: the helper's track lies beyond them.  It is no station during
   layout: absent from the subgraph, `graph.stations`, the section's
   `station_ids`, the edges and the canonical trace, which keep the authored

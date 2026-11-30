@@ -708,21 +708,21 @@ def _route_diagonal(
     # Bypass-V edges: bias the diagonal toward V on both halves with
     # equal V-side flat reservations so V sits at the centre of the
     # straight segment of the bypass loop.
+    v_flat_half = active_curve_radius() + min_station_flat_length() / 2
+    diagonal_run = ctx.diagonal_run
+
     # A request loop's leg whose far end stands off the loop's lane-anchor row
     # rides no shared row to the helper: it is one more branch of that end's
     # fork or join, so it keeps the fan's placement.
-    v_flat_half = active_curve_radius() + min_station_flat_length() / 2
-    diagonal_run = ctx.diagonal_run
-    tgt_is_bypass_v = (
-        tgt.is_hidden
-        and is_bypass_v(edge.target)
-        and not _loop_leg_is_fan_branch(ctx.graph, edge.target, src)
-    )
-    src_is_bypass_v = (
-        src.is_hidden
-        and is_bypass_v(edge.source)
-        and not _loop_leg_is_fan_branch(ctx.graph, edge.source, tgt)
-    )
+    def is_v_end(vertex_id: str, vertex: Station, far: Station) -> bool:
+        return (
+            vertex.is_hidden
+            and is_bypass_v(vertex_id)
+            and not _loop_leg_is_fan_branch(ctx.graph, vertex_id, far)
+        )
+
+    tgt_is_bypass_v = is_v_end(edge.target, tgt, src)
+    src_is_bypass_v = is_v_end(edge.source, src, tgt)
     is_bypass_edge = tgt_is_bypass_v or src_is_bypass_v
     if tgt_is_bypass_v:
         is_fork_flag = False

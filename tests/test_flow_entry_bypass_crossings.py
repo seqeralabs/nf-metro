@@ -271,17 +271,22 @@ def test_same_line_bypass_runs_with_its_chain_into_the_target(name: str) -> None
 def _own_chain(graph: MetroGraph, port_id: str, target_id: str, line_id: str):
     """Stations *line_id* stops at between *port_id* and *target_id*."""
     chain = [port_id]
-    while chain[-1] != target_id:
-        chain.append(
-            next(
+    for _ in graph.stations:
+        if chain[-1] == target_id:
+            return chain[1:-1]
+        step = next(
+            (
                 edge.target
                 for edge in graph.edges
                 if edge.source == chain[-1]
                 and edge.line_id == line_id
                 and not is_bypass_v(edge.target)
-            )
+            ),
+            None,
         )
-    return chain[1:-1]
+        assert step is not None, f"{line_id} stops at {chain[-1]} short of {target_id}"
+        chain.append(step)
+    raise AssertionError(f"{line_id} never reaches {target_id} from {port_id}: {chain}")
 
 
 def _cross_offsets_at(points: list[Point], y: float) -> list[float]:
@@ -308,13 +313,18 @@ def test_same_line_bypass_loops_round_the_skipped_stations_into_its_chain(
             continue
         legs = [key]
         while is_bypass_v(legs[-1][1]):
-            legs.append(
-                next(
+            leg = next(
+                (
                     other
                     for other in drawn
                     if other[0] == legs[-1][1] and other[2] == line_id
-                )
+                ),
+                None,
             )
+            assert leg is not None and leg not in legs, (
+                f"{line_id} loop from {port_id} breaks off at {legs[-1][1]}: {legs}"
+            )
+            legs.append(leg)
         target_id = legs[-1][1]
         loop = [point for leg in legs for point in drawn[leg]]
         skipped = _own_chain(graph, port_id, target_id, line_id)

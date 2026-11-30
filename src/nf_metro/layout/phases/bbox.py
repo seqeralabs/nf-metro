@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from functools import partial
 
 from nf_metro.layout.bypass_requests import (
-    SeatKind,
+    margin_seats,
     seat_position,
     section_seats,
     unseated_margin_loops,
@@ -544,27 +544,18 @@ def _bypass_v_lane_reach(
     return max(0.0, -min_off), max(0.0, max_off)
 
 
-def _margin_helper_ids(graph: MetroGraph, section: Section) -> set[str]:
-    """*section*'s MARGIN request helpers, seated or not."""
-    return {
-        helper_id
-        for helper_id, seat in section_seats(graph, section.id).items()
-        if seat.kind is SeatKind.MARGIN
-    }
-
-
 def row_flush_tops(graph: MetroGraph, sections: list[Section]) -> dict[str, float]:
     """The top each of *sections* takes in a grid row's header line.
 
     A box's top, except where a MARGIN loop holds it above its content: the
     loop is the section's own detour, read off the Stage 1.1 seat record, not a
-    header its row-mates flush to, so that box stands at the top its content
-    alone would take (never above its own box top).  Stage 6.15a hugs a
-    row-mate's empty band down past such a loop's band, so a row flush reading
-    the loop as header would pull the row-mate back up.
+    header its row-mates flush to, so that box stands at
+    ``max(box top, content top)``, the content top leaving its MARGIN loops
+    out.  Reading the loop as header would undo the Stage 6.15a hug of a
+    row-mate's empty band.
     """
     tops = {section.id: section_anchor_edge(section, "y", 1.0) for section in sections}
-    looped = [s for s in sections if _margin_helper_ids(graph, s)]
+    looped = [s for s in sections if margin_seats(section_seats(graph, s.id))]
     if not looped:
         return tops
     from nf_metro.layout.routing import compute_station_offsets
@@ -926,7 +917,9 @@ def _section_content_hug_top(
         )
 
     content_min_ys = [_content_min_y(sid) for sid in content_ids]
-    left_out = set() if margin_loops else _margin_helper_ids(graph, section)
+    left_out = (
+        set() if margin_loops else set(margin_seats(section_seats(graph, section.id)))
+    )
     bypass_min_ys = [
         graph.stations[sid].y
         - _bypass_v_lane_reach(graph, sid, offsets, is_horizontal)[0]

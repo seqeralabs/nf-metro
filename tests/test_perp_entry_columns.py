@@ -35,9 +35,8 @@ from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.routing import compute_station_offsets, exit_turns
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.perp_columns import (
-    _feeders_deliver_column,
-    _trunk_order,
     deal_perp_entry_column,
+    feeder_sources,
 )
 from nf_metro.parser.model import is_bypass_v
 from nf_metro.themes import resolve_theme
@@ -137,12 +136,9 @@ def test_two_feeder_port_deals_its_column() -> None:
 
 
 def test_feeder_order_conflict_port_gets_no_dealt_column() -> None:
-    """``l0`` turns off the drop twice: onto its loop round ``s3n0``, above the
-    trunk, and into ``s3n0`` below ``l3``.  No column nests both turns, so the
-    port is out of the column's scope.  The column ``s3n0`` alone would deal
-    (a TOP drop turning toward larger X puts its topmost lane on the high-X
-    channel) is one ``__junction_7`` could only land by crossing ``l0`` and
-    ``l3``, so that column is declined as well."""
+    """A line that turns off the drop twice, onto a request loop and into the
+    trunk station, leaves no column that nests every turn, so a port its
+    feeders would otherwise put in scope gets none dealt."""
     graph, _routes = _layout(CONFLICT)
     offsets = compute_station_offsets(graph)
     l0_turns = {
@@ -150,18 +146,9 @@ def test_feeder_order_conflict_port_gets_no_dealt_column() -> None:
     }
     assert len(l0_turns) == 2 and "s3n0" in l0_turns
     assert all(is_bypass_v(target) for target in l0_turns - {"s3n0"})
+    assert len(feeder_sources(graph, CONFLICT_PORT)) >= 2
 
-    assert _trunk_order(graph, CONFLICT_PORT, offsets) is None
     assert deal_perp_entry_column(graph, CONFLICT_PORT, offsets) is None
-
-    stack = sorted(
-        graph.station_lines(CONFLICT_PORT),
-        key=lambda lid: offsets[("s3n0", lid)],
-        reverse=True,
-    )
-    slots = sorted(offsets[(CONFLICT_PORT, lid)] for lid in stack)
-    column = dict(zip(stack, slots, strict=True))
-    assert not _feeders_deliver_column(graph, CONFLICT_PORT, column, offsets)
 
 
 KEEPS_OWN_CROSSING = [

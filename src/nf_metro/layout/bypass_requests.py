@@ -39,9 +39,9 @@ from nf_metro.parser.model import (
     Station,
 )
 from nf_metro.parser.route_topology import (
-    ResolvedAuthoredEdge,
     ResolvedEdge,
     RouteResolutionTrace,
+    fold_request_helpers,
 )
 
 TRACK_TOLERANCE = 1e-6
@@ -196,15 +196,20 @@ def loop_departures(graph: MetroGraph, section_id: str) -> dict[str, list[str]]:
     return dict(departures)
 
 
+def margin_seats(seats: Mapping[str, HelperSeat]) -> dict[str, HelperSeat]:
+    """The MARGIN seats among *seats*, by helper id."""
+    return {
+        helper_id: seat
+        for helper_id, seat in seats.items()
+        if seat.kind is SeatKind.MARGIN
+    }
+
+
 def unseated_margin_loops(graph: MetroGraph, section_id: str) -> list[HelperSeat]:
     """*section_id*'s MARGIN helpers while they are not yet stations."""
     if graph._bypass_request_state.margin_seated:
         return []
-    return [
-        seat
-        for seat in section_seats(graph, section_id).values()
-        if seat.kind is SeatKind.MARGIN
-    ]
+    return list(margin_seats(section_seats(graph, section_id)).values())
 
 
 def seat_position(
@@ -322,9 +327,7 @@ def margin_seated_view(graph: MetroGraph) -> MetroGraph:
     """
     state = graph._bypass_request_state
     if state.margin_seated or not any(
-        seat.kind is SeatKind.MARGIN
-        for record in state.seats.values()
-        for seat in record.seats.values()
+        margin_seats(record.seats) for record in state.seats.values()
     ):
         return graph
     view = copy.copy(graph)
@@ -360,11 +363,11 @@ def _seat(graph: MetroGraph, *, taken_raises: bool) -> None:
         state.resolved_edges is not None and graph.edges == state.resolved_edges
     )
     for record in state.seats.values():
-        margin = [s for s in record.seats.values() if s.kind is SeatKind.MARGIN]
+        margin = margin_seats(record.seats)
         if not margin:
             continue
         section = graph.sections[record.section_id]
-        for seat in margin:
+        for seat in margin.values():
             x, y = seat_position(graph, seat)
             if taken_raises:
                 taken = [
@@ -385,7 +388,7 @@ def _seat(graph: MetroGraph, *, taken_raises: bool) -> None:
             station.x, station.y = x, y
             graph.register_station(station)
             state.helper_ids.add(seat.helper_id)
-        _apply_replacements(graph, record.loop_hops, {s.helper_id for s in margin})
+        _apply_replacements(graph, record.loop_hops, set(margin))
         state.replacements.update(record.detours)
     if was_resolved:
         state.resolved_edges = list(graph.edges)
@@ -414,7 +417,8 @@ def withdraw_bypass_requests(graph: MetroGraph) -> None:
             graph.route_resolution = replace(
                 trace,
                 authored_edges=tuple(
-                    _contract_record(record, helpers) for record in trace.authored_edges
+                    fold_request_helpers(record, helpers)
+                    for record in trace.authored_edges
                 ),
                 request_helper_ids=tuple(
                     sid for sid in trace.request_helper_ids if sid not in helpers
@@ -427,26 +431,6 @@ def withdraw_bypass_requests(graph: MetroGraph) -> None:
         section = graph.sections.get(station.section_id)
         if section is not None and helper_id in section.station_ids:
             section.station_ids.remove(helper_id)
-
-
-def _contract_path(
-    path: tuple[ResolvedEdge, ...], helpers: set[str]
-) -> tuple[ResolvedEdge, ...]:
-    nodes = _nodes(path)
-    kept = [node for node in nodes if node not in helpers]
-    line_id = path[0].line_id
-    return tuple(ResolvedEdge(a, b, line_id) for a, b in zip(kept, kept[1:]))
-
-
-def _contract_record(
-    record: ResolvedAuthoredEdge, helpers: set[str]
-) -> ResolvedAuthoredEdge:
-    paths: list[tuple[ResolvedEdge, ...]] = []
-    for path in record.edge_paths:
-        contracted = _contract_path(path, helpers)
-        if contracted not in paths:
-            paths.append(contracted)
-    return ResolvedAuthoredEdge(record.authored_edge_id, tuple(paths))
 
 
 def _contracted_edges(
@@ -580,28 +564,24 @@ def _line_side(
 
 
 def _skirting_side(
-    section: Section,
-    request: BypassRequest,
+    passed: Iterable[str],
     anchor: str,
     tracks: Mapping[str, float],
+    flow_on_x: bool,
 ) -> float:
     """The side a loop passes *anchor* on when no line order picks one.
 
-    The loop passes the stations it skips from outside them: when the anchor
-    is the outermost of them on one side only, the loop takes that side rather
-    than running between them.  A vertical-flow section's labels stand beside
-    its stations on the low-track side, so no loop skirts it there.
+    The loop passes the stations it skips (*passed*) from outside them: when
+    the anchor is the outermost of them on one side only, the loop takes that
+    side.  A vertical-flow section's labels stand beside its stations on the
+    low-track side, so no loop skirts it there.
     """
-    if not lanes_run_along_y(section.direction):
+    if not flow_on_x:
         return 1.0
-    passed = [sid for sid in request.skipped | request.dead_ends if sid in tracks]
-    beyond = {
-        sign: any(
-            sign * (tracks[sid] - tracks[anchor]) > TRACK_TOLERANCE for sid in passed
-        )
-        for sign in (1.0, -1.0)
-    }
-    return -1.0 if beyond[1.0] and not beyond[-1.0] else 1.0
+    gaps = [tracks[sid] - tracks[anchor] for sid in passed if sid in tracks]
+    beyond_high = any(gap > TRACK_TOLERANCE for gap in gaps)
+    beyond_low = any(gap < -TRACK_TOLERANCE for gap in gaps)
+    return -1.0 if beyond_high and not beyond_low else 1.0
 
 
 def _column_pitch(
@@ -816,9 +796,11 @@ def resolve_section_bypass_requests(
             continue
         columns, first, span = planned.columns, planned.first, planned.span
         anchor = planned.anchors[first]
-        side = _line_side(graph, request.line_id, anchor, lane_sign, detouring[first])
-        if side is None:
-            side = _skirting_side(section, request, anchor, tracks)
+        side = _line_side(
+            graph, request.line_id, anchor, lane_sign, detouring[first]
+        ) or _skirting_side(
+            request.skipped | request.dead_ends, anchor, tracks, flow_on_x
+        )
         if any(
             _crosses_loop(chain, request.line_id, columns, span, side)
             for chain in chains
@@ -897,7 +879,7 @@ def resolve_section_bypass_requests(
         )
         for helper_id, column_anchor in helper_anchor.items()
     }
-    margin = {h for h, seat in seats.items() if seat.kind is SeatKind.MARGIN}
+    margin = set(margin_seats(seats))
     for helper_id in margin:
         del tracks[helper_id], layers[helper_id]
 
