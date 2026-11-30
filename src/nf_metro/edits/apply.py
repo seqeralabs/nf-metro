@@ -1287,13 +1287,24 @@ def _rebased(plan: RenderPlan, edit: Edit, engine: Any) -> Edit:
             moved = moved_endpoint(moved, False, ex - sx, ey - sy)
         return replace(edit, before=tuple(engine), after=tuple(moved))
     if isinstance(edit, BundleOrderEdit):
-        if sorted(engine) != sorted(edit.after):
-            return edit
-        return replace(edit, before=tuple(engine))
+        return replace(
+            edit, before=tuple(engine), after=_merged_lane_order(engine, edit.after)
+        )
     if isinstance(edit, FitCanvasEdit):
         return edit
     dx, dy = engine[0] - edit.before[0], engine[1] - edit.before[1]
     return replace(edit, before=engine, after=(edit.after[0] + dx, edit.after[1] + dy))
+
+
+def _merged_lane_order(engine: Sequence[str], wanted: Sequence[str]) -> tuple[str, ...]:
+    """*engine*'s lane order with the lines both orders share put in *wanted*'s.
+
+    A line the engine added keeps its lane, and one it dropped is forgotten,
+    so a lane order survives lines joining or leaving the bundle.
+    """
+    shared = [line for line in wanted if line in engine]
+    placed = iter(shared)
+    return tuple(next(placed) if line in shared else line for line in engine)
 
 
 def rebase_and_apply(
