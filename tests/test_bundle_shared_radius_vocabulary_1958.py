@@ -32,7 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
 REPRO = FIXTURES / "topologies" / "shared_entry_bundle_order_repro.mmd"
-REPRO_PORT = "reporting__entry_left_7"
+REPRO_PORT = "reporting__entry_left"
 REPRO_LINES = {"riboseq", "rnaseq", "tiseq"}
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, TypedDict
@@ -428,6 +428,47 @@ class Port:
     is_entry: bool = True
     x: float = 0.0
     y: float = 0.0
+
+
+# Synthetic node ids are built from the node's section, side, port and line,
+# so a hand edit addressed to one survives changes elsewhere in the source.
+# A section has at most one entry and one exit port per side, an exit port at
+# most one fork junction, and an entry port at most one merge junction per
+# line.
+
+FORK_JUNCTION_PREFIX = "__junction_"
+MERGE_JUNCTION_PREFIX = "__merge_"
+
+
+def section_port_id(section_id: str, side: PortSide, *, is_entry: bool) -> str:
+    """Return the id of *section_id*'s entry or exit port on *side*."""
+    kind = "entry" if is_entry else "exit"
+    return f"{section_id}__{kind}_{side.value}"
+
+
+def fork_junction_id(exit_port_id: str) -> str:
+    """Return the id of the junction where *exit_port_id*'s lines split."""
+    return f"{FORK_JUNCTION_PREFIX}{exit_port_id}"
+
+
+def merge_junction_id(entry_port_id: str, line_id: str) -> str:
+    """Return the id of the junction where *line_id* merges into *entry_port_id*."""
+    return f"{MERGE_JUNCTION_PREFIX}{entry_port_id}__{line_id}"
+
+
+def converge_junction_id(terminus_id: str, step: int) -> str:
+    """Return the id of the *step*-th convergence in front of *terminus_id*."""
+    return f"{CONVERGE_PREFIX}{terminus_id}_{step}"
+
+
+def unique_node_id(base: str, taken: Container[str]) -> str:
+    """Return *base*, or *base* with the first free ``_n`` suffix if taken."""
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}_{n}" in taken:
+        n += 1
+    return f"{base}_{n}"
 
 
 @dataclass

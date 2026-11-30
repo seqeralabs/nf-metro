@@ -160,7 +160,7 @@ def test_source_loops_round_only_when_past_the_port_along_the_flow(
     loops: bool,
 ) -> None:
     graph = _laid_out(STACKED)
-    port_station = graph.stations["bottom__entry_top_1"]
+    port_station = graph.stations["bottom__entry_top"]
     graph.sections["bottom"].direction = direction
     setattr(port_station, axis, 0.0)  # the limit is then exact in floating point
     source = dataclasses.replace(port_station, id="src", is_port=False)
@@ -202,7 +202,7 @@ class TestSourceBeyondChannel:
         ctx = _context(graph)
         runway = outer_lane_radius(n, ctx.curve_radius, ctx.offset_step)
         tgt_sec = graph.sections["bottom" if is_top else "top"]
-        tgt = graph.stations["bottom__entry_top_1" if is_top else "top__exit_bottom_0"]
+        tgt = graph.stations["bottom__entry_top" if is_top else "top__exit_bottom"]
         edge = tgt_sec.bbox_y if is_top else tgt_sec.bbox_y + tgt_sec.bbox_h
         outward = -1.0 if is_top else 1.0
         final_x = tgt.x
@@ -273,7 +273,7 @@ class TestSourceBeyondChannel:
 
 def test_source_beyond_channel_needs_a_target_section(stacked: MetroGraph) -> None:
     ctx = _context(stacked)
-    tgt = stacked.stations["bottom__entry_top_1"]
+    tgt = stacked.stations["bottom__entry_top"]
     src = dataclasses.replace(tgt, id="src", is_port=False, section_id=None, x=0.0)
     assert not _perp_entry_source_beyond_channel(
         src, tgt, None, tgt.x, tgt.y - 20, Direction.R, 1, ctx, is_top=True

@@ -32,7 +32,7 @@ FIXTURE = REPO / "examples" / "variantbenchmarking_auto.mmd"
 
 CARRIER = "benchmarking"
 PARTIAL = "ensembl_truth"
-PARTIAL_EXIT = "ensembl_truth__exit_left_4"
+PARTIAL_EXIT = "ensembl_truth__exit_left"
 
 # A carrier whose exit port hands its side-branch lines to a partial one column
 # away reads an inflated offset step mid-Stage-4.8 (the exit port has not yet

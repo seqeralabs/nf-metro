@@ -214,10 +214,10 @@ def test_unlevelled_tie_rides_with_the_station_more_lines_reach(reflect: bool) -
         for c in _group_snap_calls(TB_EXIT.read_text(), TB_EXIT.parent)
         if c[2] == ["te"]
     )
-    assert "te__entry_left_7" in _tied_ids(call[0], call[2], call[1])
+    assert "te__entry_left" in _tied_ids(call[0], call[2], call[1])
     frozen = _reflected(call) if reflect else call
     for dy in (0.0, *_offsets(call[1])):
         snapped = _snapped(frozen, dy)
-        assert snapped["te__entry_left_7"] == pytest.approx(
+        assert snapped["te__entry_left"] == pytest.approx(
             snapped["te_counts_prep"], abs=ORIGIN_ROUNDING_PX
-        ), (dy, snapped["te__entry_left_7"], snapped["te_counts_prep"])
+        ), (dy, snapped["te__entry_left"], snapped["te_counts_prep"])

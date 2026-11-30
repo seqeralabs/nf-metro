@@ -46,13 +46,13 @@ REGRESSIONS = ROOT / "tests" / "fixtures" / "regressions"
 TOPOLOGIES = ROOT / "examples" / "topologies"
 
 LANDING_CASES = [
-    (REGRESSIONS / "perp_entry_column_two_feeders.mmd", "sec4__entry_bottom_3"),
-    (REGRESSIONS / "perp_exit_single_feeder_landing.mmd", "sec4__entry_bottom_4"),
-    (TOPOLOGIES / "bottom_entry_two_feeders_own_lanes.mmd", "classify__entry_bottom_5"),
+    (REGRESSIONS / "perp_entry_column_two_feeders.mmd", "sec4__entry_bottom"),
+    (REGRESSIONS / "perp_exit_single_feeder_landing.mmd", "sec4__entry_bottom"),
+    (TOPOLOGIES / "bottom_entry_two_feeders_own_lanes.mmd", "classify__entry_bottom"),
 ]
 
 CONFLICT = REGRESSIONS / "perp_entry_column_feeder_conflict.mmd"
-CONFLICT_PORT = "sec3__entry_top_5"
+CONFLICT_PORT = "sec3__entry_top"
 
 Point = tuple[float, float]
 
@@ -152,9 +152,9 @@ def test_feeder_order_conflict_port_gets_no_dealt_column() -> None:
 
 
 KEEPS_OWN_CROSSING = [
-    (REGRESSIONS / "perp_entry_column_merge_feeder.mmd", "sec3__entry_bottom_6"),
-    (REGRESSIONS / "perp_entry_column_opposite_side_fan.mmd", "sec2__entry_bottom_3"),
-    (REGRESSIONS / "perp_entry_column_straight_drop.mmd", "sec4__entry_top_6"),
+    (REGRESSIONS / "perp_entry_column_merge_feeder.mmd", "sec3__entry_bottom"),
+    (REGRESSIONS / "perp_entry_column_opposite_side_fan.mmd", "sec2__entry_bottom"),
+    (REGRESSIONS / "perp_entry_column_straight_drop.mmd", "sec4__entry_top"),
 ]
 
 
@@ -190,7 +190,7 @@ def test_conflicting_junction_feed_keeps_its_lines_uncrossed() -> None:
     junction = {
         line_id: points
         for source, line_id, points in incoming
-        if source == "__junction_7"
+        if source == "__junction_sec1__exit_right"
     }
     assert set(junction) == {"l0", "l3"}
     assert _proper_crossings(junction["l0"], junction["l3"]) == 0
@@ -234,11 +234,11 @@ def test_junction_straight_drop_turns_onto_the_dealt_column(tmp_path: Path) -> N
     path = tmp_path / "junction_straight_drop.mmd"
     path.write_text(JUNCTION_STRAIGHT_DROP)
     graph, routes = _layout(path)
-    port = graph.stations["sec4__entry_bottom_3"]
+    port = graph.stations["sec4__entry_bottom"]
     drop = next(
         [tuple(p) for p in points]
         for route, points in routes
-        if route.edge.source == "__junction_4"
+        if route.edge.source == "__junction_sec2__exit_right"
         and route.edge.target == port.id
         and route.line_id == "l4"
     )

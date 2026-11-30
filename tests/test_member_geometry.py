@@ -273,7 +273,8 @@ def test_exit_turn_channel_is_a_published_member_geometry_decision() -> None:
     plan = next(
         item
         for item in observation.plan.member_geometry_plans
-        if item.edge == ResolvedEdge("__junction_9", "e__entry_left_5", "main")
+        if item.edge
+        == ResolvedEdge("__junction_c__exit_right", "e__entry_left", "main")
     )
 
     assert len(plan.gap_channels) == 1
@@ -292,8 +293,8 @@ def test_multi_gap_wrap_channels_are_planned_without_exit_or_fan_ownership() -> 
     plans = tuple(
         item
         for item in observation.plan.member_geometry_plans
-        if item.edge.source == "__junction_7"
-        and item.edge.target == "Output__entry_left_5"
+        if item.edge.source == "__junction_profiling__exit_right"
+        and item.edge.target == "Output__entry_left"
     )
 
     assert len(plans) == 7
@@ -319,7 +320,7 @@ def test_same_line_fanout_opening_is_coincident_before_member_freeze() -> None:
     plans = tuple(
         item
         for item in observation.plan.member_geometry_plans
-        if item.edge.source == "__junction_3"
+        if item.edge.source == "__junction_src__exit_right"
     )
 
     assert len(plans) == 2
@@ -647,7 +648,8 @@ def test_reportho_owned_lead_is_frozen_at_its_concentric_radius() -> None:
     plan = next(
         item
         for item in observation.plan.member_geometry_plans
-        if item.edge.source == "__junction_12" and item.edge.line_id == "main"
+        if item.edge.source == "__junction_fetch_ortho__exit_right"
+        and item.edge.line_id == "main"
     )
     route = _route_for_plan(observation, plan)
     fresh = member_geometry.fresh_member_route(
@@ -689,8 +691,8 @@ def test_owned_coincident_terminal_corners_match_their_frozen_plans() -> None:
     plans = [
         plan
         for plan in observation.plan.member_geometry_plans
-        if plan.edge.source == "annotation__exit_right_3"
-        and plan.edge.target == "reporting__entry_left_7"
+        if plan.edge.source == "annotation__exit_right"
+        and plan.edge.target == "reporting__entry_left"
     ]
 
     assert {plan.edge.line_id for plan in plans} == {
@@ -760,8 +762,8 @@ def test_blocked_riser_members_publish_their_frozen_corner_templates() -> None:
     blocker = next(
         plan
         for plan in observation.plan.member_geometry_plans
-        if plan.edge.source == "__junction_12"
-        and plan.edge.target == "s7__entry_right_9"
+        if plan.edge.source == "__junction_s0__exit_right"
+        and plan.edge.target == "s7__entry_right"
         and plan.edge.line_id == "lower"
     )
     assert blocker.family_id is member_geometry.RouteFamilyId.RIGHT_ENTRY_WRAP
@@ -778,7 +780,8 @@ def test_member_geometry_validator_rejects_owned_corner_plan_drift(
     plan = next(
         item
         for item in observation.plan.member_geometry_plans
-        if item.edge.source == "__junction_12" and item.edge.line_id == "main"
+        if item.edge.source == "__junction_fetch_ortho__exit_right"
+        and item.edge.line_id == "main"
     )
     route = member_geometry.fresh_member_route(
         plan,
@@ -813,7 +816,8 @@ def test_trunk_slot_settles_before_adjacent_gap_channels_freeze() -> None:
     plan = next(
         item
         for item in observation.plan.member_geometry_plans
-        if item.edge == ResolvedEdge("__junction_6", "sink__entry_left_5", "aux")
+        if item.edge
+        == ResolvedEdge("__junction_source__exit_right", "sink__entry_left", "aux")
     )
     route = _route_for_plan(observation, plan)
 
@@ -836,12 +840,12 @@ def test_distinct_line_fan_traverses_bundle_before_member_freeze() -> None:
     plans = {
         item.edge.target: item
         for item in observation.plan.member_geometry_plans
-        if item.edge.source == "__junction_5"
-        and item.edge.target != "cont__entry_left_1"
+        if item.edge.source == "__junction_src__exit_right"
+        and item.edge.target != "cont__entry_left"
     }
 
-    green = plans["far__entry_top_2"]
-    reds = (plans["near__entry_left_3"], plans["mid__entry_left_4"])
+    green = plans["far__entry_top"]
+    reds = (plans["near__entry_left"], plans["mid__entry_left"])
     for red in reds:
         assert red.points[2][1] == green.points[2][1] + OFFSET_STEP
         assert red.points[2][1] == red.points[3][1]

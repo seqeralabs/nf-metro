@@ -480,9 +480,9 @@ graph LR
     assert path[-1].target == "z"
     assert all(left.target == right.source for left, right in zip(path, path[1:]))
     assert [edge.target for edge in path if is_bypass_v(edge.target)] == [
-        "__bypass_a_p_1",
-        "__bypass_b_p_2",
-        "__bypass_q_p_3",
+        "__bypass_a__p",
+        "__bypass_b__p",
+        "__bypass_q__p",
     ]
 
 
@@ -1099,7 +1099,7 @@ def test_corpus_topology_shapes_match_byte_identical_resolved_graphs() -> None:
         )
 
     assert digest.hexdigest() == (
-        "5b5d2bc43f566b0d86890a136b3ffe8928005ae33116266c45fbfaecb4768dee"
+        "b10db50ed820039fb0ed89dc0d24711b4bd829ed26f34656c61bddd5d2aeb03f"
     )
     assert saw_bypass_path
 

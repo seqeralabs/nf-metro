@@ -198,7 +198,7 @@ def test_recompacted_fanout_exit_uses_one_contiguous_offset_frame() -> None:
         route
         for route in routes
         if route.edge.source == "paired_out"
-        and route.edge.target == "paired__exit_right_1"
+        and route.edge.target == "paired__exit_right"
     )
     assert len(trunk.points) == 2
     assert trunk.points[0][1] == trunk.points[1][1] == 120.0
@@ -206,8 +206,8 @@ def test_recompacted_fanout_exit_uses_one_contiguous_offset_frame() -> None:
 
 def test_flow_exit_fed_junction_freezes_its_cross_member_source_turn() -> None:
     graph, _offsets, routes = _routed("same_destination_short_overlap")
-    junction = graph.stations["__junction_4"]
-    port = graph.ports["scaffolding__entry_top_2"]
+    junction = graph.stations["__junction_source__exit_right"]
+    port = graph.ports["scaffolding__entry_top"]
 
     assert port.x == junction.x
     assert check_station_as_elbow(graph) == []
@@ -215,14 +215,14 @@ def test_flow_exit_fed_junction_freezes_its_cross_member_source_turn() -> None:
     upstream = {
         route.line_id: route
         for route in routes
-        if route.edge.source == "source__exit_right_0"
-        and route.edge.target == "__junction_4"
+        if route.edge.source == "source__exit_right"
+        and route.edge.target == "__junction_source__exit_right"
     }
     turns = {
         route.line_id: route
         for route in routes
-        if route.edge.source == "__junction_4"
-        and route.edge.target == "scaffolding__entry_top_2"
+        if route.edge.source == "__junction_source__exit_right"
+        and route.edge.target == "scaffolding__entry_top"
     }
     assert set(upstream) == set(turns) == {"assembly", "reads"}
     assert all(
@@ -230,15 +230,15 @@ def test_flow_exit_fed_junction_freezes_its_cross_member_source_turn() -> None:
     )
     assert all(len(route.points) == 2 for route in turns.values())
     assert turns["reads"].source_turnout == routing_common.SourceTurnout(
-        "source__exit_right_0",
+        "source__exit_right",
         None,
         routing_common.Direction.R,
         routing_common.Direction.D,
         10.0,
     )
     assert turns["assembly"].source_turnout == routing_common.SourceTurnout(
-        "source__exit_right_0",
-        "target__entry_left_3",
+        "source__exit_right",
+        "target__entry_left",
         routing_common.Direction.R,
         routing_common.Direction.D,
         14.0,
@@ -445,14 +445,14 @@ def test_short_same_destination_overlap_settles_as_one_planned_cohort(
     source_turns = {
         route.line_id: route.source_turnout
         for route in first.plan.routes
-        if route.edge.source == "__junction_4"
-        and route.edge.target == "scaffolding__entry_top_2"
+        if route.edge.source == "__junction_source__exit_right"
+        and route.edge.target == "scaffolding__entry_top"
     }
-    assert source_turns["reads"].incoming_source_id == "source__exit_right_0"
+    assert source_turns["reads"].incoming_source_id == "source__exit_right"
     assert source_turns["reads"].continuing_target_id is None
     assert source_turns["reads"].radius == 10.0
-    assert source_turns["assembly"].incoming_source_id == "source__exit_right_0"
-    assert source_turns["assembly"].continuing_target_id == "target__entry_left_3"
+    assert source_turns["assembly"].incoming_source_id == "source__exit_right"
+    assert source_turns["assembly"].continuing_target_id == "target__entry_left"
     assert source_turns["assembly"].incoming_direction is routing_common.Direction.R
     assert source_turns["assembly"].outgoing_direction is routing_common.Direction.D
     assert source_turns["assembly"].radius == 14.0
@@ -468,8 +468,8 @@ def test_short_same_destination_overlap_settles_as_one_planned_cohort(
     planned_turnout = next(
         plan.source_turnout
         for plan in first.route_plan.member_geometry_plans
-        if plan.edge.source == "__junction_4"
-        and plan.edge.target == "scaffolding__entry_top_2"
+        if plan.edge.source == "__junction_source__exit_right"
+        and plan.edge.target == "scaffolding__entry_top"
         and plan.edge.line_id == "assembly"
     )
     assert (
@@ -733,8 +733,8 @@ def test_final_checkpoint_observes_the_returned_source_column_geometry(
     def spy(graph, section_y_gap, section_y_padding):
         observed_geometry.append(
             (
-                graph.ports["scaffolding__entry_top_2"].x,
-                graph.stations["__junction_4"].x,
+                graph.ports["scaffolding__entry_top"].x,
+                graph.stations["__junction_source__exit_right"].x,
             )
         )
         original(graph, section_y_gap, section_y_padding)
@@ -745,8 +745,8 @@ def test_final_checkpoint_observes_the_returned_source_column_geometry(
         graph = parse_metro_mermaid(path.read_text())
         layout_engine.compute_layout(graph, validate=True)
     returned_geometry = (
-        graph.ports["scaffolding__entry_top_2"].x,
-        graph.stations["__junction_4"].x,
+        graph.ports["scaffolding__entry_top"].x,
+        graph.stations["__junction_source__exit_right"].x,
     )
 
     assert observed_geometry
@@ -774,29 +774,29 @@ def test_source_turnout_requires_a_lifecycle_safe_hidden_fork(
     turn = next(
         route
         for route in routes
-        if route.edge.source == "__junction_4"
-        and route.edge.target == "scaffolding__entry_top_2"
+        if route.edge.source == "__junction_source__exit_right"
+        and route.edge.target == "scaffolding__entry_top"
         and route.line_id == "assembly"
     )
     incoming = next(
         route
         for route in routes
-        if route.edge.source == "source__exit_right_0"
-        and route.edge.target == "__junction_4"
+        if route.edge.source == "source__exit_right"
+        and route.edge.target == "__junction_source__exit_right"
         and route.line_id == "assembly"
     )
     continuing = next(
         route
         for route in routes
-        if route.edge.source == "__junction_4"
-        and route.edge.target == "target__entry_left_3"
+        if route.edge.source == "__junction_source__exit_right"
+        and route.edge.target == "target__entry_left"
         and route.line_id == "assembly"
     )
 
     if ineligible == "visible_source":
-        graph.stations["__junction_4"].label = "Visible"
+        graph.stations["__junction_source__exit_right"].label = "Visible"
     elif ineligible == "station_source":
-        graph.stations["__junction_4"].is_port = False
+        graph.stations["__junction_source__exit_right"].is_port = False
     elif ineligible == "opposite_tangent":
         continuing.points[1] = (continuing.points[0][0] - 20.0, continuing.points[0][1])
     else:
@@ -824,8 +824,8 @@ def test_blocked_riser_seats_both_approach_tails_on_their_slots() -> None:
     blocker = next(
         route
         for route in routes
-        if route.edge.source == "__junction_12"
-        and route.edge.target == "s7__entry_right_9"
+        if route.edge.source == "__junction_s0__exit_right"
+        and route.edge.target == "s7__entry_right"
         and route.line_id == "lower"
     )
     bundle = next(
@@ -854,7 +854,7 @@ def test_blocked_riser_seats_both_approach_tails_on_their_slots() -> None:
         violation.message for violation in drawn_crossings
     }
     assert all(
-        "__junction_12->target__entry_left_8" not in violation.message
+        "__junction_s0__exit_right->target__entry_left" not in violation.message
         for violation in settled_crossings
     )
 

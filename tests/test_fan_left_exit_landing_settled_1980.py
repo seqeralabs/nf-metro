@@ -207,7 +207,7 @@ def test_left_exit_fan_to_perp_entry_routes(label: str) -> None:
     upstream_turn = [
         route
         for route in routes
-        if route.edge.source == "a__exit_left_0" and route.line_id == "g"
+        if route.edge.source == "a__exit_left" and route.line_id == "g"
     ]
     assert upstream_turn, f"{label}: upstream exit-turn member did not route"
     turn = upstream_turn[0]

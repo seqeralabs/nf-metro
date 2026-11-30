@@ -238,7 +238,7 @@ def test_integration_merge_in_is_concentric():
     feeds = [
         r
         for r in routes
-        if r.edge.target == "integration__entry_left_10" and len(r.points) >= 2
+        if r.edge.target == "integration__entry_left" and len(r.points) >= 2
     ]
     for i in range(len(feeds)):
         for j in range(i + 1, len(feeds)):

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from nf_metro.parser.mermaid import parse_metro_mermaid
-from nf_metro.parser.model import LineSpread
+from nf_metro.parser.model import LineSpread, unique_node_id
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -1778,3 +1778,10 @@ def test_line_declaration_with_a_valid_identifier_id_is_accepted():
     )
     graph = parse_metro_mermaid(src)
     assert "valid_id1" in graph.lines
+
+
+def test_unique_node_id_suffixes_only_a_taken_id():
+    assert unique_node_id("__bypass_a__p", {"x"}) == "__bypass_a__p"
+    assert unique_node_id("__bypass_a__p", {"__bypass_a__p"}) == "__bypass_a__p_2"
+    taken = {"__bypass_a__p", "__bypass_a__p_2"}
+    assert unique_node_id("__bypass_a__p", taken) == "__bypass_a__p_3"

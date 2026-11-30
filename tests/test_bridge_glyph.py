@@ -171,16 +171,17 @@ def test_seed72_straight_endpoint_bridges_keep_the_full_gap() -> None:
         )
         == geometry_and_ownership
     )
-    # The l0/l3 pair leaves __junction_15 on a bare two-point run (540 -> 602):
-    # neither end is a smoothed corner, so no corner clearance narrows the gap.
+    # The l0/l3 pair leaves __junction_s2__exit_right on a bare two-point
+    # run (540 -> 602): neither end is a smoothed corner, so no corner
+    # clearance narrows the gap.
     # One l0 descent crosses the run, at x=568, so the over bundle has zero
     # span and the gap is BRIDGE_GAP_HALF either side of that descent.
     for line_id, y in (("l0", 324.0), ("l3", 328.0)):
         route = next(
             route
             for route in routes
-            if route.edge.source == "__junction_15"
-            and route.edge.target == "s5__entry_left_11"
+            if route.edge.source == "__junction_s2__exit_right"
+            and route.edge.target == "s5__entry_left"
             and route.line_id == line_id
         )
         assert bridges[id(route)] == [
@@ -199,8 +200,8 @@ def test_seed72_straight_endpoint_bridges_keep_the_full_gap() -> None:
     descent = next(
         route
         for route in routes
-        if route.edge.source == "s3__exit_right_2"
-        and route.edge.target == "s4__entry_left_9"
+        if route.edge.source == "s3__exit_right"
+        and route.edge.target == "s4__entry_left"
     )
     assert bridges[id(descent)] == [
         BridgeBreak(

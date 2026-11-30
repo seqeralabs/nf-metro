@@ -99,8 +99,8 @@ def _tail(route):
 @pytest.mark.parametrize(
     ("port_id", "line_ids"),
     [
-        ("qc__entry_left_6", {"reference", "short"}),
-        ("polish__entry_left_7", {"assembled", "short"}),
+        ("qc__entry_left", {"reference", "short"}),
+        ("polish__entry_left", {"assembled", "short"}),
     ],
 )
 def test_same_destination_port_bundles_at_earliest_shared_corridor(
@@ -129,7 +129,7 @@ def test_same_destination_port_bundles_at_earliest_shared_corridor(
 
 @pytest.mark.parametrize(
     "port_id",
-    ["qc__entry_left_6", "polish__entry_left_7"],
+    ["qc__entry_left", "polish__entry_left"],
 )
 def test_same_destination_port_tail_keeps_three_axis_order(port_id: str) -> None:
     """Trunk, approach, and port orders follow the tail's turn parity."""
@@ -164,7 +164,7 @@ def test_same_destination_port_tail_keeps_three_axis_order(port_id: str) -> None
 def test_destination_tail_guard_reports_a_depth_inverted_bundle() -> None:
     """``check_peeloff_concentric`` names every line stacked against its order.
 
-    Two lines converge on ``qc__entry_left_6`` from below-row trunks at
+    Two lines converge on ``qc__entry_left`` from below-row trunks at
     different depths, and the settled routes put each on the depth its peel
     order earns.  Exchanging the two trunk Ys constructs the inversion the
     settling passes exist to prevent; the guard must then report both lines.
@@ -179,7 +179,7 @@ def test_destination_tail_guard_reports_a_depth_inverted_bundle() -> None:
     routes = route_edges(graph, station_offsets=offsets)
     assert not check_peeloff_concentric(graph, routes)
 
-    tails = [route for route in routes if route.edge.target == "qc__entry_left_6"]
+    tails = [route for route in routes if route.edge.target == "qc__entry_left"]
     assert len(tails) == 2
     trunk_ys = [list(iter_horizontal_trunks(route))[-1][1].y for route in tails]
     for route, own_y, swapped_y in zip(tails, trunk_ys, reversed(trunk_ys)):
@@ -189,4 +189,4 @@ def test_destination_tail_guard_reports_a_depth_inverted_bundle() -> None:
         violation.message() for violation in check_peeloff_concentric(graph, routes)
     ]
     assert len(messages) == len(tails)
-    assert all("qc__entry_left_6" in message for message in messages)
+    assert all("qc__entry_left" in message for message in messages)
