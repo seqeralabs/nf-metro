@@ -623,7 +623,6 @@ def _layout_single_section(
     )
     _adjust_tb_entry_shifts(section, sub, graph, y_spacing)
     _adjust_lr_entry_inset(sub, section, graph, x_spacing)
-    _reserve_loop_entry_runway(sub, section, graph)
     _adjust_lr_exit_gap(sub, section, graph, layers, x_spacing)
     _apply_label_strike_runway(sub, section, x_spacing)
     _adjust_lr_label_clearance(sub, section)
@@ -1059,7 +1058,11 @@ def _adjust_tb_entry_shifts(
     graph: MetroGraph,
     y_spacing: float,
 ) -> None:
-    """Shift TB section stations down to clear a perpendicular entry port.
+    """Room on a vertical-flow section's entry side for what enters there.
+
+    A TB section's stations shift down to clear a perpendicular entry port,
+    and either direction leaves room for a request loop leaving its flow-side
+    entry (:func:`_reserve_loop_entry_runway`).
 
     A TB TOP/BOTTOM entry port is flow-aligned, so :func:`position_ports`
     (Stage 3.1) seats it on its connected station's X -- the section trunk X --
@@ -1072,7 +1075,7 @@ def _adjust_tb_entry_shifts(
     port on a station's X the same way, but there the station-as-elbow
     constraint forbids the coincidence surviving and Stage 3.2's entry-port
     alignment moves it clear."""
-    if section.direction != "TB":
+    if not lanes_run_along_x(section.direction):
         return
 
     has_perp_entry = any(
@@ -1080,11 +1083,12 @@ def _adjust_tb_entry_shifts(
         for pid in section.entry_ports
         if pid in graph.ports
     )
-    if has_perp_entry:
+    if section.direction == "TB" and has_perp_entry:
         entry_shift = y_spacing * ENTRY_SHIFT_TB
         for s in sub.stations.values():
             s.y += entry_shift
         section.bbox_h += entry_shift
+    _reserve_loop_entry_runway(sub, section, graph)
 
 
 def _adjust_lr_entry_inset(
@@ -1093,10 +1097,26 @@ def _adjust_lr_entry_inset(
     graph: MetroGraph,
     x_spacing: float,
 ) -> None:
-    """LR/RL sections: add extra bbox width when entry has curves."""
+    """Room on a horizontal-flow section's entry side for what enters there.
+
+    A perpendicular entry, a flow-side entry fanning out to several stations,
+    and a request loop leaving the flow-side entry
+    (:func:`_reserve_loop_entry_runway`) each need width before the first
+    column.
+    """
     if lanes_run_along_x(section.direction):
         return
+    _inset_lr_entry_curves(sub, section, graph, x_spacing)
+    _reserve_loop_entry_runway(sub, section, graph)
 
+
+def _inset_lr_entry_curves(
+    sub: MetroGraph,
+    section: Section,
+    graph: MetroGraph,
+    x_spacing: float,
+) -> None:
+    """Width for a perpendicular entry, else for a flow-side entry's fan-out."""
     has_perp_entry = any(
         graph.ports[pid].side in (PortSide.TOP, PortSide.BOTTOM)
         for pid in section.entry_ports
