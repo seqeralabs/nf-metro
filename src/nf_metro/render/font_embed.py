@@ -91,7 +91,7 @@ _DEFS_END = "</defs>"
 _FontPair = namedtuple("_FontPair", ["regular", "bold"])
 
 
-class _FontVerticalMetrics(NamedTuple):
+class _FontBaselineMetrics(NamedTuple):
     """Font-unit vertical metrics used to resolve SVG dominant-baseline."""
 
     ascent: float
@@ -100,12 +100,12 @@ class _FontVerticalMetrics(NamedTuple):
     x_height: float
 
 
-def _vertical_metrics_from_tables(hhea: object, os2: object) -> _FontVerticalMetrics:
+def _baseline_metrics_from_tables(hhea: object, os2: object) -> _FontBaselineMetrics:
     ascent = float(getattr(hhea, "ascent", 0))
     descent = float(getattr(hhea, "descent", 0))
     cap_height = float(getattr(os2, "sCapHeight", 0) or ascent)
     x_height = float(getattr(os2, "sxHeight", 0) or cap_height * 0.7)
-    return _FontVerticalMetrics(
+    return _FontBaselineMetrics(
         ascent=ascent,
         descent=descent,
         cap_height=cap_height,
@@ -115,7 +115,7 @@ def _vertical_metrics_from_tables(hhea: object, os2: object) -> _FontVerticalMet
 
 def _dominant_baseline_shift(
     dominant_baseline: str,
-    metrics: _FontVerticalMetrics,
+    metrics: _FontBaselineMetrics,
     scale: float,
 ) -> float:
     """Return downward SVG pixel shift from anchor y to the alphabetic baseline."""
@@ -269,8 +269,8 @@ def text_to_paths(svg: str) -> str:
     cmaps = _FontPair(regular.getBestCmap(), bold.getBestCmap())
     upems = _FontPair(regular["head"].unitsPerEm, bold["head"].unitsPerEm)
     vmetrics = _FontPair(
-        _vertical_metrics_from_tables(regular["hhea"], regular["OS/2"]),
-        _vertical_metrics_from_tables(bold["hhea"], bold["OS/2"]),
+        _baseline_metrics_from_tables(regular["hhea"], regular["OS/2"]),
+        _baseline_metrics_from_tables(bold["hhea"], bold["OS/2"]),
     )
 
     def _replace(match: re.Match[str]) -> str:
