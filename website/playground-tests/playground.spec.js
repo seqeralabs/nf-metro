@@ -1036,12 +1036,12 @@ async function renderIdle() {
 }
 const edits = () => page.evaluate(() => window.__nfMetro.getEdits());
 
-async function loadFreeMap() {
+async function loadFreeMap(map = FREE_MAP) {
   await page.evaluate((m) => {
     window.__nfMetro.setMode("select");
     window.__nfMetro.resetEdits();
     window.__nfMetro.setValue(m);
-  }, FREE_MAP);
+  }, map);
   await renderIdle();
   await expect
     .poll(async () => Object.keys((await geometry())?.stations || {}).sort())
@@ -1777,29 +1777,45 @@ test("moving a line with its arrow button keeps focus on that line", async () =>
 });
 
 test("lane swatches show the colour a style's palette draws", async () => {
-  await page.evaluate((m) => {
-    window.__nfMetro.setMode("select");
-    window.__nfMetro.resetEdits();
-    window.__nfMetro.setValue("%%metro style: london-tube\n" + m);
-  }, FREE_MAP);
-  await renderIdle();
+  await loadFreeMap("%%metro style: london-tube\n" + FREE_MAP);
   await page.evaluate(() => window.__nfMetro.select({ kind: "line", id: "b" }));
-  const swatches = await page.$$eval("#prop-body .lane-row", (rows) =>
-    rows.map((r) => [
-      r.dataset.line,
-      r.querySelector(".lane-swatch").style.background,
-    ]),
-  );
-  const drawn = await page.evaluate(() =>
-    ["a", "b"].map((id) => [
-      id,
-      getComputedStyle(
-        document.querySelector(`#preview [data-route-id="n1->n2:${id}"]`),
-      ).stroke,
-    ]),
-  );
-  expect(swatches).toEqual(drawn);
-  expect(drawn.map(([, c]) => c)).not.toContain("rgb(0, 170, 255)");
+  const swatches = (list) =>
+    page.$$eval(`${list} .lane-row`, (rows) =>
+      rows.map((r) => [
+        r.dataset.line,
+        r.querySelector(".lane-swatch").style.background,
+      ]),
+    );
+  const drawn = () =>
+    page.evaluate(() =>
+      ["a", "b"].map((id) => [
+        id,
+        getComputedStyle(
+          document.querySelector(`#preview [data-route-id="n1->n2:${id}"]`),
+        ).stroke,
+      ]),
+    );
+  const declared = [
+    ["a", "rgb(255, 0, 0)"],
+    ["b", "rgb(0, 170, 255)"],
+  ];
+  const before = await drawn();
+  for (const [i, [, color]] of before.entries())
+    expect(color).not.toBe(declared[i][1]);
+  expect(await swatches("#prop-body")).toEqual(before);
+  expect(await swatches("#line-order-list")).toEqual(before);
+
+  const flipTheme = () =>
+    page.evaluate(() => {
+      const root = document.documentElement;
+      root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+    });
+  await flipTheme();
+  const after = await drawn();
+  expect(after).not.toEqual(before);
+  expect(await swatches("#prop-body")).toEqual(after);
+  expect(await swatches("#line-order-list")).toEqual(after);
+  await flipTheme();
   await page.evaluate(() => window.__nfMetro.select(null));
 });
 

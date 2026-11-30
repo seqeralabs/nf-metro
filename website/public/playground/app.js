@@ -4474,7 +4474,7 @@ function lineDef(lineId) {
 // can make differ from the `%%metro line:` declaration.
 function lineColor(lineId) {
   const drawn = el("preview").querySelector(
-    `[data-route-id][data-line-id="${CSS.escape(lineId)}"]`,
+    "[data-route-id]" + selectorFor({ kind: "line", id: lineId }),
   );
   const stroke = drawn && getComputedStyle(drawn).stroke;
   if (stroke && stroke !== "none") return stroke;
@@ -5964,6 +5964,12 @@ function wireTheme() {
       apply(next);
     });
   }
+  // A site theme switch recolours the map through CSS with no render, so the
+  // lane swatches, which copy its drawn colours, are rebuilt here.
+  new MutationObserver(() => {
+    refreshLineOrder();
+    renderPropPanel();
+  }).observe(document.documentElement, { attributeFilter: ["data-theme"] });
 }
 
 wireTheme();
