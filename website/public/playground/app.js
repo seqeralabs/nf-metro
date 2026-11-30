@@ -4470,7 +4470,14 @@ function lineDef(lineId) {
   return parseLineDefs().find((d) => d.id === lineId);
 }
 
+// The colour the preview paints, which a style's palette or the viewer's mode
+// can make differ from the `%%metro line:` declaration.
 function lineColor(lineId) {
+  const drawn = el("preview").querySelector(
+    "[data-route-id]" + selectorFor({ kind: "line", id: lineId }),
+  );
+  const stroke = drawn && getComputedStyle(drawn).stroke;
+  if (stroke && stroke !== "none") return stroke;
   const def = lineDef(lineId);
   return def ? expandHex(def.color) : null;
 }
@@ -5957,6 +5964,12 @@ function wireTheme() {
       apply(next);
     });
   }
+  // A site theme switch recolours the map through CSS with no render, so the
+  // lane swatches, which copy its drawn colours, are rebuilt here.
+  new MutationObserver(() => {
+    refreshLineOrder();
+    renderPropPanel();
+  }).observe(document.documentElement, { attributeFilter: ["data-theme"] });
 }
 
 wireTheme();
