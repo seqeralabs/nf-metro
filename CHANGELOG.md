@@ -25,11 +25,18 @@ history.
   (`E`) flips to the map without the edits and back. Edits survive theme
   changes and changes elsewhere in the source, such as a new section or line,
   and are kept in drafts, share links and exports.
-- **Save → Map with hand edits (.json)** writes one `.edits.json` file with
-  the map, its net edits and any uploaded logos. **Open** reads it back.
+- **Save → Map + edits** keeps the hand edits in the map, as one
+  `%%metro edits:` line at the end. `nf-metro render`, `render-many` and the
+  docs site's `<Metro>` embeds apply them with no extra options, and
+  **Open** reads them back. **Save → Map + edits (uncompressed)** writes
+  the line as uncompressed JSON, and **Copy** includes the line.
+- **Save → Hand edits report** writes one `.edits.json` file with
+  the map, its net edits, both layouts and any uploaded logos, to attach to a
+  layout report. **Open** reads it back.
 - `nf-metro render map.edits.json` renders an edits file.
   `nf-metro render --edits FILE` applies one to a map.
-  `nf-metro check-edits FILE` reports which edits the engine reproduces.
+  `nf-metro check-edits FILE` reports which edits the engine reproduces, from
+  an edits file or a map with a `%%metro edits:` line.
 - Playground grid dragging: in Select mode, drag a section to another grid
   cell (or onto an occupied one to swap) and drag its right or bottom edge to
   set its span. Each drag writes a `%%metro grid:` directive.

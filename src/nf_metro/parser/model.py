@@ -12,6 +12,7 @@ from nf_metro.errors import NfMetroError, UnknownInactiveLineError
 from nf_metro.parser.provenance import LayoutProvenance
 
 if TYPE_CHECKING:
+    from nf_metro.edits.model import Edit
     from nf_metro.layout.bypass_requests import SectionSeats
     from nf_metro.layout.fan_plans import FanPlanExecution, FanPlanQuery
     from nf_metro.layout.pass_metrics import LayoutMetrics
@@ -767,6 +768,9 @@ class MetroGraph:
         "logo_path_dark",
     )
     source_dir: str = ""
+    # Hand edits from a %%metro edits: line, applied over the finished render
+    # plan unless the caller passes its own (nf_metro.edits).
+    hand_edits: tuple[Edit, ...] = ()
     # Output paths from %%metro output:, exactly as written, each paired with
     # the per-output render overrides declared after its `|` (empty for a bare
     # path). Consumed only by the CLI's job planning, which resolves each path

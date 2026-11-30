@@ -61,8 +61,9 @@ const asset = (path: string) =>
         <details class="menu" id="menu-save">
           <summary title="Save the map">Save</summary>
           <div class="menu-items">
-            <button id="btn-save-mmd" title="The map source alone (.mmd)">Map (.mmd)</button>
-            <button id="btn-edits-download" title="The map source with its hand edits and uploaded logos, in one file (.edits.json). Make a hand edit in Free edit to enable it." disabled>Map with hand edits (.json)</button>
+            <button id="btn-save-mmd" title="The map source, with any hand edits compressed on its last line (.mmd)">Map</button>
+            <button id="btn-save-mmd-raw" title="The map source, with its hand edits on its last line as uncompressed JSON (.mmd). Make a hand edit in Free edit to enable it." disabled>Map + edits (uncompressed)</button>
+            <button id="btn-edits-download" title="For reporting a layout problem: the map, its hand edits, your note, the engine's and your geometry, and uploaded logos (.edits.json). Make a hand edit in Free edit to enable it." disabled>Hand edits report</button>
           </div>
         </details>
         <details class="menu" id="menu-export">
@@ -95,7 +96,7 @@ const asset = (path: string) =>
             <strong id="document-name">Example Pipeline</strong>
           </div>
           <div class="history-actions">
-            <button id="btn-copy-source" title="Copy the metro source">Copy</button>
+            <button id="btn-copy-source" title="Copy the map source, with any hand edits on its last line">Copy</button>
             <button id="btn-undo" aria-label="Undo source edit" title="Undo the last source edit (Ctrl or Command + Z in the editor)">Undo</button>
             <button id="btn-redo" aria-label="Redo source edit" title="Redo a source edit (Ctrl or Command + Shift + Z in the editor)">Redo</button>
             <button id="btn-hide-source" class="ghost" title="Hide the source panel to give the map the full width">Hide ‹</button>

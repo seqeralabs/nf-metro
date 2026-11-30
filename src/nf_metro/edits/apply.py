@@ -1319,6 +1319,23 @@ def rebase_and_apply(
     return edited, replace(report, drifted=(*drifted, *report.drifted))
 
 
+def apply_hand_edits(
+    plan: RenderPlan,
+    edits: Iterable[Edit] | None,
+    embedded: Iterable[Edit],
+) -> tuple[RenderPlan, ApplyReport | None]:
+    """Apply a render's hand edits to *plan*.
+
+    *edits* are the caller's; ``None`` means the map's own (*embedded*, from
+    its ``%%metro edits:`` line).  With no edits the plan comes back as it is,
+    with no report.
+    """
+    changeset = tuple(embedded if edits is None else edits)
+    if not changeset:
+        return plan, None
+    return rebase_and_apply(plan, changeset)
+
+
 def fold_edit(
     plan: RenderPlan, edits: Iterable[Edit], gesture: Mapping[str, Any]
 ) -> tuple[Edit, ...]:

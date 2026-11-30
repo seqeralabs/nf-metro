@@ -6,14 +6,15 @@ sidebar:
 ---
 
 import { Aside } from "@astrojs/starlight/components";
+import Metro from "@components/Metro.astro";
 
 The playground's **Select** mode edits the source (see [Fix it by hand in the playground](/nf-metro/guide/#fix-it-by-hand-in-the-playground)).
 **Free edit** changes only the drawn geometry.
-Its result is an **edits file**, which records where the user put things the engine placed elsewhere.
-The file has two jobs:
+Its result is a changeset that records where the user put things the engine placed elsewhere.
+It is stored in two ways, one for each job:
 
-- Reproduce the user's map, in the playground, in share links and with `nf-metro render`.
-- Show the engine's developers what the user wanted.
+- **In the map file**, to reproduce the user's map: one `%%metro edits:` line that every render applies (see [Edits in the map file](#edits-in-the-map-file)).
+- **In an edits file** (`.edits.json`), to show the engine's developers what the user wanted.
 
 ## How edits apply
 
@@ -39,6 +40,24 @@ A gesture can put things where the engine would not, but the result always follo
 | Stations stay clear  | A changed route drawn through a station it does not serve is reported (`ApplyReport.warnings`, shown in the editor and by `nf-metro render --edits`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `rules.crossed_stations`                                                                                                         |
 
 Every edit already follows these rules, so a difference from the engine is a layout decision to examine, not a drawing quirk.
+
+## Edits in the map file
+
+**Save → Map + edits** appends the changeset to the map as its last line. In this map, the legend was dragged under **Reporting** and the canvas fitted; the page renders it with no extra options:
+
+<Metro src="examples/hand_edits.mmd" />
+
+The payload is the JSON `{"nf_metro_version": …, "edits": […]}`, in one of two forms:
+
+- **Encoded** (what the playground writes): `v<version>.` followed by the gzipped JSON in unpadded base64url.
+- **Raw**: the JSON itself on one line, with a `"version"` key, as **Save → Map + edits (uncompressed)** and `embed_edits(..., raw=True)` write it.
+
+The edits are the same entries as in an edits file, `before` included, so the changeset rebases when the source or the engine changes. Nobody edits the line by hand; `nf-metro info` counts the edits and `nf-metro check-edits map.mmd` measures them.
+
+- **Parsing.** The `edits` directive decodes the payload onto `MetroGraph.hand_edits`. An unreadable or newer payload is warned about and ignored, so the map renders with the engine's layout. With two edits lines, the last wins.
+- **Rendering.** `render_graph_result`, `render_svg`, `render_html` and the gallery build go through `apply_hand_edits`: the caller's edits if given, else `graph.hand_edits`. So the CLI, `render-many` and `<Metro>` embeds draw them with no option, and `edits=()` (or `RenderConfig(edits=())`) draws the engine's layout. `editable_engine_plan` never applies them; the playground sends its changeset with each render.
+- **The playground.** Text entering the editor with an edits line (an opened file, a paste, an example, a link) loses the line, and its changeset replaces the current hand edits. **Save → Map** (labelled **Map + edits** while there are some) writes the line from the current changeset, and drops it when there are none. A docs page's "open in playground" link carries the whole source, so a map with an edits line opens with its edits, in **Free edit** (`?mode=free-edit`).
+- **Size.** The decoded payload is capped at 4 MiB, the same cap as a share link.
 
 ## The edits file
 
@@ -158,6 +177,7 @@ nf-metro render map.mmd --edits map.edits.json -o fixed.svg
 | Piece                        | Where                                                                                                             |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Model, JSON, canonical form  | `src/nf_metro/edits/model.py`                                                                                     |
+| The `%%metro edits:` line    | `src/nf_metro/edits/embed.py`; the "free edit" section of `website/public/playground/app.js`                      |
 | Ids and bundles              | `route_ids`, `bundle_members`, `RenderPlan.route_index` and `RenderPlan.bundles` in `src/nf_metro/render/plan.py` |
 | Snapshots, engine values     | `src/nf_metro/edits/geometry.py`                                                                                  |
 | Editing rules and routing    | `src/nf_metro/edits/rules.py`                                                                                     |
@@ -166,4 +186,4 @@ nf-metro render map.mmd --edits map.edits.json -o fixed.svg
 | Render hook                  | `render_svg(..., edits=)`, `RenderConfig.edits`                                                                   |
 | Playground entry points      | `nf_metro.api.editable_engine_plan` and `render_editable`, called from `website/public/playground/worker.js`      |
 | Playground UI                | the "free edit" and "grid dragging" sections of `website/public/playground/app.js`                                |
-| CLI                          | `nf-metro render --edits`, `nf-metro check-edits`                                                                 |
+| CLI                          | `nf-metro render` (applies a map's own edits), `nf-metro render --edits`, `nf-metro check-edits`                  |

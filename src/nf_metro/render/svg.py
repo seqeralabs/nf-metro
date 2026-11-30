@@ -770,7 +770,8 @@ def render_svg(
     render; an empty set forces every line active.
 
     ``edits``: a hand-edit changeset (see :mod:`nf_metro.edits`) applied to the
-    finished render plan before drawing.
+    finished render plan before drawing.  ``None`` applies the map's own
+    ``%%metro edits:`` line; an empty changeset draws the engine's layout.
     """
     if not graph.stations:
         return '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
@@ -795,10 +796,9 @@ def render_svg(
             metrics_face=metrics_face,
             inactive_line_ids=effective_inactive,
         )
-        if edits is not None:
-            from nf_metro.edits.apply import rebase_and_apply
+        from nf_metro.edits.apply import apply_hand_edits
 
-            plan, _ = rebase_and_apply(plan, edits)
+        plan, _ = apply_hand_edits(plan, edits, graph.hand_edits)
         svg = emit_render_plan(
             plan,
             animate=animate,

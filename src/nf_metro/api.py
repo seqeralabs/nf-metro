@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from nf_metro.convert import InputFormat
     from nf_metro.edits import ApplyReport, Edit
 
+from nf_metro.edits import apply_hand_edits
 from nf_metro.errors import EmptyGraphError, UnknownInactiveLineError
 from nf_metro.layout import PhaseInvariantError, compute_layout
 from nf_metro.layout.title_band import resolve_title_band_bottom
@@ -80,7 +81,8 @@ class RenderConfig:
     # active regardless of the directive.
     inactive_line_ids: frozenset[str] | None = None
     # Hand edits (nf_metro.edits) override the finished plan, after routing.
-    edits: tuple[Edit, ...] = ()
+    # ``None`` applies the map's own %%metro edits: line; ``()`` applies none.
+    edits: tuple[Edit, ...] | None = None
 
     @property
     def font_portability(self) -> Literal["embed", "paths"] | None:
@@ -164,7 +166,7 @@ def render_graph_result(
             metrics_face=cfg.metrics_face,
             inactive_line_ids=effective_inactive,
         )
-        plan, report = _apply_config_edits(plan, cfg)
+        plan, report = apply_hand_edits(plan, cfg.edits, graph.hand_edits)
         content = emit_render_plan_html(
             plan,
             animate=graph.animate,
@@ -185,18 +187,8 @@ def render_graph_result(
         metrics_face=cfg.metrics_face,
         inactive_line_ids=effective_inactive,
     )
-    plan, report = _apply_config_edits(plan, cfg)
+    plan, report = apply_hand_edits(plan, cfg.edits, graph.hand_edits)
     return RenderResult(_emit_svg_plan(graph, plan, cfg), plan, report)
-
-
-def _apply_config_edits(
-    plan: RenderPlan, cfg: RenderConfig
-) -> tuple[RenderPlan, ApplyReport | None]:
-    if not cfg.edits:
-        return plan, None
-    from nf_metro.edits import rebase_and_apply
-
-    return rebase_and_apply(plan, cfg.edits)
 
 
 def render_graph(graph: MetroGraph, theme_obj: Theme, cfg: RenderConfig) -> str:
