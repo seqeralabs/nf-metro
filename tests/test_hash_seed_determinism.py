@@ -98,9 +98,9 @@ EXPECTED_DEFECT_CLASSES = {
 }
 
 EXPECTED_EXCEPTION_SHA256 = {
-    "seed_15.mmd": "1c976a09cbf42d8504c93d273caf35ee63bdbfb5f8a392d948716f2e31d97561",
-    "seed_41.mmd": "119a52417bd9fdf02767feb6b41d7c32a4f7dcaba5095adf991886c4175c6ebe",
-    "seed_77.mmd": "0e40e4cd0fae6f9609a8f4e696789da2c27cd7402f414942c3d8836e3b181bc5",
+    "seed_15.mmd": "9a862a058a59ee04c72c4d2aa9575637ec60696c182ef76bd0333d7767000974",
+    "seed_41.mmd": "81149d464e65bab1b469f13a75adbc2e8a18ba8de975f2bbdde46effc148ef26",
+    "seed_77.mmd": "4d6bf31f712fffe0caa36528be91f02e099873c0863f34f66f1ad68f2bac4535",
 }
 
 

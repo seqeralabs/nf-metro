@@ -1222,6 +1222,42 @@ test("a source change reports edits whose target is gone", async () => {
   expect(await edits()).toHaveLength(1);
 });
 
+test("hand edits on ports survive a section added upstream", async () => {
+  await loadFreeMap();
+  const port = (await geometry()).ports["s2__entry_left"];
+  await gesture({
+    op: "move_port",
+    port: "s2__entry_left",
+    after: [port.x, port.y + 20],
+  });
+  await expect
+    .poll(async () => (await geometry()).ports["s2__entry_left"].y)
+    .toBeCloseTo(port.y + 20);
+  await page.evaluate(
+    (m) =>
+      window.__nfMetro.setValue(
+        m.replace(
+          "graph LR\n",
+          "graph LR\n" +
+            "  subgraph s0 [Zero]\n" +
+            "    n0[N0]\n" +
+            "  end\n" +
+            "  n0 -->|a,b| n1\n",
+        ),
+      ),
+    FREE_MAP,
+  );
+  await expect
+    .poll(async () => Object.keys((await geometry())?.stations || {}).sort())
+    .toEqual(["n0", "n1", "n2", "n3", "n4"]);
+  const report = await page.evaluate(() => window.__nfMetro.getEditReport());
+  expect(report.skipped).toHaveLength(0);
+  const doc = await page.evaluate(() => window.__nfMetro.editsDocument());
+  const engineY = doc.baseline.ports["s2__entry_left"].y;
+  expect(doc.result.ports["s2__entry_left"].y).toBeCloseTo(engineY + 20);
+  expect(await edits()).toHaveLength(1);
+});
+
 test("the edits document carries source, baseline and the canonical changeset", async () => {
   await loadFreeMap();
   const n2 = (await geometry()).stations.n2;

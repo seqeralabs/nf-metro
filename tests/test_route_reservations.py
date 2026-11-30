@@ -305,7 +305,9 @@ def test_reportho_preserves_the_full_authored_corridor() -> None:
 def test_reportho_rejects_overlapping_opposed_source_turn_axes() -> None:
     _graph, _routes, plan = _observe(REPORT_HO)
     exit_turn_plan = next(
-        item for item in plan.exit_turn_plans if item.source_id == "__junction_15"
+        item
+        for item in plan.exit_turn_plans
+        if item.source_id == "__junction_score_orthologs__exit_right"
     )
 
     assert exit_turn_plan.disposition is ExitTurnDisposition.LEGACY
@@ -633,7 +635,7 @@ def test_disjoint_bypass_descents_read_their_observed_gap_allocation() -> None:
     graph, routes, plan = _observe(TOPOLOGIES / "disjoint_sameline_trunks.mmd")
     corridors = build_reserved_corridors(graph, plan)
     descent_routes = tuple(
-        route for route in routes if route.edge.source == "secC__exit_right_2"
+        route for route in routes if route.edge.source == "secC__exit_right"
     )
     assert {route.line_id for route in descent_routes} == {"a", "b"}
 
@@ -662,9 +664,7 @@ def test_disjoint_bypass_descents_read_their_observed_gap_allocation() -> None:
     ) == pytest.approx(-4.0)
 
     claimant_ids = tuple(
-        member.id
-        for member in plan.members
-        if member.edge.source == "secC__exit_right_2"
+        member.id for member in plan.members if member.edge.source == "secC__exit_right"
     )
     translated = build_reserved_corridors(
         graph,
@@ -1051,7 +1051,7 @@ def test_a_launch_station_bounds_the_boundary_its_runs_turn_into() -> None:
         if isinstance(item.region, RowGapRegion) and item.launch_anchors
     )
     (anchor,) = corridor.launch_anchors
-    assert anchor.station_id == "__junction_3"
+    assert anchor.station_id == "__junction_source__exit_bottom"
 
     realised = query.realised_reservation(corridor.id)
     assert realised is not None

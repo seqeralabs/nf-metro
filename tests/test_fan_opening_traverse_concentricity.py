@@ -25,7 +25,7 @@ from nf_metro.layout.routing.normalize import _flanking_reference_radii
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import Edge
 
-FORK_ID = "__junction_5"
+FORK_ID = "__junction_src__exit_right"
 
 _TEMPLATE = """%%metro title: diagonal fan opening
 %%metro line: a | A | #8453d7

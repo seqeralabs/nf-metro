@@ -66,7 +66,9 @@ def test_repeated_line_collapses_to_one_slot() -> None:
     """
     graph, line_priority = _laid_out(SEED_72)
 
-    order = fanout_divergence_peel_order(graph, "__junction_14", line_priority)
+    order = fanout_divergence_peel_order(
+        graph, "__junction_s0__exit_right", line_priority
+    )
 
     assert order == ["l5", "l6", "l0", "l3"], order
 
@@ -80,7 +82,12 @@ def test_bracketed_repeated_line_declines_to_reorder() -> None:
     """
     graph, line_priority = _laid_out(BRACKETED)
 
-    assert fanout_divergence_peel_order(graph, "__junction_16", line_priority) is None
+    assert (
+        fanout_divergence_peel_order(
+            graph, "__junction_preprocessing__exit_right", line_priority
+        )
+        is None
+    )
 
 
 def _fan(rows: dict[str, tuple[int, int]], branches: dict[str, str]) -> str:
@@ -141,7 +148,10 @@ def test_repeat_carrying_the_source_row_declines_to_reorder() -> None:
     """
     graph, line_priority = _laid_out(REPEAT_ON_SOURCE_ROW)
 
-    assert fanout_divergence_peel_order(graph, "__junction_5", line_priority) is None
+    assert (
+        fanout_divergence_peel_order(graph, "__junction_src__exit_right", line_priority)
+        is None
+    )
 
 
 def test_repeat_carrying_the_source_row_renders_within_invariants() -> None:

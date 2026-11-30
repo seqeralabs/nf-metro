@@ -56,7 +56,7 @@ graph LR
     s_hub -->|d0| t2_a
 """
 
-JUNCTION = "__junction_4"
+JUNCTION = "__junction_src__exit_right"
 
 
 def _junction_lanes(

@@ -59,8 +59,8 @@ def test_fan_perp_entry_branch_turn_rounds_at_full_radius() -> None:
     branch = next(
         rp
         for rp in routes
-        if rp.edge.source == "__junction_5"
-        and rp.edge.target == "c__entry_top_3"
+        if rp.edge.source == "__junction_b__exit_left"
+        and rp.edge.target == "c__entry_top"
         and rp.line_id == "g"
     )
     first_corner = list(resolve_curve_radii(branch.points, branch.curve_radii))[0]
@@ -97,8 +97,8 @@ def test_descent_column_clears_the_gap_occupant_by_a_full_radius() -> None:
     branch = next(
         rp
         for rp in routes
-        if rp.edge.source == "__junction_5"
-        and rp.edge.target == "c__entry_top_3"
+        if rp.edge.source == "__junction_b__exit_left"
+        and rp.edge.target == "c__entry_top"
         and rp.line_id == "g"
     )
     descent_x = branch.points[1][0]

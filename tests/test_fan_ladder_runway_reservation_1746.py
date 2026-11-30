@@ -81,7 +81,7 @@ def test_reused_line_wrap_branch_turns_a_full_lane_past_its_radius(graph) -> Non
         for route in routes
         if route.edge.source.startswith("__junction_")
         and route.line_id == "rep"
-        and route.edge.target == "t2__entry_right_3"
+        and route.edge.target == "t2__entry_right"
     )
     runway = abs(wrap.points[1][0] - wrap.points[0][0])
     assert runway >= CURVE_RADIUS + OFFSET_STEP

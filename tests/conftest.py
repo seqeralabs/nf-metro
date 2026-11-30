@@ -267,10 +267,11 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
             "#2130",
             "#2146",
             reason="sec3's TOP entry crosses l0, l1 and l2 over l3 in its own "
-            "turn; __junction_7's LEFT-entry corner into sec2 crosses its lines "
+            "turn; __junction_sec1__exit_right's LEFT-entry corner into sec2 "
+            "crosses its lines "
             "and draws radius 21.5 for 22.0; l1 and l3 fuse on one approach "
             "channel into sec3; bypass helpers overlay sec0's and sec2's runs; "
-            "__bypass_s2n4_s2n3_6 applies its offset along a vertical",
+            "__bypass_s2n4__s2n3 applies its offset along a vertical",
         )
     ),
     "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
@@ -281,7 +282,7 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
             "#2127",
             reason="sec0's RL TOP exit seats its lines in LR order; sec2's "
             "BOTTOM entry crosses l1 and l4 in its own turn and overlays l0 and "
-            "l4 on its drop; __junction_4's fan corners into sec1 are "
+            "l4 on its drop; __junction_sec0__exit_top's fan corners into sec1 are "
             "non-concentric; s1n2->s1n3 lays l1 on l2's lane",
         )
     ),

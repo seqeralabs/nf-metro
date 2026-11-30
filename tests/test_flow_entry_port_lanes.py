@@ -29,7 +29,7 @@ RISE = (
     / "bt_bottom_entry_rise_from_junction.mmd"
 )
 
-CASES = [(RISE, "z1__entry_bottom_2")]
+CASES = [(RISE, "z1__entry_bottom")]
 
 
 @pytest.mark.parametrize(
@@ -58,7 +58,7 @@ def test_arriving_lines_meet_their_internal_lanes(path: Path, port_id: str) -> N
     assert not steps, steps
 
 
-PORT_ID = "z1__entry_bottom_2"
+PORT_ID = "z1__entry_bottom"
 CONSUMER_ID = "q1x0"
 STEP = offsets_module.OFFSET_STEP
 

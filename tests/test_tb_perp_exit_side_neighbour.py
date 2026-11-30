@@ -61,7 +61,7 @@ def test_tb_perp_exit_side_entry_aligns_with_consumer() -> None:
         (TOPOLOGIES_DIR / "tb_perp_exit_side_neighbour.mmd").read_text()
     )
     compute_layout(graph)
-    entry = graph.stations["out_sec__entry_left_1"]
+    entry = graph.stations["out_sec__entry_left"]
     consumer = graph.stations["o1"]
     assert abs(entry.y - consumer.y) < 1.0, (
         f"LEFT entry port y={entry.y:.1f} is off its consumer o1 y={consumer.y:.1f}; "

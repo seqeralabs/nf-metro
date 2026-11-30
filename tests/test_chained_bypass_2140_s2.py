@@ -307,7 +307,7 @@ def test_one_edge_skipping_two_columns_is_one_chain() -> None:
     assert skipped == ["q1x2", "q1x3"]
     # The chain feeds the exit from Q1X1's row while Q1X3 sits a row lower, so
     # the exit keeps the label-clearance runway of a converging bundle.
-    exit_x = graph.stations["z1__exit_right_1"].x
+    exit_x = graph.stations["z1__exit_right"].x
     assert exit_x - graph.stations["q1x3"].x == pytest.approx(86)
 
 

@@ -23,7 +23,8 @@ history.
   angles, parallel bundles, symmetric fans). **Fit box to content**,
   **Fit all boxes** and **Fit canvas** tidy the result, and **Engine layout**
   (`E`) flips to the map without the edits and back. Edits survive theme
-  changes and are kept in drafts, share links and exports.
+  changes and changes elsewhere in the source, such as a new section or line,
+  and are kept in drafts, share links and exports.
 - **Save → Map + edits** keeps the hand edits in the map, as one
   `%%metro edits:` line at the end. `nf-metro render`, `render-many` and the
   docs site's `<Metro>` embeds apply them with no extra options, and

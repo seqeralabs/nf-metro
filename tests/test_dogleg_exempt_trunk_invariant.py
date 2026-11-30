@@ -280,15 +280,15 @@ def test_natural_blocked_riser_records_metadata_backed_corner_radii() -> None:
     upper = next(
         route
         for route in routes
-        if route.edge.source == "__junction_12"
+        if route.edge.source == "__junction_s0__exit_right"
         and route.line_id == "upper"
         and route.edge.target.startswith("target__entry_left")
     )
     exempt = next(
         route
         for route in routes
-        if route.edge.source == "__junction_12"
-        and route.edge.target == "s7__entry_right_9"
+        if route.edge.source == "__junction_s0__exit_right"
+        and route.edge.target == "s7__entry_right"
         and route.line_id == "lower"
     )
 

@@ -85,7 +85,7 @@ def test_shared_row_trunk_lane_is_preserved(graph):
             if port and st and port.side in (PortSide.LEFT, PortSide.RIGHT):
                 lanes.add(round(st.y, 1))
     assert len(lanes) == 1, lanes
-    orf_entry = "orf_calling__entry_left_7"
+    orf_entry = "orf_calling__entry_left"
     assert orf_entry in centred
     assert round(graph.stations[orf_entry].y, 1) not in lanes
 
@@ -94,7 +94,7 @@ def test_feeder_sharing_its_entry_port_lane_keeps_its_own_track(
     variantbenchmarking_graph,
 ):
     graph = variantbenchmarking_graph
-    entry = graph.stations["preprocess__entry_left_6"]
+    entry = graph.stations["preprocess__entry_left"]
     subsample = graph.stations["subsample"]
     liftover = graph.stations["liftover"]
     # subsample sits on its entry port's lane, between that port and liftover:

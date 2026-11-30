@@ -20,7 +20,6 @@ from nf_metro.parser.commitments import AppliedLayoutCommitments
 from nf_metro.parser.directives import _warn_directive
 from nf_metro.parser.model import (
     BYPASS_V_PREFIX,
-    CONVERGE_PREFIX,
     BypassRequest,
     Edge,
     MetroGraph,
@@ -28,6 +27,11 @@ from nf_metro.parser.model import (
     PortSide,
     Section,
     Station,
+    converge_junction_id,
+    fork_junction_id,
+    merge_junction_id,
+    section_port_id,
+    unique_node_id,
 )
 from nf_metro.parser.provenance import (
     ConnectorEndpointKey,
@@ -229,9 +233,9 @@ def _insert_terminus_convergence_stations(
     new_stations: list[Station] = []
     new_edges: list[Edge] = []
     edges_to_remove: set[int] = set()
-    converge_count = 0
 
     for terminus_id in list(pending_terminus.keys()):
+        converge_count = 0
         # Find direct inbound edges and the lines each source carries.
         inbound: list[int] = []
         source_lines: dict[str, set[str]] = {}
@@ -318,7 +322,10 @@ def _insert_terminus_convergence_stations(
                 continue
 
             converge_count += 1
-            converge_id = f"{CONVERGE_PREFIX}{terminus_id}_{converge_count}"
+            converge_id = unique_node_id(
+                converge_junction_id(terminus_id, converge_count),
+                graph.stations.keys() | {s.id for s in new_stations},
+            )
             new_stations.append(
                 Station(
                     id=converge_id,
@@ -458,7 +465,7 @@ def _insert_bypass_stations(
     edges_to_remove: set[int] = set()
     bypass_replacements: dict[ResolvedEdge, list[tuple[ResolvedEdge, ...]]] = {}
     requests: list[BypassRequest] = []
-    bypass_count = 0
+    taken = set(graph.stations)
 
     for section in graph.sections.values():
         station_ids = set(section.station_ids)
@@ -496,9 +503,11 @@ def _insert_bypass_stations(
                 key = (edge.source, column, frozenset(by_column[column]))
                 v_id = helper_of.get(key)
                 if v_id is None:
-                    bypass_count += 1
                     anchor = by_column[column][0]
-                    v_id = f"{BYPASS_V_PREFIX}{anchor}_{edge.source}_{bypass_count}"
+                    v_id = unique_node_id(
+                        f"{BYPASS_V_PREFIX}{anchor}__{edge.source}", taken
+                    )
+                    taken.add(v_id)
                     helper_of[key] = v_id
                     new_stations.append(
                         Station(
@@ -1772,22 +1781,20 @@ def _group_inter_section_edges(
 def _create_port_stations(
     graph: MetroGraph,
     topology: RouteTopology,
-) -> tuple[
-    dict[EndpointGroupId, str],
-    dict[EndpointGroupId, str],
-    int,
-]:
+) -> tuple[dict[EndpointGroupId, str], dict[EndpointGroupId, str]]:
     """Create exit and entry port stations on the graph.
 
     A section gets one exit port per side it leaves by, so a line declared on
     more than one side (e.g. ``exit: right`` plus ``exit: bottom``) emits from
-    each.  Returns (exit_port_map, entry_port_map, next_port_counter).
+    each.
     """
-    port_counter = 0
     exit_port_map: dict[EndpointGroupId, str] = {}
 
     for group in topology.exit_groups:
-        port_id = f"{group.section_id}__exit_{group.side.value}_{port_counter}"
+        port_id = unique_node_id(
+            section_port_id(group.section_id, group.side, is_entry=False),
+            graph.stations,
+        )
         port = Port(
             id=port_id,
             section_id=group.section_id,
@@ -1796,12 +1803,14 @@ def _create_port_stations(
         )
         graph.add_port(port)
         exit_port_map[group.id] = port_id
-        port_counter += 1
 
     entry_port_map: dict[EndpointGroupId, str] = {}
 
     for group in topology.entry_groups:
-        port_id = f"{group.section_id}__entry_{group.side.value}_{port_counter}"
+        port_id = unique_node_id(
+            section_port_id(group.section_id, group.side, is_entry=True),
+            graph.stations,
+        )
         port = Port(
             id=port_id,
             section_id=group.section_id,
@@ -1810,9 +1819,8 @@ def _create_port_stations(
         )
         graph.add_port(port)
         entry_port_map[group.id] = port_id
-        port_counter += 1
 
-    return exit_port_map, entry_port_map, port_counter
+    return exit_port_map, entry_port_map
 
 
 @dataclass(slots=True)
@@ -1852,7 +1860,6 @@ def _rewrite_edges_with_junctions(
     topology: RouteTopology,
     exit_port_map: dict[EndpointGroupId, str],
     entry_port_map: dict[EndpointGroupId, str],
-    port_counter: int,
 ) -> _BoundaryRewriteState:
     """Rewrite inter-section edges into 3-part chains with junctions."""
     new_edges: list[Edge] = list(resolution.internal_edges)
@@ -1939,8 +1946,7 @@ def _rewrite_edges_with_junctions(
                 entry_targets
             ):
                 raise ValueError("resolved fan-out disagrees with RouteTopology")
-            junction_id = f"__junction_{port_counter}"
-            port_counter += 1
+            junction_id = unique_node_id(fork_junction_id(exit_port_id), graph.stations)
             junction = Station(id=junction_id, label="", is_port=True, section_id=None)
             graph.add_station(junction)
             graph.add_junction(junction_id)
@@ -2012,14 +2018,13 @@ def _create_ports_and_junctions(
     (target_section, entry_side), and inserts junction stations where an exit
     port fans out to multiple entry ports.
     """
-    exit_port_map, entry_port_map, port_counter = _create_port_stations(graph, topology)
+    exit_port_map, entry_port_map = _create_port_stations(graph, topology)
     state = _rewrite_edges_with_junctions(
         graph,
         resolution,
         topology,
         exit_port_map,
         entry_port_map,
-        port_counter,
     )
     convergence_junctions = _insert_merge_junctions(graph, topology, state)
     frozen_paths: dict[
@@ -2122,7 +2127,6 @@ def _insert_merge_junctions(
     if set(ordered_groups) != set(convergence_by_key):
         raise ValueError("resolved merge groups disagree with RouteTopology")
 
-    counter = len(graph.junctions)
     edges_to_remove: set[tuple[str, str, str]] = set()
     new_edges: list[Edge] = []
     convergence_junctions: dict[ConvergenceId, str] = {}
@@ -2135,8 +2139,9 @@ def _insert_merge_junctions(
             raise ValueError("resolved merge membership disagrees with RouteTopology")
         entry_port_id = state.entry_ports[entry_group_id]
         entry_port = graph.ports[entry_port_id]
-        merge_id = f"__merge_{counter}"
-        counter += 1
+        merge_id = unique_node_id(
+            merge_junction_id(entry_port_id, line_id), graph.stations
+        )
 
         merge_station = Station(
             id=merge_id,

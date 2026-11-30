@@ -140,6 +140,8 @@ def _box(value: Any) -> Box:
 def _line_ids(value: Any) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise EditsFormatError(f"expected a list of line ids, got {value!r}")
+    if len(set(value)) != len(value):
+        raise EditsFormatError(f"a lane order names a line twice: {value!r}")
     return tuple(value)
 
 

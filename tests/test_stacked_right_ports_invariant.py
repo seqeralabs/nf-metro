@@ -68,8 +68,8 @@ def test_coincident_feed_bows_out_with_outward_corners():
         for r in routes
         if r.is_inter_section
     }
-    stacked = inter[("above__exit_right_1", "below__entry_right_2")]
-    sibling = inter[("feeder__exit_right_0", "below__entry_right_2")]
+    stacked = inter[("above__exit_right", "below__entry_right")]
+    sibling = inter[("feeder__exit_right", "below__entry_right")]
 
     # Leaves the RIGHT exit rightward and turns in from the RIGHT of the port.
     assert stacked[1][0] > stacked[0][0] + 1.0, stacked
@@ -97,7 +97,7 @@ def test_convergent_feeds_port_corners_nest_concentrically():
     feeds = [
         r
         for r in routes
-        if r.is_inter_section and r.edge.target == "below__entry_right_2"
+        if r.is_inter_section and r.edge.target == "below__entry_right"
     ]
     assert len(feeds) == 2, feeds
     # Rank by the final descent X: for a RIGHT entry the outer feed descends

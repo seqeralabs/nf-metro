@@ -99,7 +99,7 @@ def _diagonal_exit_route(corner_x: float) -> RoutedPath:
     checker must catch, corner_x <= 100 the clean seat it must ignore.
     """
     return RoutedPath(
-        edge=Edge(source="a", target="s__exit_right_0", line_id="l1"),
+        edge=Edge(source="a", target="s__exit_right", line_id="l1"),
         points=[(40.0, 0.0), (corner_x - 30.0, 0.0), (corner_x, 40.0), (100.0, 40.0)],
         line_id="l1",
         offset_regime=OffsetRegime.DEFERRED,

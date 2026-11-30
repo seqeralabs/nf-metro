@@ -32,9 +32,10 @@ from nf_metro.edits import (
     fold_edit,
     snapshot_geometry,
 )
-from nf_metro.edits.apply import moved_endpoint
+from nf_metro.edits.apply import _merged_lane_order, moved_endpoint, rebase_and_apply
 from nf_metro.edits.check import check_edits, polyline_distance
-from nf_metro.edits.geometry import lane_order
+from nf_metro.edits.geometry import engine_values, lane_order
+from nf_metro.edits.model import points_close
 from nf_metro.layout.constants import DIAGONAL_RUN
 from nf_metro.render.plan import bundle_members, route_ids
 from nf_metro.render.svg import build_render_plan, emit_render_plan, render_svg
@@ -521,11 +522,13 @@ def test_cli_check_edits_counts_reproduced_edits(tmp_path, engine_plan):
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
 
-def _example_plan(name, theme=None):
-    graph = prepare_graph(
-        (EXAMPLES / name).read_text(), theme=theme, source_dir=str(EXAMPLES)
-    )
+def _engine(source, **options):
+    graph = prepare_graph(source, **options)
     return editable_engine_plan(graph, resolve_theme(graph, None))
+
+
+def _example_plan(name, theme=None):
+    return _engine((EXAMPLES / name).read_text(), theme=theme, source_dir=str(EXAMPLES))
 
 
 def test_an_edit_on_a_directional_map_keeps_its_chevrons():
@@ -623,6 +626,9 @@ def test_trying_another_theme_and_back_restores_the_edits():
         '[{"op":"move_station","station":"a","before":[1,2],"after":[NaN,2]}]}',
         '{"format":"nf-metro-edits","version":1,"source":"x","edits":'
         '[{"op":"move_station","station":"a","before":[1,2],"after":[true,2]}]}',
+        '{"format":"nf-metro-edits","version":1,"source":"x","edits":'
+        '[{"op":"bundle_order","bundle":"a->b","before":["a","b","a"],'
+        '"after":["b","a","a"]}]}',
     ],
 )
 def test_malformed_edits_files_raise_a_format_error(body):
@@ -681,3 +687,129 @@ def test_a_hand_drawn_lane_keeps_its_shape_inside_a_bundle(engine_plan):
         engine_plan, [], [{"op": "route_shape", "route": rid, "after": drawn}]
     )
     assert out["geometry"]["routes"][rid]["points"] == drawn
+
+
+# --------------------------------------------------------------------------
+# replaying edits after the source changes
+
+FORK_MAP = """\
+%%metro title: Fork
+%%metro line: a | A | #ff0000
+%%metro line: b | B | #0000ff
+graph LR
+    subgraph s1 [One]
+        n1[N1]
+        n2[N2]
+        n1 -->|a,b| n2
+    end
+    subgraph s2 [Two]
+        n3[N3]
+        n4[N4]
+        n3 -->|a| n4
+    end
+    subgraph s3 [Three]
+        n5[N5]
+        n6[N6]
+        n5 -->|b| n6
+    end
+    n2 -->|a| n3
+    n2 -->|b| n5
+"""
+
+UPSTREAM = """\
+    subgraph s0 [Zero]
+        n0[N0]
+    end
+    n0 -->|a,b| n1
+"""
+
+
+def _with_upstream_section(source):
+    return source.replace("graph LR\n", "graph LR\n" + UPSTREAM, 1)
+
+
+def _synthetic(plan):
+    return {
+        sid: station.section_id
+        for sid, station in plan.graph.stations.items()
+        if station.is_port or station.is_hidden
+    }
+
+
+def test_synthetic_ids_name_the_node_not_its_creation_order():
+    before = _synthetic(_engine(FORK_MAP))
+    after = _synthetic(_engine(_with_upstream_section(FORK_MAP)))
+    assert {"s1__exit_right", "s2__entry_left", "__junction_s1__exit_right"} <= set(
+        before
+    )
+    assert before.items() <= after.items()
+
+
+def test_edits_survive_a_section_added_upstream():
+    plan = _engine(FORK_MAP)
+    values = engine_values(plan)
+    port_moves = [
+        MovePortEdit(target, value, (value[0], value[1] + 10))
+        for (op, target), value in values.items()
+        if op == "move_port"
+    ]
+    lanes = values[("bundle_order", "n2->s1__exit_right")]
+    edits = [
+        *port_moves,
+        BundleOrderEdit("n2->s1__exit_right", lanes, tuple(reversed(lanes))),
+    ]
+    assert any(e.target == "__junction_s1__exit_right" for e in port_moves)
+
+    moved = _engine(_with_upstream_section(FORK_MAP))
+    edited, report = rebase_and_apply(moved, edits)
+
+    assert report.skipped == ()
+    new_values = engine_values(moved)
+    for edit in port_moves:
+        x, y = new_values[("move_port", edit.target)]
+        assert points_close(
+            (
+                edited.graph.stations[edit.target].x,
+                edited.graph.stations[edit.target].y,
+            ),
+            (x, y + 10),
+        )
+    members = edited.bundles["n2->s1__exit_right"]
+    assert lane_order(edited.route_polylines, members) == tuple(reversed(lanes))
+
+
+def test_a_lane_order_keeps_its_lines_order_when_a_line_joins_the_bundle(
+    engine_plan,
+):
+    lanes = engine_values(engine_plan)[("bundle_order", "n1->n2")]
+    flipped = tuple(reversed(lanes))
+    joined = MAP.replace(
+        "%%metro line: b | B | #0000ff\n",
+        "%%metro line: b | B | #0000ff\n%%metro line: c | C | #00ff00\n",
+    ).replace("n1 -->|a,b| n2", "n1 -->|a,b,c| n2")
+    moved = _engine(joined)
+    engine_lanes = engine_values(moved)[("bundle_order", "n1->n2")]
+
+    edited, report = rebase_and_apply(
+        moved, [BundleOrderEdit("n1->n2", lanes, flipped)]
+    )
+
+    assert report.skipped == ()
+    result = lane_order(edited.route_polylines, edited.bundles["n1->n2"])
+    assert [line for line in result if line != "c"] == list(flipped)
+    assert result.index("c") == engine_lanes.index("c")
+
+
+@pytest.mark.parametrize(
+    ("engine", "wanted", "merged"),
+    [
+        (("a", "b"), ("b", "a"), ("b", "a")),
+        (("a", "c", "b"), ("b", "a"), ("b", "c", "a")),
+        (("a", "b"), ("c", "b", "a"), ("b", "a")),
+        (("a", "b"), ("c", "a"), ("a", "b")),
+    ],
+)
+def test_merged_lane_order_reorders_only_the_lines_both_orders_share(
+    engine, wanted, merged
+):
+    assert _merged_lane_order(engine, wanted) == merged
