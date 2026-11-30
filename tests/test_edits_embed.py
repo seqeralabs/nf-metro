@@ -217,18 +217,18 @@ def test_the_example_saved_by_the_playground_renders_its_edits():
     source = (EXAMPLES / "hand_edits.mmd").read_text()
     graph = prepare_graph(source)
     edits = {e.op: e for e in graph.hand_edits}
-    assert {"move_station", "section_bbox", "move_legend", "fit_canvas"} <= set(edits)
+    assert {"move_section", "move_legend", "fit_canvas"} <= set(edits)
     result = render_graph_result(graph, resolve_theme(graph, None), RenderConfig())
     assert result.edit_report is not None and not result.edit_report.skipped
     drawn = snapshot_geometry(result.plan)
+    section = edits["move_section"]
+    drop = section.after[1] - section.before[1]
     stations = drawn["stations"]
-    trunk = stations["trim"]["y"]
-    assert trunk - stations["bwa"]["y"] == pytest.approx(stations["star"]["y"] - trunk)
+    assert stations["multiqc"]["y"] - stations["trim"]["y"] == pytest.approx(drop)
     # The fitted canvas shifts every drawn position by the same offset.
-    moved = edits["move_station"]
     shift = (
-        stations[moved.station]["x"] - moved.after[0],
-        stations[moved.station]["y"] - moved.after[1],
+        drawn["sections"][section.section]["bbox"]["x"] - section.after[0],
+        drawn["sections"][section.section]["bbox"]["y"] - section.after[1],
     )
     legend = drawn["legends"]["legend"]
     expected = edits["move_legend"].after

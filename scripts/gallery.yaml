@@ -106,9 +106,9 @@ gallery:
     source_dir: examples
     category: Feature Showcase
     description:
-      "Hand edits saved in the map: in the playground's Free edit mode, BWA was dragged up so the
-      Alignment fork opens symmetrically, the Alignment box refitted, the legend moved under
-      Reporting and the canvas fitted, and **Save → Map (.mmd)** wrote them as the last line
+      "Hand edits saved in the map: in the playground's Free edit mode, Reporting was dragged half a
+      row down to tuck in beside Alignment (a grid directive only moves whole rows), the legend
+      moved into the freed corner and the canvas fitted, and **Save → Map (.mmd)** wrote them as the last line
       (`%%metro edits:`). `nf-metro render` and the docs site apply them with no extra options.
       See [Hand edits](/nf-metro/dev/free_edit/)."
   - id: file_node_with_outgoing_edge
