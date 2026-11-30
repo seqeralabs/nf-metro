@@ -1295,6 +1295,52 @@ test("a saved .mmd carries its hand edits on its last line and reopens with them
   });
 });
 
+test("a .mmd saved with edits as JSON reopens with them", async () => {
+  await loadFreeMap();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 20],
+  });
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    clickMenuItem("btn-save-mmd-raw"),
+  ]);
+  const saved = fs.readFileSync(await download.path(), "utf8");
+  const line = saved.trimEnd().split("\n").pop();
+  expect(line).toMatch(/^%%metro edits: \{/);
+  const data = JSON.parse(line.slice(line.indexOf("{")));
+  expect(data.version).toBe(1);
+  expect(data.edits).toEqual(await edits());
+
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+  await page.evaluate((m) => window.__nfMetro.setValue(m), saved);
+  await expect.poll(async () => (await edits()).length).toBe(1);
+  await expect
+    .poll(async () => (await geometry())?.stations.n2.y)
+    .toBeCloseTo(n2.y + 20);
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+});
+
+test("copying the source carries its hand edits", async () => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await loadFreeMap();
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 20],
+  });
+  await page.locator("#btn-copy-source").click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toMatch(/\n\n%%metro edits: v1\.[\w-]+\n$/);
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied.startsWith(FREE_MAP.trimEnd())).toBe(true);
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+});
+
 test("exported SVG draws the hand-edited geometry", async () => {
   await loadFreeMap();
   const n2 = (await geometry()).stations.n2;

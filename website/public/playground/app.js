@@ -2832,9 +2832,10 @@ function splitEmbeddedEdits(source) {
   };
 }
 
-async function encodeEmbeddedEdits(edits) {
-  const data = JSON.stringify({ nf_metro_version: nfMetroVersion, edits });
-  return `v${EDITS_VERSION}.${await b64urlEncodeGz(data)}`;
+async function encodeEmbeddedEdits(edits, { raw = false } = {}) {
+  const data = { nf_metro_version: nfMetroVersion, edits };
+  if (raw) return JSON.stringify({ version: EDITS_VERSION, ...data });
+  return `v${EDITS_VERSION}.${await b64urlEncodeGz(JSON.stringify(data))}`;
 }
 
 async function decodeEmbeddedEdits(payload) {
@@ -2853,10 +2854,10 @@ async function decodeEmbeddedEdits(payload) {
   return data.edits;
 }
 
-async function sourceWithEdits(source) {
+async function sourceWithEdits(source, options) {
   const body = splitEmbeddedEdits(source).source;
   if (!freeEdits.length) return body;
-  const line = `%%metro edits: ${await encodeEmbeddedEdits(freeEdits)}`;
+  const line = `%%metro edits: ${await encodeEmbeddedEdits(freeEdits, options)}`;
   return `${body.trimEnd()}\n\n${line}\n`;
 }
 
@@ -2947,6 +2948,7 @@ function updateFreeEditStatus() {
   const fitted = canvasFitted();
   el("btn-fit-canvas").setAttribute("aria-pressed", String(fitted));
   el("btn-edits-download").disabled = !n;
+  el("btn-save-mmd-raw").disabled = !n;
   const parts = [];
   if (n && editMode !== "free-edit")
     parts.push(`${plural(n, "hand edit")} applied.`);
@@ -4884,10 +4886,10 @@ function mapSlug(source = editor.getValue()) {
   );
 }
 
-async function exportSourceFile() {
+async function exportSourceFile(options) {
   const source = editor.getValue();
   downloadBlob(
-    new Blob([await sourceWithEdits(source)], { type: "text/plain" }),
+    new Blob([await sourceWithEdits(source, options)], { type: "text/plain" }),
     `${mapSlug(source)}.mmd`,
   );
   saveDraft();
@@ -5026,12 +5028,26 @@ async function shareLink() {
   }
 }
 
+// The clipboard item takes the text as a promise because encoding the edits
+// is async, and Safari only allows a clipboard write inside the click itself.
 async function copySource() {
+  const text = sourceWithEdits(editor.getValue());
+  const copied = freeEdits.length
+    ? "Source and hand edits copied to clipboard"
+    : "Source copied to clipboard";
   try {
-    await navigator.clipboard.writeText(editor.getValue());
-    toast("Source copied to clipboard");
+    const blob = text.then((t) => new Blob([t], { type: "text/plain" }));
+    await navigator.clipboard.write([
+      new ClipboardItem({ "text/plain": blob }),
+    ]);
+    toast(copied);
   } catch (_) {
-    toast("Copy failed — select all in the editor and copy manually");
+    try {
+      await navigator.clipboard.writeText(await text);
+      toast(copied);
+    } catch (_) {
+      toast("Copy failed — select all in the editor and copy manually");
+    }
   }
 }
 
@@ -5782,7 +5798,10 @@ function wireControls() {
     setMapSettingsOpen(!mapSettingsOpen),
   );
   el("btn-map-settings").setAttribute("aria-pressed", String(mapSettingsOpen));
-  el("btn-save-mmd").addEventListener("click", exportSourceFile);
+  el("btn-save-mmd").addEventListener("click", () => exportSourceFile());
+  el("btn-save-mmd-raw").addEventListener("click", () =>
+    exportSourceFile({ raw: true }),
+  );
   el("btn-edit-help").addEventListener("click", openHelp);
   el("help-close").addEventListener("click", closeHelp);
   document.querySelectorAll(".menu").forEach((menu) =>

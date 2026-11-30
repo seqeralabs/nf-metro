@@ -27,7 +27,8 @@ history.
 - **Save → Map (.mmd)** keeps the hand edits in the map, as one
   `%%metro edits:` line at the end. `nf-metro render`, `render-many` and the
   docs site's `<Metro>` embeds apply them with no extra options, and
-  **Open** reads them back.
+  **Open** reads them back. **Save → Map, edits as JSON (.mmd)** writes the
+  line as readable JSON rather than encoded, and **Copy** includes the line.
 - **Save → Hand edits report (.json)** writes one `.edits.json` file with
   the map, its net edits, both layouts and any uploaded logos, to attach to a
   layout report. **Open** reads it back.

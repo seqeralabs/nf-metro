@@ -50,7 +50,7 @@ Every edit already follows these rules, so a difference from the engine is a lay
 The payload is the JSON `{"nf_metro_version": …, "edits": […]}`, in one of two forms:
 
 - **Encoded** (what the playground writes): `v<version>.` followed by the gzipped JSON in unpadded base64url.
-- **Raw**: the JSON itself on one line, with a `"version"` key, as `embed_edits(..., raw=True)` writes it.
+- **Raw**: the JSON itself on one line, with a `"version"` key, as **Save → Map, edits as JSON (.mmd)** and `embed_edits(..., raw=True)` write it.
 
 The edits are the same entries as in an edits file, `before` included, so the changeset rebases when the source or the engine changes. Nobody edits the line by hand; `nf-metro info` counts the edits and `nf-metro check-edits map.mmd` measures them.
 

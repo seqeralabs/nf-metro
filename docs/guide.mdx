@@ -695,7 +695,7 @@ The toolbar above the map holds the edit modes.
 
 Hand edits are kept in your draft and in **Share** links. They are drawn into SVG and PNG exports and survive a theme change.
 
-**Save → Map (.mmd)** writes your hand edits into the map file, as one `%%metro edits:` line at the end. The source editor does not show that line. **Open** the file, or drop it on the playground, to keep editing. `nf-metro render` and the docs site's `<Metro>` embeds apply the edits with no extra options, so a pipeline keeps one `.mmd`.
+**Save → Map (.mmd)** writes your hand edits into the map file, as one `%%metro edits:` line at the end. The source editor does not show that line. **Save → Map, edits as JSON (.mmd)** writes the same line as readable JSON instead, and **Copy** above the source includes the line too. **Open** either file, or drop it on the playground, to keep editing. `nf-metro render` and the docs site's `<Metro>` embeds apply the edits with no extra options, so a pipeline keeps one `.mmd`.
 
 If the engine got your map wrong, click **Report layout problem** in the side panel and attach **Save → Hand edits report (.json)**. It holds the map, your edits, the engine's layout and yours, so it shows exactly what you expected.
 
