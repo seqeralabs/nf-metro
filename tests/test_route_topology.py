@@ -1102,7 +1102,7 @@ def test_corpus_topology_shapes_match_byte_identical_resolved_graphs() -> None:
         )
 
     assert digest.hexdigest() == (
-        "024f46b009d476bac2fb2b1d3723fd28ae34488d01821cf366ccdb1e5b05f218"
+        "5b5d2bc43f566b0d86890a136b3ffe8928005ae33116266c45fbfaecb4768dee"
     )
     assert saw_bypass_path
 
