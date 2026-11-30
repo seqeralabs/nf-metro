@@ -6,7 +6,10 @@ target.  If it changes lanes at the port, over the lanes of lines that later
 leave the chain toward the same side, each of those lines crosses it a second
 time on the way out.  A bypass whose own line also reaches the target through
 the chain is one line arriving twice, so it runs with the chain into the target
-rather than splitting from it and rejoining.
+rather than splitting from it and rejoining.  When the port itself feeds that
+line into the skipped stations too, the bypass is a second path of the line out
+of one port: it loops round the skipped stations off the chain's lane and joins
+the chain for the final approach into the target.
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from pathlib import Path
 import pytest
 from conftest import parse_and_layout
 
-from nf_metro.parser.model import MetroGraph
+from nf_metro.parser.model import MetroGraph, is_bypass_v
 from nf_metro.render.svg import build_render_plan
 from nf_metro.themes import resolve_theme
 
@@ -154,9 +157,12 @@ graph LR
 
 _SAME_LINE_MAPS = {
     "chain_from_first_station_bt": _SAME_LINE_CHAIN,
+    "chain_on_spread_diagonal_bt": _SPREAD_CHAIN,
+}
+
+_SAME_LINE_LOOP_MAPS = {
     "chain_from_port_bt": _SINGLE_BYPASS,
     "chain_across_columns_bt": _TWO_COLUMN_CHAIN,
-    "chain_on_spread_diagonal_bt": _SPREAD_CHAIN,
 }
 
 _CROSSING_MAPS = {
@@ -260,3 +266,87 @@ def test_same_line_bypass_runs_with_its_chain_into_the_target(name: str) -> None
             )
         checked += 1
     assert checked, "fixture lost its same-line bypass"
+
+
+def _own_chain(graph: MetroGraph, port_id: str, target_id: str, line_id: str):
+    """Stations *line_id* stops at between *port_id* and *target_id*."""
+    chain = [port_id]
+    for _ in graph.stations:
+        if chain[-1] == target_id:
+            return chain[1:-1]
+        step = next(
+            (
+                edge.target
+                for edge in graph.edges
+                if edge.source == chain[-1]
+                and edge.line_id == line_id
+                and not is_bypass_v(edge.target)
+            ),
+            None,
+        )
+        assert step is not None, f"{line_id} stops at {chain[-1]} short of {target_id}"
+        chain.append(step)
+    raise AssertionError(f"{line_id} never reaches {target_id} from {port_id}: {chain}")
+
+
+def _cross_offsets_at(points: list[Point], y: float) -> list[float]:
+    return [
+        a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1])
+        for a, b in zip(points, points[1:])
+        if a[1] != b[1] and min(a[1], b[1]) <= y <= max(a[1], b[1])
+    ]
+
+
+@pytest.mark.parametrize("name", sorted(_SAME_LINE_LOOP_MAPS))
+def test_same_line_bypass_loops_round_the_skipped_stations_into_its_chain(
+    name: str,
+) -> None:
+    graph = parse_and_layout(_SAME_LINE_LOOP_MAPS[name])
+    theme = resolve_theme(graph)
+    clearance = theme.station_radius + theme.line_width
+    drawn = _drawn(graph)
+    checked = 0
+    for key in drawn:
+        port_id, helper_id, line_id = key
+        port = graph.ports.get(port_id)
+        if port is None or not port.is_entry or not is_bypass_v(helper_id):
+            continue
+        legs = [key]
+        while is_bypass_v(legs[-1][1]):
+            leg = next(
+                (
+                    other
+                    for other in drawn
+                    if other[0] == legs[-1][1] and other[2] == line_id
+                ),
+                None,
+            )
+            assert leg is not None and leg not in legs, (
+                f"{line_id} loop from {port_id} breaks off at {legs[-1][1]}: {legs}"
+            )
+            legs.append(leg)
+        target_id = legs[-1][1]
+        loop = [point for leg in legs for point in drawn[leg]]
+        skipped = _own_chain(graph, port_id, target_id, line_id)
+        assert skipped, f"{port_id}->{target_id} skips no station of {line_id}"
+
+        assert abs(loop[0][0] - loop[1][0]) < 0.5, (
+            f"{line_id} leaves the port's lane at once: {loop}"
+        )
+        for station_id in skipped:
+            station = graph.stations[station_id]
+            offsets = _cross_offsets_at(loop, station.y)
+            assert offsets, f"{line_id} loop never passes {station_id}: {loop}"
+            assert all(abs(x - station.x) > clearance for x in offsets), (
+                f"{line_id} {port_id}->{target_id} runs through {station_id} "
+                f"at x={offsets}, station x={station.x}: {loop}"
+            )
+        approach = drawn[(skipped[-1], target_id, line_id)]
+        a, b = loop[-2], loop[-1]
+        mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        assert any(_on_segment(mid, *seg) for seg in zip(approach, approach[1:])), (
+            f"{line_id} {port_id}->{target_id} does not join its chain into "
+            f"{target_id} on {a}->{b}: {loop}"
+        )
+        checked += 1
+    assert checked, "fixture lost its same-line bypass loop"

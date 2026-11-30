@@ -47,6 +47,7 @@ from nf_metro.layout.pass_metrics import (
 
 if TYPE_CHECKING:
     from nf_metro.render.style import Theme
+from nf_metro.layout.bypass_requests import seat_margin_helpers
 from nf_metro.layout.layers import assign_layers
 from nf_metro.layout.ordering import assign_tracks
 from nf_metro.layout.phases._common import (
@@ -1317,27 +1318,11 @@ def _layout_once(
     Clears ``_cross_column_perp_bridge_ports`` before the pass and prunes it
     against the pass's final boxes after, so it holds only this pass's bridges.
     """
-    from nf_metro.layout.fan_plans import (
-        build_fan_plan_execution,
-        install_fan_plan_execution,
-    )
-    from nf_metro.parser.route_topology import build_route_topology_query
+    from nf_metro.layout.bypass_requests import withdraw_bypass_requests
 
     graph._cross_column_perp_bridge_ports.clear()
-    topology = build_route_topology_query(graph)
-    if topology is not None:
-        install_fan_plan_execution(
-            graph,
-            build_fan_plan_execution(
-                graph,
-                topology,
-                x_spacing=x_spacing,
-                y_spacing=y_spacing,
-                minimum_runway=inter_row_edge_clearance(),
-            ),
-        )
-    else:
-        graph.fan_plan_execution = None
+    withdraw_bypass_requests(graph)
+    _install_fan_plans(graph, x_spacing, y_spacing)
     if not graph.sections:
         _compute_flat_layout(
             graph,
@@ -1361,6 +1346,30 @@ def _layout_once(
         validate=validate,
     )
     prune_settled_cross_column_perp_bridges(graph)
+
+
+def _install_fan_plans(graph: MetroGraph, x_spacing: float, y_spacing: float) -> None:
+    """Plan the graph's fans over its current resolved routes."""
+    from nf_metro.layout.fan_plans import (
+        build_fan_plan_execution,
+        install_fan_plan_execution,
+    )
+    from nf_metro.parser.route_topology import build_route_topology_query
+
+    topology = build_route_topology_query(graph)
+    if topology is None:
+        graph.fan_plan_execution = None
+        return
+    install_fan_plan_execution(
+        graph,
+        build_fan_plan_execution(
+            graph,
+            topology,
+            x_spacing=x_spacing,
+            y_spacing=y_spacing,
+            minimum_runway=inter_row_edge_clearance(),
+        ),
+    )
 
 
 def _compute_flat_layout(
@@ -2300,6 +2309,9 @@ def _finalize_layout(
         # This placement is the last mover of content, so the settled extents
         # the fidelity check reads are the ones measured here.
         _snapshot_struct_heights_below_top(graph, section_y_padding)
+    # Stage 6.18a: nothing moves a station within its row from here on, so the
+    # MARGIN request helpers take their seats beside their settled anchors.
+    seat_margin_helpers(graph)
     _snap(graph, "6.18a")
 
     if validate:

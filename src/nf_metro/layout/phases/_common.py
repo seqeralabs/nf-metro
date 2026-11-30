@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import heapq
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
+from nf_metro.layout.bypass_requests import request_helper_at
 from nf_metro.layout.constants import (
     BOUNDARY_CROSSING_INSET,
     COORD_GROUP_DIGITS_COARSE,
@@ -1259,8 +1260,9 @@ def _runs_along_section_line_trunk(
 
 def is_loop_side_branch_station(graph: MetroGraph, sid: str) -> bool:
     """Mirror ``_recenter_loop_side_stations``'s precondition: a station
-    with exactly one in-edge and one out-edge, whose predecessor and
-    successor share Y, sitting off the trunk Y between them in X.
+    with one distinct predecessor and one distinct successor (any number of
+    co-travelling line edges to each), which share Y, sitting off the trunk
+    Y between them in X.
 
     The engine moves such stations to the midpoint of their loop's
     diagonal corners; that move legitimately decouples their X from the
@@ -1271,12 +1273,12 @@ def is_loop_side_branch_station(graph: MetroGraph, sid: str) -> bool:
     st = graph.stations.get(sid)
     if st is None:
         return False
-    ins = graph.edges_to(sid)
-    outs = graph.edges_from(sid)
-    if len(ins) != 1 or len(outs) != 1:
+    source_ids = {edge.source for edge in graph.edges_to(sid)}
+    target_ids = {edge.target for edge in graph.edges_from(sid)}
+    if len(source_ids) != 1 or len(target_ids) != 1:
         return False
-    src = graph.stations.get(ins[0].source)
-    tgt = graph.stations.get(outs[0].target)
+    src = graph.stations.get(next(iter(source_ids)))
+    tgt = graph.stations.get(next(iter(target_ids)))
     if src is None or tgt is None:
         return False
     if abs(src.y - tgt.y) > SAME_COORD_TOLERANCE:
@@ -1310,20 +1312,24 @@ def _grid_group_section_ids(graph: MetroGraph) -> set[str]:
 
 
 def _classify_multi_station_ys(
-    sub: MetroGraph,
+    sub: MetroGraph, riders: Collection[str] = ()
 ) -> tuple[dict[int, list[float]], set[float]]:
     """Classify Y values by layer and identify multi-station-layer Ys.
 
     Returns (layer_stations, multi_layer_ys) where layer_stations maps
     layer -> list of Y values, and multi_layer_ys is the set of Y values
-    that appear in layers with >1 station.
+    that appear in layers with >1 station.  A station in *riders* rides a
+    layer without making it multi-station: its Y joins the grid only where
+    the stations it rides beside already form one.
     """
     layer_stations: dict[int, list[float]] = defaultdict(list)
+    counted: dict[int, int] = defaultdict(int)
     for s in sub.stations.values():
         layer_stations[s.layer].append(s.y)
+        counted[s.layer] += s.id not in riders
     multi_layer_ys: set[float] = set()
-    for ys_at_layer in layer_stations.values():
-        if len(ys_at_layer) > 1:
+    for layer, ys_at_layer in layer_stations.items():
+        if counted[layer] > 1:
             multi_layer_ys.update(ys_at_layer)
     return layer_stations, multi_layer_ys
 
@@ -2240,11 +2246,20 @@ def exit_entry_ports_face(
 def _in_section_exit_carriers(
     graph: MetroGraph, exit_port_id: str, section: Section
 ) -> dict[str, float]:
-    """Y of each non-port station inside *section* that feeds *exit_port_id*."""
+    """Y of each non-port station inside *section* that feeds *exit_port_id*.
+
+    A request loop rides a lane of its seat's lane anchor, so it rejoins on
+    that station's row: a feed through a loop counts as that station.
+    """
     carriers: dict[str, float] = {}
     for e in graph.edges_to(exit_port_id):
         s = graph.station_for_edge_source(e)
-        if not s.is_port and s.section_id == section.id:
+        if s.is_port or s.section_id != section.id:
+            continue
+        seat = request_helper_at(graph, e, exit_port_id)
+        if seat is not None:
+            carriers[seat.lane_anchor] = graph.stations[seat.lane_anchor].y
+        else:
             carriers[e.source] = s.y
     return carriers
 

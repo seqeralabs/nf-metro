@@ -182,6 +182,30 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "whether the snap collapsed the sub-grid offset or preserved it"
         ),
     ),
+    "_bypass_request_state": PhaseFieldSpec(
+        name="_bypass_request_state",
+        writer_stage="1.1",
+        reader_stages=(
+            "1.2",
+            "3.1",
+            "4.4",
+            "4.7",
+            "4.8",
+            "5.3",
+            "5.5",
+            "6.7",
+            "6.13",
+            "6.15a",
+            "6.18a",
+        ),
+        enforcement=FieldEnforcement.REQUIRE_WRITER,
+        why=(
+            "the request-helper seat record Stage 1.1 decides per section; the "
+            "stages that need a MARGIN loop before it is a station read its seat, "
+            "and Stage 6.18a seats it (bypass_requests.section_seats raises for a "
+            "section with requests before its Stage 1.1)"
+        ),
+    ),
     "_consumers_grid_snapped": PhaseFieldSpec(
         name="_consumers_grid_snapped",
         writer_stage="6.4",

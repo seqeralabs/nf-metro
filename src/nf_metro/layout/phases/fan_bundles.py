@@ -6,6 +6,11 @@ import math
 from collections import defaultdict, deque
 from collections.abc import Iterable, Iterator
 
+from nf_metro.layout.bypass_requests import (
+    SeatKind,
+    request_helper_ids,
+    section_seats,
+)
 from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
 )
@@ -1345,10 +1350,29 @@ def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> No
             else:
                 continue
             participants.sort(key=lambda s: (graph.stations[s].track, s))
-            n = len(participants)
-            offsets = _fan_offsets(n)
+            offsets = _column_fan_offsets(graph, participants)
             for sid, off in zip(participants, offsets):
                 graph.stations[sid].y = trunk_y + off * y_spacing
+
+
+def _column_fan_offsets(graph: MetroGraph, participants: list[str]) -> list[int]:
+    """Trunk-relative slots for a column fanned about its trunk, in order.
+
+    A bypass request's helper in the middle of the column carries the line
+    the trunk row is held for, so it takes that row and its column-mates
+    stack outward from it in order, leaving no row empty.  Otherwise the
+    symmetric :func:`_fan_offsets` hold.
+    """
+    n = len(participants)
+    helpers = request_helper_ids(graph)
+    middle = {(n - 1) // 2, n // 2}
+    on_trunk = next(
+        (i for i, sid in enumerate(participants) if sid in helpers and i in middle),
+        None,
+    )
+    if on_trunk is None:
+        return _fan_offsets(n)
+    return [i - on_trunk for i in range(n)]
 
 
 def _section_row_pitch(graph: MetroGraph, section_id: str, default: float) -> float:
@@ -1430,6 +1454,12 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
             if st is None or st.off_track:
                 continue
             cols[round(st.x, 3)].append(sid)
+        # Stage 1.1 seated a ROW loop's lane as one of the section's rows, so
+        # re-fanning a column about the trunk would split the rows it spans.
+        seats = section_seats(graph, section.id).values()
+        if any(seat.kind is SeatKind.ROW for seat in seats):
+            continue
+        looped = {seat.column_anchor for seat in seats}
 
         def _has_pred(sid: str) -> bool:
             return bool(graph.edges_to(sid))
@@ -1507,15 +1537,17 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
                 # The file is offset away from its producer, so an above-trunk
                 # file on an up-fanned branch protrudes past the row's top band
                 # and shifts the whole map off the trunk; fanning that branch
-                # down keeps the file within the section's existing band.
+                # down keeps the file within the section's existing band.  A
+                # branch with a request loop beside it holds its seated order:
+                # the loop's slot is taken, so its sibling cannot fan into it.
                 sides = [
                     _fork_offtrack_side(graph, section, p, anchor_y)
                     for p in participants
                 ]
-                if sides[0] == -1 or sides[1] == 1:
+                if (sides[0] == -1 or sides[1] == 1) and not looped & set(participants):
                     participants.reverse()
             scale = 0.5 if half else 1.0
-            offsets = _fan_offsets(n)
+            offsets = _column_fan_offsets(graph, participants)
             for sid, off in zip(participants, offsets):
                 graph.stations[sid].y = anchor_y + off * scale * pitch
                 if half:

@@ -544,7 +544,11 @@ def _section_trunk_info(
     section,
     offsets: dict[tuple[str, str], float],
 ) -> tuple[float, float, float] | None:
-    """Return ``(cy, y_min, y_max)`` of the trunk station, or ``None``."""
+    """Return ``(cy, y_min, y_max)`` of the trunk station, or ``None``.
+
+    A request helper draws its line's lane like a station, so one on the
+    trunk row carries the trunk there.
+    """
     port_ys = _section_lr_port_ys(graph, section)
     if not port_ys:
         return None
@@ -553,12 +557,13 @@ def _section_trunk_info(
     if not bundle:
         return None
     port_set = set(section.entry_ports) | set(section.exit_ports)
+    lanes = graph._bypass_request_state.helper_ids
     best: tuple[float, float, float, float] | None = None
     for sid in section.station_ids:
         if sid in port_set:
             continue
         st = graph.stations.get(sid)
-        if st is None or st.is_port or st.is_hidden:
+        if st is None or st.is_port or (st.is_hidden and sid not in lanes):
             continue
         lines = graph.station_lines(sid)
         if set(lines) != bundle:
