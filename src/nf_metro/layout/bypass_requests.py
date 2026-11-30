@@ -940,7 +940,11 @@ def _lane_slots(
     helper_id: str,
     lane_anchors: Mapping[str, str],
 ) -> float:
-    """The helper's signed lane count from its lane anchor: at most one slot."""
+    """The helper's signed lane count from its lane anchor: at most one slot.
+
+    A bypass is a whole-lane detour, so the seat's lane offset is capped at one
+    whole lane: :func:`_column_pitch` can return a fan pitch wider than a lane.
+    """
     gap = tracks[helper_id] - tracks[lane_anchors[helper_id]]
     return (1.0 if gap >= 0 else -1.0) * min(abs(gap), LINE_GAP)
 
