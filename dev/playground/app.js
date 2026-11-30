@@ -294,6 +294,9 @@ function initEditor() {
     },
   });
   editor.getInputField().setAttribute("aria-label", "Map source");
+  editor.on("beforeChange", (_, change) => {
+    if (change.update) takeEmbeddedEdits(change);
+  });
   editor.setValue(loadInitialSource());
   lastSavedSource = editor.getValue();
   loadHashMap();
@@ -596,7 +599,11 @@ function openEditsDocument(doc, name) {
     );
     return;
   }
-  replaceDocument(doc.source, `Opened ${name} with its hand edits`);
+  // The file's own edits win over any edits line in its source.
+  replaceDocument(
+    splitEmbeddedEdits(doc.source).source,
+    `Opened ${name} with its hand edits`,
+  );
   freeEdits = Array.isArray(doc.edits) ? doc.edits : [];
   editsAnchor = freeEdits;
   lastPlanKey = null;
@@ -2811,8 +2818,69 @@ function resetFreeEdits() {
   toast("Hand edits cleared");
 }
 
+// A saved map carries its hand edits as a last `%%metro edits:` line
+// (nf_metro.edits.embed). The editor never shows it; `freeEdits` holds them.
+const embeddedEditsLine = () => /^[ \t]*%%metro[ \t]+edits:[^\n]*(?:\n|$)/gm;
+
+function splitEmbeddedEdits(source) {
+  const lines = source.match(embeddedEditsLine());
+  if (!lines) return { source, payload: null };
+  const last = lines[lines.length - 1];
+  return {
+    source: source.replace(embeddedEditsLine(), "").trimEnd() + "\n",
+    payload: last.slice(last.indexOf(":") + 1).trim(),
+  };
+}
+
+async function encodeEmbeddedEdits(edits, { raw = false } = {}) {
+  const data = { nf_metro_version: nfMetroVersion, edits };
+  if (raw) return JSON.stringify({ version: EDITS_VERSION, ...data });
+  return `v${EDITS_VERSION}.${await b64urlEncodeGz(JSON.stringify(data))}`;
+}
+
+async function decodeEmbeddedEdits(payload) {
+  let data;
+  if (payload.startsWith("{")) {
+    data = JSON.parse(payload);
+    if (data?.version !== EDITS_VERSION)
+      throw new Error("unsupported edits version");
+  } else {
+    const dot = payload.indexOf(".");
+    if (payload.slice(0, dot) !== `v${EDITS_VERSION}`)
+      throw new Error("unsupported edits version");
+    data = JSON.parse(await b64urlDecodeGz(payload.slice(dot + 1)));
+  }
+  if (!data || !Array.isArray(data.edits)) throw new Error("not a changeset");
+  return data.edits;
+}
+
+async function sourceWithEdits(source, options) {
+  const body = splitEmbeddedEdits(source).source;
+  if (!freeEdits.length) return body;
+  const line = `%%metro edits: ${await encodeEmbeddedEdits(freeEdits, options)}`;
+  return `${body.trimEnd()}\n\n${line}\n`;
+}
+
+// Text entering the editor with an edits line (an opened file, a paste)
+// lands without it, and its changeset replaces the current hand edits.
+function takeEmbeddedEdits(change) {
+  const { source, payload } = splitEmbeddedEdits(change.text.join("\n"));
+  if (payload === null) return;
+  change.update(undefined, undefined, source.replace(/\n$/, "").split("\n"));
+  const generation = documentGeneration;
+  decodeEmbeddedEdits(payload).then(
+    (edits) => {
+      if (generation === documentGeneration)
+        setFreeEdits(edits, { record: false });
+    },
+    () => toast("This map's hand edits couldn't be read"),
+  );
+}
+
 // Edits target one map; a different document starts with none.
+let documentGeneration = 0;
 function discardFreeEdits() {
+  documentGeneration += 1;
   freeEdits = [];
   editsAnchor = null;
   pendingGestures = [];
@@ -2880,6 +2948,8 @@ function updateFreeEditStatus() {
   const fitted = canvasFitted();
   el("btn-fit-canvas").setAttribute("aria-pressed", String(fitted));
   el("btn-edits-download").disabled = !n;
+  el("btn-save-mmd-raw").disabled = !n;
+  el("btn-save-mmd").textContent = n ? "Map + edits" : "Map";
   const parts = [];
   if (n && editMode !== "free-edit")
     parts.push(`${plural(n, "hand edit")} applied.`);
@@ -4817,10 +4887,10 @@ function mapSlug(source = editor.getValue()) {
   );
 }
 
-function exportSourceFile() {
+async function exportSourceFile(options) {
   const source = editor.getValue();
   downloadBlob(
-    new Blob([source], { type: "text/plain" }),
+    new Blob([await sourceWithEdits(source, options)], { type: "text/plain" }),
     `${mapSlug(source)}.mmd`,
   );
   saveDraft();
@@ -4943,7 +5013,7 @@ async function compressedShareUrl(source = editor.getValue()) {
 // the path, so the recipient sees a placeholder.
 function logoShareNote() {
   return logoDirectivePaths().some((p) => logoFiles[p])
-    ? ". Uploaded logos are not in links (recipients see a same-size placeholder); Save → Map with hand edits keeps them."
+    ? ". Uploaded logos are not in links (recipients see a same-size placeholder); Save → Hand edits report keeps them."
     : "";
 }
 
@@ -4959,12 +5029,26 @@ async function shareLink() {
   }
 }
 
+// The clipboard item takes the text as a promise because encoding the edits
+// is async, and Safari only allows a clipboard write inside the click itself.
 async function copySource() {
+  const text = sourceWithEdits(editor.getValue());
+  const copied = freeEdits.length
+    ? "Source and hand edits copied to clipboard"
+    : "Source copied to clipboard";
   try {
-    await navigator.clipboard.writeText(editor.getValue());
-    toast("Source copied to clipboard");
+    const blob = text.then((t) => new Blob([t], { type: "text/plain" }));
+    await navigator.clipboard.write([
+      new ClipboardItem({ "text/plain": blob }),
+    ]);
+    toast(copied);
   } catch (_) {
-    toast("Copy failed — select all in the editor and copy manually");
+    try {
+      await navigator.clipboard.writeText(await text);
+      toast(copied);
+    } catch (_) {
+      toast("Copy failed — select all in the editor and copy manually");
+    }
   }
 }
 
@@ -5715,7 +5799,10 @@ function wireControls() {
     setMapSettingsOpen(!mapSettingsOpen),
   );
   el("btn-map-settings").setAttribute("aria-pressed", String(mapSettingsOpen));
-  el("btn-save-mmd").addEventListener("click", exportSourceFile);
+  el("btn-save-mmd").addEventListener("click", () => exportSourceFile());
+  el("btn-save-mmd-raw").addEventListener("click", () =>
+    exportSourceFile({ raw: true }),
+  );
   el("btn-edit-help").addEventListener("click", openHelp);
   el("help-close").addEventListener("click", closeHelp);
   document.querySelectorAll(".menu").forEach((menu) =>
