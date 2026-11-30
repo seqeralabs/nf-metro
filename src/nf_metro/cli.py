@@ -45,6 +45,11 @@ from nf_metro.edits import (
 )
 from nf_metro.edits.check import DEFAULT_TOLERANCE as DEFAULT_EDIT_TOLERANCE
 from nf_metro.edits.check import check_edits
+from nf_metro.edits.embed import (
+    decode_edits,
+    embedded_edits_payload,
+    strip_embedded_edits,
+)
 from nf_metro.edits.model import source_sha256
 from nf_metro.explain import build_explain, format_explain_json, format_explain_text
 from nf_metro.introspect import (
@@ -1236,8 +1241,11 @@ def render(
 
 def _render_edits(
     input_files: tuple[Path, ...], edits_file: Path | None
-) -> tuple[Edit, ...]:
-    """The hand edits a render applies: from ``--edits``, or an edits file input."""
+) -> tuple[Edit, ...] | None:
+    """The hand edits a render applies: from ``--edits``, or an edits file input.
+
+    ``None`` leaves each map's own ``%%metro edits:`` line to apply.
+    """
     embedded = [doc for path in input_files if (doc := _edits_document_at(path))]
     if embedded:
         if len(input_files) > 1 or edits_file is not None:
@@ -1247,7 +1255,7 @@ def _render_edits(
             )
         return embedded[0].edits
     if edits_file is None:
-        return ()
+        return None
     if len(input_files) > 1:
         raise click.UsageError("--edits can only be used with a single INPUT_FILE.")
     return _load_edits_for(edits_file, input_files[0])
@@ -1314,13 +1322,31 @@ def _read_edits_document(edits_file: Path) -> EditsDocument:
         raise click.ClickException(f"{edits_file}: {e}") from None
 
 
+def _check_edits_document(path: Path) -> EditsDocument:
+    """The edits document *path* holds, or the one its map's edits line makes."""
+    document = _edits_document_at(path)
+    if document is not None:
+        if not document.source:
+            raise click.ClickException(f"{path}: the file embeds no map source.")
+        return document
+    source = path.read_text(encoding="utf-8")
+    payload = embedded_edits_payload(source)
+    if payload is None:
+        raise click.ClickException(f"{path}: the map has no %%metro edits: line.")
+    try:
+        embedded = decode_edits(payload)
+    except EditsFormatError as e:
+        raise click.ClickException(f"{path}: %%metro edits: {e}") from None
+    return dataclasses.replace(embedded, source=strip_embedded_edits(source))
+
+
 def _load_edits_for(edits_file: Path, source: Path) -> tuple[Edit, ...]:
     """Read an edits file, warning when it was made for other source or engine."""
     document = _read_edits_document(edits_file)
     warnings_: list[str] = []
-    if document.source and document.source_sha256 != source_sha256(
-        source.read_text(encoding="utf-8")
-    ):
+    if document.source and source_sha256(
+        strip_embedded_edits(document.source)
+    ) != source_sha256(strip_embedded_edits(source.read_text(encoding="utf-8"))):
         warnings_.append(
             f"{edits_file} was made for a different version of {source.name}; "
             "edits whose targets are gone are skipped."
@@ -1426,7 +1452,7 @@ def _render_one(
     quiet: bool,
     graph: MetroGraph | None = None,
     parsed: MetroGraph | None = None,
-    edits: tuple[Edit, ...] = (),
+    edits: tuple[Edit, ...] | None = None,
 ) -> None:
     # Applied here rather than in either caller, so `render` and `render-many`
     # both get it; `render`'s graph cache keys on the same predicate, so a
@@ -1559,7 +1585,7 @@ def _render_one_unsafe(
     quiet: bool,
     graph: MetroGraph | None = None,
     parsed: MetroGraph | None = None,
-    edits: tuple[Edit, ...] = (),
+    edits: tuple[Edit, ...] | None = None,
 ) -> None:
     error_prefix = _error_prefix(input_file, quiet)
     # PNG renders through the SVG backend and is rasterised afterward; every
@@ -2112,16 +2138,16 @@ def explain(
 def check_edits_cmd(
     edits_file: Path, source_dir: Path | None, tolerance: float, as_json: bool
 ) -> None:
-    """Check whether the current engine reproduces a playground edits file.
+    """Check whether the current engine reproduces a map's hand edits.
 
-    Renders the map embedded in EDITS_FILE with no edits applied and reports,
+    EDITS_FILE is a playground edits file ([code]*.edits.json[/]) or a map
+    whose last line holds its hand edits ([code]%%metro edits:[/]). Renders
+    the map with no edits applied and reports,
     for each hand edit, how far the engine's own layout is from where the user
     put that target. Use it to measure a layout change against the edits users
     made to work around the engine.
     """
-    document = _read_edits_document(edits_file)
-    if not document.source:
-        raise click.ClickException(f"{edits_file}: the file embeds no map source.")
+    document = _check_edits_document(edits_file)
     options = document.render_options
     layout_options = options.get("layout_options")
     theme = str(options.get("theme") or "") or None

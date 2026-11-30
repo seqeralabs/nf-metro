@@ -176,6 +176,7 @@ The directives `_apply_directive` recognizes:
 | `group:`                                                                | annotative caption spanning stations                                                                |
 | `marker:` / `marker_legend:`                                            | per-station marker shape/fill styling and its legend caption                                        |
 | `file:` / `files:` / `dir:`                                             | terminus file-icon designation                                                                      |
+| `edits:`                                                                | hand edits from the playground, decoded onto `MetroGraph.hand_edits` (`nf_metro.edits.embed`)       |
 
 `entry:` and `exit:` do **not** create `Port` objects at parse time.
 `_parse_port_hint` records them on the `Section` as `entry_hints` and `exit_hints`, each a `(side, [line_ids])` list.

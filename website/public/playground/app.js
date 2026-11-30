@@ -294,6 +294,9 @@ function initEditor() {
     },
   });
   editor.getInputField().setAttribute("aria-label", "Map source");
+  editor.on("beforeChange", (_, change) => {
+    if (change.update) takeEmbeddedEdits(change);
+  });
   editor.setValue(loadInitialSource());
   lastSavedSource = editor.getValue();
   loadHashMap();
@@ -596,7 +599,11 @@ function openEditsDocument(doc, name) {
     );
     return;
   }
-  replaceDocument(doc.source, `Opened ${name} with its hand edits`);
+  // The file's own edits win over any edits line in its source.
+  replaceDocument(
+    splitEmbeddedEdits(doc.source).source,
+    `Opened ${name} with its hand edits`,
+  );
   freeEdits = Array.isArray(doc.edits) ? doc.edits : [];
   editsAnchor = freeEdits;
   lastPlanKey = null;
@@ -2811,8 +2818,68 @@ function resetFreeEdits() {
   toast("Hand edits cleared");
 }
 
+// A saved map carries its hand edits as a last `%%metro edits:` line
+// (nf_metro.edits.embed). The editor never shows it; `freeEdits` holds them.
+const embeddedEditsLine = () => /^[ \t]*%%metro[ \t]+edits:[^\n]*(?:\n|$)/gm;
+
+function splitEmbeddedEdits(source) {
+  const lines = source.match(embeddedEditsLine());
+  if (!lines) return { source, payload: null };
+  const last = lines[lines.length - 1];
+  return {
+    source: source.replace(embeddedEditsLine(), "").trimEnd() + "\n",
+    payload: last.slice(last.indexOf(":") + 1).trim(),
+  };
+}
+
+async function encodeEmbeddedEdits(edits) {
+  const data = JSON.stringify({ nf_metro_version: nfMetroVersion, edits });
+  return `v${EDITS_VERSION}.${await b64urlEncodeGz(data)}`;
+}
+
+async function decodeEmbeddedEdits(payload) {
+  let data;
+  if (payload.startsWith("{")) {
+    data = JSON.parse(payload);
+    if (data?.version !== EDITS_VERSION)
+      throw new Error("unsupported edits version");
+  } else {
+    const dot = payload.indexOf(".");
+    if (payload.slice(0, dot) !== `v${EDITS_VERSION}`)
+      throw new Error("unsupported edits version");
+    data = JSON.parse(await b64urlDecodeGz(payload.slice(dot + 1)));
+  }
+  if (!data || !Array.isArray(data.edits)) throw new Error("not a changeset");
+  return data.edits;
+}
+
+async function sourceWithEdits(source) {
+  const body = splitEmbeddedEdits(source).source;
+  if (!freeEdits.length) return body;
+  const line = `%%metro edits: ${await encodeEmbeddedEdits(freeEdits)}`;
+  return `${body.trimEnd()}\n\n${line}\n`;
+}
+
+// Text entering the editor with an edits line (an opened file, a paste)
+// lands without it, and its changeset replaces the current hand edits.
+function takeEmbeddedEdits(change) {
+  const { source, payload } = splitEmbeddedEdits(change.text.join("\n"));
+  if (payload === null) return;
+  change.update(undefined, undefined, source.replace(/\n$/, "").split("\n"));
+  const generation = documentGeneration;
+  decodeEmbeddedEdits(payload).then(
+    (edits) => {
+      if (generation === documentGeneration)
+        setFreeEdits(edits, { record: false });
+    },
+    () => toast("This map's hand edits couldn't be read"),
+  );
+}
+
 // Edits target one map; a different document starts with none.
+let documentGeneration = 0;
 function discardFreeEdits() {
+  documentGeneration += 1;
   freeEdits = [];
   editsAnchor = null;
   pendingGestures = [];
@@ -4817,10 +4884,10 @@ function mapSlug(source = editor.getValue()) {
   );
 }
 
-function exportSourceFile() {
+async function exportSourceFile() {
   const source = editor.getValue();
   downloadBlob(
-    new Blob([source], { type: "text/plain" }),
+    new Blob([await sourceWithEdits(source)], { type: "text/plain" }),
     `${mapSlug(source)}.mmd`,
   );
   saveDraft();
@@ -4943,7 +5010,7 @@ async function compressedShareUrl(source = editor.getValue()) {
 // the path, so the recipient sees a placeholder.
 function logoShareNote() {
   return logoDirectivePaths().some((p) => logoFiles[p])
-    ? ". Uploaded logos are not in links (recipients see a same-size placeholder); Save → Map with hand edits keeps them."
+    ? ". Uploaded logos are not in links (recipients see a same-size placeholder); Save → Hand edits report keeps them."
     : "";
 }
 

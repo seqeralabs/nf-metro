@@ -48,6 +48,9 @@ const NEXTFLOW_ICON =
 // given entirely as data: URIs renders, so it is kept.
 const LOGO_LINE = /^[ \t]*%%metro[ \t]+logo[ \t]*:(.*)(?:\r?\n|$)/gim;
 
+// A map with hand edits (`%%metro edits:`) opens in Free edit, where they show.
+const EDITS_LINE = /^[ \t]*%%metro[ \t]+edits:/m;
+
 /** @param {string} code */
 function playgroundUrl(code) {
   const source = code.replace(LOGO_LINE, (line, value) =>
@@ -58,7 +61,8 @@ function playgroundUrl(code) {
       ? line
       : "",
   );
-  return `${base}playground/#mmd=${Buffer.from(source).toString("base64url")}`;
+  const mode = EDITS_LINE.test(source) ? "?mode=free-edit" : "";
+  return `${base}playground/${mode}#mmd=${Buffer.from(source).toString("base64url")}`;
 }
 
 // The playground's scripts and stylesheet are plain files in public/, served

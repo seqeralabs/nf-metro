@@ -187,7 +187,9 @@ A flag given an out-of-range value exits with an error, while the equivalent `%%
 
 ### Hand edits
 
-A **Map with hand edits** file saved from the playground carries its map, so it renders on its own:
+A map saved from the playground keeps its hand edits on its last line (`%%metro edits:`). `nf-metro render map.mmd` applies them, with no option needed.
+
+A **Hand edits report** (`.edits.json`) carries its map, so it renders on its own:
 
 ```bash frame="terminal"
 nf-metro render map.edits.json
@@ -195,7 +197,7 @@ nf-metro render map.edits.json
 
 This writes `map.svg` unless the map declares its outputs. It uses the theme and layout options the edits were made with, unless you set them on the command line.
 
-To keep the `.mmd` as the source in a repo, render it and apply the edits file with `--edits`:
+`--edits` applies an edits file to a map instead of the map's own edits:
 
 | Option         | Default | Description                                                                                                                                                                                                                           |
 | -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -526,7 +528,7 @@ nf-metro check-mapping [OPTIONS] INPUT_FILE
 ## `nf-metro check-edits`
 
 Measure how close the current engine gets to a user's hand edits.
-It renders the map inside an edits file without the edits, using the file's theme and options.
+It renders the map without the edits, from a map with a `%%metro edits:` line or from an edits file (with the file's theme and options).
 For each edit it reports how far the engine's layout is from the user's, in pixels, or in lanes out of place for a bundle.
 Use it to test a layout change; see [Hand edits](/nf-metro/dev/free_edit/).
 

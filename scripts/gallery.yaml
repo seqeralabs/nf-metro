@@ -102,6 +102,14 @@ gallery:
     description:
       "Terminus icon variants with multiline captions: single-sheet `%%metro file:`, stacked `%%metro files:`
       for multiplicity, the `%%metro dir:` folder, and the optional `| banner` format strip."
+  - id: hand_edits
+    source_dir: examples
+    category: Feature Showcase
+    description:
+      "Hand edits saved in the map: the legend was dragged under Reporting and the canvas fitted
+      in the playground's Free edit mode, and **Save → Map (.mmd)** wrote them as the last line
+      (`%%metro edits:`). `nf-metro render` and the docs site apply them with no extra options.
+      See [Hand edits](/nf-metro/dev/free_edit/)."
   - id: file_node_with_outgoing_edge
     source_dir: examples/topologies
     category: Feature Showcase

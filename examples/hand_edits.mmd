@@ -1,0 +1,23 @@
+%%metro title: Hand edits
+%%metro line: dna | DNA | #2db572
+%%metro line: rna | RNA | #e8732a
+
+graph LR
+    subgraph prep [Preprocessing]
+        fastqc[FastQC]
+        trim[Trimming]
+        fastqc -->|dna,rna| trim
+    end
+    subgraph align [Alignment]
+        bwa[BWA]
+        star[STAR]
+    end
+    subgraph report [Reporting]
+        multiqc[MultiQC]
+    end
+    trim -->|dna| bwa
+    trim -->|rna| star
+    bwa -->|dna| multiqc
+    star -->|rna| multiqc
+
+%%metro edits: v1.H4sIAAAAAAAAEz2MQQrDIBRE7_LXEmzSUupViohtxiIkWr7GTfDudWHdDW9m3knBmR2Zoyng5GMgRcskJ0mCsPqcSD1Pit-G91hgNnwQ1lb2oGiQF1xktP0ixXyVWpB1GdzAbb6Ly0PqKrrK-WzeNhSb2q8HRYP8Tc5uCUOT-UDV9QehmysoswAAAA

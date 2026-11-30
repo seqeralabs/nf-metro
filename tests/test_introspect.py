@@ -46,6 +46,7 @@ def test_info_has_all_top_level_keys(fixture: str) -> None:
         "stations",
         "ports",
         "junctions",
+        "hand_edits",
         "section_dag",
         "layout",
     }

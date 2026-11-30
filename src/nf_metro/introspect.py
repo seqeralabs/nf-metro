@@ -326,6 +326,7 @@ def build_info(
         "stations": stations,
         "ports": ports,
         "junctions": sorted(graph.junctions),
+        "hand_edits": [{"op": e.op, "target": e.target} for e in graph.hand_edits],
         "section_dag": {"edges": dag_edges},
         "layout": {
             "fold_threshold_provenance": _decision_info(
@@ -411,6 +412,8 @@ def _info_summary(info: dict[str, Any]) -> dict[str, Any]:
         }
         for sec in info["sections"]
     ]
+    if info["hand_edits"]:
+        summary["hand_edits"] = len(info["hand_edits"])
     return summary
 
 

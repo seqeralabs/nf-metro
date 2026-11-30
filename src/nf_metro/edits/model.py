@@ -435,6 +435,20 @@ def edit_from_json(data: Mapping[str, Any]) -> Edit:
     return edit
 
 
+def check_version(version: object) -> None:
+    """Raise :class:`EditsFormatError` unless *version* is the one this reads."""
+    if version != VERSION:
+        raise EditsFormatError(
+            f"unsupported edits version {version!r}; "
+            f"this nf-metro reads version {VERSION}"
+        )
+
+
+def edits_to_json_list(edits: Iterable[Edit]) -> list[dict[str, Any]]:
+    """Return *edits* in canonical form as JSON edits."""
+    return [edit_to_json(edit) for edit in canonicalize(edits)]
+
+
 def source_sha256(source: str) -> str:
     """Return the digest an edits document uses to name its source."""
     return hashlib.sha256(source.encode("utf-8")).hexdigest()
@@ -469,7 +483,7 @@ class EditsDocument:
             "render_options": dict(self.render_options),
             "comment": self.comment,
             "baseline": dict(self.baseline),
-            "edits": [edit_to_json(edit) for edit in canonicalize(self.edits)],
+            "edits": edits_to_json_list(self.edits),
             "result": dict(self.result),
             **({"files": dict(self.files)} if self.files else {}),
         }
@@ -483,11 +497,7 @@ class EditsDocument:
             raise EditsFormatError(
                 f"not an nf-metro edits file (format {data.get('format')!r})"
             )
-        if data.get("version") != VERSION:
-            raise EditsFormatError(
-                f"unsupported edits version {data.get('version')!r}; "
-                f"this nf-metro reads version {VERSION}"
-            )
+        check_version(data.get("version"))
         raw_edits = data.get("edits", [])
         if not isinstance(raw_edits, list):
             raise EditsFormatError("'edits' must be a list")

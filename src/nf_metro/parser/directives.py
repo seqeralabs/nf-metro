@@ -103,6 +103,17 @@ def _dir_mode(value: str, graph: MetroGraph) -> None:
     graph.mode = mode
 
 
+def _dir_edits(value: str, graph: MetroGraph) -> None:
+    from nf_metro.edits.embed import DIRECTIVE, decode_edits
+    from nf_metro.edits.model import EditsFormatError
+
+    try:
+        graph.hand_edits = decode_edits(value).edits
+    except EditsFormatError as e:
+        _warn_directive(DIRECTIVE, f"ignoring the hand edits: {e}")
+        graph.hand_edits = ()
+
+
 def _dir_logo(value: str, graph: MetroGraph) -> None:
     if "|" in value:
         parts = _split_fields(value)
@@ -737,6 +748,7 @@ _GLOBAL_DIRECTIVE_HANDLERS.update(
         "style": _dir_style,
         "mode": _dir_mode,
         "logo": _dir_logo,
+        "edits": _dir_edits,
         "output": _dir_output,
         "line": _dir_line,
         "off_track": _dir_off_track,
