@@ -444,7 +444,9 @@ graph LR
     assert any(is_converge_junction(edge.target) for edge in internal_path)
 
 
-def test_repeated_bypasses_record_every_parallel_resolved_path() -> None:
+def test_repeated_bypasses_record_one_chained_path_per_skipping_edge() -> None:
+    """A connector skipping several columns resolves as one path that steps
+    through one helper per skipped column, in column order."""
     graph = _parse(
         """\
 %%metro line: red | Red | #f00
@@ -472,16 +474,19 @@ graph LR
     connector_id = topology.connectors[0].id
     paths = _resolved_paths_by_id(graph)[connector_id]
 
-    assert len(paths) == 3
-    assert {path[0].target for path in paths} == {
+    assert len(paths) == 1
+    (path,) = paths
+    assert path[0].source == "p"
+    assert path[-1].target == "z"
+    assert all(left.target == right.source for left, right in zip(path, path[1:]))
+    assert [edge.target for edge in path if is_bypass_v(edge.target)] == [
         "__bypass_a_p_1",
         "__bypass_b_p_2",
         "__bypass_q_p_3",
-    }
-    for path in paths:
-        assert path[0].source == "p"
-        assert path[-1].target == "z"
-        assert all(left.target == right.source for left, right in zip(path, path[1:]))
+    ]
+    assert sorted(
+        station_id for station_id in graph.stations if is_bypass_v(station_id)
+    ) == ["__bypass_a_p_1", "__bypass_b_p_2", "__bypass_q_p_3"]
 
 
 def test_route_topology_query_reverse_maps_duplicate_connectors_in_order() -> None:

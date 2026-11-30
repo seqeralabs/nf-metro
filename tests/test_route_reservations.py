@@ -161,9 +161,9 @@ EXPECTED_RESERVATION_CLAIMS = {
         (22, 3),
     ),
     "stacked_collector_fanin.mmd": (
-        *((rank, 1) for rank in (195, 197, 199, 209, 210, 211)),
-        *((rank, 2) for rank in (195, 197, 199, 201, 203, *range(205, 215))),
-        *((rank, 3) for rank in (195, 197, 199, 201, 203, *range(205, 215))),
+        *((rank, 1) for rank in (198, 200, 202, 212, 213, 214)),
+        *((rank, 2) for rank in (198, 200, 202, 204, 206, *range(208, 218))),
+        *((rank, 3) for rank in (198, 200, 202, 204, 206, *range(208, 218))),
     ),
 }
 
@@ -272,7 +272,7 @@ def test_reportho_preserves_the_full_authored_corridor() -> None:
     assert realised.coordinate == pytest.approx(492.0)
     assert realised.longitudinal_axis.value == "x"
     assert realised.longitudinal_start == pytest.approx(356.0)
-    assert realised.longitudinal_end == pytest.approx(2314.0)
+    assert realised.longitudinal_end == pytest.approx(2034.0)
     assert realised.region_start == pytest.approx(466.0)
     assert realised.region_end == pytest.approx(544.0)
     assert realised.available_width == pytest.approx(78.0)
