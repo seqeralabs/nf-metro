@@ -67,3 +67,30 @@ def test_a_moved_marker_is_a_change(tmp_path: Path) -> None:
     assert match is not None
     moved = svg.replace(match.group(0), match.group(0).replace(match.group(1), "1.5"))
     assert _comparable(tmp_path, "a.svg", svg) != _comparable(tmp_path, "b.svg", moved)
+
+
+def test_debug_label_fills_are_the_renderer_debug_colours() -> None:
+    from build_render_diff import DEBUG_LABEL_FILLS
+
+    from nf_metro.render import constants
+
+    assert set(DEBUG_LABEL_FILLS) == {
+        constants.DEBUG_ENTRY_PORT_COLOR,
+        constants.DEBUG_EXIT_PORT_COLOR,
+        constants.DEBUG_HIDDEN_STATION_COLOR,
+    }
+
+
+def test_a_caption_change_is_a_change(tmp_path: Path) -> None:
+    source = MAP.read_text()
+
+    def captioned(text: str) -> str:
+        return render_string(
+            f"%%metro caption: {text}\n" + source,
+            config=RenderConfig(debug=True),
+            source_dir=str(MAP.parent),
+        )
+
+    assert _comparable(tmp_path, "a.svg", captioned("Panel (left)")) != _comparable(
+        tmp_path, "b.svg", captioned("Figure (left)")
+    )
