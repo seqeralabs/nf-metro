@@ -31,7 +31,7 @@ from nf_metro.layout.geometry import lanes_run_along_y, segment_intersects_bbox
 from nf_metro.layout.ordering import _seat_contender
 from nf_metro.layout.phases._common import _station_marker_bbox
 from nf_metro.layout.routing import compute_station_offsets
-from nf_metro.parser.model import MetroGraph
+from nf_metro.parser.model import MetroGraph, is_bypass_v
 from nf_metro.render.validate import drawn_segments, parse_route_polylines
 
 TOPOLOGIES = Path(__file__).parent.parent / "examples" / "topologies"
@@ -518,7 +518,11 @@ def test_contender_lines_to_one_join_share_a_row(orientation: Orientation) -> No
         _oriented(_BUNDLE_TO_ONE_JOIN, orientation)
     )
     assert not downgrades, downgrades
-    helpers = [st for sid, st in graph.stations.items() if "_n6_" in sid]
+    helpers = [
+        graph.stations[sid]
+        for sid in {e.target for e in graph.edges if e.line_id in {"l1", "l2"}}
+        if is_bypass_v(sid)
+    ]
     spots = {(round(st.x), round(st.y)) for st in helpers}
     assert 2 * len(spots) == len(helpers), (
         f"'n6' lines split across rows: {sorted(spots)}"

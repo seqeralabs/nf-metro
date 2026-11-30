@@ -23,7 +23,6 @@ So a signature is split in two:
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 
 from orientation_transform import Orientation
@@ -31,20 +30,22 @@ from orientation_transform import Orientation
 from nf_metro.layout.geometry import AxisFrame, perpendicular_port_sides
 from nf_metro.parser.model import MetroGraph, PortSide, Section
 
-_PORT_ID = re.compile(
-    r"^(?P<section>.+)__(?P<kind>entry|exit)_(?P<side>\w+)_(?P<n>\d+)$"
-)
-
 
 # Ports are named for the side they land on, so the same port carries a
-# different id in each orientation.  The trailing counter is assigned in edge
-# order, which the transform leaves alone, so re-keying on it is a bijection.
-def port_key(port_id: str) -> str:
-    """A port id with its side token removed, stable across orientations."""
-    m = _PORT_ID.match(port_id)
-    if m is None:
-        return port_id
-    return f"{m['section']}__{m['kind']}_{m['n']}"
+# different id in each orientation.  Ports are created in edge order, which
+# the transform leaves alone, so a port's rank among its section's entry (or
+# exit) ports pairs it with its image.
+def port_keys(graph: MetroGraph) -> dict[str, str]:
+    """Map each port id to a key that is stable across orientations."""
+    seen: dict[tuple[str, bool], int] = {}
+    keys: dict[str, str] = {}
+    for port in graph.ports.values():
+        group = (port.section_id, port.is_entry)
+        rank = seen.get(group, 0)
+        seen[group] = rank + 1
+        kind = "entry" if port.is_entry else "exit"
+        keys[port.id] = f"{port.section_id}__{kind}#{rank}"
+    return keys
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,7 @@ def _frame(section: Section) -> AxisFrame:
 def ordinal_signature(graph: MetroGraph) -> dict[str, SectionOrdinals]:
     """Per-section text-free ordinals: flow ranks, lanes, port sides, grid cell."""
     out: dict[str, SectionOrdinals] = {}
+    keys = port_keys(graph)
     for sid, section in graph.sections.items():
         stations = tuple(
             sorted(
@@ -74,7 +76,7 @@ def ordinal_signature(graph: MetroGraph) -> dict[str, SectionOrdinals]:
         )
         ports = tuple(
             sorted(
-                (port_key(p.id), p.side.value, p.is_entry)
+                (keys[p.id], p.side.value, p.is_entry)
                 for p in graph.ports.values()
                 if p.section_id == sid
             )
@@ -157,6 +159,7 @@ def _flow_extent(graph: MetroGraph, section: Section) -> tuple[float, float] | N
 def relational_signature(graph: MetroGraph) -> RelationalSignature:
     """Constant-driven clearances and boolean edge/order relationships."""
     ports: dict[str, PortRelation] = {}
+    keys = port_keys(graph)
     for port in graph.ports.values():
         section = graph.sections.get(port.section_id)
         if section is None:
@@ -177,7 +180,7 @@ def relational_signature(graph: MetroGraph) -> RelationalSignature:
             # reading as behind it through float noise.
             precedes = here <= first + 0.5
             follows = here >= last - 0.5
-        ports[port_key(port.id)] = PortRelation(
+        ports[keys[port.id]] = PortRelation(
             side=port.side.value,
             is_entry=port.is_entry,
             is_perpendicular=port.side in perpendicular_port_sides(section.direction),
