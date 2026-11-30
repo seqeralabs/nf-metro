@@ -626,6 +626,9 @@ def test_trying_another_theme_and_back_restores_the_edits():
         '[{"op":"move_station","station":"a","before":[1,2],"after":[NaN,2]}]}',
         '{"format":"nf-metro-edits","version":1,"source":"x","edits":'
         '[{"op":"move_station","station":"a","before":[1,2],"after":[true,2]}]}',
+        '{"format":"nf-metro-edits","version":1,"source":"x","edits":'
+        '[{"op":"bundle_order","bundle":"a->b","before":["a","b","a"],'
+        '"after":["b","a","a"]}]}',
     ],
 )
 def test_malformed_edits_files_raise_a_format_error(body):
