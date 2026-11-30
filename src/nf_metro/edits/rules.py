@@ -255,7 +255,7 @@ def shifted_segment(
     head_anchor: tuple[Point, list[Point]] | None = None
     if index == 0 and free_ends[0]:
         head = [moved_a]
-    elif index > 0 and (slid := _slid(pts[index - 1], a, moved_a, u)):
+    elif index > 0 and (slid := _slid(pts[index - 1], a, moved_a, u)) is not None:
         head = [*pts[:index], *slid]
     elif index == 0:
         head = _jog_from(a, u, off)
@@ -267,7 +267,9 @@ def shifted_segment(
     tail_anchor: tuple[Point, list[Point]] | None = None
     if index + 1 == last and free_ends[1]:
         tail = [moved_b]
-    elif index + 1 < last and (slid := _slid(pts[index + 2], b, moved_b, u)):
+    elif (
+        index + 1 < last and (slid := _slid(pts[index + 2], b, moved_b, u)) is not None
+    ):
         tail = [*slid, *pts[index + 2 :]]
     elif index + 1 == last:
         tail = _jog_from(b, (-u[0], -u[1]), off)[::-1]
@@ -331,13 +333,18 @@ def _connector(fixed: Point, moved: Point, u: Point) -> list[Point] | None:
 
 
 def _slid(other: Point, vertex: Point, moved: Point, u: Point) -> list[Point] | None:
-    """Slide *vertex* along its segment from *other* onto the moved line."""
+    """Slide *vertex* along its segment from *other* onto the moved line.
+
+    Empty when the slide lands on *other*, so the segment folds away.
+    """
     w = (vertex[0] - other[0], vertex[1] - other[1])
     denom = u[0] * w[1] - u[1] * w[0]
     if abs(denom) < 1e-9:
         return [moved]
     t = ((other[0] - moved[0]) * w[1] - (other[1] - moved[1]) * w[0]) / denom
     p = (moved[0] + t * u[0], moved[1] + t * u[1])
+    if math.dist(p, other) < _AXIS_EPS:
+        return []
     if (p[0] - other[0]) * w[0] + (p[1] - other[1]) * w[1] <= 0:
         return None
     return [p]

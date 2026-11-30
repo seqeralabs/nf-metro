@@ -36,6 +36,7 @@ from nf_metro.edits.apply import _merged_lane_order, moved_endpoint, rebase_and_
 from nf_metro.edits.check import check_edits, polyline_distance
 from nf_metro.edits.geometry import engine_values, lane_order
 from nf_metro.edits.model import points_close
+from nf_metro.edits.rules import normalize, shifted_segment
 from nf_metro.layout.constants import DIAGONAL_RUN
 from nf_metro.render.plan import bundle_members, route_ids
 from nf_metro.render.svg import build_render_plan, emit_render_plan, render_svg
@@ -250,6 +251,20 @@ def test_a_straight_run_whose_end_moves_off_axis_gets_an_s_transition():
     assert end == (100.0, 20.0)
     assert y0 == y1 == 0.0 and y2 == 20.0
     assert abs(x2 - x1) == pytest.approx(DIAGONAL_RUN)
+
+
+def test_levelling_the_floor_of_a_u_straightens_the_line():
+    u = [
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (70.0, 40.0),
+        (130.0, 40.0),
+        (170.0, 0.0),
+        (200.0, 0.0),
+    ]
+    levelled = shifted_segment(u, 2, (0.0, -40.0), (False, False))
+    assert levelled is not None
+    assert normalize(levelled) == [(0.0, 0.0), (200.0, 0.0)]
 
 
 def test_route_shape_replaces_the_polyline(plan, geo):
