@@ -465,6 +465,19 @@ def test_a_chain_round_clear_columns_is_one_needless_detour() -> None:
     assert len(needless) == 1
 
 
+def test_marker_box_in_a_tb_section_sits_on_the_drawn_side() -> None:
+    """Every line of the bundle strikes mosdepth, the box tracking the -X lanes."""
+    path = FIXTURES / "regressions" / "cross_column_perp_entry_overflow.mmd"
+    graph = _fixture_graph(path)
+    routes, offsets = _routed(graph)
+    struck = {
+        v.line_id
+        for v in check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
+        if v.station_id == "mosdepth"
+    }
+    assert struck == {"germline", "tumor_only", "somatic"}
+
+
 # ---------------------------------------------------------------------------
 # Registration and the witness list's own integrity
 # ---------------------------------------------------------------------------
