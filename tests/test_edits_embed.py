@@ -22,6 +22,7 @@ from nf_metro.edits import (
     EditsDocument,
     EditsFormatError,
     MoveStationEdit,
+    edit_to_json,
     snapshot_geometry,
 )
 from nf_metro.edits.embed import (
@@ -215,12 +216,23 @@ def test_the_playground_engine_plan_ignores_the_maps_edits(edited_map, n4):
 def test_the_example_saved_by_the_playground_renders_its_edits():
     source = (EXAMPLES / "hand_edits.mmd").read_text()
     graph = prepare_graph(source)
-    assert [e.op for e in graph.hand_edits] == ["move_legend", "fit_canvas"]
-    legend = graph.hand_edits[0]
+    edits = {e.op: e for e in graph.hand_edits}
+    assert {"move_section", "move_legend", "fit_canvas"} <= set(edits)
     result = render_graph_result(graph, resolve_theme(graph, None), RenderConfig())
     assert result.edit_report is not None and not result.edit_report.skipped
-    drawn = snapshot_geometry(result.plan)["legends"]["legend"]
-    assert (drawn["x"], drawn["y"]) == pytest.approx(legend.after)
+    drawn = snapshot_geometry(result.plan)
+    section = edits["move_section"]
+    drop = section.after[1] - section.before[1]
+    stations = drawn["stations"]
+    assert stations["multiqc"]["y"] - stations["trim"]["y"] == pytest.approx(drop)
+    # The fitted canvas shifts every drawn position by the same offset.
+    shift = (
+        drawn["sections"][section.section]["bbox"]["x"] - section.after[0],
+        drawn["sections"][section.section]["bbox"]["y"] - section.after[1],
+    )
+    legend = drawn["legends"]["legend"]
+    expected = edits["move_legend"].after
+    assert (legend["x"] - shift[0], legend["y"] - shift[1]) == pytest.approx(expected)
 
 
 # --------------------------------------------------------------------------
@@ -241,6 +253,44 @@ def test_cli_render_applies_the_maps_own_edits(tmp_path, edited_map):
         result = runner.invoke(cli, ["render", str(mmd), "-o", str(out)])
         assert result.exit_code == 0, result.output
     assert plain.read_text() != edited.read_text()
+
+
+def test_cli_render_no_edits_draws_the_engines_layout(tmp_path, edited_map):
+    plain, bare = tmp_path / "plain.svg", tmp_path / "bare.svg"
+    runner = CliRunner()
+    for source, out, flags in ((MAP, plain, []), (edited_map, bare, ["--no-edits"])):
+        mmd = _write(tmp_path, source)
+        result = runner.invoke(cli, ["render", str(mmd), "-o", str(out), *flags])
+        assert result.exit_code == 0, result.output
+    assert plain.read_text() == bare.read_text()
+
+
+def test_cli_render_no_edits_refuses_an_edits_file(tmp_path, edited_map, move):
+    mmd = _write(tmp_path, edited_map)
+    edits = tmp_path / "map.edits.json"
+    edits.write_text(json.dumps({"edits": [edit_to_json(move)]}))
+    result = CliRunner().invoke(
+        cli, ["render", str(mmd), "--edits", str(edits), "--no-edits"]
+    )
+    assert result.exit_code != 0
+    assert "--no-edits" in result.output
+
+
+def test_render_many_no_edits_draws_the_engines_layout(tmp_path, edited_map):
+    plain, bare = tmp_path / "plain.svg", tmp_path / "bare.svg"
+    jobs = [
+        {"input": str(_write(tmp_path, MAP, "plain.mmd")), "output": str(plain)},
+        {
+            "input": str(_write(tmp_path, edited_map, "edited.mmd")),
+            "output": str(bare),
+            "no_edits": True,
+        },
+    ]
+    manifest = tmp_path / "jobs.json"
+    manifest.write_text(json.dumps(jobs))
+    result = CliRunner().invoke(cli, ["render-many", str(manifest)])
+    assert result.exit_code == 0, result.output
+    assert plain.read_text() == bare.read_text()
 
 
 def test_cli_check_edits_reads_the_maps_edits_line(tmp_path, edited_map):

@@ -29,12 +29,16 @@ history.
   `%%metro edits:` line at the end. `nf-metro render`, `render-many` and the
   docs site's `<Metro>` embeds apply them with no extra options, and
   **Open** reads them back. **Save → Map + edits (uncompressed)** writes
-  the line as uncompressed JSON, and **Copy** includes the line.
+  the line as uncompressed JSON, and **Copy** includes the line. The source
+  pane shows the line read-only under the map, updated as you edit, and a
+  `<Metro>` embed of a map with edits adds a **Without edits** tab.
 - **Save → Hand edits report** writes one `.edits.json` file with
   the map, its net edits, both layouts and any uploaded logos, to attach to a
   layout report. **Open** reads it back.
 - `nf-metro render map.edits.json` renders an edits file.
-  `nf-metro render --edits FILE` applies one to a map.
+  `nf-metro render --edits FILE` applies one to a map, and
+  `nf-metro render --no-edits` (`no_edits` in `render-many`) ignores the map's
+  own edits line.
   `nf-metro check-edits FILE` reports which edits the engine reproduces, from
   an edits file or a map with a `%%metro edits:` line.
 - Playground grid dragging: in Select mode, drag a section to another grid

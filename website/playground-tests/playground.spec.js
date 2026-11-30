@@ -1283,6 +1283,29 @@ test("the edits document carries source, baseline and the canonical changeset", 
   await page.locator('.mode-btn[data-mode="select"]').click();
 });
 
+test("the source shows the edits line a save would write, read-only", async () => {
+  await loadFreeMap();
+  await expect(page.locator("#edits-line")).toHaveCount(0);
+  const n2 = (await geometry()).stations.n2;
+  await gesture({
+    op: "move_station",
+    station: "n2",
+    after: [n2.x, n2.y + 20],
+  });
+  const line = page.locator("#edits-line");
+  await expect(line).toHaveText(/^%%metro edits: v1\.[\w-]+$/);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    clickMenuItem("btn-save-mmd"),
+  ]);
+  const saved = fs.readFileSync(await download.path(), "utf8").trimEnd();
+  await expect(line).toHaveText(saved.split("\n").pop());
+  expect(await page.evaluate(() => window.__nfMetro.getValue())).toBe(FREE_MAP);
+
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+  await expect(line).toHaveCount(0);
+});
+
 test("a saved .mmd carries its hand edits on its last line and reopens with them", async () => {
   await loadFreeMap();
   const n2 = (await geometry()).stations.n2;
