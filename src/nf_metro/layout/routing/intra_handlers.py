@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 
+from nf_metro.layout.bypass_requests import request_helper_ids, section_seats
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
@@ -610,6 +611,30 @@ def _fused_opening_legs(
     return fused
 
 
+def _loop_leg_is_fan_branch(graph: MetroGraph, helper_id: str, end: Station) -> bool:
+    """Whether a request loop's leg from *end* to *helper_id* is a branch of
+    *end*'s fan.
+
+    It is when *end* also meets the station the loop's lane is offset from
+    directly, off *end*'s row, with the loop's lane beyond that station (on
+    the side its seat's slots take): the loop then leaves *end* outside that
+    branch, and parting from it later would cross it.
+    """
+    if helper_id not in request_helper_ids(graph):
+        return False
+    helper = graph.stations[helper_id]
+    assert helper.section_id is not None
+    seat = section_seats(graph, helper.section_id)[helper_id]
+    anchor = graph.stations[seat.lane_anchor]
+    if not any(
+        {e.source, e.target} == {end.id, anchor.id} and e.line_id in seat.lines
+        for e in graph.edges_from(end.id) + graph.edges_to(end.id)
+    ):
+        return False
+    off_row = anchor.y - end.y
+    return abs(off_row) > COORD_TOLERANCE and seat.slots * off_row > 0
+
+
 def _route_diagonal(
     edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
 ) -> RoutedPath:
@@ -685,8 +710,19 @@ def _route_diagonal(
     # straight segment of the bypass loop.
     v_flat_half = active_curve_radius() + min_station_flat_length() / 2
     diagonal_run = ctx.diagonal_run
-    tgt_is_bypass_v = tgt.is_hidden and is_bypass_v(edge.target)
-    src_is_bypass_v = src.is_hidden and is_bypass_v(edge.source)
+
+    # A request loop's leg whose far end stands off the loop's lane-anchor row
+    # rides no shared row to the helper: it is one more branch of that end's
+    # fork or join, so it keeps the fan's placement.
+    def is_v_end(vertex_id: str, vertex: Station, far: Station) -> bool:
+        return (
+            vertex.is_hidden
+            and is_bypass_v(vertex_id)
+            and not _loop_leg_is_fan_branch(ctx.graph, vertex_id, far)
+        )
+
+    tgt_is_bypass_v = is_v_end(edge.target, tgt, src)
+    src_is_bypass_v = is_v_end(edge.source, src, tgt)
     is_bypass_edge = tgt_is_bypass_v or src_is_bypass_v
     if tgt_is_bypass_v:
         is_fork_flag = False

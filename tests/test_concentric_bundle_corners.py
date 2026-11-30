@@ -191,8 +191,8 @@ def test_short_planned_source_leads_share_a_clamp_safe_reference_radius() -> Non
         line_id: (incoming[line_id].points[-1], source_turns[line_id].points[0])
         for line_id in source_turns
     } == {
-        "main": ((1073.5, 266.0), (1073.5, 266.0)),
-        "report": ((1075.5, 270.0), (1075.5, 270.0)),
+        "main": ((893.5, 266.0), (893.5, 266.0)),
+        "report": ((895.5, 270.0), (895.5, 270.0)),
     }
     assert check_fanout_lane_continuity(observation.routes, graph) == []
     main = source_turns["main"]
@@ -215,8 +215,10 @@ def test_short_planned_source_leads_share_a_clamp_safe_reference_radius() -> Non
     source_turns["main"].curve_radii[0] += 1.0
     assert check_concentric_bundle_corners(graph, observation.routes, offsets)
 
-    source_turns["report"].points[0] = (1075.5, 266.0)
-    source_turns["report"].points[1] = (1085.5, 266.0)
+    report_x = source_turns["report"].points[0][0]
+    main_y = main.points[0][1]
+    source_turns["report"].points[0] = (report_x, main_y)
+    source_turns["report"].points[1] = (report_x + 10.0, main_y)
     assert check_fanout_lane_continuity(observation.routes, graph)
 
 

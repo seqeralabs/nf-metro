@@ -14,6 +14,7 @@ import pytest
 
 from nf_metro.convert import convert_nextflow_dag
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
 
@@ -354,6 +355,12 @@ def parse_and_layout(text: str, source_dir: str = "", **kwargs) -> MetroGraph:
     graph.source_dir = source_dir
     compute_layout(graph, **kwargs)
     return graph
+
+
+def route_graph(graph: MetroGraph) -> tuple[list[Any], dict[tuple[str, str], float]]:
+    """The centred routes and station offsets of an already laid-out *graph*."""
+    offsets = compute_station_offsets(graph)
+    return route_edges_centred(graph, station_offsets=offsets), offsets
 
 
 # --- Pytest fixtures ---

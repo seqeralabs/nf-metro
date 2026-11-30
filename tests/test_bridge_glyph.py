@@ -726,7 +726,7 @@ def test_issue1322_forked_arms_recross_far_from_fork_is_bridged():
     ]
     assert len(crossings) == 1
     cross_x, cross_y = crossings[0]
-    assert cross_x == pytest.approx(1432, abs=1)
+    assert cross_x == pytest.approx(1447, abs=1)
     assert any(
         (bk.cut_a[0] + bk.cut_b[0]) / 2 == pytest.approx(cross_x, abs=1)
         and (bk.cut_a[1] + bk.cut_b[1]) / 2 == pytest.approx(cross_y, abs=1)

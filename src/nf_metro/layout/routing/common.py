@@ -2104,14 +2104,14 @@ def peeloff_target_slots(
     while the first H-to-V turn independently decides whether approach X
     follows or reverses trunk order.
 
-    Risers spread wider than one bundle width close up onto the pitch rather
+    Risers spread at least one bundle width re-ladder onto the pitch rather
     than merely permuting the Xs already realised: only this bundle's lines
-    descend the corridor, so a band sized by the wider fan that emitted them
-    holds lanes nothing runs in.  Closing up stays inside the bundle's own
-    corridor; opening a *narrower* band up needs room outboard of it, which the
-    separation stages own, so a fused band keeps its realised channels.  Port Y
-    is the destination port's own line stack rather than this bundle's to
-    choose, and stays as realised throughout.
+    descend the corridor, so they take one lane each at the pitch.
+    Re-laddering stays inside the bundle's own corridor; opening a *narrower*
+    band up needs room outboard of it, which the separation stages own, so a
+    fused band keeps its realised channels.  Port Y is the destination port's
+    own line stack rather than this bundle's to choose, and stays as realised
+    throughout.
     """
     per_line = bundle.per_line
     n = len(per_line)
@@ -2120,7 +2120,7 @@ def peeloff_target_slots(
         port_approach_channel_xs(
             realised_xs, step, inner_is_max=bundle.port_lead_sign > 0
         )
-        if realised_xs[-1] - realised_xs[0] > (n - 1) * step + COORD_TOLERANCE
+        if realised_xs[-1] - realised_xs[0] >= (n - 1) * step - COORD_TOLERANCE
         else realised_xs
     )
     y_slots = sorted(t.port_y for t in per_line.values())

@@ -11,8 +11,9 @@ entry, so the column is dealt from the trunk the drop turns into.
 ``perp_exit_single_feeder_landing`` has one up-and-over feeder, which lands on
 the crossing its own lines set.  ``perp_entry_column_feeder_conflict`` has a
 junction delivering two lines in the opposite side order to the column its
-trunk would deal; honouring that column would cross them inside the
-junction's corners, so the port keeps the column the other passes give it.
+trunk station would deal, and one of those lines also loops round that station
+straight off the drop, so no column nests every turn; the port keeps the column
+the other passes give it.
 The ``perp_entry_column_merge_feeder``, ``..._opposite_side_fan`` and
 ``..._straight_drop`` fixtures each have a feeder drawn from the port's own
 crossing beyond its final leg (a merge, a fan wrapping round from the far
@@ -33,7 +34,11 @@ from nf_metro.api import RenderConfig, prepare_graph, render_graph_result, rende
 from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.routing import compute_station_offsets, exit_turns
 from nf_metro.layout.routing.families import RouteFamilyId
-from nf_metro.layout.routing.perp_columns import deal_perp_entry_column
+from nf_metro.layout.routing.perp_columns import (
+    deal_perp_entry_column,
+    feeder_sources,
+)
+from nf_metro.parser.model import is_bypass_v
 from nf_metro.themes import resolve_theme
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -130,12 +135,20 @@ def test_two_feeder_port_deals_its_column() -> None:
     assert column is not None and column.offsets is not None
 
 
-def test_feeder_order_conflict_declines_the_column() -> None:
+def test_feeder_order_conflict_port_gets_no_dealt_column() -> None:
+    """A line that turns off the drop twice, onto a request loop and into the
+    trunk station, leaves no column that nests every turn, so a port its
+    feeders would otherwise put in scope gets none dealt."""
     graph, _routes = _layout(CONFLICT)
-    column = deal_perp_entry_column(
-        graph, CONFLICT_PORT, compute_station_offsets(graph)
-    )
-    assert column is not None and column.offsets is None
+    offsets = compute_station_offsets(graph)
+    l0_turns = {
+        edge.target for edge in graph.edges_from(CONFLICT_PORT) if edge.line_id == "l0"
+    }
+    assert len(l0_turns) == 2 and "s3n0" in l0_turns
+    assert all(is_bypass_v(target) for target in l0_turns - {"s3n0"})
+    assert len(feeder_sources(graph, CONFLICT_PORT)) >= 2
+
+    assert deal_perp_entry_column(graph, CONFLICT_PORT, offsets) is None
 
 
 KEEPS_OWN_CROSSING = [

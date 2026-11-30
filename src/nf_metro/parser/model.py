@@ -13,10 +13,12 @@ from nf_metro.parser.provenance import LayoutProvenance
 
 if TYPE_CHECKING:
     from nf_metro.edits.model import Edit
+    from nf_metro.layout.bypass_requests import SectionSeats
     from nf_metro.layout.fan_plans import FanPlanExecution, FanPlanQuery
     from nf_metro.layout.pass_metrics import LayoutMetrics
     from nf_metro.layout.route_plan import FanPlan
     from nf_metro.parser.route_topology import (
+        ResolvedEdge,
         RouteResolutionTrace,
         RouteTopology,
         RouteTopologyQuery,
@@ -211,6 +213,52 @@ def is_bypass_v(station_id: str) -> bool:
     the one place the prefix is interpreted.
     """
     return station_id.startswith(BYPASS_V_PREFIX)
+
+
+@dataclass(frozen=True, slots=True)
+class BypassRequest:
+    """An edge of one line that skips stations its line also runs through.
+
+    Whether the edge detours, and where, needs the section's tracks, so the
+    parser records the request and leaves the authored edge direct; the layout
+    resolves it once the skipped stations are seated.  ``skipped`` holds the
+    stations of the columns no other helper serves, and ``chain`` the helpers
+    the parser already routed the edge through, in flow order.  ``dead_ends``
+    holds the stations the edge passes where its line stops: a loop the edge
+    already rides runs on past them rather than rejoining through them.
+    """
+
+    source: str
+    target: str
+    line_id: str
+    section_id: str
+    skipped: frozenset[str]
+    chain: tuple[str, ...] = ()
+    dead_ends: frozenset[str] = frozenset()
+
+
+@dataclass
+class BypassRequestState:
+    """The helpers one layout pass resolved its bypass requests to."""
+
+    # Request helpers present in the graph.
+    helper_ids: set[str] = field(default_factory=set)
+    # Every request helper id any pass has made.
+    known_ids: set[str] = field(default_factory=set)
+    # Each section's seat record, decided at Stage 1.1.
+    seats: dict[str, SectionSeats] = field(default_factory=dict)
+    # Whether Stage 6.18a has seated the MARGIN helpers.
+    margin_seated: bool = False
+    # The graph's edges and trace before the pass resolved any request, and its
+    # edges after: the next pass restores the authored edges exactly when
+    # nothing else rewrote them in between.
+    authored_edges: list[Edge] | None = None
+    resolved_edges: list[Edge] | None = None
+    authored_trace: RouteResolutionTrace | None = None
+    # Each authored hop the pass rewrote, with the hops through its helpers.
+    replacements: dict[ResolvedEdge, tuple[ResolvedEdge, ...]] = field(
+        default_factory=dict
+    )
 
 
 CONVERGE_PREFIX = "__converge_"
@@ -543,6 +591,12 @@ class MetroGraph:
     )
     fan_plan_execution: FanPlanExecution | None = field(
         default=None, compare=False, repr=False
+    )
+    bypass_requests: tuple[BypassRequest, ...] = field(
+        default=(), compare=False, repr=False
+    )
+    _bypass_request_state: BypassRequestState = field(
+        default_factory=BypassRequestState, compare=False, repr=False
     )
     _linear_entry_pill_lines_cache: dict[str, tuple[str, ...]] = field(
         default_factory=dict, compare=False, repr=False

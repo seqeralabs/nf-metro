@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import warnings
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 
 import networkx as nx
 
@@ -20,6 +21,7 @@ from nf_metro.parser.directives import _warn_directive
 from nf_metro.parser.model import (
     BYPASS_V_PREFIX,
     CONVERGE_PREFIX,
+    BypassRequest,
     Edge,
     MetroGraph,
     Port,
@@ -424,55 +426,22 @@ def _expand_resolved_authored_edges(
 def _insert_bypass_stations(
     graph: MetroGraph, route_resolution: RouteResolutionTrace
 ) -> RouteResolutionTrace:
-    """Insert virtual stations so non-consumed lines bypass intermediate stops.
+    """Route each line that skips stations on one edge round them.
 
-    When a station S sits in the layer-path between an in-section
-    source P and an exit port, lines flowing ``P -> exit_port`` that S
-    neither consumes nor produces would otherwise route through S's
-    column and crash into the marker.  Inserting a hidden virtual
-    station ``V`` between P and the exit port gives the routing engine
-    a column-mate to fan the bypassing lines around S, using the same
-    parallel-branch primitives the rest of the section uses.
+    An edge ``P -> T`` on line L skips a station S of P's section when S lies
+    strictly between P and T along the section's flow.  Two kinds of skip:
 
-    The trigger only fires when the routing engine genuinely needs the
-    helper - otherwise V's add tracks that inflate section height
-    without visual benefit.  The three discriminants are:
-
-    1. *Section topology*.  Single-trunk sections (one head station at
-       the lowest non-port layer, e.g. the 05/06 guide family) funnel
-       every line through a shared trunk and can't escape S's marker
-       without help.  Multi-trunk sections (rnaseq_auto's
-       ``genome_align``, epitopeprediction's ``input_processing``,
-       etc.) already place each inbound line on its own parallel track
-       from the entry, so the routing engine clears the marker via
-       track consolidation - bypass would only over-detour the line.
-       In multi-trunk sections we still allow bypass at fan-in
-       convergence points (S with >=2 in-section predecessors, e.g.
-       differentialabundance's ``annotate``) where the line bundle
-       genuinely loses its parallel-track headroom past S.
-
-    2. *Trunk consumption*.  S must consume at least one line that
-       also flows through some other in-section edge.  A station whose
-       only consumed line is a local spur (e.g. nf_with_subworkflows's
-       ``samtools_index`` taking a single ``spur`` line straight from
-       ``samtools_sort``) sits off-trunk; bypass would snap it back to
-       the trunk Y and open a vertical gap.
-
-    3. *Candidate predecessors*.  In single-trunk sections we scan all
-       lower-layer in-section stations P (siblings and direct preds
-       alike) because the bypass line may originate from either side of
-       the trunk.  In multi-trunk fan-in sections we restrict to S's
-       direct predecessors P -> S, since unrelated lines have their own
-       track already.
-
-    Rewrite (per bypassing ``(P, S)`` group):
-
-    * Add ``V`` (``id=f"__bypass_{S}_{P}_{n}"``, ``is_hidden=True``,
-      same section as S).
-    * For each bypassed edge ``P -> exit_port (L)`` (L not in S's
-      consumed-or-produced line set, ``layer(P) < layer(S) <
-      layer(exit)``), replace with ``P -> V (L)`` + ``V -> exit_port
-      (L)``.
+    * S does not carry L (see :func:`_station_bypass_groups`).  The edge is
+      rewritten here as one chain ``P -> V1 -> ... -> Vm -> T``, one hidden
+      helper per skipped column, so the line is drawn once whatever the
+      number of stations it passes.  Edges from one source that skip the same
+      stations of a column share that column's helper.
+    * S carries L and L runs on from S to T inside the section (see
+      :func:`_same_line_skips`).  The columns of such stations that hold no
+      helper of the first kind are recorded as a :class:`BypassRequest`:
+      whether the edge detours there, and on which lane, depends on the tracks
+      the section's stations take, so the layout resolves it and splices its
+      helpers into the edge's chain.
     """
     if not graph.sections:
         return route_resolution
@@ -485,8 +454,10 @@ def _insert_bypass_stations(
 
     new_stations: list[Station] = []
     new_edges: list[Edge] = []
+    seen_new_edges: set[tuple[str, str, str]] = set()
     edges_to_remove: set[int] = set()
     bypass_replacements: dict[ResolvedEdge, list[tuple[ResolvedEdge, ...]]] = {}
+    requests: list[BypassRequest] = []
     bypass_count = 0
 
     for section in graph.sections.values():
@@ -497,35 +468,90 @@ def _insert_bypass_stations(
         if ctx is None:
             continue
 
+        same_line = _same_line_skips(
+            graph, section, ctx, edges_by_source, pending_terminus_ids
+        )
+        foreign: dict[int, set[str]] = defaultdict(set)
+        edge_order: list[int] = []
         for sid in section.station_ids:
             bypass_by_pred = _station_bypass_groups(
                 graph, sid, ctx, edges_by_source, pending_terminus_ids
             )
-            for pred_id, bypass_edges in bypass_by_pred.items():
-                bypass_count += 1
-                v_id = f"{BYPASS_V_PREFIX}{sid}_{pred_id}_{bypass_count}"
-                new_stations.append(
-                    Station(
-                        id=v_id,
-                        label="",
-                        section_id=section.id,
-                        is_hidden=True,
-                        bypasses_station_id=sid,
-                    )
-                )
-                for idx, edge in bypass_edges:
-                    edges_to_remove.add(idx)
-                    first = Edge(source=edge.source, target=v_id, line_id=edge.line_id)
-                    second = Edge(source=v_id, target=edge.target, line_id=edge.line_id)
-                    new_edges.extend((first, second))
-                    replaced = ResolvedEdge(edge.source, edge.target, edge.line_id)
-                    bypass_replacements.setdefault(replaced, []).append(
-                        (
-                            ResolvedEdge(first.source, first.target, first.line_id),
-                            ResolvedEdge(second.source, second.target, second.line_id),
+            for bypass_edges in bypass_by_pred.values():
+                for idx, _edge in bypass_edges:
+                    if idx not in foreign:
+                        edge_order.append(idx)
+                    foreign[idx].add(sid)
+
+        helper_of: dict[tuple[str, int, frozenset[str]], str] = {}
+        chains: dict[int, list[str]] = {}
+        for idx in edge_order:
+            edge = graph.edges[idx]
+            by_column: dict[int, list[str]] = defaultdict(list)
+            for sid in section.station_ids:
+                if sid in foreign[idx]:
+                    by_column[ctx.sec_layers[sid]].append(sid)
+            chain: list[str] = []
+            for column in sorted(by_column):
+                key = (edge.source, column, frozenset(by_column[column]))
+                v_id = helper_of.get(key)
+                if v_id is None:
+                    bypass_count += 1
+                    anchor = by_column[column][0]
+                    v_id = f"{BYPASS_V_PREFIX}{anchor}_{edge.source}_{bypass_count}"
+                    helper_of[key] = v_id
+                    new_stations.append(
+                        Station(
+                            id=v_id,
+                            label="",
+                            section_id=section.id,
+                            is_hidden=True,
+                            bypasses_station_id=anchor,
                         )
                     )
+                chain.append(v_id)
+            chains[idx] = chain
+            edges_to_remove.add(idx)
+            hops = [edge.source, *chain, edge.target]
+            path = tuple(
+                ResolvedEdge(a, b, edge.line_id) for a, b in zip(hops, hops[1:])
+            )
+            for hop in path:
+                if hop not in seen_new_edges:
+                    seen_new_edges.add(hop)
+                    new_edges.append(Edge(hop.source, hop.target, hop.line_id))
+            replaced = ResolvedEdge(edge.source, edge.target, edge.line_id)
+            bypass_replacements.setdefault(replaced, []).append(path)
 
+        for idx in [
+            *same_line,
+            *(i for i, c in chains.items() if c and i not in same_line),
+        ]:
+            edge = graph.edges[idx]
+            foreign_columns = {ctx.sec_layers[sid] for sid in foreign.get(idx, ())}
+            own, dead = (
+                frozenset(
+                    sid for sid in sids if ctx.sec_layers[sid] not in foreign_columns
+                )
+                for sids in (
+                    same_line.get(idx, set()),
+                    _dead_ends_passed(graph, ctx, edge, pending_terminus_ids),
+                )
+            )
+            if own or (dead and chains.get(idx)):
+                requests.append(
+                    BypassRequest(
+                        source=edge.source,
+                        target=edge.target,
+                        line_id=edge.line_id,
+                        section_id=section.id,
+                        skipped=own,
+                        chain=tuple(chains.get(idx, ())),
+                        dead_ends=dead,
+                    )
+                )
+
+    graph.bypass_requests = tuple(requests)
     if not new_stations:
         return route_resolution
 
@@ -564,6 +590,60 @@ def _section_topo_layers(graph: MetroGraph, section_ids: set[str]) -> dict[str, 
         return {}
 
 
+def _bypass_flow_layers(graph: MetroGraph, section: Section) -> dict[str, int]:
+    """Flow layers of a section's stations and ports, laid out as the layout does.
+
+    Stations take longest-path layers over the edges between the section's
+    non-port stations, exactly as the section's own layout layers them.  A port
+    then sits by its side: a flow-entry-side port before every station, a
+    flow-exit-side port after every station, and a perpendicular port one layer
+    outside the station it connects to.  Empty if the section is cyclic.
+    """
+    from nf_metro.layout.geometry import flow_port_sides
+
+    port_ids = set(section.entry_ports) | set(section.exit_ports)
+    section_ids = set(section.station_ids)
+    internal = [
+        sid for sid in graph.stations if sid in section_ids and sid not in port_ids
+    ]
+    internal_set = set(internal)
+    section_graph = directed_graph(
+        internal,
+        (
+            (edge.source, edge.target)
+            for edge in graph.edges
+            if edge.source in internal_set and edge.target in internal_set
+        ),
+    )
+    try:
+        layers = {
+            sid: layer + 1
+            for sid, layer in longest_path_layers(section_graph, internal).items()
+        }
+    except nx.NetworkXUnfeasible:
+        return {}
+    last = max(layers.values(), default=0)
+    entry_side, exit_side = flow_port_sides(section.direction)
+    for pid in sorted(port_ids):
+        port = graph.ports.get(pid)
+        side = port.side if port is not None else None
+        if side == entry_side:
+            layers[pid] = 0
+        elif side == exit_side:
+            layers[pid] = last + 1
+        elif pid in section.entry_ports:
+            neighbours = [
+                layers[e.target] for e in graph.edges_from(pid) if e.target in layers
+            ]
+            layers[pid] = min(neighbours, default=1) - 1
+        else:
+            neighbours = [
+                layers[e.source] for e in graph.edges_to(pid) if e.source in layers
+            ]
+            layers[pid] = max(neighbours, default=last) + 1
+    return layers
+
+
 @dataclass
 class _BypassSectionCtx:
     """Per-section state the bypass trigger reads for each candidate station."""
@@ -575,22 +655,29 @@ class _BypassSectionCtx:
     consumed_lines_by_target: dict[str, set[str]]
     in_section_edges: list[Edge]
     single_trunk_section: bool
+    _reached: dict[str, set[str]] = field(default_factory=dict, init=False)
+
+    @cached_property
+    def reach_graph(self) -> nx.DiGraph[str]:
+        """The section's stations joined by its in-section edges, any line."""
+        return directed_graph(
+            sorted(self.station_ids),
+            ((e.source, e.target) for e in self.in_section_edges),
+        )
+
+    def reached_from(self, sid: str) -> set[str]:
+        """The stations reachable from *sid* inside the section.  Do not mutate."""
+        if sid not in self._reached:
+            self._reached[sid] = nx.descendants(self.reach_graph, sid)
+        return self._reached[sid]
 
 
 def _build_bypass_section_ctx(
     graph: MetroGraph, section: Section, station_ids: set[str]
 ) -> _BypassSectionCtx | None:
     """Compute bypass context for one section, or None when it has no internals."""
-    sec_layers = _section_topo_layers(graph, station_ids)
+    sec_layers = _bypass_flow_layers(graph, section)
     exit_port_ids = set(section.exit_ports)
-    # Pin exit ports past every internal station so longest-path layering
-    # doesn't tie an exit port with an internal station sharing its
-    # predecessor (which would suppress the bypass trigger).
-    if exit_port_ids and sec_layers:
-        internal_max = max(v for k, v in sec_layers.items() if k not in exit_port_ids)
-        for pid in exit_port_ids:
-            if sec_layers.get(pid, 0) <= internal_max:
-                sec_layers[pid] = internal_max + 1
 
     in_section_edges = [
         e for e in graph.edges if e.source in station_ids and e.target in station_ids
@@ -623,6 +710,113 @@ def _build_bypass_section_ctx(
     )
 
 
+def _skippable(graph: MetroGraph, sid: str, pending_terminus_ids: set[str]) -> bool:
+    """Whether *sid* is a drawn station a passing line could be routed round."""
+    station = graph.stations.get(sid)
+    return not (
+        station is None
+        or station.is_port
+        or station.is_hidden
+        or station.is_terminus
+        or sid in pending_terminus_ids
+    )
+
+
+def _same_line_skips(
+    graph: MetroGraph,
+    section: Section,
+    ctx: _BypassSectionCtx,
+    edges_by_source: dict[str, list[tuple[int, Edge]]],
+    pending_terminus_ids: set[str],
+) -> dict[int, set[str]]:
+    """Edges that pass a station their own line runs on from, by edge index.
+
+    An edge ``P -> T`` on line L skips a station S of P's section that carries
+    L when S lies strictly between P and T along the flow, S is reached from P
+    inside the section on any line, and L runs on from S to T inside the
+    section.
+    """
+    line_graphs: dict[str, nx.DiGraph[str]] = {}
+    feeders_of: dict[tuple[str, str], set[str]] = {}
+
+    def line_graph(line_id: str) -> nx.DiGraph[str]:
+        if line_id not in line_graphs:
+            line_graphs[line_id] = directed_graph(
+                sorted(ctx.station_ids),
+                (
+                    (e.source, e.target)
+                    for e in ctx.in_section_edges
+                    if e.line_id == line_id
+                ),
+            )
+        return line_graphs[line_id]
+
+    candidates = [
+        sid
+        for sid in section.station_ids
+        if sid in ctx.sec_layers and _skippable(graph, sid, pending_terminus_ids)
+    ]
+    if not candidates:
+        return {}
+    found: dict[int, set[str]] = {}
+    for pred_id in sorted(ctx.station_ids):
+        pred = graph.stations.get(pred_id)
+        if pred is None or (pred.is_hidden and not pred.is_port):
+            continue
+        if pred.is_port and pred_id not in section.entry_ports:
+            continue
+        p_layer = ctx.sec_layers.get(pred_id)
+        if p_layer is None:
+            continue
+        reached = ctx.reached_from(pred_id)
+        for i, edge in edges_by_source.get(pred_id, []):
+            t_layer = ctx.sec_layers.get(edge.target)
+            if edge.target not in ctx.station_ids or t_layer is None:
+                continue
+            if (edge.line_id, edge.target) not in feeders_of:
+                feeders_of[edge.line_id, edge.target] = nx.ancestors(
+                    line_graph(edge.line_id), edge.target
+                )
+            feeders = feeders_of[edge.line_id, edge.target]
+            sids = {
+                sid
+                for sid in candidates
+                if p_layer < ctx.sec_layers[sid] < t_layer
+                and sid in reached
+                and sid in feeders
+                and edge.line_id in graph.station_lines(sid)
+            }
+            if sids:
+                found[i] = sids
+    return found
+
+
+def _dead_ends_passed(
+    graph: MetroGraph,
+    ctx: _BypassSectionCtx,
+    edge: Edge,
+    pending_terminus_ids: set[str],
+) -> set[str]:
+    """Stations *edge* passes inside its section where its own line stops.
+
+    A station S lies strictly between the edge's ends along the flow, is
+    reached from the edge's source inside the section, carries the edge's
+    line, and sends that line nowhere.
+    """
+    p_layer = ctx.sec_layers.get(edge.source)
+    t_layer = ctx.sec_layers.get(edge.target)
+    if p_layer is None or t_layer is None or edge.source not in ctx.station_ids:
+        return set()
+    return {
+        sid
+        for sid in ctx.reached_from(edge.source)
+        if p_layer < ctx.sec_layers.get(sid, p_layer) < t_layer
+        and _skippable(graph, sid, pending_terminus_ids)
+        and edge.line_id in graph.station_lines(sid)
+        and not any(e.line_id == edge.line_id for e in graph.edges_from(sid))
+    }
+
+
 def _station_bypass_groups(
     graph: MetroGraph,
     sid: str,
@@ -630,11 +824,21 @@ def _station_bypass_groups(
     edges_by_source: dict[str, list[tuple[int, Edge]]],
     pending_terminus_ids: set[str],
 ) -> dict[str, list[tuple[int, Edge]]]:
-    """Bypassing exit edges grouped by predecessor for one station, or empty."""
-    station = graph.stations.get(sid)
-    if station is None or station.is_port or station.is_hidden:
-        return {}
-    if station.is_terminus or sid in pending_terminus_ids:
+    """Bypassing exit edges grouped by predecessor for one station, or empty.
+
+    The station's own lines are not among them: an edge on a line the station
+    carries is a same-line skip (:func:`_same_line_skips`).
+
+    The trigger only fires when the routing engine genuinely needs the
+    helper.  In a multi-trunk section (more than one head station) each
+    inbound line already rides its own parallel track, so only a fan-in
+    convergence point (a station with two or more in-section predecessors)
+    is bypassed, and only from one of its direct predecessors.  A station
+    whose consumed lines are all local spurs (no other in-section edge
+    carries them) sits off-trunk and is never bypassed: the helper would
+    snap it back to the trunk and open a gap.
+    """
+    if not _skippable(graph, sid, pending_terminus_ids):
         return {}
 
     s_layer = ctx.sec_layers.get(sid)
@@ -643,16 +847,9 @@ def _station_bypass_groups(
     s_lines = set(graph.station_lines(sid))
 
     in_section_preds = ctx.in_preds_by_target.get(sid, set())
-    # In multi-trunk sections, only fan-in convergence points (S has >=2
-    # in-section predecessors) need bypass help, and only from a direct
-    # predecessor of S - other lines already have their own parallel tracks.
     if not ctx.single_trunk_section and len(in_section_preds) < 2:
         return {}
 
-    # Skip stations that only consume a spur line - the bypass would snap S's
-    # spur track to the section trunk Y, opening an unnecessary vertical gap to
-    # S.  A consumed line is "trunk" when it has at least one in-section edge
-    # that doesn't touch S.
     consumed_lines = ctx.consumed_lines_by_target.get(sid, set())
     trunk_lines = {
         e.line_id for e in ctx.in_section_edges if e.source != sid and e.target != sid

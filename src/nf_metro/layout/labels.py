@@ -23,6 +23,7 @@ import math
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
+from nf_metro.layout.bypass_requests import request_helper_ids
 from nf_metro.layout.constants import (
     COLLISION_MULTIPLIER,
     DESCENDER_CLEARANCE,
@@ -53,6 +54,7 @@ from nf_metro.layout.pass_metrics import (
     diagonal_label_offset,
     label_font_size_approx,
     label_height_approx,
+    min_station_flat_length,
     station_radius_approx,
     station_stroke_approx,
 )
@@ -1173,6 +1175,70 @@ def _compute_diamond_branch_siblings(graph: MetroGraph) -> dict[str, Station]:
     return siblings
 
 
+def _request_helper_side(
+    graph: MetroGraph, station: Station, axis: str
+) -> float | None:
+    """Which side along *axis* a bypass request's helper skirts *station* on.
+
+    ``None`` when no request helper skips the station.  Its label takes the
+    other side, so the helper's lane never runs between the label and its
+    marker.
+    """
+    for helper_id in sorted(request_helper_ids(graph)):
+        helper = graph.stations.get(helper_id)
+        if helper is None or helper.bypasses_station_id != station.id:
+            continue
+        delta = getattr(helper, axis) - getattr(station, axis)
+        if abs(delta) > SAME_COORD_TOLERANCE:
+            return 1.0 if delta > 0 else -1.0
+    return None
+
+
+def _request_helper_lanes(
+    graph: MetroGraph, station_offsets: dict[tuple[str, str], float] | None
+) -> list[tuple[float, float, float, float]]:
+    """The visible run each bypass-request helper's lane draws at its seat.
+
+    A request helper is seated a slot off the station it skips so its line
+    runs past clear of that station; a label hung over that run would be
+    struck through, so the run is an obstacle every label clears.  The run
+    spans the minimum visible flat along the flow and the helper's drawn
+    lanes across it.
+    """
+    boxes: list[tuple[float, float, float, float]] = []
+    half_flat = min_station_flat_length() / 2
+    for helper_id in sorted(request_helper_ids(graph)):
+        helper = graph.stations.get(helper_id)
+        section = graph.sections.get(helper.section_id or "") if helper else None
+        if helper is None or section is None:
+            continue
+        low, high = (
+            _station_bundle_offset_span(graph, helper_id, station_offsets)
+            if station_offsets is not None
+            else (0.0, 0.0)
+        )
+        across = max(abs(low), abs(high)) + station_stroke_approx()
+        if lanes_run_along_x(section.direction):
+            boxes.append(
+                (
+                    helper.x - across,
+                    helper.y - half_flat,
+                    helper.x + across,
+                    helper.y + half_flat,
+                )
+            )
+        else:
+            boxes.append(
+                (
+                    helper.x - half_flat,
+                    helper.y - across,
+                    helper.x + half_flat,
+                    helper.y + across,
+                )
+            )
+    return boxes
+
+
 def _make_obstacle_placements(
     obstacles: list[tuple[float, float, float, float]] | None,
 ) -> list[LabelPlacement]:
@@ -1548,9 +1614,18 @@ def _place_tb_label(
         drawn = [-half, half]
     pill_left = station.x + min(drawn) - TB_PILL_EDGE_OFFSET
     pill_right = station.x + max(drawn) + TB_PILL_EDGE_OFFSET
-    candidate = label_beside_pill(station, pill_left, left=True)
+    left = _request_helper_side(graph, station, "x") != -1.0
+    candidate = (
+        label_beside_pill(station, pill_left, left=True)
+        if left
+        else label_beside_pill(station, pill_right, left=False)
+    )
     if _has_collision(candidate, placements):
-        candidate = label_beside_pill(station, pill_right, left=False)
+        candidate = (
+            label_beside_pill(station, pill_right, left=False)
+            if left
+            else label_beside_pill(station, pill_left, left=True)
+        )
     if station.section_id:
         tb_sec = graph.sections.get(station.section_id)
         if tb_sec and tb_sec.bbox_w > 0:
@@ -1635,6 +1710,9 @@ def _initial_label_side(
     # Override when a port route would clash with the label.
     if station.id in ctx.port_pref:
         start_above = ctx.port_pref[station.id]
+    helper_side = _request_helper_side(ctx.graph, station, "y")
+    if helper_side is not None:
+        start_above = helper_side > 0
     # Rail mode forces single-rail labels outward (never between rails).
     if rail_side is not None:
         start_above = rail_side
@@ -1821,7 +1899,9 @@ def place_labels(
         graph, label_offset, station_offsets, icon_obstacles, label_angle
     )
 
-    placements: list[LabelPlacement] = _make_obstacle_placements(icon_obstacles)
+    placements: list[LabelPlacement] = _make_obstacle_placements(
+        [*(icon_obstacles or []), *_request_helper_lanes(graph, station_offsets)]
+    )
     for station in sorted_stations:
         placements.append(_place_station_label(ctx, station, placements))
 

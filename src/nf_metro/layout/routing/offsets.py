@@ -14,6 +14,10 @@ from collections.abc import (
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple
 
+from nf_metro.layout.bypass_requests import (
+    margin_seated_view,
+    request_helper_ids,
+)
 from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
     OFFSET_STEP,
@@ -83,6 +87,7 @@ from nf_metro.parser.model import (
     Section,
     Station,
     agreed_lane_end,
+    is_bypass_v,
 )
 from nf_metro.parser.provenance import DecisionReason
 from nf_metro.parser.route_topology import (
@@ -194,6 +199,7 @@ def _build_offset_ctx(graph: MetroGraph, offset_step: float) -> _OffsetCtx:
     return _OffsetCtx(
         graph=graph,
         topology=topology,
+        offsets=_loop_lane_slots(graph),
         divergence_exit_ports=divergence_exit_ports,
         bundle_re_slots_whole=bundle_re_slots_whole,
         line_priority=line_priority,
@@ -293,10 +299,14 @@ def _compute_base_offsets(ctx: _OffsetCtx) -> None:
     #
     # Additional guard: stations sharing a Y row with another single-
     # line station keep priority offsets to stay visually distinct.
+    #
+    # A request helper is a lane beside its anchor's row, not a row of its own:
+    # it takes its line's priority offset like that row does.
     sec_has_multi: dict[str | None, bool] = {}
     sec_y_candidates: dict[tuple[str | None, float], list[str]] = {}
+    request_helpers = request_helper_ids(graph)
     for sid_s, st in graph.stations.items():
-        if st.is_port:
+        if st.is_port or sid_s in request_helpers:
             continue
         if len(graph.station_lines(sid_s)) > 1:
             sec_has_multi[st.section_id] = True
@@ -1731,7 +1741,11 @@ def _propagate_exit_offsets_to_hubs(
     A hub is a station feeding two or more of the port's feeders; giving it the
     port's bundle ordering keeps the in-section run consistent up to the fan-out
     point.  A copy that would only base-shift a hub already on a shared trunk row
-    is skipped; see :func:`_hub_copy_would_desync_trunk_row` for why.
+    is skipped; see :func:`_hub_copy_would_desync_trunk_row` for why.  A feeder
+    on the port's own row runs level into it, so it takes the port's slots
+    outright: horizontal reconciliation would otherwise snap that level run to
+    whichever end holds the larger offset, which can carry the port's line past
+    a line the port slotted beyond it.
     """
     graph = ctx.graph
     feeder_ids = {
@@ -1742,10 +1756,19 @@ def _propagate_exit_offsets_to_hubs(
     if len(feeder_ids) < 2:
         return
     hub_candidates = {edge.source for fid in feeder_ids for edge in graph.edges_to(fid)}
-    for hub_id in sorted(hub_candidates, key=ctx.station_rank.__getitem__):
+    port_y = graph.stations[port_id].y
+    level_feeders = {
+        fid
+        for fid in feeder_ids
+        if abs(graph.stations[fid].y - port_y) <= _SAME_Y_TOLERANCE
+    }
+    for hub_id in sorted(
+        hub_candidates | level_feeders, key=ctx.station_rank.__getitem__
+    ):
         overlap = [lid for lid in graph.station_lines(hub_id) if lid in offs]
-        if len(overlap) < 2 or _hub_copy_would_desync_trunk_row(
-            ctx, hub_id, overlap, offs
+        if len(overlap) < 2 or (
+            hub_id not in level_feeders
+            and _hub_copy_would_desync_trunk_row(ctx, hub_id, overlap, offs)
         ):
             continue
         for lid in overlap:
@@ -1850,6 +1873,81 @@ def _exit_trunk_feeder(
         if all(abs(y - trunk_y) <= _SAME_Y_TOLERANCE for y in unforwarded_ys):
             return feeder_id
     return None
+
+
+def _loop_source(graph: MetroGraph, helper_id: str, line_id: str) -> str:
+    """The visible station *line_id*'s run through *helper_id* leaves from."""
+    station_id = helper_id
+    while is_bypass_v(station_id):
+        station_id = next(
+            e.source for e in graph.edges_to(station_id) if e.line_id == line_id
+        )
+    return station_id
+
+
+_SlotKey = tuple[str, str]
+
+
+class LoopLaneSlots(dict[_SlotKey, float]):
+    """Station offsets in which every bypass loop rides its source's slot.
+
+    A helper is not a station its line stops at: the loop is the line displaced
+    a whole row round the stations it skips, so the line keeps the slot it
+    leaves the loop's source on all the way round.  Each ``(helper, line)``
+    key, and that of a single-line exit port the loop alone feeds (where the
+    loop's line leaves the section), is bound to its source's key: writing the
+    source's slot writes theirs, and a write to a bound key is dropped, as no
+    slot of its own.  Every phase writes through this mapping, so none can part
+    a loop from its source.
+    """
+
+    def __init__(self, sources: Mapping[_SlotKey, _SlotKey]) -> None:
+        super().__init__()
+        self._sources = dict(sources)
+        self._riders: dict[_SlotKey, list[_SlotKey]] = defaultdict(list)
+        for rider, source in sources.items():
+            self._riders[source].append(rider)
+
+    def __setitem__(self, key: _SlotKey, value: float) -> None:
+        if key in self._sources:
+            return
+        super().__setitem__(key, value)
+        for rider in self._riders.get(key, ()):
+            super().__setitem__(rider, value)
+
+    def update(  # type: ignore[override]
+        self,
+        other: Mapping[_SlotKey, float] | Iterable[tuple[_SlotKey, float]] = (),
+        /,
+    ) -> None:
+        for key, value in dict[_SlotKey, float](other).items():
+            self[key] = value
+
+    def setdefault(self, key: _SlotKey, default: float = 0.0) -> float:
+        self[key] = self.get(key, default)
+        return self.get(key, default)
+
+
+def _loop_lane_slots(graph: MetroGraph) -> dict[_SlotKey, float]:
+    """Empty offsets for *graph*: a :class:`LoopLaneSlots` when it has loops."""
+    sources: dict[_SlotKey, _SlotKey] = {}
+    for helper_id in graph.stations:
+        if not is_bypass_v(helper_id):
+            continue
+        for line_id in graph.station_lines(helper_id):
+            source = (_loop_source(graph, helper_id, line_id), line_id)
+            sources[(helper_id, line_id)] = source
+            for edge in graph.edges_from(helper_id):
+                port = graph.ports.get(edge.target)
+                if (
+                    edge.line_id == line_id
+                    and port is not None
+                    and not port.is_entry
+                    and len(graph.station_lines(edge.target)) == 1
+                    and all(e.source == helper_id for e in graph.edges_to(edge.target))
+                ):
+                    sources[(edge.target, line_id)] = source
+    return LoopLaneSlots(sources) if sources else {}
 
 
 def _compute_exit_port_offsets(ctx: _OffsetCtx) -> None:
@@ -5629,7 +5727,12 @@ def compute_station_offsets(
     """Per-station offsets of each line, at the radius *graph* was laid out
     with (:func:`_compute_station_offsets`)."""
     with graph_radius_context(graph):
-        return _compute_station_offsets(graph, offset_step)
+        view = margin_seated_view(graph)
+        offsets = _compute_station_offsets(view, offset_step)
+    if view is not graph:
+        for key in [key for key in offsets if key[0] not in graph.stations]:
+            dict.__delitem__(offsets, key)
+    return offsets
 
 
 def _compute_station_offsets(
