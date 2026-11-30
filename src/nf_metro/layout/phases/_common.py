@@ -31,7 +31,10 @@ from nf_metro.layout.pass_metrics import active_metrics, perp_port_edge_clearanc
 from nf_metro.layout.phase_state import require_phase_field
 from nf_metro.layout.route_topology import divergence_junction_sources
 from nf_metro.parser.model import (
+    BYPASS_V_PREFIX,
     FLOW_DIRECTIONS,
+    FORK_JUNCTION_PREFIX,
+    MERGE_JUNCTION_PREFIX,
     Edge,
     LineSpread,
     MetroGraph,
@@ -1057,7 +1060,9 @@ def _route_crosses_section_boundary(
         return hits
 
     def is_bundle_node(node_id: str) -> bool:
-        return node_id.startswith(("__junction", "__merge", "__bypass"))
+        return node_id.startswith(
+            (FORK_JUNCTION_PREFIX, MERGE_JUNCTION_PREFIX, BYPASS_V_PREFIX)
+        )
 
     boxes = [
         (

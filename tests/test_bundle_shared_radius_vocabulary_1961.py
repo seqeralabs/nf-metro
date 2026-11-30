@@ -69,15 +69,15 @@ def _resolved_by_line(path: Path, source: str, target: str) -> dict[str, list[fl
     [
         pytest.param(
             "examples/topologies/disjoint_sameline_trunks.mmd",
-            "secC__exit_right_2",
-            "secE__entry_left_7",
+            "secC__exit_right",
+            "secE__entry_left",
             {"a": [10.0, 14.0, 14.0, 10.0], "b": [14.0, 10.0, 10.0, 14.0]},
             id="disjoint_sameline_trunks",
         ),
         pytest.param(
             "examples/topologies/fanout_bundle_plus_spurs.mmd",
-            "__junction_4",
-            "branch__entry_left_1",
+            "__junction_trunk__exit_right",
+            "branch__entry_left",
             {
                 "a": [18.0, 18.0, 10.0, 10.0],
                 "b": [14.0, 14.0, 14.0, 14.0],
@@ -112,7 +112,7 @@ def _resolved(route, offsets: Mapping[tuple[str, str], float]) -> list[float]:
 def test_exit_turn_corner_is_anchored_apart_while_its_neighbour_re_anchors() -> None:
     """An exit-turn corner is excluded from the fan; the corner beside it belongs to it.
 
-    On ``secC__exit_right_2 -> secE__entry_left_7`` lines ``a`` and ``b`` each own
+    On ``secC__exit_right -> secE__entry_left`` lines ``a`` and ``b`` each own
     an exit turn at their first corner (``exit_turn_segment_rank == 1``), seated by
     ``_settled_exit_turns``.  That corner is excluded from every concentric fan and
     keeps its plan radius (``a`` 10, ``b`` 14).  The neighbouring corner owns no
@@ -126,8 +126,8 @@ def test_exit_turn_corner_is_anchored_apart_while_its_neighbour_re_anchors() -> 
     owners = [
         route
         for route in routes
-        if route.edge.source == "secC__exit_right_2"
-        and route.edge.target == "secE__entry_left_7"
+        if route.edge.source == "secC__exit_right"
+        and route.edge.target == "secE__entry_left"
     ]
     assert {route.line_id for route in owners} == {"a", "b"}
     assert all(route.exit_turn_segment_rank == 1 for route in owners)

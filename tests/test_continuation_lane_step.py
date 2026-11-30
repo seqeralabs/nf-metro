@@ -22,14 +22,14 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "examples" / "topologies" / "continuation_lane_step.mmd"
 
 FLAT_RUNS = (
-    ("salmon_quant", "quant__exit_right_0", "counts"),
-    ("salmon_quant", "quant__exit_right_0", "norm"),
-    ("quant__exit_right_0", "__junction_3", "counts"),
-    ("quant__exit_right_0", "__junction_3", "norm"),
-    ("__junction_3", "diff__entry_left_1", "counts"),
-    ("__junction_3", "diff__entry_left_1", "norm"),
-    ("diff__entry_left_1", "deseq2", "counts"),
-    ("diff__entry_left_1", "deseq2", "norm"),
+    ("salmon_quant", "quant__exit_right", "counts"),
+    ("salmon_quant", "quant__exit_right", "norm"),
+    ("quant__exit_right", "__junction_quant__exit_right", "counts"),
+    ("quant__exit_right", "__junction_quant__exit_right", "norm"),
+    ("__junction_quant__exit_right", "diff__entry_left", "counts"),
+    ("__junction_quant__exit_right", "diff__entry_left", "norm"),
+    ("diff__entry_left", "deseq2", "counts"),
+    ("diff__entry_left", "deseq2", "norm"),
     ("deseq2", "results_hub", "counts"),
     ("deseq2", "results_hub", "norm"),
     ("results_hub", "publish", "tables"),

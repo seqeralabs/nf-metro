@@ -280,7 +280,7 @@ def test_exit_run_drop_columns_nest_across_three_handlers() -> None:
     turns = {
         rp.line_id: (pts[0][1], pts[1][0])
         for rp in routes
-        if rp.edge.source == "__junction_9"
+        if rp.edge.source == "__junction_c__exit_right"
         and len(pts := apply_route_offsets(rp, offsets)) >= 3
         and abs(pts[1][1] - pts[0][1]) <= COORD_TOLERANCE
         and abs(pts[2][0] - pts[1][0]) <= COORD_TOLERANCE
@@ -296,7 +296,7 @@ def test_exit_run_drop_columns_nest_across_three_handlers() -> None:
     )
 
     flips = check_shared_run_turn_preserves_bundle_order(routes, offsets)
-    at_exit = [v for v in flips if v.source_id == "__junction_9"]
+    at_exit = [v for v in flips if v.source_id == "__junction_c__exit_right"]
     assert at_exit == [], (
         f"{len(at_exit)} shared-run turn flip(s) at the exit junction; first: "
         f"{at_exit[0].message() if at_exit else ''}"
@@ -306,7 +306,8 @@ def test_exit_run_drop_columns_nest_across_three_handlers() -> None:
 def test_riboseq_u_turn_corridor_is_accepted() -> None:
     """A shared run that U-turns onto a reversed corridor is well-nested.
 
-    At riboseq's ``__junction_13`` two lines leave one rightward run, drop, and
+    At riboseq's ``__junction_alignment__exit_right`` two lines leave one
+    rightward run, drop, and
     turn back onto a leftward corridor before peeling into different downstream
     sections.  Across that U-turn ``riboseq`` stays above ``rnaseq`` on both the
     run and the corridor, so their order is preserved: whichever crossing the
@@ -329,7 +330,9 @@ def test_riboseq_u_turn_corridor_is_accepted() -> None:
     routes = route_edges(graph, station_offsets=offsets)
 
     flips = check_shared_run_turn_preserves_bundle_order(routes, offsets)
-    at_junction = [v for v in flips if v.source_id == "__junction_13"]
+    at_junction = [
+        v for v in flips if v.source_id == "__junction_alignment__exit_right"
+    ]
     assert at_junction == [], (
         f"{len(at_junction)} shared-run turn flip(s) at the U-turn junction; "
         f"first: {at_junction[0].message() if at_junction else ''}"
@@ -488,8 +491,8 @@ def test_disjoint_runs_sharing_a_name_are_free_to_differ_at_the_two_ends() -> No
     graph = parse_metro_mermaid_file(path)
     compute_layout(graph, validate=True)
     offsets = dict(compute_station_offsets(graph))
-    entry_id = "source__entry_left_2"
-    exit_id = "source__exit_right_1"
+    entry_id = "source__entry_left"
+    exit_id = "source__exit_right"
     shared = ("first", "second", "third")
 
     entry_order = [offsets[(entry_id, line_id)] for line_id in shared]

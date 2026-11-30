@@ -48,14 +48,14 @@ FIXTURES = [
 FIXTURE_IDS = [Path(f).stem for f in FIXTURES]
 
 STEP_FIXTURE = "examples/topologies/funcprofiler_upstream.mmd"
-STEP_EDGE = ("__junction_6", "profiling__entry_left_3", "db")
+STEP_EDGE = ("__junction_input__exit_right", "profiling__entry_left", "db")
 
 SHARED_PORT_FIXTURE = (
     "tests/fixtures/curve_invariant_repros/backward_right_entry_lane_handover.mmd"
 )
 SHARED_PORT_EDGE = (
-    "level_src__exit_left_0",
-    "sink__entry_right_2",
+    "level_src__exit_left",
+    "sink__entry_right",
     "level",
 )
 

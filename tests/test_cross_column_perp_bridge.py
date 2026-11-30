@@ -74,7 +74,7 @@ graph LR
     p2 -->|a| q0
     r1 -->|b| q0
 """
-BRIDGED_PORT = "z2__entry_top_2"
+BRIDGED_PORT = "z2__entry_top"
 
 DECLINED_COLUMN = """\
 %%metro line: l1 | One | #3cb44b
@@ -126,7 +126,7 @@ graph LR
     s0n1 -->|l0| s1n1
     s0n3 -->|l1| s1n0
 """
-WIDENED_PORT = "sec1__entry_top_1"
+WIDENED_PORT = "sec1__entry_top"
 
 INLINE_MAPS = {
     "bridged_entry": BRIDGED_ENTRY,
@@ -292,7 +292,7 @@ def test_bridged_maps_render_without_a_curve_abort(case: Path | str) -> None:
     [
         (
             REGRESSIONS / "cross_column_perp_entry_overflow.mmd",
-            "reporting__entry_top_7",
+            "reporting__entry_top",
             "germline",
         ),
         ("bridged_entry", BRIDGED_PORT, "a"),

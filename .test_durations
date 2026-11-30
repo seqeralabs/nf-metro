@@ -8429,7 +8429,7 @@
     "tests/test_fanout_tail_join_invariant.py::test_no_fanout_tail_gaps_in_gallery[examples/variantbenchmarking_auto.mmd]": 0.6425202079699375,
     "tests/test_fanout_tail_join_invariant.py::test_no_fanout_tail_gaps_in_gallery[examples/variantprioritization.mmd]": 0.05708408396458253,
     "tests/test_fanout_tail_join_invariant.py::test_no_fanout_tail_gaps_in_gallery[tests/fixtures/topologies/twoline_fanout_up.mmd]": 0.04179204098181799,
-    "tests/test_fanout_tail_join_invariant.py::test_variant_calling_tuned_junction6_joins": 0.10430112498579547,
+    "tests/test_fanout_tail_join_invariant.py::test_variant_calling_tuned_preprocess_fanout_joins": 0.10430112498579547,
     "tests/test_far_side_left_entry.py::test_around_below_entry_takes_feeder_order_transposed": 0.10512641601962969,
     "tests/test_far_side_left_entry.py::test_far_side_wrap_arrival_order_is_monotonic": 0.1253200409701094,
     "tests/test_far_side_left_entry.py::test_far_side_wrap_delivers_each_line_to_its_entry_offset": 0.07855737599311396,

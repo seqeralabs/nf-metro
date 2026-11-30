@@ -78,8 +78,8 @@ def test_seed_72_linear_chains_hold_one_track() -> None:
 
 def test_seed_72_s2_exit_and_junction_keep_distinct_level_frames() -> None:
     observed = _observed(SEED_72)
-    exit_port = "s2__exit_right_1"
-    junction = "__junction_15"
+    exit_port = "s2__exit_right"
+    junction = "__junction_s2__exit_right"
     expected = {"l0": 0.0, "l3": 4.0, "l6": 8.0}
 
     assert {
@@ -103,8 +103,8 @@ def test_seed_72_s2_exit_and_junction_keep_distinct_level_frames() -> None:
 
 def test_seed_72_s5_source_order_maps_to_descending_turn_columns() -> None:
     observed = _observed(SEED_72)
-    exit_port = "s5__exit_right_3"
-    junction = "__junction_16"
+    exit_port = "s5__exit_right"
+    junction = "__junction_s5__exit_right"
     lines = ("l1", "l2", "l3")
     source_y = {
         line_id: _route(observed, exit_port, junction, line_id).points[0][1]
@@ -121,7 +121,7 @@ def test_seed_72_s5_source_order_maps_to_descending_turn_columns() -> None:
 
 def test_two_line_off_row_fan_keeps_peel_order() -> None:
     observed = _observed(BYPASS_TWO_LINE)
-    junction = "__junction_3"
+    junction = "__junction_source__exit_left"
 
     assert {
         line_id: (

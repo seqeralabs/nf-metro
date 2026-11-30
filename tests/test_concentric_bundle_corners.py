@@ -91,7 +91,7 @@ def test_source_seam_turns_are_concentric_across_destinations() -> None:
     source_turns = {
         route.line_id: route.curve_radii[route.exit_turn_segment_rank - 1]
         for route in routes
-        if route.edge.source == "__junction_7"
+        if route.edge.source == "__junction_ingest__exit_right"
         and route.exit_turn_segment_rank is not None
         and route.curve_radii is not None
     }
@@ -108,7 +108,7 @@ def test_cross_system_landing_corners_are_concentric_across_route_shapes() -> No
     landing = {
         route.line_id: route
         for route in routes
-        if route.edge.target == "cnv_calling__entry_left_10"
+        if route.edge.target == "cnv_calling__entry_left"
         and route.line_id in {"other", "snvvcf"}
     }
 
@@ -145,7 +145,8 @@ def test_short_planned_source_leads_share_a_clamp_safe_reference_radius() -> Non
     source_turns = {
         route.line_id: route
         for route in observation.routes
-        if route.edge.source == "__junction_12" and route.line_id in {"main", "report"}
+        if route.edge.source == "__junction_fetch_ortho__exit_right"
+        and route.line_id in {"main", "report"}
     }
 
     radii = {}
@@ -185,7 +186,8 @@ def test_short_planned_source_leads_share_a_clamp_safe_reference_radius() -> Non
     incoming = {
         route.line_id: route
         for route in observation.routes
-        if route.edge.target == "__junction_12" and route.line_id in {"main", "report"}
+        if route.edge.target == "__junction_fetch_ortho__exit_right"
+        and route.line_id in {"main", "report"}
     }
     assert {
         line_id: (incoming[line_id].points[-1], source_turns[line_id].points[0])

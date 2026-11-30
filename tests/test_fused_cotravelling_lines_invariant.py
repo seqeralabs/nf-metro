@@ -396,13 +396,13 @@ def test_novel_plan_owned_corridor_is_settled_before_freeze(
     (
         (
             EXAMPLE_TOPOLOGIES / "plan_owned_distinct_lane_separation.mmd",
-            "__junction_8",
-            ("secondary_near__exit_left_1", "secondary_far__exit_left_2"),
+            "__junction_primary_far__exit_left",
+            ("secondary_near__exit_left", "secondary_far__exit_left"),
         ),
         (
             REGRESSIONS / "plan_owned_distinct_lane_separation_reordered.mmd",
-            "__junction_9",
-            ("secondary_near__exit_left_0", "secondary_far__exit_left_1"),
+            "__junction_primary_far__exit_left",
+            ("secondary_near__exit_left", "secondary_far__exit_left"),
         ),
     ),
     ids=("authored-order", "reordered-edges"),
@@ -418,7 +418,11 @@ def test_plan_owned_distinct_lanes_minimize_crossings_independent_of_edge_order(
         for route in routes
         if route.line_id == "primary"
         and route.edge.source == primary_source
-        and route.edge.target in {"__merge_2", "__merge_3"}
+        and route.edge.target
+        in {
+            "__merge_target_primary__entry_right__primary",
+            "__merge_target_primary_far__entry_right__primary",
+        }
     )
     secondary_routes = tuple(
         route
@@ -654,8 +658,9 @@ def _junction_traverse_band(
 def test_same_line_riboseq_junction_traverses_draw_as_one_stroke() -> None:
     """Two same-line branches leaving one junction share their corridor as one stroke.
 
-    On the riboseq map ``riboseq`` leaves ``__junction_13`` on two inter-section
-    edges -- one convergence-plan-owned trunk to ``__merge_2`` and one fan-owned
+    On the riboseq map ``riboseq`` leaves ``__junction_alignment__exit_right``
+    on two inter-section edges -- one convergence-plan-owned trunk to
+    ``__merge_orf_calling__entry_left__riboseq`` and one fan-owned
     branch to ``psite_id``'s left entry.  Their vertical arms already drop the
     same column, but the horizontal corridor they turn onto settles on two bands
     a couple of pixels apart, so the shared run reads as one line smeared across
@@ -666,9 +671,14 @@ def test_same_line_riboseq_junction_traverses_draw_as_one_stroke() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph, routes, offsets = _route(path)
-    merge = _junction_traverse_band(routes, offsets, "__junction_13", "__merge_2")
+    merge = _junction_traverse_band(
+        routes,
+        offsets,
+        "__junction_alignment__exit_right",
+        "__merge_orf_calling__entry_left__riboseq",
+    )
     psite = _junction_traverse_band(
-        routes, offsets, "__junction_13", "psite_id__entry_left_9"
+        routes, offsets, "__junction_alignment__exit_right", "psite_id__entry_left"
     )
     assert merge is not None, "merge trunk leg not found"
     assert psite is not None, "psite branch leg not found"
@@ -740,7 +750,7 @@ def test_inter_row_corridor_descends_into_its_port_on_the_nesting_pitch(
     """
     path = CURVE_REPROS / "inter_row_corridor_overflow.mmd"
     graph, routes, offsets, _violations = _settled(path, monkeypatch)
-    risers = _peeloff_riser_xs(routes, offsets, "calling__entry_left_8")
+    risers = _peeloff_riser_xs(routes, offsets, "calling__entry_left")
 
     assert set(risers) == {"la", "lc"}, risers
     assert abs(risers["la"] - risers["lc"]) == pytest.approx(graph_offset_step(graph))

@@ -74,13 +74,13 @@ def test_branch_a_leadout_clears_feeder_descents() -> None:
     # The Branch A / Branch B column gap the three lines descend through.
     gap_lo, gap_hi = 1408.0, 1472.0
     branch_a_leadout = _descent_x_in_band(
-        routes, "branch_a__exit_right_3", "branch_b__entry_right", gap_lo, gap_hi
+        routes, "branch_a__exit_right", "branch_b__entry_right", gap_lo, gap_hi
     )
     feeder_l1_descent = _descent_x_in_band(
-        routes, "__junction_13", "feeder_l1__entry_right", gap_lo, gap_hi
+        routes, "__junction_align__exit_right", "feeder_l1__entry_right", gap_lo, gap_hi
     )
     feeder_l2_turn = _descent_x_in_band(
-        routes, "__junction_14", "target__entry_left", gap_lo, gap_hi
+        routes, "__junction_feeder_l2__exit_right", "target__entry_left", gap_lo, gap_hi
     )
 
     assert branch_a_leadout > feeder_l1_descent + CURVE_RADIUS, (

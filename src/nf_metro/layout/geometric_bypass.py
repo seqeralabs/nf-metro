@@ -34,6 +34,7 @@ from nf_metro.parser.model import (
     MetroGraph,
     Station,
     is_bypass_v,
+    unique_node_id,
 )
 from nf_metro.parser.route_topology import ResolvedEdge
 
@@ -217,13 +218,13 @@ def _insert_helpers(
     for c in crossings:
         by_edge.setdefault(c.edge_index, []).append(c)
 
-    count = sum(1 for sid in graph.stations if is_bypass_v(sid))
     new_stations: list[Station] = []
     new_edges: list[Edge] = []
     edges_to_remove: set[int] = set()
     replacements: dict[ResolvedEdge, list[tuple[ResolvedEdge, ...]]] = {}
 
     existing = {(e.source, e.target, e.line_id) for e in graph.edges}
+    taken = set(graph.stations)
     for ei, edge_crossings in by_edge.items():
         edge = graph.edges[ei]
         seen: dict[str, _Crossing] = {}
@@ -241,8 +242,10 @@ def _insert_helpers(
         for c in ordered:
             v_id = _shared_helper(graph, prev, c.crossed_id, edge.line_id)
             if v_id is None:
-                count += 1
-                v_id = f"{BYPASS_V_PREFIX}{c.crossed_id}_{c.pred_id}_{count}"
+                v_id = unique_node_id(
+                    f"{BYPASS_V_PREFIX}{c.crossed_id}__{c.pred_id}", taken
+                )
+                taken.add(v_id)
                 new_stations.append(
                     Station(
                         id=v_id,

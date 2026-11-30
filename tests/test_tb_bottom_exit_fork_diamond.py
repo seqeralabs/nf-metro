@@ -50,12 +50,11 @@ def test_tb_bottom_exit_fork_leg_drops_straight() -> None:
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
 
-    entry = graph.stations["mid__entry_top_4"]
+    entry = graph.stations["mid__entry_top"]
     leg = next(
         r
         for r in routes
-        if r.edge.target == "mid__entry_top_4"
-        and r.edge.source.startswith("__junction")
+        if r.edge.target == "mid__entry_top" and r.edge.source.startswith("__junction")
     )
     xs = {round(x, 1) for x, _ in leg.points}
     assert xs == {round(entry.x, 1)}, (

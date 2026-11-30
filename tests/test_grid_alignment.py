@@ -144,7 +144,7 @@ class TestIssueK:
         self.g = _load("variantbenchmarking")
 
     def test_preprocess_exit_sits_on_carrier_row(self):
-        pe = self.g.stations["preprocess__exit_right_1"]
+        pe = self.g.stations["preprocess__exit_right"]
         carrier = self.g.stations["liftover"]
         assert abs(pe.y - carrier.y) < 1.0, (
             f"preprocess exit y={pe.y} off its carrier liftover y={carrier.y}"
@@ -169,11 +169,11 @@ class TestIssue938:
         return next(
             j
             for j in self.g.junction_ids
-            if any(e.source == "prep__exit_right_0" for e in self.g.edges_to(j))
+            if any(e.source == "prep__exit_right" for e in self.g.edges_to(j))
         )
 
     def test_exit_and_junction_sit_on_carrier_row(self):
-        exit_st = self.g.stations["prep__exit_right_0"]
+        exit_st = self.g.stations["prep__exit_right"]
         carrier_y = self.g.stations["samtools_sort_index"].y
         assert abs(self.g.stations["mosdepth"].y - carrier_y) < 1.0
         assert abs(exit_st.y - carrier_y) < 1.0, (
@@ -188,7 +188,7 @@ class TestIssue938:
         sec = self.g.sections["prep"]
         box_right = sec.bbox_x + sec.bbox_w
         for r in route_edges(self.g):
-            if r.edge.target != "prep__exit_right_0":
+            if r.edge.target != "prep__exit_right":
                 continue
             inside = [(x, y) for x, y in r.points if x <= box_right + 1.0]
             ys = {round(y, 1) for _x, y in inside}
@@ -211,8 +211,8 @@ class TestIssueL:
         self.g = _load("variant_calling_tuned")
 
     def test_alignment_exit_matches_variant_calling_entry(self):
-        ae = self.g.stations["alignment__exit_right_1"]
-        ve = self.g.stations["variant_calling__entry_left_4"]
+        ae = self.g.stations["alignment__exit_right"]
+        ve = self.g.stations["variant_calling__entry_left"]
         assert abs(ae.y - ve.y) < 1.0, (
             f"alignment exit y={ae.y} != variant_calling entry y={ve.y}"
         )
@@ -307,7 +307,7 @@ class TestFanInExitPreservation:
         self.g = _load("variantbenchmarking")
 
     def test_filtering_exit_not_collapsed_to_source(self):
-        filt = self.g.stations["filtering__exit_right_3"]
+        filt = self.g.stations["filtering__exit_right"]
         bf = self.g.stations["bcftools_filter"]
         sf = self.g.stations["survivor_filter"]
         # Exit should be between the two sources, not at either one
@@ -482,8 +482,8 @@ class TestTBConsumerEntryClearance:
     def test_exit_stays_on_carrier_row(self):
         g = self._load_validated()
         carrier_y = g.stations["dedup"].y
-        exit_y = g.stations["align__exit_right_1"].y
-        entry_y = g.stations["post__entry_left_3"].y
+        exit_y = g.stations["align__exit_right"].y
+        entry_y = g.stations["post__entry_left"].y
         assert abs(exit_y - carrier_y) < 1.0, (
             f"exit y={exit_y} off carrier dedup y={carrier_y}"
         )
