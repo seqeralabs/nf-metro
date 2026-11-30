@@ -2949,6 +2949,7 @@ function updateFreeEditStatus() {
   el("btn-fit-canvas").setAttribute("aria-pressed", String(fitted));
   el("btn-edits-download").disabled = !n;
   el("btn-save-mmd-raw").disabled = !n;
+  el("btn-save-mmd").textContent = n ? "Map + edits" : "Map";
   const parts = [];
   if (n && editMode !== "free-edit")
     parts.push(`${plural(n, "hand edit")} applied.`);

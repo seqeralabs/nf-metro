@@ -1260,6 +1260,7 @@ test("a saved .mmd carries its hand edits on its last line and reopens with them
     clickMenuItem("btn-save-mmd"),
   ]);
   expect(download.suggestedFilename()).toMatch(/\.mmd$/);
+  await expect(page.locator("#btn-save-mmd")).toHaveText("Map + edits");
   const saved = fs.readFileSync(await download.path(), "utf8");
   const lines = saved.trimEnd().split("\n");
   expect(lines[lines.length - 1]).toMatch(/^%%metro edits: v1\.[\w-]+$/);
@@ -1295,7 +1296,7 @@ test("a saved .mmd carries its hand edits on its last line and reopens with them
   });
 });
 
-test("a .mmd saved with edits as JSON reopens with them", async () => {
+test("a map saved with uncompressed edits reopens with them", async () => {
   await loadFreeMap();
   const n2 = (await geometry()).stations.n2;
   await gesture({

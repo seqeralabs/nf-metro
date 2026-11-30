@@ -61,9 +61,9 @@ const asset = (path: string) =>
         <details class="menu" id="menu-save">
           <summary title="Save the map">Save</summary>
           <div class="menu-items">
-            <button id="btn-save-mmd" title="The map source, with any hand edits on its last line (.mmd)">Map (.mmd)</button>
-            <button id="btn-save-mmd-raw" title="The map source, with its hand edits on its last line as readable JSON rather than encoded (.mmd). Make a hand edit in Free edit to enable it." disabled>Map, edits as JSON (.mmd)</button>
-            <button id="btn-edits-download" title="For reporting a layout problem: the map, its hand edits, your note, the engine's and your geometry, and uploaded logos (.edits.json). Make a hand edit in Free edit to enable it." disabled>Hand edits report (.json)</button>
+            <button id="btn-save-mmd" title="The map source, with any hand edits compressed on its last line (.mmd)">Map</button>
+            <button id="btn-save-mmd-raw" title="The map source, with its hand edits on its last line as uncompressed JSON (.mmd). Make a hand edit in Free edit to enable it." disabled>Map + edits (uncompressed)</button>
+            <button id="btn-edits-download" title="For reporting a layout problem: the map, its hand edits, your note, the engine's and your geometry, and uploaded logos (.edits.json). Make a hand edit in Free edit to enable it." disabled>Hand edits report</button>
           </div>
         </details>
         <details class="menu" id="menu-export">

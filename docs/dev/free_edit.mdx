@@ -43,20 +43,20 @@ Every edit already follows these rules, so a difference from the engine is a lay
 
 ## Edits in the map file
 
-**Save → Map (.mmd)** appends the changeset to the map as its last line. In this map, the legend was dragged under **Reporting** and the canvas fitted; the page renders it with no extra options:
+**Save → Map + edits** appends the changeset to the map as its last line. In this map, the legend was dragged under **Reporting** and the canvas fitted; the page renders it with no extra options:
 
 <Metro src="examples/hand_edits.mmd" />
 
 The payload is the JSON `{"nf_metro_version": …, "edits": […]}`, in one of two forms:
 
 - **Encoded** (what the playground writes): `v<version>.` followed by the gzipped JSON in unpadded base64url.
-- **Raw**: the JSON itself on one line, with a `"version"` key, as **Save → Map, edits as JSON (.mmd)** and `embed_edits(..., raw=True)` write it.
+- **Raw**: the JSON itself on one line, with a `"version"` key, as **Save → Map + edits (uncompressed)** and `embed_edits(..., raw=True)` write it.
 
 The edits are the same entries as in an edits file, `before` included, so the changeset rebases when the source or the engine changes. Nobody edits the line by hand; `nf-metro info` counts the edits and `nf-metro check-edits map.mmd` measures them.
 
 - **Parsing.** The `edits` directive decodes the payload onto `MetroGraph.hand_edits`. An unreadable or newer payload is warned about and ignored, so the map renders with the engine's layout. With two edits lines, the last wins.
 - **Rendering.** `render_graph_result`, `render_svg`, `render_html` and the gallery build go through `apply_hand_edits`: the caller's edits if given, else `graph.hand_edits`. So the CLI, `render-many` and `<Metro>` embeds draw them with no option, and `edits=()` (or `RenderConfig(edits=())`) draws the engine's layout. `editable_engine_plan` never applies them; the playground sends its changeset with each render.
-- **The playground.** Text entering the editor with an edits line (an opened file, a paste, an example, a link) loses the line, and its changeset replaces the current hand edits. **Save → Map (.mmd)** writes the line back from the current changeset, and drops it when there are no edits. A docs page's "open in playground" link carries the whole source, so a map with an edits line opens with its edits, in **Free edit** (`?mode=free-edit`).
+- **The playground.** Text entering the editor with an edits line (an opened file, a paste, an example, a link) loses the line, and its changeset replaces the current hand edits. **Save → Map** (labelled **Map + edits** while there are some) writes the line from the current changeset, and drops it when there are none. A docs page's "open in playground" link carries the whole source, so a map with an edits line opens with its edits, in **Free edit** (`?mode=free-edit`).
 - **Size.** The decoded payload is capped at 4 MiB, the same cap as a share link.
 
 ## The edits file
