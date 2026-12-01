@@ -181,7 +181,7 @@ const SAMPLE_NEXTFLOW_DAG = `flowchart TB
 const SOURCE_COMPLETIONS = [
   ["%%metro title: ", "Map title"],
   ["%%metro line: id | Name | #19b7a5", "Define a route"],
-  ["%%metro style: seqera", "Map theme"],
+  ["%%metro theme: seqera", "Map theme"],
   ["%%metro mode: light", "Light or dark output"],
   ["%%metro direction: LR", "Section direction"],
   ["%%metro grid: section | 0,0", "Place a section"],
@@ -1136,18 +1136,23 @@ function applyDirectiveControl(id, key, kind) {
   doRender();
 }
 
-// The selector's value for the map's `%%metro style:`: "default" with none,
+// The selector's value for the map's `%%metro theme:` (or `style:`): "default" with none,
 // else the style itself, which matches no option (so the selector shows
 // none) for a stack, a theme file, or a name this nf-metro does not know.
 // The renderer always reads the style from the source itself.
 function themeKeyFromSource() {
-  const style = (readDirective("style") || "").trim().toLowerCase();
-  return style || "default";
+  const theme = (readDirective("theme") || readDirective("style") || "")
+    .trim()
+    .toLowerCase();
+  return theme || "default";
 }
 
 // Every stack starts from `default`, so picking it drops the directive.
 function setThemeDirective(themeKey) {
-  setDirective("style", themeKey === "default" ? null : themeKey);
+  editor.operation(() => {
+    setDirective("style", null);
+    setDirective("theme", themeKey === "default" ? null : themeKey);
+  });
   doRender();
 }
 
@@ -5262,7 +5267,7 @@ The reporter hand-edited ${freeEdits.length} part(s) of the layout in free-edit 
 
 - nf-metro: ${nfMetroVersion || "unknown"}
 - build: ${buildSha || "unknown"}
-- style: ${readDirective("style") || "default"}
+- theme: ${readDirective("theme") || readDirective("style") || "default"}
 - debug: ${opts.debug}
 - page: ${location.href.split("#")[0]}
 - user agent: ${navigator.userAgent}

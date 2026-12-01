@@ -826,7 +826,7 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     callback=_theme_stack,
     default=None,
     cls=_DescribedDefault,
-    default_text="from %%metro style, else default",
+    default_text="from %%metro theme, else default",
     help=(
         "Visual theme: default, seqera, transparent, or a transit theme "
         "(london-tube, nyc-subway, paris-metro, tokyo-metro, washington-metro), "
@@ -2238,7 +2238,7 @@ def check_edits_cmd(
     callback=_theme_stack,
     default=None,
     cls=_DescribedDefault,
-    default_text="from %%metro style, else default",
+    default_text="from %%metro theme, else default",
     help="Visual theme for a [code].mmd[/] input, the same values as render's.",
 )
 @click.option(

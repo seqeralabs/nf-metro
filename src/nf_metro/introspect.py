@@ -179,7 +179,7 @@ def build_info(
     :func:`rendered_section_numbers` for a graph that has not been laid out).
     A section that draws no badge reports ``None``.
 
-    ``style`` reports the map's ``%%metro style:`` as written.
+    ``style`` reports the map's ``%%metro theme:`` (or ``style:``) as written.
     """
     real_sections = graph.real_sections
     topology_query = build_route_topology_query(graph)

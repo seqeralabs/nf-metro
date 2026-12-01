@@ -197,7 +197,7 @@ test("directional toggle adds direction markers", async () => {
   await expect(markers).toHaveCount(0);
 });
 
-test("brand dropdown writes the %%metro style directive and re-renders", async () => {
+test("brand dropdown writes the %%metro theme directive and re-renders", async () => {
   await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
@@ -209,7 +209,7 @@ test("brand dropdown writes the %%metro style directive and re-renders", async (
   await page.locator("#opt-theme").selectOption("seqera");
   await expect
     .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
-    .toContain("%%metro style: seqera");
+    .toContain("%%metro theme: seqera");
   await expect
     .poll(async () => page.locator("#preview").innerHTML())
     .not.toBe(before);
@@ -217,14 +217,14 @@ test("brand dropdown writes the %%metro style directive and re-renders", async (
   await page.locator("#opt-theme").selectOption("default");
   await expect
     .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
-    .not.toContain("%%metro style:");
+    .not.toContain("%%metro theme:");
 });
 
 test("brand dropdown syncs from the source style directive", async () => {
   await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
-      "%%metro style: seqera\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+      "%%metro theme: seqera\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
     ),
   );
   await expect(page.locator("#opt-theme")).toHaveValue("seqera");
@@ -258,7 +258,7 @@ test("a built-in theme outside the picker renders as the map's own style", async
           }
           post(message);
         };
-        window.__nfMetro.setValue(`%%metro style: transparent\n${m}`);
+        window.__nfMetro.setValue(`%%metro theme: transparent\n${m}`);
         window.__nfMetro.render();
       }),
     plain,
@@ -1826,7 +1826,7 @@ test("moving a line with its arrow button keeps focus on that line", async () =>
 });
 
 test("lane swatches show the colour a style's palette draws", async () => {
-  await loadFreeMap("%%metro style: london-tube\n" + FREE_MAP);
+  await loadFreeMap("%%metro theme: london-tube\n" + FREE_MAP);
   await page.evaluate(() => window.__nfMetro.select({ kind: "line", id: "b" }));
   const swatches = (list) =>
     page.$$eval(`${list} .lane-row`, (rows) =>

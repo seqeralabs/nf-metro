@@ -3123,7 +3123,7 @@ def _effective_logo_path(graph: MetroGraph, mode: str) -> str:
     directive was ``%%metro logo: light.png | dark.png``, the light variant is
     returned for a light *mode* and the dark variant otherwise. *mode* is the
     resolved light/dark display mode - an axis independent of the brand style
-    (``%%metro style:``) - so callers should pass a theme's resolved
+    (``%%metro theme:``) - so callers should pass a theme's resolved
     ``theme.mode`` rather than ``graph.style``. Falls back to the single-path
     ``logo_path`` for backwards compatibility.
     """

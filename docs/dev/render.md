@@ -243,7 +243,7 @@ Every resolved theme carries `mode_colors`, the light and dark value of every co
 A station color reaches the stylesheet only when its two values differ; otherwise the baked attribute is right in both modes.
 `--no-chrome-css` bakes one concrete palette for consumers that cannot parse `light-dark()`.
 
-`themes.bound_stack(graph, theme)` resolves the stack a graph lays out and renders with and binds it on the graph (`MetroGraph.resolved_theme`): the caller's `--theme` (or a per-output `theme=`), else the map's `%%metro style:`.
+`themes.bound_stack(graph, theme)` resolves the stack a graph lays out and renders with and binds it on the graph (`MetroGraph.resolved_theme`): the caller's `--theme` (or a per-output `theme=`), else the map's `%%metro theme:`.
 `resolve_theme(graph, mode)` bakes it in one mode.
 `api.apply_theme_layout` writes the stack's `layout:` options the map's directives left unset (`MetroGraph.directive_options`); explicit caller options are applied after it.
 

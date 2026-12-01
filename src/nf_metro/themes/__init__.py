@@ -1,7 +1,7 @@
 """Built-in themes and theme resolution.
 
 Every built-in theme is a YAML file in this package, in the same format as a
-user's theme file. A ``%%metro style:`` or ``--theme`` value is a stack of
+user's theme file. A ``%%metro theme:`` or ``--theme`` value is a stack of
 theme names and files (a single name is a stack of one), resolved by
 :func:`resolve_stack` to a :class:`ResolvedTheme` carrying the light theme, the
 dark theme, and the stack's layout options. See :mod:`nf_metro.themes.stack`.
@@ -175,7 +175,7 @@ def bound_stack(graph: MetroGraph, theme: str | None = None) -> ResolvedTheme:
 
     A caller's *theme*, its files relative to the working directory, binds in
     place of any earlier stack. Without one the bound stack stays, and an
-    unbound graph binds its ``%%metro style:``, its files relative to the
+    unbound graph binds its ``%%metro theme:``, its files relative to the
     map's folder.
     """
     if theme is not None:

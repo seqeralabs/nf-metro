@@ -258,7 +258,7 @@ def nfm_render(mmd, opts_json):
 def nfm_theme_names():
     """The built-ins the theme picker offers: those with a light and a dark
     palette, so the Mode control means something. Others (transparent)
-    still render when a map's %%metro style: names them."""
+    still render when a map's %%metro theme: names them."""
     return json.dumps(sorted(n for n in STYLE_NAMES if is_adaptive(THEMES[n])))
 
 def nfm_convert(nextflow_dag):

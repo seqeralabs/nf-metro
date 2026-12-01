@@ -25,7 +25,7 @@ A later theme wins for every field it sets, and the light and dark palettes merg
 A single name is a stack of one.
 
 **Base.** Every stack starts from the `default` theme, so a theme only needs to set the fields it changes.
-A map with no `%%metro style:` renders with `default` alone.
+A map with no `%%metro theme:` renders with `default` alone. `%%metro style:` is accepted as another spelling.
 
 **Layout block.** A theme can also set some layout options, such as spacing.
 The order of precedence is: a command-line flag, then a `%%metro` directive in the map, then the theme, then the built-in default.
@@ -35,19 +35,19 @@ The order of precedence is: a command-line flag, then a `%%metro` directive in t
 Set the theme in the map, or on the command line:
 
 ```text
-%%metro style: london-tube
+%%metro theme: london-tube
 ```
 
 ```bash
 nf-metro render pipeline.mmd -o pipeline.svg --theme london-tube
 ```
 
-`--theme` replaces the map's `%%metro style:` entirely, so `--theme default` renders a map in the base theme whatever its own style says.
+`--theme` replaces the map's `%%metro theme:` entirely, so `--theme default` renders a map in the base theme whatever its own style says.
 `--mode light` or `--mode dark` picks the palette a PNG bakes.
 
 ## The built-in themes
 
-Every map below is the same small pipeline, with only its `%%metro style:` line changed.
+Every map below is the same small pipeline, with only its `%%metro theme:` line changed.
 Each SVG follows this site's light or dark setting, so switch the site theme to see the other palette.
 Each theme is a short file in [`src/nf_metro/themes/`](https://github.com/seqeralabs/nf-metro/tree/main/src/nf_metro/themes), and the files are the best worked examples of the format.
 
@@ -237,7 +237,7 @@ Unset, corners bend at 10 px, and `stroke_scale` scales the radius either way.
 ## Stacking themes
 
 ```text
-%%metro style: seqera, london-tube
+%%metro theme: seqera, london-tube
 ```
 
 This map takes the station glyphs, section style, fonts and line colors from `london-tube`, and every field `london-tube` leaves unset from `seqera`.
@@ -255,7 +255,7 @@ A built-in theme sets only the fields its file lists.
    Sizes and shapes are top-level only, because a map is laid out once for both palettes.
 3. Optionally, start from another theme with `extends:`, and set layout options in a `layout:` block.
 4. Add the file to a stack.
-   In `%%metro style:` the path is relative to the `.mmd` file; on the command line it is relative to the working directory.
+   In `%%metro theme:` the path is relative to the `.mmd` file; on the command line it is relative to the working directory.
 
 ```yaml title="house_style.yaml"
 # yaml-language-server: $schema=https://raw.githubusercontent.com/seqeralabs/nf-metro/main/src/nf_metro/themes/theme.schema.json
@@ -277,10 +277,10 @@ layout:
 ```
 
 ```text
-%%metro style: house_style.yaml
+%%metro theme: house_style.yaml
 ```
 
-`extends:` is shorthand for listing those themes earlier in the stack, so the line above is the same as `%%metro style: london-tube, house_style.yaml`.
+`extends:` is shorthand for listing those themes earlier in the stack, so the line above is the same as `%%metro theme: london-tube, house_style.yaml`.
 A theme without `extends:` sits directly on `default`, like every stack.
 
 A color left empty takes the field its description names: icon and badge colors take the station colors, the marker outline and station-number codes take `station_stroke`, and `knockout_fill` (label halos and `open` markers) takes the background, or white on a transparent canvas.

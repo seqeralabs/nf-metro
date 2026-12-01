@@ -70,29 +70,34 @@ def _dir_title(value: str, graph: MetroGraph) -> None:
     graph.title = value
 
 
-def _dir_style(value: str, graph: MetroGraph) -> None:
-    # Imported here because the theme registry reaches the render package,
-    # which imports the parser back.
-    from nf_metro.themes import (
-        STYLE_NAMES,
-        ThemeError,
-        check_stack,
-        renamed_style_hint,
-    )
+def _make_theme_handler(key: str) -> Callable[[str, MetroGraph], None]:
+    """The handler of the theme directive spelled *key* (``theme`` or ``style``)."""
 
-    try:
-        check_stack(value)
-    except ThemeError:
-        hint = renamed_style_hint(value)
-        _warn_malformed(
-            "style",
-            value,
-            "/".join(sorted(STYLE_NAMES))
-            + ", .yaml theme files, or a comma list"
-            + (f" ({hint})" if hint else ""),
+    def handler(value: str, graph: MetroGraph) -> None:
+        # Imported here because the theme registry reaches the render package,
+        # which imports the parser back.
+        from nf_metro.themes import (
+            STYLE_NAMES,
+            ThemeError,
+            check_stack,
+            renamed_style_hint,
         )
-        return
-    graph.style = value
+
+        try:
+            check_stack(value)
+        except ThemeError:
+            hint = renamed_style_hint(value)
+            _warn_malformed(
+                key,
+                value,
+                "/".join(sorted(STYLE_NAMES))
+                + ", .yaml theme files, or a comma list"
+                + (f" ({hint})" if hint else ""),
+            )
+            return
+        graph.style = value
+
+    return handler
 
 
 def _dir_mode(value: str, graph: MetroGraph) -> None:
@@ -804,7 +809,8 @@ _GLOBAL_DIRECTIVE_HANDLERS: dict[str, Callable[[str, MetroGraph], None]] = {
 _GLOBAL_DIRECTIVE_HANDLERS.update(
     {
         "title": _dir_title,
-        "style": _dir_style,
+        "theme": _make_theme_handler("theme"),
+        "style": _make_theme_handler("style"),
         "mode": _dir_mode,
         "logo": _dir_logo,
         "edits": _dir_edits,
