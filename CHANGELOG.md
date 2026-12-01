@@ -15,6 +15,37 @@ history.
 
 ## [Unreleased]
 
+### Changed
+
+- **Line colors: the map's own color now beats the theme's palette.** A line
+  whose `%%metro line: id | name | #hex` names a color keeps it under every
+  theme. A line with no color takes the theme palette by declaration order, and
+  pinning one line never shifts the others. Every theme, including `default`
+  and `transparent`, now has a palette. Maps that carry hex colors under a theme
+  with its own palette (`seqera`, `london-tube`, `nyc-subway`, `paris-metro`,
+  `tokyo-metro`, `washington-metro`) used to render with the theme's colors and
+  now render with their own. `render` and `validate` print one note for such a
+  map; add `%%metro line_colors: theme` (or pass `--theme-line-colors`) to keep
+  the theme's colors, or remove the color from lines that should follow the
+  theme.
+- `nf-metro convert` emits `%%metro line: id | name` with no color, so converted
+  maps take the theme's palette.
+- The CSS class that lets a line follow the viewer's light or dark mode is now
+  named after the line id (`nf-metro-line-paint-<id>-stroke`) instead of its
+  palette index.
+
+### Added
+
+- The color field of `%%metro line:` is optional and takes a light and dark pair
+  (`#0570b0, #7ab8e6` or `light-dark(#0570b0, #7ab8e6)`). A single color is the
+  light color; its dark color is lightened to reach 3:1 on the dark background
+  where it needs to be.
+- `%%metro line_colors: theme` and `--theme-line-colors` color every line from
+  the theme's palette, ignoring pinned colors.
+- Playground: choosing a swatch color pins it, a swatch action returns a line
+  to the theme's color, and a checkbox beside the theme selector sets
+  `line_colors: theme`.
+
 ---
 
 ## [3.1.0] — 2026-11-30

@@ -19,7 +19,7 @@ The simplest metro map needs three things.
 
 The example uses four constructs:
 
-- **`%%metro line:`** defines a route as `id | Display Name | #hexcolor` with an optional fourth field for style (`solid`, `dashed`, or `dotted`) and an optional fifth field `inactive` to gray the line out by default.
+- **`%%metro line:`** defines a route as `id | Display Name | #hexcolor`. The color is optional: a line without one takes its theme's palette (see [Line colors](/nf-metro/themes/#line-colors)). An optional fourth field for style (`solid`, `dashed`, or `dotted`) and an optional fifth field `inactive` to gray the line out by default.
   Every edge must reference one of these IDs.
 - **`graph LR`** starts the Mermaid graph.
   nf-metro always uses left-to-right flow at the top level.
@@ -357,7 +357,8 @@ These go at the top of the file, before `graph LR`.
 | `%%metro mode: <light\|dark>`                                              | Display mode, an axis independent of the brand. An SVG carries both palettes via CSS `light-dark()` and adapts to the viewer's `color-scheme`. Set this only to bake a concrete palette (a PNG export, say). CLI equivalent `--mode`.                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `%%metro edits: v1.<data>`                                                 | Hand edits from the playground's **Free edit** mode, written by **Save → Map + edits** as the file's last line. Tools write it, people don't. Every render applies it. See [Hand edits](/nf-metro/dev/free_edit/#edits-in-the-map-file).                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `%%metro output: <path>[, <path>...] [\| <override>...]`                   | Default output path(s) written by `nf-metro render` when no `-o` is given. Comma-separate or repeat the directive for several, each format taken from its extension (`metro_map.svg, metro_map.png`). Paths resolve relative to the `.mmd` file's directory. Anything after a `\|` sets that line's own render options — `animate`, `mode=`, `theme=`, `scale=`, `raster_width=` — so one run can write a static SVG, an animated SVG and a light/dark PNG pair; see [per-output render overrides](/nf-metro/cli/#per-output-render-overrides). `-o` overrides them entirely; with neither, the render falls back to the sibling `<input>.<format>`. |
-| `%%metro line: <id> \| <name> \| <color> [\| <style> [\| inactive]]`       | Define a metro line. Optional style: `solid` (default), `dashed`, or `dotted`. Optional fifth field `inactive` grays the line out by default (override per-render with `--inactive-lines`)                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `%%metro line: <id> \| <name> [\| <color> [\| <style> [\| inactive]]]`     | Define a metro line. Optional color: a hex value pins the line to it under every theme, `light, dark` or `light-dark(light, dark)` pins a pair, and an empty field (or none) takes the theme's palette. Optional style: `solid` (default), `dashed`, or `dotted`. Optional fifth field `inactive` grays the line out by default (override per-render with `--inactive-lines`)                                                                                                                                                                                                                                                                        |
+| `%%metro line_colors: <map\|theme>`                                        | `map` (default) keeps the colors the map pins; `theme` ignores them and takes the theme's palette for every line. CLI equivalent `--theme-line-colors`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `%%metro grid: <sections> \| <col>,<row>[,<rowspan>[,<colspan>]]`          | Pin a section to a grid position. The first field may name several comma-separated sections. They share one cell and pack side-by-side along the flow axis. A short+long pair then aligns top-to-bottom with a long+short pair in the same column below it.                                                                                                                                                                                                                                                                                                                                                                                          |
 | `%%metro legend: <position>`                                               | Position the legend (and its embedded logo). Keyword: `tl`, `tr`, `bl`, `br`, `bottom`, `right`, or `none` (a bare keyword auto-relocates if it would overlap a section or route). Add `\| canvas` to anchor the keyword to the canvas margin, or `\| <dx>,<dy>` to nudge it. Both pin the block exactly (warning on overlap rather than relocating). Use `<x>,<y>` for absolute top-left coordinates.                                                                                                                                                                                                                                               |
 | `%%metro line_order: <strategy>`                                           | Line ordering for track assignment: `definition` (default, preserves `.mmd` order) or `span` (longest-spanning lines get inner tracks)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -571,8 +572,9 @@ The default or the inferred value stays in place.
 
 - A second declaration of an already-declared id is dropped.
   The first one wins.
-- A declaration missing its id, name, or color is dropped whole.
+- A declaration missing its id or name is dropped whole.
   Any edge annotated with a line the map only tried to declare is then a hard error, rather than a map that renders with no lines.
+- A color field holds one color, or a `light, dark` pair, or is empty for the theme's palette. A pair with more than two colors, or a `light-dark()` without two, is reported and the line takes the theme's palette.
 - A color that is neither a hex value, a CSS color name, nor a functional notation like `rgb(...)` is reported but kept.
   A color syntax nf-metro does not model therefore reaches the SVG as written.
 
@@ -592,46 +594,47 @@ The following table is the authority on the exceptions.
 A pair takes the same values, though a flag takes them exactly as documented.
 An unknown or wrong-case value exits with an error, where the directive warns and keeps the default.
 
-| Directive             | CLI flag                                     | Default            |
-| --------------------- | -------------------------------------------- | ------------------ |
-| `title:`              | `--title`                                    | (none)             |
-| `caption:`            | `--caption`                                  | (none)             |
-| `style:`              | `--theme`                                    | `default`          |
-| `mode:`               | `--mode`                                     | `dark`             |
-| `logo:`               | `--logo`                                     | (none)             |
-| `track_gap:`          | `--track-gap`                                | 1 (4 px c-to-c)    |
-| `x_spacing:`          | `--x-spacing`                                | auto               |
-| `y_spacing:`          | `--y-spacing`                                | auto               |
-| `section_x_gap:`      | `--section-x-gap`                            | 50                 |
-| `section_y_gap:`      | `--section-y-gap`                            | 50                 |
-| `section_x_padding:`  | `--section-x-padding`                        | 50                 |
-| `section_y_padding:`  | `--section-y-padding`                        | 50                 |
-| `fold_threshold:`     | `--fold-threshold`                           | auto (15)          |
-| `diamond_style:`      | `--diamond-style`                            | `straight`         |
-| `line_order:`         | `--line-order`                               | `definition`       |
-| `center_ports:`       | `--center-ports` / `--no-center-ports`       | false              |
-| `compact_offsets:`    | `--compact-offsets` / `--no-compact-offsets` | false              |
-| `line_spread:`        | `--line-spread`                              | `bundle`           |
-| `label_angle:`        | `--label-angle`                              | theme default (0)  |
-| `label_offset:`       | `--label-offset`                             | 11                 |
-| `diagonal_run:`       | `--diagonal-run`                             | 30                 |
-| `curve_radius_ratio:` | `--curve-radius-ratio`                       | from theme (10 px) |
-| `font_scale:`         | `--font-scale`                               | 1.0                |
-| `stroke_scale:`       | `--stroke-scale`                             | 1.0                |
-| `row_align:`          | `--row-align`                                | `content`          |
-| `logo_scale:`         | `--logo-scale`                               | 1.0                |
-| `legend:`             | `--legend`                                   | auto               |
-| `legend_min_height:`  | `--legend-min-height`                        | 0                  |
-| `legend_logo_gap:`    | `--legend-logo-gap`                          | auto               |
-| `width:`              | `--width`                                    | auto               |
-| `height:`             | `--height`                                   | auto               |
-| `animate:`            | `--animate` / `--no-animate`                 | off                |
-| `directional:`        | `--directional` / `--no-directional`         | off                |
-| `strict:`             | `--strict` / `--no-strict`                   | off                |
-| `permissive:`         | `--permissive` / `--no-permissive`           | off                |
-| `auto_process:`       | `--auto-process` / `--no-auto-process`       | off                |
-| `process_scope:`      | `--process-scope`                            | (none)             |
-| `manifest:`           | (internal escape hatch, not in `--help`)     | on                 |
+| Directive             | CLI flag                                         | Default            |
+| --------------------- | ------------------------------------------------ | ------------------ |
+| `title:`              | `--title`                                        | (none)             |
+| `caption:`            | `--caption`                                      | (none)             |
+| `style:`              | `--theme`                                        | `default`          |
+| `mode:`               | `--mode`                                         | `dark`             |
+| `logo:`               | `--logo`                                         | (none)             |
+| `track_gap:`          | `--track-gap`                                    | 1 (4 px c-to-c)    |
+| `x_spacing:`          | `--x-spacing`                                    | auto               |
+| `y_spacing:`          | `--y-spacing`                                    | auto               |
+| `section_x_gap:`      | `--section-x-gap`                                | 50                 |
+| `section_y_gap:`      | `--section-y-gap`                                | 50                 |
+| `section_x_padding:`  | `--section-x-padding`                            | 50                 |
+| `section_y_padding:`  | `--section-y-padding`                            | 50                 |
+| `fold_threshold:`     | `--fold-threshold`                               | auto (15)          |
+| `diamond_style:`      | `--diamond-style`                                | `straight`         |
+| `line_order:`         | `--line-order`                                   | `definition`       |
+| `center_ports:`       | `--center-ports` / `--no-center-ports`           | false              |
+| `compact_offsets:`    | `--compact-offsets` / `--no-compact-offsets`     | false              |
+| `line_spread:`        | `--line-spread`                                  | `bundle`           |
+| `label_angle:`        | `--label-angle`                                  | theme default (0)  |
+| `label_offset:`       | `--label-offset`                                 | 11                 |
+| `diagonal_run:`       | `--diagonal-run`                                 | 30                 |
+| `curve_radius_ratio:` | `--curve-radius-ratio`                           | from theme (10 px) |
+| `font_scale:`         | `--font-scale`                                   | 1.0                |
+| `stroke_scale:`       | `--stroke-scale`                                 | 1.0                |
+| `row_align:`          | `--row-align`                                    | `content`          |
+| `logo_scale:`         | `--logo-scale`                                   | 1.0                |
+| `legend:`             | `--legend`                                       | auto               |
+| `legend_min_height:`  | `--legend-min-height`                            | 0                  |
+| `legend_logo_gap:`    | `--legend-logo-gap`                              | auto               |
+| `width:`              | `--width`                                        | auto               |
+| `height:`             | `--height`                                       | auto               |
+| `animate:`            | `--animate` / `--no-animate`                     | off                |
+| `directional:`        | `--directional` / `--no-directional`             | off                |
+| `line_colors:`        | `--theme-line-colors` / `--no-theme-line-colors` | `map`              |
+| `strict:`             | `--strict` / `--no-strict`                       | off                |
+| `permissive:`         | `--permissive` / `--no-permissive`               | off                |
+| `auto_process:`       | `--auto-process` / `--no-auto-process`           | off                |
+| `process_scope:`      | `--process-scope`                                | (none)             |
+| `manifest:`           | (internal escape hatch, not in `--help`)         | on                 |
 
 Three groups fall outside that pairing:
 
