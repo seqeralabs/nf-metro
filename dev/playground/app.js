@@ -3551,8 +3551,8 @@ function drawStationGrid(g, s) {
   svgEl(
     "rect",
     {
-      x: 0,
-      y: 0,
+      x: geo.canvas.x || 0,
+      y: geo.canvas.y || 0,
       width: geo.canvas.width,
       height: geo.canvas.height,
       fill: "url(#nfm-grid-pattern)",
