@@ -18,7 +18,7 @@ For a real workflow, expect to edit the converted `.mmd` by hand.
 
 Snakemake prints its workflow graph without running any jobs:
 
-```bash
+```bash frame="terminal"
 snakemake --rulegraph > rules.dot
 ```
 
@@ -32,7 +32,7 @@ nf-metro accepts all four forms of this output:
 
 Convert and render in one step with the `--from snakemake` flag:
 
-```bash
+```bash frame="terminal" placeholder="rules.dot"
 nf-metro render rules.dot -o workflow.svg --from snakemake
 ```
 
@@ -86,7 +86,7 @@ The GATK branch and the FastQC route each get their own line, so the legend tell
 
 To put every rule on a single `main` line instead, convert with `--lines sections`:
 
-```bash
+```bash frame="terminal" placeholder="rules.dot"
 nf-metro convert rules.dot -o workflow.mmd --lines sections
 nf-metro render workflow.mmd -o workflow.svg
 ```

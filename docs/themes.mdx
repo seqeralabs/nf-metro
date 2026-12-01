@@ -39,11 +39,11 @@ To use a theme's colors with an older map, see [Using a theme with an older map]
 
 Set the theme in the map, or on the command line:
 
-```text
+```metro
 %%metro theme: london-tube
 ```
 
-```bash
+```bash frame="terminal" placeholder="pipeline.mmd"
 nf-metro render pipeline.mmd -o pipeline.svg --theme london-tube
 ```
 
@@ -168,7 +168,7 @@ line_width: 9
 
 One rule decides a line's color: **a color you write is kept under any theme; leave it off to follow the theme.** A map that sets no `%%metro theme:` follows `default`, so lines without a color still come out colored: they take the eight colors of the `default` palette, in the order the lines are declared (green, blue, yellow, red, purple, orange, cyan, brown).
 
-```text
+```metro
 %%metro line: qc | QC | #2dd4bf
 %%metro line: align | Alignment
 ```
@@ -186,7 +186,7 @@ In order:
    Lines that pin a color still count for their place, so pinning one line does not move the others within the palette.
    Past the palette's end the generated colors steer clear of the colors the map pins, so pinning a color can change which generated color a later line gets.
 
-```text
+```metro
 %%metro line: align | Alignment | #2dd4bf
 %%metro line: qc | QC
 %%metro line: call | Calling
@@ -197,13 +197,18 @@ Every built-in theme has a palette, so a map that names no colors renders with d
 
 ### Write a color
 
-| Directive                                                | Meaning                                                                                          |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `%%metro line: qc \| QC`                                 | No color: the theme's palette.                                                                   |
-| `%%metro line: qc \| QC \| #2dd4bf`                      | Pinned, in both modes.                                                                           |
-| `%%metro line: qc \| QC \| #0570b0, #7ab8e6`             | Pinned: the light color, then the dark color.                                                    |
-| `%%metro line: qc \| QC \| light-dark(#0570b0, #7ab8e6)` | The same pair, in CSS `light-dark()` form.                                                       |
-| `%%metro line: qc \| QC \| \| dashed \| inactive`        | An empty color field is the theme's palette, and keeps the style and `inactive` fields in place. |
+```metro
+%% [!callout /plain/] No color: the line follows the theme's palette.
+%%metro line: plain | Plain
+%% [!callout /#2dd4bf/] Pinned, in both modes.
+%%metro line: pinned | Pinned | #2dd4bf
+%% [!callout /#0570b0, #7ab8e6/] Pinned: the light color, then the dark color.
+%%metro line: pair | Pair | #0570b0, #7ab8e6
+%% [!callout /light-dark/] The same pair, in CSS `light-dark()` form.
+%%metro line: css | CSS form | light-dark(#0570b0, #7ab8e6)
+%% [!callout /dashed/] An empty color field takes the palette and keeps the style and `inactive` fields in place.
+%%metro line: styled | Styled | | dashed | inactive
+```
 
 A single color is the light color.
 Its dark color is the same color, lightened where it needs to be to reach 3:1 on the theme's dark background.
@@ -239,13 +244,13 @@ Older maps set a color on every line.
 A color written in a map always wins, whatever the theme, so such a map keeps its own colors under every theme.
 To take a theme's colors, remove the color from the lines.
 
-```text title="Before: every line has its own color"
+```metro title="Before: every line has its own color"
 %%metro theme: london-tube
 %%metro line: star   | STAR alignment | #2db572
 %%metro line: salmon | Salmon         | #ff8c00 | dashed
 ```
 
-```text title="After: the lines follow the theme"
+```metro title="After: the lines follow the theme"
 %%metro theme: london-tube
 %%metro line: star   | STAR alignment
 %%metro line: salmon | Salmon         | dashed
@@ -254,7 +259,7 @@ To take a theme's colors, remove the color from the lines.
 The style and `inactive` fields stay where they are.
 This command removes the color from every `%%metro line:` line of a file, including `light, dark` pairs and lines with a style or `inactive` after the color:
 
-```bash
+```bash frame="terminal" placeholder="pipeline.mmd"
 perl -i -pe 'if (/^(\s*%%metro line:)(.*)$/) { my ($h,$r)=($1,$2); my @f=split /\|/,$r,-1; for my $i (2..$#f) { (my $t=$f[$i])=~s/^\s+|\s+$//g; if ($t ne "" && $t !~ /^(solid|dashed|dotted|inactive)$/i) { splice @f,$i,1; last } } $_=$h.join("|",@f); s/\s+$//; $_.="\n" }' pipeline.mmd
 ```
 
@@ -293,7 +298,7 @@ Unset, corners bend at 10 px, and `stroke_scale` scales the radius either way.
 
 ## Stack themes
 
-```text
+```metro
 %%metro theme: seqera, london-tube
 ```
 
@@ -333,7 +338,7 @@ layout:
   y_spacing: 45
 ```
 
-```text
+```metro
 %%metro theme: house_style.yaml
 ```
 
