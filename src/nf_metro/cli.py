@@ -2071,10 +2071,9 @@ def info(input_file: Path, as_json: bool, verbose: bool) -> None:
 
     # The JSON and the verbose text report both carry the captured warnings;
     # the default summary does not, so they surface on stderr instead.
-    if messages and not (as_json or verbose):
-        _echo_block("Warnings", messages)
-
     report = build_info(graph, messages, section_numbers=section_numbers)
+    if report["warnings"] and not (as_json or verbose):
+        _echo_block("Warnings", report["warnings"])
     if as_json:
         click.echo(format_info_json(report))
     else:

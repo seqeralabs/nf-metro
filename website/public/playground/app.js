@@ -138,8 +138,8 @@ const RECENTS_KEY = "nf-metro-playground-recents-v1";
 const WELCOME_KEY = "nf-metro-playground-welcome-v1";
 
 const SEED = `%%metro title: Example Pipeline
-%%metro line: qc | QC | #2dd4bf
-%%metro line: main | Main | #c792ea
+%%metro line: qc | QC
+%%metro line: main | Main
 
 graph LR
     subgraph input [Input]
@@ -180,7 +180,7 @@ const SAMPLE_NEXTFLOW_DAG = `flowchart TB
 
 const SOURCE_COMPLETIONS = [
   ["%%metro title: ", "Map title"],
-  ["%%metro line: id | Name | #19b7a5", "Define a route"],
+  ["%%metro line: id | Name", "Define a route"],
   ["%%metro theme: seqera", "Map theme"],
   ["%%metro mode: light", "Light or dark output"],
   ["%%metro direction: LR", "Section direction"],
@@ -1436,7 +1436,7 @@ const SNIPPETS = {
     "    subgraph new_section [New Section]\n" +
     "        node1[Node 1]\n" +
     "    end\n",
-  "btn-line": "%%metro line: new_line | New Line | #ff7f50\n",
+  "btn-line": "%%metro line: new_line | New Line\n",
   "btn-edge": "    node_a -->|line_id| node_b\n",
 };
 

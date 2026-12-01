@@ -201,8 +201,11 @@ Set `line_colors` at the top level for both palettes, or under `light:` and `dar
 ### Following the theme
 
 The way to get a theme's colors is to leave the color off the line.
-A map written for nf-metro 3 or earlier, whose lines carry hex colors under a theme with its own palette (`seqera`, `london-tube`, `nyc-subway`, `paris-metro`, `tokyo-metro`, `washington-metro`), used to render with the theme's colors.
-It now renders with its own, so remove the color from every line that should follow the theme.
+A line that names a color never changes with the theme, so remove the color from every line that should follow it.
+
+Declaration order drives the palette.
+Reordering the `%%metro line:` directives, or adding one in the middle, changes the theme colors of the lines that have none, and a line that pins a color keeps its place in the order.
+Legend codes (the numbers and letters of `line_codes`) follow the same order, so a pinned line keeps its code too.
 
 ## Station glyphs
 

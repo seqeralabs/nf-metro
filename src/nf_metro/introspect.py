@@ -195,13 +195,22 @@ def build_info(
                 )
 
     from nf_metro.render.palette import line_color_pair
-    from nf_metro.themes import resolve_theme
+    from nf_metro.themes import ThemeError, resolve_theme
 
-    line_theme = resolve_theme(graph)
+    warnings = list(warnings or [])
+    try:
+        line_theme = resolve_theme(graph)
+    except ThemeError as e:
+        line_theme = None
+        warnings.append(f"line colors not resolved from the theme: {e}")
     lines = []
     for lid, line in graph.lines.items():
         route_raw = graph.line_stations(lid)
-        light, dark = line_color_pair(line_theme, line)
+        light, dark = (
+            line_color_pair(line_theme, line)
+            if line_theme is not None
+            else (line.color, line.dark_color or line.color)
+        )
         lines.append(
             {
                 "id": lid,
@@ -319,7 +328,7 @@ def build_info(
         "title": graph.title or None,
         "caption": graph.caption or None,
         "style": graph.style,
-        "warnings": list(warnings or []),
+        "warnings": warnings,
         "counts": {
             "stations": len(graph.stations),
             "edges": len(graph.edges),
