@@ -61,5 +61,13 @@ hooks = [
     language = "system",
     pass_filenames = false,
     types = ["python"]
+  },
+  {
+    id = "docs-sentences",
+    name = "docs: one sentence per line",
+    entry = "python3 scripts/format_docs_sentences.py --check",
+    language = "system",
+    files = "^docs/.*\\.mdx?$",
+    exclude = "^docs/releases/"
   }
 ]

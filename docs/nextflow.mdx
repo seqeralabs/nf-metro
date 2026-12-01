@@ -80,9 +80,11 @@ nf-metro render pipeline.mmd -o pipeline.svg
 The `main` line now runs along the longest chain of processes into the final process, and FastQC gets a line of its own into MultiQC.
 The converter picks the lines from the shape of the graph:
 
-- **`main`** is the longest chain into the final process with the most processes upstream. Ties go to the process with more direct inputs, then to the first by name.
+- **`main`** is the longest chain into the final process with the most processes upstream.
+  Ties go to the process with more direct inputs, then to the first by name.
 - **Every other chain** becomes its own line, longest first, named after its first process not already on a line.
-- **Colours** follow the default palette. Side lines never reuse the colour of `main`.
+- **Colors** follow the default palette.
+  Side lines never reuse the color of `main`.
 
 `--lines graph` applies to single-section maps only.
 For a map of several sections, such as a pipeline whose processes sit in more than one subworkflow, the converter keeps the section lines described below and prints a warning.

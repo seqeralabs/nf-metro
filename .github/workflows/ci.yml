@@ -50,13 +50,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # Runs the prettier hook from prek.toml (web/docs files; Python is handled
+      # Runs the prettier and docs-sentences hooks from prek.toml (web/docs files; Python is handled
       # by ruff in the lint job). prek auto-provisions node + prettier + the astro
       # plugin; --show-diff-on-failure (added by the action) prints what needs
       # formatting.
       - uses: j178/prek-action@5337cb91e0fa35a7ff31b9ca345126d8bbbcdf16 # v2.0.6
         with:
           extra-args: prettier --all-files
+      - uses: j178/prek-action@5337cb91e0fa35a7ff31b9ca345126d8bbbcdf16 # v2.0.6
+        with:
+          extra-args: docs-sentences --all-files
 
   test:
     needs: [lint, format]

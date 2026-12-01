@@ -49,7 +49,7 @@ It requires exact contact between a feeder and its trunk.
 Its Tier-A counterpart allows a small tolerance, because an alternate routing handler can produce a valid map without exact contact.
 
 `check_bypass_is_one_whole_lane_detour`, in `tests/test_bypass_detour_oracle_2140.py`, is another.
-It states what a bypass has to be on the drawn geometry: one detour, a whole lane pitch off the line's lane, centred over the stations it skips, drawn once, and clear of every station marker.
+It states what a bypass has to be on the drawn geometry: one detour, a whole lane pitch off the line's lane, centered over the stations it skips, drawn once, and clear of every station marker.
 The corpus carries real violations, so the oracle is report-only.
 A committed witness list, `KNOWN_BYPASS_WITNESSES`, records each `(fixture, clause)` pair that fires and the issue behind it.
 An unlisted violation fails the sweep, and so does a listed pair its fixture does not exhibit, so closing a defect means deleting its entry.

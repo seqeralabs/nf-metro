@@ -24,10 +24,10 @@ Every command also takes `--help`.
 
 ## Terminal output
 
-Help, errors, warnings, and progress are rendered in colour with [rich-click](https://ewels.github.io/rich-click/), with warnings and errors grouped into yellow and red panels.
+Help, errors, warnings, and progress are rendered in color with [rich-click](https://ewels.github.io/rich-click/), with warnings and errors grouped into yellow and red panels.
 `render`'s and `info`'s YAML results go to stdout, with warnings, summaries, and progress on stderr, so a caller can parse either command's stdout without picking through human-readable text.
 Other commands print their result to stdout as they always have.
-Piped stdout is never coloured.
+Piped stdout is never colored.
 
 ![`nf-metro --help`](assets/img/nf-metro-help.svg)
 
@@ -77,9 +77,7 @@ See the [precedence table](/nf-metro/guide/#cli-flags-and-directive-precedence) 
 
 #### Per-output render overrides
 
-A `%%metro output:` path may carry its own render settings after a `|`, so one
-`nf-metro render` pass writes several differently-configured files with no CLI
-flags at all:
+A `%%metro output:` path may carry its own render settings after a `|`, so one `nf-metro render` pass writes several differently-configured files with no CLI flags at all:
 
 ```metro
 %%metro output: nf-core-demo_metro_map.svg
@@ -90,12 +88,9 @@ flags at all:
 %%metro output: nf-core-demo_metro_map_light.png    | mode=light
 ```
 
-Right of the first `|` is a space- or comma-separated list of `key=value`
-tokens; `animate` may also be written bare, meaning `animate=true`. An
-override applies to every path on its own line and beats the matching global
-flag for that output alone. Only options that change how the map is _drawn_
-are accepted — nothing here can change what the map _is_, so every declared
-output is the same diagram:
+Right of the first `|` is a space- or comma-separated list of `key=value` tokens; `animate` may also be written bare, meaning `animate=true`.
+An override applies to every path on its own line and beats the matching global flag for that output alone.
+Only options that change how the map is _drawn_ are accepted - nothing here can change what the map _is_, so every declared output is the same diagram:
 
 | Key            | Equivalent flag  | Example                    |
 | -------------- | ---------------- | -------------------------- |
@@ -105,16 +100,12 @@ output is the same diagram:
 | `scale`        | `--scale`        | `scale=3`                  |
 | `raster_width` | `--raster-width` | `raster_width=800`         |
 
-An unknown key, or a value the matching flag would reject, is warned about and
-ignored; the output renders under the run's global options.
+An unknown key, or a value the matching flag would reject, is warned about and ignored; the output renders under the run's global options.
 
-`mode` is baked when the SVG is serialized rather than when the map is laid
-out, so the static SVG and both PNGs above share a single layout run — only the
-animated SVG needs one of its own. Four files, two layouts. Outputs with
-different `theme` values are laid out separately, because a theme can set
-layout options. `theme` takes the same stacks and theme files as `--theme`:
-quote a stack (`theme="seqera, london-tube"`), and theme files resolve against
-the `.mmd`.
+`mode` is baked when the SVG is serialized rather than when the map is laid out, so the static SVG and both PNGs above share a single layout run - only the animated SVG needs one of its own.
+Four files, two layouts.
+Outputs with different `theme` values are laid out separately, because a theme can set layout options.
+`theme` takes the same stacks and theme files as `--theme`: quote a stack (`theme="seqera, london-tube"`), and theme files resolve against the `.mmd`.
 
 ### Theme and branding
 
@@ -159,7 +150,7 @@ Because it has one palette, `--mode` does not apply to it.
 | `--label-angle FLOAT`                      | theme default (0)      | Angle in degrees for station labels (0 = horizontal). Useful for dense trunks where horizontal labels collide                                                                                                                                                                       |
 | `--label-offset FLOAT`                     | 11                     | Gap between a station marker and its label                                                                                                                                                                                                                                          |
 | `--diagonal-run FLOAT`                     | 30                     | Length of the 45-degree transition between two tracks                                                                                                                                                                                                                               |
-| `--curve-radius-ratio FLOAT`               | from theme (10 px)     | Corner radius at the line centre, in multiples of the line width; `--stroke-scale` scales it                                                                                                                                                                                        |
+| `--curve-radius-ratio FLOAT`               | from theme (10 px)     | Corner radius at the line center, in multiples of the line width; `--stroke-scale` scales it                                                                                                                                                                                        |
 | `--font-scale FLOAT`                       | 1.0                    | Scale every text size and the label-width metrics that drive layout spacing                                                                                                                                                                                                         |
 | `--stroke-scale FLOAT`                     | 1.0                    | Scale track stroke weight and station pill size, widening bundle spacing, marker clearance, corner radius and rail pitch to match                                                                                                                                                   |
 | `--scale FLOAT`                            | `2.0` png, `1.0` video | Raster formats only: multiply the rendered pixel dimensions                                                                                                                                                                                                                         |
@@ -187,7 +178,8 @@ A flag given an out-of-range value exits with an error, while the equivalent `%%
 
 ### Hand edits
 
-A map saved from the playground keeps its hand edits on its last line (`%%metro edits:`). `nf-metro render map.mmd` applies them, with no option needed.
+A map saved from the playground keeps its hand edits on its last line (`%%metro edits:`).
+`nf-metro render map.mmd` applies them, with no option needed.
 
 A **Hand edits report** (`.edits.json`) carries its map, so it renders on its own:
 
@@ -195,7 +187,8 @@ A **Hand edits report** (`.edits.json`) carries its map, so it renders on its ow
 nf-metro render map.edits.json
 ```
 
-This writes `map.svg` unless the map declares its outputs. It uses the theme and layout options the edits were made with, unless you set them on the command line.
+This writes `map.svg` unless the map declares its outputs.
+It uses the theme and layout options the edits were made with, unless you set them on the command line.
 
 `--edits` applies an edits file to a map instead of the map's own edits, and `--no-edits` draws the engine's layout without them:
 
@@ -266,7 +259,7 @@ Clicking a line isolates it.
 Stations and sections that do not carry that line are hidden, and the view zooms to the bounding box of what remains.
 Click again, press `Esc`, or select **Reset** to restore the full view.
 
-The page's colours follow the map's mode.
+The page's colors follow the map's mode.
 `--mode` fixes them, and with no mode they follow the viewer's light/dark preference.
 [Embedding](/nf-metro/embedding/#the-self-contained-interactive-page) covers the snippet's theming on a host page.
 

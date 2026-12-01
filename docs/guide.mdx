@@ -19,7 +19,9 @@ The simplest metro map needs three things.
 
 The example uses four constructs:
 
-- **`%%metro line:`** defines a route as `id | Display Name | #hexcolor`. The color is optional: a line without one takes its theme's palette, which is the `default` theme's when the map names no theme (see [Line colors](/nf-metro/themes/#line-colors), and [Using a theme with an older map](/nf-metro/themes/#using-a-theme-with-an-older-map)). After the name, each further field is read by what it holds: `solid`, `dashed` or `dotted` is the style, `inactive` grays the line out by default, an empty field is skipped, and anything else is the color.
+- **`%%metro line:`** defines a route as `id | Display Name | #hexcolor`.
+  The color is optional: a line without one takes its theme's palette, which is the `default` theme's when the map names no theme (see [Line colors](/nf-metro/themes/#line-colors), and [Using a theme with an older map](/nf-metro/themes/#using-a-theme-with-an-older-map)).
+  After the name, each further field is read by what it holds: `solid`, `dashed` or `dotted` is the style, `inactive` grays the line out by default, an empty field is skipped, and anything else is the color.
   Every edge must reference one of these IDs.
   A color you write is kept under any theme; leave it off to follow the theme:
 
@@ -363,7 +365,7 @@ These go at the top of the file, before `graph LR`.
 | `%%metro theme: <name>`                                                    | Theme: `seqera`, `transparent` (the embed theme), a transit theme (`london-tube`, `nyc-subway`, `paris-metro`, `tokyo-metro`, `washington-metro`), a `.yaml` theme file, or a comma-separated stack of these merged left to right over the `default` base. `%%metro mode:` picks the palette. Selects the render theme unless `--theme` is passed. `%%metro style:` is accepted as another spelling. See [Themes](/nf-metro/themes/).                                                                                                                                                                                                                |
 | `%%metro mode: <light\|dark>`                                              | Display mode, an axis independent of the brand. An SVG carries both palettes via CSS `light-dark()` and adapts to the viewer's `color-scheme`. Set this only to bake a concrete palette (a PNG export, say). CLI equivalent `--mode`.                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `%%metro edits: v1.<data>`                                                 | Hand edits from the playground's **Free edit** mode, written by **Save → Map + edits** as the file's last line. Tools write it, people don't. Every render applies it. See [Hand edits](/nf-metro/dev/free_edit/#edits-in-the-map-file).                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `%%metro output: <path>[, <path>...] [\| <override>...]`                   | Default output path(s) written by `nf-metro render` when no `-o` is given. Comma-separate or repeat the directive for several, each format taken from its extension (`metro_map.svg, metro_map.png`). Paths resolve relative to the `.mmd` file's directory. Anything after a `\|` sets that line's own render options — `animate`, `mode=`, `theme=`, `scale=`, `raster_width=` — so one run can write a static SVG, an animated SVG and a light/dark PNG pair; see [per-output render overrides](/nf-metro/cli/#per-output-render-overrides). `-o` overrides them entirely; with neither, the render falls back to the sibling `<input>.<format>`. |
+| `%%metro output: <path>[, <path>...] [\| <override>...]`                   | Default output path(s) written by `nf-metro render` when no `-o` is given. Comma-separate or repeat the directive for several, each format taken from its extension (`metro_map.svg, metro_map.png`). Paths resolve relative to the `.mmd` file's directory. Anything after a `\|` sets that line's own render options - `animate`, `mode=`, `theme=`, `scale=`, `raster_width=` - so one run can write a static SVG, an animated SVG and a light/dark PNG pair; see [per-output render overrides](/nf-metro/cli/#per-output-render-overrides). `-o` overrides them entirely; with neither, the render falls back to the sibling `<input>.<format>`. |
 | `%%metro line: <id> \| <name> [\| <color>] [\| <style>] [\| inactive]`     | Define a metro line. Optional color: a hex value pins the line to it under every theme, `light, dark` or `light-dark(light, dark)` pins a pair, and an empty field (or none) takes the theme's palette. Fields after the name are read by content, in any order: `solid` (default), `dashed` or `dotted` is the style, and `inactive` grays the line out by default (override per-render with `--inactive-lines`)                                                                                                                                                                                                                                    |
 | `%%metro grid: <sections> \| <col>,<row>[,<rowspan>[,<colspan>]]`          | Pin a section to a grid position. The first field may name several comma-separated sections. They share one cell and pack side-by-side along the flow axis. A short+long pair then aligns top-to-bottom with a long+short pair in the same column below it.                                                                                                                                                                                                                                                                                                                                                                                          |
 | `%%metro legend: <position>`                                               | Position the legend (and its embedded logo). Keyword: `tl`, `tr`, `bl`, `br`, `bottom`, `right`, or `none` (a bare keyword auto-relocates if it would overlap a section or route). Add `\| canvas` to anchor the keyword to the canvas margin, or `\| <dx>,<dy>` to nudge it. Both pin the block exactly (warning on overlap rather than relocating). Use `<x>,<y>` for absolute top-left coordinates.                                                                                                                                                                                                                                               |
@@ -380,7 +382,7 @@ These go at the top of the file, before `graph LR`.
 | `%%metro label_angle: <degrees>`                                           | Station-label angle (0 = horizontal). Overrides the theme default                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `%%metro label_offset: <pixels>`                                           | Gap between a station marker and its label (default: 11); an angled label's extra drop scales with it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `%%metro diagonal_run: <pixels>`                                           | Length of the 45-degree transition between two tracks (default: 30)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `%%metro curve_radius_ratio: <factor>`                                     | Corner radius at the line centre, in multiples of the line width. Unset, corners bend at 10 px. `stroke_scale` scales either                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `%%metro curve_radius_ratio: <factor>`                                     | Corner radius at the line center, in multiples of the line width. Unset, corners bend at 10 px. `stroke_scale` scales either                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `%%metro font_scale: <factor>`                                             | Scale every text size and the label-width metrics that drive layout spacing (`1.0` = default)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `%%metro stroke_scale: <factor>`                                           | Scale track widths and station pills. Bundle spacing, marker clearance, corner radius, and rail pitch scale with them (`1.0` = default)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `%%metro row_align: content\|top`                                          | Section box vertical sizing within a shared grid row: `content` hugs each section's own content, `top` grows shorter row-mates upward so their box tops and header badges sit flush with the tallest section in the row (`content` = default)                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -453,7 +455,7 @@ List its station ID in `%%metro off_track:` and nf-metro lifts it above the sect
 This pairs naturally with the `file:`, `files:`, and `dir:` icon directives, because the lifted stations are usually file terminals.
 The [`off_track_convergence`](https://github.com/seqeralabs/nf-metro/blob/main/examples/topologies/off_track_convergence.mmd) topology and the [differentialabundance](https://github.com/seqeralabs/nf-metro/blob/main/examples/differentialabundance.mmd) example both use it.
 
-**Off-track outputs.** The same directive works for file _artefacts_ written part-way through a section, such as a `bam` or `cram` dumped after a mapping step.
+**Off-track outputs.** The same directive works for file _artifacts_ written part-way through a section, such as a `bam` or `cram` dumped after a mapping step.
 A producer-fed sink is a station with an incoming edge from an on-track step and no on-track consumer.
 nf-metro anchors it above its **producer** rather than the section top.
 The artifact then hangs off the trunk right where the pipeline writes it:
@@ -580,7 +582,8 @@ The default or the inferred value stays in place.
   The first one wins.
 - A declaration missing its id or name is dropped whole.
   Any edge annotated with a line the map only tried to declare is then a hard error, rather than a map that renders with no lines.
-- A color field holds one color, or a `light, dark` pair, or is empty for the theme's palette. A pair with more than two colors, or a `light-dark()` without two, is reported and the line takes the theme's palette.
+- A color field holds one color, or a `light, dark` pair, or is empty for the theme's palette.
+  A pair with more than two colors, or a `light-dark()` without two, is reported and the line takes the theme's palette.
 - A color that is neither a hex value, a CSS color name, nor a functional notation like `rgb(...)` is reported but kept.
   A color syntax nf-metro does not model therefore reaches the SVG as written.
 
@@ -680,34 +683,49 @@ $ nf-metro render broken.mmd -o broken.svg --strict
 
 When the layout is close but not right, fix it in the playground.
 The toolbar above the map holds the edit modes.
-**Map settings** opens the theme, colours, logo and layout options in the side panel.
+**Map settings** opens the theme, colors, logo and layout options in the side panel.
 
 **Select** mode edits the `.mmd`, so the fix lives in the source:
 
-- Drag a section onto another grid cell to move it. Drop it on an occupied cell to swap the two. Each move writes a `%%metro grid:` directive.
+- Drag a section onto another grid cell to move it.
+  Drop it on an occupied cell to swap the two.
+  Each move writes a `%%metro grid:` directive.
 - Drag a selected section's right or bottom edge to make it span more cells.
-- Select a line, or open **Map settings**, and drag the lines into a new order. Bundles stack lines in this order. This reorders the `%%metro line:` directives.
+- Select a line, or open **Map settings**, and drag the lines into a new order.
+  Bundles stack lines in this order.
+  This reorders the `%%metro line:` directives.
 
 ![Edit mode with a line selected: the side panel lists every line in its stacking order, ready to drag](assets/img/playground-edit-line-order.webp)
 
 **Free edit** mode changes the drawn map and leaves the source alone:
 
 - Drag section boxes, stations, ports, and line segments or bends.
-- Reorder the lanes of a bundle. The new order holds along the whole run.
-- **Fit box to content** (on a selected section) and **Fit all boxes** shrink section boxes to their content. **Fit canvas** trims the canvas to the map.
-- **Engine layout** (or the `E` key) shows the map without your hand edits, and back again. The edits are kept.
+- Reorder the lanes of a bundle.
+  The new order holds along the whole run.
+- **Fit box to content** (on a selected section) and **Fit all boxes** shrink section boxes to their content.
+  **Fit canvas** trims the canvas to the map.
+- **Engine layout** (or the `E` key) shows the map without your hand edits, and back again.
+  The edits are kept.
 
 ![Free edit with a section selected: a dashed outline and resize handles on the box, and its position and size in the side panel](assets/img/playground-free-edit-section.webp)
 
 ![Free edit with a bundled route selected: the side panel lists the bundle's lanes, left to right of travel, to drag into a new order](assets/img/playground-free-edit-lanes.webp)
 
-Hand edits are kept in your draft and in **Share** links. They are drawn into SVG and PNG exports and survive a theme change.
+Hand edits are kept in your draft and in **Share** links.
+They are drawn into SVG and PNG exports and survive a theme change.
 
-**Save → Map + edits** writes your hand edits into the map file, as one `%%metro edits:` line at the end. The source editor does not show that line. **Save → Map + edits (uncompressed)** writes the same line as uncompressed JSON, and **Copy** above the source includes the line too. **Open** either file, or drop it on the playground, to keep editing. `nf-metro render` and the docs site's `<Metro>` embeds apply the edits with no extra options, so a pipeline keeps one `.mmd`.
+**Save → Map + edits** writes your hand edits into the map file, as one `%%metro edits:` line at the end.
+The source editor does not show that line.
+**Save → Map + edits (uncompressed)** writes the same line as uncompressed JSON, and **Copy** above the source includes the line too.
+**Open** either file, or drop it on the playground, to keep editing.
+`nf-metro render` and the docs site's `<Metro>` embeds apply the edits with no extra options, so a pipeline keeps one `.mmd`.
 
-If the engine got your map wrong, click **Report layout problem** in the side panel and attach **Save → Hand edits report**. It holds the map, your edits, the engine's layout and yours, so it shows exactly what you expected.
+If the engine got your map wrong, click **Report layout problem** in the side panel and attach **Save → Hand edits report**.
+It holds the map, your edits, the engine's layout and yours, so it shows exactly what you expected.
 
-For more room, **⤢** fills the browser window and **⛶** then goes full screen. Add `?full=1` to a playground link to open it in the full window, and `?mode=free-edit` to open it in **Free edit**. A **Share** link made in Free edit includes the mode.
+For more room, **⤢** fills the browser window and **⛶** then goes full screen.
+Add `?full=1` to a playground link to open it in the full window, and `?mode=free-edit` to open it in **Free edit**.
+A **Share** link made in Free edit includes the mode.
 
 ## Bridge glyphs
 
