@@ -218,6 +218,9 @@ test("brand dropdown writes the %%metro theme directive and re-renders", async (
   await expect
     .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
     .not.toContain("%%metro theme:");
+  expect(await page.evaluate(() => window.__nfMetro.getValue())).not.toContain(
+    "%%metro style:",
+  );
 });
 
 test("brand dropdown syncs from the source style directive", async () => {

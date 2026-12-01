@@ -172,6 +172,21 @@ def _lighten_to(color: str, background: str) -> str:
     return _hex(colorsys.hls_to_rgb(hue, lightness, saturation))
 
 
+def _darken_to(color: str, background: str) -> str:
+    """*color* darkened, keeping its hue, until it reaches 3:1 against
+    *background*."""
+    rgb, bg = _rgb(color), _rgb(background)
+    if rgb is None or bg is None or _contrast(rgb, bg) >= _MIN_CONTRAST:
+        return color
+    hue, lightness, saturation = colorsys.rgb_to_hls(*rgb)
+    while lightness > 0.0:
+        lightness = max(0.0, lightness - 0.01)
+        candidate = colorsys.hls_to_rgb(hue, lightness, saturation)
+        if _contrast(candidate, bg) >= _MIN_CONTRAST:
+            return _hex(candidate)
+    return _hex(colorsys.hls_to_rgb(hue, lightness, saturation))
+
+
 def color_pair(theme: Theme, name: str) -> tuple[str, str]:
     """``(light, dark)`` values of colour field *name*."""
     for field, light, dark in theme.mode_colors:
@@ -189,9 +204,10 @@ def palette_color_pair(theme: Theme, line: MetroLine) -> tuple[str, str]:
     """``(light, dark)`` colour *theme*'s palette gives *line*.
 
     The light colour is the one at the line's declaration index, or a generated
-    extension colour past the palette's end (or from an empty palette). The dark
-    colour is its own palette's, else the light colour lightened to 3:1 on the
-    dark background.
+    extension colour past the palette's end (or from an empty palette). A theme
+    that gives only a dark palette has it darkened to 3:1 on the light
+    background for light mode. The dark colour is its own palette's, else the
+    light colour lightened to 3:1 on the dark background.
     """
     light, dark = theme.mode_line_colors
     index = line.palette_index
@@ -199,6 +215,8 @@ def palette_color_pair(theme: Theme, line: MetroLine) -> tuple[str, str]:
     bg_light = _opaque(bg_light, _LIGHT_FALLBACK)
     bg_dark = _opaque(bg_dark, _DARK_FALLBACK)
     avoid = (*color_pair(theme, "muted_line_color"), *line.map_pins)
+    if not light:
+        light = tuple(_darken_to(c, bg_light) for c in dark)
     light_pick = extended_palette(light, bg_light, avoid, index + 1)[index]
     if index < len(dark):
         return light_pick, dark[index]

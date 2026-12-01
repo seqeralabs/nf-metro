@@ -20,7 +20,9 @@ history.
 - **Line colors: the map's own color now beats the theme's palette.** A line
   whose `%%metro line: id | name | #hex` names a color keeps it under every
   theme. A line with no color takes the theme palette by declaration order, and
-  pinning one line never shifts the others. Previously a theme with a
+  pinning one line does not shift the others within the palette (generated
+  colors past the palette's end avoid pinned colors, so they can change).
+  Previously a theme with a
   `line_colors` palette replaced the colors in `%%metro line:`. To migrate,
   remove the color from every line that should follow the theme. The old
   recipe of stacking a theme file with `line_colors: []` to keep the map's
@@ -48,9 +50,9 @@ history.
 
 ### Added
 
-- `%%metro theme:` is the documented spelling of the theme directive. `%%metro
-style:` still works, with no warning, and takes the same value, including a
-  comma-separated stack of theme files. The CLI default text, docs and playground
+- `%%metro theme:` is the documented spelling of the theme directive.
+  `%%metro style:` still works, with no warning, and takes the same value,
+  including a comma-separated stack of theme files. The CLI default text, docs and playground
   say `theme`.
 - Fields of `%%metro line:` after the name are read by content: `solid`,
   `dashed` or `dotted` is the style, `inactive` is the state, an empty field is
@@ -66,7 +68,8 @@ style:` still works, with no warning, and takes the same value, including a
   where it needs to be.
 - Every built-in theme, including `default` and `transparent`, has a palette.
 - Playground: choosing a swatch color pins it, and a swatch action returns a
-  line to the theme's color.
+  line to the theme's color. Pinning a color can change the generated colors of
+  lines past the palette's end.
 
 ---
 

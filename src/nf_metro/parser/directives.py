@@ -368,13 +368,15 @@ def _parse_line_color(line_id: str, text: str) -> tuple[str | None, str | None] 
             "pair; using the theme colour",
         )
         return None
-    for color in pair:
-        if not _is_color(color):
-            _warn_directive(
-                "line",
-                f"{line_id!r} field {color!r} is not a recognised colour; "
-                f"expected {_LINE_FIELD_EXPECTED}",
-            )
+    unreadable = [c for c in pair if not _is_color(c)]
+    for color in unreadable:
+        _warn_directive(
+            "line",
+            f"{line_id!r} field {color!r} is not a recognised colour; "
+            f"expected {_LINE_FIELD_EXPECTED}",
+        )
+    if unreadable and len(pair) == 1:
+        return None
     return pair[0], pair[1] if len(pair) == 2 else None
 
 
@@ -406,13 +408,19 @@ def _dir_line(value: str, graph: MetroGraph) -> None:
         return
     style = "solid"
     default_inactive = False
+    style_seen = False
     color_field = ""
     for raw in parts[2:]:
         keyword = raw.lower()
         if not raw:
             continue
         if keyword in VALID_LINE_STYLES:
-            style = keyword
+            if style_seen:
+                _warn_directive(
+                    "line",
+                    f"{line_id!r} gives more than one style; using {keyword!r}",
+                )
+            style, style_seen = keyword, True
         elif keyword == LINE_INACTIVE_KEYWORD:
             default_inactive = True
         elif not color_field:

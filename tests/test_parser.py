@@ -1706,11 +1706,11 @@ def test_line_spread_with_an_empty_section_list_is_rejected():
     assert graph.line_spread_overrides == {}
 
 
-def test_line_unrecognised_colour_warns_and_keeps_the_value():
+def test_line_unrecognised_colour_warns_and_follows_the_theme():
     src = "%%metro line: l1 | One | notacolour\ngraph LR\n    a[A] -->|l1| b[B]\n"
     with pytest.warns(UserWarning, match="'notacolour' is not a recognised colour"):
         graph = parse_metro_mermaid(src)
-    assert graph.lines["l1"].color == "notacolour"
+    assert graph.lines["l1"].color is None
 
 
 @pytest.mark.parametrize("color", ["#f00", "#ff0000", "#ff000080", "red", "rgb(1,2,3)"])

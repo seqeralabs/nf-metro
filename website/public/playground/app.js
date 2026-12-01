@@ -1136,15 +1136,23 @@ function applyDirectiveControl(id, key, kind) {
   doRender();
 }
 
+// The map's theme value: the last `%%metro theme:` or `%%metro style:` line
+// wins, as in the parser. Empty with none.
+function themeDirectiveValue() {
+  let value = "";
+  for (const line of editor.getValue().split("\n")) {
+    const m = line.match(/^\s*%%metro\s+(?:theme|style):\s*(.+?)\s*$/);
+    if (m) value = m[1];
+  }
+  return value;
+}
+
 // The selector's value for the map's `%%metro theme:` (or `style:`): "default" with none,
 // else the style itself, which matches no option (so the selector shows
 // none) for a stack, a theme file, or a name this nf-metro does not know.
 // The renderer always reads the style from the source itself.
 function themeKeyFromSource() {
-  const theme = (readDirective("theme") || readDirective("style") || "")
-    .trim()
-    .toLowerCase();
-  return theme || "default";
+  return themeDirectiveValue().trim().toLowerCase() || "default";
 }
 
 // Every stack starts from `default`, so picking it drops the directive.
@@ -5267,7 +5275,7 @@ The reporter hand-edited ${freeEdits.length} part(s) of the layout in free-edit 
 
 - nf-metro: ${nfMetroVersion || "unknown"}
 - build: ${buildSha || "unknown"}
-- theme: ${readDirective("theme") || readDirective("style") || "default"}
+- theme: ${themeDirectiveValue() || "default"}
 - debug: ${opts.debug}
 - page: ${location.href.split("#")[0]}
 - user agent: ${navigator.userAgent}

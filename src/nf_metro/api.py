@@ -35,11 +35,7 @@ from nf_metro.parser.commitments import (
     LayoutCommitmentOverlay,
 )
 from nf_metro.parser.directives import apply_legend_directive
-from nf_metro.parser.model import (
-    LineSpread,
-    MetroGraph,
-    PermissiveGuardWarning,
-)
+from nf_metro.parser.model import LineSpread, MetroGraph, PermissiveGuardWarning
 from nf_metro.render.font_embed import apply_font_portability
 from nf_metro.render.html import emit_render_plan_html
 from nf_metro.render.legend import logo_is_resolvable
@@ -52,11 +48,7 @@ from nf_metro.text_metrics import (
     metrics_face_context,
     metrics_face_for_portability,
 )
-from nf_metro.themes import (
-    ResolvedTheme,
-    bound_stack,
-    resolve_theme,
-)
+from nf_metro.themes import ResolvedTheme, bound_stack, resolve_theme
 from nf_metro.themes.stack import THEMEABLE_LAYOUT_OPTIONS
 
 

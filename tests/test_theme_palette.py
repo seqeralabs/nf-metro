@@ -209,13 +209,31 @@ def test_line_fields_after_the_name_are_read_by_content(fields, color, style, in
     assert (line.color, line.style, line.default_inactive) == (color, style, inactive)
 
 
-def test_a_misspelt_style_is_reported_as_a_bad_colour_field():
+@pytest.mark.parametrize("field", ["dashd", "notacolour"])
+def test_an_unreadable_single_colour_warns_and_follows_the_theme(field):
     with pytest.warns(
         UserWarning,
-        match=r"'dashd' is not a recognised colour; expected a colour, "
+        match=rf"'{field}' is not a recognised colour; expected a colour, "
         r"solid/dashed/dotted, or inactive",
     ):
-        _line(" | dashd")
+        line = _line(f" | {field}")
+    assert line.color is None
+
+
+@pytest.mark.parametrize("field", ["var(--line)", "oklch(60% 0.2 30)"])
+def test_functional_colour_notation_stays_pinned(field):
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        line = _line(f" | {field}")
+    assert line.color == field
+
+
+def test_a_repeated_style_warns_and_the_last_one_wins():
+    with pytest.warns(UserWarning, match="more than one style; using 'dotted'"):
+        line = _line(" | dashed | dotted")
+    assert line.style == "dotted"
 
 
 def test_a_second_colour_like_field_is_ignored_with_a_warning():
@@ -325,6 +343,20 @@ def test_a_palette_set_for_one_mode_derives_the_other(tmp_path):
     assert second[0] == "#223344"
     assert second[1] != "#223344"
     assert contrast_ratio(second[1], theme.dark.background_fill) >= 3.0
+
+
+def test_a_dark_only_palette_is_darkened_for_light_mode(tmp_path):
+    from nf_metro.render.palette import contrast_ratio
+
+    theme = resolve_stack(
+        _palette_theme(tmp_path, 'dark:\n  line_colors: ["#ff5555", "#55ff55"]\n')
+    )
+    lines = list(parse_metro_mermaid(UNCOLOURED).lines.values())
+    for line, source in zip(lines, ("#ff5555", "#55ff55")):
+        light, dark = line_color_pair(theme.light, line)
+        assert dark == source
+        assert light != source
+        assert contrast_ratio(light, theme.light.background_fill) >= 3.0
 
 
 def test_a_top_level_palette_serves_both_modes(tmp_path):

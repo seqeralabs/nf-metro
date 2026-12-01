@@ -492,7 +492,6 @@ class Theme:
         pattern=DASHARRAY_PATTERN,
     )
     line_colors: tuple[str, ...] = _field(
-        (),
         doc="Colours the map's lines take in the order they are declared. Lines "
         "past the end of the list get generated colours, each as distinct as "
         "possible from those in use (including colours the map pins) and "
