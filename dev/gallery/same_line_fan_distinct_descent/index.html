@@ -108,7 +108,9 @@
 .me992e7e7-nf-metro-legend-bg { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.8), rgba(0, 0, 0, 0.3))); }
 .me992e7e7-nf-metro-legend-text { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
 .me992e7e7-nf-metro-marker-stroke { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
-.me992e7e7-nf-metro-label-halo { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }</style>
+.me992e7e7-nf-metro-label-halo { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
+.me992e7e7-nf-metro-line-paint-blue-stroke { stroke: light-dark(#2b6cb0, #2F76C0); }
+.me992e7e7-nf-metro-line-paint-blue-fill { fill: light-dark(#2b6cb0, #2F76C0); }</style>
 <rect x="0" y="0" width="640" height="858" fill="#2b2b2b" class="me992e7e7-nf-metro-bg" />
 <text x="42.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="me992e7e7-nf-metro-title">Same-line fan with distinct descent</text>
 <rect x="240.0" y="70.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="me992e7e7-nf-metro-section-box" data-section-id="src" data-section-lines="blue,green,red" />
@@ -131,11 +133,11 @@
 <circle cx="71.0" cy="593.0" r="11" fill="#333333" class="me992e7e7-nf-metro-section-num-circle" data-section-id="mid" />
 <text x="71.0" y="593.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="mid">5</text>
 <text x="87.0" y="593.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="me992e7e7-nf-metro-section-label" data-section-id="mid">Mid red</text>
-<path d="M290.0,128.0 L350.0,128.0" stroke="#2b6cb0" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-blue" data-line-id="blue" data-route-id="s1->s2:blue" />
-<path d="M350.0,128.0 L400.0,128.0" stroke="#2b6cb0" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-blue" data-line-id="blue" data-route-id="s2->src__exit_right:blue" />
-<path d="M480.0,128.0 L530.0,128.0" stroke="#2b6cb0" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-blue" data-line-id="blue" data-route-id="cont__entry_left->c1:blue" />
-<path d="M400.0,128.0 L410.0,128.0" stroke="#2b6cb0" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-blue" data-line-id="blue" data-route-id="src__exit_right->__junction_src__exit_right:blue" />
-<path d="M410.0,128.0 L480.0,128.0" stroke="#2b6cb0" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-blue" data-line-id="blue" data-route-id="__junction_src__exit_right->cont__entry_left:blue" />
+<path d="M290.0,128.0 L350.0,128.0" stroke="#2F76C0" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-blue me992e7e7-nf-metro-line-paint-blue-stroke" data-line-id="blue" data-route-id="s1->s2:blue" />
+<path d="M350.0,128.0 L400.0,128.0" stroke="#2F76C0" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-blue me992e7e7-nf-metro-line-paint-blue-stroke" data-line-id="blue" data-route-id="s2->src__exit_right:blue" />
+<path d="M480.0,128.0 L530.0,128.0" stroke="#2F76C0" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-blue me992e7e7-nf-metro-line-paint-blue-stroke" data-line-id="blue" data-route-id="cont__entry_left->c1:blue" />
+<path d="M400.0,128.0 L410.0,128.0" stroke="#2F76C0" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-blue me992e7e7-nf-metro-line-paint-blue-stroke" data-line-id="blue" data-route-id="src__exit_right->__junction_src__exit_right:blue" />
+<path d="M410.0,128.0 L480.0,128.0" stroke="#2F76C0" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-blue me992e7e7-nf-metro-line-paint-blue-stroke" data-line-id="blue" data-route-id="__junction_src__exit_right->cont__entry_left:blue" />
 <path d="M290.0,124.0 L350.0,124.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-green" data-line-id="green" data-route-id="s1->s2:green" />
 <path d="M350.0,124.0 L400.0,124.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-green" data-line-id="green" data-route-id="s2->src__exit_right:green" />
 <path d="M480.0,124.0 L530.0,124.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-metro-line-green" data-line-id="green" data-route-id="cont__entry_left->c1:green" />
@@ -175,7 +177,7 @@
 <text x="92.0" y="762.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="me992e7e7-nf-metro-legend-text">Red</text>
 <path d="M56.0,786.0 L80.0,786.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" />
 <text x="92.0" y="786.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="me992e7e7-nf-metro-legend-text">Green</text>
-<path d="M56.0,810.0 L80.0,810.0" stroke="#2b6cb0" stroke-width="3.0" stroke-linecap="round" />
+<path d="M56.0,810.0 L80.0,810.0" stroke="#2F76C0" stroke-width="3.0" stroke-linecap="round" class="me992e7e7-nf-metro-line-paint-blue-stroke" />
 <text x="92.0" y="810.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="me992e7e7-nf-metro-legend-text">Blue</text>
 <text x="610.0" y="850.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.1.0+dev</text>
 </svg>

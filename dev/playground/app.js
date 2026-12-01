@@ -138,8 +138,8 @@ const RECENTS_KEY = "nf-metro-playground-recents-v1";
 const WELCOME_KEY = "nf-metro-playground-welcome-v1";
 
 const SEED = `%%metro title: Example Pipeline
-%%metro line: qc | QC | #2dd4bf
-%%metro line: main | Main | #c792ea
+%%metro line: qc | QC
+%%metro line: main | Main
 
 graph LR
     subgraph input [Input]
@@ -180,8 +180,8 @@ const SAMPLE_NEXTFLOW_DAG = `flowchart TB
 
 const SOURCE_COMPLETIONS = [
   ["%%metro title: ", "Map title"],
-  ["%%metro line: id | Name | #19b7a5", "Define a route"],
-  ["%%metro style: seqera", "Map theme"],
+  ["%%metro line: id | Name", "Define a route"],
+  ["%%metro theme: seqera", "Map theme"],
   ["%%metro mode: light", "Light or dark output"],
   ["%%metro direction: LR", "Section direction"],
   ["%%metro grid: section | 0,0", "Place a section"],
@@ -1136,18 +1136,31 @@ function applyDirectiveControl(id, key, kind) {
   doRender();
 }
 
-// The selector's value for the map's `%%metro style:`: "default" with none,
+// The map's theme value: the last `%%metro theme:` or `%%metro style:` line
+// wins, as in the parser. Empty with none.
+function themeDirectiveValue() {
+  let value = "";
+  for (const line of editor.getValue().split("\n")) {
+    const m = line.match(/^\s*%%metro\s+(?:theme|style):\s*(.+?)\s*$/);
+    if (m) value = m[1];
+  }
+  return value;
+}
+
+// The selector's value for the map's `%%metro theme:` (or `style:`): "default" with none,
 // else the style itself, which matches no option (so the selector shows
 // none) for a stack, a theme file, or a name this nf-metro does not know.
 // The renderer always reads the style from the source itself.
 function themeKeyFromSource() {
-  const style = (readDirective("style") || "").trim().toLowerCase();
-  return style || "default";
+  return themeDirectiveValue().trim().toLowerCase() || "default";
 }
 
 // Every stack starts from `default`, so picking it drops the directive.
 function setThemeDirective(themeKey) {
-  setDirective("style", themeKey === "default" ? null : themeKey);
+  editor.operation(() => {
+    setDirective("style", null);
+    setDirective("theme", themeKey === "default" ? null : themeKey);
+  });
   doRender();
 }
 
@@ -1203,9 +1216,6 @@ function syncDirectiveControls() {
 
 /* ----------------------------- line colors ---------------------------- */
 
-const LINE_RE =
-  /^\s*%%metro\s+line:\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*(#[0-9a-fA-F]{3,8})/;
-
 function expandHex(hex) {
   if (/^#[0-9a-fA-F]{3}$/.test(hex)) {
     return "#" + hex.slice(1).replace(/./g, (c) => c + c);
@@ -1213,45 +1223,155 @@ function expandHex(hex) {
   return /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : null;
 }
 
+// The comma-separated colours of a `%%metro line:` colour field, a
+// `light-dark(...)` wrapper unwrapped; commas inside parentheses stay put.
+function splitColorField(text) {
+  const inner = text.match(/^light-dark\((.*)\)$/i);
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  const body = inner ? inner[1] : text;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "(") depth++;
+    else if (body[i] === ")") depth--;
+    else if (body[i] === "," && depth === 0) {
+      parts.push(body.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(body.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+const LINE_STYLE_WORDS = new Set(["solid", "dashed", "dotted"]);
+
+// The index, among a declaration's `|` fields, of its colour: the first field
+// after the name that is not empty, a style word or `inactive`; -1 for none.
+function colorFieldIndex(fields) {
+  for (let i = 2; i < fields.length; i++) {
+    const word = fields[i].toLowerCase();
+    if (word && !LINE_STYLE_WORDS.has(word) && word !== "inactive") return i;
+  }
+  return -1;
+}
+
+// Whether *field*, a `%%metro line:` colour field, holds only colours the
+// browser can read, as the parser does; an empty field holds none.
+function isReadableColorField(field) {
+  const parts = splitColorField(field);
+  return (
+    parts.length > 0 &&
+    parts.every((c) => typeof CSS === "undefined" || CSS.supports("color", c))
+  );
+}
+
+// Every `%%metro line:` declaration. `color` is the colour as written, empty
+// for a line that takes its theme's colour; `pinned` says it names one.
 function parseLineDefs() {
   const defs = [];
   const doc = editor.getValue().split("\n");
   doc.forEach((line, n) => {
-    const m = line.match(LINE_RE);
-    if (m) defs.push({ line: n, id: m[1], name: m[2], color: m[3] });
+    const m = line.match(/^\s*%%metro\s+line:\s*(.*)$/);
+    if (!m) return;
+    const fields = m[1].split("|").map((f) => f.trim());
+    if (fields.length < 2 || !fields[0] || !fields[1]) return;
+    const at = colorFieldIndex(fields);
+    const color = at < 0 ? "" : fields[at];
+    defs.push({
+      line: n,
+      id: fields[0],
+      name: fields[1],
+      color,
+      pinned: isReadableColorField(color),
+      light: splitColorField(color)[0] || "",
+    });
   });
   return defs;
 }
 
+// A computed `rgb(r, g, b)` colour as `#rrggbb`, for an <input type="color">.
+function rgbToHex(rgb) {
+  const m = (rgb || "").match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+  if (!m) return expandHex(rgb);
+  return (
+    "#" +
+    [m[1], m[2], m[3]]
+      .map((n) => Number(n).toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
+// The hex a line's swatch shows: its pinned light colour, else what the
+// preview draws for it under the current theme and mode.
+function swatchColor(def) {
+  return expandHex(def.light) || rgbToHex(lineColor(def.id)) || "#888888";
+}
+
 // Rebuild the swatch row only when the set of lines changes, not when a colour
 // changes: tearing down a live <input type="color"> would freeze the picker
-// the user is dragging in.
+// the user is dragging in. Colours are refreshed in place instead.
 let lineColorSignature = "";
 
 function refreshLineColors() {
   const defs = parseLineDefs();
   const signature = defs.map((d) => `${d.line}:${d.id}`).join("|");
-  if (signature === lineColorSignature) return;
-  lineColorSignature = signature;
-
   const box = el("line-colors");
-  box.textContent = "";
-  defs.forEach((def) => {
-    const value = expandHex(def.color);
-    if (!value) return;
-    const label = document.createElement("label");
-    label.className = "swatch";
-    label.title = `${def.name} (${def.color})`;
-    const input = document.createElement("input");
-    input.type = "color";
-    input.value = value;
-    wireColorInput(input, def.id);
-    const span = document.createElement("span");
-    span.textContent = def.id;
-    label.append(input, span);
-    box.append(label);
+  if (signature !== lineColorSignature) {
+    lineColorSignature = signature;
+    box.textContent = "";
+    defs.forEach((def) => {
+      const item = document.createElement("span");
+      item.className = "swatch-item";
+      item.dataset.lineId = def.id;
+      const label = document.createElement("label");
+      label.className = "swatch";
+      const input = document.createElement("input");
+      input.type = "color";
+      wireColorInput(input, def.id);
+      const span = document.createElement("span");
+      span.textContent = def.id;
+      label.append(input, span);
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.className = "swatch-reset ghost";
+      reset.textContent = "\u21ba";
+      reset.title = `Use the theme colour for ${def.id}`;
+      reset.setAttribute("aria-label", reset.title);
+      reset.addEventListener("click", () => setLineColor(def.id, null));
+      item.append(label, reset);
+      box.append(item);
+    });
+  }
+  refreshPinnedColorsHint(defs.filter((d) => d.pinned).length);
+  defs.forEach((def, i) => {
+    const item = box.children[i];
+    const label = item.firstChild;
+    const input = label.firstChild;
+    label.title = `${def.name} (${def.pinned ? def.color : "theme colour"})`;
+    item.lastChild.hidden = !def.pinned;
+    if (input !== document.activeElement) input.value = swatchColor(def);
   });
 }
+
+// Shows how many lines keep their own colour, with a button that hands every
+// one of them back to the theme as a single undoable edit.
+function refreshPinnedColorsHint(pinned) {
+  el("pinned-colors-hint").classList.toggle("hidden", pinned === 0);
+  el("pinned-colors-text").textContent =
+    pinned === 1
+      ? "1 line has its own color, so the theme's color does not apply to it."
+      : `${pinned} lines have their own colors, so the theme's colors do not apply to them.`;
+}
+
+const useThemeColorsForAll = asOneEdit(function useThemeColorsForAll() {
+  const lines = editor.getValue().split("\n");
+  stripLineColors(lines.join("\n"))
+    .split("\n")
+    .forEach((text, n) => {
+      if (text !== lines[n]) replaceLine(n, text);
+    });
+  doRender();
+});
 
 // Rewrite the `%%metro line:` declarations in `order`, each keeping the slot
 // one of them held, as one undo step. With `line_order: definition` (the
@@ -1295,12 +1415,47 @@ function refreshLineOrder() {
   restoreLaneFocus(box);
 }
 
+// *doc* with the colour removed from every `%%metro line:` declaration that
+// has one, so each line follows the theme. Other fields stay where they are.
+function stripLineColors(doc) {
+  return doc
+    .split("\n")
+    .map((line) =>
+      /^\s*%%metro\s+line:/.test(line) ? rewriteColorField(line, null) : line,
+    )
+    .join("\n");
+}
+
+// *text*, a `%%metro line:` declaration, with its colour set to *hex*, or
+// removed when *hex* is null; every other field stays. A `light, dark` pair
+// keeps its dark half when the light one changes.
+function rewriteColorField(text, hex) {
+  const head = text.match(/^(\s*%%metro\s+line:)(.*)$/);
+  const parts = head[2].split("|");
+  const at = colorFieldIndex(parts.map((f) => f.trim()));
+  const dark = at < 0 ? undefined : splitColorField(parts[at].trim())[1];
+  const value = hex === null ? "" : dark ? `${hex}, ${dark}` : hex;
+  if (at >= 0 && value) {
+    const [, lead = "", trail = ""] = parts[at].match(/^(\s*).*?(\s*)$/) || [];
+    parts[at] = (lead || " ") + value + trail;
+  } else if (at >= 0) {
+    parts.splice(at, 1);
+  } else if (value) {
+    parts[1] = parts[1].trimEnd() + " ";
+    parts.splice(2, 0, " " + value + (parts.length > 2 ? " " : ""));
+  }
+  return head[1] + parts.join("|").replace(/\s+$/, "");
+}
+
+// Sets the colour field of line *lineId*, inserting it when the line takes its
+// theme's colour. A null *hex* empties the field, returning the line to the
+// theme. A `light, dark` pair keeps its dark half when the light one changes.
 function setLineColor(lineId, hex, origin) {
   const def = lineDef(lineId);
   if (!def) return;
   const text = editor.getLine(def.line);
   editor.replaceRange(
-    text.replace(/#[0-9a-fA-F]{3,8}/, () => hex),
+    rewriteColorField(text, hex),
     { line: def.line, ch: 0 },
     { line: def.line, ch: text.length },
     origin,
@@ -1331,7 +1486,7 @@ const SNIPPETS = {
     "    subgraph new_section [New Section]\n" +
     "        node1[Node 1]\n" +
     "    end\n",
-  "btn-line": "%%metro line: new_line | New Line | #ff7f50\n",
+  "btn-line": "%%metro line: new_line | New Line\n",
   "btn-edge": "    node_a -->|line_id| node_b\n",
 };
 
@@ -2109,7 +2264,7 @@ function openLinePicker(e, src, tgt) {
     const b = document.createElement("button");
     const dot = document.createElement("span");
     dot.className = "dot";
-    dot.style.background = d.color;
+    dot.style.background = swatchColor(d);
     const name = document.createElement("span");
     name.textContent = d.id;
     b.append(dot, name);
@@ -2407,10 +2562,16 @@ function renderLineProps(body, id) {
     );
     const color = document.createElement("input");
     color.type = "color";
-    const hex = expandHex(def.color);
-    if (hex) color.value = hex;
+    color.value = swatchColor(def);
     wireColorInput(color, def.id);
-    body.append(propRow("Colour", color));
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.textContent = "Use theme colour";
+    reset.hidden = !def.pinned;
+    reset.addEventListener("click", () => setLineColor(def.id, null));
+    const colorRow = document.createElement("div");
+    colorRow.append(color, reset);
+    body.append(propRow("Colour", colorRow));
     body.append(
       propRow(
         "Line order (bundles stack lines in this order)",
@@ -2514,7 +2675,7 @@ const renameLine = asOneEdit(function renameLine(lineId, name) {
     editor
       .getLine(def.line)
       .replace(
-        /^(\s*%%metro\s+line:\s*[^|]+\|\s*)([^|]+?)(\s*\|)/,
+        /^(\s*%%metro\s+line:\s*[^|]+\|\s*)([^|]+?)(\s*(?:\||$))/,
         (_, head, _name, tail) => head + name + tail,
       ),
   );
@@ -4525,7 +4686,7 @@ function lineColor(lineId) {
   const stroke = drawn && getComputedStyle(drawn).stroke;
   if (stroke && stroke !== "none") return stroke;
   const def = lineDef(lineId);
-  return def ? expandHex(def.color) : null;
+  return def ? expandHex(def.light) : null;
 }
 
 /* --------------------------- edits document --------------------------- */
@@ -5156,7 +5317,7 @@ The reporter hand-edited ${freeEdits.length} part(s) of the layout in free-edit 
 
 - nf-metro: ${nfMetroVersion || "unknown"}
 - build: ${buildSha || "unknown"}
-- style: ${readDirective("style") || "default"}
+- theme: ${themeDirectiveValue() || "default"}
 - debug: ${opts.debug}
 - page: ${location.href.split("#")[0]}
 - user agent: ${navigator.userAgent}
@@ -5875,6 +6036,7 @@ function wireControls() {
         showMobileView(button.dataset.view),
       ),
     );
+  el("btn-theme-colors").addEventListener("click", useThemeColorsForAll);
   el("opt-theme").addEventListener("change", (e) =>
     setThemeDirective(e.target.value),
   );
