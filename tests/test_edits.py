@@ -253,6 +253,18 @@ def test_a_straight_run_whose_end_moves_off_axis_gets_an_s_transition():
     assert abs(x2 - x1) == pytest.approx(DIAGONAL_RUN)
 
 
+def test_an_end_moved_close_to_the_run_beyond_its_climb_joins_that_run():
+    corridor = [(0.0, 0.0), (30.0, 0.0), (30.0, 250.0), (800.0, 250.0), (800.0, 0.0)]
+    moved = moved_endpoint(corridor, True, 0.0, 245.0)
+    assert moved == [(0.0, 245.0), (800.0, 245.0), (800.0, 0.0)]
+
+
+def test_an_end_moved_part_way_down_a_long_climb_keeps_the_climb():
+    corridor = [(0.0, 0.0), (30.0, 0.0), (30.0, 250.0), (800.0, 250.0), (800.0, 0.0)]
+    moved = moved_endpoint(corridor, True, 0.0, 100.0)
+    assert moved[:3] == [(0.0, 100.0), (30.0, 100.0), (30.0, 250.0)]
+
+
 def test_levelling_the_floor_of_a_u_straightens_the_line():
     u = [
         (0.0, 0.0),
