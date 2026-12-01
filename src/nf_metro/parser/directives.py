@@ -332,6 +332,11 @@ def _split_color_pair(text: str) -> list[str]:
     return parts
 
 
+_LINE_FIELD_EXPECTED = (
+    f"a colour, {'/'.join(VALID_LINE_STYLES)}, or {LINE_INACTIVE_KEYWORD}"
+)
+
+
 def _parse_line_color(line_id: str, text: str) -> tuple[str | None, str | None] | None:
     """The ``(light, dark)`` a ``%%metro line:`` colour field pins.
 
@@ -351,7 +356,7 @@ def _parse_line_color(line_id: str, text: str) -> tuple[str | None, str | None] 
             "using the theme colour",
         )
         return None
-    if len(pair) > 2 or not all(pair):
+    if len(pair) > 2 or not all(pair) or any(_LIGHT_DARK.match(c) for c in pair):
         _warn_directive(
             "line",
             f"{line_id!r} colour {text!r} is not a colour or a 'light, dark' "
@@ -362,8 +367,8 @@ def _parse_line_color(line_id: str, text: str) -> tuple[str | None, str | None] 
         if not _is_color(color):
             _warn_directive(
                 "line",
-                f"{line_id!r} colour {color!r} is not a recognised colour; "
-                "expected a hex value like '#4caf50'",
+                f"{line_id!r} field {color!r} is not a recognised colour; "
+                f"expected {_LINE_FIELD_EXPECTED}",
             )
     return pair[0], pair[1] if len(pair) == 2 else None
 
@@ -375,7 +380,8 @@ def _dir_line(value: str, graph: MetroGraph) -> None:
         _warn_malformed(
             "line",
             value,
-            f"'id | name [| #color]' [| style [| {LINE_INACTIVE_KEYWORD}]]",
+            "'id | name' followed by any of a color, "
+            f"{'/'.join(VALID_LINE_STYLES)}, {LINE_INACTIVE_KEYWORD}",
         )
         return
     if not _LINE_ID_PATTERN.fullmatch(line_id):
@@ -393,26 +399,22 @@ def _dir_line(value: str, graph: MetroGraph) -> None:
             f"{line_id!r} is already declared; ignoring the redeclaration",
         )
         return
-    color, dark_color = _parse_line_color(
-        line_id, parts[2] if len(parts) > 2 else ""
-    ) or (
-        None,
-        None,
-    )
     style = "solid"
-    if len(parts) >= 4 and parts[3]:
-        raw_style = parts[3].lower()
-        if raw_style in VALID_LINE_STYLES:
-            style = raw_style
-        else:
-            _warn_malformed("line style", parts[3], "/".join(VALID_LINE_STYLES))
     default_inactive = False
-    if len(parts) >= 5 and parts[4]:
-        raw_state = parts[4].lower()
-        if raw_state == LINE_INACTIVE_KEYWORD:
+    color_field = ""
+    for raw in parts[2:]:
+        keyword = raw.lower()
+        if not raw:
+            continue
+        if keyword in VALID_LINE_STYLES:
+            style = keyword
+        elif keyword == LINE_INACTIVE_KEYWORD:
             default_inactive = True
+        elif not color_field:
+            color_field = raw
         else:
-            _warn_malformed("line state", parts[4], LINE_INACTIVE_KEYWORD)
+            _warn_malformed("line", raw, _LINE_FIELD_EXPECTED)
+    color, dark_color = _parse_line_color(line_id, color_field) or (None, None)
     graph.add_line(
         MetroLine(
             id=line_id,

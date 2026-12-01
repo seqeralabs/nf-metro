@@ -181,6 +181,55 @@ def test_an_unrecognised_colour_in_a_pair_warns_and_is_kept():
     assert graph.lines["a"].color == "notacolour"
 
 
+def _line(fields: str):
+    graph = parse_metro_mermaid(
+        f"%%metro line: a | A{fields}\ngraph LR\n    s -->|a| t\n"
+    )
+    return graph.lines["a"]
+
+
+@pytest.mark.parametrize(
+    "fields,color,style,inactive",
+    [
+        (" | #f00 | dashed | inactive", "#f00", "dashed", True),
+        (" | dashed", None, "dashed", False),
+        (" | dashed | inactive", None, "dashed", True),
+        (" | inactive | dotted", None, "dotted", True),
+        (" | inactive | #f00", "#f00", "solid", True),
+        (" | dotted | #f00", "#f00", "dotted", False),
+        (" |  | dashed | inactive", None, "dashed", True),
+        (" | #f00 |  | inactive", "#f00", "solid", True),
+        (" | DASHED | Inactive", None, "dashed", True),
+        (" | #f00, #0f0 | dashed", "#f00", "dashed", False),
+        (" | light-dark(#f00, #0f0) | inactive", "#f00", "solid", True),
+    ],
+)
+def test_line_fields_after_the_name_are_read_by_content(fields, color, style, inactive):
+    line = _line(fields)
+    assert (line.color, line.style, line.default_inactive) == (color, style, inactive)
+
+
+def test_a_misspelt_style_is_reported_as_a_bad_colour_field():
+    with pytest.warns(
+        UserWarning,
+        match=r"'dashd' is not a recognised colour; expected a colour, "
+        r"solid/dashed/dotted, or inactive",
+    ):
+        _line(" | dashd")
+
+
+def test_a_second_colour_like_field_is_ignored_with_a_warning():
+    with pytest.warns(UserWarning, match="expected a colour, solid/dashed/dotted"):
+        line = _line(" | #f00 | wiggly")
+    assert line.color == "#f00"
+
+
+def test_a_nested_light_dark_in_a_pair_is_malformed():
+    with pytest.warns(UserWarning, match="using the theme colour"):
+        line = _line(" | light-dark(#111, #222), #333")
+    assert line.color is None
+
+
 def test_extra_colours_steer_clear_of_pinned_colours():
     wmata = resolve_stack("washington-metro").light
     text = _many_lines(8)

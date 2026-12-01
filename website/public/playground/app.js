@@ -1230,8 +1230,20 @@ function splitColorField(text) {
   return parts.filter(Boolean);
 }
 
-// Every `%%metro line:` declaration. `color` is the colour field as written,
-// empty for a line that takes its theme's colour; `pinned` says it names one.
+const LINE_STYLE_WORDS = new Set(["solid", "dashed", "dotted"]);
+
+// The index, among a declaration's `|` fields, of its colour: the first field
+// after the name that is not empty, a style word or `inactive`; -1 for none.
+function colorFieldIndex(fields) {
+  for (let i = 2; i < fields.length; i++) {
+    const word = fields[i].toLowerCase();
+    if (word && !LINE_STYLE_WORDS.has(word) && word !== "inactive") return i;
+  }
+  return -1;
+}
+
+// Every `%%metro line:` declaration. `color` is the colour as written, empty
+// for a line that takes its theme's colour; `pinned` says it names one.
 function parseLineDefs() {
   const defs = [];
   const doc = editor.getValue().split("\n");
@@ -1240,7 +1252,8 @@ function parseLineDefs() {
     if (!m) return;
     const fields = m[1].split("|").map((f) => f.trim());
     if (fields.length < 2 || !fields[0] || !fields[1]) return;
-    const color = fields[2] || "";
+    const at = colorFieldIndex(fields);
+    const color = at < 0 ? "" : fields[at];
     defs.push({
       line: n,
       id: fields[0],
@@ -1358,6 +1371,27 @@ function refreshLineOrder() {
   restoreLaneFocus(box);
 }
 
+// *text*, a `%%metro line:` declaration, with its colour set to *hex*, or
+// removed when *hex* is null; every other field stays. A `light, dark` pair
+// keeps its dark half when the light one changes.
+function rewriteColorField(text, hex) {
+  const head = text.match(/^(\s*%%metro\s+line:)(.*)$/);
+  const parts = head[2].split("|");
+  const at = colorFieldIndex(parts.map((f) => f.trim()));
+  const dark = at < 0 ? undefined : splitColorField(parts[at].trim())[1];
+  const value = hex === null ? "" : dark ? `${hex}, ${dark}` : hex;
+  if (at >= 0 && value) {
+    const [, lead = "", trail = ""] = parts[at].match(/^(\s*).*?(\s*)$/) || [];
+    parts[at] = (lead || " ") + value + trail;
+  } else if (at >= 0) {
+    parts.splice(at, 1);
+  } else if (value) {
+    parts[1] = parts[1].trimEnd() + " ";
+    parts.splice(2, 0, " " + value + (parts.length > 2 ? " " : ""));
+  }
+  return head[1] + parts.join("|").replace(/\s+$/, "");
+}
+
 // Sets the colour field of line *lineId*, inserting it when the line takes its
 // theme's colour. A null *hex* empties the field, returning the line to the
 // theme. A `light, dark` pair keeps its dark half when the light one changes.
@@ -1365,26 +1399,8 @@ function setLineColor(lineId, hex, origin) {
   const def = lineDef(lineId);
   if (!def) return;
   const text = editor.getLine(def.line);
-  const head = text.match(/^(\s*%%metro\s+line:)(.*)$/);
-  const parts = head[2].split("|");
-  const dark = splitColorField(def.color)[1];
-  const value = hex === null ? "" : dark ? `${hex}, ${dark}` : hex;
-  if (parts.length < 3) {
-    if (value) {
-      parts[1] = parts[1].trimEnd() + " ";
-      parts.push(" " + value);
-    }
-  } else {
-    const [, lead = "", trail = ""] = parts[2].match(/^(\s*).*?(\s*)$/) || [];
-    const tail = parts.length > 3 ? trail || " " : trail;
-    parts[2] = value ? (lead || " ") + value + tail : " ";
-    if (!value && parts.length === 3) {
-      parts.pop();
-      parts[1] = parts[1].trimEnd();
-    }
-  }
   editor.replaceRange(
-    head[1] + parts.join("|"),
+    rewriteColorField(text, hex),
     { line: def.line, ch: 0 },
     { line: def.line, ch: text.length },
     origin,
