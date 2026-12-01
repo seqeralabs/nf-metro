@@ -2823,9 +2823,7 @@ def _emit_render_plan(
             d,
             theme,
             bool(inactive_line_ids),
-            [ln for ln in graph.lines.values() if ln.id not in inactive_line_ids]
-            if any(theme.mode_line_colors)
-            else [],
+            [ln for ln in graph.lines.values() if ln.id not in inactive_line_ids],
         )
 
     # Dark-mode CSS for transparent-background themes so that elements
@@ -3427,7 +3425,7 @@ def _line_paint_rules(theme: Theme, lines: Sequence[MetroLine]) -> list[str]:
             continue
         value = adaptive_value(html.escape(light), html.escape(dark))
         for prop in ("stroke", "fill"):
-            cls = f"{LINE_PAINT_CLASS}-{line.palette_index}-{prop}"
+            cls = f"{LINE_PAINT_CLASS}-{line.id}-{prop}"
             rules.append(_css_rule(cls, f"{prop}: {value}"))
     return rules
 

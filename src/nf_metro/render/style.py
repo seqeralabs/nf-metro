@@ -167,6 +167,11 @@ class Theme:
     mode_colors: tuple[tuple[str, str, str], ...] = _derived(())
     # ``line_colors`` as resolved for the light and the dark palette.
     mode_line_colors: tuple[tuple[str, ...], tuple[str, ...]] = _derived(((), ()))
+    # The map being rendered, set by ``resolve_theme``: the colours its lines
+    # pin (generated palette extras steer clear of them), and whether the pins
+    # give way to the palette.
+    pinned_line_colors: tuple[str, ...] = _derived(())
+    ignore_pinned_line_colors: bool = _derived(False)
 
     background_fill: str = _field(
         doc="Canvas fill. `none` leaves the canvas transparent.",
@@ -495,9 +500,10 @@ class Theme:
         (),
         doc="Colours the map's lines take in the order they are declared. Lines "
         "past the end of the list get generated colours, each as distinct as "
-        "possible from those in use and readable against the background. Set "
-        "it under `light:` and `dark:` to give each palette its own. Empty "
-        "keeps each line's `%%metro line:` colour.",
+        "possible from those in use (including colours the map pins) and "
+        "readable against the background. Set it under `light:` and `dark:` to "
+        "give each palette its own. A line whose `%%metro line:` directive "
+        "names a colour keeps it.",
         group="Lines",
         palette=True,
     )
@@ -749,14 +755,14 @@ def line_paint_class(
     mode, or ``""`` when its colour is the same in both.
 
     A muted line takes the inactive grey's class; an active one, the class of
-    its colour when the two palettes give it different ones.
+    its colour when its light and dark colours differ.
     """
-    if muted or line is None or not any(theme.mode_line_colors):
+    if muted or line is None:
         return muted_paint_class(theme, muted, prop)
     light, dark = line_color_pair(theme, line)
     if light == dark:
         return ""
-    return _ns(f"{LINE_PAINT_CLASS}-{line.palette_index}-{prop}")
+    return _ns(f"{LINE_PAINT_CLASS}-{line.id}-{prop}")
 
 
 def ordinal_code(index: int, style: str) -> str:

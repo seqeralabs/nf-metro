@@ -157,27 +157,63 @@ line_width: 9
 
 ## Line colors
 
-A theme's `line_colors` gives the map's lines their colors, in the order the map declares them.
-A map with more lines than the list gets a generated color for each extra line: the color farthest, in the perceptual OKLab space, from every color already in use (the palette, earlier extras, the background and the inactive grey), among those readable at 3:1 on the light background.
+A line's color comes from the map or from the theme, in this order:
+
+1. **The map's own color wins.** A line whose `%%metro line:` directive names a color keeps it under every theme.
+2. **Otherwise the theme's palette.** A line with no color takes the palette color at its place in the map's `%%metro line:` declarations.
+   Lines that pin a color still count for their place, so pinning one line never moves the others.
+
+```text
+%%metro line: align | Alignment | #2dd4bf
+%%metro line: qc | QC
+%%metro line: call | Calling
+```
+
+Here `align` is always `#2dd4bf`, `qc` takes the theme's second color and `call` its third.
+Every built-in theme has a palette, so a map that names no colors renders with distinct ones under all of them.
+
+### Writing a color
+
+| Directive                                                | Meaning                                                                                          |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `%%metro line: qc \| QC`                                 | No color: the theme's palette.                                                                   |
+| `%%metro line: qc \| QC \| #2dd4bf`                      | Pinned, in both modes.                                                                           |
+| `%%metro line: qc \| QC \| #0570b0, #7ab8e6`             | Pinned: the light color, then the dark color.                                                    |
+| `%%metro line: qc \| QC \| light-dark(#0570b0, #7ab8e6)` | The same pair, in CSS `light-dark()` form.                                                       |
+| `%%metro line: qc \| QC \| \| dashed \| inactive`        | An empty color field is the theme's palette, and keeps the style and `inactive` fields in place. |
+
+A single color is the light color.
+Its dark color is the same color, lightened where it needs to be to reach 3:1 on the theme's dark background.
+A pair is used as written.
+A line whose light and dark colors differ follows the viewer's mode in an SVG, as the chrome does.
+
+### Palettes
+
+A theme's `line_colors` is its palette.
+A map with more lines than the palette has colors gets a generated color for each extra line: the color farthest, in the perceptual OKLab space, from every color already in use (the palette, earlier extras, colors the map pins, the background and the inactive grey), among those readable at 3:1 on the light background.
 In dark mode each generated color keeps its hue, lightened where it needs to be to reach 3:1 on the dark background, so a line keeps its identity across modes.
-If the dark palette is shorter than the light one, a dark line past its end takes the light palette's color at that place, lightened the same way; a light line past the end of a shorter light palette gets a generated color as usual.
+If the dark palette is shorter than the light one, a dark line past its end takes the light palette's color at that place, lightened the same way.
 The palette's own colors are never changed, and the same map always gets the same extras.
-Without it, each line keeps the color from its `%%metro line:` directive.
 
 Set `line_colors` at the top level for both palettes, or under `light:` and `dark:` to give each its own.
 `london-tube` does both: the TfL colors in light mode, and in dark mode the same list with the Piccadilly, Metropolitan and Elizabeth colors lightened to stay readable, and the black Northern line turned near-white.
-A line whose two palette colors differ follows the viewer's mode in an SVG, as the chrome does.
 
-To keep a built-in theme's look but your map's own line colors, stack a file that empties the list:
+### Using the theme's colors for pinned lines
 
-```yaml title="my_colours.yaml"
-name: my-colours
-line_colors: []
-```
+`%%metro line_colors: theme` makes a map ignore the colors it pins and take the theme's palette for every line.
+`--theme-line-colors` does the same for one render, and `--no-theme-line-colors` turns it off again.
+`%%metro line_colors: map` is the default.
 
 ```text
-%%metro style: london-tube, my_colours.yaml
+%%metro style: london-tube
+%%metro line_colors: theme
 ```
+
+In nf-metro 3.1 and earlier, a theme's palette replaced the colors in `%%metro line:` for every line.
+A map written then, with colors on its lines and a theme that has its own palette (`seqera`, `london-tube`, `nyc-subway`, `paris-metro`, `tokyo-metro`, `washington-metro`, or a theme file with its own `line_colors`), now renders with its own colors.
+`nf-metro render` and `nf-metro validate` print one note for such a map.
+To keep the theme's colors, add `%%metro line_colors: theme` or pass `--theme-line-colors`.
+To adopt the new behaviour, remove the color from the lines that should follow the theme.
 
 ## Station glyphs
 
@@ -366,20 +402,20 @@ A **colour** is a hex value, an `rgb()`/`hsl()` function, a CSS color name, `tra
 
 ### Lines
 
-| Field              | Value             | Default        | Effect                                                                                                                                                                                                                                                                                                                 |
-| ------------------ | ----------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `line_width`       | number            | from `default` | Route stroke width, px.                                                                                                                                                                                                                                                                                                |
-| `line_cap`         | `round` \| `butt` | `round`        | End caps of route strokes: `round` or `butt`.                                                                                                                                                                                                                                                                          |
-| `dashed_dasharray` | text              | `8,4`          | SVG dash pattern of a `dashed` line, px.                                                                                                                                                                                                                                                                               |
-| `dotted_dasharray` | text              | `2,4`          | SVG dash pattern of a `dotted` line, px.                                                                                                                                                                                                                                                                               |
-| `line_colors`      | list of colours   | empty          | Colours the map's lines take in the order they are declared. Lines past the end of the list get generated colours, each as distinct as possible from those in use and readable against the background. Set it under `light:` and `dark:` to give each palette its own. Empty keeps each line's `%%metro line:` colour. |
-| `muted_line_color` | colour            | `#888888`      | Grey for inactive lines and the stations, labels and icons only they touch.                                                                                                                                                                                                                                            |
-| `bridge_lines`     | `true` \| `false` | `true`         | Break the lower line where two unrelated lines cross.                                                                                                                                                                                                                                                                  |
-| `bridge_gap`       | number            | `12`           | Gap a line leaves either side of a line it hops over, px.                                                                                                                                                                                                                                                              |
-| `chevron_size`     | number            | `4`            | Half-length and half-width of `--directional` chevrons, px.                                                                                                                                                                                                                                                            |
-| `chevron_spacing`  | number            | `64`           | Distance between chevrons along a route, px.                                                                                                                                                                                                                                                                           |
-| `chevron_opacity`  | number            | `0.75`         | Chevron opacity, 0 to 1.                                                                                                                                                                                                                                                                                               |
-| `chevron_color`    | colour            | empty          | Chevron colour. Empty takes the line's colour.                                                                                                                                                                                                                                                                         |
+| Field              | Value             | Default        | Effect                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------ | ----------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `line_width`       | number            | from `default` | Route stroke width, px.                                                                                                                                                                                                                                                                                                                                                 |
+| `line_cap`         | `round` \| `butt` | `round`        | End caps of route strokes: `round` or `butt`.                                                                                                                                                                                                                                                                                                                           |
+| `dashed_dasharray` | text              | `8,4`          | SVG dash pattern of a `dashed` line, px.                                                                                                                                                                                                                                                                                                                                |
+| `dotted_dasharray` | text              | `2,4`          | SVG dash pattern of a `dotted` line, px.                                                                                                                                                                                                                                                                                                                                |
+| `line_colors`      | list of colours   | empty          | Colours the map's lines take in the order they are declared. Lines past the end of the list get generated colours, each as distinct as possible from those in use (including colours the map pins) and readable against the background. Set it under `light:` and `dark:` to give each palette its own. A line whose `%%metro line:` directive names a colour keeps it. |
+| `muted_line_color` | colour            | `#888888`      | Grey for inactive lines and the stations, labels and icons only they touch.                                                                                                                                                                                                                                                                                             |
+| `bridge_lines`     | `true` \| `false` | `true`         | Break the lower line where two unrelated lines cross.                                                                                                                                                                                                                                                                                                                   |
+| `bridge_gap`       | number            | `12`           | Gap a line leaves either side of a line it hops over, px.                                                                                                                                                                                                                                                                                                               |
+| `chevron_size`     | number            | `4`            | Half-length and half-width of `--directional` chevrons, px.                                                                                                                                                                                                                                                                                                             |
+| `chevron_spacing`  | number            | `64`           | Distance between chevrons along a route, px.                                                                                                                                                                                                                                                                                                                            |
+| `chevron_opacity`  | number            | `0.75`         | Chevron opacity, 0 to 1.                                                                                                                                                                                                                                                                                                                                                |
+| `chevron_color`    | colour            | empty          | Chevron colour. Empty takes the line's colour.                                                                                                                                                                                                                                                                                                                          |
 
 ### File icons
 

@@ -237,11 +237,11 @@ def test_track_gap_widens_bundle_offsets():
 
 
 def test_style_directive_selects_theme_and_cli_overrides():
-    assert resolve_theme(MetroGraph(style="transparent")) is THEMES["transparent"]
-    assert resolve_theme(MetroGraph()) is THEMES["default"]
+    assert resolve_theme(MetroGraph(style="transparent")) == THEMES["transparent"]
+    assert resolve_theme(MetroGraph()) == THEMES["default"]
     graph = MetroGraph(style="transparent")
     bound_stack(graph, "default")
-    assert resolve_theme(graph) is THEMES["default"]
+    assert resolve_theme(graph) == THEMES["default"]
 
 
 def test_html_output_honours_graph_width_and_animate():

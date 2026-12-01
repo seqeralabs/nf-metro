@@ -17,11 +17,11 @@ from nf_metro.render.constants import readable_text_color
 from nf_metro.render.style import ordinal_code
 from nf_metro.themes import resolve_stack
 
-_MAP = RNASEQ.read_text()
+_MAP = "%%metro line_colors: theme\n" + RNASEQ.read_text()
 
 TWO_LINES = textwrap.dedent("""\
-    %%metro line: main | Main | #ff0000
-    %%metro line: alt | Alt | #0000ff
+    %%metro line: main | Main
+    %%metro line: alt | Alt
     graph LR
         subgraph s1 [First]
             a[A] -->|main,alt| b[B]

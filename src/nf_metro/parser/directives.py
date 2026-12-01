@@ -312,14 +312,70 @@ def _is_color(value: str) -> bool:
     return True
 
 
+_LIGHT_DARK = re.compile(r"light-dark\((.*)\)\Z", re.IGNORECASE | re.DOTALL)
+
+
+def _split_color_pair(text: str) -> list[str]:
+    """Split *text* on the commas outside parentheses."""
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i].strip())
+            start = i + 1
+    parts.append(text[start:].strip())
+    return parts
+
+
+def _parse_line_color(line_id: str, text: str) -> tuple[str | None, str | None] | None:
+    """The ``(light, dark)`` a ``%%metro line:`` colour field pins.
+
+    An empty field leaves the line to its theme: ``(None, None)``. One colour
+    is the light value, its dark value derived from it at render time
+    (``(color, None)``); ``light, dark`` and ``light-dark(light, dark)`` give
+    both. ``None`` means the field is unusable.
+    """
+    if not text:
+        return None, None
+    alias = _LIGHT_DARK.match(text)
+    pair = _split_color_pair(alias.group(1) if alias else text)
+    if alias and len(pair) != 2:
+        _warn_directive(
+            "line",
+            f"{line_id!r} colour {text!r} is not 'light-dark(light, dark)'; "
+            "using the theme colour",
+        )
+        return None
+    if len(pair) > 2 or not all(pair):
+        _warn_directive(
+            "line",
+            f"{line_id!r} colour {text!r} is not a colour or a 'light, dark' "
+            "pair; using the theme colour",
+        )
+        return None
+    for color in pair:
+        if not _is_color(color):
+            _warn_directive(
+                "line",
+                f"{line_id!r} colour {color!r} is not a recognised colour; "
+                "expected a hex value like '#4caf50'",
+            )
+    return pair[0], pair[1] if len(pair) == 2 else None
+
+
 def _dir_line(value: str, graph: MetroGraph) -> None:
     parts = _split_fields(value)
     line_id = parts[0]
-    if len(parts) < 3 or not all(parts[:3]):
+    if len(parts) < 2 or not all(parts[:2]):
         _warn_malformed(
             "line",
             value,
-            f"'id | name | #color' [| style [| {LINE_INACTIVE_KEYWORD}]]",
+            f"'id | name [| #color]' [| style [| {LINE_INACTIVE_KEYWORD}]]",
         )
         return
     if not _LINE_ID_PATTERN.fullmatch(line_id):
@@ -337,12 +393,12 @@ def _dir_line(value: str, graph: MetroGraph) -> None:
             f"{line_id!r} is already declared; ignoring the redeclaration",
         )
         return
-    if not _is_color(parts[2]):
-        _warn_directive(
-            "line",
-            f"{line_id!r} colour {parts[2]!r} is not a recognised colour; "
-            "expected a hex value like '#4caf50'",
-        )
+    color, dark_color = _parse_line_color(
+        line_id, parts[2] if len(parts) > 2 else ""
+    ) or (
+        None,
+        None,
+    )
     style = "solid"
     if len(parts) >= 4 and parts[3]:
         raw_style = parts[3].lower()
@@ -361,11 +417,21 @@ def _dir_line(value: str, graph: MetroGraph) -> None:
         MetroLine(
             id=line_id,
             display_name=parts[1],
-            color=parts[2],
+            color=color,
+            dark_color=dark_color,
             style=style,
             default_inactive=default_inactive,
         )
     )
+
+
+def _dir_line_colors(value: str, graph: MetroGraph) -> None:
+    token = value.strip().lower()
+    if token not in ("map", "theme"):
+        _warn_malformed("line_colors", value, "'map' or 'theme'")
+        return
+    graph.theme_line_colors = token == "theme"
+    graph.directive_options.add("theme_line_colors")
 
 
 def _parse_icon_directive(icon_type: str, value: str, graph: MetroGraph) -> None:
@@ -751,6 +817,7 @@ _GLOBAL_DIRECTIVE_HANDLERS.update(
         "edits": _dir_edits,
         "output": _dir_output,
         "line": _dir_line,
+        "line_colors": _dir_line_colors,
         "off_track": _dir_off_track,
         "process": _dir_process,
         "grid": _parse_grid_directive,

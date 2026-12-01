@@ -52,6 +52,10 @@ class LayoutGeometryWarning(UserWarning):
     """A rendered layout is usable but carries a known geometry defect."""
 
 
+class LegacyLineColorWarning(UserWarning):
+    """A map pins line colours its theme's palette used to override."""
+
+
 class PermissiveGuardWarning(LayoutGeometryWarning):
     """A layout/render guard failure downgraded to a warning under ``graph.permissive``.
 
@@ -165,7 +169,10 @@ class MetroLine:
 
     id: str
     display_name: str
-    color: str
+    # The light colour the map pins this line to; ``None`` leaves the line to
+    # its theme's palette. ``dark_color`` is the authored dark value, or
+    # ``None`` to derive it from ``color`` against the theme's dark background.
+    color: str | None = None
     style: str = "solid"
     # Marked inactive by the ``%%metro line:`` directive's optional ``inactive``
     # field. A render greys such lines unless a caller override (the
@@ -175,6 +182,12 @@ class MetroLine:
     # Declaration order, which picks the line's colour from a theme's
     # ``line_colors``; layout may reorder ``MetroGraph.lines``, this never.
     palette_index: int = 0
+    dark_color: str | None = None
+
+    @property
+    def pinned(self) -> bool:
+        """Whether the map fixes this line's colour instead of the theme."""
+        return self.color is not None
 
 
 @dataclass(frozen=True)
@@ -691,6 +704,9 @@ class MetroGraph:
     height: int | None = None
     animate: bool = False
     directional: bool = False
+    # When True the lines take their theme's palette even where the map pins
+    # a colour.
+    theme_line_colors: bool = False
     strict: bool = False
     # When True, a layout/render guard failure is downgraded to a UserWarning
     # and the render proceeds best-effort on whatever geometry exists, instead

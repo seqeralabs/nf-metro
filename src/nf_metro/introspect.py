@@ -194,14 +194,21 @@ def build_info(
                     _connector_side_info(graph, connector, role)
                 )
 
+    from nf_metro.render.palette import line_color_pair
+    from nf_metro.themes import resolve_theme
+
+    line_theme = resolve_theme(graph)
     lines = []
     for lid, line in graph.lines.items():
         route_raw = graph.line_stations(lid)
+        light, dark = line_color_pair(line_theme, line)
         lines.append(
             {
                 "id": lid,
                 "display_name": line.display_name,
-                "color": line.color,
+                "color": light,
+                "dark_color": dark,
+                "pinned": line.pinned,
                 "style": line.style,
                 # route_raw includes synthetic ports/junctions; route excludes them.
                 "n_stations": len(route_raw),

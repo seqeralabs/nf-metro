@@ -24,7 +24,7 @@ from nf_metro.render.glyphs import (
 from nf_metro.themes import DEFAULT_LIGHT_THEME, resolve_stack
 
 _TUBE_DARK = resolve_stack("london-tube").dark
-_MAP = RNASEQ.read_text()
+_MAP = "%%metro line_colors: theme\n" + RNASEQ.read_text()
 
 
 def _render(theme: str, **kwargs) -> ET.Element:

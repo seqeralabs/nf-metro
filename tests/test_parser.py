@@ -1669,11 +1669,11 @@ def test_rejected_line_declaration_leaves_its_id_undeclared():
 
 @pytest.mark.parametrize(
     "declaration",
-    ["| One | #ff0000", "l1 | One |", "l1 |  | #ff0000"],
+    ["| One | #ff0000", "l1 |  | #ff0000"],
 )
 def test_line_declaration_with_an_empty_field_is_rejected(declaration):
-    """An id, a name and a colour are all required, so a blank one is dropped
-    whole rather than reaching the SVG as an empty attribute."""
+    """An id and a name are required, so a blank one is dropped whole rather
+    than reaching the SVG as an empty attribute."""
     src = f"%%metro line: {declaration}\ngraph LR\n    a[A] -->|l1| b[B]\n"
     with pytest.warns(UserWarning, match="expected 'id | name | #color'"):
         with pytest.raises(ValueError, match="undeclared metro lines: 'l1'"):
@@ -1722,9 +1722,7 @@ def test_line_accepted_colour_forms_are_silent(color):
     assert graph.lines["l1"].color == color
 
 
-@pytest.mark.parametrize(
-    "color", ["light-dark(#fff, #000)", "var(--line)", "transparent", "currentColor"]
-)
+@pytest.mark.parametrize("color", ["var(--line)", "transparent", "currentColor"])
 def test_line_unmodelled_colour_forms_are_silent(color):
     src = f"%%metro line: l1 | One | {color}\ngraph LR\n    a[A] -->|l1| b[B]\n"
     with warnings.catch_warnings():
