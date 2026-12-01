@@ -323,7 +323,7 @@ class Theme:
     legend_swatch: str = _field(
         SWATCH_LINE,
         doc="How the legend shows each line: `line`, a length of the line, or "
-        "`bullet`, a disc in the line's colour carrying the line's code.",
+        "`bullet`, a disc in the line's color carrying the line's code.",
         group="Legend",
         choices=(SWATCH_LINE, SWATCH_BULLET),
     )
@@ -363,17 +363,17 @@ class Theme:
     station_glyph: str = _field(
         GLYPH_PILL,
         doc="How a station on one line is drawn. `pill` draws a capsule. "
-        "`tick` draws a tab in the line's colour on the label's side, "
+        "`tick` draws a tab in the line's color on the label's side, "
         "and a bar across the line's end (a buffer stop) at a terminus. "
         "`dot` draws a dot on the line. `numbered` draws a station-number "
-        "marker: a ring in the line's colour around the station's code.",
+        "marker: a ring in the line's color around the station's code.",
         group="Stations",
         choices=(GLYPH_PILL, GLYPH_TICK, GLYPH_DOT, GLYPH_NUMBERED),
     )
     interchange_glyph: str = _field(
         GLYPH_PILL,
         doc="How a station on several lines is drawn. `pill` draws a capsule "
-        "across them. `ring` draws one ring centred on the lines, or a chain "
+        "across them. `ring` draws one ring centered on the lines, or a chain "
         "of touching rings bridged by a strip when the lines are too wide for "
         "one. `dots` draws a dot on each line. `numbered` draws a "
         "station-number marker across the lines, ringed in `station_stroke`; "
@@ -384,7 +384,7 @@ class Theme:
     terminus_glyph: str = _field(
         TERMINUS_NUB,
         doc="How a line end shared by several lines is drawn. `nub` is a "
-        "square-cornered box across the lines in the station colours; `bar` is "
+        "square-cornered box across the lines in the station colors; `bar` is "
         "a buffer-stop bar across the whole bundle, as thick as a tab and "
         "overhanging the outermost lines by a tab's length; `ring` draws "
         "interchange rings, or the `dots` or `numbered` interchange glyph when "
@@ -446,8 +446,8 @@ class Theme:
     )
     dot_ring: str = _field(
         PAINT_STATION,
-        doc="Colour of a dot's outline: `station`, the station colours "
-        "(`station_stroke` around `station_fill`), or `line`, the colour of the "
+        doc="Color of a dot's outline: `station`, the station colors "
+        "(`station_stroke` around `station_fill`), or `line`, the color of the "
         "line the dot sits on.",
         group="Stations",
         choices=(PAINT_STATION, PAINT_LINE),
@@ -492,12 +492,12 @@ class Theme:
         pattern=DASHARRAY_PATTERN,
     )
     line_colors: tuple[str, ...] = _field(
-        doc="Colours the map's lines take in the order they are declared. Lines "
-        "past the end of the list get generated colours, each as distinct as "
-        "possible from those in use (including colours the map pins) and "
+        doc="Colors the map's lines take in the order they are declared. Lines "
+        "past the end of the list get generated colors, each as distinct as "
+        "possible from those in use (including colors the map pins) and "
         "readable against the background. Set it under `light:` and `dark:` to "
         "give each palette its own. A line whose `%%metro line:` directive "
-        "names a colour keeps it.",
+        "names a color keeps it.",
         group="Lines",
         palette=True,
     )
@@ -531,7 +531,7 @@ class Theme:
     )
     chevron_color: str = _field(
         "",
-        doc="Chevron colour. Empty takes the line's colour.",
+        doc="Chevron color. Empty takes the line's color.",
         group="Lines",
         color=True,
     )

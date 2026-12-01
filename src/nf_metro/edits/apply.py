@@ -24,6 +24,7 @@ from nf_metro.edits.model import (
     EDIT_TYPES,
     Box,
     BundleOrderEdit,
+    Canvas,
     Edit,
     EditsFormatError,
     FitCanvasEdit,
@@ -149,6 +150,7 @@ class _Working:
         # hands one line another's lane.
         self.lane = list(range(len(plan.routes)))
         self.fit = False
+        self.canvas: Canvas | None = None
         self.labels = list(plan.labels)
         self.headers = dict(plan.header_placements.items())
         self.manifest_nodes: list[Any] | None = (
@@ -356,7 +358,10 @@ class _Working:
 
     def fit_canvas(self, edit: FitCanvasEdit, report: _Report) -> None:
         report.applied_or_drifted(edit, False)
-        self.fit = edit.after
+        if isinstance(edit.after, Canvas):
+            self.canvas = edit.after
+        else:
+            self.fit = edit.after
 
     def translate_all(self, dx: float, dy: float) -> None:
         """Move everything drawn on the map, keeping the title in place."""
@@ -800,6 +805,13 @@ def _content_coords(work: _Working, *, high: bool) -> tuple[list[float], list[fl
     return xs, ys
 
 
+def _canvas_of(changeset: Iterable[Edit]) -> Canvas | None:
+    for edit in changeset:
+        if isinstance(edit, FitCanvasEdit) and isinstance(edit.after, Canvas):
+            return edit.after
+    return None
+
+
 def apply_edits(
     plan: RenderPlan, edits: Iterable[Edit]
 ) -> tuple[RenderPlan, ApplyReport]:
@@ -842,7 +854,8 @@ def _geometry(plan: RenderPlan, edits: Iterable[Edit]) -> RenderPlan:
     """*plan* with *edits* applied, geometry only: no bridges or chevrons.
 
     For the fold, settle and rebase steps, which read only where routes,
-    nodes, labels and sections end up.
+    nodes, labels and sections end up, as the edits store them: before any
+    canvas shift.
     """
     changeset = _canonical(plan, edits)
     if not changeset:
@@ -851,13 +864,17 @@ def _geometry(plan: RenderPlan, edits: Iterable[Edit]) -> RenderPlan:
         if key_plan is plan and key_edits == changeset:
             return edited
     with _plan_style(plan):
-        edited = _apply(plan, changeset, full=False)[0]
+        edited = _apply(plan, changeset, full=False, fit=False)[0]
     _last_geometry[:] = [(plan, changeset, edited)]
     return edited
 
 
 def _apply(
-    plan: RenderPlan, changeset: tuple[Edit, ...], *, full: bool = True
+    plan: RenderPlan,
+    changeset: tuple[Edit, ...],
+    *,
+    full: bool = True,
+    fit: bool = True,
 ) -> tuple[RenderPlan, ApplyReport]:
     from nf_metro.render.svg import (
         compute_bridge_breaks,
@@ -872,7 +889,9 @@ def _apply(
     work.reconnect_lines()
     work.grow_sections({e.target for e in changeset if isinstance(e, SectionBboxEdit)})
     work.enforce_rules(report)
-    if work.fit:
+    if fit and work.canvas is not None:
+        work.translate_all(*work.canvas.shift)
+    elif fit and work.fit:
         low = _content_origin(work)
         engine = _content_origin(_Working(plan))
         work.translate_all(engine[0] - low[0], engine[1] - low[1])
@@ -924,7 +943,10 @@ def _apply(
     max_x, max_y = _content_extent(work)
     svg_width = math.ceil(max_x + plan.padding)
     svg_height = math.ceil(max_y + plan.padding)
-    if not work.fit:
+    if work.canvas is not None:
+        svg_width = max(math.ceil(work.canvas.size[0]), svg_width)
+        svg_height = max(math.ceil(work.canvas.size[1]), svg_height)
+    elif not work.fit:
         svg_width = max(plan.svg_width, svg_width)
         svg_height = max(plan.svg_height, svg_height)
     manifest = plan.manifest
@@ -1120,6 +1142,55 @@ def _fit_section(
     return current
 
 
+def _fit_canvas(
+    plan: RenderPlan,
+    values: Mapping[tuple[str, str], Any],
+    current: tuple[Edit, ...],
+) -> tuple[Edit, ...]:
+    """Fit the canvas once: content back under the title, canvas trimmed round it.
+
+    The shift and size are fixed here, so later edits keep this canvas.
+    """
+    kept = tuple(e for e in current if not isinstance(e, FitCanvasEdit))
+    edited = _Working(_geometry(plan, kept))
+    low = _content_origin(edited)
+    engine = _content_origin(_Working(plan))
+    dx, dy = engine[0] - low[0], engine[1] - low[1]
+    high = _content_extent(edited)
+    canvas = Canvas(
+        (dx, dy),
+        (
+            float(math.ceil(high[0] + dx + plan.padding)),
+            float(math.ceil(high[1] + dy + plan.padding)),
+        ),
+    )
+    fit = FitCanvasEdit("canvas", values[(FitCanvasEdit.OP, "canvas")], canvas)
+    return _canonical(plan, [*kept, fit])
+
+
+def _undrawn(gesture: Mapping[str, Any], shift: Point) -> Mapping[str, Any]:
+    """*gesture* with its drawn coordinates taken back off the canvas shift.
+
+    A section move names the origin its edit stores, so it is left alone.
+    """
+    if shift == (0.0, 0.0) or "after" not in gesture:
+        return gesture
+    op, after = gesture.get("op"), gesture["after"]
+    sx, sy = shift
+    try:
+        if op in (*(cls.OP for cls in NODE_MOVES), MoveLegendEdit.OP):
+            after = [after[0] - sx, after[1] - sy]
+        elif op == SectionBboxEdit.OP:
+            after = {**after, "x": after["x"] - sx, "y": after["y"] - sy}
+        elif op == RouteShapeEdit.OP:
+            after = [[x - sx, y - sy] for x, y in after]
+        else:
+            return gesture
+    except (KeyError, TypeError, IndexError, ValueError):
+        return gesture
+    return {**gesture, "after": after}
+
+
 def _reordered_shapes(
     plan: RenderPlan, current: tuple[Edit, ...], edit: BundleOrderEdit
 ) -> tuple[Edit, ...]:
@@ -1262,7 +1333,9 @@ def _same_value(edit: Edit, engine: Any) -> bool:
     if isinstance(edit, BundleOrderEdit):
         return tuple(engine) == tuple(edit.before)
     if isinstance(edit, FitCanvasEdit):
-        return bool(engine == edit.before)
+        if isinstance(edit.before, Canvas):
+            return bool(engine.close_to(edit.before))
+        return True
     return points_close(engine, edit.before)
 
 
@@ -1291,7 +1364,7 @@ def _rebased(plan: RenderPlan, edit: Edit, engine: Any) -> Edit:
             edit, before=tuple(engine), after=_merged_lane_order(engine, edit.after)
         )
     if isinstance(edit, FitCanvasEdit):
-        return edit
+        return replace(edit, before=engine)
     dx, dy = engine[0] - edit.before[0], engine[1] - edit.before[1]
     return replace(edit, before=engine, after=(edit.after[0] + dx, edit.after[1] + dy))
 
@@ -1345,10 +1418,17 @@ def fold_edit(
     so a gesture only names its target and its ``after``.  A ``bundle_order``
     gesture folds into every bundle on its run (``single`` keeps it to one).  Moving a
     station or port also carries the ends of incident routes that already have
-    an explicit shape, so a shape drawn earlier stays attached.
+    an explicit shape, so a shape drawn earlier stays attached.  Coordinates
+    are read as drawn, after the canvas shift, except a section move's, which
+    names the origin its edit stores.  A ``fit_canvas`` gesture with no
+    ``after`` fits the canvas to the content as it now stands.
     """
+    current = _canonical(plan, edits)
+    canvas = _canvas_of(current)
+    if canvas is not None:
+        gesture = _undrawn(gesture, canvas.shift)
     with _plan_style(plan):
-        return _fold(plan, engine_values(plan), _canonical(plan, edits), gesture)
+        return _fold(plan, engine_values(plan), current, gesture)
 
 
 def _fold(
@@ -1362,6 +1442,8 @@ def _fold(
         return _shift_segment(plan, values, current, gesture)
     if op == "fit_section":
         return _fit_section(plan, values, current, str(gesture.get("section", "")))
+    if op == FitCanvasEdit.OP and "after" not in gesture:
+        return _fit_canvas(plan, values, current)
     cls = EDIT_TYPES.get(op)
     if cls is None:
         raise EditsFormatError(f"unknown edit op {op!r}")
@@ -1405,14 +1487,9 @@ def _fold(
         edited = _geometry(plan, current)
         stations: Any = edited.graph.stations
         drawn = stations[target]
-        if _rides_along(drawn):
-            edit = replace(
-                edit, after=_room_for_turns(plan, edited, target, edit.after)
-            )
         dx, dy = edit.after[0] - drawn.x, edit.after[1] - drawn.y
         if math.hypot(dx, dy) < _EPS:
             return current
-        _refuse_collapse(plan, edited, target, edit.after)
         moving = frozenset({target})
         current = tuple(_carry_shape_end(plan, e, moving, dx, dy) for e in current)
         current = _canonical(plan, [*current, edit])
@@ -1458,26 +1535,6 @@ def _section_lane_step(
         if found is not None:
             step[other] = found
     return (step[0], step[1])
-
-
-def _refuse_collapse(
-    plan: RenderPlan, edited: RenderPlan, node_id: str, after: Point
-) -> None:
-    """Refuse a node move onto a visible station or a node it connects to."""
-    stations: Any = edited.graph.stations
-    linked = {
-        end
-        for route in plan.routes
-        if node_id in (route.edge.source, route.edge.target)
-        for end in (route.edge.source, route.edge.target)
-    }
-    for other in stations.values():
-        if other.id == node_id:
-            continue
-        if other.id not in linked and node_op(other) != MoveStationEdit.OP:
-            continue
-        if math.dist(after, (other.x, other.y)) < MIN_TURN_ROOM:
-            raise EditsFormatError(f"{node_id!r} would sit on {other.id!r}")
 
 
 def _riders(plan: RenderPlan, edited: RenderPlan, node_id: str) -> list[str]:
@@ -1628,68 +1685,13 @@ def _shift_segment(
     return _settle_around(plan, values, current, ends)
 
 
-def _room_for_turns(
-    plan: RenderPlan, edited: RenderPlan, node_id: str, after: Point
-) -> Point:
-    """Push a free node out along its lines until each can turn to reach it.
+def _rides_along(station: Any) -> bool:
+    """Whether a route end moves with a dragged end segment.
 
-    A line whose end run moves sideways needs that run to hold an
-    S-transition and a turn's room either side; when the far corner sits
-    closer than that, the node moves further out along the run, as a user
-    would make room by hand, rather than the line taking a square step.
+    Ports, junctions and terminus file icons sit at a route end only to
+    anchor it, so they follow the run; any other station holds its place.
     """
-    need = transition_run(plan) + 2 * MIN_TURN_ROOM
-    spread = _lane_spread(plan)
-    x, y = after
-    node: Any = edited.graph.stations[node_id]
-    port = edited.graph.ports.get(node_id)
-    pinned = (
-        None
-        if port is None
-        else (0 if port.side in (PortSide.LEFT, PortSide.RIGHT) else 1)
-    )
-    for i, route in enumerate(plan.routes):
-        points = list(edited.route_polylines[i])
-        if len(points) < 2 or node_id not in (route.edge.source, route.edge.target):
-            continue
-        if route.edge.source == node_id:
-            points.reverse()
-        end, corner = points[-1], _fixed_corner(points)
-        lane = (end[0] - node.x, end[1] - node.y)
-        for axis in (0, 1):
-            if axis == pinned:
-                continue
-            other = 1 - axis
-            if abs(end[other] - points[-2][other]) >= _EPS:
-                continue
-            moved_end = (x + lane[0], y + lane[1])
-            if abs(moved_end[other] - end[other]) <= spread:
-                continue
-            run = moved_end[axis] - corner[axis]
-            direction = 1.0 if (end[axis] - corner[axis]) >= 0 else -1.0
-            short = need - run * direction
-            if short > 0:
-                if axis == 0:
-                    x += direction * short
-                else:
-                    y += direction * short
-    return (x, y)
-
-
-def _fixed_corner(points: Sequence[Point]) -> Point:
-    """The nearest corner before a route's end that a rule will not redraw.
-
-    *points* run towards the end.  A transition next to the end (its run, a
-    diagonal, a parallel run) is redrawn whenever the end moves, so the room
-    the end has reaches past it to the corner beyond.
-    """
-    k = len(points) - 2
-    while k >= 2:
-        a, b = points[k - 1], points[k]
-        if abs(a[0] - b[0]) < _EPS or abs(a[1] - b[1]) < _EPS:
-            break
-        k -= 2
-    return points[max(k, 0)]
+    return node_op(station) != MoveStationEdit.OP or bool(station.terminus_labels)
 
 
 def _bundle_edge(plan: RenderPlan, members: Mapping[str, int]) -> Any:
@@ -1928,12 +1930,3 @@ def _lane_step(
         if abs(offset) <= spread and (step is None or abs(offset) < abs(step)):
             step = offset
     return step
-
-
-def _rides_along(station: Any) -> bool:
-    """Whether a route end moves with a dragged end segment.
-
-    Ports, junctions and terminus file icons sit at a route end only to
-    anchor it, so they follow the run; any other station holds its place.
-    """
-    return node_op(station) != MoveStationEdit.OP or bool(station.terminus_labels)

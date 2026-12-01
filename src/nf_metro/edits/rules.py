@@ -177,11 +177,37 @@ def _moved_horizontal_end(head: list[Point], moved: Point) -> list[Point]:
             slid = (inner[0] + t * ux, moved[1])
             run_ok = (moved[0] - slid[0]) * (moved[0] - inner[0]) > 0
             if t > -1 + _AXIS_EPS and run_ok:
+                levelled = _levelled_run(head, moved)
+                if abs((1 + t) * uy) < 2 * MIN_TURN_ROOM and levelled:
+                    return levelled
                 return [*head[:-1], slid, moved]
             if t <= -1 + _AXIS_EPS and len(head) >= 3:
                 return _moved_horizontal_end(head[:-2], moved)
     jog = _jogged(inner, moved)
     return [*head, *jog[1:]] if jog is not None else [*head, moved]
+
+
+def _levelled_run(head: list[Point], moved: Point) -> list[Point] | None:
+    """*head* ending in a climb to a run, levelled with *moved* instead.
+
+    ``head`` ends ``riser, run, climb``: a riser into a horizontal run and a
+    climb off its end.  The climb is dropped and the run joins *moved* on its
+    level, its riser shortened to match, so a step too short to round its two
+    corners is never drawn.  None when the route has no such shape or the
+    riser would be left too short itself.
+    """
+    if len(head) < 4:
+        return None
+    top, start, end = head[-4], head[-3], head[-2]
+    riser = abs(top[0] - start[0]) < _AXIS_EPS
+    run = abs(start[1] - end[1]) < _AXIS_EPS
+    if not (riser and run):
+        return None
+    if abs(top[1] - moved[1]) < 2 * MIN_TURN_ROOM:
+        return None
+    if (moved[0] - start[0]) * (end[0] - start[0]) <= 0:
+        return None
+    return [*head[:-3], (start[0], moved[1]), moved]
 
 
 def _jogged(
