@@ -264,9 +264,9 @@ export default defineConfig({
           // before this validator runs, so cross-references validate against
           // real pages on every base. Only links the validator structurally
           // cannot resolve are excluded:
-          // - gallery/ and pipelines/ are custom Astro routes, not Starlight
-          //   content entries, so the validator can only see them as opaque
-          //   custom pages.
+          // - gallery/, pipelines/ and playground/ are custom Astro routes, not
+          //   Starlight content entries, so the validator can only see them as
+          //   opaque custom pages.
           // - ../assets/*.mp4 are public/ static media, not navigable pages.
           // - _generated/metro/ holds <Metro>'s build-time raster/video
           //   exports (docs/formats.mdx), also static media rather than pages.
@@ -274,6 +274,7 @@ export default defineConfig({
             linksValidatorExclude({ link }) ||
             link.startsWith(`${base}gallery`) ||
             link.startsWith(`${base}pipelines`) ||
+            link.startsWith(`${base}playground`) ||
             link.includes("_generated/metro/") ||
             /^\.\.\/assets\/.+\.mp4$/.test(link),
         }),

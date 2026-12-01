@@ -61,8 +61,8 @@ FIXTURES = {
     "terminal_peel": _fixture("source_vs_terminal_peel_lane.mmd"),
 }
 
-_QC_DECL = "%%metro line: qc | QC | #0570b0\n"
-_REF_DECL = "%%metro line: ref | Reference | #f5c542\n"
+_QC_DECL = "%%metro line: qc | QC\n"
+_REF_DECL = "%%metro line: ref | Reference\n"
 
 
 def _sibling_declared_first(source: str) -> str:
