@@ -103,7 +103,8 @@ A consumer can therefore go from manifest to element and back without guessing.
   Unmapped nodes carry an empty `patterns` list.
   The manifest is therefore a complete inventory rather than only the subset that lights up.
 - `id` is the join key and equals `data-node-id="<id>"` on the element.
-- **Coordinate space.** `x`/`y`/`r` are absolute SVG user units inside `viewBox="0 0 width height"`, and the producer must emit no outer transform.
+- **Coordinate space.** `x`/`y`/`r` are absolute SVG user units inside `viewBox="x y width height"`, and the producer must emit no outer transform.
+  The manifest's optional top-level `x` and `y` give the viewBox origin; absent, both are 0.
   An overlay sharing that viewBox then lines up exactly.
   `r` is a single nominal marker radius.
   Coordinates are rounded to one decimal place.
@@ -184,7 +185,7 @@ The shortest path to a file a consumer can drive:
 
 **Required.** An overlay positions itself from these alone:
 
-- An SVG root with `viewBox="0 0 width height"` and no outer transform.
+- An SVG root with `viewBox="x y width height"` (`x` and `y` from the manifest, 0 when absent) and no outer transform.
 - Exactly one `<metadata id="diagram-manifest">` holding the JSON, with at least `version`, `width`, `height`, and `nodes`, each node carrying an `id` and `x`/`y`/`r`.
 
 **Required only for matching**, such as lighting up nodes from a running job:

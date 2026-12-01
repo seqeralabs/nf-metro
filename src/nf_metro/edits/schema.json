@@ -58,26 +58,13 @@
   },
   "$defs": {
     "canvas": {
-      "description": "Where the canvas puts the content and how big it is; true/false is the older fit worked out on every render.",
+      "description": "The window of the map the SVG shows, which grows to hold the content; true fits it round the content on every render.",
       "oneOf": [
         {
           "type": "boolean"
         },
         {
-          "type": "object",
-          "required": [
-            "shift",
-            "size"
-          ],
-          "properties": {
-            "shift": {
-              "$ref": "#/$defs/point"
-            },
-            "size": {
-              "$ref": "#/$defs/point"
-            }
-          },
-          "additionalProperties": false
+          "$ref": "#/$defs/box"
         }
       ]
     },

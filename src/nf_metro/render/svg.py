@@ -901,6 +901,7 @@ _FINAL_RENDER_PLAN_FINGERPRINT_SOURCES = {
     "draws_standalone_title": "published.draws_standalone_title",
     "inactive_line_ids": "inactive_line_ids",
     "directional_chevrons": "directional_chevrons",
+    "canvas_origin": "canvas_origin",
 }
 
 
@@ -2792,6 +2793,9 @@ def _emit_render_plan(
     positive_fan: Any = plan.positive_fan_sections
     inactive_line_ids = plan.inactive_line_ids
     svg_width, svg_height = plan.svg_width, plan.svg_height
+    origin_x, origin_y = (
+        int(v) if float(v).is_integer() else v for v in plan.canvas_origin
+    )
     padding = plan.padding
     legend_x, legend_y = plan.legend_x, plan.legend_y
     show_legend = plan.show_legend
@@ -2811,7 +2815,7 @@ def _emit_render_plan(
     if self_color_scheme and is_adaptive(theme):
         color_scheme = baked_mode if baked_mode is not None else "light dark"
         root_attrs["style"] = f"color-scheme: {color_scheme}"
-    d = draw.Drawing(svg_width, svg_height, **root_attrs)
+    d = draw.Drawing(svg_width, svg_height, origin=(origin_x, origin_y), **root_attrs)
 
     if plan.manifest is not None:
         d.append(draw.Raw(manifest_metadata_svg(thaw_render_value(plan.manifest))))
@@ -2841,8 +2845,8 @@ def _emit_render_plan(
     if theme.background_fill and theme.background_fill != "none":
         d.append(
             draw.Rectangle(
-                0,
-                0,
+                origin_x,
+                origin_y,
                 svg_width,
                 svg_height,
                 fill=theme.background_fill,
@@ -2974,8 +2978,8 @@ def _emit_render_plan(
         draw.Text(
             f"created with nf-metro {_version_string()}",
             WATERMARK_FONT_SIZE,
-            svg_width - watermark_x_inset,
-            svg_height - WATERMARK_Y_INSET,
+            origin_x + svg_width - watermark_x_inset,
+            origin_y + svg_height - WATERMARK_Y_INSET,
             fill=theme.watermark_color,
             font_family=theme.label_font_family,
             text_anchor="end",
@@ -2987,8 +2991,8 @@ def _emit_render_plan(
             draw.Text(
                 graph.caption,
                 theme.caption_font_size,
-                watermark_x_inset,
-                svg_height - WATERMARK_Y_INSET,
+                origin_x + watermark_x_inset,
+                origin_y + svg_height - WATERMARK_Y_INSET,
                 fill=theme.caption_color,
                 font_family=theme.label_font_family,
                 text_anchor="start",

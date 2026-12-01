@@ -14,10 +14,18 @@
       "type": ["string", "null"],
       "description": "Human label for the diagram."
     },
+    "x": {
+      "type": "number",
+      "description": "Left edge of the canvas window, the viewBox's min-x. Absent means 0."
+    },
+    "y": {
+      "type": "number",
+      "description": "Top edge of the canvas window, the viewBox's min-y. Absent means 0."
+    },
     "width": {
       "type": "number",
       "minimum": 0,
-      "description": "Canvas width; an overlay shares viewBox=\"0 0 width height\"."
+      "description": "Canvas width; an overlay shares viewBox=\"x y width height\"."
     },
     "height": {
       "type": "number",

@@ -304,57 +304,30 @@ class RouteShapeEdit(_Targeted):
         return polylines_close(self.before, self.after)
 
 
-@dataclass(frozen=True)
-class Canvas:
-    """Where the canvas puts the content and how big it is, in SVG pixels.
-
-    ``shift`` moves everything drawn but the title off the engine's place;
-    ``size`` is the canvas width and height, grown only to keep content that
-    reaches past it in view.
-    """
-
-    shift: Point
-    size: Point
-
-    def close_to(self, other: Canvas, tol: float = NO_OP_TOLERANCE) -> bool:
-        return points_close(self.shift, other.shift, tol) and points_close(
-            self.size, other.size, tol
-        )
-
-    def to_json(self) -> dict[str, list[float]]:
-        return {"shift": point_json(self.shift), "size": point_json(self.size)}
-
-
-def _canvas(value: Any) -> Canvas | bool:
-    # true/false is the older form, a fit worked out afresh on every render.
+def _canvas(value: Any) -> Box | bool:
     if isinstance(value, bool):
         return value
-    try:
-        return Canvas(_point(value["shift"]), _point(value["size"]))
-    except (KeyError, TypeError, EditsFormatError):
-        raise EditsFormatError(
-            f"expected a {{shift, size}} canvas or true/false, got {value!r}"
-        ) from None
+    return _box(value)
 
 
 @dataclass(frozen=True)
 class FitCanvasEdit(_Targeted):
-    """Shift the content and set the canvas size, as the editor's fit left them.
+    """The canvas: the window of the map the SVG shows.
 
-    A fit is a one-off: it moves the content back to where the engine started
-    it, keeping the title clear, and trims the canvas around it.  Later edits
-    keep that shift and size.
+    A box keeps that window, grown only to keep content in view, whatever
+    later edits do; the title and logo sit at its top-left corner.  ``true``
+    fits the window round the content afresh on every render.
     """
 
     OP: ClassVar[str] = "fit_canvas"
     TARGET_KEY: ClassVar[str] = "canvas"
 
     canvas: str
-    before: Canvas | bool
-    after: Canvas | bool
+    before: Box | bool
+    after: Box | bool
 
     @staticmethod
-    def value_json(value: Canvas | bool) -> Any:
+    def value_json(value: Box | bool) -> Any:
         return value if isinstance(value, bool) else value.to_json()
 
     parse_value = staticmethod(_canvas)
@@ -362,12 +335,7 @@ class FitCanvasEdit(_Targeted):
     def is_no_op(self) -> bool:
         if isinstance(self.after, bool):
             return self.after is False
-        return isinstance(self.before, Canvas) and self.before.close_to(self.after)
-
-    @property
-    def legacy(self) -> bool:
-        """Whether this is the older fit worked out on every render."""
-        return self.after is True
+        return isinstance(self.before, Box) and self.before.close_to(self.after)
 
 
 Edit: TypeAlias = (

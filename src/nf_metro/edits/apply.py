@@ -13,6 +13,8 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import asdict, dataclass, replace
 from typing import Any
 
+import networkx as nx
+
 from nf_metro.edits.geometry import (
     carried_nodes,
     engine_values,
@@ -24,7 +26,6 @@ from nf_metro.edits.model import (
     EDIT_TYPES,
     Box,
     BundleOrderEdit,
-    Canvas,
     Edit,
     EditsFormatError,
     FitCanvasEdit,
@@ -40,6 +41,7 @@ from nf_metro.edits.model import (
     edit_from_json,
     points_close,
     polylines_close,
+    round_coord,
 )
 from nf_metro.edits.rules import (
     MIN_TURN_ROOM,
@@ -55,7 +57,8 @@ from nf_metro.edits.rules import (
     shifted_segment,
     transition_at,
 )
-from nf_metro.layout.constants import DIAGONAL_RUN
+from nf_metro.layout.constants import DIAGONAL_RUN, EDGE_TO_BUNDLE_CLEARANCE
+from nf_metro.layout.geometry import spans_share_corridor
 from nf_metro.layout.pass_metrics import active_curve_radius
 from nf_metro.parser.model import PortSide
 from nf_metro.render.bridges import BridgeInvariantError
@@ -149,8 +152,7 @@ class _Working:
         # The engine route whose lane each route is drawn in; a lane reorder
         # hands one line another's lane.
         self.lane = list(range(len(plan.routes)))
-        self.fit = False
-        self.canvas: Canvas | None = None
+        self.canvas: Box | bool = False
         self.labels = list(plan.labels)
         self.headers = dict(plan.header_placements.items())
         self.manifest_nodes: list[Any] | None = (
@@ -358,25 +360,7 @@ class _Working:
 
     def fit_canvas(self, edit: FitCanvasEdit, report: _Report) -> None:
         report.applied_or_drifted(edit, False)
-        if isinstance(edit.after, Canvas):
-            self.canvas = edit.after
-        else:
-            self.fit = edit.after
-
-    def translate_all(self, dx: float, dy: float) -> None:
-        """Move everything drawn on the map, keeping the title in place."""
-        for section_id, section in self.sections.items():
-            self.sections[section_id] = with_fields(
-                section, bbox_x=section.bbox_x + dx, bbox_y=section.bbox_y + dy
-            )
-        self.headers = {
-            k: _translated_header(h, dx, dy) for k, h in self.headers.items()
-        }
-        for station_id in list(self.stations):
-            self.translate_station(station_id, dx, dy)
-        self.polylines = [[(x + dx, y + dy) for x, y in p] for p in self.polylines]
-        self.legend_xy = (self.legend_xy[0] + dx, self.legend_xy[1] + dy)
-        self.group_bands = [_translated_band(b, dx, dy) for b in self.group_bands]
+        self.canvas = edit.after
 
     def reconnect_lines(self) -> None:
         """Make every line meet itself at each node it passes.
@@ -501,6 +485,89 @@ class _Working:
                 bbox_h=bottom - top,
             )
             self.shift_header(section_id, left - box.x, top - box.y)
+
+    def clear_corridors(self) -> None:
+        """Keep the runs between sections clear of the boxes either side.
+
+        A run the user has not shaped keeps the offset from the middle of its
+        gap that the engine gave it, so it follows a box that moves or
+        resizes beside it.  Every run keeps the engine's clearance from the
+        box edges either side, capped at the clearance it had in the engine's
+        layout, so a map whose boxes did not move keeps every run in place.
+        A bundle moves as one, and is left as drawn when its gap is closed
+        or too narrow to hold it.
+        """
+        boxes = {
+            sid: Box.of_section(s) for sid, s in self.sections.items() if s.draws_box
+        }
+        engine_boxes = {
+            sid: Box.of_section(s)
+            for sid, s in self.plan.graph.sections.items()
+            if s.draws_box
+        }
+        runs = [
+            run
+            for i, route in enumerate(self.plan.routes)
+            if route.is_inter_section
+            for run in _corridor_runs(self.polylines[i], i)
+        ]
+        for group in _bundled_runs(runs, _lane_spread(self.plan)):
+            pulls: list[float] = []
+            lower, upper = -math.inf, math.inf
+            for run in group:
+                engine = self._engine_run(run)
+                sides = None if engine is None else _sides(engine_boxes, engine)
+                before, after = _gap(boxes, run, sides)
+                if before >= after:
+                    break
+                near = far = EDGE_TO_BUNDLE_CLEARANCE
+                if engine is not None:
+                    was_before, was_after = _gap(engine_boxes, engine, sides)
+                    near = min(near, engine.across - was_before)
+                    far = min(far, was_after - engine.across)
+                    middle = (before + after) / 2
+                    was_middle = (was_before + was_after) / 2
+                    if run.route not in self.explicit and math.isfinite(
+                        middle - was_middle
+                    ):
+                        pulls.append(middle + engine.across - was_middle - run.across)
+                lower = max(lower, before + near - run.across)
+                upper = min(upper, after - far - run.across)
+            else:
+                if lower > upper:
+                    continue
+                pull = sum(pulls) / len(pulls) if pulls else 0.0
+                self._move_runs(group, min(max(pull, lower), upper))
+
+    def _move_runs(self, group: list[_Run], delta: float) -> None:
+        """Move every run of *group* *delta* across, unless a leg would fold."""
+        if abs(delta) < _EPS:
+            return
+        moves = []
+        for run in group:
+            points = self.polylines[run.route]
+            for k, other in (
+                (run.index, run.index - 1),
+                (run.index + 1, run.index + 2),
+            ):
+                moved = _slid_corner(points[k], points[other], run.across_axis, delta)
+                if moved is None:
+                    return
+                moves.append((run.route, k, moved))
+        for route, k, moved in moves:
+            self.polylines[route][k] = moved
+
+    def _engine_run(self, run: _Run) -> _Run | None:
+        """The engine's own run that *run* is, if the edits only moved it."""
+        sx, sy = self.shift[run.route]
+        offset = sx if run.across_axis == 0 else sy
+        for engine in _corridor_runs(self.plan.route_polylines[run.route], run.route):
+            if (
+                engine.across_axis == run.across_axis
+                and abs(engine.across + offset - run.across) < _EPS
+            ):
+                return engine
+        return None
 
     def enforce_rules(self, report: _Report) -> None:
         """Hold every route an edit reshaped to the rules in ``edits.rules``.
@@ -679,15 +746,9 @@ class _Working:
             if i == reference or i in self.explicit:
                 continue
             lane = self.polylines[i]
-            candidate = offset_polyline(base, lateral_offset(base, lane))
-            if len(candidate) < 3:
-                continue
-            ends = (
-                (lane[0], candidate[0], candidate[1]),
-                (lane[-1], candidate[-1], candidate[-2]),
-            )
-            if all(_off_line(p, a, b) < DRIFT_TOLERANCE for p, a, b in ends):
-                self.set_polyline(i, [lane[0], *candidate[1:-1], lane[-1]])
+            redrawn = _offset_lane(base, lane[0], lane[-1], lateral_offset(base, lane))
+            if redrawn is not None:
+                self.set_polyline(i, redrawn)
 
     def frozen_graph(self) -> Any:
         return with_fields(
@@ -696,6 +757,130 @@ class _Working:
             sections=FrozenMap(tuple(self.sections.items())),
             ports=FrozenMap(tuple(self.ports.items())),
         )
+
+
+@dataclass(frozen=True)
+class _Run:
+    """A straight run of a route between two corners: ``index`` to ``index + 1``."""
+
+    route: int
+    index: int
+    across_axis: int
+    across: float
+    lo: float
+    hi: float
+
+
+def _corridor_runs(points: Sequence[Point], route: int) -> list[_Run]:
+    """The straight interior runs of a polyline that can move across.
+
+    Each end of the run turns square or onto a 45-degree diagonal; moving
+    the run across stretches a square turn's leg and slides a diagonal's
+    corner along it, so no angle changes.
+    """
+    runs = []
+    for k in range(1, len(points) - 2):
+        a, b = points[k], points[k + 1]
+        for along in (0, 1):
+            across = 1 - along
+            if abs(a[across] - b[across]) >= _EPS or abs(a[along] - b[along]) < _EPS:
+                continue
+            prev, nxt = points[k - 1], points[k + 2]
+            if _turns_off(prev, a, along) and _turns_off(nxt, b, along):
+                runs.append(
+                    _Run(
+                        route,
+                        k,
+                        across,
+                        a[across],
+                        min(a[along], b[along]),
+                        max(a[along], b[along]),
+                    )
+                )
+    return runs
+
+
+def _turns_off(other: Point, corner: Point, along: int) -> bool:
+    """Whether the leg from *corner* to *other* leaves a run along *along*
+    square or at 45 degrees."""
+    d_along = abs(other[along] - corner[along])
+    d_across = abs(other[1 - along] - corner[1 - along])
+    return d_across >= _EPS and (d_along < _EPS or abs(d_along - d_across) < _EPS)
+
+
+def _slid_corner(corner: Point, other: Point, axis: int, delta: float) -> Point | None:
+    """*corner* moved *delta* along *axis*, keeping its leg to *other* on its line.
+
+    None when the leg would shrink to nothing or turn back on itself.
+    """
+    leg = (corner[0] - other[0], corner[1] - other[1])
+    t = 1 + delta / leg[axis]
+    if t < _EPS:
+        return None
+    return (other[0] + t * leg[0], other[1] + t * leg[1])
+
+
+def _bundled_runs(runs: list[_Run], spread: float) -> list[list[_Run]]:
+    """*runs* grouped into the bundles they run in.
+
+    Parallel runs sharing a corridor along their length, each within a lane
+    spread of the next, are one bundle.
+    """
+    graph: nx.Graph[int] = nx.Graph()
+    graph.add_nodes_from(range(len(runs)))
+    for i, r in enumerate(runs):
+        for j in range(i):
+            s = runs[j]
+            if (
+                r.across_axis == s.across_axis
+                and abs(r.across - s.across) <= spread + _EPS
+                and spans_share_corridor(r.lo, r.hi, s.lo, s.hi)
+            ):
+                graph.add_edge(i, j)
+    return [
+        [runs[i] for i in sorted(component)]
+        for component in nx.connected_components(graph)
+    ]
+
+
+def _spans(box: Box, run: _Run) -> tuple[tuple[float, float], tuple[float, float]]:
+    """*box*'s extent along *run* and across it."""
+    x, y = (box.x, box.x + box.w), (box.y, box.y + box.h)
+    return (x, y) if run.across_axis == 1 else (y, x)
+
+
+def _sides(boxes: Mapping[str, Box], run: _Run) -> dict[str, bool]:
+    """For each box alongside *run*, whether it lies before the run across it."""
+    sides = {}
+    for sid, box in boxes.items():
+        (along0, along1), (across0, across1) = _spans(box, run)
+        if along1 <= run.lo + _EPS or along0 >= run.hi - _EPS:
+            continue
+        sides[sid] = (across0 + across1) / 2 <= run.across
+    return sides
+
+
+def _gap(
+    boxes: Mapping[str, Box], run: _Run, sides: Mapping[str, bool] | None
+) -> tuple[float, float]:
+    """The nearest box edges either side of *run*, across it.
+
+    A box counts on the side *sides* gives it, the side it lay on in the
+    engine's layout, so a box moved or grown over the run keeps the run on
+    the side it started; a box with no recorded side counts on the side its
+    middle is on.  Infinite on a side with no box.
+    """
+    own = _sides(boxes, run)
+    before, after = -math.inf, math.inf
+    for sid, side in own.items():
+        (_, _), (across0, across1) = _spans(boxes[sid], run)
+        if sides is not None and sid in sides:
+            side = sides[sid]
+        if side:
+            before = max(before, across1)
+        else:
+            after = min(after, across0)
+    return before, after
 
 
 def _canonical(plan: RenderPlan, edits: Iterable[Edit]) -> tuple[Edit, ...]:
@@ -748,18 +933,9 @@ def _bundled(bundle_of: Mapping[int, str], i: int, j: int) -> bool:
 
 
 def _map_with(mapping: FrozenMap, **changes: Any) -> FrozenMap:
-    return FrozenMap(tuple((k, changes.get(k, v)) for k, v in mapping.entries))
-
-
-def _translated_band(band: FrozenRecord, dx: float, dy: float) -> FrozenRecord:
-    return with_fields(
-        band,
-        x_left=band.x_left + dx,
-        x_right=band.x_right + dx,
-        rule_y=band.rule_y + dy,
-        text_y=band.text_y + dy,
-        band_far_y=band.band_far_y + dy,
-    )
+    """*mapping* with *changes* applied, new keys after the existing ones."""
+    kept = tuple((k, changes.pop(k, v)) for k, v in mapping.entries)
+    return FrozenMap(kept + tuple(changes.items()))
 
 
 def _translated_label(label: FrozenRecord, dx: float, dy: float) -> FrozenRecord:
@@ -805,11 +981,34 @@ def _content_coords(work: _Working, *, high: bool) -> tuple[list[float], list[fl
     return xs, ys
 
 
-def _canvas_of(changeset: Iterable[Edit]) -> Canvas | None:
-    for edit in changeset:
-        if isinstance(edit, FitCanvasEdit) and isinstance(edit.after, Canvas):
-            return edit.after
-    return None
+def _fitted_window(plan: RenderPlan, work: _Working) -> Box:
+    """The window round *work*'s content with the engine's margins, the title
+    clear above it as the engine leaves it."""
+    low = _content_origin(work)
+    engine = _content_origin(_Working(plan))
+    high = _content_extent(work)
+    x, y = low[0] - engine[0], low[1] - engine[1]
+    return Box(x, y, high[0] + plan.padding - x, high[1] + plan.padding - y)
+
+
+def _window(plan: RenderPlan, work: _Working) -> Box:
+    """The window of the map *work* is drawn in.
+
+    A kept window grows to hold the content; a fit (``true``) is the fitted
+    window itself; with no canvas edit the engine's canvas grows to the right
+    and down as the content does.
+    """
+    fitted = _fitted_window(plan, work)
+    if work.canvas is True:
+        return fitted
+    if isinstance(work.canvas, Box):
+        return _union(work.canvas, fitted)
+    return Box(
+        0.0,
+        0.0,
+        max(float(plan.svg_width), fitted.x + fitted.w),
+        max(float(plan.svg_height), fitted.y + fitted.h),
+    )
 
 
 def apply_edits(
@@ -854,27 +1053,24 @@ def _geometry(plan: RenderPlan, edits: Iterable[Edit]) -> RenderPlan:
     """*plan* with *edits* applied, geometry only: no bridges or chevrons.
 
     For the fold, settle and rebase steps, which read only where routes,
-    nodes, labels and sections end up, as the edits store them: before any
-    canvas shift.
+    nodes, labels and sections end up; the canvas plays no part in that.
     """
-    changeset = _canonical(plan, edits)
+    changeset = tuple(
+        e for e in _canonical(plan, edits) if not isinstance(e, FitCanvasEdit)
+    )
     if not changeset:
         return plan
     for key_plan, key_edits, edited in _last_geometry:
         if key_plan is plan and key_edits == changeset:
             return edited
     with _plan_style(plan):
-        edited = _apply(plan, changeset, full=False, fit=False)[0]
+        edited = _apply(plan, changeset, full=False)[0]
     _last_geometry[:] = [(plan, changeset, edited)]
     return edited
 
 
 def _apply(
-    plan: RenderPlan,
-    changeset: tuple[Edit, ...],
-    *,
-    full: bool = True,
-    fit: bool = True,
+    plan: RenderPlan, changeset: tuple[Edit, ...], *, full: bool = True
 ) -> tuple[RenderPlan, ApplyReport]:
     from nf_metro.render.svg import (
         compute_bridge_breaks,
@@ -888,13 +1084,8 @@ def _apply(
     work.attach_ends()
     work.reconnect_lines()
     work.grow_sections({e.target for e in changeset if isinstance(e, SectionBboxEdit)})
+    work.clear_corridors()
     work.enforce_rules(report)
-    if fit and work.canvas is not None:
-        work.translate_all(*work.canvas.shift)
-    elif fit and work.fit:
-        low = _content_origin(work)
-        engine = _content_origin(_Working(plan))
-        work.translate_all(engine[0] - low[0], engine[1] - low[1])
 
     graph = work.frozen_graph()
     polylines = tuple(tuple(points) for points in work.polylines)
@@ -940,22 +1131,19 @@ def _apply(
         if graph.directional
         else ()
     )
-    max_x, max_y = _content_extent(work)
-    svg_width = math.ceil(max_x + plan.padding)
-    svg_height = math.ceil(max_y + plan.padding)
-    if work.canvas is not None:
-        svg_width = max(math.ceil(work.canvas.size[0]), svg_width)
-        svg_height = max(math.ceil(work.canvas.size[1]), svg_height)
-    elif not work.fit:
-        svg_width = max(plan.svg_width, svg_width)
-        svg_height = max(plan.svg_height, svg_height)
+    window = _window(plan, work)
+    origin = (round_coord(window.x), round_coord(window.y))
+    svg_width = math.ceil(window.x + window.w - origin[0])
+    svg_height = math.ceil(window.y + window.h - origin[1])
     manifest = plan.manifest
     if manifest is not None and work.manifest_nodes is not None:
+        placed = {"x": origin[0], "y": origin[1]} if origin != (0.0, 0.0) else {}
         manifest = _map_with(
             manifest,
             width=svg_width,
             height=svg_height,
             nodes=tuple(work.manifest_nodes),
+            **placed,
         )
     edited = replace(
         plan,
@@ -968,6 +1156,11 @@ def _apply(
         header_placements=FrozenMap(tuple(work.headers.items())),
         svg_width=svg_width,
         svg_height=svg_height,
+        canvas_origin=origin,
+        title_x=plan.title_x + origin[0],
+        title_y=plan.title_y + origin[1],
+        logo_x=plan.logo_x + origin[0],
+        logo_y=plan.logo_y + origin[1],
         manifest=manifest,
         legend_x=work.legend_xy[0],
         legend_y=work.legend_xy[1],
@@ -1147,48 +1340,11 @@ def _fit_canvas(
     values: Mapping[tuple[str, str], Any],
     current: tuple[Edit, ...],
 ) -> tuple[Edit, ...]:
-    """Fit the canvas once: content back under the title, canvas trimmed round it.
-
-    The shift and size are fixed here, so later edits keep this canvas.
-    """
+    """Fit the canvas window round the content as it now stands, once."""
     kept = tuple(e for e in current if not isinstance(e, FitCanvasEdit))
-    edited = _Working(_geometry(plan, kept))
-    low = _content_origin(edited)
-    engine = _content_origin(_Working(plan))
-    dx, dy = engine[0] - low[0], engine[1] - low[1]
-    high = _content_extent(edited)
-    canvas = Canvas(
-        (dx, dy),
-        (
-            float(math.ceil(high[0] + dx + plan.padding)),
-            float(math.ceil(high[1] + dy + plan.padding)),
-        ),
-    )
-    fit = FitCanvasEdit("canvas", values[(FitCanvasEdit.OP, "canvas")], canvas)
+    window = _fitted_window(plan, _Working(_geometry(plan, kept)))
+    fit = FitCanvasEdit("canvas", values[(FitCanvasEdit.OP, "canvas")], window)
     return _canonical(plan, [*kept, fit])
-
-
-def _undrawn(gesture: Mapping[str, Any], shift: Point) -> Mapping[str, Any]:
-    """*gesture* with its drawn coordinates taken back off the canvas shift.
-
-    A section move names the origin its edit stores, so it is left alone.
-    """
-    if shift == (0.0, 0.0) or "after" not in gesture:
-        return gesture
-    op, after = gesture.get("op"), gesture["after"]
-    sx, sy = shift
-    try:
-        if op in (*(cls.OP for cls in NODE_MOVES), MoveLegendEdit.OP):
-            after = [after[0] - sx, after[1] - sy]
-        elif op == SectionBboxEdit.OP:
-            after = {**after, "x": after["x"] - sx, "y": after["y"] - sy}
-        elif op == RouteShapeEdit.OP:
-            after = [[x - sx, y - sy] for x, y in after]
-        else:
-            return gesture
-    except (KeyError, TypeError, IndexError, ValueError):
-        return gesture
-    return {**gesture, "after": after}
 
 
 def _reordered_shapes(
@@ -1333,9 +1489,7 @@ def _same_value(edit: Edit, engine: Any) -> bool:
     if isinstance(edit, BundleOrderEdit):
         return tuple(engine) == tuple(edit.before)
     if isinstance(edit, FitCanvasEdit):
-        if isinstance(edit.before, Canvas):
-            return bool(engine.close_to(edit.before))
-        return True
+        return not isinstance(edit.before, Box) or bool(engine.close_to(edit.before))
     return points_close(engine, edit.before)
 
 
@@ -1364,7 +1518,7 @@ def _rebased(plan: RenderPlan, edit: Edit, engine: Any) -> Edit:
             edit, before=tuple(engine), after=_merged_lane_order(engine, edit.after)
         )
     if isinstance(edit, FitCanvasEdit):
-        return replace(edit, before=engine)
+        return replace(edit, before=engine) if isinstance(edit.after, Box) else edit
     dx, dy = engine[0] - edit.before[0], engine[1] - edit.before[1]
     return replace(edit, before=engine, after=(edit.after[0] + dx, edit.after[1] + dy))
 
@@ -1418,17 +1572,12 @@ def fold_edit(
     so a gesture only names its target and its ``after``.  A ``bundle_order``
     gesture folds into every bundle on its run (``single`` keeps it to one).  Moving a
     station or port also carries the ends of incident routes that already have
-    an explicit shape, so a shape drawn earlier stays attached.  Coordinates
-    are read as drawn, after the canvas shift, except a section move's, which
-    names the origin its edit stores.  A ``fit_canvas`` gesture with no
-    ``after`` fits the canvas to the content as it now stands.
+    an explicit shape, so a shape drawn earlier stays attached.  A
+    ``fit_canvas`` gesture with no ``after`` fits the canvas window round the
+    content as it now stands.
     """
-    current = _canonical(plan, edits)
-    canvas = _canvas_of(current)
-    if canvas is not None:
-        gesture = _undrawn(gesture, canvas.shift)
     with _plan_style(plan):
-        return _fold(plan, engine_values(plan), current, gesture)
+        return _fold(plan, engine_values(plan), _canonical(plan, edits), gesture)
 
 
 def _fold(
@@ -1626,7 +1775,9 @@ def _shift_segment(
     points = edited.route_polylines[route_index]
     if not 0 <= index < len(points) - 1:
         raise EditsFormatError(f"route {rid!r} has no segment {index}")
-    off = normal_offset(points[index], points[index + 1], offset)
+    off = _level_with_neighbours(
+        points, index, normal_offset(points[index], points[index + 1], offset)
+    )
     lanes = [rid]
     if not gesture.get("single"):
         for members in plan.bundles.values():
@@ -1640,13 +1791,14 @@ def _shift_segment(
     graph: Any = edited.graph
     node_moves: dict[str, Point] = {}
     shapes: dict[str, list[Point]] = {}
+    dragged = {plan.route_index[lane] for lane in lanes}
     for lane in lanes:
         i = plan.route_index[lane]
         route = plan.routes[i]
         lane_points = list(edited.route_polylines[i])
         free_ends = (
-            _rides_along(graph.stations[route.edge.source]),
-            _rides_along(graph.stations[route.edge.target]),
+            _follows_drag(plan, edited, route.edge.source, off, dragged),
+            _follows_drag(plan, edited, route.edge.target, off, dragged),
         )
         with route_style(route.is_inter_section):
             shifted = shifted_segment(lane_points, index, off, free_ends)
@@ -1663,6 +1815,7 @@ def _shift_segment(
             if moves and free_ends[end]:
                 station = graph.stations[node]
                 node_moves[node] = (station.x + off[0], station.y + off[1])
+    _parallel_to_grabbed(edited, plan, rid, shapes)
     for node, after in node_moves.items():
         node_cls = EDIT_TYPES[node_op(graph.stations[node])]
         current = _fold(
@@ -1683,6 +1836,152 @@ def _shift_segment(
         edge = plan.routes[plan.route_index[lane]].edge
         ends |= {edge.source, edge.target}
     return _settle_around(plan, values, current, ends)
+
+
+def _level_with_neighbours(points: Sequence[Point], index: int, off: Point) -> Point:
+    """*off*, snapped so the moved segment never leaves a square leg too short
+    to round both its corners: within two turns' room of a neighbouring
+    corner's far end, the segment lands level with it instead."""
+    a, b = points[index], points[index + 1]
+    u = (b[0] - a[0], b[1] - a[1])
+    length = math.hypot(*u)
+    if length < _EPS:
+        return off
+    n = (-u[1] / length, u[0] / length)
+    shift = off[0] * n[0] + off[1] * n[1]
+    for corner, far in ((index, index - 1), (index + 1, index + 2)):
+        if not 0 <= far < len(points):
+            continue
+        leg = (points[corner][0] - points[far][0], points[corner][1] - points[far][1])
+        if abs(leg[0] * u[0] + leg[1] * u[1]) >= _EPS * length:
+            continue
+        across = leg[0] * n[0] + leg[1] * n[1]
+        left = across + shift
+        if _EPS < abs(left) < 2 * MIN_TURN_ROOM:
+            shift -= left
+            break
+    return (n[0] * shift, n[1] * shift)
+
+
+def _parallel_to_grabbed(
+    edited: RenderPlan, plan: RenderPlan, grabbed: str, shapes: dict[str, list[Point]]
+) -> None:
+    """Redraw the dragged bundle's lanes as offsets of the grabbed one.
+
+    Each lane keeps its side of the grabbed lane and its own end points, so
+    the bundle holds its order through every turn of the new path, and the
+    grabbed lane's end turns move along until every lane turns with room.
+    """
+    before = edited.route_polylines[plan.route_index[grabbed]]
+    offsets = {
+        lane: lateral_offset(before, edited.route_polylines[plan.route_index[lane]])
+        for lane in shapes
+        if lane != grabbed
+    }
+
+    def lanes_along(shape: list[Point]) -> dict[str, list[Point]]:
+        out = {grabbed: shape}
+        for lane, offset in offsets.items():
+            own = shapes[lane]
+            out[lane] = _offset_lane(shape, own[0], own[-1], offset) or own
+        return out
+
+    drawn = lanes_along(shapes[grabbed])
+    roomier = _end_turns_with_room(shapes[grabbed], list(drawn.values()))
+    shapes.update(lanes_along(roomier) if roomier is not None else drawn)
+
+
+def _offset_lane(
+    base: Sequence[Point], start: Point, end: Point, offset: float
+) -> list[Point] | None:
+    """The lane *offset* to the left of *base*, from *start* to *end*.
+
+    None when *start* or *end* does not sit on the offset lane's end runs.
+    """
+    candidate = offset_polyline(base, offset)
+    if len(candidate) < 3:
+        return None
+    ends = ((start, candidate[0], candidate[1]), (end, candidate[-1], candidate[-2]))
+    if any(_off_line(p, a, b) >= DRIFT_TOLERANCE for p, a, b in ends):
+        return None
+    return [start, *candidate[1:-1], end]
+
+
+def _end_turns_with_room(
+    shape: list[Point], lanes: list[list[Point]]
+) -> list[Point] | None:
+    """*shape* with its first and last square turns moved along until every
+    lane of its bundle runs a turn's room before turning; None if all do.
+
+    A turn moves only when the run beyond it is parallel to its end run, so
+    the riser between them slides whole.
+    """
+    pts = list(shape)
+    moved = False
+    for at_start in (True, False):
+        if len(pts) < 4:
+            break
+        seq = pts if at_start else pts[::-1]
+        short = min(
+            math.dist(*((lane[0], lane[1]) if at_start else (lane[-1], lane[-2])))
+            for lane in lanes
+            if len(lane) >= 2
+        )
+        deficit = MIN_TURN_ROOM - short
+        e, c, d, f = seq[0], seq[1], seq[2], seq[3]
+        run = (c[0] - e[0], c[1] - e[1])
+        rise = (d[0] - c[0], d[1] - c[1])
+        beyond = (f[0] - d[0], f[1] - d[1])
+        length = math.hypot(*run)
+        square = abs(run[0] * rise[0] + run[1] * rise[1]) < _EPS
+        parallel = abs(run[0] * beyond[1] - run[1] * beyond[0]) < _EPS and (
+            run[0] * beyond[0] + run[1] * beyond[1] > 0
+        )
+        if deficit <= _EPS or length < _EPS or not (square and parallel):
+            continue
+        if math.hypot(*beyond) - deficit < MIN_TURN_ROOM:
+            continue
+        step = (run[0] / length * deficit, run[1] / length * deficit)
+        seq[1] = (c[0] + step[0], c[1] + step[1])
+        seq[2] = (d[0] + step[0], d[1] + step[1])
+        pts = seq if at_start else seq[::-1]
+        moved = True
+    return pts if moved else None
+
+
+def _follows_drag(
+    plan: RenderPlan, edited: RenderPlan, node_id: str, off: Point, dragged: set[int]
+) -> bool:
+    """Whether *node_id* moves by *off* with a dragged end segment.
+
+    A port slides along its box edge and a terminus icon follows its line.  A
+    hidden junction follows only when each of its other routes meets it on a
+    run along *off*, which just stretches; otherwise the junction holds its
+    place and the dragged line leaves it through a jog.
+    """
+    station: Any = edited.graph.stations[node_id]
+    if not _rides_along(station):
+        return False
+    if node_id in edited.graph.ports or station.terminus_labels:
+        return True
+    for i, route in enumerate(plan.routes):
+        if i in dragged or node_id not in (route.edge.source, route.edge.target):
+            continue
+        points = edited.route_polylines[i]
+        if len(points) < 2:
+            continue
+        a, b = (
+            (points[0], points[1])
+            if route.edge.source == node_id
+            else (
+                points[-1],
+                points[-2],
+            )
+        )
+        run = (b[0] - a[0], b[1] - a[1])
+        if abs(run[0] * off[1] - run[1] * off[0]) >= _EPS * max(math.hypot(*run), 1.0):
+            return False
+    return True
 
 
 def _rides_along(station: Any) -> bool:

@@ -35,7 +35,8 @@ def build_manifest_data(
     Args:
         title: A human label for the diagram (or ``None``).
         width, height: Final canvas dimensions; an overlay shares
-            ``viewBox="0 0 width height"``.
+            ``viewBox="0 0 width height"`` unless the manifest also gives the
+            window's ``x``/``y`` origin.
         nodes: The addressable nodes. Each is a mapping with required ``id``,
             ``x``, ``y``, ``r`` and optional ``label`` (defaults to ``id``),
             ``groups`` (ids of any groups the node belongs to), ``region`` (one
@@ -137,16 +138,17 @@ def overlay_svg(
     If ``responsive`` is True the root element omits fixed ``width``/``height``
     and adds ``preserveAspectRatio="xMinYMin meet"``, matching a responsive base
     SVG so both layers scale identically in a host page.  The manifest's own
-    ``width``/``height`` fields are unaffected and continue to supply the
-    ``viewBox`` origin.
+    ``x``/``y`` (0 when absent) and ``width``/``height`` fields supply the
+    ``viewBox``.
     """
     width, height = manifest["width"], manifest["height"]
+    x, y = manifest.get("x", 0), manifest.get("y", 0)
     extra = f" {extra_attrs}" if extra_attrs else ""
     wh = "" if responsive else f'width="{width}" height="{height}" '
     par = ' preserveAspectRatio="xMinYMin meet"' if responsive else ""
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" {wh}'
-        f'viewBox="0 0 {width} {height}"{par}{extra}>{body}</svg>'
+        f'viewBox="{x} {y} {width} {height}"{par}{extra}>{body}</svg>'
     )
 
 
