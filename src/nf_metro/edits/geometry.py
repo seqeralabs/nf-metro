@@ -9,7 +9,6 @@ from typing import Any
 
 from nf_metro.edits.model import (
     Box,
-    Canvas,
     MoveJunctionEdit,
     MovePortEdit,
     MoveStationEdit,
@@ -74,6 +73,12 @@ def _logical_end(graph: Any, station_id: str, line_id: str, upstream: bool) -> s
             return current
         seen.add(nxt)
         current = nxt
+
+
+def _canvas_box(plan: RenderPlan) -> Box:
+    """The window of the map *plan* draws, in its coordinates."""
+    x, y = plan.canvas_origin
+    return Box(x, y, float(plan.svg_width), float(plan.svg_height))
 
 
 def snapshot_geometry(plan: RenderPlan) -> dict[str, Any]:
@@ -142,7 +147,12 @@ def snapshot_geometry(plan: RenderPlan) -> dict[str, Any]:
         for bid, members in plan.bundles.items()
     }
     return {
-        "canvas": {"width": plan.svg_width, "height": plan.svg_height},
+        "canvas": {
+            "x": plan.canvas_origin[0],
+            "y": plan.canvas_origin[1],
+            "width": plan.svg_width,
+            "height": plan.svg_height,
+        },
         "pitch": station_pitch(graph),
         "turn_room": MIN_TURN_ROOM,
         "transition_run": round_coord(graph.diagonal_run or DIAGONAL_RUN),
@@ -201,9 +211,7 @@ def engine_values(plan: RenderPlan) -> dict[tuple[str, str], Any]:
         values[("bundle_order", bid)] = lane_order(plan.route_polylines, members)
     for rid, index in plan.route_index.items():
         values[("route_shape", rid)] = tuple(plan.route_polylines[index])
-    values[("fit_canvas", "canvas")] = Canvas(
-        (0.0, 0.0), (float(plan.svg_width), float(plan.svg_height))
-    )
+    values[("fit_canvas", "canvas")] = _canvas_box(plan)
     return values
 
 

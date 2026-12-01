@@ -1,6 +1,7 @@
 """Hand-edit changesets: canonical form, application to a render plan, CLI."""
 
 import json
+import re
 from pathlib import Path
 
 import jsonschema
@@ -36,7 +37,14 @@ from nf_metro.edits.apply import _merged_lane_order, moved_endpoint, rebase_and_
 from nf_metro.edits.check import check_edits, polyline_distance
 from nf_metro.edits.geometry import engine_values, lane_order
 from nf_metro.edits.model import points_close
-from nf_metro.edits.rules import normalize, shifted_segment
+from nf_metro.edits.rules import (
+    lateral_offset,
+    map_style,
+    normalize,
+    offset_polyline,
+    route_style,
+    shifted_segment,
+)
 from nf_metro.layout.constants import DIAGONAL_RUN
 from nf_metro.render.plan import bundle_members, route_ids
 from nf_metro.render.svg import build_render_plan, emit_render_plan, render_svg
@@ -253,16 +261,38 @@ def test_a_straight_run_whose_end_moves_off_axis_gets_an_s_transition():
     assert abs(x2 - x1) == pytest.approx(DIAGONAL_RUN)
 
 
-def test_an_end_moved_close_to_the_run_beyond_its_climb_joins_that_run():
-    corridor = [(0.0, 0.0), (30.0, 0.0), (30.0, 250.0), (800.0, 250.0), (800.0, 0.0)]
-    moved = moved_endpoint(corridor, True, 0.0, 245.0)
-    assert moved == [(0.0, 245.0), (800.0, 245.0), (800.0, 0.0)]
+# Each orientation as a map from the left-to-right frame, so a rule is checked
+# on top-to-bottom, right-to-left and bottom-to-top routes too.
+ORIENTATIONS = {
+    "LR": lambda p: (p[0], p[1]),
+    "TB": lambda p: (p[1], p[0]),
+    "RL": lambda p: (-p[0], p[1]),
+    "BT": lambda p: (p[1], -p[0]),
+}
+CORRIDOR = [(0.0, 0.0), (30.0, 0.0), (30.0, 250.0), (800.0, 250.0), (800.0, 0.0)]
 
 
-def test_an_end_moved_part_way_down_a_long_climb_keeps_the_climb():
-    corridor = [(0.0, 0.0), (30.0, 0.0), (30.0, 250.0), (800.0, 250.0), (800.0, 0.0)]
-    moved = moved_endpoint(corridor, True, 0.0, 100.0)
-    assert moved[:3] == [(0.0, 100.0), (30.0, 100.0), (30.0, 250.0)]
+def _oriented_move(name, points, dy):
+    turn = ORIENTATIONS[name]
+    pts = [turn(p) for p in points]
+    dx, dy = turn((0.0, dy))
+    return pts, moved_endpoint(pts, True, dx, dy)
+
+
+@pytest.mark.parametrize("name", ORIENTATIONS)
+def test_an_end_moved_close_to_the_run_beyond_its_climb_joins_that_run(name):
+    turn = ORIENTATIONS[name]
+    _, moved = _oriented_move(name, CORRIDOR, 245.0)
+    expected = [turn(p) for p in [(0.0, 245.0), (800.0, 245.0), (800.0, 0.0)]]
+    assert moved == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("name", ORIENTATIONS)
+def test_an_end_moved_part_way_down_a_long_climb_keeps_the_climb(name):
+    turn = ORIENTATIONS[name]
+    _, moved = _oriented_move(name, CORRIDOR, 100.0)
+    expected = [turn(p) for p in [(0.0, 100.0), (30.0, 100.0), (30.0, 250.0)]]
+    assert moved[:3] == pytest.approx(expected)
 
 
 def test_levelling_the_floor_of_a_u_straightens_the_line():
@@ -632,12 +662,22 @@ def _dropped_and_fitted(engine_plan, drop):
     )
 
 
-def test_fitting_the_canvas_records_a_fixed_shift_and_size(engine_plan):
+def _canvas(result):
+    return next(e for e in result["edits"] if e["op"] == "fit_canvas")
+
+
+def test_fitting_the_canvas_trims_the_window_once(engine_plan):
     fitted = _dropped_and_fitted(engine_plan, 100)
-    canvas = next(e for e in fitted["edits"] if e["op"] == "fit_canvas")
-    assert canvas["after"]["shift"] == pytest.approx([0, -100])
-    engine = snapshot_geometry(engine_plan)["stations"]["n1"]
-    assert fitted["geometry"]["stations"]["n1"]["y"] == pytest.approx(engine["y"])
+    window = _canvas(fitted)["after"]
+    assert window["y"] == pytest.approx(100)
+    for sec in fitted["geometry"]["sections"].values():
+        assert window["y"] <= sec["bbox"]["y"]
+        assert sec["bbox"]["y"] + sec["bbox"]["h"] <= window["y"] + window["h"]
+    canvas = fitted["geometry"]["canvas"]
+    assert (canvas["x"], canvas["y"]) == pytest.approx((window["x"], window["y"]))
+    view = re.search(r'viewBox="([-\d.]+) ([-\d.]+) ', fitted["svg"])
+    assert view is not None
+    assert (float(view[1]), float(view[2])) == pytest.approx((window["x"], window["y"]))
     again = render_editable(
         engine_plan, fitted["edits"], [{"op": "fit_canvas", "canvas": "canvas"}]
     )
@@ -654,20 +694,76 @@ def test_a_drag_on_a_fitted_canvas_lands_where_it_is_dropped(engine_plan):
     )
     drawn = moved["geometry"]["stations"]["n1"]
     assert (drawn["x"], drawn["y"]) == pytest.approx((n1["x"], n1["y"] + 20))
-    canvas = [e for e in moved["edits"] if e["op"] == "fit_canvas"]
-    assert canvas == [e for e in fitted["edits"] if e["op"] == "fit_canvas"]
+    assert _canvas(moved) == _canvas(fitted)
 
 
-def test_an_older_fitted_changeset_opens_as_drawn(engine_plan):
+def test_a_fitted_canvas_changes_no_stored_edit(engine_plan):
     fitted = _dropped_and_fitted(engine_plan, 100)
-    older = [
-        e if e["op"] != "fit_canvas" else {**e, "before": False, "after": True}
+    unfitted = [e for e in fitted["edits"] if e["op"] != "fit_canvas"]
+    engine = snapshot_geometry(engine_plan)["stations"]["n1"]
+    gestures = [
+        {"op": "move_station", "station": "n1", "after": [engine["x"], 300]},
+        {"op": "move_station", "station": "n1", "after": [engine["x"], engine["y"]]},
+    ]
+    with_fit = render_editable(engine_plan, fitted["edits"], gestures)["edits"]
+    without = render_editable(engine_plan, unfitted, gestures)["edits"]
+    assert [e for e in with_fit if e["op"] != "fit_canvas"] == without
+
+
+def test_a_section_sent_to_its_drawn_corner_on_a_fitted_canvas_stays(engine_plan):
+    fitted = _dropped_and_fitted(engine_plan, 100)
+    box = fitted["geometry"]["sections"]["s1"]["bbox"]
+    same = render_editable(
+        engine_plan,
+        fitted["edits"],
+        [{"op": "move_section", "section": "s1", "after": [box["x"], box["y"]]}],
+    )
+    assert same["geometry"]["sections"]["s1"]["bbox"] == box
+
+
+def test_a_fitted_canvas_grows_to_keep_content_moved_back_in_view(engine_plan):
+    fitted = _dropped_and_fitted(engine_plan, 100)
+    engine = snapshot_geometry(engine_plan)
+    back = render_editable(
+        engine_plan,
+        fitted["edits"],
+        [
+            {"op": "move_section", "section": sid, "after": [b["x"], b["y"]]}
+            for sid, sec in engine["sections"].items()
+            for b in [sec["bbox"]]
+        ],
+    )
+    canvas = back["geometry"]["canvas"]
+    for sec in back["geometry"]["sections"].values():
+        assert sec["bbox"]["y"] >= canvas["y"]
+        assert sec["bbox"]["y"] + sec["bbox"]["h"] <= canvas["y"] + canvas["height"]
+
+
+def test_a_refitting_canvas_draws_as_a_kept_fit(engine_plan):
+    fitted = _dropped_and_fitted(engine_plan, 100)
+    refitting = [
+        {**e, "before": False, "after": True} if e["op"] == "fit_canvas" else e
         for e in fitted["edits"]
     ]
-    legacy, _ = apply_edits(engine_plan, [edit_from_json(e) for e in older])
-    opened = render_editable(engine_plan, older)
-    assert opened["edits"] == fitted["edits"]
-    assert opened["geometry"] == snapshot_geometry(legacy)
+    opened = render_editable(engine_plan, refitting)
+    assert opened["geometry"] == fitted["geometry"]
+
+
+def test_a_fitted_manifest_overlay_shares_the_window(engine_plan):
+    from nf_metro.manifest import overlay_svg
+
+    graph = prepare_graph(MAP)
+    plan = build_render_plan(graph, resolve_theme(graph, None))
+    if plan.manifest is None:
+        pytest.skip("this map carries no manifest")
+    fitted = _dropped_and_fitted(engine_plan, 100)
+    edited, _ = apply_edits(plan, [edit_from_json(e) for e in fitted["edits"]])
+    manifest = dict(edited.manifest)
+    x, y = edited.canvas_origin
+    assert (manifest.get("x", 0), manifest.get("y", 0)) == (x, y)
+    view = re.search(r'viewBox="([-\d.]+) ([-\d.]+) ', overlay_svg(manifest))
+    assert view is not None
+    assert (float(view[1]), float(view[2])) == pytest.approx((x, y))
 
 
 def test_trying_another_theme_and_back_restores_the_edits():
@@ -896,3 +992,146 @@ def test_merged_lane_order_reorders_only_the_lines_both_orders_share(
     engine, wanted, merged
 ):
     assert _merged_lane_order(engine, wanted) == merged
+
+
+TOPOLOGIES = EXAMPLES / "topologies"
+
+
+def _flat(points):
+    return [c for p in points for c in p]
+
+
+def _fixture_plan(name):
+    graph = prepare_graph((TOPOLOGIES / name).read_text())
+    return editable_engine_plan(graph, resolve_theme(graph, None))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "convergent_offrow_exit_climb.mmd",
+        "junction_entry_lane_step.mmd",
+        "complex_multipath.mmd",
+        "same_destination_vertical_convergence.mmd",
+        "target_lane_transition.mmd",
+    ],
+)
+def test_an_edit_elsewhere_leaves_every_route_where_the_engine_drew_it(name):
+    plan = _fixture_plan(name)
+    legend = snapshot_geometry(plan)["legends"].get("legend")
+    gesture = (
+        {"op": "move_legend", "legend": "legend", "after": [5, 5]}
+        if legend
+        else {"op": "fit_canvas", "canvas": "canvas"}
+    )
+    result = render_editable(plan, [], [gesture])
+    engine = snapshot_geometry(plan)["routes"]
+    for rid, route in result["geometry"]["routes"].items():
+        assert _flat(route["points"]) == pytest.approx(_flat(engine[rid]["points"])), (
+            rid
+        )
+
+
+def _boxes_crossed(geometry, rid):
+    """The section boxes route *rid*'s interior runs pass through."""
+    points = geometry["routes"][rid]["points"]
+    crossed = set()
+    for (ax, ay), (bx, by) in zip(points[1:-2], points[2:-1]):
+        for sid, sec in geometry["sections"].items():
+            b = sec["bbox"]
+            if (
+                min(ax, bx) < b["x"] + b["w"]
+                and max(ax, bx) > b["x"]
+                and min(ay, by) < b["y"] + b["h"]
+                and max(ay, by) > b["y"]
+            ):
+                crossed.add(sid)
+    return crossed
+
+
+@pytest.mark.parametrize("name", ORIENTATIONS)
+def test_a_box_grown_over_a_corridor_pushes_the_corridor_out(name):
+    plan = _fixture_plan("around_section_below.mmd")
+    geo = snapshot_geometry(plan)
+    rid = "__junction_source__exit_right->target__entry_left:a"
+    corridor_y = geo["routes"][rid]["points"][2][1]
+    target = geo["sections"]["target"]["bbox"]
+    grown = {**target, "h": corridor_y - target["y"] + 4}
+    result = render_editable(
+        plan, [], [{"op": "section_bbox", "section": "target", "after": grown}]
+    )
+    assert not _boxes_crossed(result["geometry"], rid)
+    assert not result["rule_warnings"]
+
+
+def test_dragging_the_run_off_a_fork_junction_leaves_the_junction_in_place():
+    plan = _fixture_plan("around_section_below.mmd")
+    junction = "__junction_source__exit_right"
+    before = snapshot_geometry(plan)
+    result = render_editable(
+        plan,
+        [],
+        [
+            {
+                "op": "shift_segment",
+                "route": f"{junction}->target__entry_left:a",
+                "index": 0,
+                "offset": [0, 60],
+            }
+        ],
+    )
+    nodes = {**before["ports"], **before["junctions"]}
+    drawn = {**result["geometry"]["ports"], **result["geometry"]["junctions"]}
+    assert (drawn[junction]["x"], drawn[junction]["y"]) == (
+        nodes[junction]["x"],
+        nodes[junction]["y"],
+    )
+    for rid, route in result["geometry"]["routes"].items():
+        if rid.endswith(f"->{junction}:a") or rid.endswith(f"->{junction}:b"):
+            assert route["points"] == before["routes"][rid]["points"]
+
+
+def test_a_dragged_bundle_keeps_its_lane_order_through_every_turn():
+    plan = _fixture_plan("around_section_below.mmd")
+    lanes = [
+        rid
+        for rid in snapshot_geometry(plan)["routes"]
+        if rid.startswith("__junction_source__exit_right->target__entry_left:")
+    ]
+    grabbed = lanes[0]
+    result = render_editable(
+        plan,
+        [],
+        [{"op": "shift_segment", "route": grabbed, "index": 2, "offset": [0, -500]}],
+    )
+    assert not result["gesture_errors"]
+    routes = result["geometry"]["routes"]
+    base = routes[grabbed]["points"]
+    for other in lanes[1:]:
+        lane = routes[other]["points"]
+        offset = lateral_offset(base, lane)
+        inner = offset_polyline(base, offset)[1:-1]
+        assert _flat(lane[1:-1]) == pytest.approx(_flat(inner))
+
+
+def test_a_step_off_a_fixed_end_between_sections_is_a_riser():
+    pts = [(0.0, 0.0), (300.0, 0.0)]
+    with map_style(30.0, (60.0, 60.0)), route_style(True):
+        shifted = shifted_segment(pts, 0, (0.0, -200.0), (False, True))
+    assert shifted is not None
+    assert all(
+        abs(a[0] - b[0]) < 0.01 or abs(a[1] - b[1]) < 0.01
+        for a, b in zip(shifted, shifted[1:])
+    )
+
+
+@pytest.mark.parametrize("name", ORIENTATIONS)
+def test_a_run_dragged_past_its_corners_turns_its_risers_round(name):
+    turn = ORIENTATIONS[name]
+    u = [turn(p) for p in [(0.0, 0.0), (20.0, 0.0), (20.0, -100.0), (200.0, -100.0)]]
+    u.append(turn((200.0, 0.0)))
+    u.append(turn((220.0, 0.0)))
+    off = turn((0.0, 150.0))
+    shifted = shifted_segment(u, 2, off, (False, False))
+    expected = [(0.0, 0.0), (20.0, 0.0), (20.0, 50.0), (200.0, 50.0), (200.0, 0.0)]
+    assert shifted == pytest.approx([turn(p) for p in [*expected, (220.0, 0.0)]])

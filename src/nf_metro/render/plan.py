@@ -229,6 +229,9 @@ class RenderPlan:
     bare: bool
     draws_standalone_title: bool
     inactive_line_ids: frozenset[str] = frozenset()
+    # The top-left corner of the window the SVG shows (its viewBox origin);
+    # the title, logo, background and watermark sit relative to it.
+    canvas_origin: tuple[float, float] = (0.0, 0.0)
     # One entry per route, in ``routes`` order; empty unless the map is
     # directional.
     directional_chevrons: tuple[tuple[ChevronVertices, ...], ...] = ()

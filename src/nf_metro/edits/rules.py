@@ -177,9 +177,9 @@ def _moved_horizontal_end(head: list[Point], moved: Point) -> list[Point]:
             slid = (inner[0] + t * ux, moved[1])
             run_ok = (moved[0] - slid[0]) * (moved[0] - inner[0]) > 0
             if t > -1 + _AXIS_EPS and run_ok:
-                levelled = _levelled_run(head, moved)
-                if abs((1 + t) * uy) < 2 * MIN_TURN_ROOM and levelled:
-                    return levelled
+                short = abs((1 + t) * uy) < 2 * MIN_TURN_ROOM
+                if short and _levels_onto_run(head, moved):
+                    return _moved_horizontal_end(head[:-2], moved)
                 return [*head[:-1], slid, moved]
             if t <= -1 + _AXIS_EPS and len(head) >= 3:
                 return _moved_horizontal_end(head[:-2], moved)
@@ -187,27 +187,22 @@ def _moved_horizontal_end(head: list[Point], moved: Point) -> list[Point]:
     return [*head, *jog[1:]] if jog is not None else [*head, moved]
 
 
-def _levelled_run(head: list[Point], moved: Point) -> list[Point] | None:
-    """*head* ending in a climb to a run, levelled with *moved* instead.
+def _levels_onto_run(head: list[Point], moved: Point) -> bool:
+    """Whether *head*'s last climb can be dropped for *moved* to join the run
+    before it.
 
-    ``head`` ends ``riser, run, climb``: a riser into a horizontal run and a
-    climb off its end.  The climb is dropped and the run joins *moved* on its
-    level, its riser shortened to match, so a step too short to round its two
-    corners is never drawn.  None when the route has no such shape or the
-    riser would be left too short itself.
+    ``head`` must end ``riser, run, climb`` with the riser left a turn's room
+    either side once shortened, and *moved* on the run's side of its start.
     """
     if len(head) < 4:
-        return None
+        return False
     top, start, end = head[-4], head[-3], head[-2]
-    riser = abs(top[0] - start[0]) < _AXIS_EPS
-    run = abs(start[1] - end[1]) < _AXIS_EPS
-    if not (riser and run):
-        return None
-    if abs(top[1] - moved[1]) < 2 * MIN_TURN_ROOM:
-        return None
-    if (moved[0] - start[0]) * (end[0] - start[0]) <= 0:
-        return None
-    return [*head[:-3], (start[0], moved[1]), moved]
+    return (
+        _axis(top, start) == "v"
+        and _axis(start, end) == "h"
+        and abs(top[1] - moved[1]) >= 2 * MIN_TURN_ROOM
+        and (moved[0] - start[0]) * (end[0] - start[0]) > 0
+    )
 
 
 def _jogged(
@@ -260,7 +255,10 @@ def normal_offset(a: Point, b: Point, offset: Sequence[float]) -> Point:
 
 
 def shifted_segment(
-    pts: list[Point], index: int, off: Point, free_ends: tuple[bool, bool]
+    pts: list[Point],
+    index: int,
+    off: Point,
+    free_ends: tuple[bool, bool],
 ) -> list[Point] | None:
     """*pts* with segment *index* moved by *off*, kept octilinear.
 
@@ -361,7 +359,9 @@ def _connector(fixed: Point, moved: Point, u: Point) -> list[Point] | None:
 def _slid(other: Point, vertex: Point, moved: Point, u: Point) -> list[Point] | None:
     """Slide *vertex* along its segment from *other* onto the moved line.
 
-    Empty when the slide lands on *other*, so the segment folds away.
+    Empty when the slide lands on *other*, so the segment folds away.  A
+    square leg may pass *other* and run the other way, which only turns its
+    step the other way; a diagonal one may not.
     """
     w = (vertex[0] - other[0], vertex[1] - other[1])
     denom = u[0] * w[1] - u[1] * w[0]
@@ -371,17 +371,28 @@ def _slid(other: Point, vertex: Point, moved: Point, u: Point) -> list[Point] | 
     p = (moved[0] + t * u[0], moved[1] + t * u[1])
     if math.dist(p, other) < _AXIS_EPS:
         return []
-    if (p[0] - other[0]) * w[0] + (p[1] - other[1]) * w[1] <= 0:
+    square = abs(u[0] * w[0] + u[1] * w[1]) < _AXIS_EPS * math.hypot(*u) * math.hypot(
+        *w
+    )
+    if not square and (p[0] - other[0]) * w[0] + (p[1] - other[1]) * w[1] <= 0:
         return None
     return [p]
 
 
 def _jog_from(fixed: Point, u: Point, off: Point) -> list[Point]:
-    """A fixed end, a short run along *u*, then a 45-degree step across *off*."""
+    """A fixed end, a short run along *u*, then a step across *off*.
+
+    The step is a 45-degree transition, or a square riser when *u* runs
+    along an axis and the step crosses further than the route's S-curves
+    may.
+    """
     length = math.hypot(*u) or 1.0
     ux, uy = u[0] / length, u[1] / length
     step = math.hypot(*off)
     a = (fixed[0] + ux * _MIN_JOG_RUN, fixed[1] + uy * _MIN_JOG_RUN)
+    axis = _axis(fixed, (fixed[0] + u[0], fixed[1] + u[1]))
+    if axis is not None and step > _rise_limit(1 if axis == "h" else 0):
+        return [fixed, a, (a[0] + off[0], a[1] + off[1])]
     b = (a[0] + ux * step + off[0], a[1] + uy * step + off[1])
     return [fixed, a, b]
 

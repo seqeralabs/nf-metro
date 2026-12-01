@@ -55,7 +55,7 @@ nf-metro render pipeline.mmd -o pipeline.svg --responsive
 ```
 
 Use this for any fluid layout.
-The `viewBox` stays `0 0 <width> <height>`, and overlays built from the manifest still line up (see [Progress overlays](#progress-overlays)).
+The `viewBox` matches the manifest's `x`, `y`, `width` and `height`, so overlays built from the manifest line up (see [Progress overlays](#progress-overlays)).
 
 ### Font portability - `--embed-font` / `--text-to-paths`
 
