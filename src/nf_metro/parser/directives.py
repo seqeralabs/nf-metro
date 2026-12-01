@@ -8,6 +8,7 @@ need extra context and are handled by :func:`_apply_directive`.
 
 from __future__ import annotations
 
+import difflib
 import re
 import warnings
 from collections.abc import Callable, Collection, Iterator
@@ -342,6 +343,23 @@ _LINE_FIELD_EXPECTED = (
 )
 
 
+_BARE_HEX = re.compile(r"(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\Z")
+_LINE_KEYWORDS = (*VALID_LINE_STYLES, LINE_INACTIVE_KEYWORD)
+
+
+def _unreadable_hint(text: str) -> str:
+    """Why a line-directive field is not usable, and what it may have meant."""
+    if _BARE_HEX.match(text):
+        return f"is not a recognised colour; did you mean '#{text}'?"
+    close = difflib.get_close_matches(text.lower(), _LINE_KEYWORDS, n=1, cutoff=0.7)
+    if close:
+        return (
+            "is not a colour and looks like a misspelt keyword; "
+            f"did you mean {close[0]!r}?"
+        )
+    return f"is not a recognised colour; expected {_LINE_FIELD_EXPECTED}"
+
+
 def _parse_line_color(line_id: str, text: str) -> tuple[str | None, str | None] | None:
     """The ``(light, dark)`` a ``%%metro line:`` colour field pins.
 
@@ -371,9 +389,7 @@ def _parse_line_color(line_id: str, text: str) -> tuple[str | None, str | None] 
     unreadable = [c for c in pair if not _is_color(c)]
     for color in unreadable:
         _warn_directive(
-            "line",
-            f"{line_id!r} field {color!r} is not a recognised colour; "
-            f"expected {_LINE_FIELD_EXPECTED}",
+            "line", f"{line_id!r} field {color!r} {_unreadable_hint(color)}"
         )
     if unreadable and len(pair) == 1:
         return None
@@ -427,6 +443,13 @@ def _dir_line(value: str, graph: MetroGraph) -> None:
             color_field = raw
         else:
             _warn_malformed("line", raw, _LINE_FIELD_EXPECTED)
+    if color_field and _is_color(parts[1]) and not _is_color(color_field):
+        _warn_directive(
+            "line",
+            f"{line_id!r} name {parts[1]!r} is a colour and {color_field!r} is not; "
+            "the display name comes second: 'id | name | color'",
+        )
+        color_field = ""
     color, dark_color = _parse_line_color(line_id, color_field) or (None, None)
     graph.add_line(
         MetroLine(

@@ -245,8 +245,9 @@ def pinned_colors_note(graph: MetroGraph) -> str | None:
 
     A line that pins a color keeps it under every theme. The note lists the
     lines whose pinned color is not the one the theme's palette gives that line
-    by declaration order, and is ``None`` when there are none or the theme
-    cannot be resolved.
+    by declaration order. It is ``None`` when there are none, when the theme
+    cannot be resolved, or when the theme's light palette is the ``default``
+    theme's, where a pinned color has always been kept.
     """
     from nf_metro.render.palette import palette_color_pair
 
@@ -255,7 +256,10 @@ def pinned_colors_note(graph: MetroGraph) -> str | None:
     try:
         stack = bound_stack(graph)
         theme = stack.for_mode(LIGHT)
+        base = resolve_stack(BASE_THEME).for_mode(LIGHT)
     except ThemeError:
+        return None
+    if theme.mode_line_colors[0] == base.mode_line_colors[0]:
         return None
 
     def differs(line: MetroLine) -> bool:
@@ -269,8 +273,12 @@ def pinned_colors_note(graph: MetroGraph) -> str | None:
     if not changed:
         return None
     named = ", ".join(changed[:4]) + (", ..." if len(changed) > 4 else "")
+    verb, pronoun, noun = (
+        ("keeps", "its", "color") if len(changed) == 1 else ("keep", "their", "colors")
+    )
     return (
-        f"line colors: {named} keep their own colors, which take priority over "
-        f"the {stack.name!r} theme's palette. Leave the color off a line to make "
-        "it follow the theme."
+        f"line colors: {named} {verb} {pronoun} own {noun}, which "
+        f"{'takes' if len(changed) == 1 else 'take'} priority over the "
+        f"{stack.name!r} theme's palette. Leave the color off a line to make it "
+        "follow the theme."
     )

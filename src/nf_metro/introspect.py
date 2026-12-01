@@ -405,6 +405,18 @@ def to_yaml(value: object) -> list[str]:
     return text.split("\n")
 
 
+def _color_label(line: dict[str, Any]) -> str | None:
+    """A line's colour for the text report: where it comes from, and its dark
+    colour when that differs."""
+    color, dark = line["color"], line["dark_color"]
+    if color is None:
+        return None
+    label = f"{color} ({'pinned' if line['pinned'] else 'theme'})"
+    if dark and dark.lower() != color.lower():
+        label += f" / {dark} dark"
+    return label
+
+
 def _info_summary(info: dict[str, Any]) -> dict[str, Any]:
     """The stable headline summary: title, counts, lines, sections."""
     summary: dict[str, Any] = {"title": info["title"]}
@@ -415,7 +427,7 @@ def _info_summary(info: dict[str, Any]) -> dict[str, Any]:
     summary["lines"] = [
         {
             "name": line["display_name"],
-            "color": line["color"],
+            "color": _color_label(line),
             "stations": line["n_stations"],
         }
         for line in info["lines"]

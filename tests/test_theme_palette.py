@@ -209,15 +209,52 @@ def test_line_fields_after_the_name_are_read_by_content(fields, color, style, in
     assert (line.color, line.style, line.default_inactive) == (color, style, inactive)
 
 
-@pytest.mark.parametrize("field", ["dashd", "notacolour"])
-def test_an_unreadable_single_colour_warns_and_follows_the_theme(field):
-    with pytest.warns(
-        UserWarning,
-        match=rf"'{field}' is not a recognised colour; expected a colour, "
-        r"solid/dashed/dotted, or inactive",
-    ):
+@pytest.mark.parametrize(
+    "field,message",
+    [
+        ("dashd", "looks like a misspelt keyword; did you mean 'dashed'"),
+        ("dotedd", "looks like a misspelt keyword; did you mean 'dotted'"),
+        ("inactiv", "looks like a misspelt keyword; did you mean 'inactive'"),
+        ("00a99d", "not a recognised colour; did you mean '#00a99d'"),
+        ("abc", "not a recognised colour; did you mean '#abc'"),
+        ("teal-ish", "not a recognised colour; expected a colour, solid/dashed"),
+        ("#12345", "not a recognised colour; expected a colour, solid/dashed"),
+        ("rgb(1,2", "not a recognised colour; expected a colour, solid/dashed"),
+        ("notacolour", "not a recognised colour; expected a colour, solid/dashed"),
+    ],
+)
+def test_an_unreadable_single_colour_warns_and_follows_the_theme(field, message):
+    with pytest.warns(UserWarning, match=message):
         line = _line(f" | {field}")
     assert line.color is None
+
+
+def test_a_name_and_colour_in_the_wrong_order_is_explained():
+    import warnings
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        graph = parse_metro_mermaid(
+            "%%metro line: qc | #00a99d | QC\ngraph LR\n    s -->|qc| t\n"
+        )
+    messages = [str(w.message) for w in caught]
+    assert len(messages) == 1
+    assert "display name comes second" in messages[0]
+    assert graph.lines["qc"].color is None
+
+
+def test_a_colour_like_name_followed_by_valid_fields_is_left_alone():
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        line = _line("")
+        graph = parse_metro_mermaid(
+            "%%metro line: r | Red | #f00\n%%metro line: g | Green | dashed\n"
+            "graph LR\n    s -->|r,g| t\n"
+        )
+    assert graph.lines["r"].color == "#f00"
+    assert line.display_name == "A"
 
 
 @pytest.mark.parametrize("field", ["var(--line)", "oklch(60% 0.2 30)"])
@@ -557,11 +594,31 @@ def _validate(tmp_path, body: str, *args: str):
 
 
 def test_validate_notes_pinned_colours_that_differ_from_the_palette(tmp_path):
-    result = _validate(tmp_path, "%%metro theme: seqera\n" + PINNED_THREE)
-    assert result.exit_code == 0, result.output
-    assert "keep their own colors" in result.output
-    assert "a, b, c" in result.output
-    assert "Leave the color off" in result.output
+    for theme in ("seqera", "london-tube"):
+        result = _validate(tmp_path, f"%%metro theme: {theme}\n" + PINNED_THREE)
+        assert result.exit_code == 0, result.output
+        assert "a, b, c keep their own colors" in result.output
+        assert "take priority" in result.output
+        assert "Leave the color off" in result.output
+
+
+def test_validate_note_uses_the_singular_for_one_line(tmp_path):
+    text = (
+        "%%metro theme: seqera\n%%metro line: qc | QC | #111111\n"
+        "%%metro line: b | B\ngraph LR\n    s -->|qc,b| t\n"
+    )
+    output = _validate(tmp_path, text).output
+    assert "qc keeps its own color, which takes priority" in output
+
+
+def test_validate_note_lists_only_the_lines_that_differ(tmp_path):
+    text = (
+        "%%metro theme: seqera\n%%metro line: a | A | #31C9AC\n"
+        "%%metro line: b | B | #111111\ngraph LR\n    s -->|a,b| t\n"
+    )
+    output = _validate(tmp_path, text).output
+    assert "b keeps its own color" in output
+    assert "a, b" not in output
 
 
 def test_validate_note_is_silent_when_the_pin_equals_the_palette(tmp_path):
@@ -571,28 +628,25 @@ def test_validate_note_is_silent_when_the_pin_equals_the_palette(tmp_path):
         "%%metro line: b | B | #7b6ea6\n"
         "graph LR\n    s -->|a,b| t\n"
     )
-    assert "keep their own colors" not in _validate(tmp_path, text).output
+    assert "own color" not in _validate(tmp_path, text).output
 
 
 def test_validate_note_is_silent_for_uncoloured_lines(tmp_path):
     result = _validate(tmp_path, "%%metro theme: seqera\n" + THREE_LINES)
-    assert "keep their own colors" not in result.output
+    assert "own color" not in result.output
 
 
-def test_validate_note_applies_to_the_default_theme_alike(tmp_path):
-    differing = _validate(tmp_path, PINNED_THREE)
-    assert "keep their own colors" in differing.output
-    own = (
-        "%%metro line: a | A | #2db572\n%%metro line: b | B | #0570b0\n"
-        "graph LR\n    s -->|a,b| t\n"
-    )
-    assert "keep their own colors" not in _validate(tmp_path, own).output
+def test_validate_note_is_silent_under_the_default_palette(tmp_path):
+    assert "own color" not in _validate(tmp_path, PINNED_THREE).output
+    for theme in ("default", "transparent"):
+        text = f"%%metro theme: {theme}\n" + PINNED_THREE
+        assert "own color" not in _validate(tmp_path, text).output
 
 
 def test_validate_note_does_not_count_under_strict(tmp_path):
     result = _validate(tmp_path, "%%metro theme: seqera\n" + PINNED_THREE, "--strict")
     assert result.exit_code == 0, result.output
-    assert "keep their own colors" in result.output
+    assert "own colors" in result.output
 
 
 def test_render_does_not_print_the_pinned_colour_note(tmp_path):
@@ -605,4 +659,4 @@ def test_render_does_not_print_the_pinned_colour_note(tmp_path):
         cli, ["render", str(path), "-o", str(tmp_path / "o.svg")]
     )
     assert result.exit_code == 0, result.output
-    assert "keep their own colors" not in result.output
+    assert "own colors" not in result.output
