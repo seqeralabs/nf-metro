@@ -52,10 +52,6 @@ class LayoutGeometryWarning(UserWarning):
     """A rendered layout is usable but carries a known geometry defect."""
 
 
-class LegacyLineColorWarning(UserWarning):
-    """A map pins line colours its theme's palette used to override."""
-
-
 class PermissiveGuardWarning(LayoutGeometryWarning):
     """A layout/render guard failure downgraded to a warning under ``graph.permissive``.
 
@@ -704,9 +700,6 @@ class MetroGraph:
     height: int | None = None
     animate: bool = False
     directional: bool = False
-    # When True the lines take their theme's palette even where the map pins
-    # a colour.
-    theme_line_colors: bool = False
     strict: bool = False
     # When True, a layout/render guard failure is downgraded to a UserWarning
     # and the render proceeds best-effort on whatever geometry exists, instead

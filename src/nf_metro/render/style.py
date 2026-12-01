@@ -167,11 +167,9 @@ class Theme:
     mode_colors: tuple[tuple[str, str, str], ...] = _derived(())
     # ``line_colors`` as resolved for the light and the dark palette.
     mode_line_colors: tuple[tuple[str, ...], tuple[str, ...]] = _derived(((), ()))
-    # The map being rendered, set by ``resolve_theme``: the colours its lines
-    # pin (generated palette extras steer clear of them), and whether the pins
-    # give way to the palette.
+    # The colours the map being rendered pins on its lines, set by
+    # ``resolve_theme``; generated palette extras steer clear of them.
     pinned_line_colors: tuple[str, ...] = _derived(())
-    ignore_pinned_line_colors: bool = _derived(False)
 
     background_fill: str = _field(
         doc="Canvas fill. `none` leaves the canvas transparent.",

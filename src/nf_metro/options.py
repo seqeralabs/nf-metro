@@ -285,11 +285,6 @@ LAYOUT_OPTIONS: tuple[LayoutOption, ...] = (
         help="Draw chevrons showing each route's flow direction.",
     ),
     LayoutOption(
-        name="theme_line_colors",
-        kind="bool",
-        help="Colour lines from the theme's palette, ignoring colours the map pins.",
-    ),
-    LayoutOption(
         name="strict",
         kind="bool",
         help="Fail on a layout-invariant violation.",

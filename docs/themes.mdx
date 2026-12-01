@@ -198,22 +198,11 @@ The palette's own colors are never changed, and the same map always gets the sam
 Set `line_colors` at the top level for both palettes, or under `light:` and `dark:` to give each its own.
 `london-tube` does both: the TfL colors in light mode, and in dark mode the same list with the Piccadilly, Metropolitan and Elizabeth colors lightened to stay readable, and the black Northern line turned near-white.
 
-### Using the theme's colors for pinned lines
+### Following the theme
 
-`%%metro line_colors: theme` makes a map ignore the colors it pins and take the theme's palette for every line.
-`--theme-line-colors` does the same for one render, and `--no-theme-line-colors` turns it off again.
-`%%metro line_colors: map` is the default.
-
-```text
-%%metro style: london-tube
-%%metro line_colors: theme
-```
-
-In nf-metro 3.1 and earlier, a theme's palette replaced the colors in `%%metro line:` for every line.
-A map written then, with colors on its lines and a theme that has its own palette (`seqera`, `london-tube`, `nyc-subway`, `paris-metro`, `tokyo-metro`, `washington-metro`, or a theme file with its own `line_colors`), now renders with its own colors.
-`nf-metro render` and `nf-metro validate` print one note for such a map.
-To keep the theme's colors, add `%%metro line_colors: theme` or pass `--theme-line-colors`.
-To adopt the new behaviour, remove the color from the lines that should follow the theme.
+The way to get a theme's colors is to leave the color off the line.
+A map written for nf-metro 3 or earlier, whose lines carry hex colors under a theme with its own palette (`seqera`, `london-tube`, `nyc-subway`, `paris-metro`, `tokyo-metro`, `washington-metro`), used to render with the theme's colors.
+It now renders with its own, so remove the color from every line that should follow the theme.
 
 ## Station glyphs
 

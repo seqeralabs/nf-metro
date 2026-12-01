@@ -194,15 +194,14 @@ def resolve_mode(mode: str | None, graph: MetroGraph) -> str:
 def resolve_theme(graph: MetroGraph, mode: str | None = None) -> Theme:
     """The theme *graph*'s bound stack bakes in *mode* (see :func:`resolve_mode`)."""
     theme = bound_stack(graph).for_mode(resolve_mode(mode, graph))
-    ignore = graph.theme_line_colors
     pinned = tuple(
         color
         for line in graph.lines.values()
-        if line.color is not None and not ignore
+        if line.color is not None
         for color in (line.color, line.dark_color)
         if color is not None
     )
-    return replace(theme, pinned_line_colors=pinned, ignore_pinned_line_colors=ignore)
+    return replace(theme, pinned_line_colors=pinned)
 
 
 # Concrete themes for callers without a graph, resolved on first use.
@@ -248,45 +247,3 @@ __all__ = [
     "SEQERA_DARK_THEME",
     "TRANSPARENT_THEME",
 ]
-
-
-def legacy_line_colors_notice(
-    graph: MetroGraph, theme: str | None = None
-) -> str | None:
-    """The note for a map whose pinned line colours now beat its theme's palette.
-
-    Maps written when a theme's palette overrode the colours in
-    ``%%metro line:`` render differently now. The note applies to a map that
-    pins a colour its theme's own palette would not give that line, under a
-    theme whose palette is not the base theme's (the base theme's palette is
-    new, so no map ever relied on it), and only while neither
-    ``%%metro line_colors: theme`` nor ``--theme-line-colors`` is set.
-    """
-    from nf_metro.render.palette import line_color_pair, palette_color_pair
-
-    if graph.theme_line_colors or not any(ln.pinned for ln in graph.lines.values()):
-        return None
-    try:
-        stack = bound_stack(graph, theme)
-        base = resolve_stack(BASE_THEME).for_mode(LIGHT).mode_line_colors
-    except ThemeError:
-        return None
-    if stack.for_mode(LIGHT).mode_line_colors == base:
-        return None
-    resolved = resolve_theme(graph, LIGHT)
-    changed = [
-        ln.id
-        for ln in graph.lines.values()
-        if ln.pinned
-        and line_color_pair(resolved, ln) != palette_color_pair(resolved, ln)
-    ]
-    if not changed:
-        return None
-    named = ", ".join(changed[:4]) + (", ..." if len(changed) > 4 else "")
-    return (
-        f"line colors: this map pins colors ({named}) that now take priority "
-        f"over the {stack.name!r} theme's palette. Add "
-        "'%%metro line_colors: theme' (or pass --theme-line-colors) to keep "
-        "the theme's colors, or remove the color from lines that should "
-        "follow the theme."
-    )

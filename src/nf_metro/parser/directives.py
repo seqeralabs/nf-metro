@@ -425,15 +425,6 @@ def _dir_line(value: str, graph: MetroGraph) -> None:
     )
 
 
-def _dir_line_colors(value: str, graph: MetroGraph) -> None:
-    token = value.strip().lower()
-    if token not in ("map", "theme"):
-        _warn_malformed("line_colors", value, "'map' or 'theme'")
-        return
-    graph.theme_line_colors = token == "theme"
-    graph.directive_options.add("theme_line_colors")
-
-
 def _parse_icon_directive(icon_type: str, value: str, graph: MetroGraph) -> None:
     """Parse %%metro file:/files:/dir: station_id | labels [| name [| options]].
 
@@ -817,7 +808,6 @@ _GLOBAL_DIRECTIVE_HANDLERS.update(
         "edits": _dir_edits,
         "output": _dir_output,
         "line": _dir_line,
-        "line_colors": _dir_line_colors,
         "off_track": _dir_off_track,
         "process": _dir_process,
         "grid": _parse_grid_directive,

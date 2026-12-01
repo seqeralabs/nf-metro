@@ -36,7 +36,6 @@ from nf_metro.parser.commitments import (
 )
 from nf_metro.parser.directives import apply_legend_directive
 from nf_metro.parser.model import (
-    LegacyLineColorWarning,
     LineSpread,
     MetroGraph,
     PermissiveGuardWarning,
@@ -56,7 +55,6 @@ from nf_metro.text_metrics import (
 from nf_metro.themes import (
     ResolvedTheme,
     bound_stack,
-    legacy_line_colors_notice,
     resolve_theme,
 )
 from nf_metro.themes.stack import THEMEABLE_LAYOUT_OPTIONS
@@ -333,8 +331,6 @@ def _prepare_graph_state(
         graph.source_dir = source_dir
     apply_theme_layout(graph, bound_stack(graph, theme))
     apply_layout_overrides(graph, opts)
-    if notice := legacy_line_colors_notice(graph):
-        warnings.warn(notice, LegacyLineColorWarning, stacklevel=2)
 
     if source_dir:
         for attr in MetroGraph.LOGO_PATH_FIELDS:

@@ -215,7 +215,7 @@ def line_color_pair(theme: Theme, line: MetroLine) -> tuple[str, str]:
     pins, else its palette colour. A pinned colour without a dark value takes
     its light one, lightened to 3:1 on the dark background where it falls
     short."""
-    if line.color is None or theme.ignore_pinned_line_colors:
+    if line.color is None:
         return palette_color_pair(theme, line)
     if line.dark_color is not None:
         return line.color, line.dark_color

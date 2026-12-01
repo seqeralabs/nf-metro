@@ -6,7 +6,7 @@ import textwrap
 import xml.etree.ElementTree as ET
 
 import pytest
-from theme_helpers import RNASEQ, SVG_NS, classed, write
+from theme_helpers import RNASEQ, SVG_NS, classed, uncoloured, write
 
 from nf_metro.api import render_string
 from nf_metro.layout.constants import TB_LABEL_H_SPACING
@@ -17,7 +17,7 @@ from nf_metro.render.constants import readable_text_color
 from nf_metro.render.style import ordinal_code
 from nf_metro.themes import resolve_stack
 
-_MAP = "%%metro line_colors: theme\n" + RNASEQ.read_text()
+_MAP = uncoloured(RNASEQ.read_text())
 
 TWO_LINES = textwrap.dedent("""\
     %%metro line: main | Main

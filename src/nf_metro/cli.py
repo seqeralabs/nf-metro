@@ -106,7 +106,6 @@ from nf_metro.themes import (
     anchor_stack,
     bound_stack,
     check_stack,
-    legacy_line_colors_notice,
     resolve_stack,
 )
 
@@ -741,9 +740,7 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
         "--height",
     ],
 )
-@click.option_panel(
-    "Line styling", options=["--inactive-lines", "--directional", "--theme-line-colors"]
-)
+@click.option_panel("Line styling", options=["--inactive-lines", "--directional"])
 @click.option_panel("Hand edits", options=["--edits", "--no-edits"])
 @click.option_panel(
     "Animation and raster output",
@@ -2026,8 +2023,6 @@ def validate(input_file: Path, with_layout: bool, strict: bool) -> None:
     errors = [i for i in issues if i.severity == ERROR]
     warns = [i for i in issues if i.severity == WARNING]
 
-    if notice := legacy_line_colors_notice(graph):
-        _echo_block("Notes", [notice])
     if warns:
         _echo_issues("Validation warnings", warns, input_file)
     if errors:

@@ -471,23 +471,6 @@ test("a swatch pins an uncoloured line, and reset returns it to the theme", asyn
     .toContain("%%metro line: a | A\n");
 });
 
-test("the theme line colours checkbox writes the line_colors directive", async () => {
-  await openMapSettings();
-  await page.evaluate(() =>
-    window.__nfMetro.setValue(
-      "%%metro line: a | A | #123456\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
-    ),
-  );
-  await page.locator("#opt-theme-line-colors").check();
-  await expect
-    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
-    .toContain("%%metro line_colors: theme");
-  await page.locator("#opt-theme-line-colors").uncheck();
-  await expect
-    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
-    .not.toContain("line_colors");
-});
-
 test("syntax error surfaces inline and keeps the last good render", async () => {
   const valid =
     "%%metro line: a | A | #f00\n" +

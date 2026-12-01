@@ -1080,7 +1080,6 @@ const DIRECTIVE_CONTROLS = [
   ["opt-animate", "animate", "bool"],
   ["opt-directional", "directional", "bool"],
   ["opt-compact-offsets", "compact_offsets", "bool"],
-  ["opt-theme-line-colors", "line_colors", "theme"],
   ["opt-track-gap", "track_gap", "number"],
   ["opt-font-scale", "font_scale", "number"],
   ["opt-stroke-scale", "stroke_scale", "number"],
@@ -1129,8 +1128,6 @@ function applyDirectiveControl(id, key, kind) {
   let value;
   if (kind === "bool") {
     value = control.checked ? "true" : null;
-  } else if (kind === "theme") {
-    value = control.checked ? "theme" : null;
   } else {
     const raw = control.value.trim();
     value = raw === "" ? null : raw;
@@ -1200,8 +1197,6 @@ function syncDirectiveControls() {
     const value = readDirective(key);
     if (kind === "bool")
       control.checked = _TRUE.has((value || "").toLowerCase());
-    else if (kind === "theme")
-      control.checked = (value || "").toLowerCase() === "theme";
     else control.value = value ?? "";
   }
 }
