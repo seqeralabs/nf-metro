@@ -61,6 +61,12 @@ history.
 - `%%metro theme:` is the documented spelling of the theme directive.
   `%%metro style:` still works, with no warning, and takes the same value,
   including a comma-separated stack of theme files.
+- Warnings for the fields of `%%metro line:` say what is wrong: a misspelt
+  keyword or style gets a did-you-mean (`dashd` suggests `dashed`), a hex value
+  without its `#` suggests the `#` form, a display name written where the color
+  belongs is explained, and a repeated style is reported with the last one
+  used. A color the parser cannot read, alone or in a pair, leaves the line to
+  the theme.
 - `nf-metro validate` prints a note listing lines whose own color differs from
   the theme's palette. It does not count towards `--strict`.
 - `nf-metro info` reports each line's resolved light and dark color and whether

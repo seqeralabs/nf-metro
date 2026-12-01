@@ -173,12 +173,107 @@ def test_a_malformed_colour_pair_warns_and_uses_the_theme(field):
     assert graph.lines["a"].color is None
 
 
-def test_an_unrecognised_colour_in_a_pair_warns_and_is_kept():
+def test_an_unrecognised_colour_in_a_pair_warns_and_follows_the_theme():
     with pytest.warns(UserWarning, match="not a recognised colour"):
         graph = parse_metro_mermaid(
             "%%metro line: a | A | notacolour, #222222\ngraph LR\n    s -->|a| t\n"
         )
-    assert graph.lines["a"].color == "notacolour"
+    assert graph.lines["a"].color is None
+
+
+@pytest.mark.parametrize("field", ["#zzz, #ffffff", "#ffffff, #zzz", "#ff8c00, nope"])
+def test_a_pair_with_an_unreadable_half_warns_and_follows_the_theme(field):
+    with pytest.warns(UserWarning, match="not a recognised colour"):
+        graph = parse_metro_mermaid(
+            f"%%metro line: o | Orange | {field}\ngraph LR\n    s -->|o| t\n"
+        )
+    assert graph.lines["o"].color is None
+    assert graph.lines["o"].dark_color is None
+
+
+def test_a_pair_of_functional_colours_stays_pinned():
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        line = parse_metro_mermaid(
+            "%%metro line: a | A | var(--a), oklch(60% 0.2 30)\n"
+            "graph LR\n    s -->|a| t\n"
+        ).lines["a"]
+    assert (line.color, line.dark_color) == ("var(--a)", "oklch(60% 0.2 30)")
+
+
+@pytest.mark.parametrize("color", ["#000000", "#000", "black"])
+def test_a_pinned_black_is_lightened_for_dark_mode(color):
+    from nf_metro.render.palette import contrast_ratio
+
+    line = parse_metro_mermaid(
+        f"%%metro line: a | A | {color}\ngraph LR\n    s -->|a| t\n"
+    ).lines["a"]
+    theme = resolve_stack("default").dark
+    light, dark = line_color_pair(theme, line)
+    assert light == color
+    assert dark != "#000000"
+    assert contrast_ratio(dark, theme.background_fill) >= 3.0
+
+
+def test_a_white_dark_palette_entry_is_darkened_for_light_mode(tmp_path):
+    from nf_metro.render.palette import contrast_ratio
+
+    theme = resolve_stack(
+        _palette_theme(tmp_path, 'dark:\n  line_colors: ["#ffffff"]\n')
+    )
+    line = parse_metro_mermaid(UNCOLOURED).lines["main"]
+    light, dark = line_color_pair(theme.light, line)
+    assert dark == "#ffffff"
+    assert light != "#ffffff"
+    assert contrast_ratio(light, theme.light.background_fill) >= 3.0
+
+
+def _warnings_for(line: str) -> list[str]:
+    import warnings
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        line_id = line.split("|")[0].strip()
+        parse_metro_mermaid(f"%%metro line: {line}\ngraph LR\n    s -->|{line_id}| t\n")
+    return [str(w.message) for w in caught]
+
+
+@pytest.mark.parametrize(
+    "line,hint",
+    [
+        ("b | Blue | dashd", "did you mean 'dashed'"),
+        ("r | Red | ff0000", "did you mean '#ff0000'"),
+        ("g | Green | inactve", "did you mean 'inactive'"),
+    ],
+)
+def test_a_colour_like_name_still_gets_the_field_hint(line, hint):
+    messages = _warnings_for(line)
+    assert len(messages) == 1
+    assert hint in messages[0]
+    assert "display name comes second" not in messages[0]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["r | Red | #ff0000", "b | Blue", "g | Green | dashed", "o | Gold | inactive"],
+)
+def test_a_colour_like_name_with_valid_fields_is_silent(line):
+    assert _warnings_for(line) == []
+
+
+def test_a_swap_is_reported_when_the_later_field_is_plainly_a_name():
+    messages = _warnings_for("qc | #00a99d | Quality")
+    assert len(messages) == 1
+    assert "display name comes second" in messages[0]
+
+
+def test_a_pair_is_judged_independently_of_the_name():
+    messages = _warnings_for("o | Orange | #ff8c00, nope")
+    assert len(messages) == 1
+    assert "'nope'" in messages[0]
+    assert "display name comes second" not in messages[0]
 
 
 def _line(fields: str):

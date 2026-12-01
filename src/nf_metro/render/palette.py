@@ -165,7 +165,7 @@ def _shift_to(color: str, background: str, step: float) -> str:
     if rgb is None or bg is None or _contrast(rgb, bg) >= _MIN_CONTRAST:
         return color
     hue, lightness, saturation = colorsys.rgb_to_hls(*rgb)
-    while 0.0 < lightness < 1.0:
+    while lightness < 1.0 if step > 0 else lightness > 0.0:
         lightness = min(1.0, max(0.0, lightness + step))
         candidate = colorsys.hls_to_rgb(hue, lightness, saturation)
         if _contrast(candidate, bg) >= _MIN_CONTRAST:

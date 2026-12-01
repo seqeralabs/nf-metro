@@ -301,8 +301,8 @@ def _is_color(value: str) -> bool:
     Any functional notation and the three CSS keywords are accepted on shape
     alone, so a colour syntax this check does not model (``var()``,
     ``light-dark()``, ``oklch()``) is never called wrong; hex forms and named
-    colours are resolved by Pillow. A caller warns on a False and keeps the
-    value, since being unmodelled is not the same as being invalid.
+    colours are resolved by Pillow. The line directive warns on a False and
+    leaves that line to its theme.
     """
     text = value.strip()
     if text.lower() in _COLOR_KEYWORDS or _COLOR_FUNCTION.match(text):
@@ -345,6 +345,15 @@ _LINE_FIELD_EXPECTED = (
 
 _BARE_HEX = re.compile(r"(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\Z")
 _LINE_KEYWORDS = (*VALID_LINE_STYLES, LINE_INACTIVE_KEYWORD)
+
+
+def _is_near_miss(text: str) -> bool:
+    """Whether *text* looks like a mistyped keyword or a hex value missing its
+    ``#``, which the line directive reports with a suggestion."""
+    return bool(
+        _BARE_HEX.match(text)
+        or difflib.get_close_matches(text.lower(), _LINE_KEYWORDS, n=1, cutoff=0.7)
+    )
 
 
 def _unreadable_hint(text: str) -> str:
@@ -391,7 +400,7 @@ def _parse_line_color(line_id: str, text: str) -> tuple[str | None, str | None] 
         _warn_directive(
             "line", f"{line_id!r} field {color!r} {_unreadable_hint(color)}"
         )
-    if unreadable and len(pair) == 1:
+    if unreadable:
         return None
     return pair[0], pair[1] if len(pair) == 2 else None
 
@@ -443,7 +452,12 @@ def _dir_line(value: str, graph: MetroGraph) -> None:
             color_field = raw
         else:
             _warn_malformed("line", raw, _LINE_FIELD_EXPECTED)
-    if color_field and _is_color(parts[1]) and not _is_color(color_field):
+    pieces = _split_color_pair(color_field) if color_field else []
+    if (
+        pieces
+        and _is_color(parts[1])
+        and not any(_is_color(c) or _is_near_miss(c) for c in pieces)
+    ):
         _warn_directive(
             "line",
             f"{line_id!r} name {parts[1]!r} is a colour and {color_field!r} is not; "

@@ -1255,6 +1255,16 @@ function colorFieldIndex(fields) {
   return -1;
 }
 
+// Whether *field*, a `%%metro line:` colour field, holds only colours the
+// browser can read, as the parser does; an empty field holds none.
+function isReadableColorField(field) {
+  const parts = splitColorField(field);
+  return (
+    parts.length > 0 &&
+    parts.every((c) => typeof CSS === "undefined" || CSS.supports("color", c))
+  );
+}
+
 // Every `%%metro line:` declaration. `color` is the colour as written, empty
 // for a line that takes its theme's colour; `pinned` says it names one.
 function parseLineDefs() {
@@ -1272,7 +1282,7 @@ function parseLineDefs() {
       id: fields[0],
       name: fields[1],
       color,
-      pinned: color !== "",
+      pinned: isReadableColorField(color),
       light: splitColorField(color)[0] || "",
     });
   });
@@ -1354,11 +1364,12 @@ function refreshPinnedColorsHint(pinned) {
 }
 
 const useThemeColorsForAll = asOneEdit(function useThemeColorsForAll() {
-  parseLineDefs()
-    .filter((d) => d.pinned)
-    .forEach((d) =>
-      replaceLine(d.line, rewriteColorField(editor.getLine(d.line), null)),
-    );
+  const lines = editor.getValue().split("\n");
+  stripLineColors(lines.join("\n"))
+    .split("\n")
+    .forEach((text, n) => {
+      if (text !== lines[n]) replaceLine(n, text);
+    });
   doRender();
 });
 

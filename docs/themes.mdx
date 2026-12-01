@@ -55,7 +55,7 @@ Each theme is a short file in [`src/nf_metro/themes/`](https://github.com/seqera
 
 ### default
 
-This is the nf-core look. `nfcore` is no longer a theme name: use `default`, with `--mode light` or `--mode dark` for the light or dark variant.
+`default` is the nf-core look; there is no `nfcore` theme. Pick the light or dark variant with `--mode light` or `--mode dark`.
 
 The base every stack starts from: filled section boxes with number badges, white capsules at stations, bold labels.
 `default.yaml` sets every field the schema leaves without a default, so it is the template for a complete theme.
@@ -172,35 +172,7 @@ A map that sets no `%%metro theme:` follows `default`, so lines without a color 
 
 `qc` is `#2dd4bf` whatever the theme, and `align` takes its color from the theme's palette.
 `nf-metro validate` prints a note listing the lines whose own color differs from what the theme's palette would give them, so a hand-written map can see where it overrides the theme.
-The note does not count towards `--strict`.
-
-### Using a theme with an older map
-
-Older maps set a color on every line.
-A color written in a map always wins, whatever the theme, so such a map keeps its own colors under every theme.
-To take a theme's colors, remove the color from the lines.
-
-```text title="Before: every line has its own color"
-%%metro theme: london-tube
-%%metro line: star   | STAR alignment | #2db572
-%%metro line: salmon | Salmon         | #ff8c00 | dashed
-```
-
-```text title="After: the lines follow the theme"
-%%metro theme: london-tube
-%%metro line: star   | STAR alignment
-%%metro line: salmon | Salmon         | dashed
-```
-
-The style and `inactive` fields stay where they are.
-This command removes the color from every `%%metro line:` line of a file, including `light, dark` pairs and lines with a style or `inactive` after the color:
-
-```bash
-perl -i -pe 'if (/^(\s*%%metro line:)(.*)$/) { my ($h,$r)=($1,$2); my @f=split /\|/,$r,-1; for my $i (2..$#f) { (my $t=$f[$i])=~s/^\s+|\s+$//g; if ($t ne "" && $t !~ /^(solid|dashed|dotted|inactive)$/i) { splice @f,$i,1; last } } $_=$h.join("|",@f); s/\s+$//; $_.="\n" }' pipeline.mmd
-```
-
-In the [playground](/nf-metro/playground/), the **Use theme colors for all lines** button next to the theme selector does the same to the map in the editor.
-`nf-metro validate` prints a note when a map's own colors keep a theme's colors from applying.
+The note is shown only when the theme's light palette differs from the `default` theme's, so `default` and `transparent` never show it, and it does not count towards `--strict`.
 
 In order:
 
@@ -252,6 +224,34 @@ To have a line follow the theme, remove its color.
 Declaration order drives the palette.
 Reordering the `%%metro line:` directives, or adding one in the middle, changes the theme colors of the lines that have none, and a line that pins a color keeps its place in the order.
 Legend codes (the numbers and letters of `line_codes`) follow the same order, so a pinned line keeps its code too.
+
+### Using a theme with an older map
+
+Older maps set a color on every line.
+A color written in a map always wins, whatever the theme, so such a map keeps its own colors under every theme.
+To take a theme's colors, remove the color from the lines.
+
+```text title="Before: every line has its own color"
+%%metro theme: london-tube
+%%metro line: star   | STAR alignment | #2db572
+%%metro line: salmon | Salmon         | #ff8c00 | dashed
+```
+
+```text title="After: the lines follow the theme"
+%%metro theme: london-tube
+%%metro line: star   | STAR alignment
+%%metro line: salmon | Salmon         | dashed
+```
+
+The style and `inactive` fields stay where they are.
+This command removes the color from every `%%metro line:` line of a file, including `light, dark` pairs and lines with a style or `inactive` after the color:
+
+```bash
+perl -i -pe 'if (/^(\s*%%metro line:)(.*)$/) { my ($h,$r)=($1,$2); my @f=split /\|/,$r,-1; for my $i (2..$#f) { (my $t=$f[$i])=~s/^\s+|\s+$//g; if ($t ne "" && $t !~ /^(solid|dashed|dotted|inactive)$/i) { splice @f,$i,1; last } } $_=$h.join("|",@f); s/\s+$//; $_.="\n" }' pipeline.mmd
+```
+
+In the [playground](/nf-metro/playground/), the **Use theme colors for all lines** button next to the theme selector does the same to the map in the editor.
+`nf-metro validate` prints a note when a map's own colors keep a theme's colors from applying, for themes whose palette differs from `default`.
 
 ## Station glyphs
 
