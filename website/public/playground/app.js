@@ -4001,18 +4001,28 @@ function dragResult(drag, p) {
           ].filter((v) => v !== null),
         };
       };
+      // The cursor's delta as far as the minimum size lets the edge go, so a
+      // lock measured from the clamped edge is one the box can reach.
+      const reached = resizedBox(b, drag.edge, rawDx, rawDy);
+      const cursor = [
+        drag.edge.includes("w") ? reached.x - b.x : reached.w - b.w,
+        drag.edge.includes("n") ? reached.y - b.y : reached.h - b.h,
+      ];
       const { delta, guides } = alignedDelta(
         movingEdges,
-        [rawDx, rawDy],
+        cursor,
         [snapDelta(rawDx, "x", free), snapDelta(rawDy, "y", free)],
         new Set([drag.id]),
         free,
       );
       const box = resizedBox(b, drag.edge, delta[0], delta[1]);
+      const landed = movingEdges(delta);
       return {
         gestures: [{ op: "section_bbox", section: drag.id, after: box }],
         boxes: [box],
-        guides,
+        guides: guides.filter((g) =>
+          landed[g.axis].some((v) => Math.abs(v - g.v) < AXIS_EPS),
+        ),
       };
     }
     case "segment": {
@@ -4121,8 +4131,14 @@ function groupMove(drag, rawDx, rawDy, free) {
       new Set(sections.map((s) => s.id)),
       free,
     );
-    [dx, dy] = align.delta;
-    guides = guides.concat(align.guides);
+    // A lock can land within straightening reach that the snapped delta
+    // missed; straight lines win there too.
+    const settled = straightenLines(drag.moving, ...align.delta, free);
+    dx = settled.dx;
+    dy = settled.dy;
+    guides = settled.guides.concat(
+      align.guides.filter((g) => !settled.claimed[g.axis]),
+    );
   }
   return moveGestures(group, dx, dy, guides);
 }
