@@ -21,6 +21,13 @@ The example uses four constructs:
 
 - **`%%metro line:`** defines a route as `id | Display Name | #hexcolor`. The color is optional: a line without one takes its theme's palette (see [Line colors](/nf-metro/themes/#line-colors)). An optional fourth field for style (`solid`, `dashed`, or `dotted`) and an optional fifth field `inactive` to gray the line out by default.
   Every edge must reference one of these IDs.
+  A color you write is kept under any theme; leave it off to follow the theme:
+
+  ```text
+  %%metro line: qc | QC | #2dd4bf
+  %%metro line: align | Alignment
+  ```
+
 - **`graph LR`** starts the Mermaid graph.
   nf-metro always uses left-to-right flow at the top level.
 - **Stations** use Mermaid node syntax: `node_id[Label]`.

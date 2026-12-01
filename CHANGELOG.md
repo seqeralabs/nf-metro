@@ -25,6 +25,11 @@ history.
   remove the color from every line that should follow the theme. The old
   recipe of stacking a theme file with `line_colors: []` to keep the map's
   colors is gone, because the map's colors now always win.
+- 3.1.0 replaced the hex colors of maps under a theme with its own palette (for
+  example `seqera`) with the theme's colors. 4.0 restores the behavior those
+  maps had before: the colors a map writes are kept. `nf-metro validate` prints
+  a note listing lines whose own color differs from the theme's palette; it does
+  not count towards `--strict`.
 - `nf-metro convert` emits `%%metro line: id | name` with no color, so converted
   maps take the theme's palette. `LINE_COLORS` is no longer exported from
   `nf_metro.convert`.

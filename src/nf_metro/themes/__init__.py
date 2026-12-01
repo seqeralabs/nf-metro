@@ -28,7 +28,7 @@ from nf_metro.themes.stack import (
 )
 
 if TYPE_CHECKING:
-    from nf_metro.parser.model import MetroGraph
+    from nf_metro.parser.model import MetroGraph, MetroLine
 
 #: The theme every stack starts from, and the look of a map with no style.
 BASE_THEME = "default"
@@ -238,3 +238,39 @@ __all__ = [
     "SEQERA_DARK_THEME",
     "TRANSPARENT_THEME",
 ]
+
+
+def pinned_colors_note(graph: MetroGraph) -> str | None:
+    """The note for a map whose pinned line colors differ from its theme's palette.
+
+    A line that pins a color keeps it under every theme. The note lists the
+    lines whose pinned color is not the one the theme's palette gives that line
+    by declaration order, and is ``None`` when there are none or the theme
+    cannot be resolved.
+    """
+    from nf_metro.render.palette import palette_color_pair
+
+    if not any(line.pinned for line in graph.lines.values()):
+        return None
+    try:
+        stack = bound_stack(graph)
+        theme = stack.for_mode(LIGHT)
+    except ThemeError:
+        return None
+
+    def differs(line: MetroLine) -> bool:
+        light, dark = palette_color_pair(theme, line)
+        assert line.color is not None
+        return line.color.lower() != light.lower() or (
+            line.dark_color is not None and line.dark_color.lower() != dark.lower()
+        )
+
+    changed = [ln.id for ln in graph.lines.values() if ln.pinned and differs(ln)]
+    if not changed:
+        return None
+    named = ", ".join(changed[:4]) + (", ..." if len(changed) > 4 else "")
+    return (
+        f"line colors: {named} keep their own colors, which take priority over "
+        f"the {stack.name!r} theme's palette. Leave the color off a line to make "
+        "it follow the theme."
+    )

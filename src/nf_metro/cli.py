@@ -106,6 +106,7 @@ from nf_metro.themes import (
     anchor_stack,
     bound_stack,
     check_stack,
+    pinned_colors_note,
     resolve_stack,
 )
 
@@ -2023,6 +2024,8 @@ def validate(input_file: Path, with_layout: bool, strict: bool) -> None:
     errors = [i for i in issues if i.severity == ERROR]
     warns = [i for i in issues if i.severity == WARNING]
 
+    if note := pinned_colors_note(graph):
+        _echo_block("Notes", [note])
     if warns:
         _echo_issues("Validation warnings", warns, input_file)
     if errors:

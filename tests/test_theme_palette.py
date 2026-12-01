@@ -513,3 +513,64 @@ def test_a_shorter_mode_palette_fills_from_the_longer_rather_than_repeating(
     assert len(set(dark)) == 6
     for colour in dark[2:]:
         assert contrast_ratio(colour, theme.dark.background_fill) >= 3.0
+
+
+def _validate(tmp_path, body: str, *args: str):
+    from click.testing import CliRunner
+
+    from nf_metro.cli import cli
+
+    path = write(tmp_path, "m.mmd", body)
+    return CliRunner().invoke(cli, ["validate", str(path), *args])
+
+
+def test_validate_notes_pinned_colours_that_differ_from_the_palette(tmp_path):
+    result = _validate(tmp_path, "%%metro theme: seqera\n" + PINNED_THREE)
+    assert result.exit_code == 0, result.output
+    assert "keep their own colors" in result.output
+    assert "a, b, c" in result.output
+    assert "Leave the color off" in result.output
+
+
+def test_validate_note_is_silent_when_the_pin_equals_the_palette(tmp_path):
+    text = (
+        "%%metro theme: seqera\n"
+        "%%metro line: a | A | #31C9AC\n"
+        "%%metro line: b | B | #7b6ea6\n"
+        "graph LR\n    s -->|a,b| t\n"
+    )
+    assert "keep their own colors" not in _validate(tmp_path, text).output
+
+
+def test_validate_note_is_silent_for_uncoloured_lines(tmp_path):
+    result = _validate(tmp_path, "%%metro theme: seqera\n" + THREE_LINES)
+    assert "keep their own colors" not in result.output
+
+
+def test_validate_note_applies_to_the_default_theme_alike(tmp_path):
+    differing = _validate(tmp_path, PINNED_THREE)
+    assert "keep their own colors" in differing.output
+    own = (
+        "%%metro line: a | A | #2db572\n%%metro line: b | B | #0570b0\n"
+        "graph LR\n    s -->|a,b| t\n"
+    )
+    assert "keep their own colors" not in _validate(tmp_path, own).output
+
+
+def test_validate_note_does_not_count_under_strict(tmp_path):
+    result = _validate(tmp_path, "%%metro theme: seqera\n" + PINNED_THREE, "--strict")
+    assert result.exit_code == 0, result.output
+    assert "keep their own colors" in result.output
+
+
+def test_render_does_not_print_the_pinned_colour_note(tmp_path):
+    from click.testing import CliRunner
+
+    from nf_metro.cli import cli
+
+    path = write(tmp_path, "m.mmd", "%%metro theme: seqera\n" + PINNED_THREE)
+    result = CliRunner().invoke(
+        cli, ["render", str(path), "-o", str(tmp_path / "o.svg")]
+    )
+    assert result.exit_code == 0, result.output
+    assert "keep their own colors" not in result.output
