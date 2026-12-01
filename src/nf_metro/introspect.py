@@ -179,7 +179,7 @@ def build_info(
     :func:`rendered_section_numbers` for a graph that has not been laid out).
     A section that draws no badge reports ``None``.
 
-    ``style`` reports the map's ``%%metro style:`` as written.
+    ``style`` reports the map's ``%%metro theme:`` (or ``style:``) as written.
     """
     real_sections = graph.real_sections
     topology_query = build_route_topology_query(graph)
@@ -194,14 +194,30 @@ def build_info(
                     _connector_side_info(graph, connector, role)
                 )
 
+    from nf_metro.render.palette import line_color_pair
+    from nf_metro.themes import ThemeError, resolve_theme
+
+    warnings = list(warnings or [])
+    try:
+        line_theme = resolve_theme(graph)
+    except ThemeError as e:
+        line_theme = None
+        warnings.append(f"line colors not resolved from the theme: {e}")
     lines = []
     for lid, line in graph.lines.items():
         route_raw = graph.line_stations(lid)
+        light, dark = (
+            line_color_pair(line_theme, line)
+            if line_theme is not None
+            else (line.color, line.dark_color or line.color)
+        )
         lines.append(
             {
                 "id": lid,
                 "display_name": line.display_name,
-                "color": line.color,
+                "color": light,
+                "dark_color": dark,
+                "pinned": line.pinned,
                 "style": line.style,
                 # route_raw includes synthetic ports/junctions; route excludes them.
                 "n_stations": len(route_raw),
@@ -312,7 +328,7 @@ def build_info(
         "title": graph.title or None,
         "caption": graph.caption or None,
         "style": graph.style,
-        "warnings": list(warnings or []),
+        "warnings": warnings,
         "counts": {
             "stations": len(graph.stations),
             "edges": len(graph.edges),
@@ -389,6 +405,18 @@ def to_yaml(value: object) -> list[str]:
     return text.split("\n")
 
 
+def _color_label(line: dict[str, Any]) -> str | None:
+    """A line's colour for the text report: where it comes from, and its dark
+    colour when that differs."""
+    color, dark = line["color"], line["dark_color"]
+    if color is None:
+        return None
+    label = f"{color} ({'pinned' if line['pinned'] else 'theme'})"
+    if dark and dark.lower() != color.lower():
+        label += f" / {dark} dark"
+    return label
+
+
 def _info_summary(info: dict[str, Any]) -> dict[str, Any]:
     """The stable headline summary: title, counts, lines, sections."""
     summary: dict[str, Any] = {"title": info["title"]}
@@ -399,7 +427,7 @@ def _info_summary(info: dict[str, Any]) -> dict[str, Any]:
     summary["lines"] = [
         {
             "name": line["display_name"],
-            "color": line["color"],
+            "color": _color_label(line),
             "stations": line["n_stations"],
         }
         for line in info["lines"]

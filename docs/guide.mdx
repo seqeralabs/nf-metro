@@ -19,8 +19,15 @@ The simplest metro map needs three things.
 
 The example uses four constructs:
 
-- **`%%metro line:`** defines a route as `id | Display Name | #hexcolor` with an optional fourth field for style (`solid`, `dashed`, or `dotted`) and an optional fifth field `inactive` to gray the line out by default.
+- **`%%metro line:`** defines a route as `id | Display Name | #hexcolor`. The color is optional: a line without one takes its theme's palette, which is the `default` theme's when the map names no theme (see [Line colors](/nf-metro/themes/#line-colors), and [Using a theme with an older map](/nf-metro/themes/#using-a-theme-with-an-older-map)). After the name, each further field is read by what it holds: `solid`, `dashed` or `dotted` is the style, `inactive` grays the line out by default, an empty field is skipped, and anything else is the color.
   Every edge must reference one of these IDs.
+  A color you write is kept under any theme; leave it off to follow the theme:
+
+  ```text
+  %%metro line: qc | QC | #2dd4bf
+  %%metro line: align | Alignment
+  ```
+
 - **`graph LR`** starts the Mermaid graph.
   nf-metro always uses left-to-right flow at the top level.
 - **Stations** use Mermaid node syntax: `node_id[Label]`.
@@ -297,13 +304,13 @@ Rather than hand-editing the map to show what ran, mark the lines that did not r
 They render in a muted gray, as does any station, label, or legend swatch touched only by inactive lines.
 The active path then stands out.
 
-Add a fifth field, the literal `inactive`, to a `%%metro line:` directive to gray it out by default:
+Add the field `inactive` to a `%%metro line:` directive to gray it out by default:
 
 ```metro
-%%metro line: star   | STAR alignment (default)          | #2db572
-%% [!callout /inactive/] The fifth field grays the line out by default.
-%%metro line: salmon | Salmon pseudo-alignment (inactive) | #ff8c00 | solid  | inactive
-%%metro line: sv     | Structural variants (inactive)     | #e63946 | dashed | inactive
+%%metro line: star   | STAR alignment (default)
+%% [!callout /inactive/] The `inactive` field grays the line out by default.
+%%metro line: salmon | Salmon pseudo-alignment (inactive) | solid  | inactive
+%%metro line: sv     | Structural variants (inactive)     | dashed | inactive
 ```
 
 <Metro src="examples/inactive_lines.mmd" mmd={false} />
@@ -353,11 +360,11 @@ These go at the top of the file, before `graph LR`.
 | `%%metro caption: <text>`                                                  | Free-text caption or attribution line rendered bottom-left of the map (for example, `Adapted from Author et al., Journal (Year)`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `%%metro logo: <path>` or `%%metro logo: <light> \| <dark>`                | Logo image, bundled into the legend (or top-left, with the title beside it, if there is no legend; HTML output always draws it there). A single path is used in every display mode. The two-path form supplies a light-mode and a dark-mode asset (see the logo notes that follow). Paths resolve relative to the `.mmd` file's directory, and an unresolvable path is an error.                                                                                                                                                                                                                                                                     |
 | `%%metro logo_scale: <factor>`                                             | Scale the logo (`1.0` = default auto-size), in the legend block or standalone at the top-left. Values above 1 grow the legend box to contain the logo.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `%%metro style: <name>`                                                    | Theme: `seqera`, `transparent` (the embed theme), a transit theme (`london-tube`, `nyc-subway`, `paris-metro`, `tokyo-metro`, `washington-metro`), a `.yaml` theme file, or a comma-separated stack of these merged left to right over the `default` base. `%%metro mode:` picks the palette. Selects the render theme unless `--theme` is passed. See [Themes](/nf-metro/themes/).                                                                                                                                                                                                                                                                  |
+| `%%metro theme: <name>`                                                    | Theme: `seqera`, `transparent` (the embed theme), a transit theme (`london-tube`, `nyc-subway`, `paris-metro`, `tokyo-metro`, `washington-metro`), a `.yaml` theme file, or a comma-separated stack of these merged left to right over the `default` base. `%%metro mode:` picks the palette. Selects the render theme unless `--theme` is passed. `%%metro style:` is accepted as another spelling. See [Themes](/nf-metro/themes/).                                                                                                                                                                                                                |
 | `%%metro mode: <light\|dark>`                                              | Display mode, an axis independent of the brand. An SVG carries both palettes via CSS `light-dark()` and adapts to the viewer's `color-scheme`. Set this only to bake a concrete palette (a PNG export, say). CLI equivalent `--mode`.                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `%%metro edits: v1.<data>`                                                 | Hand edits from the playground's **Free edit** mode, written by **Save → Map + edits** as the file's last line. Tools write it, people don't. Every render applies it. See [Hand edits](/nf-metro/dev/free_edit/#edits-in-the-map-file).                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `%%metro output: <path>[, <path>...] [\| <override>...]`                   | Default output path(s) written by `nf-metro render` when no `-o` is given. Comma-separate or repeat the directive for several, each format taken from its extension (`metro_map.svg, metro_map.png`). Paths resolve relative to the `.mmd` file's directory. Anything after a `\|` sets that line's own render options — `animate`, `mode=`, `theme=`, `scale=`, `raster_width=` — so one run can write a static SVG, an animated SVG and a light/dark PNG pair; see [per-output render overrides](/nf-metro/cli/#per-output-render-overrides). `-o` overrides them entirely; with neither, the render falls back to the sibling `<input>.<format>`. |
-| `%%metro line: <id> \| <name> \| <color> [\| <style> [\| inactive]]`       | Define a metro line. Optional style: `solid` (default), `dashed`, or `dotted`. Optional fifth field `inactive` grays the line out by default (override per-render with `--inactive-lines`)                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `%%metro line: <id> \| <name> [\| <color>] [\| <style>] [\| inactive]`     | Define a metro line. Optional color: a hex value pins the line to it under every theme, `light, dark` or `light-dark(light, dark)` pins a pair, and an empty field (or none) takes the theme's palette. Fields after the name are read by content, in any order: `solid` (default), `dashed` or `dotted` is the style, and `inactive` grays the line out by default (override per-render with `--inactive-lines`)                                                                                                                                                                                                                                    |
 | `%%metro grid: <sections> \| <col>,<row>[,<rowspan>[,<colspan>]]`          | Pin a section to a grid position. The first field may name several comma-separated sections. They share one cell and pack side-by-side along the flow axis. A short+long pair then aligns top-to-bottom with a long+short pair in the same column below it.                                                                                                                                                                                                                                                                                                                                                                                          |
 | `%%metro legend: <position>`                                               | Position the legend (and its embedded logo). Keyword: `tl`, `tr`, `bl`, `br`, `bottom`, `right`, or `none` (a bare keyword auto-relocates if it would overlap a section or route). Add `\| canvas` to anchor the keyword to the canvas margin, or `\| <dx>,<dy>` to nudge it. Both pin the block exactly (warning on overlap rather than relocating). Use `<x>,<y>` for absolute top-left coordinates.                                                                                                                                                                                                                                               |
 | `%%metro line_order: <strategy>`                                           | Line ordering for track assignment: `definition` (default, preserves `.mmd` order) or `span` (longest-spanning lines get inner tracks)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -564,15 +571,16 @@ An id that appears nowhere, usually a typo, is reported and its directive droppe
 
 ![Terminal: nf-metro validate reports the unresolved id in a yellow Validation warnings panel, then still calls the map valid](assets/img/nf-metro-validate.svg)
 
-A value outside a directive's accepted set is reported the same way, whether for `style:`, `mode:`, `line_order:`, a port side or anything else.
+A value outside a directive's accepted set is reported the same way, whether for `theme:`, `mode:`, `line_order:`, a port side or anything else.
 The default or the inferred value stays in place.
 
 `%%metro line:` has three rules of its own:
 
 - A second declaration of an already-declared id is dropped.
   The first one wins.
-- A declaration missing its id, name, or color is dropped whole.
+- A declaration missing its id or name is dropped whole.
   Any edge annotated with a line the map only tried to declare is then a hard error, rather than a map that renders with no lines.
+- A color field holds one color, or a `light, dark` pair, or is empty for the theme's palette. A pair with more than two colors, or a `light-dark()` without two, is reported and the line takes the theme's palette.
 - A color that is neither a hex value, a CSS color name, nor a functional notation like `rgb(...)` is reported but kept.
   A color syntax nf-metro does not model therefore reaches the SVG as written.
 
@@ -587,7 +595,7 @@ Set the directive in your committed `.mmd` so the map reproduces from the file a
 One registry generates most pairs.
 The flag is therefore the kebab-cased directive, and neither plane can gain an option the other lacks.
 The following table is the authority on the exceptions.
-`style:` is spelled `--theme` on the command line.
+`theme:` is spelled `--theme` on the command line.
 `manifest:` has no flag you should reach for, because it writes a graph field named `embed_manifest` and its flag is an internal escape hatch kept out of `--help`.
 A pair takes the same values, though a flag takes them exactly as documented.
 An unknown or wrong-case value exits with an error, where the directive warns and keeps the default.
@@ -596,7 +604,7 @@ An unknown or wrong-case value exits with an error, where the directive warns an
 | --------------------- | -------------------------------------------- | ------------------ |
 | `title:`              | `--title`                                    | (none)             |
 | `caption:`            | `--caption`                                  | (none)             |
-| `style:`              | `--theme`                                    | `default`          |
+| `theme:`              | `--theme`                                    | `default`          |
 | `mode:`               | `--mode`                                     | `dark`             |
 | `logo:`               | `--logo`                                     | (none)             |
 | `track_gap:`          | `--track-gap`                                | 1 (4 px c-to-c)    |

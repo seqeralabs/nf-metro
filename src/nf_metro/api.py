@@ -402,7 +402,7 @@ def prepare_graph(
     off, so a configured logo is always standalone there.
 
     ``theme`` is the render's theme stack when the caller picks one (the CLI's
-    ``--theme``); without it the map's ``%%metro style:`` applies. Layout
+    ``--theme``); without it the map's ``%%metro theme:`` applies. Layout
     options the stack sets fill those the map's directives leave unset, and
     ``layout_options`` override both.
 

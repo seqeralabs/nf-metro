@@ -277,6 +277,27 @@ html:has(#split) #split {
   border: none;
   border-radius: 2px;
 }
+.theme-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.theme-hint.hidden {
+  display: none;
+}
+.swatch-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.swatch-reset {
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 1.4;
+}
 .swatches:empty::after {
   content: "none defined";
   color: var(--muted);

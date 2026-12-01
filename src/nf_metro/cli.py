@@ -106,6 +106,7 @@ from nf_metro.themes import (
     anchor_stack,
     bound_stack,
     check_stack,
+    pinned_colors_note,
     resolve_stack,
 )
 
@@ -826,7 +827,7 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     callback=_theme_stack,
     default=None,
     cls=_DescribedDefault,
-    default_text="from %%metro style, else default",
+    default_text="from %%metro theme, else default",
     help=(
         "Visual theme: default, seqera, transparent, or a transit theme "
         "(london-tube, nyc-subway, paris-metro, tokyo-metro, washington-metro), "
@@ -2023,6 +2024,8 @@ def validate(input_file: Path, with_layout: bool, strict: bool) -> None:
     errors = [i for i in issues if i.severity == ERROR]
     warns = [i for i in issues if i.severity == WARNING]
 
+    if note := pinned_colors_note(graph):
+        _echo_block("Notes", [note])
     if warns:
         _echo_issues("Validation warnings", warns, input_file)
     if errors:
@@ -2071,10 +2074,9 @@ def info(input_file: Path, as_json: bool, verbose: bool) -> None:
 
     # The JSON and the verbose text report both carry the captured warnings;
     # the default summary does not, so they surface on stderr instead.
-    if messages and not (as_json or verbose):
-        _echo_block("Warnings", messages)
-
     report = build_info(graph, messages, section_numbers=section_numbers)
+    if report["warnings"] and not (as_json or verbose):
+        _echo_block("Warnings", report["warnings"])
     if as_json:
         click.echo(format_info_json(report))
     else:
@@ -2238,7 +2240,7 @@ def check_edits_cmd(
     callback=_theme_stack,
     default=None,
     cls=_DescribedDefault,
-    default_text="from %%metro style, else default",
+    default_text="from %%metro theme, else default",
     help="Visual theme for a [code].mmd[/] input, the same values as render's.",
 )
 @click.option(

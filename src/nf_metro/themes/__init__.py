@@ -1,7 +1,7 @@
 """Built-in themes and theme resolution.
 
 Every built-in theme is a YAML file in this package, in the same format as a
-user's theme file. A ``%%metro style:`` or ``--theme`` value is a stack of
+user's theme file. A ``%%metro theme:`` or ``--theme`` value is a stack of
 theme names and files (a single name is a stack of one), resolved by
 :func:`resolve_stack` to a :class:`ResolvedTheme` carrying the light theme, the
 dark theme, and the stack's layout options. See :mod:`nf_metro.themes.stack`.
@@ -28,7 +28,7 @@ from nf_metro.themes.stack import (
 )
 
 if TYPE_CHECKING:
-    from nf_metro.parser.model import MetroGraph
+    from nf_metro.parser.model import MetroGraph, MetroLine
 
 #: The theme every stack starts from, and the look of a map with no style.
 BASE_THEME = "default"
@@ -175,7 +175,7 @@ def bound_stack(graph: MetroGraph, theme: str | None = None) -> ResolvedTheme:
 
     A caller's *theme*, its files relative to the working directory, binds in
     place of any earlier stack. Without one the bound stack stays, and an
-    unbound graph binds its ``%%metro style:``, its files relative to the
+    unbound graph binds its ``%%metro theme:``, its files relative to the
     map's folder.
     """
     if theme is not None:
@@ -238,3 +238,56 @@ __all__ = [
     "SEQERA_DARK_THEME",
     "TRANSPARENT_THEME",
 ]
+
+
+#: Where the docs explain how to make an older map follow a theme.
+NOTE_DOCS = (
+    "https://seqeralabs.github.io/nf-metro/latest/themes/"
+    "#using-a-theme-with-an-older-map"
+)
+
+
+def pinned_colors_note(graph: MetroGraph) -> str | None:
+    """The note for a map whose pinned line colors differ from its theme's palette.
+
+    A line that pins a color keeps it under every theme. The note lists the
+    lines whose pinned color is not the one the theme's palette gives that line
+    by declaration order. It is ``None`` when there are none, when the theme
+    cannot be resolved, or when the theme's light palette is the ``default``
+    theme's, where pinned colors are kept by design.
+    """
+    from nf_metro.render.palette import palette_color_pair
+
+    if not any(line.pinned for line in graph.lines.values()):
+        return None
+    try:
+        stack = bound_stack(graph)
+        theme = stack.for_mode(LIGHT)
+        base = resolve_stack(BASE_THEME).for_mode(LIGHT)
+    except ThemeError:
+        return None
+    if theme.mode_line_colors[0] == base.mode_line_colors[0]:
+        return None
+
+    def differs(line: MetroLine) -> bool:
+        light, dark = palette_color_pair(theme, line)
+        assert line.color is not None
+        return line.color.lower() != light.lower() or (
+            line.dark_color is not None and line.dark_color.lower() != dark.lower()
+        )
+
+    changed = [ln.id for ln in graph.lines.values() if ln.pinned and differs(ln)]
+    if not changed:
+        return None
+    named = ", ".join(changed[:4]) + (", ..." if len(changed) > 4 else "")
+    if len(changed) == 1:
+        claim = (
+            f"{named} keeps its own color, so the theme's color does not apply to "
+            "it. Remove the color from the line to follow the theme."
+        )
+    else:
+        claim = (
+            f"{named} keep their own colors, so the theme's colors do not apply "
+            "to them. Remove the colors from the lines to follow the theme."
+        )
+    return f"line colors: {claim} See 'Using a theme with an older map': {NOTE_DOCS}"

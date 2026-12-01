@@ -197,7 +197,7 @@ test("directional toggle adds direction markers", async () => {
   await expect(markers).toHaveCount(0);
 });
 
-test("brand dropdown writes the %%metro style directive and re-renders", async () => {
+test("brand dropdown writes the %%metro theme directive and re-renders", async () => {
   await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
@@ -209,7 +209,7 @@ test("brand dropdown writes the %%metro style directive and re-renders", async (
   await page.locator("#opt-theme").selectOption("seqera");
   await expect
     .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
-    .toContain("%%metro style: seqera");
+    .toContain("%%metro theme: seqera");
   await expect
     .poll(async () => page.locator("#preview").innerHTML())
     .not.toBe(before);
@@ -217,14 +217,17 @@ test("brand dropdown writes the %%metro style directive and re-renders", async (
   await page.locator("#opt-theme").selectOption("default");
   await expect
     .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
-    .not.toContain("%%metro style:");
+    .not.toContain("%%metro theme:");
+  expect(await page.evaluate(() => window.__nfMetro.getValue())).not.toContain(
+    "%%metro style:",
+  );
 });
 
 test("brand dropdown syncs from the source style directive", async () => {
   await openMapSettings();
   await page.evaluate(() =>
     window.__nfMetro.setValue(
-      "%%metro style: seqera\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+      "%%metro theme: seqera\n%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
     ),
   );
   await expect(page.locator("#opt-theme")).toHaveValue("seqera");
@@ -258,7 +261,7 @@ test("a built-in theme outside the picker renders as the map's own style", async
           }
           post(message);
         };
-        window.__nfMetro.setValue(`%%metro style: transparent\n${m}`);
+        window.__nfMetro.setValue(`%%metro theme: transparent\n${m}`);
         window.__nfMetro.render();
       }),
     plain,
@@ -443,6 +446,78 @@ test("line color swatch rewrites the hex in the editor", async () => {
   await expect
     .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
     .toContain("#123456");
+});
+
+test("a swatch pins an uncoloured line, and reset returns it to the theme", async () => {
+  await openMapSettings();
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro line: a | A\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    ),
+  );
+  const swatch =
+    '#line-colors label[title="A (theme colour)"] input[type="color"]';
+  await expect(page.locator(swatch)).toBeVisible();
+  await page.evaluate((selector) => {
+    const input = document.querySelector(selector);
+    input.value = "#123456";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, swatch);
+  await expect
+    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
+    .toContain("%%metro line: a | A | #123456");
+  await page
+    .locator('#line-colors .swatch-item[data-line-id="a"] .swatch-reset')
+    .click();
+  await expect
+    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
+    .toContain("%%metro line: a | A\n");
+});
+
+test("a hint counts the lines with their own colours and the button hands them to the theme", async () => {
+  await openMapSettings();
+  const hint = page.locator("#pinned-colors-hint");
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro line: a | A\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    ),
+  );
+  await expect(hint).toBeHidden();
+
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro line: a | A | #123456 | dashed\n" +
+        "%%metro line: b | B | #0570b0, #7ab8e6 | inactive\n" +
+        "%%metro line: c | C\n" +
+        "graph LR\n  n1[N1] -->|a,b,c| n2[N2]\n",
+    ),
+  );
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText("2 lines have their own colors");
+
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro line: a | A | dashd\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    ),
+  );
+  await expect(hint).toBeHidden();
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro line: a | A | #123456 | dashed\n" +
+        "%%metro line: b | B | #0570b0, #7ab8e6 | inactive\n" +
+        "%%metro line: c | C\n" +
+        "graph LR\n  n1[N1] -->|a,b,c| n2[N2]\n",
+    ),
+  );
+  await expect(hint).toContainText("2 lines have their own colors");
+
+  await page.locator("#btn-theme-colors").click();
+  await expect
+    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
+    .toContain(
+      "%%metro line: a | A | dashed\n%%metro line: b | B | inactive\n%%metro line: c | C\n",
+    );
+  await expect(hint).toBeHidden();
 });
 
 test("syntax error surfaces inline and keeps the last good render", async () => {
@@ -1799,8 +1874,11 @@ test("moving a line with its arrow button keeps focus on that line", async () =>
   );
 });
 
-test("lane swatches show the colour a style's palette draws", async () => {
-  await loadFreeMap("%%metro style: london-tube\n" + FREE_MAP);
+test("lane swatches show the colour a theme's palette draws", async () => {
+  await loadFreeMap(
+    "%%metro theme: london-tube\n" +
+      FREE_MAP.replace(/ \| #[0-9a-fA-F]{3,8}/g, ""),
+  );
   await page.evaluate(() => window.__nfMetro.select({ kind: "line", id: "b" }));
   const swatches = (list) =>
     page.$$eval(`${list} .lane-row`, (rows) =>
@@ -1818,13 +1896,7 @@ test("lane swatches show the colour a style's palette draws", async () => {
         ).stroke,
       ]),
     );
-  const declared = [
-    ["a", "rgb(255, 0, 0)"],
-    ["b", "rgb(0, 170, 255)"],
-  ];
   const before = await drawn();
-  for (const [i, [, color]] of before.entries())
-    expect(color).not.toBe(declared[i][1]);
   expect(await swatches("#prop-body")).toEqual(before);
   expect(await swatches("#line-order-list")).toEqual(before);
 

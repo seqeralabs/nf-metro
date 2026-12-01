@@ -246,8 +246,8 @@ def effective_line_color(
     """Stroke colour for a line, muted to grey when the line is inactive.
 
     An inactive line resolves to ``theme.muted_line_color`` at every stroke
-    site (edge, chevron, legend swatch); every other line takes its pick from
-    the theme's ``line_colors``, else its own colour, falling back to
+    site (edge, chevron, legend swatch); every other line takes the colour its
+    map pins or its theme's palette gives it, falling back to
     :data:`FALLBACK_LINE_COLOR` when there is no line. *active_color*,
     when given, is the colour for an *active* line, taking priority over the
     line's own (the chevron site passes ``theme.chevron_color`` so a
