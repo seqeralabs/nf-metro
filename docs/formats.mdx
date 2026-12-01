@@ -71,9 +71,9 @@ nf-metro render rnaseq.mmd -o rnaseq.png \
   --scale 2 # [!annotate] Pixels per SVG unit; `2` is retina.
 ```
 
-A rasteriser has no CSS cascade and no viewer color scheme to consult, so the PNG path settles the picture before drawing it.
+A rasterizer has no CSS cascade and no viewer color scheme to consult, so the PNG path settles the picture before drawing it.
 It bakes one concrete palette, drops the `var()` chrome properties, and draws the labels with the bundled Inter rather than whatever the machine has installed.
-The same map therefore rasterises to the same bytes anywhere, which is what makes a committed PNG reviewable in a diff.
+The same map therefore rasterizes to the same bytes anywhere, which is what makes a committed PNG reviewable in a diff.
 
 Pick the palette with `--mode light` or `--mode dark`.
 Without it the map's own `%%metro mode:` applies, then the global default.
@@ -192,7 +192,7 @@ Leaving `--duration` off keeps the balls at exactly the speed the SVG moves them
 `--scale` and `--raster-width` size the frames as they size a PNG, except that a video defaults to natural size where a still doubles.
 
 Nothing is capped.
-Every frame is a full rasterisation, so a long smooth loop of a large map costs real time; nf-metro quotes the frame count and frame size before it starts, then shows a progress bar.
+Every frame is a full rasterization, so a long smooth loop of a large map costs real time; nf-metro quotes the frame count and frame size before it starts, then shows a progress bar.
 See [the CLI reference](/nf-metro/cli/#looping-video-of-the-animation) for the flags.
 
 ### Which of the four
@@ -200,7 +200,7 @@ See [the CLI reference](/nf-metro/cli/#looping-video-of-the-animation) for the f
 The split that matters is what element the format needs to play in.
 
 GIF and WebP animate inside an `<img>`, which means they work in a GitHub README, a markdown file, and anywhere else that renders an image and gives you no `<video>` tag.
-Between them, WebP keeps full 24-bit color with a lossless encode, where GIF quantises the loop to one shared 256-color palette.
+Between them, WebP keeps full 24-bit color with a lossless encode, where GIF quantizes the loop to one shared 256-color palette.
 GIF plays in everything ever written; WebP wants Safari 14 or newer and trips up some older tooling.
 
 MP4 and WebM are both roughly half the size of the `<img>` formats, but need a real `<video autoplay loop muted playsinline>`.
@@ -209,7 +209,7 @@ MP4 decodes everywhere, so it is the safer default, and WebM is worth measuring 
 
 :::note[No external encoder]
 All four are muxed in-process by [PyAV](https://github.com/PyAV-Org/PyAV), which ships FFmpeg in its own wheels.
-Nothing needs to be installed or found on `PATH`, the same way `resvg-py` gives the PNG path a rasteriser without a system library.
+Nothing needs to be installed or found on `PATH`, the same way `resvg-py` gives the PNG path a rasterizer without a system library.
 :::
 
 ## At a glance
