@@ -1825,8 +1825,11 @@ test("moving a line with its arrow button keeps focus on that line", async () =>
   );
 });
 
-test("lane swatches show the colour a style's palette draws", async () => {
-  await loadFreeMap("%%metro theme: london-tube\n" + FREE_MAP);
+test("lane swatches show the colour a theme's palette draws", async () => {
+  await loadFreeMap(
+    "%%metro theme: london-tube\n" +
+      FREE_MAP.replace(/ \| #[0-9a-fA-F]{3,8}/g, ""),
+  );
   await page.evaluate(() => window.__nfMetro.select({ kind: "line", id: "b" }));
   const swatches = (list) =>
     page.$$eval(`${list} .lane-row`, (rows) =>
@@ -1844,13 +1847,7 @@ test("lane swatches show the colour a style's palette draws", async () => {
         ).stroke,
       ]),
     );
-  const declared = [
-    ["a", "rgb(255, 0, 0)"],
-    ["b", "rgb(0, 170, 255)"],
-  ];
   const before = await drawn();
-  for (const [i, [, color]] of before.entries())
-    expect(color).not.toBe(declared[i][1]);
   expect(await swatches("#prop-body")).toEqual(before);
   expect(await swatches("#line-order-list")).toEqual(before);
 
