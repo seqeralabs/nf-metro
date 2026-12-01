@@ -38,9 +38,28 @@ history.
   palette index.
 - Pinned colors below 3:1 on the dark background are lightened in dark mode, so
   a dark render of an existing map can differ slightly from before.
+- A theme with an empty `line_colors` list gives distinct, readable generated
+  colors to uncolored lines instead of one grey, and a palette set under
+  `light:` or `dark:` alone also serves the other mode, lightened to 3:1, unless
+  that mode sets its own. This changes the colors of such custom themes.
+- Reordering the `%%metro line:` directives changes the theme colors of
+  uncolored lines, because declaration order picks the palette color. Legend
+  codes follow the same order.
 
 ### Added
 
+- `%%metro theme:` is the documented spelling of the theme directive. `%%metro
+style:` still works, with no warning, and takes the same value, including a
+  comma-separated stack of theme files. The CLI default text, docs and playground
+  say `theme`.
+- Fields of `%%metro line:` after the name are read by content: `solid`,
+  `dashed` or `dotted` is the style, `inactive` is the state, an empty field is
+  skipped, and anything else is the color. `id | name | dashed | inactive` is
+  valid, and every earlier form parses as before. A misspelt style such as
+  `dashd` is reported as a bad color field.
+- `nf-metro info` reports the resolved light and dark color of every line and
+  whether it is pinned, and keeps working when the map's theme file is missing,
+  with the colors left unresolved and a warning.
 - The color field of `%%metro line:` is optional and takes a light and dark pair
   (`#0570b0, #7ab8e6` or `light-dark(#0570b0, #7ab8e6)`). A single color is the
   light color; its dark color is lightened to reach 3:1 on the dark background

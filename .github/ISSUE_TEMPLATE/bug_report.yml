@@ -21,7 +21,7 @@ body:
       render: text
       placeholder: |
         %%metro title: Repro
-        %%metro line: l1 | Line 1 | #ff0000 | solid
+        %%metro line: l1 | Line 1 | solid
 
         graph LR
             a[A] -->|l1| b[B]
