@@ -4003,7 +4003,7 @@ function dragResult(drag, p) {
       };
       const { delta, guides } = alignedDelta(
         movingEdges,
-        [round2(rawDx), round2(rawDy)],
+        [rawDx, rawDy],
         [snapDelta(rawDx, "x", free), snapDelta(rawDy, "y", free)],
         new Set([drag.id]),
         free,
@@ -4104,10 +4104,10 @@ function groupMove(drag, rawDx, rawDy, free) {
   let guides = straight.guides;
   const sections = group.filter((s) => s.kind === "section");
   if (sections.length) {
+    const boxes = sections.map((s) => sectionBox(s.id));
     const movedEdges = ([mx, my]) => {
       const edges = { x: [], y: [] };
-      sections.forEach((s) => {
-        const b = sectionBox(s.id);
+      boxes.forEach((b) => {
         const moved = boxEdges({ ...b, x: b.x + mx, y: b.y + my });
         if (!straight.claimed.x) edges.x.push(...moved.x);
         if (!straight.claimed.y) edges.y.push(...moved.y);
@@ -4116,7 +4116,7 @@ function groupMove(drag, rawDx, rawDy, free) {
     };
     const align = alignedDelta(
       movedEdges,
-      [round2(rawDx), round2(rawDy)],
+      [rawDx, rawDy],
       [dx, dy],
       new Set(sections.map((s) => s.id)),
       free,
