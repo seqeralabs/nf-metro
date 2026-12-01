@@ -29,7 +29,7 @@ gallery:
       The [Themes page](/nf-metro/themes/#the-built-in-themes) shows every built-in theme, including
       `nyc-subway`, `paris-metro`, `tokyo-metro` and `washington-metro`. Themes stack left to right
       (`%%metro theme: seqera, london-tube`) and can be
-      [user-defined YAML files](/nf-metro/themes/#writing-your-own-theme)."
+      [user-defined YAML files](/nf-metro/themes/#write-your-own-theme)."
   - id: rnaseq_seqera
     source_dir: examples
     category: Feature Showcase
@@ -92,7 +92,7 @@ gallery:
     source_dir: examples
     category: Feature Showcase
     description:
-      "Wide lines from a [user-defined theme file](/nf-metro/themes/#writing-your-own-theme)
+      "Wide lines from a [user-defined theme file](/nf-metro/themes/#write-your-own-theme)
       (`line_width: 9`, `curve_radius_ratio: 2.0`, `track_gap: 0`): a deep six-line fan and a hub
       fanning bundles of different drop keep every lane edge to edge, each corner turning about
       its bundle's shared centre."

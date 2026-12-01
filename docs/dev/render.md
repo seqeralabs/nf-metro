@@ -223,7 +223,7 @@ The sequence covers `[0, 1)` of one loop, stopping a frame short of repeating fr
 
 All four containers are muxed by PyAV, which ships FFmpeg in its own wheels, so no encoder has to be found on `PATH`.
 Frames reach the encoder one at a time, which is why a long loop never exists all at once.
-GIF frames are palette-indexed (`pal8`) with a shared palette Pillow quantises from the first frame, so the encoder writes the adaptive palette rather than picking a fixed one; the other three take RGB frames.
+GIF frames are palette-indexed (`pal8`) with a shared palette Pillow quantizes from the first frame, so the encoder writes the adaptive palette rather than picking a fixed one; the other three take RGB frames.
 The per-frame delay for GIF and WebP comes from the presentation timestamps in `_frame_ticks`, which round the running total rather than each frame, keeping the loop the length that was asked for.
 That tick time base has to be set on the stream's codec context: set on the stream instead, the muxer rescales from the nominal frame rate and an 8-second loop plays for 66.
 
