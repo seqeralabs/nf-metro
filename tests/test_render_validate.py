@@ -265,6 +265,19 @@ def test_directional_chevrons_are_not_parsed_as_routes() -> None:
     assert [line_id for line_id, _ in parsed] == ["x"]
 
 
+@pytest.mark.parametrize("prefix", ["", "pre-"])
+def test_per_line_paint_classes_are_not_parsed_as_routes(prefix: str) -> None:
+    """A swatch or label carrying only the paint class is not a route element."""
+    svg = (
+        f'<path d="M0,0 L9,9" class="{prefix}metro-line-x '
+        f'{prefix}nf-metro-line-paint-x-stroke" data-line-id="x" />'
+        f'<line x1="0" y1="0" x2="9" y2="0" '
+        f'class="{prefix}nf-metro-line-paint-x-stroke" />'
+    )
+    parsed = parse_route_polylines(svg)
+    assert [line_id for line_id, _ in parsed] == ["x"]
+
+
 @pytest.mark.parametrize(
     "name", ["differentialabundance_default.mmd", "genomic_pipeline.mmd"]
 )
