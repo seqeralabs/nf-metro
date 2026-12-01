@@ -2062,6 +2062,51 @@ test("dragging a section border in free edit resizes it at any zoom", async () =
   await page.evaluate(() => window.__nfMetro.resetEdits());
 });
 
+test("a resized section edge meets another section's edge off its snap grid", async () => {
+  await loadFreeMap(
+    FREE_MAP.replace("graph LR", "%%metro grid: s2 | 0,1\ngraph LR"),
+  );
+  const s1 = (await geometry()).sections.s1.bbox;
+  // 13 is no multiple of the snap step, so no snapped drag of s2's edge can
+  // land on s1's.
+  await gesture({
+    op: "section_bbox",
+    section: "s1",
+    after: { ...s1, w: s1.w + 13 },
+  });
+  const target = s1.x + s1.w + 13;
+  await expect
+    .poll(async () => (await geometry()).sections.s1.bbox.w)
+    .toBeCloseTo(s1.w + 13);
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  const handle = page.locator(
+    '#nfm-overlay rect.nfm-h-edge[data-id="s2"][data-edge="e"]',
+  );
+  await handle.scrollIntoViewIfNeeded();
+  const hb = await handle.boundingBox();
+  const targetX = await page.evaluate((v) => {
+    const svg = document.querySelector("#preview svg");
+    const r = svg.getBoundingClientRect();
+    const vb = svg.viewBox.baseVal;
+    return r.x + ((v - vb.x) * r.width) / vb.width;
+  }, target);
+  const x = hb.x + hb.width / 2;
+  const y = hb.y + hb.height * 0.15;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move((x + targetX) / 2, y, { steps: 5 });
+  await page.mouse.move(targetX, y, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const b = (await geometry()).sections.s2.bbox;
+      return b.x + b.w;
+    })
+    .toBeCloseTo(target, 1);
+  await page.locator('.mode-btn[data-mode="select"]').click();
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+});
+
 const GRID_MAP =
   "%%metro line: a | A | #f00\n" +
   "graph LR\n" +

@@ -2124,7 +2124,7 @@ const MODE_HELP = [
       "Drag inside a section to move it with its content, or its border to resize it.",
       "Drag stations, ports, junctions, the legend or any line to move that stretch.",
       "Dragging a bundled line moves the whole bundle; hold Cmd/Ctrl for one line.",
-      "Moves snap to half a station step and onto straight lines; hold Alt to move freely.",
+      "Moves snap to half a station step, onto straight lines and onto other sections' edges; hold Alt to move freely.",
       "Shift-click or Shift-drag to select several; arrow keys nudge the selection.",
       "Click a route for its bends and lane order.",
       "Cmd/Ctrl+Z undoes a hand edit and Cmd/Ctrl+Shift+Z redoes it.",
@@ -3921,18 +3921,16 @@ function alignmentTargets(exclude) {
   return { xs, ys };
 }
 
-// Shift the edges a drag moves (`edges` per axis, as positions after the
-// snapped move) onto the nearest other-section edge within reach; returns the
-// extra shift per axis and the guides to draw.
-function alignEdges(edges, exclude, free) {
-  const out = { dx: 0, dy: 0, guides: [] };
-  if (free) return out;
+// Per axis, the nearest other-section edge within reach of any of `edges`:
+// the shift onto it and the guide to draw, or null.
+function nearestEdges(edges, exclude) {
   const tol = ALIGN_SNAP_PX / Math.max(currentScale(), 0.05);
   const targets = alignmentTargets(exclude);
+  const out = {};
   [
-    ["x", "dx", targets.xs],
-    ["y", "dy", targets.ys],
-  ].forEach(([axis, key, candidates]) => {
+    ["x", targets.xs],
+    ["y", targets.ys],
+  ].forEach(([axis, candidates]) => {
     let best = null;
     edges[axis].forEach((v) =>
       candidates.forEach((t) => {
@@ -3941,12 +3939,33 @@ function alignEdges(edges, exclude, free) {
           best = { d, t };
       }),
     );
-    if (best) {
-      out[key] = best.d;
-      out.guides.push({ axis, v: best.t.v, box: best.t.box });
-    }
+    out[axis] = best && {
+      d: best.d,
+      guide: { axis, v: best.t.v, box: best.t.box },
+    };
   });
   return out;
+}
+
+// The delta a drag ends on, per axis: its moving edges (`edgesAt(delta)`)
+// lock onto another section's edge within reach of where the cursor puts
+// them, else of where the grid snap puts them, else take the snap. Reaching
+// from the cursor lets an edge meet one that sits off its own snap grid.
+function alignedDelta(edgesAt, raw, snapped, exclude, free) {
+  const delta = snapped.slice();
+  const guides = [];
+  if (free) return { delta, guides };
+  const fromCursor = nearestEdges(edgesAt(raw), exclude);
+  const fromSnap = nearestEdges(edgesAt(snapped), exclude);
+  ["x", "y"].forEach((axis, k) => {
+    const [base, hit] = fromCursor[axis]
+      ? [raw, fromCursor[axis]]
+      : [snapped, fromSnap[axis]];
+    if (!hit) return;
+    delta[k] = round2(base[k] + hit.d);
+    guides.push(hit.guide);
+  });
+  return { delta, guides };
 }
 
 function boxEdges(b) {
@@ -3969,33 +3988,31 @@ function dragResult(drag, p) {
       return groupMove(drag, rawDx, rawDy, free);
     case "section-resize": {
       const b = sectionBox(drag.id);
-      const snapped = resizedBox(
-        b,
-        drag.edge,
-        snapDelta(rawDx, "x", free),
-        snapDelta(rawDy, "y", free),
-      );
-      const moving = {
-        x: [
-          drag.edge.includes("w") ? snapped.x : null,
-          drag.edge.includes("e") ? snapped.x + snapped.w : null,
-        ].filter((v) => v !== null),
-        y: [
-          drag.edge.includes("n") ? snapped.y : null,
-          drag.edge.includes("s") ? snapped.y + snapped.h : null,
-        ].filter((v) => v !== null),
+      const movingEdges = ([dx, dy]) => {
+        const r = resizedBox(b, drag.edge, dx, dy);
+        return {
+          x: [
+            drag.edge.includes("w") ? r.x : null,
+            drag.edge.includes("e") ? r.x + r.w : null,
+          ].filter((v) => v !== null),
+          y: [
+            drag.edge.includes("n") ? r.y : null,
+            drag.edge.includes("s") ? r.y + r.h : null,
+          ].filter((v) => v !== null),
+        };
       };
-      const align = alignEdges(moving, new Set([drag.id]), free);
-      const box = resizedBox(
-        snapped,
-        drag.edge,
-        drag.edge.includes("w") || drag.edge.includes("e") ? align.dx : 0,
-        drag.edge.includes("n") || drag.edge.includes("s") ? align.dy : 0,
+      const { delta, guides } = alignedDelta(
+        movingEdges,
+        [round2(rawDx), round2(rawDy)],
+        [snapDelta(rawDx, "x", free), snapDelta(rawDy, "y", free)],
+        new Set([drag.id]),
+        free,
       );
+      const box = resizedBox(b, drag.edge, delta[0], delta[1]);
       return {
         gestures: [{ op: "section_bbox", section: drag.id, after: box }],
         boxes: [box],
-        guides: align.guides,
+        guides,
       };
     }
     case "segment": {
@@ -4087,16 +4104,24 @@ function groupMove(drag, rawDx, rawDy, free) {
   let guides = straight.guides;
   const sections = group.filter((s) => s.kind === "section");
   if (sections.length) {
-    const edges = { x: [], y: [] };
-    sections.forEach((s) => {
-      const b = sectionBox(s.id);
-      const moved = boxEdges({ ...b, x: b.x + dx, y: b.y + dy });
-      if (!straight.claimed.x) edges.x.push(...moved.x);
-      if (!straight.claimed.y) edges.y.push(...moved.y);
-    });
-    const align = alignEdges(edges, new Set(sections.map((s) => s.id)), free);
-    dx = round2(dx + align.dx);
-    dy = round2(dy + align.dy);
+    const movedEdges = ([mx, my]) => {
+      const edges = { x: [], y: [] };
+      sections.forEach((s) => {
+        const b = sectionBox(s.id);
+        const moved = boxEdges({ ...b, x: b.x + mx, y: b.y + my });
+        if (!straight.claimed.x) edges.x.push(...moved.x);
+        if (!straight.claimed.y) edges.y.push(...moved.y);
+      });
+      return edges;
+    };
+    const align = alignedDelta(
+      movedEdges,
+      [round2(rawDx), round2(rawDy)],
+      [dx, dy],
+      new Set(sections.map((s) => s.id)),
+      free,
+    );
+    [dx, dy] = align.delta;
     guides = guides.concat(align.guides);
   }
   return moveGestures(group, dx, dy, guides);
