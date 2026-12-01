@@ -5,10 +5,7 @@ from __future__ import annotations
 import re
 import textwrap
 import xml.etree.ElementTree as ET
-from dataclasses import replace
 from pathlib import Path
-
-from nf_metro.render.style import Theme
 
 ROOT = Path(__file__).resolve().parents[1]
 RNASEQ = ROOT / "examples" / "rnaseq_sections.mmd"
@@ -22,11 +19,6 @@ MMD = textwrap.dedent("""\
         b -->|main| c
         b -->|alt| d
 """)
-
-
-def unbound(theme: Theme) -> Theme:
-    """*theme* without the per-map line colour context ``resolve_theme`` adds."""
-    return replace(theme, pinned_line_colors=())
 
 
 def uncoloured(text: str) -> str:

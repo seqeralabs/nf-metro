@@ -6,7 +6,7 @@ import re
 
 import pytest
 from click.testing import CliRunner
-from theme_helpers import MMD, ROOT, unbound, write
+from theme_helpers import MMD, ROOT, write
 
 from nf_metro.api import prepare_graph, render_string
 from nf_metro.cli import cli
@@ -35,9 +35,9 @@ _TUBE = resolve_stack("london-tube")
 
 def test_a_bound_stack_resolves_to_the_registered_objects():
     graph = parse_metro_mermaid(MMD)
-    assert unbound(resolve_theme(graph, mode="dark")) == DEFAULT_DARK_THEME
+    assert resolve_theme(graph, mode="dark") is DEFAULT_DARK_THEME
     bound_stack(graph, "seqera")
-    assert unbound(resolve_theme(graph, mode="light")) == SEQERA_LIGHT_THEME
+    assert resolve_theme(graph, mode="light") is SEQERA_LIGHT_THEME
 
 
 def test_the_registry_holds_every_built_in():

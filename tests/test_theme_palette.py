@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import textwrap
 import xml.etree.ElementTree as ET
-from dataclasses import replace
 
 import pytest
 from theme_helpers import SVG_NS, write
@@ -183,13 +182,15 @@ def test_an_unrecognised_colour_in_a_pair_warns_and_is_kept():
 
 
 def test_extra_colours_steer_clear_of_pinned_colours():
-    wmata = resolve_stack("washington-metro")
-    free = parse_metro_mermaid(_many_lines(8, pin=None))
-    extra = line_color_pair(wmata.light, free.lines["l7"])[0]
-    pinned = parse_metro_mermaid(_many_lines(8, pin=None))
-    pinned.lines["l0"].color = extra
-    theme = replace(wmata.light, pinned_line_colors=(extra,))
-    assert line_color_pair(theme, pinned.lines["l7"])[0] != extra
+    wmata = resolve_stack("washington-metro").light
+    text = _many_lines(8)
+    extra = line_color_pair(wmata, parse_metro_mermaid(text).lines["l7"])[0]
+    pinned_text = text.replace(
+        "%%metro line: l0 | L0", f"%%metro line: l0 | L0 | {extra}"
+    )
+    graph = parse_metro_mermaid(pinned_text)
+    assert graph.lines["l0"].color == extra
+    assert line_color_pair(wmata, graph.lines["l7"])[0] != extra
 
 
 def test_pair_lines_render_concrete_colours_in_png_and_html():
@@ -262,12 +263,39 @@ def test_each_mode_bakes_its_own_palette(tmp_path):
         assert strokes == colours
 
 
-def test_a_palette_set_for_one_mode_leaves_the_other_with_the_base_palette(tmp_path):
+def test_a_palette_set_for_one_mode_derives_the_other(tmp_path):
+    from nf_metro.render.palette import contrast_ratio
+
     theme = resolve_stack(
-        _palette_theme(tmp_path, 'light:\n  line_colors: ["#abcdef"]\n')
+        _palette_theme(tmp_path, 'light:\n  line_colors: ["#abcdef", "#223344"]\n')
     )
+    lines = list(parse_metro_mermaid(UNCOLOURED).lines.values())
+    first, second = (line_color_pair(theme.light, ln) for ln in lines)
+    assert first[0] == "#abcdef"
+    assert first[1] == "#abcdef"
+    assert second[0] == "#223344"
+    assert second[1] != "#223344"
+    assert contrast_ratio(second[1], theme.dark.background_fill) >= 3.0
+
+
+def test_a_top_level_palette_serves_both_modes(tmp_path):
+    theme = resolve_stack(_palette_theme(tmp_path, 'line_colors: ["#abcdef"]\n'))
     line = parse_metro_mermaid(UNCOLOURED).lines["main"]
-    assert line_color_pair(theme.light, line) == ("#abcdef", "#2db572")
+    assert line_color_pair(theme.light, line) == ("#abcdef", "#abcdef")
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_an_empty_palette_still_gives_distinct_readable_colours(tmp_path, mode):
+    from nf_metro.render.palette import contrast_ratio
+
+    theme = resolve_stack(_palette_theme(tmp_path, "line_colors: []\n"))
+    chosen = getattr(theme, mode)
+    graph = parse_metro_mermaid(_many_lines(5))
+    pairs = [line_color_pair(chosen, ln) for ln in graph.lines.values()]
+    picks = [pair[0 if mode == "light" else 1] for pair in pairs]
+    assert len(set(picks)) == 5
+    for colour in picks:
+        assert contrast_ratio(colour, chosen.background_fill) >= 3.0
 
 
 def test_lines_whose_palettes_differ_follow_the_viewer_mode(tmp_path):

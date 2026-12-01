@@ -9,7 +9,6 @@ dark theme, and the stack's layout options. See :mod:`nf_metro.themes.stack`.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -193,15 +192,7 @@ def resolve_mode(mode: str | None, graph: MetroGraph) -> str:
 
 def resolve_theme(graph: MetroGraph, mode: str | None = None) -> Theme:
     """The theme *graph*'s bound stack bakes in *mode* (see :func:`resolve_mode`)."""
-    theme = bound_stack(graph).for_mode(resolve_mode(mode, graph))
-    pinned = tuple(
-        color
-        for line in graph.lines.values()
-        if line.color is not None
-        for color in (line.color, line.dark_color)
-        if color is not None
-    )
-    return replace(theme, pinned_line_colors=pinned)
+    return bound_stack(graph).for_mode(resolve_mode(mode, graph))
 
 
 # Concrete themes for callers without a graph, resolved on first use.

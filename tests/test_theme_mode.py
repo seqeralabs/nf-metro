@@ -6,7 +6,6 @@ a single global default for every brand alike.
 """
 
 import pytest
-from theme_helpers import unbound
 
 from nf_metro.api import resolve_theme
 from nf_metro.parser.mermaid import parse_metro_mermaid
@@ -65,17 +64,15 @@ def test_brands_share_one_default_mode_not_a_per_brand_one():
     ],
 )
 def test_brand_and_mode_combine_independently(style, mode, expected):
-    assert unbound(resolve_theme(_graph(style=style), mode=mode)) == expected
+    assert resolve_theme(_graph(style=style), mode=mode) is expected
 
 
 def test_explicit_mode_arg_overrides_directive():
-    assert (
-        unbound(resolve_theme(_graph(mode="dark"), mode="light")) == DEFAULT_LIGHT_THEME
-    )
+    assert resolve_theme(_graph(mode="dark"), mode="light") is DEFAULT_LIGHT_THEME
 
 
 def test_directive_mode_used_when_no_arg():
-    assert unbound(resolve_theme(_graph("seqera", mode="light"))) == SEQERA_LIGHT_THEME
+    assert resolve_theme(_graph("seqera", mode="light")) is SEQERA_LIGHT_THEME
 
 
 # ---------------------------------------------------------------------------

@@ -179,6 +179,9 @@ class MetroLine:
     # ``line_colors``; layout may reorder ``MetroGraph.lines``, this never.
     palette_index: int = 0
     dark_color: str | None = None
+    # The colours every line of the map pins, which generated palette extras
+    # steer clear of; kept current by ``MetroGraph.add_line``.
+    map_pins: tuple[str, ...] = ()
 
     @property
     def pinned(self) -> bool:
@@ -948,6 +951,15 @@ class MetroGraph:
         known = self.lines.get(line.id)
         line.palette_index = known.palette_index if known else len(self.lines)
         self.lines[line.id] = line
+        pins = tuple(
+            c
+            for peer in self.lines.values()
+            if peer.color is not None
+            for c in (peer.color, peer.dark_color)
+            if c is not None
+        )
+        for peer in self.lines.values():
+            peer.map_pins = pins
 
     def default_inactive_line_ids(self) -> frozenset[str]:
         """Line IDs the map declares inactive via the ``line:`` directive.
