@@ -254,7 +254,7 @@ def pinned_colors_note(graph: MetroGraph) -> str | None:
     lines whose pinned color is not the one the theme's palette gives that line
     by declaration order. It is ``None`` when there are none, when the theme
     cannot be resolved, or when the theme's light palette is the ``default``
-    theme's, where a pinned color has always been kept.
+    theme's, where pinned colors are kept by design.
     """
     from nf_metro.render.palette import palette_color_pair
 

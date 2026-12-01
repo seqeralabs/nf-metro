@@ -157,34 +157,28 @@ def extended_palette(
     return palette + _extras(palette, background, avoid, block)[:need]
 
 
-def _lighten_to(color: str, background: str) -> str:
-    """*color* lightened, keeping its hue, until it reaches 3:1 against
-    *background*."""
+@lru_cache(maxsize=1024)
+def _shift_to(color: str, background: str, step: float) -> str:
+    """*color* moved in lightness by *step* per iteration, keeping its hue,
+    until it reaches 3:1 against *background*."""
     rgb, bg = _rgb(color), _rgb(background)
     if rgb is None or bg is None or _contrast(rgb, bg) >= _MIN_CONTRAST:
         return color
     hue, lightness, saturation = colorsys.rgb_to_hls(*rgb)
-    while lightness < 1.0:
-        lightness = min(1.0, lightness + 0.01)
+    while 0.0 < lightness < 1.0:
+        lightness = min(1.0, max(0.0, lightness + step))
         candidate = colorsys.hls_to_rgb(hue, lightness, saturation)
         if _contrast(candidate, bg) >= _MIN_CONTRAST:
             return _hex(candidate)
     return _hex(colorsys.hls_to_rgb(hue, lightness, saturation))
+
+
+def _lighten_to(color: str, background: str) -> str:
+    return _shift_to(color, background, 0.01)
 
 
 def _darken_to(color: str, background: str) -> str:
-    """*color* darkened, keeping its hue, until it reaches 3:1 against
-    *background*."""
-    rgb, bg = _rgb(color), _rgb(background)
-    if rgb is None or bg is None or _contrast(rgb, bg) >= _MIN_CONTRAST:
-        return color
-    hue, lightness, saturation = colorsys.rgb_to_hls(*rgb)
-    while lightness > 0.0:
-        lightness = max(0.0, lightness - 0.01)
-        candidate = colorsys.hls_to_rgb(hue, lightness, saturation)
-        if _contrast(candidate, bg) >= _MIN_CONTRAST:
-            return _hex(candidate)
-    return _hex(colorsys.hls_to_rgb(hue, lightness, saturation))
+    return _shift_to(color, background, -0.01)
 
 
 def color_pair(theme: Theme, name: str) -> tuple[str, str]:
