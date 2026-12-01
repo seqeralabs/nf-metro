@@ -15,58 +15,55 @@ history.
 
 ## [Unreleased]
 
-### Breaking changes
+### Fixed
 
-- **Line colors: the map's own color now beats the theme's palette.** A line
-  whose `%%metro line: id | name | #hex` names a color keeps it under every
-  theme. A line with no color takes the theme palette by declaration order, and
-  pinning one line does not shift the others within the palette (generated
-  colors past the palette's end avoid pinned colors, so they can change).
-  Previously a theme with a
-  `line_colors` palette replaced the colors in `%%metro line:`. To migrate,
-  remove the color from every line that should follow the theme. The old
-  recipe of stacking a theme file with `line_colors: []` to keep the map's
-  colors is gone, because the map's colors now always win.
-- 3.1.0 replaced the hex colors of maps under a theme with its own palette (for
-  example `seqera`) with the theme's colors. 4.0 restores the behavior those
-  maps had before: the colors a map writes are kept. `nf-metro validate` prints
-  a note listing lines whose own color differs from the theme's palette; it does
-  not count towards `--strict`.
-- `nf-metro convert` emits `%%metro line: id | name` with no color, so converted
-  maps take the theme's palette. `LINE_COLORS` is no longer exported from
-  `nf_metro.convert`.
-- The CSS class that lets a line follow the viewer's light or dark mode is now
-  named after the line id (`nf-metro-line-paint-<id>-stroke`) instead of its
-  palette index.
-- Pinned colors below 3:1 on the dark background are lightened in dark mode, so
-  a dark render of an existing map can differ slightly from before.
-- A theme with an empty `line_colors` list gives distinct, readable generated
-  colors to uncolored lines instead of one grey, and a palette set under
-  `light:` or `dark:` alone also serves the other mode, lightened to 3:1, unless
-  that mode sets its own. This changes the colors of such custom themes.
-- Reordering the `%%metro line:` directives changes the theme colors of
-  uncolored lines, because declaration order picks the palette color. Legend
-  codes follow the same order.
+- **A color written in a `%%metro line:` directive wins over the theme
+  palette.** A line that names a color keeps it under every theme, and a line
+  with no color takes the theme's palette by declaration order. This restores
+  the behavior of 2.x: 3.0.0 let a theme's `line_colors` override a map's own
+  colors (`london-tube` and the other palette themes), and 3.1.0 did the same
+  for `seqera`. Lines that pin a color still count for their place in the
+  palette, so pinning one line does not shift the others within it. Past the
+  palette's end the generated colors steer clear of pinned colors, so they can
+  change.
+
+### Changed
+
+- In dark mode, a pinned single color below 3:1 contrast on the dark background
+  is lightened to reach it. A `light, dark` pair is used as written.
+- Every built-in theme, including `default` and `transparent`, has a
+  `line_colors` palette. Reordering the `%%metro line:` directives changes the
+  theme colors of lines without a color, and legend codes follow the same order.
+- `nf-metro convert` writes `%%metro line: id | name` with no color, so
+  converted maps take the theme's palette.
+- Stacking a theme file with `line_colors: []` no longer restores a map's
+  colors, because a pinned color is always kept. Lines without a color get
+  generated, distinct colors instead of one grey.
+- A palette set under `light:` or `dark:` alone also serves the other mode: the
+  dark palette is the light one lightened to 3:1, and the light palette is the
+  dark one darkened to 3:1.
+- Internal: SVG paint classes are named after the line id
+  (`nf-metro-line-paint-<id>-stroke`) instead of its palette index,
+  `LINE_COLORS` is no longer exported from `nf_metro.convert`, and
+  `MetroLine.color` is `str | None` with a `dark_color` and a `pinned` property.
 
 ### Added
 
-- `%%metro theme:` is the documented spelling of the theme directive.
-  `%%metro style:` still works, with no warning, and takes the same value,
-  including a comma-separated stack of theme files. The CLI default text, docs and playground
-  say `theme`.
+- The color field of `%%metro line:` is optional and takes a light and dark pair
+  (`#0570b0, #7ab8e6` or `light-dark(#0570b0, #7ab8e6)`).
 - Fields of `%%metro line:` after the name are read by content: `solid`,
   `dashed` or `dotted` is the style, `inactive` is the state, an empty field is
   skipped, and anything else is the color. `id | name | dashed | inactive` is
   valid, and every earlier form parses as before. A misspelt style such as
-  `dashd` is reported as a bad color field.
-- `nf-metro info` reports the resolved light and dark color of every line and
-  whether it is pinned, and keeps working when the map's theme file is missing,
-  with the colors left unresolved and a warning.
-- The color field of `%%metro line:` is optional and takes a light and dark pair
-  (`#0570b0, #7ab8e6` or `light-dark(#0570b0, #7ab8e6)`). A single color is the
-  light color; its dark color is lightened to reach 3:1 on the dark background
-  where it needs to be.
-- Every built-in theme, including `default` and `transparent`, has a palette.
+  `dashd` is reported as a bad color field, and the line follows the theme.
+- `%%metro theme:` is the documented spelling of the theme directive.
+  `%%metro style:` still works, with no warning, and takes the same value,
+  including a comma-separated stack of theme files.
+- `nf-metro validate` prints a note listing lines whose own color differs from
+  the theme's palette. It does not count towards `--strict`.
+- `nf-metro info` reports each line's resolved light and dark color and whether
+  it is pinned, and keeps working when the map's theme file is missing, with the
+  colors left unresolved and a warning.
 - Playground: choosing a swatch color pins it, and a swatch action returns a
   line to the theme's color. Pinning a color can change the generated colors of
   lines past the palette's end.

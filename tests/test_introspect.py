@@ -466,3 +466,38 @@ def test_info_survives_a_missing_theme_file_and_says_colours_are_unresolved():
     colours = {ln["id"]: ln["color"] for ln in info["lines"]}
     assert colours == {"a": None, "b": "#123456"}
     assert any("not resolved from the theme" in w for w in info["warnings"])
+
+
+_THEMED_MAP = (
+    "%%metro theme: seqera\n"
+    "%%metro line: a | A\n"
+    "%%metro line: b | B | #123456\n"
+    "graph LR\n  n1[N1] -->|a,b| n2[N2]\n"
+)
+
+
+def _info_cli(tmp_path: Path, *args: str) -> str:
+    from click.testing import CliRunner
+
+    from nf_metro.cli import cli
+
+    path = tmp_path / "m.mmd"
+    path.write_text(_THEMED_MAP)
+    result = CliRunner().invoke(cli, ["info", str(path), *args])
+    assert result.exit_code == 0, result.output
+    return result.stdout
+
+
+def test_info_json_resolves_uncoloured_lines_from_the_theme(tmp_path: Path) -> None:
+    lines = {ln["id"]: ln for ln in json.loads(_info_cli(tmp_path, "--json"))["lines"]}
+    assert (lines["a"]["color"], lines["a"]["pinned"]) == ("#31C9AC", False)
+    assert lines["a"]["dark_color"] == "#31C9AC"
+    assert (lines["b"]["color"], lines["b"]["pinned"]) == ("#123456", True)
+    assert lines["b"]["dark_color"]
+
+
+def test_info_text_shows_the_resolved_colour_of_every_line(tmp_path: Path) -> None:
+    text = _info_cli(tmp_path)
+    assert "#31C9AC" in text
+    assert "#123456" in text
+    assert "null" not in text.split("sections:")[0].split("lines:")[1]

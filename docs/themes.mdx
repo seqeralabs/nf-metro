@@ -212,8 +212,8 @@ Set `line_colors` at the top level for both palettes, or under `light:` and `dar
 
 ### Following the theme
 
-The way to get a theme's colors is to leave the color off the line.
-A line that names a color never changes with the theme, so remove the color from every line that should follow it.
+A color written in a map is kept under every theme, and leaving it off makes the line follow the theme.
+To have a line follow the theme, remove its color.
 
 Declaration order drives the palette.
 Reordering the `%%metro line:` directives, or adding one in the middle, changes the theme colors of the lines that have none, and a line that pins a color keeps its place in the order.
