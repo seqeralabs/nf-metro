@@ -15,6 +15,10 @@ history.
 
 ## [Unreleased]
 
+---
+
+## [3.2.0] — 2026-12-01
+
 ### Fixed
 
 - **A color written in a `%%metro line:` directive wins over the theme
@@ -28,6 +32,16 @@ history.
   change.
   If your map sets a color on every line and you want a theme's colors, remove
   the colors from the lines.
+
+- **Hand edits: lines between sections follow the boxes beside them.** Moving or
+  resizing a section re-centres the corridors in its gaps and keeps them clear
+  of its edges; a box grown over a corridor pushes it out. Dragging the run off
+  a hidden fork junction leaves the junction in place, a dragged bundle keeps
+  its lane order through every turn, a run can be dragged past its corners, and
+  a step of more than a row between sections is a riser.
+- **Hand edits: Fit canvas works on the drawn coordinates.** Drags, **Reset**
+  and the section position panel land where they should after a fit, and
+  nothing is clipped off the top. A node can be dropped onto another one.
 
 ### Changed
 
@@ -48,6 +62,10 @@ history.
   (`nf-metro-line-paint-<id>-stroke`) instead of its palette index,
   `LINE_COLORS` is no longer exported from `nf_metro.convert`, and
   `MetroLine.color` is `str | None` with a `dark_color` and a `pinned` property.
+- Free edit: **Fit canvas** trims the canvas once and stores the window the SVG
+  shows (`fit_canvas` `{x, y, w, h}`), which then grows to keep the map in view.
+  A map saved with `fit_canvas: true` refits on every render and draws as
+  before.
 
 ### Added
 
@@ -78,6 +96,10 @@ history.
 - Playground: a hint beside the theme selector counts the lines that have their
   own colors, with a **Use theme colors for all lines** button that removes
   them in one undoable edit.
+- The manifest carries a fitted canvas's `viewBox` origin as optional top-level
+  `x` and `y` (0 when absent), and `overlay_svg()` uses them.
+- Playground: **↺ Reset all** in the **Line colours** header returns every line
+  to the theme's color.
 
 ---
 
