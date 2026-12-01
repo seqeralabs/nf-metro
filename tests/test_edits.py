@@ -272,6 +272,10 @@ ORIENTATIONS = {
 CORRIDOR = [(0.0, 0.0), (30.0, 0.0), (30.0, 250.0), (800.0, 250.0), (800.0, 0.0)]
 
 
+def _flat(points):
+    return [c for p in points for c in p]
+
+
 def _oriented_move(name, points, dy):
     turn = ORIENTATIONS[name]
     pts = [turn(p) for p in points]
@@ -284,7 +288,7 @@ def test_an_end_moved_close_to_the_run_beyond_its_climb_joins_that_run(name):
     turn = ORIENTATIONS[name]
     _, moved = _oriented_move(name, CORRIDOR, 245.0)
     expected = [turn(p) for p in [(0.0, 245.0), (800.0, 245.0), (800.0, 0.0)]]
-    assert moved == pytest.approx(expected)
+    assert _flat(moved) == pytest.approx(_flat(expected))
 
 
 @pytest.mark.parametrize("name", ORIENTATIONS)
@@ -292,7 +296,7 @@ def test_an_end_moved_part_way_down_a_long_climb_keeps_the_climb(name):
     turn = ORIENTATIONS[name]
     _, moved = _oriented_move(name, CORRIDOR, 100.0)
     expected = [turn(p) for p in [(0.0, 100.0), (30.0, 100.0), (30.0, 250.0)]]
-    assert moved[:3] == pytest.approx(expected)
+    assert _flat(moved[:3]) == pytest.approx(_flat(expected))
 
 
 def test_levelling_the_floor_of_a_u_straightens_the_line():
@@ -997,10 +1001,6 @@ def test_merged_lane_order_reorders_only_the_lines_both_orders_share(
 TOPOLOGIES = EXAMPLES / "topologies"
 
 
-def _flat(points):
-    return [c for p in points for c in p]
-
-
 def _fixture_plan(name):
     graph = prepare_graph((TOPOLOGIES / name).read_text())
     return editable_engine_plan(graph, resolve_theme(graph, None))
@@ -1134,4 +1134,7 @@ def test_a_run_dragged_past_its_corners_turns_its_risers_round(name):
     off = turn((0.0, 150.0))
     shifted = shifted_segment(u, 2, off, (False, False))
     expected = [(0.0, 0.0), (20.0, 0.0), (20.0, 50.0), (200.0, 50.0), (200.0, 0.0)]
-    assert shifted == pytest.approx([turn(p) for p in [*expected, (220.0, 0.0)]])
+    assert shifted is not None
+    assert _flat(shifted) == pytest.approx(
+        _flat([turn(p) for p in [*expected, (220.0, 0.0)]])
+    )
