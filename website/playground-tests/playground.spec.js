@@ -445,6 +445,49 @@ test("line color swatch rewrites the hex in the editor", async () => {
     .toContain("#123456");
 });
 
+test("a swatch pins an uncoloured line, and reset returns it to the theme", async () => {
+  await openMapSettings();
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro line: a | A\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    ),
+  );
+  const swatch =
+    '#line-colors label[title="A (theme colour)"] input[type="color"]';
+  await expect(page.locator(swatch)).toBeVisible();
+  await page.evaluate((selector) => {
+    const input = document.querySelector(selector);
+    input.value = "#123456";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, swatch);
+  await expect
+    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
+    .toContain("%%metro line: a | A | #123456");
+  await page
+    .locator('#line-colors .swatch-item[data-line-id="a"] .swatch-reset')
+    .click();
+  await expect
+    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
+    .toContain("%%metro line: a | A\n");
+});
+
+test("the theme line colours checkbox writes the line_colors directive", async () => {
+  await openMapSettings();
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro line: a | A | #123456\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    ),
+  );
+  await page.locator("#opt-theme-line-colors").check();
+  await expect
+    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
+    .toContain("%%metro line_colors: theme");
+  await page.locator("#opt-theme-line-colors").uncheck();
+  await expect
+    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
+    .not.toContain("line_colors");
+});
+
 test("syntax error surfaces inline and keeps the last good render", async () => {
   const valid =
     "%%metro line: a | A | #f00\n" +
