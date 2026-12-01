@@ -1424,7 +1424,7 @@ def test_render_empty_flag_forces_all_active(tmp_path):
     assert result.exit_code == 0, result.output
     svg = out.read_text()
     assert 'stroke="#ff0000"' in svg
-    assert 'stroke="#0000ff"' in svg
+    assert 'stroke="#6161FF"' in svg
 
 
 def test_render_many_inactive_lines_list(tmp_path):

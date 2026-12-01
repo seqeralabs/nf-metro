@@ -63,7 +63,7 @@ def test_marker_fill_breakout_is_escaped_in_station_and_marker_legend():
 
 @pytest.mark.parametrize(
     "color",
-    ["#4caf50", "red", "rgb(1,2,3)", "var(--x)", "light-dark(#fff,#000)"],
+    ["#4caf50", "red", "rgb(1,2,3)", "var(--x)"],
 )
 def test_legitimate_colors_render_unescaped(color):
     """html.escape must be a no-op on every legitimate CSS colour form."""

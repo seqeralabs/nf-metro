@@ -18,9 +18,13 @@ from nf_metro.render.constants import (
     effective_line_color,
     station_is_muted,
 )
+from nf_metro.render.palette import line_color
 from nf_metro.render.plan import FrozenRecord, freeze_render_value
 from nf_metro.render.svg import _muted_line_theme, render_svg
 from nf_metro.themes import DEFAULT_DARK_THEME, resolve_theme
+
+# #0000ff, lightened to 3:1 on the default dark background the SVG bakes.
+_DARK_BLUE = "#6161FF"
 
 MUTED = DEFAULT_DARK_THEME.muted_line_color
 
@@ -92,7 +96,9 @@ def test_effective_line_color_mutes_inactive_only():
     b = graph.lines["b"]
     inactive = frozenset({"a"})
     assert effective_line_color(a, DEFAULT_DARK_THEME, inactive) == MUTED
-    assert effective_line_color(b, DEFAULT_DARK_THEME, inactive) == b.color
+    assert effective_line_color(b, DEFAULT_DARK_THEME, inactive) == line_color(
+        DEFAULT_DARK_THEME, b
+    )
     assert (
         effective_line_color(None, DEFAULT_DARK_THEME, inactive) == FALLBACK_LINE_COLOR
     )
@@ -392,7 +398,7 @@ def test_cli_empty_override_forces_all_active():
         DECLARED_INACTIVE_MAP, config=RenderConfig(inactive_line_ids=frozenset())
     )
     assert 'stroke="#ff0000"' in svg
-    assert 'stroke="#0000ff"' in svg
+    assert f'stroke="{_DARK_BLUE}"' in svg
     rects = _rects_by_station(svg)
     assert MUTED not in rects["x"]
     assert MUTED not in rects["z"]
@@ -549,7 +555,7 @@ def test_render_svg_empty_override_forces_all_active():
     theme = resolve_theme(graph)
     svg = render_svg(graph, theme, inactive_line_ids=frozenset())
     assert 'stroke="#ff0000"' in svg
-    assert 'stroke="#0000ff"' in svg
+    assert f'stroke="{_DARK_BLUE}"' in svg
     rects = _rects_by_station(svg)
     assert theme.muted_line_color not in rects["x"]
     assert theme.muted_line_color not in rects["z"]
