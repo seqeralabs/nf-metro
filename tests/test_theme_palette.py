@@ -597,9 +597,13 @@ def test_validate_notes_pinned_colours_that_differ_from_the_palette(tmp_path):
     for theme in ("seqera", "london-tube"):
         result = _validate(tmp_path, f"%%metro theme: {theme}\n" + PINNED_THREE)
         assert result.exit_code == 0, result.output
-        assert "a, b, c keep their own colors" in result.output
-        assert "take priority" in result.output
-        assert "Leave the color off" in result.output
+        output = " ".join(result.output.replace("│", " ").split())
+        assert (
+            "a, b, c keep their own colors, so the theme's colors do not apply"
+            in output
+        )
+        assert "Remove the colors from the lines to follow the theme" in output
+        assert "#using-a-theme-with-an-older-map" in output
 
 
 def test_validate_note_uses_the_singular_for_one_line(tmp_path):
@@ -607,8 +611,9 @@ def test_validate_note_uses_the_singular_for_one_line(tmp_path):
         "%%metro theme: seqera\n%%metro line: qc | QC | #111111\n"
         "%%metro line: b | B\ngraph LR\n    s -->|qc,b| t\n"
     )
-    output = _validate(tmp_path, text).output
-    assert "qc keeps its own color, which takes priority" in output
+    output = " ".join(_validate(tmp_path, text).output.replace("│", " ").split())
+    assert "qc keeps its own color, so the theme's color does not apply to it" in output
+    assert "Remove the color from the line to follow the theme" in output
 
 
 def test_validate_note_lists_only_the_lines_that_differ(tmp_path):

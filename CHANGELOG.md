@@ -26,6 +26,8 @@ history.
   palette, so pinning one line does not shift the others within it. Past the
   palette's end the generated colors steer clear of pinned colors, so they can
   change.
+  If your map sets a color on every line and you want a theme's colors, remove
+  the colors from the lines.
 
 ### Changed
 
@@ -67,6 +69,9 @@ history.
 - Playground: choosing a swatch color pins it, and a swatch action returns a
   line to the theme's color. Pinning a color can change the generated colors of
   lines past the palette's end.
+- Playground: a hint beside the theme selector counts the lines that have their
+  own colors, with a **Use theme colors for all lines** button that removes
+  them in one undoable edit.
 
 ---
 

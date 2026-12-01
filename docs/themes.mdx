@@ -32,6 +32,8 @@ The order of precedence is: a command-line flag, then a `%%metro` directive in t
 
 ## Using a theme
 
+A color written on a line of the map is kept under every theme. To use a theme's colors with an older map, see [Using a theme with an older map](#using-a-theme-with-an-older-map).
+
 Set the theme in the map, or on the command line:
 
 ```text
@@ -169,6 +171,34 @@ One rule decides a line's color: **a color you write is kept under any theme; le
 `qc` is `#2dd4bf` whatever the theme, and `align` takes its color from the theme's palette.
 `nf-metro validate` prints a note listing the lines whose own color differs from what the theme's palette would give them, so a hand-written map can see where it overrides the theme.
 The note does not count towards `--strict`.
+
+### Using a theme with an older map
+
+Older maps set a color on every line.
+A color written in a map always wins, whatever the theme, so such a map keeps its own colors under every theme.
+To take a theme's colors, remove the color from the lines.
+
+```text title="Before: every line has its own color"
+%%metro theme: london-tube
+%%metro line: star   | STAR alignment | #2db572
+%%metro line: salmon | Salmon         | #ff8c00 | dashed
+```
+
+```text title="After: the lines follow the theme"
+%%metro theme: london-tube
+%%metro line: star   | STAR alignment
+%%metro line: salmon | Salmon         | dashed
+```
+
+The style and `inactive` fields stay where they are.
+This command removes the color from every `%%metro line:` line of a file, including `light, dark` pairs and lines with a style or `inactive` after the color:
+
+```bash
+perl -i -pe 'if (/^(\s*%%metro line:)(.*)$/) { my ($h,$r)=($1,$2); my @f=split /\|/,$r,-1; for my $i (2..$#f) { (my $t=$f[$i])=~s/^\s+|\s+$//g; if ($t ne "" && $t !~ /^(solid|dashed|dotted|inactive)$/i) { splice @f,$i,1; last } } $_=$h.join("|",@f); s/\s+$//; $_.="\n" }' pipeline.mmd
+```
+
+In the [playground](/nf-metro/playground/), the **Use theme colors for all lines** button next to the theme selector does the same to the map in the editor.
+`nf-metro validate` prints a note when a map's own colors keep a theme's colors from applying.
 
 In order:
 

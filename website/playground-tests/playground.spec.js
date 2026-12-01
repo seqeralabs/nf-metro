@@ -474,6 +474,36 @@ test("a swatch pins an uncoloured line, and reset returns it to the theme", asyn
     .toContain("%%metro line: a | A\n");
 });
 
+test("a hint counts the lines with their own colours and the button hands them to the theme", async () => {
+  await openMapSettings();
+  const hint = page.locator("#pinned-colors-hint");
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro line: a | A\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
+    ),
+  );
+  await expect(hint).toBeHidden();
+
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(
+      "%%metro line: a | A | #123456 | dashed\n" +
+        "%%metro line: b | B | #0570b0, #7ab8e6 | inactive\n" +
+        "%%metro line: c | C\n" +
+        "graph LR\n  n1[N1] -->|a,b,c| n2[N2]\n",
+    ),
+  );
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText("2 lines have their own colors");
+
+  await page.locator("#btn-theme-colors").click();
+  await expect
+    .poll(async () => page.evaluate(() => window.__nfMetro.getValue()))
+    .toContain(
+      "%%metro line: a | A | dashed\n%%metro line: b | B | inactive\n%%metro line: c | C\n",
+    );
+  await expect(hint).toBeHidden();
+});
+
 test("syntax error surfaces inline and keeps the last good render", async () => {
   const valid =
     "%%metro line: a | A | #f00\n" +

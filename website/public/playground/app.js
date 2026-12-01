@@ -1332,6 +1332,7 @@ function refreshLineColors() {
       box.append(item);
     });
   }
+  refreshPinnedColorsHint(defs.filter((d) => d.pinned).length);
   defs.forEach((def, i) => {
     const item = box.children[i];
     const label = item.firstChild;
@@ -1341,6 +1342,25 @@ function refreshLineColors() {
     if (input !== document.activeElement) input.value = swatchColor(def);
   });
 }
+
+// Shows how many lines keep their own colour, with a button that hands every
+// one of them back to the theme as a single undoable edit.
+function refreshPinnedColorsHint(pinned) {
+  el("pinned-colors-hint").classList.toggle("hidden", pinned === 0);
+  el("pinned-colors-text").textContent =
+    pinned === 1
+      ? "1 line has its own color, so the theme's color does not apply to it."
+      : `${pinned} lines have their own colors, so the theme's colors do not apply to them.`;
+}
+
+const useThemeColorsForAll = asOneEdit(function useThemeColorsForAll() {
+  parseLineDefs()
+    .filter((d) => d.pinned)
+    .forEach((d) =>
+      replaceLine(d.line, rewriteColorField(editor.getLine(d.line), null)),
+    );
+  doRender();
+});
 
 // Rewrite the `%%metro line:` declarations in `order`, each keeping the slot
 // one of them held, as one undo step. With `line_order: definition` (the
@@ -1382,6 +1402,17 @@ function refreshLineOrder() {
   fresh.append(lineOrderControl());
   patchChildren(box, fresh);
   restoreLaneFocus(box);
+}
+
+// *doc* with the colour removed from every `%%metro line:` declaration that
+// has one, so each line follows the theme. Other fields stay where they are.
+function stripLineColors(doc) {
+  return doc
+    .split("\n")
+    .map((line) =>
+      /^\s*%%metro\s+line:/.test(line) ? rewriteColorField(line, null) : line,
+    )
+    .join("\n");
 }
 
 // *text*, a `%%metro line:` declaration, with its colour set to *hex*, or
@@ -5994,6 +6025,7 @@ function wireControls() {
         showMobileView(button.dataset.view),
       ),
     );
+  el("btn-theme-colors").addEventListener("click", useThemeColorsForAll);
   el("opt-theme").addEventListener("change", (e) =>
     setThemeDirective(e.target.value),
   );

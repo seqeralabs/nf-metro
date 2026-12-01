@@ -240,6 +240,13 @@ __all__ = [
 ]
 
 
+#: Where the docs explain how to make an older map follow a theme.
+NOTE_DOCS = (
+    "https://seqeralabs.github.io/nf-metro/latest/themes/"
+    "#using-a-theme-with-an-older-map"
+)
+
+
 def pinned_colors_note(graph: MetroGraph) -> str | None:
     """The note for a map whose pinned line colors differ from its theme's palette.
 
@@ -273,12 +280,14 @@ def pinned_colors_note(graph: MetroGraph) -> str | None:
     if not changed:
         return None
     named = ", ".join(changed[:4]) + (", ..." if len(changed) > 4 else "")
-    verb, pronoun, noun = (
-        ("keeps", "its", "color") if len(changed) == 1 else ("keep", "their", "colors")
-    )
-    return (
-        f"line colors: {named} {verb} {pronoun} own {noun}, which "
-        f"{'takes' if len(changed) == 1 else 'take'} priority over the "
-        f"{stack.name!r} theme's palette. Leave the color off a line to make it "
-        "follow the theme."
-    )
+    if len(changed) == 1:
+        claim = (
+            f"{named} keeps its own color, so the theme's color does not apply to "
+            "it. Remove the color from the line to follow the theme."
+        )
+    else:
+        claim = (
+            f"{named} keep their own colors, so the theme's colors do not apply "
+            "to them. Remove the colors from the lines to follow the theme."
+        )
+    return f"line colors: {claim} See 'Using a theme with an older map': {NOTE_DOCS}"
