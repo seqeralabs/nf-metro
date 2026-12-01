@@ -83,8 +83,10 @@ class _Label(NamedTuple):
 
 # A single route renders as one element per metro line; ``metro-direction-*``
 # chevrons (the optional directional markers) also carry ``data-line-id`` but
-# are not the route, so the route class substring gates them out.
-_ROUTE_CLASS = "metro-line-"
+# are not the route, so the route class gates them out. The per-line paint
+# class (``nf-metro-line-paint-<id>-<prop>``) contains the route class text too,
+# and line ids carry no hyphen, so ``paint-`` right after it marks that class.
+_ROUTE_CLASS = re.compile(r"metro-line-(?!paint-)")
 _ELEMENT = re.compile(r"<(path|line)\b([^>]*?)/?>", re.DOTALL)
 _TEXT = re.compile(r"<text\b([^>]*?)>(.*?)</text>", re.DOTALL)
 _TSPAN = re.compile(r"<tspan\b[^>]*>(.*?)</tspan>", re.DOTALL)
@@ -103,7 +105,7 @@ def _route_elements(svg: str) -> Iterator[tuple[str, list[tuple[str, list[float]
     """
     for tag, attrs in _ELEMENT.findall(svg):
         cls = _attr(attrs, "class") or ""
-        if _ROUTE_CLASS not in cls:
+        if not _ROUTE_CLASS.search(cls):
             continue
         line_id = _attr(attrs, "data-line-id") or ""
         if tag == "line":
