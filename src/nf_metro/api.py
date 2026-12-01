@@ -609,6 +609,7 @@ def render_editable(
     """
     from nf_metro.edits import (
         EditsFormatError,
+        FitCanvasEdit,
         apply_edits,
         edit_to_json,
         edits_from_json_list,
@@ -622,6 +623,8 @@ def render_editable(
     if rebase:
         source = changeset if anchor is None else edits_from_json_list(anchor)
         changeset, drifted = rebase_edits(engine_plan, source)
+    if any(isinstance(e, FitCanvasEdit) and e.legacy for e in changeset):
+        changeset = fold_edit(engine_plan, changeset, {"op": FitCanvasEdit.OP})
     gesture_errors: list[str] = []
     for gesture in gestures:
         try:

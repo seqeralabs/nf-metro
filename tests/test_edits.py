@@ -592,14 +592,70 @@ def test_moving_one_station_leaves_other_stations_in_place():
     assert len(places) == len(set(places))
 
 
-def test_a_node_dropped_onto_a_neighbour_is_refused(engine_plan):
-    n1, n2 = engine_plan.graph.stations["n1"], engine_plan.graph.stations["n2"]
-    with pytest.raises(EditsFormatError):
-        fold_edit(
-            engine_plan,
-            (),
-            {"op": "move_station", "station": n1.id, "after": [n2.x, n2.y]},
-        )
+def test_a_node_dropped_onto_a_neighbour_stays_there(engine_plan):
+    n2 = engine_plan.graph.stations["n2"]
+    result = render_editable(
+        engine_plan,
+        [],
+        [{"op": "move_station", "station": "n1", "after": [n2.x, n2.y]}],
+    )
+    assert not result["gesture_errors"]
+    n1 = result["geometry"]["stations"]["n1"]
+    assert (n1["x"], n1["y"]) == pytest.approx((n2.x, n2.y))
+
+
+def _dropped_and_fitted(engine_plan, drop):
+    """Both sections moved down by *drop*, then the canvas fitted."""
+    geo = snapshot_geometry(engine_plan)
+    moves = [
+        {
+            "op": "move_section",
+            "section": sid,
+            "after": [sec["bbox"]["x"], sec["bbox"]["y"] + drop],
+        }
+        for sid, sec in geo["sections"].items()
+    ]
+    return render_editable(
+        engine_plan, [], [*moves, {"op": "fit_canvas", "canvas": "canvas"}]
+    )
+
+
+def test_fitting_the_canvas_records_a_fixed_shift_and_size(engine_plan):
+    fitted = _dropped_and_fitted(engine_plan, 100)
+    canvas = next(e for e in fitted["edits"] if e["op"] == "fit_canvas")
+    assert canvas["after"]["shift"] == pytest.approx([0, -100])
+    engine = snapshot_geometry(engine_plan)["stations"]["n1"]
+    assert fitted["geometry"]["stations"]["n1"]["y"] == pytest.approx(engine["y"])
+    again = render_editable(
+        engine_plan, fitted["edits"], [{"op": "fit_canvas", "canvas": "canvas"}]
+    )
+    assert again["edits"] == fitted["edits"]
+
+
+def test_a_drag_on_a_fitted_canvas_lands_where_it_is_dropped(engine_plan):
+    fitted = _dropped_and_fitted(engine_plan, 100)
+    n1 = fitted["geometry"]["stations"]["n1"]
+    moved = render_editable(
+        engine_plan,
+        fitted["edits"],
+        [{"op": "move_station", "station": "n1", "after": [n1["x"], n1["y"] + 20]}],
+    )
+    drawn = moved["geometry"]["stations"]["n1"]
+    assert (drawn["x"], drawn["y"]) == pytest.approx((n1["x"], n1["y"] + 20))
+    canvas = [e for e in moved["edits"] if e["op"] == "fit_canvas"]
+    assert canvas == [e for e in fitted["edits"] if e["op"] == "fit_canvas"]
+
+
+def test_an_older_fitted_changeset_opens_as_drawn(engine_plan):
+    fitted = _dropped_and_fitted(engine_plan, 100)
+    older = [
+        e if e["op"] != "fit_canvas" else {**e, "before": False, "after": True}
+        for e in fitted["edits"]
+    ]
+    legacy, _ = apply_edits(engine_plan, [edit_from_json(e) for e in older])
+    opened = render_editable(engine_plan, older)
+    assert opened["edits"] == fitted["edits"]
+    assert opened["geometry"] == snapshot_geometry(legacy)
 
 
 def test_trying_another_theme_and_back_restores_the_edits():

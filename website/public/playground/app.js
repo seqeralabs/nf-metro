@@ -1357,6 +1357,7 @@ function refreshLineColors() {
 // one of them back to the theme as a single undoable edit.
 function refreshPinnedColorsHint(pinned) {
   el("pinned-colors-hint").classList.toggle("hidden", pinned === 0);
+  el("btn-reset-line-colors").hidden = pinned === 0;
   el("pinned-colors-text").textContent =
     pinned === 1
       ? "1 line has its own color, so the theme's color does not apply to it."
@@ -3142,18 +3143,12 @@ function geometryEntry(kind, id, geometry = lastGeometry) {
   return table ? table[id] : undefined;
 }
 
-function canvasFitted() {
-  return freeEdits.some((e) => e.op === "fit_canvas" && e.after);
-}
-
 function updateFreeEditStatus() {
   const n = freeEdits.length;
   el("free-edit-count").textContent = plural(n, "hand edit");
   el("btn-free-undo").disabled = !editUndo.length;
   el("btn-free-redo").disabled = !editRedo.length;
   el("btn-free-reset").disabled = !n;
-  const fitted = canvasFitted();
-  el("btn-fit-canvas").setAttribute("aria-pressed", String(fitted));
   el("btn-edits-download").disabled = !n;
   el("btn-save-mmd-raw").disabled = !n;
   el("btn-save-mmd").textContent = n ? "Map + edits" : "Map";
@@ -4999,11 +4994,7 @@ function wireFreeEdit() {
     setEngineView(!engineView),
   );
   el("btn-fit-canvas").addEventListener("click", () =>
-    sendGesture({
-      op: "fit_canvas",
-      canvas: "canvas",
-      after: !canvasFitted(),
-    }),
+    sendGesture({ op: "fit_canvas", canvas: "canvas" }),
   );
   el("btn-fit-sections").addEventListener("click", () => {
     const ids = Object.keys(lastGeometry?.sections || {});
@@ -6037,6 +6028,7 @@ function wireControls() {
       ),
     );
   el("btn-theme-colors").addEventListener("click", useThemeColorsForAll);
+  el("btn-reset-line-colors").addEventListener("click", useThemeColorsForAll);
   el("opt-theme").addEventListener("change", (e) =>
     setThemeDirective(e.target.value),
   );

@@ -9,6 +9,7 @@ from typing import Any
 
 from nf_metro.edits.model import (
     Box,
+    Canvas,
     MoveJunctionEdit,
     MovePortEdit,
     MoveStationEdit,
@@ -200,7 +201,9 @@ def engine_values(plan: RenderPlan) -> dict[tuple[str, str], Any]:
         values[("bundle_order", bid)] = lane_order(plan.route_polylines, members)
     for rid, index in plan.route_index.items():
         values[("route_shape", rid)] = tuple(plan.route_polylines[index])
-    values[("fit_canvas", "canvas")] = False
+    values[("fit_canvas", "canvas")] = Canvas(
+        (0.0, 0.0), (float(plan.svg_width), float(plan.svg_height))
+    )
     return values
 
 
