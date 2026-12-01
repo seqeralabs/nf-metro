@@ -19,7 +19,7 @@ The simplest metro map needs three things.
 
 The example uses four constructs:
 
-- **`%%metro line:`** defines a route as `id | Display Name | #hexcolor`. The color is optional: a line without one takes its theme's palette (see [Line colors](/nf-metro/themes/#line-colors), and [Using a theme with an older map](/nf-metro/themes/#using-a-theme-with-an-older-map)). After the name, each further field is read by what it holds: `solid`, `dashed` or `dotted` is the style, `inactive` grays the line out by default, an empty field is skipped, and anything else is the color.
+- **`%%metro line:`** defines a route as `id | Display Name | #hexcolor`. The color is optional: a line without one takes its theme's palette, which is the `default` theme's when the map names no theme (see [Line colors](/nf-metro/themes/#line-colors), and [Using a theme with an older map](/nf-metro/themes/#using-a-theme-with-an-older-map)). After the name, each further field is read by what it holds: `solid`, `dashed` or `dotted` is the style, `inactive` grays the line out by default, an empty field is skipped, and anything else is the color.
   Every edge must reference one of these IDs.
   A color you write is kept under any theme; leave it off to follow the theme:
 
