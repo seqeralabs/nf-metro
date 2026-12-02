@@ -2149,18 +2149,16 @@ test("dragging a section to an empty grid cell writes one grid directive", async
   );
 });
 
-test("dropping a section on an occupied cell swaps the two", async () => {
+test("dropping a section on an occupied cell pushes the occupant down a row", async () => {
   await loadGridMap();
-  const geo = await geometry();
-  const a = geo.sections.s1.grid;
-  const b = geo.sections.s2.grid;
+  const b = (await geometry()).sections.s2.grid;
   await page.evaluate(
     ([col, row]) => window.__nfMetro.dragSectionToCell("s1", col, row),
     [b.col, b.row],
   );
   const text = await getValue();
   expect(text).toContain(`%%metro grid: s1 | ${b.col},${b.row}`);
-  expect(text).toContain(`%%metro grid: s2 | ${a.col},${a.row}`);
+  expect(text).toContain(`%%metro grid: s2 | ${b.col},${b.row + 1}`);
 });
 
 test("a span drag writes row and column spans, and undo removes it", async () => {
