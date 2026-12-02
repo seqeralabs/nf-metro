@@ -71,8 +71,11 @@ Nobody edits the line by hand; `nf-metro info` counts the edits and `nf-metro ch
   A `<Metro>` embed of a map with edits shows both drawings, on two tabs.
   `editable_engine_plan` never applies them; the playground sends its changeset with each render.
 - **The playground.** Text entering the editor with an edits line (an opened file, a paste, an example, a link) loses the line, and its changeset replaces the current hand edits.
-  The editor shows the line the map would be saved with, read-only, under its last line.
-  **Save → Map** (labeled **Map + edits** while there are some) writes the line from the current changeset, and drops it when there are none.
+  The editor shows the current changeset's line, read-only, under its last line.
+  **Save → Map** (labeled **Map + edits** while there are some) writes the line, and drops it when there are none.
+- **Compaction.** A save, a copy or a share link carries the changeset through `compact_edits`, which drops each edit the map draws the same without (to within a fraction of a pixel): a route shape the edited stations route that way anyway, a section move its nodes' own moves outweigh.
+  It keeps every skipped or drifted edit, and every `label_side` and `move_legend`, without trying it.
+  The session keeps every edit, so undo is unaffected; the hand edits report keeps them all too, as a record of what was done.
   A docs page's "open in playground" link carries the whole source, so a map with an edits line opens with its edits, in **Free edit** (`?mode=free-edit`).
 - **Size.** The decoded payload is capped at 4 MiB, the same cap as a share link.
 
@@ -155,6 +158,7 @@ Routes and bundles are kept only where the edits changed them.
 | `move_port`     | `port` id (`<section>__<entry/exit>_<side>`, or a fork or merge junction) | `[x, y]`                                               | The section's entry or exit point belongs here. The ends of routes on it follow.                                                                                                                                                                                                                                                              |
 | `move_junction` | `junction` id (a hidden bypass or convergence node)                       | `[x, y]`                                               | The line's hidden turn or join belongs here. The ends of routes on it follow.                                                                                                                                                                                                                                                                 |
 | `move_legend`   | `legend` (always `"legend"`)                                              | `[x, y]` box top-left                                  | The legend belongs here. The canvas grows to hold it.                                                                                                                                                                                                                                                                                         |
+| `label_side`    | `station` id                                                              | `"above"` or `"below"`                                 | The station's label hangs on this side of its marker, the same distance from it. Only labels drawn level above or below a marker can flip.                                                                                                                                                                                                    |
 | `bundle_order`  | `bundle` id (`<source>-><target>`)                                        | line ids, left to right across the direction of travel | The lines on this edge should run in this lane order.                                                                                                                                                                                                                                                                                         |
 | `route_shape`   | `route` id (`<source>-><target>:<line>`)                                  | the whole drawn polyline, end points included          | This route should be drawn along this path. Source or target may be a port or junction id; the snapshot's `from`/`to` give the real stations at either end.                                                                                                                                                                                   |
 | `fit_canvas`    | `canvas` (always `"canvas"`)                                              | `{x, y, w, h}` window, or `true`                       | The window of the map the SVG shows: its viewBox, with the title and logo at its top-left. It grows on any side to keep content in view. The editor's **Fit canvas** sets it once, trimmed round the content with the engine's margins; `true` refits it on every render. Edits never move coordinates for it. Not measured by `check-edits`. |
@@ -190,10 +194,27 @@ A gesture that moves a node onto a visible station, or onto a node it shares a r
 The playground keeps the changeset as the user last edited it, not a rebased copy.
 Switching to another theme and back restores the edits exactly.
 
-Two playground actions are gestures that fold into existing ops:
+These playground actions are gestures that fold into existing ops:
 
 - **Fit box to content** (`fit_section`) sets the section's `section_bbox` to its content with the engine's usual padding, and moves its ports onto the new edges.
 - A lane reorder writes one `bundle_order` entry for each bundle it covers.
+- A `move_port` onto another side of the port's box changes the port's side.
+  The editor snaps a dragged port onto the nearest edge of its own box and previews the change.
+  The port is seated clear of its section's stations (on a side that runs along the flow, off every station's row) and, on the top side, of its title.
+  Internal routes end perpendicular to the new side, on a straight lead the bundle shares before the edge: two curve radii plus the bundle's width where there is room, and never less than one radius plus the width.
+  When the box is too shallow for even that, the fold grows it on the new side by the shortfall, as a `section_bbox` edit.
+  Each steps onto its lane with a 45-degree diagonal, started as far back along its own run as that run allows; a step with no room for one turns square, and only a short step with no room for either takes an S-transition.
+  Each outer route leaves perpendicular to it: as one corner when that path is clear of every box and section title, otherwise as a stub past the bundle clearance that joins its old path or the far port's own stub.
+  An engine-placed legend that edited boxes or lines run under moves below the drawing.
+  The lanes are laid along the new edge in the traveller's left-to-right order, so the bundle order across the boundary does not change.
+- **Turning a section** (`reorient_section`): when a section's `%%metro direction:` changes (in the section dialog or typed) and with it the drawn direction, the editor sends the section's last drawn layout with its old direction.
+  The section is laid out as that drawing turned to the new direction (LR to TB turns clockwise), keeping the traveller's left and right.
+  The turned box keeps the drawn box's place (so an earlier section move holds) and stays clear of the boxes and inter-section runs around it; content too big for that room is centred on it.
+  Stations that shared a row share a column, rows are spaced to clear their labels, and ports keep the engine's side for the new direction, with their routes redrawn into it.
+  Distances along the flow scale by the ratio of the map's pitches on the two axes, but a route's last bend before a station it ends at keeps two curve radii and the marker's half size from it (or its old distance, where that was less).
+  The result is ordinary `move_station`, `move_junction`, `move_port`, `route_shape` and `section_bbox` edits, which replace the section's old edits; inter-section routes re-flow as usual.
+  An inferred direction that shifts with the rest of the map turns nothing.
+  With no earlier drawing of the same map (the first render, or a change that also adds or removes stations), nothing is turned and the section's edits stay.
 
 ## Reading an edits file as engine feedback
 

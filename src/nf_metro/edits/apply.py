@@ -11,15 +11,18 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import asdict, dataclass, replace
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import networkx as nx
 
 from nf_metro.edits.geometry import (
     carried_nodes,
     engine_values,
+    label_side,
     lane_order,
     node_op,
+    snapshot_geometry,
     station_pitch,
 )
 from nf_metro.edits.model import (
@@ -29,6 +32,7 @@ from nf_metro.edits.model import (
     Edit,
     EditsFormatError,
     FitCanvasEdit,
+    LabelSideEdit,
     MoveJunctionEdit,
     MoveLegendEdit,
     MovePortEdit,
@@ -57,18 +61,48 @@ from nf_metro.edits.rules import (
     shifted_segment,
     transition_at,
 )
-from nf_metro.layout.constants import DIAGONAL_RUN, EDGE_TO_BUNDLE_CLEARANCE
-from nf_metro.layout.geometry import spans_share_corridor
-from nf_metro.layout.pass_metrics import active_curve_radius
+from nf_metro.edits.sides import (
+    FLOW,
+    OUTWARD,
+    at_lane,
+    axis_of,
+    dot,
+    edge_coord,
+    lane_place,
+    nearest_side,
+    onto_side,
+    polyline_hits_boxes,
+    right_of,
+    side_of,
+    span_along,
+    travel_at,
+    turned,
+    with_coord,
+)
+from nf_metro.layout.constants import (
+    DIAGONAL_RUN,
+    EDGE_TO_BUNDLE_CLEARANCE,
+)
+from nf_metro.layout.geometry import lanes_run_along_x, spans_share_corridor
+from nf_metro.layout.pass_metrics import active_curve_radius, graph_radius_context
 from nf_metro.parser.model import PortSide
 from nf_metro.render.bridges import BridgeInvariantError
-from nf_metro.render.plan import FrozenMap, FrozenRecord, RenderPlan, with_fields
+from nf_metro.render.constants import LEGEND_GAP
+from nf_metro.render.plan import (
+    FrozenMap,
+    FrozenRecord,
+    RenderPlan,
+    route_id,
+    with_fields,
+)
+from nf_metro.render.svg import _icon_obstacles_by_station, _legend_overlaps_content
 
 NODE_MOVES = (MoveStationEdit, MovePortEdit, MoveJunctionEdit)
 
 # Beyond this distance (px) between an edit's ``before`` and the geometry it
 # is applied to, the engine's layout has moved since the edit was made.
 DRIFT_TOLERANCE = 1.0
+_STATION_ELBOW_GAP = 12.0
 _EPS = 0.01
 
 
@@ -266,7 +300,359 @@ class _Working:
         if station is None or not station.is_port:
             report.skip(edit, f"port {edit.port!r} not in this map")
             return
+        port = self.ports.get(edit.port)
+        section = self.sections.get(station.section_id)
+        if port is not None and section is not None and section.draws_box:
+            box = Box.of_section(section)
+            side = nearest_side(box, edit.after)
+            if side is not port.side:
+                # Lines inside run on to the port and step across just short
+                # of it; lines outside leave the new side straight out and
+                # turn clear of the box.  Each lane keeps its place to the
+                # traveller's left, laid along the new side.
+                engine = self.plan.graph.stations[edit.port]
+                report.applied_or_drifted(
+                    edit,
+                    not points_close(
+                        (engine.x, engine.y), edit.before, DRIFT_TOLERANCE
+                    ),
+                )
+                self._put_on_side(edit.port, side, box, edit.after)
+                return
         self._move_node(edit.port, edit, report)
+
+    def boxes(self) -> list[Box]:
+        return [Box.of_section(s) for s in self.sections.values() if s.draws_box]
+
+    def titled_boxes(self) -> list[Box]:
+        """Every section box and every section title's keepout."""
+        titles = [
+            Box(x0, y0, x1 - x0, y1 - y0)
+            for x0, y0, x1, y1 in (h.keepout for h in self.headers.values())
+        ]
+        return [*self.boxes(), *titles]
+
+    def _ends_at(self, pid: str) -> list[tuple[int, bool, Point]]:
+        """The drawn routes at node *pid*: index, whether the route starts
+        there, and its end there."""
+        out = []
+        for i in self.routes_at.get(pid, ()):
+            points = self.polylines[i]
+            if len(points) >= 2:
+                at_start = self.plan.routes[i].edge.source == pid
+                out.append((i, at_start, points[0] if at_start else points[-1]))
+        return out
+
+    def _toward(self, i: int, at_start: bool) -> list[Point]:
+        """Route *i* as drawn, ending at the node it starts from if *at_start*."""
+        points = self.polylines[i]
+        return list(reversed(points)) if at_start else list(points)
+
+    def _lane_places(self, pid: str) -> dict[str, float]:
+        """Each line's place to the traveller's left at port *pid*, as drawn.
+
+        A line's place comes from its route outside the section, the bundle
+        whose order carries on across the boundary.
+        """
+        station, port = self.stations[pid], self.ports[pid]
+        travel = travel_at(port.side, port.is_entry)
+        places: dict[str, float] = {}
+        ends = sorted(
+            self._ends_at(pid),
+            key=lambda e: not self.plan.routes[e[0]].is_inter_section,
+        )
+        for i, _, end in ends:
+            places.setdefault(
+                self.plan.routes[i].line_id,
+                lane_place(end, (station.x, station.y), travel),
+            )
+        return places
+
+    def _side_lanes(
+        self, pid: str, side: PortSide, at: Point, places: Mapping[str, float]
+    ) -> list[tuple[int, bool, Point]]:
+        """Each drawn route at port *pid* with its lane once the port sits at
+        *at* on *side*."""
+        travel = travel_at(side, self.ports[pid].is_entry)
+        return [
+            (i, at_start, at_lane(at, places[self.plan.routes[i].line_id], travel))
+            for i, at_start, _ in self._ends_at(pid)
+        ]
+
+    def side_shortfall(self, pid: str, side: PortSide, at: Point) -> float:
+        """How much further out *side* must lie for port *pid*'s lines inside
+        to reach it at *at* with every turn formed (see :func:`_into_side`)."""
+        places = self._lane_places(pid)
+        lead = _lead_for(self.plan, places.values())
+        return max(
+            (
+                _side_shortfall(self._toward(i, at_start), lane, OUTWARD[side], lead)
+                for i, at_start, lane in self._side_lanes(pid, side, at, places)
+                if not self.plan.routes[i].is_inter_section
+            ),
+            default=0.0,
+        )
+
+    def seat_on_side(self, pid: str, side: PortSide, box: Box, at: Point) -> Point:
+        """Where port *pid* sits on *side* of *box* nearest *at*.
+
+        It keeps its bundle's clearance in from either corner and off the
+        section's title, and on a side running along its section's flow, off
+        every station's row: a port level with a station would make the
+        station its lines' corner.
+        """
+        section_id = self.stations[pid].section_id
+        places = list(self._lane_places(pid).values()) or [0.0]
+        along = 1 - axis_of(side)
+        flow = FLOW.get(self.sections[section_id].direction, FLOW["LR"])
+        rows = [
+            (st.x, st.y)[along]
+            for sid, st in self.stations.items()
+            if st.section_id == section_id and not st.is_port and sid != pid
+        ]
+        header = self.headers.get(section_id)
+        titles = (
+            [(header.keepout[0], header.keepout[2])]
+            if header is not None and side is PortSide.TOP
+            else []
+        )
+        return _seat_on_side(
+            box,
+            side,
+            at,
+            max(places) - min(places),
+            rows if flow[along] else (),
+            titles,
+        )
+
+    def _put_on_side(
+        self,
+        pid: str,
+        side: PortSide,
+        box: Box,
+        point: Point,
+        places: Mapping[str, float] | None = None,
+    ) -> None:
+        """Seat port *pid* on *side* of *box* nearest *point*, its lines with it.
+
+        *places* gives each line's lane place when the lines at the port
+        were already redrawn; by default it is read from them.
+        """
+        if places is None:
+            places = self._lane_places(pid)
+        station = self.stations[pid]
+        now = onto_side(box, side, point)
+        self.translate_station(pid, now[0] - station.x, now[1] - station.y)
+        self.ports[pid] = with_fields(self.ports[pid], side=side)
+        outward = OUTWARD[side]
+        lead = _lead_for(self.plan, places.values())
+        outside: list[tuple[int, bool, Point]] = []
+        for i, at_start, lane in self._side_lanes(pid, side, now, places):
+            if self.plan.routes[i].is_inter_section:
+                outside.append((i, at_start, lane))
+                continue
+            built = _into_side(self._toward(i, at_start), lane, outward, lead)
+            self.set_polyline(i, list(reversed(built)) if at_start else built)
+        if outside:
+            self._leave_side(pid, outside, outward, box)
+
+    def _leave_side(
+        self,
+        pid: str,
+        lanes: list[tuple[int, bool, Point]],
+        outward: Point,
+        box: Box,
+    ) -> None:
+        """Route the lines leaving port *pid* outward, one parallel bundle."""
+        port_xy = (self.stations[pid].x, self.stations[pid].y)
+        ref, ref_start, ref_lane = min(
+            lanes, key=lambda lane: math.dist(lane[2], port_xy)
+        )
+        route = self.plan.routes[ref]
+        far = route.edge.target if ref_start else route.edge.source
+        far_port = self.ports.get(far)
+        half = max(math.dist(lane[2], port_xy) for lane in lanes)
+        with route_style(True):
+            path = _out_of_side(
+                list(reversed(self._toward(ref, ref_start))),
+                ref_lane,
+                outward,
+                box,
+                self.titled_boxes(),
+                None if far_port is None else far_port.side,
+                EDGE_TO_BUNDLE_CLEARANCE + half,
+            )
+        for (i, at_start, _), drawn in zip(
+            lanes, _offset_lanes(path, [lane for _, _, lane in lanes]), strict=True
+        ):
+            self.set_polyline(i, drawn if at_start else list(reversed(drawn)))
+
+    def face_moved_sections(self, changeset: Sequence[Edit]) -> None:
+        """Turn the ports between a moved box and its neighbours to face.
+
+        A port keeps its side while that side faces the box at the other end
+        of its routes (the other box reaches past that edge).  When a move
+        leaves an exit or entry facing away, both ends of the link go onto
+        the sides between the two boxes, across the widest gap (or the least
+        overlap), each where its own stations want it.  A port the user
+        placed, or one whose links would want it on different sides, stays
+        where it is.
+        """
+        moved = {
+            e.target
+            for e in changeset
+            if isinstance(e, (MoveSectionEdit, SectionBboxEdit))
+        }
+        if not moved:
+            return
+        pinned = {e.target for e in changeset if isinstance(e, MovePortEdit)}
+        boxes = {
+            sid: Box.of_section(s) for sid, s in self.sections.items() if s.draws_box
+        }
+        votes: dict[str, set[PortSide]] = {}
+        links: dict[tuple[str, str], tuple[str, str]] = {}
+        for route in self.plan.routes:
+            if not route.is_inter_section:
+                continue
+            exit_id, entry_id = route.edge.source, route.edge.target
+            ex, en = self.ports.get(exit_id), self.ports.get(entry_id)
+            if ex is None or en is None:
+                continue
+            ends = (
+                self.stations[exit_id].section_id,
+                self.stations[entry_id].section_id,
+            )
+            if not moved.intersection(ends) or not all(e in boxes for e in ends):
+                continue
+            source, target = boxes[ends[0]], boxes[ends[1]]
+            if _side_faces(ex.side, source, target) and _side_faces(
+                en.side, target, source
+            ):
+                votes.setdefault(exit_id, set()).add(ex.side)
+                votes.setdefault(entry_id, set()).add(en.side)
+                continue
+            toward = _side_toward(source, target)
+            votes.setdefault(exit_id, set()).add(toward)
+            votes.setdefault(entry_id, set()).add(_opposite(toward))
+            links[(exit_id, entry_id)] = ends
+        turning = {
+            pid
+            for pid, sides in votes.items()
+            if len(sides) == 1
+            and pid not in pinned
+            and next(iter(sides)) is not self.ports[pid].side
+        }
+        for (exit_id, entry_id), (src, tgt) in sorted(links.items()):
+            ends_turning = [p for p in (exit_id, entry_id) if p in turning]
+            if not ends_turning:
+                continue
+            places = {pid: self._lane_places(pid) for pid in ends_turning}
+            for pid, sid in ((exit_id, src), (entry_id, tgt)):
+                if pid not in turning:
+                    continue
+                side = next(iter(votes[pid]))
+                wanted = self._side_place(pid, sid, side, places[pid])
+                at = self.seat_on_side(pid, side, boxes[sid], wanted)
+                self._put_on_side(pid, side, boxes[sid], at, places[pid])
+                turning.discard(pid)
+            self._link_ports(exit_id, entry_id)
+
+    def _side_place(
+        self, pid: str, section_id: str, side: PortSide, places: Mapping[str, float]
+    ) -> Point:
+        """Where on *side* port *pid* serves its own stations best.
+
+        On a side running along the section's flow, an entry sits a lead
+        upstream of the first station its lines run to and an exit a lead
+        downstream of the last they come from, so the lines turn once into
+        the flow; on a side across the flow, level with those stations.
+        """
+        port, station = self.ports[pid], self.stations[pid]
+        here = (station.x, station.y)
+        inner = [
+            self.polylines[i][-1 if at_start else 0]
+            for i, at_start, _ in self._ends_at(pid)
+            if not self.plan.routes[i].is_inter_section
+        ]
+        if not inner:
+            return here
+        graph: Any = self.plan.graph
+        flow = FLOW.get(graph.sections[section_id].direction, FLOW["LR"])
+        along = 1 - axis_of(side)
+        lead = _lead_for(self.plan, places.values()).runway
+        coords = [p[along] for p in inner]
+        if flow[along]:
+            sign = flow[along]
+            if port.is_entry:
+                place = min(c * sign for c in coords) * sign - sign * lead
+            else:
+                place = max(c * sign for c in coords) * sign + sign * lead
+        else:
+            place = sum(coords) / len(coords)
+        return with_coord(here, along, place)
+
+    def _link_ports(self, exit_id: str, entry_id: str) -> None:
+        """Run the lines from one port to the other as one parallel bundle.
+
+        Facing sides get a straight run, or a step across halfway when the
+        ports are not level; sides at right angles get one corner where it
+        lies beyond both ports.  Otherwise each end leaves its side straight
+        out and the two meet clear of every box (see :func:`_out_of_side`).
+        """
+        routes = [
+            i
+            for i, at_start, _ in self._ends_at(exit_id)
+            if at_start and self.plan.routes[i].edge.target == entry_id
+        ]
+        if not routes:
+            return
+        a = (self.stations[exit_id].x, self.stations[exit_id].y)
+        b = (self.stations[entry_id].x, self.stations[entry_id].y)
+        oa = OUTWARD[self.ports[exit_id].side]
+        ob = OUTWARD[self.ports[entry_id].side]
+        k = 0 if oa[0] else 1
+        starts = [self.polylines[n][0] for n in routes]
+        if oa == (-ob[0], -ob[1]):
+            if abs(a[1 - k] - b[1 - k]) < _EPS:
+                raw = [a, b]
+            else:
+                sign = 1.0 if (b[k] - a[k]) > 0 else -1.0
+                ends = [p[1 - k] - a[1 - k] for p in starts]
+                half = (max(ends) - min(ends)) / 2 if ends else 0.0
+                margin = half + EDGE_TO_BUNDLE_CLEARANCE / 2
+                reach = (b[k] - a[k]) * sign
+                header = self.headers.get(self.stations[entry_id].section_id)
+                if header is not None and ob == OUTWARD[PortSide.TOP]:
+                    top = header.keepout[1]
+                    if a[1] < top < b[1] and (top - a[1]) - margin >= margin:
+                        reach = top - a[1]
+                mid = a[k] + sign * reach / 2
+                raw = [a, with_coord(a, k, mid), with_coord(b, k, mid), b]
+        else:
+            corner = with_coord(a, k, b[k])
+            if (
+                dot(oa, ob) == 0
+                and dot(_minus(corner, a), oa) > 0
+                and dot(_minus(corner, b), ob) > 0
+            ):
+                raw = [a, corner, b]
+            else:
+                spread = [dot(_minus(p, a), right_of(oa)) for p in starts]
+                stub = EDGE_TO_BUNDLE_CLEARANCE + max(abs(d) for d in spread)
+                own = Box.of_section(self.sections[self.stations[exit_id].section_id])
+                raw = _out_of_side(
+                    [a, b],
+                    a,
+                    oa,
+                    own,
+                    self.titled_boxes(),
+                    self.ports[entry_id].side,
+                    stub,
+                )
+        with route_style(True):
+            path = normalize(raw)
+        for i, drawn in zip(routes, _offset_lanes(path, starts), strict=True):
+            self.set_polyline(i, drawn)
 
     def move_junction(self, edit: MoveJunctionEdit, report: _Report) -> None:
         station = self.stations.get(edit.junction)
@@ -300,6 +686,54 @@ class _Working:
             edit, not points_close(engine, edit.before, DRIFT_TOLERANCE)
         )
         self.legend_xy = edit.after
+
+    def clear_legend(self, changeset: Sequence[Edit]) -> None:
+        """Move an engine-placed legend that edited boxes or lines now run
+        under to below the drawing, as the engine does with one that would."""
+        if not self.plan.show_legend or any(
+            isinstance(e, MoveLegendEdit) for e in changeset
+        ):
+            return
+        size = (self.plan.legend_w, self.plan.legend_h)
+
+        def covers(
+            graph: Any, polylines: Sequence[Sequence[Point]], headers: Any
+        ) -> bool:
+            routes: Any = [SimpleNamespace(points=p) for p in polylines]
+            return _legend_overlaps_content(
+                *self.legend_xy, *size, graph, routes, headers
+            )
+
+        plan = self.plan
+        if covers(self.frozen_graph(), self.polylines, self.headers) and not covers(
+            plan.graph, plan.route_polylines, plan.header_placements
+        ):
+            bottom = max(
+                [b.y + b.h for b in self.boxes()]
+                + [q[1] for points in self.polylines for q in points]
+            )
+            self.legend_xy = (self.legend_xy[0], bottom + LEGEND_GAP)
+
+    def label_side(self, edit: LabelSideEdit, report: _Report) -> None:
+        station = self.stations.get(edit.station)
+        sided = [
+            i
+            for i in self.labels_of.get(edit.station, ())
+            if label_side(self.labels[i]) is not None
+        ]
+        if station is None or not sided:
+            report.skip(edit, f"station {edit.station!r} has no label above or below")
+            return
+        engine = {label_side(self.plan.labels[i]) for i in sided}
+        report.applied_or_drifted(edit, engine != {edit.before})
+        offsets = [
+            self.plan.station_offsets.get((edit.station, line), 0.0)
+            for line in self.plan.graph.station_lines(edit.station)
+        ] or [0.0]
+        centre = station.y + (min(offsets) + max(offsets)) / 2
+        for i in sided:
+            if label_side(self.labels[i]) != edit.after:
+                self.labels[i] = _mirrored_label(self.labels[i], centre)
 
     def bundle_order(self, edit: BundleOrderEdit, report: _Report) -> None:
         members = self.plan.bundles.get(edit.bundle)
@@ -357,6 +791,93 @@ class _Working:
                 if math.hypot(dx, dy) < DRIFT_TOLERANCE:
                     continue
                 self.move_end(i, at_start, dx, dy)
+
+    def seat_port_lanes(self) -> None:
+        """Give every port its lines side by side across its edge.
+
+        Each line crosses a port at one lane, on the port's edge, and no two
+        lines share a lane.  Where the routes at a port break that (ends
+        left along the flow or past the edge, two lines on one lane), every
+        end there goes to its line's lane at the engine's spacing, and the
+        bundle between that port and the next is drawn afresh from its lanes.
+        """
+        graph: Any = self.plan.graph
+        relink: set[tuple[str, str]] = set()
+        for pid, port in self.ports.items():
+            station = self.stations[pid]
+            centre = (station.x, station.y)
+            travel = travel_at(port.side, port.is_entry)
+            ends = self._ends_at(pid)
+            places: dict[str, set[float]] = {}
+            off_edge = False
+            for i, _, end in ends:
+                off_edge |= (
+                    abs(dot((end[0] - centre[0], end[1] - centre[1]), travel)) > _EPS
+                )
+                line = self.plan.routes[i].line_id
+                places.setdefault(line, set()).add(
+                    round(lane_place(end, centre, travel), 1)
+                )
+            shared = [p for v in places.values() for p in v]
+            if (
+                not off_edge
+                and all(len(v) == 1 for v in places.values())
+                and len(set(shared)) == len(shared)
+            ):
+                continue
+            was = graph.stations[pid]
+            was_travel = travel_at(graph.ports[pid].side, port.is_entry)
+            for i, at_start, _ in ends:
+                drawn = self.plan.route_polylines[self.lane[i]]
+                place = lane_place(
+                    drawn[0 if at_start else -1], (was.x, was.y), was_travel
+                )
+                want = at_lane(centre, place, travel)
+                end = self.polylines[i][0 if at_start else -1]
+                if math.dist(want, end) > _EPS:
+                    self.move_end(i, at_start, want[0] - end[0], want[1] - end[1])
+                edge = self.plan.routes[i].edge
+                if self.plan.routes[i].is_inter_section:
+                    relink.add((edge.source, edge.target))
+        for exit_id, entry_id in sorted(relink):
+            if exit_id in self.ports and entry_id in self.ports:
+                self._link_ports(exit_id, entry_id)
+
+    def seat_stations(self) -> None:
+        """Put each station back where its lanes meet it.
+
+        A station's marker spans its lines' offsets from it, so a station
+        whose lines all stop one step off the engine's offsets, as when a
+        saved layout placed it from another edge of its lanes, takes that
+        step across the flow.  Lanes in another order, or meeting it at
+        different steps, are left as they are.
+        """
+        graph: Any = self.plan.graph
+        for sid, station in list(self.stations.items()):
+            if node_op(station) != MoveStationEdit.OP:
+                continue
+            section = graph.sections.get(station.section_id)
+            across = 0 if section and lanes_run_along_x(section.direction) else 1
+            engine = graph.stations[sid]
+            steps: dict[str, set[float]] = {}
+            for i, at_start, end in self._ends_at(sid):
+                drawn = self.plan.route_polylines[i]
+                if len(drawn) < 2:
+                    continue
+                was = drawn[0] if at_start else drawn[-1]
+                step = (end[across] - (station.x, station.y)[across]) - (
+                    was[across] - (engine.x, engine.y)[across]
+                )
+                steps.setdefault(self.plan.routes[i].line_id, set()).add(round(step, 2))
+            found = set().union(*steps.values()) if steps else set()
+            if len(found) != 1:
+                continue
+            step = found.pop()
+            if abs(step) < _EPS:
+                continue
+            self.translate_station(
+                sid, step if across == 0 else 0.0, step if across == 1 else 0.0
+            )
 
     def fit_canvas(self, edit: FitCanvasEdit, report: _Report) -> None:
         report.applied_or_drifted(edit, False)
@@ -550,12 +1071,34 @@ class _Working:
                 (run.index, run.index - 1),
                 (run.index + 1, run.index + 2),
             ):
-                moved = _slid_corner(points[k], points[other], run.across_axis, delta)
+                moved = _slid_corner(
+                    points[k],
+                    points[other],
+                    run.across_axis,
+                    delta,
+                    self._end_leg_side(run.route, other, run.across_axis),
+                )
                 if moved is None:
                     return
                 moves.append((run.route, k, moved))
         for route, k, moved in moves:
             self.polylines[route][k] = moved
+
+    def _end_leg_side(self, route: int, other: int, axis: int) -> float | None:
+        """The side of the route's end *other* that the engine put its corner on.
+
+        Only for a square end leg; None for an interior point or a diagonal.
+        """
+        points, engine = self.polylines[route], self.plan.route_polylines[route]
+        if other == 0:
+            corner, end = engine[1], engine[0]
+        elif other == len(points) - 1:
+            corner, end = engine[-2], engine[-1]
+        else:
+            return None
+        if abs(corner[1 - axis] - end[1 - axis]) >= _EPS:
+            return None
+        return math.copysign(1.0, corner[axis] - end[axis])
 
     def _engine_run(self, run: _Run) -> _Run | None:
         """The engine's own run that *run* is, if the edits only moved it."""
@@ -808,12 +1351,29 @@ def _turns_off(other: Point, corner: Point, along: int) -> bool:
     return d_across >= _EPS and (d_along < _EPS or abs(d_along - d_across) < _EPS)
 
 
-def _slid_corner(corner: Point, other: Point, axis: int, delta: float) -> Point | None:
+def _slid_corner(
+    corner: Point, other: Point, axis: int, delta: float, sign: float | None = None
+) -> Point | None:
     """*corner* moved *delta* along *axis*, keeping its leg to *other* on its line.
 
-    None when the leg would shrink to nothing or turn back on itself.
+    None when the leg has no length, would shrink to nothing or would turn
+    back on itself.  A
+    square leg given *sign*, the side of *other* its corner belongs on, may
+    instead cross *other* to land on that side, unfolding a leg that a moved
+    box left pointing the wrong way.
     """
     leg = (corner[0] - other[0], corner[1] - other[1])
+    if math.hypot(*leg) < _EPS:
+        return None
+    if sign is not None and abs(leg[1 - axis]) < _EPS:
+        across = corner[axis] + delta - other[axis]
+        if across * sign < _EPS:
+            return None
+        return (
+            (corner[0] + delta, corner[1])
+            if axis == 0
+            else (corner[0], corner[1] + delta)
+        )
     t = 1 + delta / leg[axis]
     if t < _EPS:
         return None
@@ -895,6 +1455,347 @@ def _canonical(plan: RenderPlan, edits: Iterable[Edit]) -> tuple[Edit, ...]:
     )
 
 
+@dataclass(frozen=True)
+class _Lead:
+    """A port bundle's corner radius and width.  Its straight lead into the
+    side is at least ``least`` (the outermost lane's turn) and ``runway``
+    where there is room."""
+
+    radius: float
+    spread: float
+
+    @property
+    def least(self) -> float:
+        return self.radius + self.spread
+
+    @property
+    def runway(self) -> float:
+        return 2 * self.radius + self.spread
+
+
+def _lead_for(plan: RenderPlan, places: Iterable[float]) -> _Lead:
+    spread = list(places) or [0.0]
+    return _Lead(_plan_radius(plan), max(spread) - min(spread))
+
+
+@dataclass(frozen=True)
+class _Approach:
+    """The kept part of a route into a side, the corner it turns off from,
+    the run before it and the turn's room that run keeps."""
+
+    kept: list[Point]
+    corner: Point
+    run_start: Point
+    turn: float
+
+
+def _approach(
+    points: Sequence[Point], lane: Point, outward: Point, lead: _Lead
+) -> _Approach:
+    """How a route ending at a port reaches *lane* on the port's side.
+
+    It keeps its runs up to the last one along the side's normal.  A route
+    with none turns off its own first leg level with *lane*, or a few turns'
+    room out, so its node is never the corner; the run after that corner
+    keeps two turns' room plus the bundle's width.
+    """
+    other = 1 if outward[0] else 0
+    head = _side_head(points, outward)
+    if len(head) > 1:
+        return _Approach(head[:-1], head[-1], head[-2], lead.radius)
+    start = head[0]
+    reach = _side_level(points, outward) - start[other]
+    wanted = lane[other] - start[other]
+    if wanted * reach > 0 and abs(wanted) >= MIN_TURN_ROOM:
+        reach = wanted
+    corner = with_coord(start, other, start[other] + reach)
+    return _Approach([start, corner], corner, corner, 2 * lead.radius + lead.spread)
+
+
+def _into_side(
+    points: Sequence[Point], lane: Point, outward: Point, lead: _Lead
+) -> list[Point]:
+    """A route inside a section redrawn to end at *lane* on a port's side.
+
+    It turns off its approach (see :func:`_approach`) onto a straight lead
+    of the bundle's runway, or its least lead where the box is short, and
+    steps across to *lane* on a 45-degree diagonal slid back along its last
+    run, or square where the step is too tall.  A box too shallow for either
+    gets a square step as deep as it allows.
+    """
+    other = 1 if outward[0] else 0
+    way = _approach(points, lane, outward, lead)
+    corner = way.corner
+    rise = abs(lane[other] - corner[other])
+    with route_style(False):
+        if rise < _EPS:
+            return normalize([*way.kept, lane])
+        for runway in (lead.runway, lead.least):
+            end = (lane[0] - outward[0] * runway, lane[1] - outward[1] * runway)
+            back = dot(_minus(end, way.run_start), outward) - way.turn
+            if back >= rise or (back >= 0 and rise >= 2 * lead.radius):
+                step = rise if back >= rise else 0.0
+                at = (end[0] - outward[0] * step, end[1] - outward[1] * step)
+                level = with_coord(at, other, corner[other])
+                return normalize([*_upto(way.kept, level, outward), end, lane])
+        depth = max(dot(_minus(lane, corner), outward) - lead.least, 0.0)
+        drop = (corner[0] + outward[0] * depth, corner[1] + outward[1] * depth)
+        return normalize([*way.kept, drop, with_coord(drop, other, lane[other]), lane])
+
+
+def _side_shortfall(
+    points: Sequence[Point], lane: Point, outward: Point, lead: _Lead
+) -> float:
+    """How much further out *lane*'s side must lie for :func:`_into_side` to
+    reach it with every turn formed and the least lead; 0 when it has room."""
+    other = 1 if outward[0] else 0
+    way = _approach(points, lane, outward, lead)
+    rise = abs(lane[other] - way.corner[other])
+    if rise < _EPS:
+        need = dot(way.corner, outward) + lead.least
+    else:
+        step = 0.0 if rise >= 2 * lead.radius else rise
+        need = dot(way.run_start, outward) + way.turn + step + lead.least
+    return max(need - dot(lane, outward), 0.0)
+
+
+def _plan_radius(plan: RenderPlan) -> float:
+    """The radius the map's routes turn corners with."""
+    graph: Any = plan.graph
+    with graph_radius_context(graph):
+        return active_curve_radius()
+
+
+def _upto(kept: Sequence[Point], at: Point, outward: Point) -> list[Point]:
+    """*kept* carried on along *outward* to *at*, when *at* lies beyond it."""
+    out = list(kept)
+    if dot((at[0] - out[-1][0], at[1] - out[-1][1]), outward) > _EPS:
+        out.append(at)
+    return out
+
+
+def _side_head(points: Sequence[Point], outward: Point) -> list[Point]:
+    """The part of a route kept when it is redrawn into a port on a side.
+
+    *points* end at the port.  The route keeps everything up to the end of
+    its last run along the side's normal; a route with no such run keeps
+    only its start.
+    """
+    other = 1 if outward[0] else 0
+    kept = list(points[:-1])
+    k = len(kept) - 1
+    while k >= 1 and abs(kept[k - 1][other] - kept[k][other]) >= _EPS:
+        k -= 1
+    return kept[: k + 1]
+
+
+_FIRST_LEG_ROOM = 3 * MIN_TURN_ROOM
+
+
+def _side_level(points: Sequence[Point], outward: Point) -> float:
+    """Across a side's normal, where a route redrawn into it arrives.
+
+    That is the level of its last run toward the side, or for a route with
+    none, a turn's room along its own first leg from its start.
+    """
+    other = 1 if outward[0] else 0
+    head = _side_head(points, outward)
+    if len(head) > 1:
+        return head[-1][other]
+    start, nxt = points[0], points[1]
+    step = nxt[other] - start[other]
+    sign = 1.0 if step >= 0 else -1.0
+    return start[other] + sign * _FIRST_LEG_ROOM
+
+
+def _side_faces(side: PortSide, own: Box, other: Box) -> bool:
+    """Whether *other* reaches past *own*'s edge on *side*."""
+    return edge_coord(other, side) > edge_coord(own, side)
+
+
+def _side_toward(own: Box, other: Box) -> PortSide:
+    """The side of *own* across the widest gap to *other*, or the least overlap."""
+    return max(
+        (PortSide.RIGHT, PortSide.LEFT, PortSide.BOTTOM, PortSide.TOP),
+        key=lambda side: -edge_coord(own, side) - edge_coord(other, _opposite(side)),
+    )
+
+
+def _opposite(side: PortSide) -> PortSide:
+    return side_of((-OUTWARD[side][0], -OUTWARD[side][1]))
+
+
+def _out_of_side(
+    points: Sequence[Point],
+    lane: Point,
+    outward: Point,
+    own: Box,
+    boxes: Sequence[Box],
+    far_side: PortSide | None,
+    stub: float,
+) -> list[Point]:
+    """A route leaving a port at *lane* straight out of its side.
+
+    The route leaves by at least *stub* and never crosses its own box.  In
+    order of preference it is one corner onto its far end, a stub joining
+    a run of its old path that carries on away from the box, or a stub
+    joined by one or two corners to the far end's own stub (for a port on
+    *far_side*, which the route enters square), the fewest corners and then
+    the shortest first.  A path clear of every box beats one clear only of
+    its own.
+    """
+    axis = 0 if outward[0] else 1
+    other = 1 - axis
+    far = points[-1]
+    tip = (lane[0] + outward[0] * stub, lane[1] + outward[1] * stub)
+    into = None if far_side is None else OUTWARD[far_side]
+    approach = (
+        far if into is None else (far[0] + into[0] * stub, far[1] + into[1] * stub)
+    )
+    preferred: list[list[Point]] = []
+    elbow = with_coord(lane, axis, far[axis])
+    if dot(_minus(elbow, lane), outward) >= stub:
+        preferred.append([lane, elbow, far])
+    for j in range(1, len(points)):
+        a, b = points[j - 1], points[j]
+        join = with_coord(tip, other, a[other])
+        if abs(a[other] - b[other]) < _EPS and dot(_minus(b, join), outward) > _EPS:
+            preferred.append([lane, tip, join, *points[j:]])
+    ends = [own, *(b for b in boxes if _on_edge(far, b))]
+    framed = [*ends, *(b for b in boxes if any(_meets(b, e) for e in ends))]
+    connectors: list[list[Point]] = []
+    for k in (0, 1):
+        levels = {tip[k], approach[k], (tip[k] + approach[k]) / 2}
+        for box in framed:
+            lo, hi = span_along(box, k)
+            levels |= {lo - stub, hi + stub}
+        for m in sorted(levels):
+            connectors.append(
+                [
+                    lane,
+                    tip,
+                    with_coord(tip, k, m),
+                    with_coord(approach, k, m),
+                    approach,
+                    far,
+                ]
+            )
+    shaped = [normalize(raw) for raw in preferred]
+    shaped += sorted(
+        (normalize(raw) for raw in connectors),
+        key=lambda p: (
+            len(p),
+            sum(math.dist(a, b) for a, b in zip(p, p[1:], strict=False)),
+        ),
+    )
+    paths = [p for p in shaped if len(p) >= 2 and _leaves_and_arrives(p, outward, into)]
+    for clear_of in (boxes, [own]):
+        for path in paths:
+            if not polyline_hits_boxes(path, clear_of):
+                return path
+    return normalize([lane, tip, far])
+
+
+def _meets(a: Box, b: Box) -> bool:
+    """Whether boxes *a* and *b* overlap or touch."""
+    return (
+        a.x <= b.x + b.w + _EPS
+        and b.x <= a.x + a.w + _EPS
+        and a.y <= b.y + b.h + _EPS
+        and b.y <= a.y + a.h + _EPS
+    )
+
+
+def _on_edge(point: Point, box: Box) -> bool:
+    """Whether *point* lies on an edge of *box*."""
+    x, y = point
+    inside = (
+        box.x - _EPS <= x <= box.x + box.w + _EPS
+        and box.y - _EPS <= y <= box.y + box.h + _EPS
+    )
+    return (
+        inside
+        and min(
+            abs(x - box.x),
+            abs(x - box.x - box.w),
+            abs(y - box.y),
+            abs(y - box.y - box.h),
+        )
+        < 1.0
+    )
+
+
+def _minus(a: Point, b: Point) -> Point:
+    return (a[0] - b[0], a[1] - b[1])
+
+
+def _leaves_and_arrives(
+    path: Sequence[Point], outward: Point, into: Point | None
+) -> bool:
+    """Whether *path* leaves square along *outward*, never doubles back, and
+    arrives square travelling against *into* (a port side's outward)."""
+    legs = [_minus(b, a) for a, b in zip(path, path[1:], strict=False)]
+    first, last = legs[0], legs[-1]
+    if dot(first, outward) <= _EPS or abs(dot(first, right_of(outward))) > _EPS:
+        return False
+    if any(dot(u, v) < -_EPS for u, v in zip(legs, legs[1:], strict=False)):
+        return False
+    if into is None:
+        return True
+    return dot(last, into) < -_EPS and abs(dot(last, right_of(into))) < _EPS
+
+
+def _offset_lanes(path: Sequence[Point], starts: Sequence[Point]) -> list[list[Point]]:
+    """A lane of *path* for each of *starts*, offset to run through it."""
+    out = []
+    for start in starts:
+        d = lateral_offset(path, [start])
+        out.append(offset_polyline(path, d) if abs(d) > _EPS else list(path))
+    return out
+
+
+# A port slides along its side in steps of this many px, at most this many
+# steps either way, to clear the rows of its section's stations.
+_ROW_CLEAR_STEP = 4.0
+_ROW_CLEAR_STEPS = 40
+
+
+def _seat_on_side(
+    box: Box,
+    side: PortSide,
+    at: Point,
+    spread: float,
+    rows: Sequence[float],
+    blocked: Sequence[tuple[float, float]] = (),
+) -> Point:
+    """*at* put onto *side* of *box*, a bundle of *spread*'s edge clearance
+    in from either corner and more than the station-as-elbow gap from every
+    station row in *rows*, moving as little as it can; clear of every span in
+    *blocked* too, where the side has room for that."""
+    along = 1 - axis_of(side)
+    point = onto_side(box, side, at)
+    lo, hi = span_along(box, along)
+    margin = EDGE_TO_BUNDLE_CLEARANCE + spread / 2
+    if hi - lo < 2 * margin:
+        place = (lo + hi) / 2
+    else:
+        place = min(max(point[along], lo + margin), hi - margin)
+    for spans, inset in ((blocked, margin), ((), 0.0)):
+        for step in range(_ROW_CLEAR_STEPS):
+            for candidate in (
+                place - step * _ROW_CLEAR_STEP,
+                place + step * _ROW_CLEAR_STEP,
+            ):
+                if (
+                    lo + inset <= candidate <= hi - inset
+                    and lo < candidate < hi
+                    and all(abs(candidate - r) > _STATION_ELBOW_GAP for r in rows)
+                    and all(not a - margin < candidate < b + margin for a, b in spans)
+                ):
+                    return with_coord(point, along, candidate)
+    return with_coord(point, along, place)
+
+
 def _translated_header(header: FrozenRecord, dx: float, dy: float) -> FrozenRecord:
     kx0, ky0, kx1, ky1 = header.keepout
     return with_fields(
@@ -943,6 +1844,15 @@ def _translated_label(label: FrozenRecord, dx: float, dy: float) -> FrozenRecord
     if label.obstacle_bbox is not None:
         x0, y0, x1, y1 = label.obstacle_bbox
         changes["obstacle_bbox"] = (x0 + dx, y0 + dy, x1 + dx, y1 + dy)
+    return with_fields(label, **changes)
+
+
+def _mirrored_label(label: FrozenRecord, centre_y: float) -> FrozenRecord:
+    """*label* hung on the other side of a marker centred at *centre_y*."""
+    changes: dict[str, Any] = {"y": 2 * centre_y - label.y, "above": not label.above}
+    if label.obstacle_bbox is not None:
+        x0, y0, x1, y1 = label.obstacle_bbox
+        changes["obstacle_bbox"] = (x0, 2 * centre_y - y1, x1, 2 * centre_y - y0)
     return with_fields(label, **changes)
 
 
@@ -995,20 +1905,21 @@ def _window(plan: RenderPlan, work: _Working) -> Box:
     """The window of the map *work* is drawn in.
 
     A kept window grows to hold the content; a fit (``true``) is the fitted
-    window itself; with no canvas edit the engine's canvas grows to the right
-    and down as the content does.
+    window itself.  With no canvas edit it is the engine's canvas, grown on
+    each side by however far the content reaches past where the engine's
+    own content does, so content the engine drew keeps its canvas.
     """
     fitted = _fitted_window(plan, work)
     if work.canvas is True:
         return fitted
     if isinstance(work.canvas, Box):
         return _union(work.canvas, fitted)
-    return Box(
-        0.0,
-        0.0,
-        max(float(plan.svg_width), fitted.x + fitted.w),
-        max(float(plan.svg_height), fitted.y + fitted.h),
-    )
+    engine = _fitted_window(plan, _Working(plan))
+    x0 = min(fitted.x - engine.x, 0.0)
+    y0 = min(fitted.y - engine.y, 0.0)
+    x1 = plan.svg_width + max(fitted.x + fitted.w - engine.x - engine.w, 0.0)
+    y1 = plan.svg_height + max(fitted.y + fitted.h - engine.y - engine.h, 0.0)
+    return Box(x0, y0, x1 - x0, y1 - y0)
 
 
 def apply_edits(
@@ -1081,21 +1992,32 @@ def _apply(
     report = _Report()
     for edit in changeset:
         getattr(work, edit.op)(edit, report)
+    work.face_moved_sections(changeset)
     work.attach_ends()
+    work.seat_port_lanes()
     work.reconnect_lines()
+    work.seat_stations()
     work.grow_sections({e.target for e in changeset if isinstance(e, SectionBboxEdit)})
     work.clear_corridors()
     work.enforce_rules(report)
+    work.clear_legend(changeset)
 
     graph = work.frozen_graph()
     polylines = tuple(tuple(points) for points in work.polylines)
     radii = tuple(work.radii)
+    window = _window(plan, work)
+    origin = (round_coord(window.x), round_coord(window.y))
+    svg_width = math.ceil(window.x + window.w - origin[0])
+    svg_height = math.ceil(window.y + window.h - origin[1])
     if not full:
         geometry_only = replace(
             plan,
             graph=graph,
             route_polylines=polylines,
             route_curve_radii=radii,
+            svg_width=svg_width,
+            svg_height=svg_height,
+            canvas_origin=origin,
             labels=tuple(work.labels),
             header_placements=FrozenMap(tuple(work.headers.items())),
             legend_x=work.legend_xy[0],
@@ -1131,10 +2053,6 @@ def _apply(
         if graph.directional
         else ()
     )
-    window = _window(plan, work)
-    origin = (round_coord(window.x), round_coord(window.y))
-    svg_width = math.ceil(window.x + window.w - origin[0])
-    svg_height = math.ceil(window.y + window.h - origin[1])
     manifest = plan.manifest
     if manifest is not None and work.manifest_nodes is not None:
         placed = {"x": origin[0], "y": origin[1]} if origin != (0.0, 0.0) else {}
@@ -1204,12 +2122,13 @@ def bundle_run(plan: RenderPlan, bundle: str) -> tuple[str, ...]:
 def _section_content(
     plan: RenderPlan, section_id: str
 ) -> tuple[Box, Box | None] | None:
-    """The boxes round what a section draws: its nodes, and its line bends.
+    """The boxes round what a section draws: its nodes, and what only needs
+    a turn's room from the edge.
 
     Stations, file icons and junctions count by their centre with their
     labels, as the engine measures its padding.  Bends of the lines inside
-    the section form the second box; the ports on its edge and the ends of
-    lines stopping at them count in neither.
+    the section and the drawn file icons form the second box; the ports on
+    its edge and the ends of lines stopping at them count in neither.
     """
     graph: Any = plan.graph
     inside = {
@@ -1230,6 +2149,12 @@ def _section_content(
     for route, points in zip(plan.routes, plan.route_polylines, strict=True):
         if {route.edge.source, route.edge.target} & inside:
             bends.extend(points[1:-1])
+    theme: Any = plan.theme
+    offsets: Any = plan.station_offsets
+    icons = _icon_obstacles_by_station(graph, theme, offsets)
+    for station_id, (x0, y0, x1, y1) in icons.items():
+        if station_id in inside:
+            bends += [(x0, y0), (x1, y1)]
     return _box_round(xs, ys), _box_round(
         [x for x, _ in bends], [y for _, y in bends]
     ) if bends else None
@@ -1249,28 +2174,38 @@ def _union(a: Box, b: Box) -> Box:
     return Box(x0, y0, x1 - x0, y1 - y0)
 
 
+def _fitted_box(plan: RenderPlan, nodes: Box, bends: Box | None) -> Box:
+    """A section box round *nodes* (with their labels) at the engine's
+    padding, keeping a turn's room round line *bends*."""
+    box = _padded(nodes, *_engine_section_padding(plan))
+    if bends is None:
+        return box
+    return _union(box, _padded(bends, MIN_TURN_ROOM, MIN_TURN_ROOM))
+
+
 def _engine_section_padding(plan: RenderPlan) -> Point:
-    """The engine's usual gap between a section's box and its nodes, per axis."""
+    """The engine's gap between a section's box and its nodes, per axis.
+
+    Horizontally it is the engine's own rule: a box stretched to fill its
+    grid column, or widened for a fan at a port, has more room on that side,
+    so measured gaps would pad every box by the widest stretch. Vertically
+    it is the gap the engine most often leaves, which takes in the room for
+    labels hanging above and below a row.
+    """
     graph: Any = plan.graph
-    gaps: tuple[list[float], list[float]] = ([], [])
+    gaps: list[float] = []
     for section in graph.sections.values():
         found = _section_content(plan, section.id)
         if not section.draws_box or found is None:
             continue
         nodes = found[0]
-        gaps[0].extend(
-            (
-                nodes.x - section.bbox_x,
-                section.bbox_x + section.bbox_w - nodes.x - nodes.w,
-            )
-        )
-        gaps[1].extend(
+        gaps.extend(
             (
                 nodes.y - section.bbox_y,
                 section.bbox_y + section.bbox_h - nodes.y - nodes.h,
             )
         )
-    return (_most_common(gaps[0]), _most_common(gaps[1]))
+    return (graph.layout_metrics.section_x_padding, _most_common(gaps))
 
 
 def _most_common(values: list[float]) -> float:
@@ -1302,37 +2237,118 @@ def _fit_section(
     found = _section_content(edited, section_id)
     if found is None or not graph.sections[section_id].draws_box:
         return current
-    nodes, bends = found
-    box = _padded(nodes, *_engine_section_padding(plan))
-    if bends is not None:
-        box = _union(box, _padded(bends, MIN_TURN_ROOM, MIN_TURN_ROOM))
-    current = _fold(
+    box = _fitted_box(plan, *found)
+    return _fold(
         plan,
         values,
         current,
         {"op": "section_bbox", "section": section_id, "after": asdict(box)},
     )
-    for port in graph.ports.values():
-        station = graph.stations.get(port.id)
+
+
+def _ports_onto_box(
+    plan: RenderPlan,
+    values: Mapping[tuple[str, str], Any],
+    current: tuple[Edit, ...],
+    edited: RenderPlan,
+    section_id: str,
+    box: Box,
+) -> tuple[Edit, ...]:
+    """Put each port of a resized section back on the edge of its side.
+
+    *edited* is drawn before the resize; a port keeps its place along its
+    edge where the edge still reaches it (see :meth:`_Working.seat_on_side`).
+    """
+    work = _Working(edited)
+    moves = {}
+    for pid, port in work.ports.items():
+        station = work.stations.get(pid)
         if station is None or station.section_id != section_id:
             continue
-        x, y = station.x, station.y
-        if port.side is PortSide.LEFT:
-            x = box.x
-        elif port.side is PortSide.RIGHT:
-            x = box.x + box.w
-        elif port.side is PortSide.TOP:
-            y = box.y
-        else:
-            y = box.y + box.h
-        if abs(x - station.x) > _EPS or abs(y - station.y) > _EPS:
-            current = _fold(
-                plan,
-                values,
-                current,
-                {"op": MovePortEdit.OP, "port": port.id, "after": [x, y]},
+        at = work.seat_on_side(pid, port.side, box, (station.x, station.y))
+        if math.dist(at, (station.x, station.y)) > _EPS:
+            moves[pid] = at
+    return _moved_nodes(plan, values, current, moves) if moves else current
+
+
+def _dropped_port(
+    edited: RenderPlan, edit: MovePortEdit
+) -> tuple[MovePortEdit, tuple[str, Box] | None]:
+    """*edit* as a drop onto another side of the port's box seats it, and the
+    box grown where the lines inside need more room to reach that side.
+
+    A drop on the port's own side is left as it is.
+    """
+    work = _Working(edited)
+    station, port = work.stations.get(edit.port), work.ports.get(edit.port)
+    section = None if station is None else work.sections.get(station.section_id)
+    if port is None or section is None or not section.draws_box:
+        return edit, None
+    box = Box.of_section(section)
+    side = nearest_side(box, edit.after)
+    if side is port.side:
+        return edit, None
+    at = work.seat_on_side(edit.port, side, box, edit.after)
+    short = math.ceil(work.side_shortfall(edit.port, side, at) - _EPS)
+    if short <= 0:
+        return replace(edit, after=at), None
+    out = OUTWARD[side]
+    grown = Box(
+        box.x + min(out[0], 0.0) * short,
+        box.y + min(out[1], 0.0) * short,
+        box.w + abs(out[0]) * short,
+        box.h + abs(out[1]) * short,
+    )
+    moved = (at[0] + out[0] * short, at[1] + out[1] * short)
+    return replace(edit, after=moved), (section.id, grown)
+
+
+def _moved_nodes(
+    plan: RenderPlan,
+    values: Mapping[tuple[str, str], Any],
+    current: tuple[Edit, ...],
+    moves: Mapping[str, Point],
+) -> tuple[Edit, ...]:
+    """*current* with each node of *moves* moved to its point.
+
+    Shapes drawn to a node move their ends with it, and terminus file icons
+    hanging straight off it ride along (see :func:`_riders`).  A node inside
+    a moved section is drawn away from its engine place, so its shapes move
+    by the change from where it is drawn.  The rows the moves touch settle
+    once, together.
+    """
+    edited = _geometry(plan, current)
+    stations: Any = edited.graph.stations
+    added: list[Edit] = []
+    riders: dict[str, Point] = {}
+    for node_id, after in moves.items():
+        drawn = stations[node_id]
+        dx, dy = after[0] - drawn.x, after[1] - drawn.y
+        if math.hypot(dx, dy) < _EPS:
+            continue
+        current = tuple(
+            _carry_shape_end(plan, e, frozenset({node_id}), dx, dy) for e in current
+        )
+        cls = EDIT_TYPES[node_op(drawn)]
+        added.append(
+            edit_from_json(
+                {
+                    "op": cls.OP,
+                    cls.TARGET_KEY: node_id,
+                    "before": cls.value_json(values[(cls.OP, node_id)]),
+                    "after": list(after),
+                }
             )
-    return current
+        )
+        for rider in _riders(plan, edited, node_id):
+            r = stations[rider]
+            riders[rider] = (r.x + dx, r.y + dy)
+    if not added:
+        return current
+    current = _canonical(plan, [*current, *added])
+    if riders:
+        current = _moved_nodes(plan, values, current, riders)
+    return _settle_around(plan, values, current, set(moves))
 
 
 def _fit_canvas(
@@ -1488,6 +2504,8 @@ def _same_value(edit: Edit, engine: Any) -> bool:
         return polylines_close(tuple(engine), edit.before)
     if isinstance(edit, BundleOrderEdit):
         return tuple(engine) == tuple(edit.before)
+    if isinstance(edit, LabelSideEdit):
+        return bool(engine == edit.before)
     if isinstance(edit, FitCanvasEdit):
         return not isinstance(edit.before, Box) or bool(engine.close_to(edit.before))
     return points_close(engine, edit.before)
@@ -1517,6 +2535,8 @@ def _rebased(plan: RenderPlan, edit: Edit, engine: Any) -> Edit:
         return replace(
             edit, before=tuple(engine), after=_merged_lane_order(engine, edit.after)
         )
+    if isinstance(edit, LabelSideEdit):
+        return replace(edit, before=engine)
     if isinstance(edit, FitCanvasEdit):
         return replace(edit, before=engine) if isinstance(edit.after, Box) else edit
     dx, dy = engine[0] - edit.before[0], engine[1] - edit.before[1]
@@ -1532,6 +2552,76 @@ def _merged_lane_order(engine: Sequence[str], wanted: Sequence[str]) -> tuple[st
     shared = [line for line in wanted if line in engine]
     placed = iter(shared)
     return tuple(next(placed) if line in shared else line for line in engine)
+
+
+# Edits a later one may stand on are tried last, so an edit that only
+# repeats what its section or a node already does goes first.
+_COMPACT_ORDER = (
+    RouteShapeEdit.OP,
+    LabelSideEdit.OP,
+    MoveJunctionEdit.OP,
+    MovePortEdit.OP,
+    MoveStationEdit.OP,
+    BundleOrderEdit.OP,
+    SectionBboxEdit.OP,
+    MoveLegendEdit.OP,
+    MoveSectionEdit.OP,
+    FitCanvasEdit.OP,
+)
+# Coordinates within this (px) count as the same drawing.
+_COMPACT_TOLERANCE = 0.6
+_UNREPEATED_OPS = frozenset({LabelSideEdit.OP, MoveLegendEdit.OP})
+
+
+def compact_edits(plan: RenderPlan, edits: Iterable[Edit]) -> tuple[Edit, ...]:
+    """Drop the edits that the rest of *edits* already draw.
+
+    An edit goes when the map drawn without it matches the map drawn with
+    every edit, to within a fraction of a pixel: a route shape the edited
+    stations route the same way anyway, a station a moved section carries
+    there, a section move its nodes' own moves outweigh.  An edit the plan
+    skips or finds drifted is kept: it draws nothing here only because its
+    target is missing or moved, and it may draw again on another layout.  A
+    label flip or legend move is kept too, since no other edit draws it.
+    *edits* must already sit on *plan*.
+    """
+    changeset = _canonical(plan, edits)
+    if not changeset:
+        return changeset
+
+    def drawn(kept: Sequence[Edit]) -> dict[str, Any]:
+        if not kept:
+            return snapshot_geometry(plan)
+        with _plan_style(plan):
+            return snapshot_geometry(_apply(plan, tuple(kept), full=False)[0])
+
+    with _plan_style(plan):
+        edited, report = _apply(plan, changeset, full=False)
+    held = {id(s.edit) for s in report.skipped} | {id(e) for e in report.drifted}
+    target = snapshot_geometry(edited)
+    kept = list(changeset)
+    rank = {op: i for i, op in enumerate(_COMPACT_ORDER)}
+    for edit in sorted(changeset, key=lambda e: rank.get(e.op, len(rank))):
+        if id(edit) in held or edit.op in _UNREPEATED_OPS:
+            continue
+        trial = [e for e in kept if e is not edit]
+        if _same_drawing(drawn(trial), target):
+            kept = trial
+    return tuple(kept)
+
+
+def _same_drawing(a: Any, b: Any) -> bool:
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same_drawing(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(
+            _same_drawing(x, y) for x, y in zip(a, b, strict=True)
+        )
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(a - b) <= _COMPACT_TOLERANCE
+    return bool(a == b)
 
 
 def rebase_and_apply(
@@ -1593,6 +2683,8 @@ def _fold(
         return _fit_section(plan, values, current, str(gesture.get("section", "")))
     if op == FitCanvasEdit.OP and "after" not in gesture:
         return _fit_canvas(plan, values, current)
+    if op == "reorient_section":
+        return _reorient_section(plan, values, current, gesture)
     cls = EDIT_TYPES.get(op)
     if cls is None:
         raise EditsFormatError(f"unknown edit op {op!r}")
@@ -1631,33 +2723,498 @@ def _fold(
             moved = _section_moved(plan, current, replace(edit, after=stepped), prior)
         return _settle_around(plan, values, moved, carried)
     elif isinstance(edit, NODE_MOVES):
-        # A node inside a moved section is drawn away from its engine place,
-        # so the shapes it carries move by the change from where it is drawn.
-        edited = _geometry(plan, current)
-        stations: Any = edited.graph.stations
-        drawn = stations[target]
-        dx, dy = edit.after[0] - drawn.x, edit.after[1] - drawn.y
-        if math.hypot(dx, dy) < _EPS:
-            return current
-        moving = frozenset({target})
-        current = tuple(_carry_shape_end(plan, e, moving, dx, dy) for e in current)
-        current = _canonical(plan, [*current, edit])
-        for rider in _riders(plan, edited, target):
-            r = stations[rider]
+        grown: tuple[str, Box] | None = None
+        if isinstance(edit, MovePortEdit):
+            edit, grown = _dropped_port(_geometry(plan, current), edit)
+        current = _moved_nodes(plan, values, current, {target: edit.after})
+        if grown is not None:
+            section_id, box = grown
             current = _fold(
                 plan,
                 values,
                 current,
-                {
-                    "op": MoveStationEdit.OP,
-                    "station": rider,
-                    "after": [r.x + dx, r.y + dy],
-                },
+                {"op": SectionBboxEdit.OP, "section": section_id, "after": asdict(box)},
             )
-        return _settle_around(plan, values, current, {target})
+        return current
+    if isinstance(edit, SectionBboxEdit):
+        edited = _geometry(plan, current)
+        current = _canonical(plan, [*current, edit])
+        if not edited.graph.sections[target].draws_box:
+            return current
+        return _ports_onto_box(plan, values, current, edited, target, edit.after)
     if isinstance(edit, BundleOrderEdit):
         current = _reordered_shapes(plan, current, edit)
     return _canonical(plan, [*current, edit])
+
+
+# Room (px) kept between a turned section's columns of labels and lines.
+_TRACK_CLEARANCE = 20.0
+
+
+@dataclass(frozen=True)
+class _Turn:
+    """A section's old layout and the frames of its old and new flow."""
+
+    old_flow: Point
+    new_flow: Point
+    stations: dict[str, Point]
+    junctions: dict[str, Point]
+    ports: dict[str, Any]
+    routes: dict[str, Any]
+
+    def uv(self, p: Point) -> Point:
+        return dot(p, self.old_flow), dot(p, right_of(self.old_flow))
+
+    def points(self) -> list[Point]:
+        return [
+            *self.stations.values(),
+            *self.junctions.values(),
+            *(_xy(p) for p in self.ports.values()),
+            *(
+                (float(q[0]), float(q[1]))
+                for r in self.routes.values()
+                for q in r.get("points", ())
+            ),
+        ]
+
+
+def _xy(entry: Mapping[str, Any]) -> Point:
+    return (float(entry["x"]), float(entry["y"]))
+
+
+def _label_boxes(plan: RenderPlan) -> dict[str, list[tuple[float, ...]]]:
+    """Each station's label boxes as the renderer measures them."""
+    from nf_metro.layout.labels import LabelPlacement, _label_bbox
+
+    boxes: dict[str, list[tuple[float, ...]]] = {}
+    for label in plan.labels:
+        placement = cast(LabelPlacement, label)
+        boxes.setdefault(label.station_id, []).append(_label_bbox(placement))
+    return boxes
+
+
+def _turned_tracks(plan: RenderPlan, turn: _Turn) -> Any:
+    """The map from old positions to turned ones, before placing the box.
+
+    Along the flow, distances scale by the ratio of the map's pitches on the
+    two axes.  Across it, each track (a row of stations, or a bundle's lanes)
+    keeps its lanes' offsets and moves out far enough to clear the labels
+    the new direction hangs beside the stations of its neighbours.
+    """
+    graph: Any = plan.graph
+    every = turn.points()
+    pitch = station_pitch(graph)
+    along_old = pitch["x"] if turn.old_flow[0] else pitch["y"]
+    along_new = pitch["x"] if turn.new_flow[0] else pitch["y"]
+    scale = along_new / along_old if along_old > 0 else 1.0
+    u0 = min(turn.uv(p)[0] for p in every)
+    tolerance = max(_lane_spread(plan), 6.0) + 1.0
+    station_v = sorted(turn.uv(p)[1] for p in turn.stations.values())
+    tracks: list[list[float]] = []
+    for v in sorted(turn.uv(p)[1] for p in every):
+        if tracks and v - tracks[-1][-1] <= tolerance:
+            tracks[-1].append(v)
+        else:
+            tracks.append([v])
+    anchors = []
+    for track in tracks:
+        own = [v for v in station_v if track[0] - _EPS <= v <= track[-1] + _EPS]
+        anchors.append(own[len(own) // 2] if own else track[len(track) // 2])
+
+    def track_of(v: float) -> int:
+        return min(range(len(anchors)), key=lambda i: abs(v - anchors[i]))
+
+    new_right = right_of(turn.new_flow)
+    reach = [
+        [min(v - a for v in t), max(v - a for v in t)]
+        for t, a in zip(tracks, anchors, strict=True)
+    ]
+    labels = _label_boxes(plan)
+    for sid, p in turn.stations.items():
+        station = graph.stations.get(sid)
+        if station is None:
+            continue
+        i = track_of(turn.uv(p)[1])
+        for x0, y0, x1, y1 in labels.get(sid, ()):
+            for cx, cy in ((x0, y0), (x1, y1)):
+                off = dot((cx - station.x, cy - station.y), new_right)
+                reach[i][0] = min(reach[i][0], off)
+                reach[i][1] = max(reach[i][1], off)
+    placed = [0.0]
+    for i in range(1, len(anchors)):
+        needed = reach[i - 1][1] - reach[i][0] + _TRACK_CLEARANCE
+        placed.append(placed[-1] + max(anchors[i] - anchors[i - 1], needed))
+
+    along = _turned_along(plan, turn, scale)
+
+    def turned_point(p: Point) -> Point:
+        u, v = turn.uv(p)
+        i = track_of(v)
+        a, b = along(u) - along(u0), placed[i] + v - anchors[i]
+        f, r = turn.new_flow, new_right
+        return (a * f[0] + b * r[0], a * f[1] + b * r[1])
+
+    return turned_point
+
+
+def _seat_on_turned_lanes(
+    plan: RenderPlan, turn: _Turn, turned_point: Any, nodes: dict[str, Point]
+) -> None:
+    """Seat each turned station of *nodes* so its lines' offsets meet its lanes.
+
+    The new direction measures a station's lane offsets from a different
+    edge of its lanes than the turned layout does, so a turned station
+    whose lanes all sit one step off their offsets takes that step.  Lanes
+    in another order than the offsets are left as turned.
+    """
+    across = 1 if turn.new_flow[0] else 0
+    ends: dict[str, set[tuple[str, float]]] = {}
+    for route in turn.routes.values():
+        points: list[Any] = list(route.get("points") or ())
+        if len(points) < 2:
+            continue
+        for node, q in (
+            (route.get("source"), points[0]),
+            (route.get("target"), points[-1]),
+        ):
+            if node in nodes and node in turn.stations:
+                v = turned_point((float(q[0]), float(q[1])))[across]
+                ends.setdefault(node, set()).add((str(route.get("line")), v))
+    for nid, lanes in ends.items():
+        seats = {
+            round(v - plan.station_offsets.get((nid, line), 0.0), 2)
+            for line, v in lanes
+        }
+        if len(seats) == 1:
+            nodes[nid] = with_coord(nodes[nid], across, seats.pop())
+
+
+def _turned_along(plan: RenderPlan, turn: _Turn, scale: float) -> Any:
+    """The map of old positions along the flow to new ones.
+
+    Gaps scale by *scale*, except that a route's last bend before a station
+    it ends at keeps a turn's room from it (two radii and the marker's half
+    size along the flow), or its old distance where that was less, so the
+    station never sits on the curve.
+    """
+    radius = _plan_radius(plan)
+    theme: Any = plan.theme
+    floor = 2 * radius + float(theme.station_radius)
+
+    def key(u: float) -> float:
+        return round(u, 6)
+
+    pairs: dict[float, list[tuple[float, float]]] = {}
+    for route in turn.routes.values():
+        points = [(float(q[0]), float(q[1])) for q in route.get("points", ())]
+        if len(points) < 3:
+            continue
+        for end, bend, node in (
+            (points[0], points[1], route.get("source")),
+            (points[-1], points[-2], route.get("target")),
+        ):
+            if node not in turn.stations:
+                continue
+            a, b = sorted((turn.uv(end)[0], turn.uv(bend)[0]))
+            if b - a > _EPS:
+                pairs.setdefault(key(b), []).append((key(a), min(b - a, floor)))
+    events = sorted({key(turn.uv(p)[0]) for p in turn.points()})
+    placed: dict[float, float] = {}
+    for k, u in enumerate(events):
+        at = 0.0 if k == 0 else placed[events[k - 1]] + (u - events[k - 1]) * scale
+        for a, room in pairs.get(u, ()):
+            at = max(at, placed[a] + room)
+        placed[u] = at
+
+    def along(u: float) -> float:
+        return placed.get(key(u), u * scale)
+
+    return along
+
+
+def _turned_box(
+    plan: RenderPlan,
+    drawn: RenderPlan,
+    section_id: str,
+    turn: _Turn,
+    nodes: Mapping[str, Point],
+    bends: Sequence[Point],
+) -> tuple[Box, Point]:
+    """The fitted box round turned content, and the shift that places it.
+
+    The box takes the engine's padding round the nodes and their labels and
+    a turn's room round line bends.  It starts at the leading edge, for the
+    new flow, of the section's box as *drawn* (moved, if the user moved
+    it), centred across it, then moves as little as keeps it inside the
+    room around that box (see :func:`_room_around`); content wider than
+    the room overhangs it evenly.
+    """
+    graph: Any = plan.graph
+    labels = _label_boxes(plan)
+    xs, ys = [], []
+    for sid, (x, y) in nodes.items():
+        station = graph.stations[sid]
+        xs.append(x)
+        ys.append(y)
+        for x0, y0, x1, y1 in labels.get(sid, ()):
+            xs += [x + x0 - station.x, x + x1 - station.x]
+            ys += [y + y0 - station.y, y + y1 - station.y]
+    content = _fitted_box(
+        plan,
+        _box_round(xs, ys),
+        _box_round([x for x, _ in bends], [y for _, y in bends]) if bends else None,
+    )
+    here = Box.of_section(drawn.graph.sections[section_id])
+    room = _room_around(drawn, section_id, here)
+    shift = []
+    for axis in (0, 1):
+        lo, hi = span_along(here, axis)
+        c_lo, c_hi = span_along(content, axis)
+        size = c_hi - c_lo
+        flow = turn.new_flow[axis]
+        start = lo if flow > 0 else hi - size if flow < 0 else (lo + hi - size) / 2
+        floor, ceiling = room[axis]
+        if size <= ceiling - floor:
+            start = min(max(start, floor), ceiling - size)
+        else:
+            start = (floor + ceiling - size) / 2
+        shift.append(start - c_lo)
+    box = Box(content.x + shift[0], content.y + shift[1], content.w, content.h)
+    return box, (shift[0], shift[1])
+
+
+def _room_around(
+    drawn: RenderPlan, section_id: str, box: Box
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """How far *box* may reach on each axis: up to the edge clearance from
+    the nearest other box or run between sections beside it."""
+    graph: Any = drawn.graph
+    walls: list[tuple[int, float, tuple[float, float]]] = []
+    for sid, section in graph.sections.items():
+        if sid != section_id and section.draws_box:
+            other = Box.of_section(section)
+            for axis in (0, 1):
+                across = span_along(other, 1 - axis)
+                walls += [(axis, edge, across) for edge in span_along(other, axis)]
+    for route, points in zip(drawn.routes, drawn.route_polylines, strict=True):
+        if not route.is_inter_section:
+            continue
+        for a, b in zip(points, points[1:], strict=False):
+            for axis in (0, 1):
+                if (
+                    abs(a[axis] - b[axis]) < _EPS
+                    and abs(a[1 - axis] - b[1 - axis]) > _EPS
+                ):
+                    across = (
+                        min(a[1 - axis], b[1 - axis]),
+                        max(a[1 - axis], b[1 - axis]),
+                    )
+                    walls.append((axis, a[axis], across))
+    room = [[-math.inf, math.inf], [-math.inf, math.inf]]
+    for axis, at, (lo, hi) in walls:
+        b_lo, b_hi = span_along(box, 1 - axis)
+        if hi <= b_lo + _EPS or lo >= b_hi - _EPS:
+            continue
+        edge_lo, edge_hi = span_along(box, axis)
+        if at >= edge_hi - _EPS:
+            room[axis][1] = min(room[axis][1], at - EDGE_TO_BUNDLE_CLEARANCE)
+        elif at <= edge_lo + _EPS:
+            room[axis][0] = max(room[axis][0], at + EDGE_TO_BUNDLE_CLEARANCE)
+    return (room[0][0], room[0][1]), (room[1][0], room[1][1])
+
+
+def _new_port_for(
+    graph: Any, section_id: str, entry: Mapping[str, Any], turned_side: PortSide
+) -> str | None:
+    """The new direction's port in the role of an old one: an entry or exit,
+    on the turned side when the engine has one there."""
+    is_entry = bool(entry.get("entry"))
+    same = [
+        s.id
+        for s in graph.stations.values()
+        if s.section_id == section_id
+        and s.id in graph.ports
+        and bool(graph.ports[s.id].is_entry) == is_entry
+    ]
+    sided = [p for p in same if graph.ports[p].side is turned_side]
+    pick = sided or same
+    return pick[0] if len(pick) == 1 else None
+
+
+def _seated_shapes(
+    plan: RenderPlan,
+    turn: _Turn,
+    section_id: str,
+    box: Box,
+    place: Any,
+) -> tuple[dict[str, Point], dict[str, list[Point]]]:
+    """The section's ports on the engine's sides for the new flow, and its
+    turned routes ending on them.
+
+    A port whose side the turn carried elsewhere moves to the engine's
+    side, level with the run its lines arrive on, and those lines are
+    redrawn into it as a port drag onto that side would draw them; each
+    lane keeps its place to the traveller's left.
+    """
+    graph: Any = plan.graph
+    ports: dict[str, Point] = {}
+    shapes: dict[str, list[Point]] = {}
+    origin = (0.0, 0.0)
+    for old_id, entry in turn.ports.items():
+        try:
+            old_side = PortSide(str(entry.get("side")))
+        except ValueError:
+            continue
+        turned_side = side_of(
+            turned(OUTWARD[old_side], origin, turn.old_flow, turn.new_flow)
+        )
+        new_id = _new_port_for(graph, section_id, entry, turned_side)
+        if new_id is None:
+            continue
+        side = graph.ports[new_id].side
+        is_entry = bool(entry.get("entry"))
+        old_at = _xy(entry)
+        turned_at = onto_side(box, turned_side, place(old_at))
+        own = []
+        for route in turn.routes.values():
+            if old_id not in (route["source"], route["target"]):
+                continue
+            src = new_id if route["source"] == old_id else route["source"]
+            tgt = new_id if route["target"] == old_id else route["target"]
+            rid = route_id(src, tgt, route["line"])
+            points = [place((float(q[0]), float(q[1]))) for q in route["points"]]
+            if rid in plan.route_index and len(points) >= 2:
+                at_start = route["source"] == old_id
+                toward = list(reversed(points)) if at_start else points
+                place_of = lane_place(
+                    toward[-1], place(old_at), travel_at(turned_side, is_entry)
+                )
+                own.append((rid, at_start, toward, place_of))
+        if side is turned_side or not own:
+            at = turned_at
+        else:
+            level = sum(_side_level(t, OUTWARD[side]) for _, _, t, _ in own) / len(own)
+            centre = (box.x + box.w / 2, box.y + box.h / 2)
+            at = onto_side(box, side, with_coord(centre, 1 - axis_of(side), level))
+        ports[new_id] = at
+        for rid, at_start, toward, place_of in own:
+            lane = at_lane(at, place_of, travel_at(side, is_entry))
+            if side is turned_side:
+                axis = axis_of(side)
+                drawn = [*toward[:-1], with_coord(toward[-1], axis, at[axis])]
+            else:
+                drawn = _into_side(
+                    toward, lane, OUTWARD[side], _lead_for(plan, [p for *_, p in own])
+                )
+            shapes[rid] = list(reversed(drawn)) if at_start else drawn
+    return ports, shapes
+
+
+def _reorient_section(
+    plan: RenderPlan,
+    values: Mapping[tuple[str, str], Any],
+    current: tuple[Edit, ...],
+    gesture: Mapping[str, Any],
+) -> tuple[Edit, ...]:
+    """Lay a section that changed flow direction out as its old layout, turned.
+
+    *gesture* carries the section's drawn geometry from before the change:
+    its direction, and the stations, junctions, ports and routes inside it.
+    That layout is turned so travel along the old flow runs along the new
+    one, each line keeping its side of the traveller, and it replaces every
+    hand edit the section had.  The result is ordinary node, port, route and
+    box edits.
+    """
+    graph: Any = plan.graph
+    section_id = str(gesture.get("section", ""))
+    section = graph.sections.get(section_id)
+    if section is None or not section.draws_box:
+        raise EditsFormatError(f"section {section_id!r} is not in this map")
+    layout = gesture.get("layout") or {}
+    old_dir, new_dir = str(layout.get("direction", "")), str(section.direction)
+    if old_dir == new_dir or old_dir not in FLOW or new_dir not in FLOW:
+        return current
+    turn = _Turn(
+        FLOW[old_dir],
+        FLOW[new_dir],
+        {k: _xy(v) for k, v in (layout.get("stations") or {}).items()},
+        {k: _xy(v) for k, v in (layout.get("junctions") or {}).items()},
+        dict(layout.get("ports") or {}),
+        dict(layout.get("routes") or {}),
+    )
+    if not turn.stations:
+        return current
+    turned_point = _turned_tracks(plan, turn)
+    nodes = {
+        nid: turned_point(p)
+        for nid, p in {**turn.stations, **turn.junctions}.items()
+        if nid in graph.stations
+        and node_op(graph.stations[nid]) in (MoveStationEdit.OP, MoveJunctionEdit.OP)
+    }
+    _seat_on_turned_lanes(plan, turn, turned_point, nodes)
+    bends = [
+        turned_point((float(q[0]), float(q[1])))
+        for r in turn.routes.values()
+        for q in r.get("points", ())[1:-1]
+    ]
+    members = {s.id for s in graph.stations.values() if s.section_id == section_id}
+    kept = [e for e in current if not _shapes_section(plan, e, section_id, members)]
+    drawn = _geometry(plan, kept)
+    box, (dx, dy) = _turned_box(plan, drawn, section_id, turn, nodes, bends)
+
+    def place(p: Point) -> Point:
+        x, y = turned_point(p)
+        return (x + dx, y + dy)
+
+    ports, shapes = _seated_shapes(plan, turn, section_id, box, place)
+    for route in turn.routes.values():
+        rid = route_id(route["source"], route["target"], route["line"])
+        points = route["points"]
+        if rid in plan.route_index and rid not in shapes and len(points) > 1:
+            shapes[rid] = [place((float(q[0]), float(q[1]))) for q in points]
+
+    def made(op: str, target: str, after: Any) -> Edit:
+        cls = EDIT_TYPES[op]
+        return edit_from_json(
+            {
+                "op": op,
+                cls.TARGET_KEY: target,
+                "before": cls.value_json(values[(op, target)]),
+                "after": after,
+            }
+        )
+
+    fresh: list[Edit] = [made(SectionBboxEdit.OP, section_id, asdict(box))]
+    for nid, (x, y) in nodes.items():
+        fresh.append(made(node_op(graph.stations[nid]), nid, [x + dx, y + dy]))
+    for pid, (x, y) in ports.items():
+        fresh.append(made(MovePortEdit.OP, pid, [x, y]))
+    for rid, points in shapes.items():
+        fresh.append(made(RouteShapeEdit.OP, rid, [list(q) for q in points]))
+    return _canonical(plan, [*kept, *fresh])
+
+
+def _shapes_section(
+    plan: RenderPlan, edit: Edit, section_id: str, members: Set[str]
+) -> bool:
+    """Whether *edit* shapes the inside of a section with nodes *members*."""
+    if isinstance(edit, SectionBboxEdit):
+        return edit.section == section_id
+    if isinstance(edit, MoveSectionEdit):
+        return False
+    if isinstance(edit, RouteShapeEdit):
+        index = plan.route_index.get(edit.route)
+        if index is None:
+            return False
+        edge = plan.routes[index].edge
+        return edge.source in members or edge.target in members
+    if isinstance(edit, BundleOrderEdit):
+        bundle = plan.bundles.get(edit.bundle)
+        if not bundle:
+            return False
+        edge = _bundle_edge(plan, bundle)
+        return edge.source in members or edge.target in members
+    return edit.target in members
 
 
 def _section_moved(

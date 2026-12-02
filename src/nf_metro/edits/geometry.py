@@ -103,6 +103,7 @@ def snapshot_geometry(plan: RenderPlan) -> dict[str, Any]:
     stations: dict[str, Any] = {}
     ports: dict[str, Any] = {}
     junctions: dict[str, Any] = {}
+    sides = label_sides(plan)
     for station in graph.stations.values():
         if station.is_port:
             port = graph.ports.get(station.id)
@@ -118,6 +119,7 @@ def snapshot_geometry(plan: RenderPlan) -> dict[str, Any]:
                 "x": round_coord(station.x),
                 "y": round_coord(station.y),
                 "label": station.label,
+                "label_side": sides.get(station.id),
                 "section": station.section_id,
             }
         else:
@@ -192,6 +194,24 @@ def _grid_cell(graph: Any, section: Any) -> dict[str, int]:
     }
 
 
+def label_side(label: Any) -> str | None:
+    """Which side of its marker a level label hangs on, or None for a label
+    the renderer places some other way (angled, or beside the marker)."""
+    if label.angle or label.dominant_baseline:
+        return None
+    return "above" if label.above else "below"
+
+
+def label_sides(plan: RenderPlan) -> dict[str, str]:
+    """The side of each station whose label hangs above or below it."""
+    sides: dict[str, str] = {}
+    for label in plan.labels:
+        side = label_side(label)
+        if side is not None and label.station_id in plan.graph.stations:
+            sides[label.station_id] = side
+    return sides
+
+
 def engine_values(plan: RenderPlan) -> dict[tuple[str, str], Any]:
     """Every edit target's value in *plan*, keyed by ``(op, target)``.
 
@@ -207,6 +227,8 @@ def engine_values(plan: RenderPlan) -> dict[tuple[str, str], Any]:
         values[(node_op(station), station.id)] = (station.x, station.y)
     if plan.show_legend:
         values[("move_legend", "legend")] = (plan.legend_x, plan.legend_y)
+    for station_id, side in label_sides(plan).items():
+        values[("label_side", station_id)] = side
     for bid, members in plan.bundles.items():
         values[("bundle_order", bid)] = lane_order(plan.route_polylines, members)
     for rid, index in plan.route_index.items():

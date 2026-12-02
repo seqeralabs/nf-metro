@@ -141,7 +141,7 @@ const asset = (path: string) =>
               <span id="free-edit-count" class="muted small">0 hand edits</span>
               <button id="btn-free-undo" aria-label="Undo hand edit" title="Undo the last hand edit" disabled>Undo</button>
               <button id="btn-free-redo" aria-label="Redo hand edit" title="Redo a hand edit" disabled>Redo</button>
-              <button id="btn-free-reset" title="Clear every hand edit and show the engine's layout" disabled>Reset</button>
+              <button id="btn-free-reset" title="Clear every hand edit and layout change made here, back to the map as opened" disabled>Reset</button>
               <button id="btn-engine-view" aria-pressed="false" title="Show the engine's layout without your hand edits, and back again; the edits are kept (E)">Engine layout</button>
               <button id="btn-fit-sections" title="Fit every section box to its content, with the engine's padding all round">Fit all boxes</button>
               <button id="btn-fit-canvas" title="Trim the canvas round the map">Fit canvas</button>
@@ -235,6 +235,7 @@ const asset = (path: string) =>
               <label>Line gap <input type="number" id="opt-track-gap" min="0" max="3" step="0.5" placeholder="1.0" /></label>
               <label>Font scale <input type="number" id="opt-font-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
               <label>Stroke scale <input type="number" id="opt-stroke-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
+              <label>Logo scale <input type="number" id="opt-logo-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
               <label>Fold cols <input type="number" id="opt-fold-threshold" min="1" step="1" placeholder="auto" /></label>
               <label>X-spacing <input type="number" id="opt-x-spacing" min="1" step="10" placeholder="auto" /></label>
               <label>Y-spacing <input type="number" id="opt-y-spacing" min="1" step="10" placeholder="auto" /></label>
@@ -382,7 +383,7 @@ const asset = (path: string) =>
         <input
           type="file"
           id="logo-file"
-          accept="image/png,image/svg+xml,image/jpeg,image/gif,image/webp"
+          accept="image/png,image/jpeg,image/gif,image/webp"
         />
         <label for="logo-path">Path in your repo</label>
         <input type="text" id="logo-path" placeholder="../docs/images/logo_light.png" />
@@ -391,7 +392,7 @@ const asset = (path: string) =>
         <input
           type="file"
           id="logo-file-dark"
-          accept="image/png,image/svg+xml,image/jpeg,image/gif,image/webp"
+          accept="image/png,image/jpeg,image/gif,image/webp"
         />
         <label for="logo-path-dark">Dark variant path in your repo</label>
         <input type="text" id="logo-path-dark" placeholder="../docs/images/logo_dark.png" />

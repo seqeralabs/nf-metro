@@ -20,6 +20,7 @@ from nf_metro.edits.model import (
     Edit,
     EditsDocument,
     FitCanvasEdit,
+    LabelSideEdit,
     Point,
     RouteShapeEdit,
     SectionBboxEdit,
@@ -84,6 +85,8 @@ def polyline_distance(a: Sequence[Point], b: Sequence[Point]) -> float:
 def _distance(edit: Edit, current: Any, wanted: Any) -> float:
     if isinstance(edit, BundleOrderEdit):
         return float(sum(a != b for a, b in zip(current, wanted, strict=False)))
+    if isinstance(edit, LabelSideEdit):
+        return float(current != wanted)
     if isinstance(edit, SectionBboxEdit):
         c: Box = current
         return max(
@@ -118,6 +121,6 @@ def check_edits(
             checks.append(EditCheck(edit, None, baseline, False))
             continue
         distance = _distance(edit, current, edit.after)
-        limit = 0.0 if isinstance(edit, BundleOrderEdit) else tolerance
+        limit = 0.0 if isinstance(edit, (BundleOrderEdit, LabelSideEdit)) else tolerance
         checks.append(EditCheck(edit, distance, baseline, distance <= limit))
     return tuple(checks)
