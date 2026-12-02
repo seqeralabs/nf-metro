@@ -269,6 +269,30 @@
           "type": "object",
           "required": [
             "op",
+            "station",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "label_side"
+            },
+            "station": {
+              "type": "string"
+            },
+            "before": {
+              "$ref": "#/$defs/label_side"
+            },
+            "after": {
+              "$ref": "#/$defs/label_side"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
             "bundle",
             "before",
             "after"
@@ -361,6 +385,12 @@
           "type": "object"
         }
       }
+    },
+    "label_side": {
+      "enum": [
+        "above",
+        "below"
+      ]
     }
   }
 }

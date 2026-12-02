@@ -18,6 +18,7 @@ from nf_metro.api import (
     resolve_theme,
 )
 from nf_metro.convert import convert_nextflow_dag
+from nf_metro.edits import compact_edits, edit_to_json, edits_from_json_list
 from nf_metro.parser.model import PermissiveGuardWarning, split_guard_warnings
 from nf_metro.render.style import is_adaptive
 from nf_metro.themes import STYLE_NAMES, THEMES
@@ -250,6 +251,10 @@ def nfm_render(mmd, opts_json):
         guard_warnings = guard_warnings or [
             str(w.message) for w in split_guard_warnings(caught)[0]
         ]
+        if _cached_plan_key != plan_key:
+            # The plan is for an earlier source; compaction must not use it.
+            _cached_plan = None
+            _cached_plan_key = None
 
     if payload is not None:
         return json.dumps({"ok": True, **payload, "warnings": guard_warnings})
@@ -261,6 +266,17 @@ def nfm_theme_names():
     still render when a map's %%metro theme: names them."""
     return json.dumps(sorted(n for n in STYLE_NAMES if is_adaptive(THEMES[n])))
 
+def nfm_compact(edits_json):
+    """The hand edits a saved map carries: those its drawing needs.
+
+    The edits came back from rendering the cached plan, so they sit on it.
+    """
+    edits = json.loads(edits_json)
+    if _cached_plan is None or not edits:
+        return edits_json
+    kept = compact_edits(_cached_plan, edits_from_json_list(edits))
+    return json.dumps([edit_to_json(e) for e in kept])
+
 def nfm_convert(nextflow_dag):
     try:
         return json.dumps({"ok": True, "mmd": convert_nextflow_dag(nextflow_dag)})
@@ -271,6 +287,7 @@ def nfm_convert(nextflow_dag):
 let pyodide;
 let pyRender;
 let pyConvert;
+let pyCompact;
 
 function progress(message, stage) {
   postMessage({ type: "progress", message, stage });
@@ -318,6 +335,7 @@ async function boot() {
   pyodide.runPython(PY_GLUE);
   pyRender = pyodide.globals.get("nfm_render");
   pyConvert = pyodide.globals.get("nfm_convert");
+  pyCompact = pyodide.globals.get("nfm_compact");
   const version = pyodide.runPython("import nf_metro; nf_metro.__version__");
   const themes = JSON.parse(pyodide.globals.get("nfm_theme_names")());
   postMessage({ type: "ready", version, themes });
@@ -346,6 +364,14 @@ self.onmessage = async ({ data }) => {
         type: "convert-result",
         id,
         result: JSON.parse(pyConvert(data.source)),
+      });
+      return;
+    }
+    if (type === "compact") {
+      postMessage({
+        type: "compact-result",
+        id,
+        result: JSON.parse(pyCompact(data.edits)),
       });
     }
   } catch (error) {

@@ -42,6 +42,7 @@ from nf_metro.edits import (
     Edit,
     EditsDocument,
     EditsFormatError,
+    LabelSideEdit,
 )
 from nf_metro.edits.check import DEFAULT_TOLERANCE as DEFAULT_EDIT_TOLERANCE
 from nf_metro.edits.check import check_edits
@@ -2203,6 +2204,11 @@ def check_edits_cmd(
             state = "[green]match[/]" if c.satisfied else "[yellow]differs[/]"
             detail = (
                 f"{c.distance:.0f} lane(s) out of place (was {c.baseline_distance:.0f})"
+            )
+        elif isinstance(c.edit, LabelSideEdit):
+            state = "[green]match[/]" if c.satisfied else "[yellow]differs[/]"
+            detail = (
+                f"label {c.edit.after}" if c.satisfied else "label on the other side"
             )
         elif c.satisfied:
             state, detail = "[green]match[/]", f"{c.distance:.1f}px off"

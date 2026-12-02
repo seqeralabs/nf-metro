@@ -25,12 +25,14 @@ function sandboxedLogoPath(path) {
 }
 
 // An edits file's images are kept only as image data URIs at sandboxed paths.
+// nf-metro reads logos with Pillow, which opens these formats but not SVG.
+const LOGO_URI = /^data:image\/(png|jpeg|gif|webp);base64,/;
+
 function acceptedLogoFiles(files) {
   if (!files || typeof files !== "object" || Array.isArray(files)) return {};
   const accepted = {};
   for (const [path, uri] of Object.entries(files)) {
-    if (typeof uri !== "string" || !/^data:image\/[\w.+-]+;base64,/.test(uri))
-      continue;
+    if (typeof uri !== "string" || !LOGO_URI.test(uri)) continue;
     if (sandboxedLogoPath(path)) accepted[path] = uri;
   }
   return accepted;
@@ -136,6 +138,10 @@ function setLogoFiles(next) {
 }
 const RECENTS_KEY = "nf-metro-playground-recents-v1";
 const WELCOME_KEY = "nf-metro-playground-welcome-v1";
+const MAP_HASH = /[#&](mmd|mmd-gz|edits-gz)=/;
+// Read before dropMapHash clears the address bar, which can happen before the
+// renderer is ready to decide on the welcome dialog.
+const openedFromLink = MAP_HASH.test(location.hash);
 
 const SEED = `%%metro title: Example Pipeline
 %%metro line: qc | QC
@@ -296,8 +302,10 @@ function initEditor() {
   editor.getInputField().setAttribute("aria-label", "Map source");
   editor.on("beforeChange", (_, change) => {
     if (change.update) takeEmbeddedEdits(change);
+    noteSourceOrigin(change.origin);
   });
   editor.setValue(loadInitialSource());
+  sourceBeforeTweaks = storedJson(DRAFT_KEY, null)?.sourceBeforeTweaks ?? null;
   lastSavedSource = editor.getValue();
   loadHashMap();
   window.addEventListener("hashchange", loadHashMap);
@@ -420,6 +428,7 @@ function saveDraft() {
       JSON.stringify({
         source,
         edits: freeEdits,
+        sourceBeforeTweaks,
         logoSizes: placeholderSizes(),
         title: mapTitle(source),
         updatedAt: Date.now(),
@@ -436,7 +445,7 @@ function saveDraft() {
 // editing it keeps the edits instead of reopening the link. The address bar
 // only carries a map (#mmd=...) while it matches what is on screen.
 function dropMapHash() {
-  if (!/[#&](mmd|mmd-gz|edits-gz)=/.test(location.hash)) return;
+  if (!MAP_HASH.test(location.hash)) return;
   history.replaceState(history.state, "", location.pathname + location.search);
 }
 
@@ -805,7 +814,9 @@ function showError(msg, severity = "error", { action = null, title } = {}) {
     label.textContent = heading;
     const text = document.createElement("span");
     text.textContent = msg;
-    box.append(label, text);
+    const buttons = document.createElement("div");
+    buttons.className = "diagnostic-actions";
+    box.append(label, text, buttons);
     if (position) {
       const jump = document.createElement("button");
       jump.className = "diagnostic-jump";
@@ -814,7 +825,7 @@ function showError(msg, severity = "error", { action = null, title } = {}) {
         editor.setCursor(position);
         editor.focus();
       });
-      box.append(jump);
+      buttons.append(jump);
     }
     if (action) {
       const button = document.createElement("button");
@@ -824,8 +835,20 @@ function showError(msg, severity = "error", { action = null, title } = {}) {
         showError(null);
         action.run();
       });
-      box.append(button);
+      buttons.append(button);
     }
+    // A dismissed warning keeps its errorText, so the identical warning from
+    // the next render stays hidden; an error shows again on its next render.
+    const dismiss = document.createElement("button");
+    dismiss.className = "diagnostic-dismiss";
+    dismiss.textContent = "\u00d7";
+    dismiss.title = "Dismiss";
+    dismiss.setAttribute("aria-label", "Dismiss");
+    dismiss.addEventListener("click", () => {
+      box.classList.add("hidden");
+      if (severity !== "warning") errorText = null;
+    });
+    buttons.append(dismiss);
     box.classList.remove("hidden");
   }
 }
@@ -842,7 +865,7 @@ function doRender() {
   inFlightSource = requestedSource;
   noteRenderGestures(id);
   el("preview").classList.add("rendering");
-  el("stale-preview").classList.toggle("hidden", !lastSvg);
+  showStalePreview(Boolean(lastSvg));
   setRenderStatus("Rendering map", "loading");
   el("route-layout").classList.add("active");
   renderWorker.postMessage({
@@ -892,7 +915,7 @@ function handleRenderFailure({ id, error, fatal }) {
   settleRenderQueue();
   if (renderQueued || renderInFlight) return;
   el("route-layout").classList.add("error");
-  el("stale-preview").classList.toggle("hidden", !lastSvg);
+  showStalePreview(true, error);
   setRenderStatus("Render failed", "error");
   showError(error, "error", { title: "Renderer error", action: retry });
 }
@@ -906,7 +929,23 @@ function retryRender() {
   doRender();
 }
 
+// The error box sits in the source pane, which free edit and Hide collapse,
+// so a failed render also names its cause over the canvas.
+function showStalePreview(show, reason = "") {
+  const banner = el("stale-preview");
+  const cause =
+    String(reason)
+      .split("\n")
+      .find((line) => line.trim()) || "";
+  const parts = [];
+  if (lastSvg) parts.push("Showing the previous render");
+  if (cause) parts.push(`Render failed: ${cause}`);
+  banner.textContent = parts.join(". ");
+  banner.classList.toggle("hidden", !show || !parts.length);
+}
+
 function reportRender(res, duration) {
+  settleGridDrop(res);
   const warnings =
     res.warnings && res.warnings.length ? res.warnings.join("\n\n") : "";
   if (!res.ok) {
@@ -935,9 +974,9 @@ function reportRender(res, duration) {
 function handleRenderResult({ id, result: res, duration }) {
   if (id !== renderInFlight) return;
   renderInFlight = 0;
-  el("stale-preview").classList.toggle(
-    "hidden",
-    renderQueued || res.ok || !lastSvg,
+  showStalePreview(
+    !renderQueued && !res.ok,
+    renderQueued ? "" : res.error || "",
   );
   if (res.svg) {
     lastSvg = res.svg;
@@ -1083,6 +1122,7 @@ const DIRECTIVE_CONTROLS = [
   ["opt-track-gap", "track_gap", "number"],
   ["opt-font-scale", "font_scale", "number"],
   ["opt-stroke-scale", "stroke_scale", "number"],
+  ["opt-logo-scale", "logo_scale", "number"],
   ["opt-fold-threshold", "fold_threshold", "number"],
   ["opt-x-spacing", "x_spacing", "number"],
   ["opt-y-spacing", "y_spacing", "number"],
@@ -1559,8 +1599,7 @@ function parseEdges() {
 }
 
 // Depth-aware subgraph blocks: [{ id, name, start, end }] (end = the `end` line).
-function sectionBlocks() {
-  const lines = docLines();
+function sectionBlocks(lines = docLines()) {
   const stack = [];
   const blocks = [];
   lines.forEach((line, n) => {
@@ -1887,6 +1926,156 @@ const setSectionGrid = asOneEdit(function setSectionGrid(
   writeSectionGrid(id, col, row, rowspan, colspan);
   doRender();
 });
+
+function editKey(edit) {
+  return `${edit.op} ${editTarget(edit)}`;
+}
+
+// Each section's drawn and source-fixed flow direction, the skipped edits
+// and the drawn geometry as of the last render with nothing newer queued,
+// for the same map (keyed by its stations).
+let settledLayout = null;
+
+// Each section's `%%metro direction:` in *source*, or null where the engine
+// infers it.
+function fixedDirections(source) {
+  const lines = source.split("\n");
+  return Object.fromEntries(
+    sectionBlocks(lines).map((b) => {
+      const n = sectionDirectionLine(b, lines);
+      return [
+        b.id,
+        n < 0 ? null : lines[n].match(DIRECTION_RE)[1].toUpperCase(),
+      ];
+    }),
+  );
+}
+
+function layoutSnapshot(geo, report, source) {
+  return {
+    map: Object.keys(geo.stations || {})
+      .sort()
+      .join(" "),
+    directions: Object.fromEntries(
+      Object.entries(geo.sections || {}).map(([id, s]) => [id, s.direction]),
+    ),
+    fixed: fixedDirections(source),
+    skipped: new Set(report.skipped.map((s) => editKey(s.edit))),
+    geo,
+  };
+}
+
+// A section's drawn geometry, for laying it out again in another direction.
+function sectionLayout(geo, id) {
+  const pick = (table) =>
+    Object.fromEntries(
+      Object.entries(geo[table] || {}).filter(([, n]) => n.section === id),
+    );
+  const stations = pick("stations");
+  const junctions = pick("junctions");
+  const ports = pick("ports");
+  const inside = (nid) => nid in stations || nid in junctions || nid in ports;
+  return {
+    direction: geo.sections[id].direction,
+    stations,
+    junctions,
+    ports,
+    routes: Object.fromEntries(
+      Object.entries(geo.routes || {}).filter(
+        ([, r]) => inside(r.source) && inside(r.target),
+      ),
+    ),
+  };
+}
+
+// What a direction change does to the hand edits. Only a change to the
+// source's directive turns a section by hand; an inferred direction that
+// shifts with the rest of the map is the engine's own layout. Edits the turn
+// left with no target go; each turned section is laid out as its old drawing
+// turned into the new direction (`reorient_section`), which replaces the
+// edits that shaped it.
+function turnedLayout(before, now) {
+  const none = { stale: [], gestures: [] };
+  if (!before || before.map !== now.map) return none;
+  const turned = Object.keys(now.directions).filter(
+    (id) =>
+      id in before.directions &&
+      before.directions[id] !== now.directions[id] &&
+      before.fixed[id] !== now.fixed[id],
+  );
+  if (!turned.length) return none;
+  return {
+    stale: freeEdits.filter(
+      (e) => now.skipped.has(editKey(e)) && !before.skipped.has(editKey(e)),
+    ),
+    gestures: turned.map((id) => ({
+      op: "reorient_section",
+      section: id,
+      layout: sectionLayout(before.geo, id),
+    })),
+  };
+}
+
+const DIRECTION_RE = /^\s*%%metro\s+direction:\s*(\S*)/;
+
+// The `%%metro direction:` line inside a section's subgraph, or -1.
+function sectionDirectionLine(block, lines = docLines()) {
+  for (let n = block.start + 1; n < block.end; n++)
+    if (DIRECTION_RE.test(lines[n])) return n;
+  return -1;
+}
+
+function sectionDirection(id) {
+  const block = findSectionBlock(id);
+  const n = block ? sectionDirectionLine(block) : -1;
+  return n < 0 ? null : docLines()[n].match(DIRECTION_RE)[1].toUpperCase();
+}
+
+// Set a section's flow direction in the source, or drop the directive so
+// the engine infers it again (`dir` null).
+const setSectionDirection = asOneEdit(function setSectionDirection(id, dir) {
+  const block = findSectionBlock(id);
+  if (!block) return;
+  const n = sectionDirectionLine(block);
+  if (!dir) {
+    if (n >= 0) removeLines([n]);
+  } else if (n >= 0) {
+    const indent = (docLines()[n].match(/^\s*/) || [""])[0];
+    replaceLine(n, `${indent}%%metro direction: ${dir}`);
+  } else {
+    const next = docLines()[block.start + 1] || "";
+    const indent = /^\s*end\b/.test(next)
+      ? "        "
+      : (next.match(/^\s*/) || [""])[0] || "        ";
+    insertLineAt(block.start + 1, `${indent}%%metro direction: ${dir}`);
+  }
+  doRender();
+});
+
+// A picker for a section's flow direction: Auto (as the engine infers it,
+// named in brackets) or one the source fixes.
+function directionControl(id) {
+  const select = document.createElement("select");
+  const drawn = lastGeometry?.sections?.[id]?.direction;
+  const fixed = sectionDirection(id);
+  [
+    ["", drawn ? `Auto (${drawn})` : "Auto"],
+    ["LR", "LR, left to right"],
+    ["RL", "RL, right to left"],
+    ["TB", "TB, top to bottom"],
+    ["BT", "BT, bottom to top"],
+  ].forEach(([value, text]) => {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = text;
+    if (value === (fixed || "")) opt.selected = true;
+    select.append(opt);
+  });
+  select.addEventListener("change", () =>
+    setSectionDirection(id, select.value || null),
+  );
+  return select;
+}
 
 const deleteStation = asOneEdit(function deleteStation(id) {
   const remove = new Set();
@@ -2542,6 +2731,7 @@ function renderSectionProps(body, id) {
     rowInput.addEventListener("change", commit);
     wrap.append(colInput, rowInput);
     body.append(propRow("Grid col, row (blank = auto)", wrap));
+    body.append(propRow("Direction", directionControl(id)));
     if (grid)
       body.append(
         actionControl("Back to auto placement", () => setSectionGrid(id, null)),
@@ -2976,10 +3166,49 @@ function redoAny() {
   else editor.redo();
 }
 
+// The source as it was before the playground's own controls (a section's
+// direction, grid cell, ...) first changed it, or null when they have not
+// since the map was opened or last typed in. Programmatic changes carry no
+// origin; typing, pasting and loading do.
+let sourceBeforeTweaks = null;
+const TYPED_ORIGIN = /^(\+input|\+delete|paste|cut|drag|\*compose)/;
+
+function noteSourceOrigin(origin) {
+  if (!origin) {
+    if (sourceBeforeTweaks === null) sourceBeforeTweaks = editor.getValue();
+  } else if (origin === "setValue" || TYPED_ORIGIN.test(origin)) {
+    sourceBeforeTweaks = null;
+  }
+}
+
+// A render of this source records its layout without reading a direction
+// change in it as a section turned by hand.
+let untwistedSource = null;
+
+function hasTweaks() {
+  return (
+    freeEdits.length > 0 ||
+    (sourceBeforeTweaks !== null && sourceBeforeTweaks !== editor.getValue())
+  );
+}
+
+// Back to the map as it was before any hand edit or control change.
 function resetFreeEdits() {
-  if (!freeEdits.length) return;
+  if (!hasTweaks()) return;
+  const source = sourceBeforeTweaks;
+  if (source !== null && source !== editor.getValue()) {
+    untwistedSource = source;
+    const last = editor.lastLine();
+    editor.replaceRange(
+      source,
+      { line: 0, ch: 0 },
+      { line: last, ch: editor.getLine(last).length },
+      "reset",
+    );
+  }
+  sourceBeforeTweaks = null;
   setFreeEdits([]);
-  toast("Hand edits cleared");
+  toast("Hand edits and layout changes cleared");
 }
 
 // A saved map carries its hand edits as a last `%%metro edits:` line
@@ -3019,10 +3248,29 @@ async function decodeEmbeddedEdits(payload) {
   return data.edits;
 }
 
+// What a saved map or link carries: the hand edits the drawing needs, without
+// those the rest already draw. The session keeps every edit for undo.
+// freeEdits is replaced, never changed in place, so its identity keys the
+// compacted copy.
+let compacted = { edits: null, kept: null };
+async function savedEdits() {
+  if (!freeEdits.length || !workerReady) return freeEdits;
+  if (compacted.edits === freeEdits) return compacted.kept;
+  const edits = freeEdits;
+  try {
+    const kept = await workerCall("compact", { edits: JSON.stringify(edits) });
+    compacted = { edits, kept };
+    return kept;
+  } catch (_) {
+    return edits;
+  }
+}
+
 async function sourceWithEdits(source, options) {
   const body = splitEmbeddedEdits(source).source;
-  if (!freeEdits.length) return body;
-  const line = `%%metro edits: ${await encodeEmbeddedEdits(freeEdits, options)}`;
+  const edits = await savedEdits();
+  if (!edits.length) return body;
+  const line = `%%metro edits: ${await encodeEmbeddedEdits(edits, options)}`;
   return `${body.trimEnd()}\n\n${line}\n`;
 }
 
@@ -3124,6 +3372,29 @@ function onFreeEditRender(id, res) {
       drifted: res.drifted || [],
       warnings: res.rule_warnings || [],
     };
+    if (lastGeometry && !renderQueued) {
+      const now = layoutSnapshot(lastGeometry, lastEditReport, inFlightSource);
+      const untwisted = untwistedSource !== null;
+      if (requestedSource === untwistedSource) untwistedSource = null;
+      const turn = untwisted
+        ? { stale: [], gestures: [] }
+        : turnedLayout(settledLayout, now);
+      settledLayout = now;
+      if (turn.stale.length) {
+        const stale = new Set(turn.stale);
+        setFreeEdits(freeEdits.filter((e) => !stale.has(e)));
+      }
+      if (turn.gestures.length) {
+        sendGesture(turn.gestures);
+        toast(
+          `${turn.gestures.map((g) => g.section).join(", ")} laid out as before, turned`,
+        );
+      } else if (turn.stale.length) {
+        toast(
+          `${plural(turn.stale.length, "hand edit")} on the old layout removed`,
+        );
+      }
+    }
     if (sent) lastGestureErrors = res.gesture_errors || [];
     lastGestureErrors.forEach((msg) => toast(msg));
     if (sent || lastEditReport.drifted.length) scheduleDraftSave();
@@ -3148,7 +3419,7 @@ function updateFreeEditStatus() {
   el("free-edit-count").textContent = plural(n, "hand edit");
   el("btn-free-undo").disabled = !editUndo.length;
   el("btn-free-redo").disabled = !editRedo.length;
-  el("btn-free-reset").disabled = !n;
+  el("btn-free-reset").disabled = !hasTweaks();
   el("btn-edits-download").disabled = !n;
   el("btn-save-mmd-raw").disabled = !n;
   el("btn-save-mmd").textContent = n ? "Map + edits" : "Map";
@@ -3310,6 +3581,165 @@ function segmentOffset(pts, index, dx, dy, free) {
   return [n[0] * along, n[1] * along];
 }
 
+// A route's first or last straight run dragged along itself moves the bend at
+// its inner end, together with that bend on every route meeting the same node
+// along the same axis and carrying one of the grabbed bundle's lines, so a
+// fan-out or a confluence of those lines slides as one. Cmd/Ctrl keeps it to
+// the grabbed bundle.
+function endRunSlide(drag, rawDx, rawDy, free) {
+  const geo = lastGeometry;
+  const route = geo.routes[drag.id];
+  const pts = route.points;
+  const i = drag.index;
+  const last = pts.length - 2;
+  const axis = segmentAxis(pts[i], pts[i + 1]);
+  if (!axis || pts.length < 4 || (i !== 0 && i !== last)) return null;
+  const k = axis === "h" ? 0 : 1;
+  const raw = [rawDx, rawDy];
+  if (Math.abs(raw[k]) <= Math.abs(raw[1 - k])) return null;
+  const atEnd = i === last;
+  const node = atEnd ? route.target : route.source;
+  const group = routeGroup(drag.id, false);
+  const own = new Set(group);
+  const lines = new Set(group.map((rid) => geo.routes[rid].line));
+  const members = Object.entries(geo.routes)
+    .filter(([rid, r]) => {
+      const q = r.points;
+      if (drag.single ? !own.has(rid) : !lines.has(r.line)) return false;
+      if ((atEnd ? r.target : r.source) !== node || q.length < 4) return false;
+      return segmentAxis(...(atEnd ? q.slice(-2) : q.slice(0, 2))) === axis;
+    })
+    .map(([rid, r]) => ({
+      rid,
+      pts: r.points,
+      index: atEnd ? r.points.length - 3 : 1,
+    }));
+  let d = snapDelta(raw[k], axis === "h" ? "x" : "y", free);
+  for (let pass = 0; pass < 2; pass++)
+    members.forEach((m) => (d = clampSlide(m.pts, m.index, k, d)));
+  const off = k === 0 ? [d, 0] : [0, d];
+  return {
+    gestures: members.map((m) => ({
+      op: "shift_segment",
+      route: m.rid,
+      index: m.index,
+      offset: off,
+      single: true,
+    })),
+    lines: members.map((m) =>
+      m.pts.map((q, j) =>
+        j === m.index || j === m.index + 1 ? add(q, off) : q,
+      ),
+    ),
+    guides: [],
+  };
+}
+
+// A corner between a diagonal and a straight run, dragged along the run,
+// moves the diagonal without reshaping it: the segment to drag instead, or
+// null when the drag is a reshape. At a route's first or last run that is the
+// run itself, so the bends meeting at its node slide together.
+function cornerSlide(pts, i, rawDx, rawDy) {
+  const axes = [
+    segmentAxis(pts[i - 1], pts[i]),
+    segmentAxis(pts[i], pts[i + 1]),
+  ];
+  const r = axes.findIndex(Boolean);
+  if (r === -1 || axes[1 - r]) return null;
+  const run = i - 1 + r;
+  const diagonal = i - r;
+  const k = axes[r] === "h" ? 0 : 1;
+  const raw = [rawDx, rawDy];
+  if (Math.abs(raw[k]) <= Math.abs(raw[1 - k])) return null;
+  if (run === 0 || run === pts.length - 2) return run;
+  return transitionAxis(pts, diagonal) === axes[r] ? diagonal : null;
+}
+
+// A route's first or last run that ends at a junction the line runs
+// straight through is no end at all: dragged along itself, it slides the
+// bend next to it, as a run in the middle of a route would. The segment to
+// drag instead, or null.
+function runThrough(drag, rawDx, rawDy) {
+  const pts = lastGeometry.routes[drag.id].points;
+  const i = drag.index;
+  const axis = segmentAxis(pts[i], pts[i + 1]);
+  if (!axis || pts.length < 3) return null;
+  const k = axis === "h" ? 0 : 1;
+  const raw = [rawDx, rawDy];
+  if (Math.abs(raw[k]) <= Math.abs(raw[1 - k])) return null;
+  if (i === 0 && straightThrough(drag.id, false)) return 1;
+  if (i === pts.length - 2 && straightThrough(drag.id, true)) return i - 1;
+  return null;
+}
+
+// The junction a route starts (or ends) at, when one other route runs on
+// straight through it: a hidden join that a slide can carry along.
+function straightThrough(rid, atEnd) {
+  const geo = lastGeometry;
+  const route = geo.routes[rid];
+  const pts = route.points;
+  const node = atEnd ? route.target : route.source;
+  if (!geo.junctions?.[node] || pts.length < 2) return null;
+  const run = atEnd ? pts.slice(-2) : pts.slice(0, 2);
+  const axis = segmentAxis(...run);
+  if (!axis) return null;
+  const others = Object.entries(geo.routes).filter(
+    ([, r]) => (atEnd ? r.source : r.target) === node,
+  );
+  if (others.length !== 1) return null;
+  const q = others[0][1].points;
+  const far = atEnd ? q[1] : q[q.length - 2];
+  const near = atEnd ? run[0] : run[1];
+  if (q.length < 2 || segmentAxis(far, near) !== axis) return null;
+  return { node, points: q };
+}
+
+// A route's points with any straight-through junction at either end
+// replaced by the run beyond it, and `index` renumbered to match, so a
+// slide is limited by the corners past a hidden junction, not the junction.
+function throughJunctions(rid, index) {
+  let pts = lastGeometry.routes[rid].points;
+  let at = index;
+  const head = straightThrough(rid, false);
+  if (head) {
+    pts = [...head.points.slice(0, -1), ...pts.slice(1)];
+    at += head.points.length - 2;
+  }
+  const tail = straightThrough(rid, true);
+  if (tail) pts = [...pts.slice(0, -1), ...tail.points.slice(1)];
+  return { pts, index: at };
+}
+
+// The junctions a slide of segment `index` by `off` pushes ahead of it so
+// they stay a turn's room from its moved ends, as move gestures.
+function pushedJunctions(rids, index, off) {
+  const out = { gestures: [], at: {} };
+  const k =
+    off[0] !== 0 && off[1] === 0 ? 0 : off[1] !== 0 && off[0] === 0 ? 1 : -1;
+  if (k === -1) return out;
+  rids.forEach((rid) => {
+    const route = lastGeometry.routes[rid];
+    const pts = route.points;
+    [
+      [false, 0, index === 1 && pts[index]],
+      [true, pts.length - 1, index + 2 === pts.length - 1 && pts[index + 1]],
+    ].forEach(([atEnd, j, moved]) => {
+      if (!moved || !straightThrough(rid, atEnd)) return;
+      const node = atEnd ? route.target : route.source;
+      const junction = lastGeometry.junctions[node];
+      const now = [junction.x, junction.y];
+      const dir = Math.sign(moved[k] - pts[j][k]);
+      const reach = moved[k] + off[k] - dir * turnRoom();
+      if ((reach - now[k]) * dir >= 0 || out.at[node]) return;
+      const after = now.slice();
+      after[k] = round2(reach);
+      out.at[node] = after;
+      out.gestures.push({ op: "move_junction", junction: node, after });
+    });
+  });
+  return out;
+}
+
 // A straight run dragged across its own direction prefers the centre of the
 // gap between the sections either side of it: within half a snap step of
 // that centre, the whole bundle centres on it.
@@ -3362,9 +3792,15 @@ function centreInGap(rids, index, off, raw, free) {
   return out;
 }
 
+// Whether `after` heads nowhere `before` was heading back from, on either axis.
+function keepsHeading(before, after) {
+  return [0, 1].every((k) => before[k] * after[k] > -AXIS_EPS);
+}
+
 // The vertex position nearest `target` whose segments to both neighbours run
-// at a multiple of 45 degrees.
-function octilinearVertex(prev, next, target) {
+// at a multiple of 45 degrees, without either segment turning back on the
+// way it ran through `current`, so a route never doubles back on itself.
+function octilinearVertex(prev, next, target, current) {
   let best = null;
   let bestDist = Infinity;
   for (const a of OCTILINEAR) {
@@ -3373,7 +3809,9 @@ function octilinearVertex(prev, next, target) {
       if (
         !p ||
         !sameDirection(sub(p, prev), a) ||
-        !sameDirection(sub(p, next), b)
+        !sameDirection(sub(p, next), b) ||
+        !keepsHeading(sub(current, prev), sub(p, prev)) ||
+        !keepsHeading(sub(next, current), sub(next, p))
       )
         continue;
       const d = Math.hypot(p[0] - target[0], p[1] - target[1]);
@@ -3590,14 +4028,6 @@ function drawFreeHandles(g, s) {
     const route = geo.routes[sel.id];
     if (route) drawRouteHandles(g, s, sel.id, route.points);
   });
-  Object.entries(geo.ports).forEach(([id, p]) => {
-    squareHandle(g, p.x, p.y, s, {
-      transform: `rotate(45 ${p.x} ${p.y})`,
-      class: handleClass("nfm-h-port", "port", id),
-      "data-h": "port",
-      "data-id": id,
-    });
-  });
   Object.entries(geo.legends || {}).forEach(([id, b]) => {
     svgEl(
       "rect",
@@ -3641,6 +4071,25 @@ function drawFreeHandles(g, s) {
       },
       g,
     );
+  });
+  // Over the lines and stations: a port sits where its bundle leaves the
+  // box, so a smaller mark would be lost under the lines.
+  const shown = new Set(
+    freeSelected.filter((sel) => sel.kind === "section").map((sel) => sel.id),
+  );
+  Object.entries(geo.ports).forEach(([id, p]) => {
+    if (shown.has(p.section))
+      svgEl(
+        "circle",
+        { cx: p.x, cy: p.y, r: s * 1.6, class: "nfm-port-ring" },
+        g,
+      );
+    squareHandle(g, p.x, p.y, s * 1.5, {
+      transform: `rotate(45 ${p.x} ${p.y})`,
+      class: handleClass("nfm-h-port", "port", id),
+      "data-h": "port",
+      "data-id": id,
+    });
   });
   // Drawn last: a resize handle can sit exactly on a port at a box edge.
   const primary = primarySelection();
@@ -4026,8 +4475,12 @@ function dragResult(drag, p) {
       };
     }
     case "segment": {
+      drag = { ...drag, index: runThrough(drag, rawDx, rawDy) ?? drag.index };
+      const slid = endRunSlide(drag, rawDx, rawDy, free);
+      if (slid) return slid;
       const pts = geo.routes[drag.id].points;
-      let off = segmentOffset(pts, drag.index, rawDx, rawDy, free);
+      const through = throughJunctions(drag.id, drag.index);
+      let off = segmentOffset(through.pts, through.index, rawDx, rawDy, free);
       const i = drag.index;
       const gap = centreInGap(
         routeGroup(drag.id, drag.single),
@@ -4039,13 +4492,21 @@ function dragResult(drag, p) {
       off = gap.off;
       const fan = alignToFan(drag.id, i, off, free);
       off = fan.off;
-      const lines = routeGroup(drag.id, drag.single).map((rid) =>
-        geo.routes[rid].points.map((q, k) =>
-          k === i || k === i + 1 ? add(q, off) : q,
-        ),
-      );
+      const pushed = pushedJunctions(routeGroup(drag.id, drag.single), i, off);
+      const lines = routeGroup(drag.id, drag.single).map((rid) => {
+        const route = geo.routes[rid];
+        return route.points.map((q, k) => {
+          if (k === i || k === i + 1) return add(q, off);
+          const end =
+            k === 0
+              ? route.source
+              : k === route.points.length - 1 && route.target;
+          return pushed.at[end] || q;
+        });
+      });
       return {
         gestures: [
+          ...pushed.gestures,
           {
             op: "shift_segment",
             route: drag.id,
@@ -4061,8 +4522,11 @@ function dragResult(drag, p) {
     case "vertex": {
       const pts = geo.routes[drag.id].points;
       const i = drag.index;
+      const slid = cornerSlide(pts, i, rawDx, rawDy);
+      if (slid !== null)
+        return dragResult({ ...drag, kind: "segment", index: slid }, p);
       const target = [pts[i][0] + rawDx, pts[i][1] + rawDy];
-      const chosen = octilinearVertex(pts[i - 1], pts[i + 1], target);
+      const chosen = octilinearVertex(pts[i - 1], pts[i + 1], target, pts[i]);
       if (!chosen) return null;
       const delta = sub(chosen, pts[i]);
       const gestures = [];
@@ -4072,7 +4536,7 @@ function dragResult(drag, p) {
         const placed =
           rid === drag.id
             ? want
-            : octilinearVertex(own[i - 1], own[i + 1], want);
+            : octilinearVertex(own[i - 1], own[i + 1], want, own[i]);
         if (!placed) return null;
         own[i] = [round2(placed[0]), round2(placed[1])];
         gestures.push({ op: "route_shape", route: rid, after: own });
@@ -4112,6 +4576,16 @@ function groupMove(drag, rawDx, rawDy, free) {
   dx = straight.dx;
   dy = straight.dy;
   let guides = straight.guides;
+  const lined = stationAligned(
+    drag.moving,
+    [rawDx, rawDy],
+    [dx, dy],
+    straight.claimed,
+    free,
+  );
+  dx = lined.delta[0];
+  dy = lined.delta[1];
+  guides = guides.concat(lined.guides);
   const sections = group.filter((s) => s.kind === "section");
   if (sections.length) {
     const boxes = sections.map((s) => sectionBox(s.id));
@@ -4140,7 +4614,130 @@ function groupMove(drag, rawDx, rawDy, free) {
       align.guides.filter((g) => !settled.claimed[g.axis]),
     );
   }
+  if (group.length === 1 && group[0].kind === "port") {
+    const seated = portOnEdge(group[0].id, dx, dy);
+    if (seated) {
+      const result = moveGestures(group, seated.dx, seated.dy, [
+        ...guides,
+        ...seated.guides,
+      ]);
+      return { ...result, lines: seated.lines };
+    }
+  }
   return moveGestures(group, dx, dy, guides);
+}
+
+const PORT_OUTWARD = {
+  left: [-1, 0],
+  right: [1, 0],
+  top: [0, -1],
+  bottom: [0, 1],
+};
+
+// A dragged port stays on its section's box outline: it lands on the edge
+// nearest the cursor. On another side than it was drawn on, the preview
+// shows its lines meeting that side square, as the render will draw them.
+function portOnEdge(id, dx, dy) {
+  const port = lastGeometry.ports[id];
+  const b = port && sectionBox(port.section);
+  if (!b) return null;
+  const pos = nodePosition("port", id);
+  const want = [pos[0] + dx, pos[1] + dy];
+  const edges = boxEdges(b);
+  const gaps = {
+    left: Math.abs(want[0] - edges.x[0]),
+    right: Math.abs(edges.x[1] - want[0]),
+    top: Math.abs(want[1] - edges.y[0]),
+    bottom: Math.abs(edges.y[1] - want[1]),
+  };
+  const side = Object.keys(gaps).reduce((a, k) => (gaps[k] < gaps[a] ? k : a));
+  const across = side === "left" || side === "right" ? "x" : "y";
+  const level = edges[across][side === "left" || side === "top" ? 0 : 1];
+  const [x0, x1] = edges.x;
+  const [y0, y1] = edges.y;
+  const x = Math.min(Math.max(want[0], x0), x1);
+  const y = Math.min(Math.max(want[1], y0), y1);
+  const at = across === "x" ? [level, y] : [x, level];
+  const edge =
+    across === "x"
+      ? [
+          [level, y0],
+          [level, y1],
+        ]
+      : [
+          [x0, level],
+          [x1, level],
+        ];
+  const out = {
+    dx: round2(at[0] - pos[0]),
+    dy: round2(at[1] - pos[1]),
+    guides: [{ span: edge }],
+    lines: [],
+  };
+  if (side === port.side) return out;
+  const n = PORT_OUTWARD[side];
+  const axis = n[0] ? 0 : 1;
+  Object.values(lastGeometry.routes).forEach((route) => {
+    if (route.source !== id && route.target !== id) return;
+    const pts =
+      route.source === id ? [...route.points].reverse() : route.points;
+    if (route.inter_section) {
+      out.lines.push([at, [at[0] + n[0] * 30, at[1] + n[1] * 30]]);
+      return;
+    }
+    const head = pts.slice(0, -1);
+    let k = head.length - 1;
+    while (k >= 1 && Math.abs(head[k - 1][1 - axis] - head[k][1 - axis]) > 0.01)
+      k--;
+    const near = [at[0] - n[0] * 12, at[1] - n[1] * 12];
+    out.lines.push([...head.slice(0, k + 1), near, at]);
+  });
+  return out;
+}
+
+// Per axis no straight line claimed, a moved station locks onto the
+// coordinate of another station in its section within reach of where the cursor puts it, else within
+// half a snap step of where the grid snap puts it, so stations line up in a
+// column or row even when the other one sits off the grid.
+function stationAligned(moving, raw, snapped, claimed, free) {
+  const out = { delta: snapped.slice(), guides: [] };
+  if (free) return out;
+  const stations = lastGeometry.stations;
+  const own = [...moving]
+    .filter((id) => stations[id])
+    .map((id) => stations[id]);
+  if (!own.length) return out;
+  const homes = new Set(own.map((st) => st.section));
+  const others = Object.entries(stations)
+    .filter(([id, st]) => !moving.has(id) && homes.has(st.section))
+    .map(([, st]) => [st.x, st.y]);
+  const cursorReach = ALIGN_SNAP_PX / Math.max(currentScale(), 0.05);
+  const hits = [];
+  ["x", "y"].forEach((axis, k) => {
+    if (claimed[axis]) return;
+    const nearest = (delta, reach) => {
+      let best = null;
+      own.forEach((st) => {
+        const at = [st.x + delta[0], st.y + delta[1]];
+        others.forEach((o) => {
+          const d = o[k] - at[k];
+          if (Math.abs(d) <= reach && (!best || Math.abs(d) < Math.abs(best.d)))
+            best = { d, st, o };
+        });
+      });
+      return best && { ...best, base: delta[k] };
+    };
+    const hit =
+      nearest(raw, cursorReach) ||
+      nearest(snapped, snapUnit(axis) / 2 - AXIS_EPS);
+    if (!hit) return;
+    out.delta[k] = round2(hit.base + hit.d);
+    hits.push(hit);
+  });
+  out.guides = hits.map((h) => ({
+    span: [[h.st.x + out.delta[0], h.st.y + out.delta[1]], h.o],
+  }));
+  return out;
 }
 
 // The nodes a move of *group* takes along: the selected nodes, and what each
@@ -4445,12 +5042,20 @@ function resetGestures(kind, id) {
     ];
   if (kind === "route")
     return [{ op: "route_shape", route: id, after: entry.points }];
-  return [{ op: KINDS[kind].op, [kind]: id, after: [entry.x, entry.y] }];
+  const move = { op: KINDS[kind].op, [kind]: id, after: [entry.x, entry.y] };
+  if (kind === "station" && entry.label_side)
+    return [move, { op: "label_side", station: id, after: entry.label_side }];
+  return [move];
 }
 
+// The ops beyond a kind's move that also edit it.
+const EXTRA_OPS = {
+  section: ["section_bbox"],
+  station: ["label_side"],
+};
+
 function hasEdits(kind, id) {
-  const ops =
-    kind === "section" ? ["move_section", "section_bbox"] : [KINDS[kind].op];
+  const ops = [KINDS[kind].op, ...(EXTRA_OPS[kind] || [])];
   return freeEdits.some((e) => editTarget(e) === id && ops.includes(e.op));
 }
 
@@ -4487,6 +5092,28 @@ function renderFreeProps(body) {
         sendGesture({ op: "fit_section", section: sel.id }),
       ),
     );
+    if (findSectionBlock(sel.id))
+      body.append(propRow("Direction", directionControl(sel.id)));
+    const ports = Object.values(lastGeometry.ports).filter(
+      (p) => p.section === sel.id,
+    );
+    if (ports.length) {
+      const text = document.createElement("span");
+      text.textContent = ["entry", "exit"]
+        .map((role) => {
+          const sides = ports
+            .filter((p) => p.entry === (role === "entry"))
+            .map((p) => p.side);
+          return sides.length
+            ? `${role === "entry" ? "Entry" : "Exit"}: ${sides.join(", ")}`
+            : null;
+        })
+        .filter(Boolean)
+        .join(" \u00b7 ");
+      text.title =
+        "Drag a port (the ringed diamond) to another edge to change its side";
+      body.append(propRow("Ports", text));
+    }
   } else if (sel.kind === "route") {
     body.append(
       idRow(
@@ -4502,6 +5129,14 @@ function renderFreeProps(body) {
         ),
       );
   } else {
+    if (sel.kind === "station" && entry.label_side) {
+      const other = entry.label_side === "above" ? "below" : "above";
+      body.append(
+        actionControl(`Put label ${other}`, () =>
+          sendGesture({ op: "label_side", station: sel.id, after: other }),
+        ),
+      );
+    }
     body.append(
       propRow(
         "Position x, y",
@@ -5000,16 +5635,72 @@ const applyGridDrop = asOneEdit(function applyGridDrop(drop) {
   }
   const { col, row } = drop.cell;
   if (col === cur.col && row === cur.row) return;
-  const occupant = Object.entries(lastGeometry.sections).find(
-    ([sid, sec]) =>
-      sid !== drop.id && sec.grid.col === col && sec.grid.row === row,
-  );
-  if (occupant) {
-    const [sid, sec] = occupant;
-    writeSectionGrid(sid, cur.col, cur.row, sec.grid.rowspan, sec.grid.colspan);
+  const spot = { col, row, rowspan: cur.rowspan, colspan: cur.colspan };
+  const shifted = insertedRows(drop.id, spot);
+  if (shifted === null) {
+    toast(
+      "Another section spans that row, so there is no room to insert one there. Free edit can place it anywhere.",
+    );
+    return;
   }
+  for (const [sid, g] of shifted)
+    writeSectionGrid(sid, g.col, g.row + spot.rowspan, g.rowspan, g.colspan);
   setSectionGrid(drop.id, col, row, cur.rowspan, cur.colspan);
+  gridDropCheck = editor.getValue();
 });
+
+function gridOverlap(a, b) {
+  return (
+    colsMeet(a, b) && a.row < b.row + b.rowspan && b.row < a.row + a.rowspan
+  );
+}
+
+function colsMeet(a, b) {
+  return a.col < b.col + b.colspan && b.col < a.col + a.colspan;
+}
+
+// The sections a drop at `spot` pushes down a row to make room: those it
+// lands on, and every section at or below that row sharing columns with
+// the drop or with one already pushed. An empty list when the cell is free;
+// null when a section reaching down into the row from above blocks it.
+function insertedRows(id, spot) {
+  const others = Object.entries(lastGeometry.sections).filter(
+    ([sid]) => sid !== id,
+  );
+  if (!others.some(([, s]) => gridOverlap(s.grid, spot))) return [];
+  const pushed = new Map();
+  const reach = [spot];
+  while (reach.length) {
+    const from = reach.pop();
+    for (const [sid, s] of others) {
+      if (pushed.has(sid) || !colsMeet(s.grid, from)) continue;
+      if (s.grid.row >= spot.row) {
+        pushed.set(sid, s.grid);
+        reach.push(s.grid);
+      } else if (s.grid.row + s.grid.rowspan > spot.row) {
+        return null;
+      }
+    }
+  }
+  return [...pushed];
+}
+
+// The source a grid drop wrote, until its render reports: a drop the engine
+// cannot lay out is undone rather than left as a broken map.
+let gridDropCheck = null;
+
+function settleGridDrop(res) {
+  if (gridDropCheck === null || requestedSource !== gridDropCheck) return;
+  gridDropCheck = null;
+  if (res.ok) return;
+  editor.undo();
+  const reason = String(res.error || "")
+    .replace(/^\w+Error:\s*/, "")
+    .split(/[.:]\s/)[0];
+  toast(
+    `That arrangement can't be laid out (${reason}), so it was undone. Free edit can place a section anywhere.`,
+  );
+}
 
 function dragSectionToCell(id, col, row) {
   applyGridDrop({ kind: "move", id, cell: { col, row } });
@@ -5248,8 +5939,9 @@ async function compressedShareUrl(source = editor.getValue()) {
   const params = new URLSearchParams({
     "mmd-gz": await b64urlEncodeGz(source),
   });
-  if (freeEdits.length)
-    params.set("edits-gz", await b64urlEncodeGz(JSON.stringify(freeEdits)));
+  const edits = await savedEdits();
+  if (edits.length)
+    params.set("edits-gz", await b64urlEncodeGz(JSON.stringify(edits)));
   const sizes = encodeLogoSizes(await mapLogoSizes());
   if (sizes) params.set("logos", sizes);
   return _pageUrl(`#${params}`);
@@ -5559,6 +6251,11 @@ function updateLogoSubmit() {
   );
 }
 
+function logoError(message) {
+  el("logo-error").textContent = message;
+  el("logo-error").classList.remove("hidden");
+}
+
 async function handleLogoFile(file, variant) {
   el("logo-error").classList.add("hidden");
   if (!file) return;
@@ -5566,8 +6263,14 @@ async function handleLogoFile(file, variant) {
   try {
     uri = await readFileAsDataUri(file);
   } catch (err) {
-    el("logo-error").textContent = "Could not read that file: " + err;
-    el("logo-error").classList.remove("hidden");
+    logoError("Could not read that file: " + err);
+    return;
+  }
+  // Drop once the renderer reads SVG logos (seqeralabs/nf-metro#2251).
+  if (!LOGO_URI.test(uri)) {
+    logoError(
+      "Use a PNG, JPEG, GIF or WebP image; nf-metro cannot read SVG logos.",
+    );
     return;
   }
   const suffix = variant === "dark" ? "-dark" : "";
@@ -5782,7 +6485,7 @@ function showWelcomeIfNeeded() {
   try {
     seen = localStorage.getItem(WELCOME_KEY) === "seen";
   } catch (_) {}
-  if (!seen && !location.hash) {
+  if (!seen && !location.hash && !openedFromLink) {
     const draft = storedJson(DRAFT_KEY, null);
     el("welcome-continue").classList.toggle(
       "hidden",

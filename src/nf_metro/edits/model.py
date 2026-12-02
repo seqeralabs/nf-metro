@@ -258,6 +258,33 @@ class MoveLegendEdit(_Targeted):
         return points_close(self.before, self.after)
 
 
+LABEL_SIDES = ("above", "below")
+
+
+def _label_side(value: Any) -> str:
+    if value not in LABEL_SIDES:
+        raise EditsFormatError(f"expected a label side (above or below), got {value!r}")
+    return str(value)
+
+
+@dataclass(frozen=True)
+class LabelSideEdit(_Targeted):
+    """Put one station's label above or below its marker."""
+
+    OP: ClassVar[str] = "label_side"
+    TARGET_KEY: ClassVar[str] = "station"
+
+    station: str
+    before: str
+    after: str
+
+    value_json = staticmethod(str)
+    parse_value = staticmethod(_label_side)
+
+    def is_no_op(self) -> bool:
+        return self.before == self.after
+
+
 @dataclass(frozen=True)
 class BundleOrderEdit(_Targeted):
     """Reorder the lanes of one bundle (the routes sharing a source and target).
@@ -345,6 +372,7 @@ Edit: TypeAlias = (
     | MovePortEdit
     | MoveJunctionEdit
     | MoveLegendEdit
+    | LabelSideEdit
     | BundleOrderEdit
     | RouteShapeEdit
     | FitCanvasEdit
@@ -362,6 +390,7 @@ EDIT_TYPES: dict[str, type[Edit]] = {
         MovePortEdit,
         MoveJunctionEdit,
         MoveLegendEdit,
+        LabelSideEdit,
         BundleOrderEdit,
         RouteShapeEdit,
         FitCanvasEdit,

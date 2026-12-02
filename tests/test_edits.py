@@ -1,12 +1,14 @@
 """Hand-edit changesets: canonical form, application to a render plan, CLI."""
 
 import json
+import math
 import re
 from pathlib import Path
 
 import jsonschema
 import pytest
 from click.testing import CliRunner
+from layout_validator import _segments_cross
 
 from nf_metro import __version__
 from nf_metro.api import (
@@ -21,23 +23,32 @@ from nf_metro.edits import (
     BundleOrderEdit,
     EditsDocument,
     EditsFormatError,
+    LabelSideEdit,
     MovePortEdit,
     MoveStationEdit,
     RouteShapeEdit,
     SectionBboxEdit,
     apply_edits,
     canonicalize,
+    compact_edits,
     edit_from_json,
     edit_to_json,
     edits_schema,
     fold_edit,
     snapshot_geometry,
 )
-from nf_metro.edits.apply import _merged_lane_order, moved_endpoint, rebase_and_apply
+from nf_metro.edits.apply import (
+    _merged_lane_order,
+    _slid_corner,
+    moved_endpoint,
+    rebase_and_apply,
+)
 from nf_metro.edits.check import check_edits, polyline_distance
-from nf_metro.edits.geometry import engine_values, lane_order
+from nf_metro.edits.geometry import engine_values, label_side, lane_order
 from nf_metro.edits.model import points_close
 from nf_metro.edits.rules import (
+    MIN_TURN_ROOM,
+    is_octilinear,
     lateral_offset,
     map_style,
     normalize,
@@ -45,9 +56,21 @@ from nf_metro.edits.rules import (
     route_style,
     shifted_segment,
 )
-from nf_metro.layout.constants import DIAGONAL_RUN
+from nf_metro.edits.sides import OUTWARD, nearest_side, onto_side, polyline_hits_boxes
+from nf_metro.layout.constants import (
+    CURVE_RADIUS,
+    DIAGONAL_RUN,
+    EDGE_TO_BUNDLE_CLEARANCE,
+)
+from nf_metro.parser.model import PortSide
 from nf_metro.render.plan import bundle_members, route_ids
-from nf_metro.render.svg import build_render_plan, emit_render_plan, render_svg
+from nf_metro.render.svg import (
+    _icon_obstacles_by_station,
+    _station_marker_extent,
+    build_render_plan,
+    emit_render_plan,
+    render_svg,
+)
 
 MAP = """\
 %%metro title: Edits
@@ -136,6 +159,7 @@ def test_canonical_order_is_by_op_then_target():
         SectionBboxEdit("s", Box(1, 2, 3, 4), Box(1, 2, 30, 40)),
         MoveStationEdit("n", (1.0, 2.0), (3.0, 4.0)),
         MovePortEdit("p", (1.0, 2.0), (3.0, 4.0)),
+        LabelSideEdit("n", "below", "above"),
         BundleOrderEdit("x->y", ("a", "b"), ("b", "a")),
         RouteShapeEdit("r", ((0.0, 0.0), (1.0, 0.0)), ((0.0, 0.0), (1.0, 5.0))),
     ],
@@ -229,6 +253,32 @@ def test_moving_a_station_carries_its_label_and_route_ends(plan, geo):
             assert route["points"][-1][1] == pytest.approx(engine[-1][1] + 40)
         if route["source"] == "n2":
             assert route["points"][0][1] == pytest.approx(engine[0][1] + 40)
+
+
+@pytest.mark.parametrize("apply", [apply_edits, rebase_and_apply])
+def test_flipping_a_label_mirrors_it_about_the_marker(plan, geo, apply):
+    side = geo["stations"]["n2"]["label_side"]
+    other = "above" if side == "below" else "below"
+    edited, report = apply(plan, [LabelSideEdit("n2", side, other)])
+    assert not report.skipped
+    assert snapshot_geometry(edited)["stations"]["n2"]["label_side"] == other
+    before = next(lb for lb in plan.labels if lb.station_id == "n2")
+    after = next(lb for lb in edited.labels if lb.station_id == "n2")
+    _, _, top, bottom = _station_marker_extent(
+        plan.graph.stations["n2"], plan.graph, plan.theme, plan.station_offsets
+    )
+    gap = {"above": top - before.y, "below": before.y - bottom}[side]
+    assert after.x == pytest.approx(before.x)
+    assert {"above": top - after.y, "below": after.y - bottom}[other] == (
+        pytest.approx(gap)
+    )
+
+
+def test_label_side_is_refused_for_an_unknown_side():
+    with pytest.raises(EditsFormatError):
+        edit_from_json(
+            {"op": "label_side", "station": "n2", "before": "below", "after": "left"}
+        )
 
 
 def test_moving_a_port_carries_the_route_ends_on_it(plan, geo):
@@ -586,6 +636,166 @@ EXAMPLES = Path(__file__).parents[1] / "examples"
 def _engine(source, **options):
     graph = prepare_graph(source, **options)
     return editable_engine_plan(graph, resolve_theme(graph, None))
+
+
+STRETCHED_BOXES_MAP = """\
+%%metro title: nf-core/methylseq
+%%metro file: fastq_in | FASTQ
+%%metro file: report_out | HTML | MultiQC
+%%metro line: bismark | Bismark (bisulfite, EM-seq, 5-Base, TAPS) | #e6007e
+%%metro line: bwa | bwa-meth or bwa-mem3 (bisulfite, EM-seq) | #1f3a93
+%%metro line: taps | TAPS or 5-Base + rastair or rastair 2 | #29b6f6
+%%metro x_spacing: 135
+%%metro y_spacing: 70
+%%metro font_scale: 1.25
+%%metro stroke_scale: 1.5
+%%metro section_x_gap: 391
+%%metro grid: preprocessing | 0,0
+%%metro grid: alignment | 1,0
+%%metro grid: postprocessing | 0,1,1,2
+%%metro grid: final_qc | 0,2,1,2
+graph LR
+    subgraph preprocessing [Pre-processing]
+        fastq_in[ ]
+        cat_fastq[cat fastq]
+        umi_extract[fgumi extract\\nUMIs]
+        trimgalore[Trim Galore\\nraw and trimmed FastQC]
+        fastq_in -->|bismark,bwa,taps| cat_fastq
+        cat_fastq -->|bismark,bwa,taps| umi_extract
+        umi_extract -->|bismark,bwa,taps| trimgalore
+    end
+    subgraph alignment [Alignment and deduplication]
+        bismark_align[Bismark align\\nBowtie 2, HISAT2\\nor bwa-mem3]
+        bwameth_align[bwa-meth align\\nCPU or GPU]
+        bwamem3_align[bwa-mem3 align\\nor fgumi runall (UMIs)]
+        bwamem_align[bwa-mem align\\nCPU or GPU]
+        controls[Spike-in\\ncontrols]
+        bismark_dedup[Bismark\\ndeduplicate\\nUMI-aware]
+        bismark_align -->|bismark| controls
+        controls -->|bismark| bismark_dedup
+    end
+    subgraph postprocessing [Post-processing and methylation calling]
+        samtools[Samtools\\nsort, index]
+        _bismark_gap[ ]
+        markdup[Picard MarkDuplicates\\nor fgumi dedup]
+        bismark_extract[Bismark\\nmethylation extractor]
+        methyldackel[MethylDackel\\nextract, M-bias]
+        rastair[rastair or rastair 2\\nM-bias, call]
+        methylsieve[methylsieve\\nconversion QC]
+        c2c[Bismark\\ncoverage2cytosine]
+        bismark_report[Bismark\\nreport and summary]
+        meth_summary[Methylation\\nsummary]
+        targeted[Targeted\\nsequencing\\npanels]
+        methurator[methurator]
+        _taps_methurator[ ]
+        samtools -->|bismark| _bismark_gap
+        _bismark_gap -->|bismark| bismark_extract
+        samtools -->|bwa,taps| markdup
+        markdup -->|bwa| methyldackel
+        markdup -->|taps| rastair
+        rastair -->|taps| methylsieve
+        bismark_extract -->|bismark| c2c
+        c2c -->|bismark| bismark_report
+        bismark_report -->|bismark| meth_summary
+        methyldackel -->|bwa| meth_summary
+        methylsieve -->|taps| meth_summary
+        meth_summary -->|bismark,bwa,taps| targeted
+        targeted -->|bismark,bwa| methurator
+        targeted -->|taps| _taps_methurator
+    end
+    subgraph final_qc [Final QC]
+        preseq[Preseq]
+        qualimap[Qualimap]
+        riker[riker]
+        multiqc[MultiQC]
+        report_out[ ]
+        preseq -->|bismark,bwa,taps| qualimap
+        qualimap -->|bismark,bwa,taps| riker
+        riker -->|bismark,bwa,taps| multiqc
+        multiqc -->|bismark,bwa,taps| report_out
+    end
+    trimgalore -->|bismark| bismark_align
+    trimgalore -->|bwa,taps| bwameth_align
+    trimgalore -->|bwa,taps| bwamem3_align
+    trimgalore -->|taps| bwamem_align
+    bismark_dedup -->|bismark| samtools
+    bwameth_align -->|bwa,taps| samtools
+    bwamem3_align -->|bwa,taps| samtools
+    bwamem_align -->|taps| samtools
+    methurator -->|bismark,bwa| preseq
+    _taps_methurator -->|taps| preseq
+"""
+
+
+def test_fitting_an_engine_box_keeps_inside_it_and_round_its_file_icons():
+    plan = _engine(STRETCHED_BOXES_MAP)
+    icons = _icon_obstacles_by_station(plan.graph, plan.theme, plan.station_offsets)
+    for sid, section in plan.graph.sections.items():
+        edits = fold_edit(plan, (), {"op": "fit_section", "section": sid})
+        fitted = next(
+            (e.after for e in edits if e.op == "section_bbox"),
+            Box.of_section(section),
+        )
+        assert fitted.x >= section.bbox_x - 1
+        assert fitted.x + fitted.w <= section.bbox_x + section.bbox_w + 1
+        for station_id, (x0, _, x1, _) in icons.items():
+            if plan.graph.stations[station_id].section_id == sid:
+                assert fitted.x < x0 and x1 < fitted.x + fitted.w
+
+
+def test_dragging_a_box_edge_carries_the_ports_on_it_even_hand_placed_ones(plan):
+    edits = fold_edit(
+        plan, (), {"op": "move_port", "port": "s2__entry_left", "after": [300, 130]}
+    )
+    for gesture in (
+        {
+            "op": "section_bbox",
+            "section": "s2",
+            "after": {"x": 280, "y": 70, "w": 180, "h": 100},
+        },
+        {
+            "op": "section_bbox",
+            "section": "s1",
+            "after": {"x": 30, "y": 70, "w": 235, "h": 100},
+        },
+    ):
+        edits = fold_edit(plan, edits, gesture)
+    edited, report = apply_edits(plan, edits)
+    assert not report.skipped
+    stations = edited.graph.stations
+    assert (stations["s2__entry_left"].x, stations["s2__entry_left"].y) == (280, 130)
+    assert stations["s1__exit_right"].x == 265
+    for i, route in enumerate(edited.routes):
+        if route.is_inter_section:
+            points = edited.route_polylines[i]
+            assert points[0][0] == 265 and points[-1][0] == 280
+
+
+def test_compacting_drops_only_edits_the_rest_already_draw(plan):
+    moved = fold_edit(
+        plan, (), {"op": "move_station", "station": "n2", "after": [150, 150]}
+    )
+    edited, _ = apply_edits(plan, moved)
+    ids = route_ids(edited.routes)
+    redundant = [
+        edit_from_json(
+            {
+                "op": "route_shape",
+                "route": rid,
+                "before": [list(p) for p in plan.route_polylines[i]],
+                "after": [list(p) for p in edited.route_polylines[i]],
+            }
+        )
+        for i, rid in enumerate(ids)
+        if edited.route_polylines[i] != plan.route_polylines[i]
+    ]
+    assert redundant
+    edits = canonicalize([*moved, *redundant])
+    kept = compact_edits(plan, edits)
+    assert [e.op for e in kept] == ["move_station"]
+    assert snapshot_geometry(apply_edits(plan, kept)[0]) == snapshot_geometry(
+        apply_edits(plan, edits)[0]
+    )
 
 
 def _example_plan(name, theme=None):
@@ -1002,8 +1212,7 @@ TOPOLOGIES = EXAMPLES / "topologies"
 
 
 def _fixture_plan(name):
-    graph = prepare_graph((TOPOLOGIES / name).read_text())
-    return editable_engine_plan(graph, resolve_theme(graph, None))
+    return _engine((TOPOLOGIES / name).read_text())
 
 
 @pytest.mark.parametrize(
@@ -1062,6 +1271,48 @@ def test_a_box_grown_over_a_corridor_pushes_the_corridor_out(name):
     )
     assert not _boxes_crossed(result["geometry"], rid)
     assert not result["rule_warnings"]
+
+
+TB_BESIDE_LR_MAP = """\
+%%metro line: a | A | #e6007e
+%%metro line: b | B | #29b6f6
+%%metro section_x_gap: 200
+%%metro grid: one | 0,0
+%%metro grid: two | 1,0
+graph LR
+    subgraph one [One]
+        %%metro direction: TB
+        p[p]
+        q[q]
+        r[r]
+        p -->|a,b| q
+        q -->|a,b| r
+    end
+    subgraph two [Two]
+        s[s]
+        t[t]
+        s -->|a,b| t
+    end
+    r -->|a,b| s
+"""
+
+
+def test_a_box_moved_past_the_run_in_its_gap_pulls_the_run_back_into_the_gap():
+    plan = _engine(TB_BESIDE_LR_MAP)
+    geo = snapshot_geometry(plan)
+    one, two = geo["sections"]["one"]["bbox"], geo["sections"]["two"]["bbox"]
+    gap = (one["x"] + one["w"], one["x"] + one["w"] + 60)
+    result = render_editable(
+        plan,
+        [],
+        [{"op": "move_section", "section": "two", "after": [gap[1], two["y"]]}],
+    )
+    for line in ("a", "b"):
+        points = result["geometry"]["routes"][
+            f"one__exit_right->two__entry_left:{line}"
+        ]["points"]
+        assert gap[0] < points[1][0] == points[2][0] < gap[1], points
+        assert points[2][0] < points[3][0], points
 
 
 def test_dragging_the_run_off_a_fork_junction_leaves_the_junction_in_place():
@@ -1138,3 +1389,773 @@ def test_a_run_dragged_past_its_corners_turns_its_risers_round(name):
     assert _flat(shifted) == pytest.approx(
         _flat([turn(p) for p in [*expected, (220.0, 0.0)]])
     )
+
+
+_TWO_LINES = """%%metro line: a | A | #e6007e
+%%metro line: b | B | #29b6f6
+"""
+
+_PORT_SIDE_MAP = (
+    _TWO_LINES
+    + """%%metro grid: one | 0,0
+%%metro grid: two | 0,1
+graph LR
+    subgraph one [One]
+        p[p]
+        q[q]
+        r[r]
+        p -->|a,b| q
+        q -->|a,b| r
+    end
+    subgraph two [Two]
+        %%metro direction: TB
+        u[u]
+        v[v]
+        u -->|a,b| v
+    end
+    r -->|a,b| u
+"""
+)
+
+
+def test_a_port_dragged_onto_another_side_leaves_perpendicular_to_it():
+    plan = _engine(_PORT_SIDE_MAP)
+    before = snapshot_geometry(plan)
+    pid = "one__exit_bottom"
+    box = before["sections"]["one"]["bbox"]
+    right = box["x"] + box["w"]
+    outer = {rid: r for rid, r in before["routes"].items() if r["source"] == pid}
+    old_order = sorted(outer, key=lambda rid: -outer[rid]["points"][0][0])
+
+    res = render_editable(
+        plan,
+        [],
+        [{"op": "move_port", "port": pid, "after": [right, box["y"] + box["h"] / 2]}],
+    )
+    assert res["rule_warnings"] == []
+    routes = res["geometry"]["routes"]
+    for r in routes.values():
+        if r["target"] == pid:
+            (ax, ay), (bx, by) = r["points"][-2:]
+            assert ay == pytest.approx(by) and ax < bx == pytest.approx(right)
+    for rid in outer:
+        pts = routes[rid]["points"]
+        assert pts[0][0] == pytest.approx(right)
+        assert pts[0][1] == pytest.approx(pts[1][1])
+        assert pts[1][0] > right
+    new_order = sorted(outer, key=lambda rid: routes[rid]["points"][0][1])
+    assert new_order == old_order
+
+
+_THREE_ROW_EXIT_MAP = """\
+%%metro line: a | A | #e6007e
+%%metro line: b | B | #1f3a93
+%%metro line: c | C | #29b6f6
+%%metro permissive: true
+%%metro grid: one | 0,0
+%%metro grid: two | 0,1
+graph LR
+    subgraph one [One]
+        s[s]
+        p1[p1]
+        q1[q1]
+        q2[q2]
+        r1[r1]
+        r2[r2]
+        s -->|a| p1
+        s -->|b| q1
+        s -->|c| r1
+        q1 -->|b| q2
+        r1 -->|c| r2
+    end
+    subgraph two [Two]
+        %%metro direction: TB
+        u[u]
+        v[v]
+        u -->|a,b,c| v
+    end
+    p1 -->|a| u
+    q2 -->|b| u
+    r2 -->|c| u
+"""
+
+
+SIDE_BY_SIDE_MAP = """\
+%%metro line: a | A | #e6007e
+%%metro line: b | B | #29b6f6
+%%metro grid: one | 0,0
+%%metro grid: two | 1,0
+graph LR
+    subgraph one [One]
+        p[p]
+        q[q]
+        p -->|a,b| q
+    end
+    subgraph two [Two]
+        s[s]
+        t[t]
+        s -->|a,b| t
+    end
+    q -->|a,b| s
+"""
+
+
+def _below_one(extra=()):
+    plan = _engine(SIDE_BY_SIDE_MAP)
+    one = snapshot_geometry(plan)["sections"]["one"]["bbox"]
+    move = {
+        "op": "move_section",
+        "section": "two",
+        "after": [one["x"], one["y"] + one["h"] + 80],
+    }
+    return render_editable(plan, [], [*extra, move])
+
+
+def test_a_section_moved_under_its_feeder_turns_the_ports_between_them_to_face():
+    result = _below_one()
+    geo = result["geometry"]
+    assert geo["ports"]["one__exit_right"]["side"] == "bottom"
+    assert geo["ports"]["two__entry_left"]["side"] == "top"
+    boxes = [geo["sections"][sid]["bbox"] for sid in ("one", "two")]
+    for line in ("a", "b"):
+        points = geo["routes"][f"one__exit_right->two__entry_left:{line}"]["points"]
+        assert len(points) == 2 or len(points) == 4, points
+        for (ax, ay), (bx, by) in zip(points, points[1:]):
+            for b in boxes:
+                inside = (
+                    min(ax, bx) < b["x"] + b["w"] - 1
+                    and max(ax, bx) > b["x"] + 1
+                    and min(ay, by) < b["y"] + b["h"] - 1
+                    and max(ay, by) > b["y"] + 1
+                )
+                assert not inside, (line, points, b)
+    assert not result["rule_warnings"]
+    edited, _ = apply_edits(
+        _engine(SIDE_BY_SIDE_MAP), [edit_from_json(e) for e in result["edits"]]
+    )
+    titles = [
+        Box(a, b, c - a, d - b)
+        for a, b, c, d in (h.keepout for h in edited.header_placements.values())
+    ]
+    assert not any(polyline_hits_boxes(p, titles) for p in edited.route_polylines)
+
+
+def test_a_port_the_user_placed_keeps_its_side_when_its_section_moves():
+    plan = _engine(SIDE_BY_SIDE_MAP)
+    port = snapshot_geometry(plan)["ports"]["one__exit_right"]
+    nudge = {
+        "op": "move_port",
+        "port": "one__exit_right",
+        "after": [port["x"], port["y"] + 6],
+    }
+    result = _below_one([nudge])
+    assert result["geometry"]["ports"]["one__exit_right"]["side"] == "right"
+
+
+def test_feeders_from_three_rows_reach_a_resided_port_square_or_at_45_degrees():
+    plan = _engine(_THREE_ROW_EXIT_MAP)
+    box = snapshot_geometry(plan)["sections"]["one"]["bbox"]
+    wide = {**box, "w": box["w"] + 120}
+    right = wide["x"] + wide["w"]
+    res = render_editable(
+        plan,
+        [
+            {
+                "op": "section_bbox",
+                "section": "one",
+                "before": box,
+                "after": wide,
+            }
+        ],
+        [
+            {
+                "op": "move_port",
+                "port": "one__exit_bottom",
+                "after": [right, box["y"] + box["h"] / 2],
+            }
+        ],
+    )
+    assert res["rule_warnings"] == []
+    feeders = {
+        r["line"]: r["points"]
+        for r in res["geometry"]["routes"].values()
+        if r["target"] == "one__exit_bottom"
+    }
+    assert set(feeders) == {"a", "b", "c"}
+    for line, pts in feeders.items():
+        assert all(is_octilinear(a, b) for a, b in zip(pts, pts[1:])), (line, pts)
+        (ax, ay), (bx, by) = pts[-2:]
+        assert ay == pytest.approx(by) and bx == pytest.approx(right)
+        if len(pts) > 2:
+            assert bx - ax >= 2 * CURVE_RADIUS, (line, pts)
+    assert any(
+        abs(abs(b[0] - a[0]) - abs(b[1] - a[1])) < 0.01 and abs(b[0] - a[0]) > 1
+        for a, b in zip(feeders["a"], feeders["a"][1:])
+    ), feeders["a"]
+    assert [feeders[k][-1][1] for k in "abc"] == sorted(
+        feeders[k][-1][1] for k in "abc"
+    )
+
+
+_TURN_MAP = (
+    _TWO_LINES
+    + """graph LR
+    subgraph zero [Zero]
+        z1[z1]
+        z2[z2]
+        z1 -->|a,b| z2
+    end
+    subgraph one [One]
+        p[p]
+        q[q]
+        r[r]
+        s[s]
+        t[t]
+        p -->|a,b| q
+        q -->|a| r
+        q -->|b| s
+        r -->|a| t
+        s -->|b| t
+    end
+    z2 -->|a,b| p
+"""
+)
+
+
+def _section_layout(geo, section):
+    nodes = {
+        k
+        for kind in ("stations", "junctions", "ports")
+        for k, v in geo[kind].items()
+        if v["section"] == section
+    }
+    return {
+        "direction": geo["sections"][section]["direction"],
+        **{
+            kind: {k: v for k, v in geo[kind].items() if k in nodes}
+            for kind in ("stations", "junctions", "ports")
+        },
+        "routes": {
+            k: v
+            for k, v in geo["routes"].items()
+            if v["source"] in nodes and v["target"] in nodes
+        },
+    }
+
+
+def test_a_section_turned_lr_to_tb_keeps_its_drawn_layout_turned():
+    old = snapshot_geometry(_engine(_TURN_MAP))
+    layout = _section_layout(old, "one")
+    turned_src = _with_direction(_TURN_MAP, "one", "TB")
+    res = render_editable(
+        _engine(turned_src),
+        [],
+        [{"op": "reorient_section", "section": "one", "layout": layout}],
+    )
+    assert res["rule_warnings"] == [] and res["skipped"] == []
+    geo = res["geometry"]
+    stations = {k: v for k, v in geo["stations"].items() if v["section"] == "one"}
+
+    rows: dict[float, set[str]] = {}
+    for k in stations:
+        rows.setdefault(round(old["stations"][k]["y"]), set()).add(k)
+    for row in rows.values():
+        assert len({round(stations[k]["x"]) for k in row}) == 1
+    order = sorted(stations, key=lambda k: old["stations"][k]["x"])
+    ys = [
+        stations[k]["y"] for k in order if k in rows[round(old["stations"]["p"]["y"])]
+    ]
+    assert ys == sorted(ys)
+
+    for r in geo["routes"].values():
+        for x, y in r["points"][1:-1]:
+            for s in stations.values():
+                assert abs(x - s["x"]) > 6 or abs(y - s["y"]) > 6
+
+    entry = next(k for k, v in geo["ports"].items() if v["section"] == "one")
+    ends = {}
+    for r in geo["routes"].values():
+        if r["target"] == entry:
+            ends.setdefault(r["line"], []).append(r["points"][-1])
+        if r["source"] == entry:
+            ends.setdefault(r["line"], []).append(r["points"][0])
+    assert set(ends) == {"a", "b"}
+    for line, (a, b) in ends.items():
+        assert points_close(a, b), line
+
+
+def test_a_turned_section_keeps_a_turns_room_between_its_bends_and_stations():
+    wide = _TURN_MAP.replace(
+        "graph LR", "%%metro x_spacing: 140\n%%metro y_spacing: 40\ngraph LR"
+    )
+    old = snapshot_geometry(_engine(wide))
+    turned = _engine(_with_direction(wide, "one", "TB"))
+    res = render_editable(
+        turned,
+        [],
+        [
+            {
+                "op": "reorient_section",
+                "section": "one",
+                "layout": _section_layout(old, "one"),
+            }
+        ],
+    )
+    assert res["rule_warnings"] == []
+    floor = 2 * CURVE_RADIUS + turned.theme.station_radius
+    stations = {k for k, v in old["stations"].items() if v["section"] == "one"}
+
+    def gaps(routes):
+        out = {}
+        for rid, r in routes.items():
+            pts = r["points"]
+            if len(pts) < 3:
+                continue
+            for node, end, bend in (
+                (r["source"], pts[0], pts[1]),
+                (r["target"], pts[-1], pts[-2]),
+            ):
+                if node in stations:
+                    out[rid, node] = math.dist(end, bend)
+        return out
+
+    before, after = gaps(old["routes"]), gaps(res["geometry"]["routes"])
+    assert before
+    for key, was in before.items():
+        assert after[key] >= min(was, floor) - 0.01, (key, was, after[key])
+
+
+_FANNED_ENTRY_MAP = (
+    _TWO_LINES
+    + """%%metro grid: one | 0,0
+%%metro grid: two | 1,0
+graph LR
+    subgraph one [One]
+        p[p]
+        q[q]
+        p -->|a,b| q
+    end
+    subgraph two [Two]
+        s[s]
+        t[t]
+        u[u]
+        s -->|a| u
+        t -->|b| u
+    end
+    q -->|a| s
+    q -->|b| t
+"""
+)
+
+
+def _line_crossings(routes):
+    found = []
+    items = list(routes.items())
+    for n, (rid, r) in enumerate(items):
+        for oid, o in items[n + 1 :]:
+            if r["line"] == o["line"]:
+                continue
+            for p, q in zip(r["points"], r["points"][1:]):
+                for u, v in zip(o["points"], o["points"][1:]):
+                    if _segments_cross(p, q, u, v) is not None:
+                        found.append((rid, oid, p, q, u, v))
+    return found
+
+
+def test_a_pinned_entry_reached_round_a_turned_exit_keeps_its_lane_order():
+    plan = _engine(_FANNED_ENTRY_MAP)
+    geo = snapshot_geometry(plan)
+    one, two = geo["sections"]["one"]["bbox"], geo["sections"]["two"]["bbox"]
+    dx, dy = one["x"] - two["x"], one["y"] + one["h"] + 80 - two["y"]
+    entry = geo["ports"]["two__entry_left"]
+    res = render_editable(
+        plan,
+        [
+            {
+                "op": "move_section",
+                "section": "two",
+                "before": [two["x"], two["y"]],
+                "after": [two["x"] + dx, two["y"] + dy],
+            },
+            {
+                "op": "move_port",
+                "port": "two__entry_left",
+                "before": [entry["x"], entry["y"]],
+                "after": [entry["x"] + dx, entry["y"] + dy + 10],
+            },
+        ],
+        [],
+    )
+    routes = res["geometry"]["routes"]
+    assert res["geometry"]["ports"]["one__exit_right"]["side"] == "bottom"
+    assert not _line_crossings(routes)
+    for line in ("a", "b"):
+        (ax, ay), (bx, by) = routes[f"one__exit_right->two__entry_left:{line}"][
+            "points"
+        ][-2:]
+        assert bx > ax and ay == pytest.approx(by)
+
+
+def _stations_off_their_lanes(out, section):
+    """Stations of *section* whose marker centre misses their lanes' centre."""
+    graph = out.graph
+    off = {}
+    for sid, st in graph.stations.items():
+        if st.section_id != section or st.is_port or not graph.station_lines(sid):
+            continue
+        across = 0 if graph.sections[section].direction in ("TB", "BT") else 1
+        ends = [
+            (pts[0] if r.edge.source == sid else pts[-1])[across]
+            for r, pts in zip(out.routes, out.route_polylines, strict=True)
+            if sid in (r.edge.source, r.edge.target)
+        ]
+        offsets = [
+            out.station_offsets.get((sid, k), 0.0) for k in graph.station_lines(sid)
+        ]
+        marker = (st.x, st.y)[across] + (min(offsets) + max(offsets)) / 2
+        lanes = (min(ends) + max(ends)) / 2
+        if abs(marker - lanes) > 0.5:
+            off[sid] = lanes - marker
+    return off
+
+
+def test_a_section_turned_lr_to_rl_keeps_its_stations_on_their_lanes():
+    old = snapshot_geometry(_engine(STRETCHED_BOXES_MAP))
+    layout = {
+        **_section_layout(old, "final_qc"),
+        "routes": {
+            k: v
+            for k, v in old["routes"].items()
+            if old["stations"]
+            .get(v["source"], old["ports"].get(v["source"], {}))
+            .get("section")
+            == "final_qc"
+            and old["stations"]
+            .get(v["target"], old["ports"].get(v["target"], {}))
+            .get("section")
+            == "final_qc"
+        },
+    }
+    turned = _engine(_with_direction(STRETCHED_BOXES_MAP, "final_qc", "RL"))
+    assert not _stations_off_their_lanes(turned, "final_qc")
+    res = render_editable(
+        turned,
+        [],
+        [{"op": "reorient_section", "section": "final_qc", "layout": layout}],
+    )
+    assert res["skipped"] == [] and res["rule_warnings"] == []
+    out, _ = rebase_and_apply(turned, [edit_from_json(e) for e in res["edits"]])
+    assert not _stations_off_their_lanes(out, "final_qc")
+    seats = {
+        e["station"]: e["after"] for e in res["edits"] if e["op"] == "move_station"
+    }
+    for sid, (x, y) in seats.items():
+        st = out.graph.stations[sid]
+        assert (st.x, st.y) == pytest.approx((x, y)), sid
+
+
+def test_stations_saved_off_their_lanes_sit_back_on_them():
+    plan = _engine(_TURN_MAP)
+    geo = snapshot_geometry(plan)
+    lowered = ("one__entry_left->p:a", "one__entry_left->p:b", "p->q:a", "p->q:b")
+    edits = [
+        {
+            "op": "move_station",
+            "station": sid,
+            "before": [geo["stations"][sid]["x"], geo["stations"][sid]["y"]],
+            "after": [geo["stations"][sid]["x"], geo["stations"][sid]["y"] + 32],
+        }
+        for sid in ("p", "q")
+    ] + [
+        {
+            "op": "route_shape",
+            "route": rid,
+            "before": geo["routes"][rid]["points"],
+            "after": [[x, y + 20] for x, y in geo["routes"][rid]["points"]],
+        }
+        for rid in lowered
+    ]
+    out, _ = rebase_and_apply(plan, [edit_from_json(e) for e in edits])
+    assert not _stations_off_their_lanes(out, "one")
+    for sid in ("p", "q"):
+        assert out.graph.stations[sid].y == pytest.approx(
+            geo["stations"][sid]["y"] + 20
+        )
+
+
+def test_lanes_saved_along_a_ports_flow_leave_it_side_by_side():
+    plan = _engine(SIDE_BY_SIDE_MAP)
+    geo = snapshot_geometry(plan)
+    port = geo["ports"]["one__exit_right"]
+    rid = "one__exit_right->two__entry_left:b"
+    engine = geo["routes"][rid]["points"]
+    out, _ = rebase_and_apply(
+        plan,
+        [
+            edit_from_json(
+                {
+                    "op": "route_shape",
+                    "route": rid,
+                    "before": engine,
+                    "after": [
+                        [port["x"] + 6, port["y"]],
+                        [port["x"] + 6, engine[-1][1]],
+                        engine[-1],
+                    ],
+                }
+            )
+        ],
+    )
+    ends = {}
+    for r, pts in zip(out.routes, out.route_polylines, strict=True):
+        if r.edge.source == "one__exit_right":
+            ends.setdefault(r.line_id, []).append(pts[0])
+            assert pts[1][0] > pts[0][0], (r.line_id, pts)
+        if r.edge.target == "one__exit_right":
+            ends.setdefault(r.line_id, []).append(pts[-1])
+    for line, at in ends.items():
+        assert len(at) == 2 and points_close(at[0], at[1]), (line, at)
+        assert at[0][0] == pytest.approx(port["x"]), (line, at)
+    assert abs(ends["a"][0][1] - ends["b"][0][1]) > 1
+
+
+def _unformed_turns(points, radius=CURVE_RADIUS):
+    """The legs of *points* too short for the turns at their ends to round."""
+
+    def tangent(k):
+        if k in (0, len(points) - 1):
+            return 0.0
+        a, b, c = points[k - 1], points[k], points[k + 1]
+        u, v = (b[0] - a[0], b[1] - a[1]), (c[0] - b[0], c[1] - b[1])
+        cos = (u[0] * v[0] + u[1] * v[1]) / (math.hypot(*u) * math.hypot(*v))
+        return radius * math.tan(math.acos(max(-1.0, min(1.0, cos))) / 2)
+
+    return [
+        (points[k], points[k + 1])
+        for k in range(len(points) - 1)
+        if math.dist(points[k], points[k + 1]) < tangent(k) + tangent(k + 1) - 0.01
+    ]
+
+
+def _resided_port_faults(edited, pid):
+    """What breaks the rules for the lines at port *pid* after a side change.
+
+    Every line meets the side square at the port, at map angles, clear of the
+    legend and every section title.  Outer lines leave outward and never
+    cross their own box; inner lines arrive from inside with a turn's room
+    and never double back.  A port across the flow keeps off its stations'
+    rows.
+    """
+    graph = edited.graph
+    port, station = graph.ports[pid], graph.stations[pid]
+    box = Box.of_section(graph.sections[station.section_id])
+    out = OUTWARD[port.side]
+    axis = 0 if out[0] else 1
+    keepouts = [
+        Box(a, b, c - a, d - b)
+        for a, b, c, d in (h.keepout for h in edited.header_placements.values())
+    ]
+    if edited.show_legend:
+        keepouts.append(
+            Box(edited.legend_x, edited.legend_y, edited.legend_w, edited.legend_h)
+        )
+    faults = []
+    ends: dict[str, dict[bool, tuple]] = {}
+    for route, pts in zip(edited.routes, edited.route_polylines, strict=True):
+        if pid not in (route.edge.source, route.edge.target) or len(pts) < 2:
+            continue
+        rid = f"{route.edge.source}->{route.edge.target}:{route.line_id}"
+        seq = list(pts) if route.edge.source == pid else list(reversed(pts))
+        outer = route.is_inter_section
+        ends.setdefault(route.line_id, {})[outer] = seq[0]
+        leg = (seq[1][0] - seq[0][0], seq[1][1] - seq[0][1])
+        if (
+            abs(leg[1 - axis]) > 0.5
+            or not all(is_octilinear(a, b) for a, b in zip(seq, seq[1:]))
+            or polyline_hits_boxes(seq, keepouts)
+            or (leg[0] * out[0] + leg[1] * out[1] > 0) != outer
+        ):
+            faults.append(("end leg, angles or keepouts", rid, seq))
+        elif outer and polyline_hits_boxes(seq, [box]):
+            faults.append(("outer line crosses its own box", rid, seq))
+        elif not outer and (
+            _unformed_turns(seq)
+            or any(
+                (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) < 0
+                for a, b, c in zip(seq, seq[1:], seq[2:])
+            )
+        ):
+            faults.append(("inner line turns short or doubles back", rid, seq))
+    across = graph.sections[station.section_id].direction in ("LR", "RL")
+    if across == (axis == 1):
+        faults += [
+            ("port level with a station", sid)
+            for sid, st in graph.stations.items()
+            if st.section_id == station.section_id
+            and not (st.is_port or st.is_hidden)
+            and abs((st.x, st.y)[1 - axis] - (station.x, station.y)[1 - axis]) < 10
+        ]
+    faults += [
+        ("inner and outer lanes part at the port", line, at)
+        for line, at in ends.items()
+        if len(at) == 2 and not points_close(at[True], at[False])
+    ]
+    return faults
+
+
+@pytest.mark.parametrize(
+    ("name", "pid", "after"),
+    [
+        ("merge_trunk_out_of_range_section.mmd", "mid__exit_right", "left"),
+        ("merge_trunk_out_of_range_section.mmd", "src_near__entry_left", "right"),
+        ("merge_trunk_out_of_range_section.mmd", "mid__exit_right", (290, 70)),
+        ("merge_trunk_out_of_range_section.mmd", "mid__exit_right", (290, 170)),
+        ("stacked_multiline_left_exit_drop.mmd", "source__exit_left", "right"),
+        ("tb_right_entry_stack.mmd", "upper__exit_bottom", "top"),
+        ("lr_to_tb_top_drop_two_lines.mmd", "tgt_sec__entry_top", "bottom"),
+        ("bt_exit_top_above_2line.mmd", "work__exit_top", "bottom"),
+        ("bt_perp_left_entry_right_exit.mmd", "align__entry_left", "right"),
+        ("bypass_gap2_rightward_overflow.mmd", "src_sec__exit_right", "bottom"),
+        ("bypass_gap2_rightward_overflow.mmd", "src_sec__exit_right", (110, 177)),
+        ("mixed_bundle_column.mmd", "sink__entry_left", "bottom"),
+        ("mixed_bundle_column.mmd", "src__exit_right", "bottom"),
+        ("top_entry_two_corridors_split_targets.mmd", "qc__exit_right", "top"),
+    ],
+)
+def test_a_port_dragged_to_another_side_leads_its_lines_square_through_it(
+    name, pid, after
+):
+    plan = _fixture_plan(name)
+    box = Box.of_section(plan.graph.sections[plan.graph.stations[pid].section_id])
+    if isinstance(after, str):
+        middle = (box.x + box.w / 2, box.y + box.h / 2)
+        after = onto_side(box, PortSide(after), middle)
+    point = list(after)
+    edits = fold_edit(plan, (), {"op": "move_port", "port": pid, "after": point})
+    edited, report = apply_edits(plan, edits)
+    assert edited.graph.ports[pid].side is nearest_side(box, point)
+    assert _resided_port_faults(edited, pid) == []
+    assert not report.warnings
+
+
+def _with_direction(source, section, direction):
+    """*source* with *section* laid out in *direction*."""
+    head = f"subgraph {section} ["
+    start = source.index(head)
+    line_end = source.index("\n", start) + 1
+    return (
+        source[:line_end]
+        + f"        %%metro direction: {direction}\n"
+        + source[line_end:]
+    )
+
+
+def _turned(source, section, direction, gestures=()):
+    """*source*'s drawing (after *gestures*) with *section* turned to *direction*."""
+    old_plan = _engine(source)
+    old_edits = ()
+    for gesture in gestures:
+        old_edits = fold_edit(old_plan, old_edits, gesture)
+    old = snapshot_geometry(apply_edits(old_plan, old_edits)[0])
+    plan = _engine(_with_direction(source, section, direction))
+    edits = fold_edit(
+        plan,
+        old_edits,
+        {
+            "op": "reorient_section",
+            "section": section,
+            "layout": _section_layout(old, section),
+        },
+    )
+    edited, report = apply_edits(plan, edits)
+    return plan, edits, edited, report
+
+
+def test_a_turned_section_keeps_its_box_off_the_corridor_beside_it():
+    source = (TOPOLOGIES / "deep_linear.mmd").read_text()
+    plan, _, edited, report = _turned(source, "sec1", "TB")
+    assert not report.warnings
+    engine = plan.route_polylines[
+        plan.route_index["sec1__exit_right->sec2__entry_left:main"]
+    ]
+    corridor = engine[1][0]
+    box = Box.of_section(edited.graph.sections["sec1"])
+    assert box.x + box.w <= corridor - EDGE_TO_BUNDLE_CLEARANCE + 0.01
+    for i, route in enumerate(edited.routes):
+        if route.edge.source != "sec1__exit_right":
+            continue
+        pts = edited.route_polylines[i]
+        assert all(math.dist(a, b) >= MIN_TURN_ROOM for a, b in zip(pts, pts[1:])), (
+            route.line_id,
+            pts,
+        )
+        assert pts[1][0] > pts[0][0], pts
+
+
+def test_a_moved_section_stays_where_it_was_moved_when_turned():
+    source = (TOPOLOGIES / "deep_linear.mmd").read_text()
+    engine = _engine(source)
+    box = Box.of_section(engine.graph.sections["sec1"])
+    move = {"op": "move_section", "section": "sec1", "after": [box.x, box.y + 80]}
+    _, _, still, _ = _turned(source, "sec1", "TB")
+    _, _, moved, _ = _turned(source, "sec1", "TB", [move])
+    a = Box.of_section(still.graph.sections["sec1"])
+    b = Box.of_section(moved.graph.sections["sec1"])
+    assert (b.x, b.y, b.w, b.h) == pytest.approx((a.x, a.y + 80, a.w, a.h), abs=1)
+    for sid in ("s1a", "s1b"):
+        s, m = still.graph.stations[sid], moved.graph.stations[sid]
+        assert (m.x, m.y) == pytest.approx((s.x, s.y + 80), abs=1)
+
+
+def test_a_skipped_edit_keeps_the_engine_canvas_and_survives_compaction(plan):
+    skipped = MoveStationEdit("gone", (0.0, 0.0), (10.0, 10.0))
+    edited, report = apply_edits(plan, [skipped])
+    assert report.skipped
+    assert compact_edits(plan, [skipped]) == (skipped,)
+    assert (edited.svg_width, edited.svg_height) == (plan.svg_width, plan.svg_height)
+    assert edited.canvas_origin == plan.canvas_origin
+    rid = route_ids(plan.routes)[0]
+    (ax, ay), (bx, by) = plan.route_polylines[0][:2]
+    split = RouteShapeEdit(
+        rid,
+        tuple(plan.route_polylines[0]),
+        ((ax, ay), ((ax + bx) / 2, (ay + by) / 2), *plan.route_polylines[0][1:]),
+    )
+    assert compact_edits(plan, [split]) == ()
+
+
+def test_shrinking_a_box_past_its_ports_keeps_them_on_its_edges():
+    plan = _fixture_plan("deep_linear.mmd")
+    box = Box.of_section(plan.graph.sections["sec2"])
+    shrunk = {"x": box.x, "y": box.y + 60, "w": box.w, "h": box.h - 60}
+    edits = fold_edit(
+        plan, (), {"op": "section_bbox", "section": "sec2", "after": shrunk}
+    )
+    edited, _ = apply_edits(plan, edits)
+    for pid in ("sec2__entry_left", "sec2__exit_right"):
+        st = edited.graph.stations[pid]
+        assert shrunk["y"] < st.y < shrunk["y"] + shrunk["h"], (pid, st.y)
+        assert st.x in (shrunk["x"], shrunk["x"] + shrunk["w"]), (pid, st.x)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _with_direction(MAP, "s1", "TB"),
+        _with_direction(MAP, "s1", "BT"),
+        MAP.replace("graph LR", "%%metro label_angle: 45\ngraph LR"),
+    ],
+    ids=["TB", "BT", "angled"],
+)
+def test_a_label_not_hung_level_above_or_below_cannot_flip(source):
+    plan = _engine(source)
+    assert label_side(next(lb for lb in plan.labels if lb.station_id == "n2")) is None
+    edit = LabelSideEdit("n2", "above", "below")
+    edited, report = apply_edits(plan, [edit])
+    assert [s.edit for s in report.skipped] == [edit]
+    assert edited.labels == plan.labels
+
+
+def test_a_corner_on_a_zero_length_leg_does_not_slide():
+    assert _slid_corner((10.0, 5.0), (10.0, 5.0), 0, 4.0) is None
+    assert _slid_corner((10.0, 5.0), (10.0, 5.0), 0, 4.0, 1.0) is None

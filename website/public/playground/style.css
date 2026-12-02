@@ -1260,6 +1260,8 @@ html:has(#split) #split {
   background: var(--panel);
   color: #d9a441;
   font-size: 11px;
+  max-width: calc(100% - 40px);
+  overflow-wrap: anywhere;
 }
 .drop-invitation {
   position: absolute;
@@ -1340,6 +1342,20 @@ html:has(#split) #split {
 }
 #error span {
   min-width: 0;
+}
+#error .diagnostic-actions {
+  display: flex;
+  gap: 6px;
+  align-items: start;
+}
+.nfm-playground button.diagnostic-dismiss {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font:
+    600 16px/1 system-ui,
+    sans-serif;
+  padding: 0 2px;
 }
 .nfm-playground button.diagnostic-jump {
   border-color: currentColor;
@@ -1638,6 +1654,35 @@ html:has(#split) li.CodeMirror-hint-active {
 }
 #preview .nfm-h-port {
   fill: #ffcb6b;
+  stroke: #1a1200;
+  stroke-width: 2;
+}
+#preview .nfm-h-port:hover {
+  fill: #ff9e3b;
+  stroke: #ffffff;
+  stroke-width: 2.5;
+}
+#preview .nfm-port-ring {
+  fill: none;
+  stroke: #ffcb6b;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  animation: nfm-port-pulse 1.4s ease-in-out infinite;
+}
+@keyframes nfm-port-pulse {
+  0%,
+  100% {
+    stroke-opacity: 0.9;
+  }
+  50% {
+    stroke-opacity: 0.2;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #preview .nfm-port-ring {
+    animation: none;
+  }
 }
 #preview .nfm-h-segment {
   fill: #ffffff;
