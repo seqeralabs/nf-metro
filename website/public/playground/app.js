@@ -695,7 +695,7 @@ function boot() {
       setThemeOptions(data.themes);
       setRenderStatus("Renderer ready", "ready");
       el("route-layout").classList.add("complete");
-      showWelcomeIfNeeded();
+      if (!openedFromLink) showWelcomeIfNeeded();
       el("boot").classList.add("hidden");
       if (crashedSource === null || editor.getValue() !== crashedSource) {
         crashedSource = null;
@@ -6485,7 +6485,7 @@ function showWelcomeIfNeeded() {
   try {
     seen = localStorage.getItem(WELCOME_KEY) === "seen";
   } catch (_) {}
-  if (!seen && !location.hash && !openedFromLink) {
+  if (!seen && !location.hash) {
     const draft = storedJson(DRAFT_KEY, null);
     el("welcome-continue").classList.toggle(
       "hidden",
