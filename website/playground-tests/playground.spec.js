@@ -2028,36 +2028,85 @@ test("the engine layout view hides hand edits without dropping them", async () =
   await page.evaluate(() => window.__nfMetro.resetEdits());
 });
 
+// The preview's map-to-screen x mapping: screen x of map x `v`, and the
+// screen pixels per map unit.
+async function previewScale() {
+  return page.evaluate(() => {
+    const svg = document.querySelector("#preview svg");
+    const r = svg.getBoundingClientRect();
+    const vb = svg.viewBox.baseVal;
+    return {
+      left: r.x - vb.x * (r.width / vb.width),
+      scale: r.width / vb.width,
+    };
+  });
+}
+
+// Drag a section's east border to screen x `toX`. The grab sits near the
+// edge's top because the port on the edge midpoint takes a drag there.
+async function dragEastEdge(id, toX, { alt = false } = {}) {
+  const handle = page.locator(
+    `#nfm-overlay rect.nfm-h-edge[data-id="${id}"][data-edge="e"]`,
+  );
+  await handle.scrollIntoViewIfNeeded();
+  const hb = await handle.boundingBox();
+  const x = hb.x + hb.width / 2;
+  const y = hb.y + hb.height * 0.15;
+  await page.mouse.move(x, y);
+  if (alt) await page.keyboard.down("Alt");
+  await page.mouse.down();
+  await page.mouse.move((x + toX(x)) / 2, y, { steps: 5 });
+  await page.mouse.move(toX(x), y, { steps: 5 });
+  await page.mouse.up();
+  if (alt) await page.keyboard.up("Alt");
+}
+
 test("dragging a section border in free edit resizes it at any zoom", async () => {
   await loadFreeMap();
   await page.locator('.mode-btn[data-mode="free-edit"]').click();
   await page.locator("#zoom-in").click();
   await page.locator("#zoom-in").click();
   const before = (await geometry()).sections.s1.bbox;
-  const handle = page.locator(
-    '#nfm-overlay rect.nfm-h-edge[data-id="s1"][data-edge="e"]',
-  );
-  await handle.scrollIntoViewIfNeeded();
-  const hb = await handle.boundingBox();
-  const scale = await page.evaluate(() => {
-    const svg = document.querySelector("#preview svg");
-    return svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
-  });
-  // Grab the edge near its top (the exit port on the edge midpoint takes the
-  // drag there) and hold Alt so snapping leaves the exact drag distance.
-  const x = hb.x + hb.width / 2;
-  const y = hb.y + hb.height * 0.15;
-  await page.mouse.move(x, y);
-  await page.keyboard.down("Alt");
-  await page.mouse.down();
-  await page.mouse.move(x + 20, y, { steps: 5 });
-  await page.mouse.move(x + 40 * scale, y, { steps: 5 });
-  await page.mouse.up();
-  await page.keyboard.up("Alt");
+  const { scale } = await previewScale();
+  // Alt lifts the snap, so the box grows by the exact drag distance.
+  await dragEastEdge("s1", (x) => x + 40 * scale, { alt: true });
   await expect
     .poll(async () => (await geometry()).sections.s1.bbox.w)
     .toBeCloseTo(before.w + 40, 0);
   await page.locator("#zoom-fit").click();
+  await page.locator('.mode-btn[data-mode="select"]').click();
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+});
+
+test("a resized section edge meets another section's edge off its snap grid", async () => {
+  await loadFreeMap(
+    FREE_MAP.replace("graph LR", "%%metro grid: s2 | 0,1\ngraph LR"),
+  );
+  const s1 = (await geometry()).sections.s1.bbox;
+  await gesture({
+    op: "section_bbox",
+    section: "s1",
+    after: { ...s1, w: s1.w + 13 },
+  });
+  const target = s1.x + s1.w + 13;
+  await expect
+    .poll(async () => (await geometry()).sections.s1.bbox.w)
+    .toBeCloseTo(s1.w + 13);
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  const s2 = (await geometry()).sections.s2.bbox;
+  const { left, scale } = await previewScale();
+  // Every snapped landing of s2's edge must sit beyond the 6 screen px lock
+  // reach of the target, or locking from the snap alone would pass.
+  const step = (await geometry()).pitch.x / 2;
+  const off = (((target - (s2.x + s2.w)) % step) + step) % step;
+  expect(Math.min(off, step - off) * scale).toBeGreaterThan(6);
+  await dragEastEdge("s2", () => left + target * scale);
+  await expect
+    .poll(async () => {
+      const b = (await geometry()).sections.s2.bbox;
+      return b.x + b.w;
+    })
+    .toBeCloseTo(target, 1);
   await page.locator('.mode-btn[data-mode="select"]').click();
   await page.evaluate(() => window.__nfMetro.resetEdits());
 });
