@@ -6,6 +6,7 @@ Release notes for nf-metro, newest first.
 
 | Version                             | Date       | Highlights                                                                                                                                                                                  |
 | ----------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [v3.3.0](/nf-metro/releases/3.3.0/) | 2026-12-03 | Free edit: ports move to another side of their box, sections turn with their hand edits, `label_side` edit, compact saves, off-grid section edge locking                                    |
 | [v3.2.0](/nf-metro/releases/3.2.0/) | 2026-12-01 | Map line colors win over theme palettes again, optional light/dark line colors, hand-edited corridors follow section boxes, Fit canvas as a one-off window                                  |
 | [v3.1.0](/nf-metro/releases/3.1.0/) | 2026-11-30 | Playground Free edit mode, hand edits saved in the map as a `%%metro edits:` line, `--edits`/`--no-edits`/`check-edits` CLI, chained bypass paths, `seqera` theme refresh                   |
 | [v3.0.0](/nf-metro/releases/3.0.0/) | 2026-11-25 | Theme stacks and theme files, five transit themes, Snakemake input, `curve_radius_ratio`, breaking cleanup of theme names, dependencies and the Python API                                  |
