@@ -17,6 +17,34 @@ history.
 
 ---
 
+## [3.3.0] — 2026-12-03
+
+### Added
+
+- Free edit: a port dragged onto another side of its box moves there, and
+  moving or resizing a box re-sides ports that end up facing away.
+- Free edit: changing a section's direction carries its hand edits onto the
+  turned layout (`reorient_section`).
+- A `label_side` edit flips a station label above or below its marker;
+  `nf-metro check-edits` reports it.
+- Playground: a Logo scale control, and Reset restores the map as opened.
+
+### Changed
+
+- Saving, copying or sharing a map drops hand edits the rest of the changeset
+  already draws, so the `%%metro edits:` line is shorter.
+- Playground: map links skip the welcome dialog, SVG logos are refused with a
+  message, and a failed render states its cause over the canvas.
+
+### Fixed
+
+- Playground: a moved or resized section edge locks onto the edges of other
+  sections, even off the grid; straight lines beat edge locks and resize locks
+  respect the minimum size.
+- A grid drop that would break the flow is undone.
+
+---
+
 ## [3.2.0] — 2026-12-01
 
 ### Fixed
