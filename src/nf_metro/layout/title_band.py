@@ -65,7 +65,9 @@ def title_band_bottom(graph: MetroGraph) -> float:
     )
 
 
-def title_band_floors(graph: MetroGraph) -> list[tuple[float, float]]:
+def title_band_floors(
+    graph: MetroGraph, band: float | None = None
+) -> list[tuple[float, float]]:
     """``(bbox_y, floor)`` per non-empty section: the lowest ``bbox_y`` that
     keeps its ink out of the band.  Empty when nothing is drawn there.
 
@@ -73,7 +75,8 @@ def title_band_floors(graph: MetroGraph) -> list[tuple[float, float]]:
     above its box; an implicit holder draws no badge, and its stations and
     labels sit inside its box, so the box top itself must clear the band.
     """
-    band = title_band_bottom(graph)
+    if band is None:
+        band = title_band_bottom(graph)
     if band <= 0.0:
         return []
     return [
@@ -86,7 +89,7 @@ def title_band_floors(graph: MetroGraph) -> list[tuple[float, float]]:
     ]
 
 
-def outboard_ink_lift(graph: MetroGraph) -> float:
+def outboard_ink_lift(graph: MetroGraph, band: float | None = None) -> float:
     """Least lift that keeps ink drawn above the section boxes clear of the band.
 
     A run looping over the topmost row is drawn in the canvas-top padding,
@@ -97,16 +100,20 @@ def outboard_ink_lift(graph: MetroGraph) -> float:
     knowing which routes take the top.  Every drawn band renders with those
     margins: ``--bare`` drops them only where it drops the band too.
     """
-    band = title_band_bottom(graph)
+    if band is None:
+        band = title_band_bottom(graph)
     if band <= 0.0:
         return 0.0
     return max(0.0, band + TITLE_BAND_HEADER_GAP - CANVAS_ORIGIN_MARGIN[1])
 
 
-def title_band_lift(graph: MetroGraph) -> float:
+def title_band_lift(graph: MetroGraph, band: float | None = None) -> float:
     """Downward shift seating every breaching section at least
     ``TITLE_BAND_HEADER_GAP`` past its floor, and no less than
     :func:`outboard_ink_lift`; 0 when neither binds.
+
+    ``band`` asks what a band of that depth would have needed of the layout
+    as it stood before its own lift.
 
     Rounded to a micro-pixel, which strips the noise the floor arithmetic
     leaves in the shift's last bits (16.800000000000011 for a 16.8px shift).
@@ -115,15 +122,16 @@ def title_band_lift(graph: MetroGraph) -> float:
     in the unbanded layout (a label nudge, a corner radius) can tip either
     way.
     """
+    lifted = graph.title_band_lift
     shift = max(
         (
-            floor + TITLE_BAND_HEADER_GAP - top
-            for top, floor in title_band_floors(graph)
-            if top < floor
+            floor + TITLE_BAND_HEADER_GAP - (top - lifted)
+            for top, floor in title_band_floors(graph, band)
+            if top - lifted < floor
         ),
         default=0.0,
     )
-    return round(max(shift, outboard_ink_lift(graph)), 6)
+    return round(max(shift, outboard_ink_lift(graph, band)), 6)
 
 
 def apply_title_band_lift(graph: MetroGraph) -> None:

@@ -1122,10 +1122,6 @@ const DIRECTIVE_CONTROLS = [
   ["opt-track-gap", "track_gap", "number"],
   ["opt-font-scale", "font_scale", "number"],
   ["opt-stroke-scale", "stroke_scale", "number"],
-  ["opt-logo-scale", "logo_scale", "number"],
-  ["opt-legend-layout", "legend_layout", "choice"],
-  ["opt-legend-logo", "legend_logo", "choice"],
-  ["opt-logo-position", "logo_position", "choice"],
   ["opt-fold-threshold", "fold_threshold", "number"],
   ["opt-x-spacing", "x_spacing", "number"],
   ["opt-y-spacing", "y_spacing", "number"],
@@ -2315,7 +2311,7 @@ const MODE_HELP = [
       "Moves the drawn map by hand; the source does not change.",
       "Drag inside a section to move it with its content, or its border to resize it.",
       "Drag stations, ports, junctions, the legend, a standalone logo or any line to move that stretch.",
-      "Select the logo (or the legend holding it) and drag a corner handle to resize it.",
+      "Click the legend or the logo for its panel: its layout, the logo's place, scale and image. Drag a corner handle of the logo to resize it.",
       "Dragging a bundled line moves the whole bundle; hold Cmd/Ctrl for one line.",
       "Moves snap to half a station step, onto straight lines and onto other sections' edges; hold Alt to move freely.",
       "Shift-click or Shift-drag to select several; arrow keys nudge the selection.",
@@ -5167,6 +5163,14 @@ function renderFreeProps(body) {
   const sel = primarySelection();
   const entry = sel && geometryEntry(sel.kind, sel.id);
   if (!entry) return;
+  if (sel.kind === "legend") {
+    renderLegendProps(body, entry);
+    return;
+  }
+  if (sel.kind === "logo") {
+    renderLogoProps(body, entry);
+    return;
+  }
   body.append(idRow(sel.id));
   if (sel.kind === "section") {
     const b = entry.bbox;
@@ -5249,19 +5253,6 @@ function renderFreeProps(body) {
         ),
       ),
     );
-    const logo = lastGeometry.logos && lastGeometry.logos.logo;
-    if (
-      logo &&
-      (sel.kind === "logo" || (sel.kind === "legend" && logo.in_legend))
-    )
-      body.append(
-        propRow(
-          "Logo scale (drag a corner handle to resize)",
-          scaleInput(logo.scale, (after) =>
-            sendGesture({ op: "logo_scale", logo: "logo", after }),
-          ),
-        ),
-      );
   }
   if (hasEdits(sel.kind, sel.id))
     body.append(
@@ -5269,6 +5260,182 @@ function renderFreeProps(body) {
         sendGesture(resetGestures(sel.kind, sel.id)),
       ),
     );
+}
+
+const LOGO_SIDES = [
+  ["left", "Left"],
+  ["top", "Top"],
+  ["right", "Right"],
+  ["bottom", "Bottom"],
+];
+
+const LOGO_PLACES = [
+  ["title", "By the title"],
+  ["tl", "Top left"],
+  ["tr", "Top right"],
+  ["bl", "Bottom left"],
+  ["br", "Bottom right"],
+  ["bottom", "Below the map"],
+  ["right", "Right of the map"],
+];
+
+// The map's `%%metro logo_position:`, "legend" with none.
+function logoPlacement() {
+  return (readDirective("logo_position") || "legend").trim().toLowerCase();
+}
+
+function setLogoDirective(key, value) {
+  setDirective(key, value);
+  doRender();
+}
+
+// A value outside `options` (a pinned `br | canvas`, say) is listed as
+// written, so the picker still shows what the map says.
+function selectControl(options, value, onChange) {
+  const select = document.createElement("select");
+  const listed = options.some(([v]) => v === value)
+    ? options
+    : [[value, value], ...options];
+  for (const [v, text] of listed)
+    select.append(new Option(text, v, v === value, v === value));
+  select.addEventListener("change", () => onChange(select.value));
+  return select;
+}
+
+function checkControl(text, checked, onChange) {
+  const label = document.createElement("label");
+  label.className = "check";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.checked = checked;
+  input.addEventListener("change", () => onChange(input.checked));
+  label.append(input, ` ${text}`);
+  return label;
+}
+
+function logoScaleRow(logo) {
+  return propRow(
+    "Logo scale (drag a corner handle to resize)",
+    scaleInput(logo.scale, (after) =>
+      sendGesture({ op: "logo_scale", logo: "logo", after }),
+    ),
+  );
+}
+
+function logoFileControls() {
+  if (readDirective("logo") === null) {
+    const add = actionControl("Add logo…", openLogo);
+    add.id = "prop-logo-file";
+    return [add];
+  }
+  const change = actionControl("Change logo…", openLogo);
+  change.id = "prop-logo-file";
+  return [change, actionControl("Remove logo", removeLogo)];
+}
+
+function positionRow(kind, x, y) {
+  return propRow(
+    "Position x, y",
+    numberInputs([x, y], ([nx, ny]) =>
+      sendGesture({ op: KINDS[kind].op, [kind]: kind, after: [nx, ny] }),
+    ),
+  );
+}
+
+function renderLegendProps(body, entry) {
+  const logo = lastGeometry.logos && lastGeometry.logos.logo;
+  const inLegend = Boolean(logo && logo.in_legend);
+  if (readDirective("logo") !== null) {
+    const included = logoPlacement() === "legend";
+    body.append(
+      checkControl("Include logo", included, (on) =>
+        setLogoDirective("logo_position", on ? null : "title"),
+      ),
+    );
+    if (included)
+      body.append(
+        propRow(
+          "Logo side",
+          selectControl(
+            LOGO_SIDES,
+            (readDirective("legend_logo") || "left").toLowerCase(),
+            (v) => setLogoDirective("legend_logo", v === "left" ? null : v),
+          ),
+        ),
+      );
+  }
+  body.append(
+    propRow(
+      "Entries",
+      selectControl(
+        [
+          ["vertical", "Stacked"],
+          ["horizontal", "In rows"],
+        ],
+        (readDirective("legend_layout") || "vertical").toLowerCase(),
+        (v) => setLogoDirective("legend_layout", v === "vertical" ? null : v),
+      ),
+    ),
+  );
+  if (inLegend) body.append(logoScaleRow(logo));
+  body.append(positionRow("legend", entry.x, entry.y), ...logoFileControls());
+  const reset = [
+    ...resetGestures("legend", "legend"),
+    ...(inLegend ? resetGestures("logo", "logo").slice(1) : []),
+  ];
+  if (hasEdits("legend", "legend") || (inLegend && hasEdits("logo", "logo")))
+    body.append(
+      actionControl("Reset to engine layout", () => sendGesture(reset)),
+    );
+}
+
+function renderLogoProps(body, entry) {
+  const place = logoPlacement();
+  body.append(
+    propRow(
+      "Place",
+      selectControl(
+        place === "legend"
+          ? [["legend", "In the legend"], ...LOGO_PLACES]
+          : LOGO_PLACES,
+        place,
+        (v) => setLogoDirective("logo_position", v === "legend" ? null : v),
+      ),
+    ),
+    positionRow("logo", entry.x, entry.y),
+    logoScaleRow(entry),
+  );
+  if (place !== "legend" && lastGeometry.legends && lastGeometry.legends.legend)
+    body.append(
+      actionControl("Put back in the legend", () =>
+        setLogoDirective("logo_position", null),
+      ),
+    );
+  body.append(...logoFileControls());
+  if (hasEdits("logo", "logo"))
+    body.append(
+      actionControl("Reset to engine layout", () =>
+        sendGesture(resetGestures("logo", "logo")),
+      ),
+    );
+}
+
+// The toolbar's Logo button: the panel of whatever holds the logo, or the
+// file dialog when the map draws neither a legend nor a logo.
+function openLogoPanel() {
+  const logo = lastGeometry && lastGeometry.logos && lastGeometry.logos.logo;
+  const target =
+    logo && !logo.in_legend
+      ? { kind: "logo", id: "logo" }
+      : lastGeometry && lastGeometry.legends && lastGeometry.legends.legend
+        ? { kind: "legend", id: "legend" }
+        : null;
+  if (!target) {
+    openLogo();
+    return;
+  }
+  if (editMode !== "free-edit") setMode("free-edit");
+  setFreeSelection([target]);
 }
 
 function renderGroupProps(body) {
@@ -6449,7 +6616,7 @@ function friendlyRenderError(msg) {
   if (/%%metro logo:.*not found/.test(msg)) {
     return (
       msg +
-      "\n\nThe playground can't read logo files from disk - use the Logo button to upload the image for that path, or give a path relative to the map."
+      "\n\nThe playground can't read logo files from disk - use the Logo button and Change logo… to upload the image for that path, or give a path relative to the map."
     );
   }
   return msg;
@@ -6934,8 +7101,7 @@ function wireControls() {
   el("convert-cancel").addEventListener("click", closeConvert);
   el("convert-submit").addEventListener("click", submitConvert);
 
-  el("btn-logo").addEventListener("click", openLogo);
-  el("btn-style-logo").addEventListener("click", openLogo);
+  el("btn-logo").addEventListener("click", openLogoPanel);
   el("logo-file").addEventListener("change", (e) =>
     handleLogoFile(e.target.files[0], "light"),
   );

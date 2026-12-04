@@ -264,7 +264,8 @@ class LegendLayout:
     """Where a legend drawn with its top-left at ``(x, y)`` puts everything.
 
     Entry ``i`` of a key sits in column ``i % columns`` and row
-    ``i // columns``; columns are ``column_pitch`` apart.
+    ``i // columns``; columns are ``column_pitch`` apart.  Marker key entry
+    ``i`` takes cell ``marker_offset + i`` of the grid from ``marker_top``.
     """
 
     width: float
@@ -276,6 +277,7 @@ class LegendLayout:
     column_pitch: float
     marker_top: float
     rows: list[_LegendRow]
+    marker_offset: int = 0
 
 
 def _grid_rows(count: int, columns: int) -> int:
@@ -317,13 +319,16 @@ def legend_layout(
     pitch = text_offset + max_text_width + LEGEND_COLUMN_GAP
     side = graph.legend_logo if logo_size else "left"
     logo_gap = _logo_gap(graph) if logo_size else 0.0
+    # A horizontal legend runs its marker key on in the lines' rows.
+    inline = graph.legend_layout == "horizontal"
+    cells = len(rows) + len(graph.marker_legend) if inline else len(rows)
 
     def arrange(columns: int) -> LegendLayout:
-        line_block_h = _grid_rows(len(rows), columns) * line_height
+        line_block_h = _grid_rows(cells, columns) * line_height
         marker_block_h = (
             LEGEND_MARKER_GAP
             + _grid_rows(len(graph.marker_legend), columns) * line_height
-            if graph.marker_legend
+            if graph.marker_legend and not inline
             else 0.0
         )
         text_block_h = max(line_block_h + marker_block_h, graph.legend_min_height)
@@ -371,17 +376,19 @@ def legend_layout(
             text_top=text_top,
             columns=columns,
             column_pitch=pitch,
-            marker_top=text_top + line_block_h + LEGEND_MARKER_GAP,
+            marker_top=text_top
+            if inline
+            else text_top + line_block_h + LEGEND_MARKER_GAP,
             rows=rows,
+            marker_offset=len(rows) if inline else 0,
         )
 
-    if graph.legend_layout != "horizontal":
+    if not inline:
         return arrange(1)
-    most = max(len(rows), len(graph.marker_legend))
     fitted = next(
         (
             layout
-            for columns in range(most, 0, -1)
+            for columns in range(cells, 0, -1)
             if wrap is None or (layout := arrange(columns)).width <= wrap
         ),
         None,
@@ -390,8 +397,8 @@ def legend_layout(
         return arrange(1)
     # As few columns as keep the same number of rows, so the last row is
     # not left nearly empty.
-    rows_needed = _grid_rows(most, fitted.columns)
-    return arrange(_grid_rows(most, rows_needed))
+    rows_needed = _grid_rows(cells, fitted.columns)
+    return arrange(_grid_rows(cells, rows_needed))
 
 
 def compute_legend_dimensions(
@@ -660,11 +667,11 @@ def _render_marker_key(
     text_offset: float,
     line_height: float,
 ) -> None:
-    """Render the marker shape/fill key rows below the line legend."""
+    """Render the marker shape/fill key, below the line entries or inline after them."""
     r = LEGEND_MARKER_RADIUS
     stroke = theme.marker_stroke
     stroke_cls = _ns("nf-metro-marker-stroke")
-    for i, entry in enumerate(graph.marker_legend):
+    for i, entry in enumerate(graph.marker_legend, start=layout.marker_offset):
         left_x = layout.entries_left + (i % layout.columns) * layout.column_pitch
         swatch_cx = left_x + theme.legend_swatch_width / 2
         entry_y = (

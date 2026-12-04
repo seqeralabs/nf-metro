@@ -87,9 +87,11 @@ from nf_metro.edits.sides import (
 from nf_metro.layout.constants import (
     DIAGONAL_RUN,
     EDGE_TO_BUNDLE_CLEARANCE,
+    TITLE_BAND_BOTTOM,
 )
 from nf_metro.layout.geometry import lanes_run_along_x, spans_share_corridor
 from nf_metro.layout.pass_metrics import active_curve_radius, graph_radius_context
+from nf_metro.layout.title_band import title_band_lift
 from nf_metro.parser.model import PortSide
 from nf_metro.render.bridges import BridgeInvariantError
 from nf_metro.render.constants import LEGEND_GAP
@@ -741,11 +743,16 @@ class _Working:
         """The plan's logo and title fields once the edits are applied.
 
         A logo still in the title band keeps its place in the window, as the
-        title does, and the title stays beside it when it is resized.
+        title does, and the title stays beside it when it is resized; one
+        moved out of the band leaves the title its place.
         """
         plan = self.plan
         title_x, title_y = plan.title_x, plan.title_y
         logo_x, logo_y = self.logo_xy
+        if _left_title_band(plan, self):
+            title_x, title_y = _title_origin(
+                plan.logo_x, cast(Any, plan.theme).title_font_size, None
+            )
         if not self.logo_free:
             if self.logo_wh != (plan.logo_w, plan.logo_h) and logo_alone(plan):
                 title_x, title_y = _title_origin(
@@ -1973,13 +1980,23 @@ def _content_coords(work: _Working, *, high: bool) -> tuple[list[float], list[fl
     return xs, ys
 
 
+def _left_title_band(plan: RenderPlan, work: _Working) -> bool:
+    """Whether *work* has moved a logo *plan* drew in the title band."""
+    return work.logo_free and not plan.logo_free and logo_alone(plan)
+
+
 def _fitted_window(plan: RenderPlan, work: _Working) -> Box:
     """The window round *work*'s content with the engine's margins, the title
     clear above it as the engine leaves it."""
     low = _content_origin(work)
     engine = _content_origin(_Working(plan))
     high = _content_extent(work)
-    x, y = low[0] - engine[0], low[1] - engine[1]
+    top = engine[1]
+    if _left_title_band(plan, work):
+        graph: Any = plan.graph
+        band = TITLE_BAND_BOTTOM if graph.title else 0.0
+        top += title_band_lift(graph, band) - graph.title_band_lift
+    x, y = low[0] - engine[0], low[1] - top
     return Box(x, y, high[0] + plan.padding - x, high[1] + plan.padding - y)
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import warnings
 from pathlib import Path
 
@@ -35,7 +36,7 @@ from nf_metro.edits.embed import embed_edits
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.render.constants import LEGEND_COLUMN_GAP
 from nf_metro.render.legend import legend_layout
-from nf_metro.render.svg import build_render_plan, render_svg
+from nf_metro.render.svg import build_render_plan, emit_render_plan, render_svg
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
@@ -234,6 +235,37 @@ def test_a_horizontal_legend_lays_its_entries_in_rows_within_the_map_width():
         assert _inside(box, _legend_box(plan))
 
 
+def test_a_horizontal_legend_runs_its_marker_key_on_in_the_same_row():
+    source = MAP.replace("%%metro logo: nf-core-rnaseq_logo_light.png\n", "")
+    for name in (
+        "DNA alignment",
+        "RNA alignment",
+        "Quality control",
+        "Variant calling",
+    ):
+        source = source.replace(name, name.split()[0])
+    head = (
+        "%%metro legend_layout: horizontal\n"
+        "%%metro marker_legend: circle, open | Optional\n"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(head + source)
+        plan = build_render_plan(graph, resolve_theme(graph, None))
+    placed = _layout(plan)
+    assert placed.columns == len(placed.rows) + 1
+    assert plan.legend_h == pytest.approx(
+        2 * plan.theme.legend_padding + plan.theme.legend_line_height
+    )
+    ys = {
+        text: float(y)
+        for y, text in re.findall(
+            r'<text[^>]* y="([-\d.]+)"[^>]*>([^<]+)</text>', emit_render_plan(plan)
+        )
+    }
+    assert ys["Optional"] == ys["DNA"] == ys["Variant"]
+
+
 def test_a_narrow_map_wraps_a_horizontal_legend_onto_more_rows():
     plan = _plan("legend_layout: horizontal")
     wide = _layout(plan)
@@ -340,6 +372,32 @@ def test_moving_and_resizing_a_standalone_logo():
     edited, _ = apply_edits(plan, [edit_from_json(e) for e in result["edits"]])
     assert (edited.logo_x, edited.logo_y) == pytest.approx((40, 30))
     assert edited.logo_free
+
+
+@pytest.mark.parametrize("titled", [True, False])
+def test_fit_canvas_drops_the_band_a_moved_title_logo_left(titled):
+    def fitted_margin(position: str) -> float:
+        source = MAP if titled else MAP.split("\n", 1)[1]
+        head = f"%%metro logo_position: {position}\n%%metro logo_scale: 2.5\n"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            graph = prepare_graph(head + source, source_dir=str(EXAMPLES))
+        plan = editable_engine_plan(graph, resolve_theme(graph, None))
+        pre = plan.graph.sections["pre"]
+        gestures = [
+            {"op": "move_logo", "logo": "logo", "after": [30, pre.bbox_y + 400]},
+            {"op": "move_legend", "legend": "legend", "after": [30, 700]},
+            {"op": "fit_canvas", "canvas": "canvas"},
+        ]
+        result = render_editable(plan, [], gestures)
+        assert result["gesture_errors"] == []
+        geometry = result["geometry"]
+        window = next(e for e in result["edits"] if e["op"] == "fit_canvas")["after"]
+        tops = [s["bbox"]["y"] for s in geometry["sections"].values()]
+        return min(tops) - window["y"]
+
+    assert _graph("logo_position: title").title_band_lift > 0
+    assert fitted_margin("title") == pytest.approx(fitted_margin("br"))
 
 
 def test_logo_edits_survive_the_maps_edits_line():

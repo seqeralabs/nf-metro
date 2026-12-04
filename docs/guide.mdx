@@ -435,7 +435,7 @@ Leave either side of the pair empty, as in `%%metro logo: light.png |`, for an a
 The other mode then shows no logo.
 Both paths resolve relative to the `.mmd` file, and either one failing to resolve is an error.
 `--logo` sets the single-path form only, does not replace a pair declared in the file, and takes a path from the working directory rather than from the `.mmd`.
-In the playground, the **Logo** button takes an image and the path it will have in your repo, relative to the `.mmd`.
+In the playground, the **Logo** button opens the legend's or the logo's panel, where **Add logo** (or **Change logo**) takes an image and the path it will have in your repo, relative to the `.mmd`.
 The map keeps that path, so a render in the repo uses the real file.
 The playground shows the uploaded image at that path, or a placeholder if nothing is uploaded.
 Leave the path empty to embed the image in the map instead.
@@ -462,7 +462,7 @@ Like the legend, a logo placed with a bare keyword moves clear of any section, r
 <Metro src="examples/logo_position.mmd" mmd={false} />
 
 A logo beside a one-row legend is only as tall as that row, so raise `logo_scale:` or `legend_min_height:` to enlarge it.
-In the playground's **Free edit** mode, drag a standalone logo to move it, and drag a corner handle of the logo to resize it, in the legend or on its own.
+In the playground's **Free edit** mode, click the legend or the logo to set these options in its panel.
 
 **Compact offsets.** By default each line reserves a fixed vertical slot across the whole map, based on its declaration order.
 Define three lines and every station carrying even one of them grows to fit all three.
@@ -717,7 +717,7 @@ $ nf-metro render broken.mmd -o broken.svg --strict
 
 When the layout is close but not right, fix it in the playground.
 The toolbar above the map holds the edit modes.
-**Map settings** opens the theme, colors, logo and layout options in the side panel.
+**Map settings** opens the theme, colors and layout options in the side panel.
 
 **Select** mode edits the `.mmd`, so the fix lives in the source:
 
@@ -738,6 +738,11 @@ The toolbar above the map holds the edit modes.
   The new order holds along the whole run.
 - Drag the legend, or a logo that stands on its own.
   Drag a corner handle of the logo to resize it; a logo in the legend grows the legend with it.
+- Click the legend or the logo for its panel.
+  The legend's panel includes or leaves out the logo, and sets the logo's side and the entries' layout.
+  The logo's panel sets where it goes and can put it back in the legend.
+  Both add, change or remove the logo image.
+  These choices write `%%metro legend_logo:`, `legend_layout:` and `logo_position:` into the source.
 - **Fit box to content** (on a selected section) and **Fit all boxes** shrink section boxes to their content.
   **Fit canvas** trims the canvas round the map once; the canvas then grows only to keep the map in view.
 - **Engine layout** (or the `E` key) shows the map without your hand edits, and back again.
