@@ -308,29 +308,36 @@ class RouteResolutionTrace:
 
 
 def _fold_helper_runs(
-    path: tuple[ResolvedEdge, ...], helper_ids: AbstractSet[str]
+    path: tuple[ResolvedEdge, ...],
+    helper_ids: AbstractSet[str],
+    spliced: AbstractSet[tuple[str, str]],
 ) -> tuple[ResolvedEdge, ...]:
-    """*path* with each run through a helper in *helper_ids* read as one leg."""
-    nodes = [path[0].source, *(edge.target for edge in path)]
-    if helper_ids.isdisjoint(nodes):
-        return path
-    kept = [node for node in nodes if node not in helper_ids]
+    """*path* with each run through a helper in *helper_ids*, or through a
+    ``(helper, line)`` of *spliced* on the path's line, read as one leg."""
     line_id = path[0].line_id
+    dropped = set(helper_ids) | {h for h, line in spliced if line == line_id}
+    nodes = [path[0].source, *(edge.target for edge in path)]
+    if dropped.isdisjoint(nodes):
+        return path
+    kept = [node for node in nodes if node not in dropped]
     return tuple(ResolvedEdge(a, b, line_id) for a, b in zip(kept, kept[1:]))
 
 
 def fold_request_helpers(
-    record: ResolvedAuthoredEdge, helper_ids: AbstractSet[str]
+    record: ResolvedAuthoredEdge,
+    helper_ids: AbstractSet[str],
+    spliced: AbstractSet[tuple[str, str]] = frozenset(),
 ) -> ResolvedAuthoredEdge:
     """*record* with each run through a helper in *helper_ids* read as one leg.
 
+    A ``(helper, line)`` in *spliced* is folded the same way on that line only.
     Paths that fold to the same legs collapse to one.
     """
-    if not helper_ids:
+    if not helper_ids and not spliced:
         return record
     paths: list[tuple[ResolvedEdge, ...]] = []
     for path in record.edge_paths:
-        folded = _fold_helper_runs(path, helper_ids) if path else path
+        folded = _fold_helper_runs(path, helper_ids, spliced) if path else path
         if folded not in paths:
             paths.append(folded)
     return ResolvedAuthoredEdge(record.authored_edge_id, tuple(paths))

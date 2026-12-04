@@ -383,6 +383,13 @@ def _layout_single_section(
             if r.section_id == section.id
         ),
     )
+    # Snap phantom pass-throughs' successors to the pass-through track
+    # so the trunk line stays horizontal past bypassed stations.  The bypass
+    # resolver below seats request lanes on these tracks, so no track mover
+    # may run after it.
+    _align_phantom_pass_throughs(sub, tracks)
+    if graph.diamond_style == "straight":
+        _align_straight_diamond_trunks(sub, tracks)
     # Widen track spacing when multi-line labels need more vertical room
     effective_y_spacing = _multiline_track_spacing(sub, y_spacing)
 
@@ -404,7 +411,9 @@ def _layout_single_section(
     if not layers:
         return None
     seated_helpers = (
-        seated_contender_helpers(G, contenders, tracks) | requested.helper_ids
+        seated_contender_helpers(G, contenders, tracks)
+        | requested.helper_ids
+        | requested.chain_ids
     )
 
     lead_extra = {
@@ -420,12 +429,6 @@ def _layout_single_section(
         section=section,
         exit_reaching=exit_reaching,
     )
-
-    # Snap phantom pass-throughs' successors to the pass-through track
-    # so the trunk line stays horizontal past bypassed stations.
-    _align_phantom_pass_throughs(sub, tracks)
-    if graph.diamond_style == "straight":
-        _align_straight_diamond_trunks(sub, tracks)
 
     # Compact tracks so widely-spaced line priorities don't inflate
     # the vertical spread.  Gaps larger than LINE_GAP get capped so

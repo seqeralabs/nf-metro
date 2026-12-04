@@ -371,11 +371,35 @@ offset from), and its signed cross-axis `slots` (at most one lane).  A lane is
 one whole row of the grid the section is drawn on (`seat_position`): the Stage
 1.2 row-group pitch for a section in a shared row grid, else the section's
 Stage 1.1 lane pitch, so a helper never sits a fraction of a row off the rows
-its section's stations take.  The lane is decided against every column the
-chain crosses: when a station (a skipped station or another line's parser
-helper among them) or a run holds it in any of them, the stations from the
-lane outward are moved one lane further out first, so the seat is free by
-construction.  `section_seats` raises `HelperSeatsUndecided` for
+its section's stations take.
+
+**Lane, decided once.**  Each request's lane is decided after every Stage 1.1
+step that moves tracks (`assign_tracks`, then the phantom pass-through and
+straight-diamond trunk alignment) has run.  It is the lane the request's own
+parser chain rides once an earlier request seated it, else the lane a
+same-side request holds at its first column, else a fresh lane:
+- A request with a parser chain takes the nearest whole-pitch lane outward from
+  its first column's anchor that no station but its own chain helpers holds in
+  any column from the first to the last its loop holds, and pins each chain
+  helper there, in the column of the station it passes.  The parser leaves
+  every column the chain serves out of the request's skipped stations, so a
+  passed station in such a column on the section's layers raises
+  `ChainColumnSkipped`.  A request of another line that crosses a column a
+  chain helper passes is spliced onto the chain helper instead
+  (`BypassRequestState.spliced`), and withdrawn from it on that line only.
+- A request without one opens its lane when a station (a skipped station or
+  another line's parser helper among them) or a run holds it in any of its
+  columns: the stations from the lane outward move one lane further out.
+
+Either way the seat is free by construction.  Nothing later moves a coordinate
+the resolver wrote: `_align_bypass_v_to_lane_side` leaves every chain helper a
+request rides, and routing's bubble centring (`_apply_station_moves`) holds
+every request helper, every seat's column anchor, and every chain helper the
+resolver re-seated or spliced another line onto (`SectionSeats.chain_ids`).
+A ridden chain helper the resolver left in place, and a lane anchor, centre
+like any other station.
+
+`section_seats` raises `HelperSeatsUndecided` for
 a section whose Stage 1.1 has not run in the pass; `withdraw_bypass_requests`
 drops the record with the helpers at the start of every pass, so each pass
 decides afresh.
@@ -387,8 +411,8 @@ the side where its anchor is the outermost of them.
 
 **Kind, decided once on tracks.**
 - `ROW`: the helper's track lies strictly between the tracks of the section's
-  stations (not ports, not off-track, not request helpers; a parser helper
-  counts).  Its lane is a row other content contends for, so it is an ordinary
+  stations (not ports, not off-track, not request helpers or the parser chain
+  helpers a request rides; any other parser helper counts).  Its lane is a row other content contends for, so it is an ordinary
   station from Stage 1.1 on: it joins the subgraph, `graph.stations` and the
   edges there, and every stage moves it like any station.  Three rules are
   keyed on it: in the Stage 1.1 collision pass it and its lane anchor keep
