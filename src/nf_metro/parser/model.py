@@ -401,6 +401,28 @@ class StationGroup:
 
 
 @dataclass
+class CanvasText:
+    """A free text box placed on the canvas by ``%%metro text:``.
+
+    Decorative: drawn at its own canvas coordinates and never moves the map.
+    With a ``width`` the text wraps to it; without one each line runs free.
+    Colours left unset follow the theme's title colour.
+    """
+
+    id: str
+    text: str
+    x: float
+    y: float
+    width: float | None = None
+    font_size: float | None = None
+    bold: bool = False
+    italic: bool = False
+    align: Literal["left", "center", "right"] = "left"
+    color: str | None = None
+    dark_color: str | None = None
+
+
+@dataclass
 class Interchange:
     """A cross-track interchange: one logical step several lines pass through
     on their own tracks, drawn as a single connector glyph rather than a point
@@ -655,6 +677,7 @@ class MetroGraph:
         default_factory=dict, compare=False, repr=False
     )
     groups: list[StationGroup] = field(default_factory=list)
+    texts: list[CanvasText] = field(default_factory=list)
     grid_overrides: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
     layout_provenance: LayoutProvenance = field(
         default_factory=LayoutProvenance, repr=False

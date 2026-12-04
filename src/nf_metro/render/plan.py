@@ -235,6 +235,8 @@ class RenderPlan:
     # One entry per route, in ``routes`` order; empty unless the map is
     # directional.
     directional_chevrons: tuple[tuple[ChevronVertices, ...], ...] = ()
+    # The map's ``%%metro text:`` boxes, laid out (``canvas_text.TextBlock``).
+    text_blocks: tuple[Any, ...] = ()
 
     @cached_property
     def route_index(self) -> Mapping[str, int]:

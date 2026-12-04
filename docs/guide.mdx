@@ -336,7 +336,32 @@ nf-metro render pipeline.mmd -o run.svg --inactive-lines salmon
 nf-metro render pipeline.mmd -o run.svg --inactive-lines ""
 ```
 
-## 9. Complete examples
+## 9. Add free text
+
+Put notes, credits or callouts anywhere on the map with `%%metro text:`.
+Each box has an id, a position in canvas pixels and the text itself:
+
+```metro
+%% [!callout /220/] With a width, the text wraps to it.
+%%metro text: trim_note | 40,250,220 size=13 italic | Adapters are trimmed before alignment, so short reads never reach the aligner.
+%%metro text: qc_note | 495,255,150 bold align=center color=#c0392b,#ff8a80 | Every QC report\nends in MultiQC
+```
+
+<Metro src="examples/guide/09_canvas_text.mmd" />
+
+The text is everything after the second `|`, so it can hold `|` itself, and `\n` starts a new line.
+Options go after the position: `size=<px>`, `bold`, `italic`, `align=left|center|right` and `color=`.
+A single colour is used in light mode and lightened for dark mode where it lacks contrast, like a pinned line colour, and `color=<light>,<dark>` gives both.
+A box with no colour takes the title colour of the theme.
+Text never moves the map, but the canvas grows to hold it.
+
+In the playground, click **Add text**, then click the map to place a box (or drag to set its width) and type.
+Drag a box to move it and drag its side handles to change the width.
+Double-click it (or press Enter) to edit the text, and use the side panel for its size, style, colour and position.
+Delete removes it.
+Every change rewrites the box's `%%metro text:` line, in **Select** and **Free edit** alike.
+
+## 10. Complete examples
 
 The nf-core/rnaseq example at [`examples/rnaseq_auto.mmd`](https://github.com/seqeralabs/nf-metro/blob/main/examples/rnaseq_auto.mmd) combines all of these patterns in a real-world pipeline:
 
@@ -401,6 +426,7 @@ These go at the top of the file, before `graph LR`.
 | `%%metro marker_legend: <shape>, <fill> \| <caption>`                      | Add a marker key below the line legend, one row per shape/fill combination (see [Per-station markers](#6-per-station-markers)).                                                                                                                                                                                                                                                                                                       |
 | `%%metro legend_combo: <lineA>, <lineB>[, ...] \| <label>`                 | Render the named lines as a single combined legend row under `<label>`, for lines that always run together. In `rails` mode they also share one rail slot. Needs at least two known line IDs. Unknown members are dropped with a warning.                                                                                                                                                                                             |
 | `%%metro group: <label> \| <station>[, <station>...] [\| above\|below]`    | Draw an annotative caption spanning the listed stations, `below` them by default or `above` with the third field. It never moves a station, but a `below` band claims room inside its section's box.                                                                                                                                                                                                                                  |
+| `%%metro text: <id> \| <x>,<y>[,<width>] [<option>...] \| <text>`          | Free text at canvas position `x,y` (see [Add free text](#9-add-free-text)). With a `width` the text wraps to it. Options: `size=<px>`, `bold`, `italic`, `align=left\|center\|right`, `color=<colour>` or `color=<light>,<dark>`. `\n` breaks a line. Without a colour it follows the title colour.                                                                                                                                   |
 | `%%metro file: <station> \| <label> [\| <name>] [\| banner]`               | Mark a station as a file terminus with a document icon. Optional `name` renders as a caption below the icon. Optional `banner` draws the label on a dark strip across the icon.                                                                                                                                                                                                                                                       |
 | `%%metro files: <station> \| <label> [\| <name>] [\| banner]`              | Mark a station with a stacked-documents icon (for example, paired files). Optional `name` caption, optional `banner` strip.                                                                                                                                                                                                                                                                                                           |
 | `%%metro dir: <station> \| <label> [\| <name>]`                            | Mark a station with a folder icon (for example, an output directory). Optional `name` caption.                                                                                                                                                                                                                                                                                                                                        |

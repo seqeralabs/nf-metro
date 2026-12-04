@@ -148,7 +148,7 @@ def snapshot_geometry(plan: RenderPlan) -> dict[str, Any]:
         }
         for bid, members in plan.bundles.items()
     }
-    return {
+    snapshot: dict[str, Any] = {
         "canvas": {
             "x": plan.canvas_origin[0],
             "y": plan.canvas_origin[1],
@@ -177,6 +177,18 @@ def snapshot_geometry(plan: RenderPlan) -> dict[str, Any]:
         "routes": routes,
         "bundles": bundles,
     }
+    if plan.text_blocks:
+        snapshot["texts"] = {
+            block.id: {
+                "x": round_coord(block.x),
+                "y": round_coord(block.y),
+                "w": round_coord(block.w),
+                "h": round_coord(block.h),
+                "size": round_coord(block.font_size),
+            }
+            for block in plan.text_blocks
+        }
+    return snapshot
 
 
 def _grid_cell(graph: Any, section: Any) -> dict[str, int]:

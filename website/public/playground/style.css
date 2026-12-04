@@ -1874,6 +1874,76 @@ html:has(#split) li.CodeMirror-hint-active {
   fill-opacity: 0.08;
   stroke-opacity: 0.8;
 }
+#preview .nfm-h-text {
+  fill: var(--accent);
+  fill-opacity: 0;
+  stroke: var(--accent);
+  stroke-opacity: 0;
+  stroke-dasharray: 5 4;
+  pointer-events: all;
+  cursor: move;
+}
+#preview.mode-free-edit .nfm-h-text {
+  stroke-opacity: 0.35;
+}
+#preview .nfm-h-text:hover,
+#preview .nfm-h-text.nfm-h-selected {
+  fill-opacity: 0.08;
+  stroke-opacity: 0.8;
+}
+#preview.placing-text,
+#preview.placing-text * {
+  cursor: crosshair !important;
+}
+#btn-add-text[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #02120f;
+}
+.nfm-inline-text {
+  position: absolute;
+  z-index: 12;
+  margin: 0;
+  padding: 0 2px;
+  box-sizing: content-box;
+  border: none;
+  outline: 1px dashed var(--accent);
+  background: transparent;
+  line-height: 1.25;
+  resize: none;
+  overflow: hidden;
+}
+.prop-text {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  padding: 5px 7px;
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+}
+.prop-text:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.prop-text-styles .prop-toggle {
+  min-width: 30px;
+}
+.prop-text-styles .prop-bold {
+  font-weight: bold;
+}
+.prop-text-styles .prop-italic {
+  font-style: italic;
+}
+.prop-toggle[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #02120f;
+}
+.prop-text-colors {
+  align-items: center;
+}
 #preview .nfm-route-trace {
   fill: none;
   stroke: var(--accent);

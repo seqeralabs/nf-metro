@@ -224,10 +224,16 @@ def line_color_pair(theme: Theme, line: MetroLine) -> tuple[str, str]:
     short."""
     if line.color is None:
         return palette_color_pair(theme, line)
-    if line.dark_color is not None:
-        return line.color, line.dark_color
+    return pinned_color_pair(theme, line.color, line.dark_color)
+
+
+def pinned_color_pair(theme: Theme, light: str, dark: str | None) -> tuple[str, str]:
+    """``(light, dark)`` of a colour a map pins: *dark* when given, else
+    *light* lightened to 3:1 on the dark background where it falls short."""
+    if dark is not None:
+        return light, dark
     bg_dark = _opaque(color_pair(theme, "background_fill")[1], _DARK_FALLBACK)
-    return line.color, _lighten_to(line.color, bg_dark)
+    return light, _lighten_to(light, bg_dark)
 
 
 def line_color(theme: Theme, line: MetroLine) -> str:
