@@ -338,9 +338,10 @@ def _drawn_vertical_runs(plan) -> list[tuple[str, float, float, float, bool]]:
     raises=CurveInvariantError,
     reason=(
         "#2140: ports._tb_trunk_x seats a BT bottom entry port at the median x "
-        "of every internal station, assuming the section is one column; the "
-        "per-column bypass helpers give Zone 2 a second column, so the port "
-        "leaves Q2X0's trunk and the m1/m2 rise swaps lanes turning into Q2X0"
+        "of every internal station, assuming the section is one column; m1's "
+        "per-column bypass helpers sit in a column of their own, which moves "
+        "that median off Q2X0, so the m1/m2 rise turns into Q2X0 with its lanes "
+        "swapped"
     ),
 )
 def test_lines_rising_together_into_a_bt_bottom_entry_hold_its_lane_order():
