@@ -272,33 +272,86 @@ def test_the_offsets_are_the_planned_offsets(path: Path) -> None:
     assert drawn.offsets == planned
 
 
-ROUTE_END_MISSES = {
-    "perp_exit_single_feeder_landing": (
-        "#2146: l1 reaches Assemble 3's RL BOTTOM exit one lane (4 px) off its "
-        "planned lane"
-    ),
-}
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        pytest.param(
-            path,
-            marks=pytest.mark.xfail(strict=True, reason=ROUTE_END_MISSES[path.stem]),
-        )
-        if path.stem in ROUTE_END_MISSES
-        else path
-        for path in CURATED
-    ],
-    ids=_rel,
-)
+@pytest.mark.parametrize("path", CURATED, ids=_rel)
 def test_every_route_ends_on_its_planned_lane(path: Path) -> None:
     """At both ends of every drawn route the line sits on the lane the record
     plans for it there, read across the route's end segment."""
     drawn = _drawn(path)
     if drawn.graph is None or drawn.plan is None:
         return
+    assert _drawn_mismatches(drawn) == []
+
+
+LONE_PERP_EXIT_MAP = """\
+%%metro line: l0 | L0 | #e6194b
+%%metro line: l1 | L1 | #3cb44b
+%%metro grid: a | {a_cell}
+%%metro grid: b | {b_cell}
+
+graph LR
+    subgraph a [A]
+        %%metro direction: {direction}
+        %%metro exit: {exit_side} | l0, l1
+        a0[a0]
+        a1[a1]
+        a2[a2]
+        a0 -->|l0,l1| a1
+        a1 -->|l0| a2
+    end
+    subgraph b [B]
+        %%metro entry: {entry_side} | l0, l1
+        b0[b0]
+        b1[b1]
+        b0 -->|l0,l1| b1
+    end
+    a2 -->|l0| b0
+    a1 -->|l1| b0
+"""
+
+
+@pytest.mark.parametrize(
+    ("direction", "exit_side", "a_cell", "b_cell", "entry_side"),
+    [
+        ("LR", "bottom", "0,0", "1,1", "left"),
+        ("LR", "top", "0,1", "1,0", "left"),
+        ("RL", "bottom", "1,0", "0,1", "top"),
+        ("RL", "top", "0,1", "1,0", "left"),
+    ],
+)
+def test_a_lone_line_into_a_perpendicular_exit_rides_its_planned_lane(
+    tmp_path: Path,
+    direction: str,
+    exit_side: str,
+    a_cell: str,
+    b_cell: str,
+    entry_side: str,
+) -> None:
+    """Each line reaches A's TOP/BOTTOM exit alone from its own station (l0
+    from a2, l1 past a2 from a1), and each rises on its own planned lane at
+    the port, reflected at a BOTTOM exit like a bundled riser, not on the
+    port's centreline where the two would overlay."""
+    path = tmp_path / "lone_perp_exit.mmd"
+    path.write_text(
+        LONE_PERP_EXIT_MAP.format(
+            direction=direction,
+            exit_side=exit_side,
+            a_cell=a_cell,
+            b_cell=b_cell,
+            entry_side=entry_side,
+        )
+    )
+    drawn = _drawn(path)
+    assert drawn.graph is not None and drawn.plan is not None
+    port = f"a__exit_{exit_side}"
+    risers = {}
+    for route, polyline in zip(drawn.routes, drawn.polylines, strict=True):
+        edge = route.edge  # type: ignore[attr-defined]
+        if edge.target == port:
+            got = _end_lateral(drawn.graph, polyline, False, port)
+            assert got is not None and got[0] == "x"
+            risers[edge.line_id] = got[1]
+    assert set(risers) == {"l0", "l1"}
+    assert abs(risers["l0"] - risers["l1"]) == pytest.approx(drawn.step)
     assert _drawn_mismatches(drawn) == []
 
 
