@@ -320,11 +320,11 @@ def _record_route_replacements(
 
 @dataclass(frozen=True)
 class _GraphSnapshot:
-    """What a layout pass reads from the graph it re-lays out.
+    """The graph state a trial pass rewrites and the pass after a revert reads.
 
     Every pass withdraws the request helpers the previous one seated, so the
-    request record and its helper stations belong with the edges and trace
-    that run through them.
+    request record and its helper stations are restored with the edges and
+    trace that run through them.
     """
 
     edges: list[Edge]
@@ -343,6 +343,8 @@ class _GraphSnapshot:
                 sid: list(section.station_ids)
                 for sid, section in graph.sections.items()
             },
+            # The next pass's record takes over this one's id sets and grows
+            # them, so a shared reference would not hold the snapshot.
             request_state=copy.deepcopy(graph._bypass_request_state),
         )
 
