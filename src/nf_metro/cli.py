@@ -43,6 +43,7 @@ from nf_metro.edits import (
     EditsDocument,
     EditsFormatError,
     LabelSideEdit,
+    LogoScaleEdit,
 )
 from nf_metro.edits.check import DEFAULT_TOLERANCE as DEFAULT_EDIT_TOLERANCE
 from nf_metro.edits.check import check_edits
@@ -494,6 +495,7 @@ _LAYOUT_DEFAULT_TEXT: dict[str, str] = {
     "legend_align": "left (centred under a top or bottom logo)",
     "legend_width": "auto from entries",
     "legend_height": "auto from entries",
+    "logo_position": "legend",
     "width": "auto from content",
     "height": "auto from content",
 }
@@ -560,7 +562,7 @@ def _layout_cli_option(opt: LayoutOption) -> Callable[..., Any]:
         help=opt.help,
         metavar=metavar,
         hidden=opt.hidden,
-        callback=_validated_str if opt.validate is not None else None,
+        callback=_validated_str if opt.parse is not None else None,
     )
 
 
@@ -2225,7 +2227,9 @@ def check_edits_cmd(
         )
         return
     for c in checks:
-        if c.distance is None:
+        if c.skipped is not None:
+            state, detail = "[dim]skipped[/]", c.skipped
+        elif c.distance is None:
             state, detail = "[red]missing[/]", "target not in this map"
         elif isinstance(c.edit, BundleOrderEdit):
             state = "[green]match[/]" if c.satisfied else "[yellow]differs[/]"
@@ -2237,6 +2241,9 @@ def check_edits_cmd(
             detail = (
                 f"label {c.edit.after}" if c.satisfied else "label on the other side"
             )
+        elif isinstance(c.edit, LogoScaleEdit):
+            state = "[green]match[/]" if c.satisfied else "[yellow]differs[/]"
+            detail = f"scale {c.distance:.2f} off (was {c.baseline_distance:.2f})"
         elif c.satisfied:
             state, detail = "[green]match[/]", f"{c.distance:.1f}px off"
         else:

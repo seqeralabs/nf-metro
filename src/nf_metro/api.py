@@ -28,7 +28,7 @@ from nf_metro.edits import apply_hand_edits
 from nf_metro.errors import EmptyGraphError, UnknownInactiveLineError
 from nf_metro.layout import PhaseInvariantError, compute_layout
 from nf_metro.layout.title_band import resolve_title_band_bottom
-from nf_metro.options import LAYOUT_OPTIONS, is_line_order
+from nf_metro.options import INVALID, LAYOUT_OPTIONS, coerce, is_line_order
 from nf_metro.parser import parse_metro_mermaid
 from nf_metro.parser.commitments import (
     CommitmentConflictError,
@@ -109,6 +109,10 @@ def apply_layout_overrides(graph: MetroGraph, opts: Mapping[str, object]) -> Non
         if opt.parse_time:
             continue
         value = opts.get(opt.name)
+        if opt.parse is not None and isinstance(value, str):
+            value, expected = coerce(opt, value)
+            if value is INVALID:
+                raise ValueError(f"{opt.name}: expected {expected}")
         if value is not None:
             setattr(graph, opt.target_attr, value)
             if opt.name == "line_order" and is_line_order(value):
@@ -362,7 +366,7 @@ def _prepare_graph_state(
     graph.title_band_bottom = resolve_title_band_bottom(
         graph,
         draws_chrome=html or not bare,
-        legend_drawn=not html and graph.legend_position != "none",
+        legend_drawn=not html and graph.legend_placement.position != "none",
     )
     return graph
 

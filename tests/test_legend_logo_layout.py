@@ -35,6 +35,7 @@ from nf_metro.edits import (
 from nf_metro.edits.apply import rebase_and_apply
 from nf_metro.edits.check import check_edits
 from nf_metro.edits.embed import embed_edits
+from nf_metro.options import Placement, parse_logo_position
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.render.constants import LEGEND_COLUMN_GAP
 from nf_metro.render.legend import legend_layout
@@ -132,7 +133,7 @@ def _legend_box(plan):
 # directives and flags
 
 
-def test_the_defaults_render_as_before():
+def test_default_legend_geometry():
     plain = render_svg(_graph(), resolve_theme(_graph(), None))
     graph = _graph(
         "legend_logo: left", "legend_layout: vertical", "logo_position: legend"
@@ -156,7 +157,7 @@ def test_a_malformed_value_warns_and_keeps_the_default(directive):
     assert (graph.legend_logo, graph.legend_layout, graph.logo_position) == (
         "left",
         "vertical",
-        "legend",
+        Placement("legend"),
     )
 
 
@@ -165,7 +166,8 @@ def test_a_malformed_value_warns_and_keeps_the_default(directive):
 )
 def test_logo_position_accepts_the_legend_grammar(value):
     graph = parse_metro_mermaid(f"%%metro logo_position: {value}\ngraph LR\n")
-    assert graph.logo_position == value
+    placement = parse_logo_position(value)
+    assert placement is not None and graph.logo_position == placement
 
 
 def test_the_cli_rejects_a_malformed_logo_position(tmp_path):
@@ -186,9 +188,10 @@ def test_the_cli_flags_set_the_layout(tmp_path):
     mmd.write_text(MAP.replace("nf-core-rnaseq_logo_light.png", "logo.png"))
     out = tmp_path / "out.svg"
     flags = ["--legend-logo", "top", "--legend-layout", "horizontal"]
+    flags += ["--logo-position", "br"]
     result = CliRunner().invoke(cli, ["render", str(mmd), *flags, "-o", str(out)])
     assert result.exit_code == 0, result.output
-    graph = _graph("legend_logo: top", "legend_layout: horizontal")
+    graph = _graph("legend_logo: top", "legend_layout: horizontal", "logo_position: br")
     assert out.read_text().strip() == render_svg(graph, resolve_theme(graph, None))
 
 
@@ -456,7 +459,7 @@ def _sections(plan):
 @pytest.mark.parametrize("position", ["tl", "tr", "bl", "br", "bottom", "right"])
 def test_a_standalone_logo_clears_the_sections_and_the_legend(position):
     plan = _plan(f"logo_position: {position}")
-    assert plan.logo_free and not plan.logo_in_legend
+    assert plan.logo_site == "placed"
     logo = (plan.logo_x, plan.logo_y, plan.logo_w, plan.logo_h)
     assert not any(_overlap(logo, s) for s in _sections(plan))
     assert not _overlap(logo, _legend_box(plan))
@@ -476,7 +479,7 @@ def test_logo_scale_sizes_a_standalone_logo():
 
 def test_a_title_logo_takes_the_title_band_and_leaves_the_legend():
     plan = _plan("logo_position: title")
-    assert not plan.logo_free and not plan.logo_in_legend
+    assert plan.logo_site == "title"
     assert plan.title_x > plan.logo_x + plan.logo_w
     assert plan.graph.title_band_bottom >= plan.logo_y + plan.logo_h
     assert all(s[1] >= plan.logo_y + plan.logo_h for s in _sections(plan))
@@ -541,7 +544,7 @@ def test_moving_and_resizing_a_standalone_logo():
     assert (logo["w"], logo["h"]) == pytest.approx((plan.logo_w / 2, plan.logo_h / 2))
     edited, _ = apply_edits(plan, [edit_from_json(e) for e in result["edits"]])
     assert (edited.logo_x, edited.logo_y) == pytest.approx((40, 30))
-    assert edited.logo_free
+    assert edited.logo_site == "placed"
 
 
 @pytest.mark.parametrize("titled", [True, False])
@@ -568,6 +571,31 @@ def test_fit_canvas_drops_the_band_a_moved_title_logo_left(titled):
 
     assert _graph("logo_position: title").title_band_lift > 0
     assert fitted_margin("title") == pytest.approx(fitted_margin("br"))
+
+
+def test_resizing_a_title_band_logo_deepens_the_band():
+    plan = _engine("legend: none")
+    assert plan.logo_site == "title"
+    edited, _ = apply_edits(plan, [LogoScaleEdit("logo", 1.0, 3.0)])
+    logo_bottom = edited.logo_y + edited.logo_h
+    assert edited.logo_h == pytest.approx(plan.logo_h * 3)
+    assert all(y >= logo_bottom for _, y, _, _ in _sections(edited))
+    assert edited.title_y - edited.canvas_origin[1] > 0
+
+
+def test_check_edits_skips_moving_a_logo_drawn_in_the_legend():
+    plan = _engine()
+    doc = EditsDocument(
+        source=MAP,
+        render_options={},
+        baseline={},
+        edits=(MoveLogoEdit("logo", (0.0, 0.0), (50.0, 50.0)),),
+        result={},
+        nf_metro_version=__version__,
+    )
+    [check] = check_edits(doc, plan)
+    assert check.skipped == "this map draws its logo in the legend"
+    assert check.distance is None and not check.satisfied
 
 
 def test_logo_edits_survive_the_maps_edits_line():

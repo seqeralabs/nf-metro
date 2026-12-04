@@ -467,8 +467,8 @@ def legend_layout(
             group_w = [max(natural[i] for i in g) for g in groups]
             entries_w = sum(group_w) + LEGEND_COLUMN_GAP * (len(groups) - 1)
         text_block_h = max(line_block_h + marker_block_h, graph.legend_min_height)
-        # The natural sizes keep their own sums, so an unsized legend's
-        # floats, and its render, stay exactly as before.
+        # Without legend_width/legend_height the box takes its natural size;
+        # fill_w and fill_h only ever grow it.
         fill_w = (width_req or 0.0) - padding * 2
         fill_h = (height_req or 0.0) - padding * 2
         logo_w = logo_h = 0.0

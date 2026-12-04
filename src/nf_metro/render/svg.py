@@ -140,8 +140,9 @@ from nf_metro.layout.routing.system_emission import (
     validate_published_route_attribution,
 )
 from nf_metro.layout.settlement_demand import BoundaryClearanceDemand
+from nf_metro.layout.title_band import logo_site
 from nf_metro.manifest import manifest_metadata_svg, node_data_attrs
-from nf_metro.options import Placement, parse_logo_position
+from nf_metro.options import LogoSite, Placement
 from nf_metro.parser.model import (
     ICON_TYPE_DIR,
     ICON_TYPE_FILE,
@@ -458,7 +459,7 @@ def _position_legend(
     logo_in_legend: bool,
     logo_w: float,
     logo_h: float,
-    legend_position: str,
+    placement: Placement,
     routes: list[RoutedPath],
     header_placements: dict[str, SectionHeaderPlacement],
     content_origin: tuple[float, float],
@@ -472,23 +473,16 @@ def _position_legend(
     ``content_origin`` is the top-left corner of the drawn content
     (:func:`_content_origin`), which a content-framed keyword anchors against.
 
-    ``legend_position`` is passed in because callers may override it per render
-    (only ``"none"`` is overridden in practice); the placement modifiers
-    (``legend_anchor``/``legend_offset``/``legend_at``) are read from ``graph``.
+    ``placement`` is passed in because callers may override it per render
+    (only to ``"none"`` in practice).
     """
     legend_logo_size = (logo_w, logo_h) if logo_in_legend else None
     legend_w, legend_h = compute_legend_dimensions(
         graph, theme, logo_size=legend_logo_size, wrap=wrap
     )
-    show_legend = legend_position != "none" and legend_w > 0
+    show_legend = placement.position != "none" and legend_w > 0
     if not show_legend:
         return 0.0, 0.0, legend_w, legend_h, show_legend
-    placement = Placement(
-        legend_position,
-        anchor=graph.legend_anchor,
-        offset=graph.legend_offset,
-        at=graph.legend_at,
-    )
     legend_x, legend_y = _place_block(
         "legend",
         placement,
@@ -877,7 +871,7 @@ class _FinalPublishedGeometry(FinalCanvasGeometry):
     legend_h: float
     show_legend: bool
     show_logo: bool
-    logo_in_legend: bool
+    logo_site: LogoSite
     adaptive_logo: bool
     effective_logo: str
     resolved_logo_light: str
@@ -890,7 +884,6 @@ class _FinalPublishedGeometry(FinalCanvasGeometry):
     title_y: float
     legend_logo_size: tuple[float, float] | None
     legend_wrap: float | None
-    logo_free: bool
     manifest: Mapping[str, object] | None
     debug: bool
     chrome_css: bool
@@ -922,7 +915,7 @@ _FINAL_RENDER_PLAN_FINGERPRINT_SOURCES = {
     "legend_h": "published.legend_h",
     "show_legend": "published.show_legend",
     "show_logo": "published.show_logo",
-    "logo_in_legend": "published.logo_in_legend",
+    "logo_site": "published.logo_site",
     "adaptive_logo": "published.adaptive_logo",
     "effective_logo": "published.effective_logo",
     "resolved_logo_light": "published.resolved_logo_light",
@@ -935,7 +928,6 @@ _FINAL_RENDER_PLAN_FINGERPRINT_SOURCES = {
     "title_y": "published.title_y",
     "legend_logo_size": "published.legend_logo_size",
     "legend_wrap": "published.legend_wrap",
-    "logo_free": "published.logo_free",
     "manifest": "published.manifest",
     "debug": "published.debug",
     "chrome_css": "published.chrome_css",
@@ -2408,8 +2400,10 @@ def _build_render_plan_scaled(
     inactive_line_ids: frozenset[str] = frozenset(),
 ) -> tuple[RenderPlan, RoutePlan]:
     """Finish render geometry on a private graph copy and freeze the result."""
-    effective_legend_position = (
-        legend_position if legend_position is not None else source_graph.legend_position
+    legend_placement = (
+        source_graph.legend_placement
+        if legend_position is None
+        else Placement(legend_position)
     )
 
     offset_step = graph_offset_step(source_graph, theme.line_width)
@@ -2518,13 +2512,13 @@ def _build_render_plan_scaled(
         else ""
     )
 
-    logo_placement = parse_logo_position(graph.logo_position) or Placement("legend")
-    logo_in_legend = (
-        show_logo
-        and effective_legend_position != "none"
-        and logo_placement.position == "legend"
+    site = logo_site(
+        graph,
+        show_logo=show_logo,
+        legend_drawn=legend_placement.position != "none",
+        draws_chrome=not bare,
     )
-    legend_logo_size = (logo_w, logo_h) if logo_in_legend else None
+    legend_logo_size = (logo_w, logo_h) if site == "legend" else None
 
     # Whether this render draws the map title as standalone chrome: the one
     # predicate that both the canvas-sizing term and the title-draw block read,
@@ -2541,10 +2535,10 @@ def _build_render_plan_scaled(
         max_x,
         max_y,
         padding,
-        logo_in_legend,
+        site == "legend",
         logo_w,
         logo_h,
-        effective_legend_position,
+        legend_placement,
         routes,
         header_placements,
         content_origin,
@@ -2555,15 +2549,14 @@ def _build_render_plan_scaled(
         max_x = max(max_x, legend_x + legend_w)
         max_y = max(max_y, legend_y + legend_h)
 
-    logo_free = show_logo and logo_placement.position not in ("legend", "title")
     logo_x = 0.0
     logo_y = 0.0
-    if logo_free:
+    if site == "placed":
         logo_w *= graph.logo_scale
         logo_h *= graph.logo_scale
         logo_x, logo_y = _place_block(
             "logo",
-            logo_placement,
+            graph.logo_position,
             logo_w,
             logo_h,
             graph,
@@ -2603,7 +2596,11 @@ def _build_render_plan_scaled(
         header_placements=header_placements,
         group_bands=group_bands,
         legend_left=min(
-            (x for x, shown in ((legend_x, show_legend), (logo_x, logo_free)) if shown),
+            (
+                x
+                for x, shown in ((legend_x, show_legend), (logo_x, site == "placed"))
+                if shown
+            ),
             default=None,
         ),
         caption_left=_watermark_x_inset(bare, padding) if graph.caption else None,
@@ -2611,11 +2608,7 @@ def _build_render_plan_scaled(
     )
     block_left = padding if block_left is None else max(block_left, 0.0)
     standalone_logo_box: tuple[float, float, float, float] | None = None
-    if (
-        show_logo
-        and not logo_free
-        and (logo_placement.position == "title" or not show_legend)
-    ):
+    if site == "title":
         logo_w *= graph.logo_scale
         logo_h *= graph.logo_scale
         logo_x = block_left
@@ -2702,7 +2695,7 @@ def _build_render_plan_scaled(
         legend_h=legend_h,
         show_legend=show_legend,
         show_logo=show_logo,
-        logo_in_legend=logo_in_legend,
+        logo_site=site,
         adaptive_logo=adaptive_logo,
         effective_logo=effective_logo,
         resolved_logo_light=resolved_logo_light,
@@ -2715,7 +2708,6 @@ def _build_render_plan_scaled(
         title_y=title_y,
         legend_logo_size=legend_logo_size,
         legend_wrap=legend_wrap,
-        logo_free=logo_free,
         manifest=manifest,
         debug=debug,
         chrome_css=chrome_css,
@@ -2786,7 +2778,7 @@ def _build_render_plan_scaled(
         legend_h=published_geometry.legend_h,
         show_legend=published_geometry.show_legend,
         show_logo=published_geometry.show_logo,
-        logo_in_legend=published_geometry.logo_in_legend,
+        logo_site=published_geometry.logo_site,
         adaptive_logo=published_geometry.adaptive_logo,
         effective_logo=published_geometry.effective_logo,
         resolved_logo_light=published_geometry.resolved_logo_light,
@@ -2799,7 +2791,6 @@ def _build_render_plan_scaled(
         title_y=published_geometry.title_y,
         legend_logo_size=published_geometry.legend_logo_size,
         legend_wrap=published_geometry.legend_wrap,
-        logo_free=published_geometry.logo_free,
         manifest=(
             freeze_render_value(published_geometry.manifest)
             if published_geometry.manifest is not None
@@ -2882,8 +2873,7 @@ def _emit_render_plan(
     padding = plan.padding
     legend_x, legend_y = plan.legend_x, plan.legend_y
     show_legend = plan.show_legend
-    show_logo = plan.show_logo
-    logo_in_legend = plan.logo_in_legend
+    logo_in_legend = plan.logo_site == "legend"
     adaptive_logo = plan.adaptive_logo
     effective_logo = plan.effective_logo
     resolved_logo_light = plan.resolved_logo_light
@@ -2953,7 +2943,7 @@ def _emit_render_plan(
 
     # Title / Logo (omitted in bare mode; standalone logo only when not in legend)
     if not bare:
-        if show_logo and not logo_in_legend and not plan.logo_free:
+        if plan.logo_site == "title":
             draw_standalone_logo()
         if plan.draws_standalone_title:
             d.append(
@@ -3055,7 +3045,7 @@ def _emit_render_plan(
         )
 
     # Drawn over the map like the legend, which a hand-moved logo may cover.
-    if plan.logo_free:
+    if plan.logo_site == "placed":
         draw_standalone_logo()
 
     # Attribution watermark

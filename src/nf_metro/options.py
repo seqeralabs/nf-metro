@@ -55,9 +55,14 @@ def parse_xy(text: str) -> tuple[float, float] | None:
         return None
 
 
+#: Where the legend can go: a corner or edge keyword, or ``none``.
+LEGEND_POSITIONS = ("bl", "br", "tl", "tr", "bottom", "right", "none")
 #: Where a standalone logo can go: in the legend, by the title, or a block
 #: keyword shared with ``%%metro legend:``.
 LOGO_POSITIONS = ("legend", "title", "tl", "tr", "bl", "br", "bottom", "right")
+#: Where a render draws its logo: in the legend, in the canvas-top title
+#: band, placed on the map, or nowhere.
+LogoSite = Literal["legend", "title", "placed", "none"]
 
 
 @dataclass(frozen=True)
@@ -70,19 +75,19 @@ class Placement:
     at: tuple[float, float] | None = None
 
 
-def parse_logo_position(text: str) -> Placement | None:
-    """Parse a ``%%metro logo_position:`` value, or None when it is malformed.
+def parse_placement(text: str, keywords: tuple[str, ...]) -> Placement | None:
+    """Parse a block position, or None when it is malformed.
 
-    Same grammar as ``%%metro legend:``: ``<keyword>``, ``<keyword> | canvas``,
-    ``<keyword> | <dx>,<dy>`` or ``<x>,<y>``.
+    ``<keyword>``, ``<keyword> | canvas``, ``<keyword> | <dx>,<dy>`` or
+    ``<x>,<y>``, with *keywords* the keywords allowed.
     """
-    head, sep, qualifier = text.partition("|")
+    head, _, qualifier = text.partition("|")
     head = head.strip().lower()
     qualifier = qualifier.strip().lower()
     at = parse_xy(head)
     if at is not None:
         return None if qualifier else Placement("free", at=at)
-    if head not in LOGO_POSITIONS:
+    if head not in keywords:
         return None
     if not qualifier:
         return Placement(head)
@@ -90,6 +95,11 @@ def parse_logo_position(text: str) -> Placement | None:
         return Placement(head, anchor="canvas")
     offset = parse_xy(qualifier)
     return Placement(head, offset=offset) if offset is not None else None
+
+
+def parse_logo_position(text: str) -> Placement | None:
+    """Parse a ``%%metro logo_position:`` value, or None when it is malformed."""
+    return parse_placement(text, LOGO_POSITIONS)
 
 
 @dataclass(frozen=True)
@@ -110,9 +120,9 @@ class LayoutOption:
     max_val: float | None = None  # inclusive upper bound for numeric options
     parse_time: bool = False  # consumed during parsing, not after
     hidden: bool = False  # omit the generated CLI flag from --help
-    # A ``str`` option's grammar: returns None for a malformed value, which
-    # ``expected`` then describes.
-    validate: Callable[[str], object] | None = None
+    # A ``str`` option's grammar: returns the value to store, or None for a
+    # malformed one, which ``expected`` then describes.
+    parse: Callable[[str], object] | None = None
     expected: str = ""
 
     @property
@@ -178,8 +188,9 @@ def coerce(opt: LayoutOption, raw: str) -> tuple[Any, str]:
         if opt.max_val is not None and num > opt.max_val:
             return INVALID, f"a number <= {opt.max_val}"
         return num, ""
-    if opt.validate is not None and opt.validate(text) is None:
-        return INVALID, opt.expected
+    if opt.parse is not None:
+        parsed = opt.parse(text)
+        return (INVALID, opt.expected) if parsed is None else (parsed, "")
     return text, ""
 
 
@@ -351,7 +362,7 @@ LAYOUT_OPTIONS: tuple[LayoutOption, ...] = (
     LayoutOption(
         name="logo_position",
         kind="str",
-        validate=parse_logo_position,
+        parse=parse_logo_position,
         expected=(
             "legend, title, a legend keyword (tl/tr/bl/br/bottom/right) with an "
             "optional '| canvas' or '| dx,dy', or 'x,y'"

@@ -79,16 +79,23 @@ def _logical_end(graph: Any, station_id: str, line_id: str, upstream: bool) -> s
 
 def logo_alone(plan: RenderPlan) -> bool:
     """Whether *plan* draws its logo on its own, outside the legend."""
-    return (
-        plan.show_logo and not plan.logo_in_legend and (plan.logo_free or not plan.bare)
-    )
+    return plan.logo_site in ("title", "placed")
+
+
+def logo_move_refusal(plan: RenderPlan) -> str | None:
+    """Why *plan*'s logo cannot be moved on its own, or None when it can."""
+    if logo_alone(plan):
+        return None
+    if plan.logo_site == "legend":
+        return "this map draws its logo in the legend"
+    return "this map draws no logo"
 
 
 def logo_box(plan: RenderPlan) -> tuple[float, float, float, float] | None:
     """The logo's ``(x, y, w, h)`` as *plan* draws it, or None without one."""
     if logo_alone(plan):
         return (plan.logo_x, plan.logo_y, plan.logo_w, plan.logo_h)
-    if not (plan.show_logo and plan.logo_in_legend and plan.show_legend):
+    if not (plan.logo_site == "legend" and plan.show_legend):
         return None
     layout = legend_layout(
         cast(Any, plan.graph),

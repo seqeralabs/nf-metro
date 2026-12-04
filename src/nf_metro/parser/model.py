@@ -9,6 +9,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, TypedDict
 
 from nf_metro.errors import NfMetroError, UnknownInactiveLineError
+from nf_metro.options import Placement
 from nf_metro.parser.provenance import LayoutProvenance
 
 if TYPE_CHECKING:
@@ -745,7 +746,7 @@ class MetroGraph:
     # ``%%metro interchange:`` or inferred by auto-layout; expanded into
     # co-column sub-stations in ``resolve._expand_interchanges``.
     interchanges: list["Interchange"] = field(default_factory=list)
-    legend_position: str = "bottom"
+    legend_placement: Placement = Placement("bottom")
     legend_min_height: float = 0.0
     # Opt-in diagonal station labels. None means "use the theme
     # default" (0 = horizontal); a directive value overrides the theme.
@@ -766,11 +767,6 @@ class MetroGraph:
     _pending_legend_combos: list[tuple[list[str], str]] = field(
         default_factory=list, repr=False
     )
-    # Placement modifiers for the bundled legend+logo block. The corner/edge
-    # keyword lives in legend_position; these refine where that block lands.
-    legend_anchor: str = "content"  # "content" (section bbox) or "canvas"
-    legend_offset: tuple[float, float] | None = None  # nudge applied to anchor
-    legend_at: tuple[float, float] | None = None  # absolute top-left override
     logo_path: str = ""
     logo_path_light: str = ""
     logo_path_dark: str = ""
@@ -798,7 +794,7 @@ class MetroGraph:
     legend_align: str | None = None
     legend_width: float | None = None  # legend box size in px; None fits the entries
     legend_height: float | None = None
-    logo_position: str = "legend"  # as written; see options.parse_logo_position
+    logo_position: Placement = Placement("legend")
     # Multiplies every text size for the render (station labels, title,
     # section labels, legend, terminus/icon captions) and the label-width
     # metrics that drive layout spacing, so render and layout scale together.

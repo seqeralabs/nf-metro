@@ -130,7 +130,7 @@ def test_an_unpinned_legend_starts_at_the_left_content_boundary(name: str) -> No
     """
     plan = _plan(ROOT / name)
     assert plan.show_legend
-    assert plan.graph.legend_at is None, f"{name} pins its legend"
+    assert plan.graph.legend_placement.at is None, f"{name} pins its legend"
     left, _ = _content_boundary(plan)
     assert plan.legend_x == pytest.approx(left)
 
@@ -144,7 +144,7 @@ def test_an_unpinned_legend_starts_at_the_top_content_boundary(name: str) -> Non
     """
     plan = _plan(ROOT / name, legend_position="right")
     assert plan.show_legend
-    assert plan.graph.legend_at is None, f"{name} pins its legend"
+    assert plan.graph.legend_placement.at is None, f"{name} pins its legend"
     _, top = _content_boundary(plan)
     assert plan.legend_y == pytest.approx(top)
 

@@ -20,7 +20,7 @@ from nf_metro.layout.constants import (
     TITLE_BAND_HEADER_GAP,
 )
 from nf_metro.layout.phases.canvas import translate_graph
-from nf_metro.options import parse_logo_position
+from nf_metro.options import LogoSite
 from nf_metro.parser.model import MetroGraph
 
 
@@ -44,16 +44,34 @@ def resolve_title_band_bottom(
     if not draws_chrome:
         return 0.0
     bottom = TITLE_BAND_BOTTOM if graph.title else 0.0
-    if graph.has_logo and logo_in_title_band(graph, legend_drawn=legend_drawn):
+    site = logo_site(
+        graph,
+        show_logo=graph.has_logo,
+        legend_drawn=legend_drawn,
+        draws_chrome=draws_chrome,
+    )
+    if site == "title":
         bottom = max(bottom, standalone_logo_bottom(graph.logo_scale))
     return bottom
 
 
-def logo_in_title_band(graph: MetroGraph, *, legend_drawn: bool) -> bool:
-    """Whether the logo is drawn in the band: by the title, or for want of a legend."""
-    placement = parse_logo_position(graph.logo_position)
-    position = placement.position if placement is not None else "legend"
-    return position == "title" or (position == "legend" and not legend_drawn)
+def logo_site(
+    graph: MetroGraph, *, show_logo: bool, legend_drawn: bool, draws_chrome: bool
+) -> LogoSite:
+    """Where the logo is drawn: in the legend, in the title band, placed on
+    the map by ``%%metro logo_position:``, or nowhere.
+
+    A logo bound for the legend goes to the title band when no legend is
+    drawn to take it, and the band is only drawn with the rest of the chrome.
+    """
+    if not show_logo:
+        return "none"
+    position = graph.logo_position.position
+    if position == "legend" and legend_drawn:
+        return "legend"
+    if position in ("legend", "title"):
+        return "title" if draws_chrome else "none"
+    return "placed"
 
 
 def title_band_bottom(graph: MetroGraph) -> float:
@@ -61,7 +79,9 @@ def title_band_bottom(graph: MetroGraph) -> float:
     if graph.title_band_bottom is not None:
         return graph.title_band_bottom
     return resolve_title_band_bottom(
-        graph, draws_chrome=True, legend_drawn=graph.legend_position != "none"
+        graph,
+        draws_chrome=True,
+        legend_drawn=graph.legend_placement.position != "none",
     )
 
 

@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from nf_metro.edits.geometry import engine_values
+from nf_metro.edits.geometry import engine_values, logo_move_refusal
 from nf_metro.edits.model import (
     SCALE_TOLERANCE,
     Box,
@@ -24,6 +24,7 @@ from nf_metro.edits.model import (
     LabelSideEdit,
     LegendSizeEdit,
     LogoScaleEdit,
+    MoveLogoEdit,
     Point,
     RouteShapeEdit,
     SectionBboxEdit,
@@ -48,13 +49,16 @@ class EditCheck:
     the difference in scale, for a legend size the larger difference of the
     sides it sets);
     ``baseline_distance`` is how far it was when the user made the edit (from
-    ``before``).  ``None`` distance means the target is missing from the map.
+    ``before``).  ``None`` distance means the target is missing from the map,
+    or, with ``skipped`` set, that the map cannot take the edit, for that
+    reason.
     """
 
     edit: Edit
     distance: float | None
     baseline_distance: float
     satisfied: bool
+    skipped: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -62,6 +66,7 @@ class EditCheck:
             "distance": None if self.distance is None else round(self.distance, 2),
             "baseline_distance": round(self.baseline_distance, 2),
             "satisfied": self.satisfied,
+            "skipped": self.skipped,
         }
 
 
@@ -131,15 +136,17 @@ def check_edits(
         baseline = _distance(edit, edit.before, edit.after)
         current = values.get((edit.op, edit.target))
         if current is None:
-            checks.append(EditCheck(edit, None, baseline, False))
+            skipped = (
+                logo_move_refusal(plan) if isinstance(edit, MoveLogoEdit) else None
+            )
+            checks.append(EditCheck(edit, None, baseline, False, skipped))
             continue
         distance = _distance(edit, current, edit.after)
-        limit = (
-            0.0
-            if isinstance(edit, (BundleOrderEdit, LabelSideEdit))
-            else SCALE_TOLERANCE
-            if isinstance(edit, LogoScaleEdit)
-            else tolerance
-        )
+        if isinstance(edit, (BundleOrderEdit, LabelSideEdit)):
+            limit = 0.0
+        elif isinstance(edit, LogoScaleEdit):
+            limit = SCALE_TOLERANCE
+        else:
+            limit = tolerance
         checks.append(EditCheck(edit, distance, baseline, distance <= limit))
     return tuple(checks)

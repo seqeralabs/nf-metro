@@ -23,6 +23,7 @@ from nf_metro.edits.geometry import (
     lane_order,
     logo_alone,
     logo_box,
+    logo_move_refusal,
     node_op,
     snapshot_geometry,
     station_pitch,
@@ -93,7 +94,7 @@ from nf_metro.layout.constants import (
 )
 from nf_metro.layout.geometry import lanes_run_along_x, spans_share_corridor
 from nf_metro.layout.pass_metrics import active_curve_radius, graph_radius_context
-from nf_metro.layout.title_band import title_band_lift
+from nf_metro.layout.title_band import standalone_logo_bottom, title_band_lift
 from nf_metro.parser.model import PortSide
 from nf_metro.render.bridges import BridgeInvariantError
 from nf_metro.render.constants import LEGEND_GAP
@@ -193,7 +194,7 @@ class _Working:
         self.legend_wh: Point = (plan.legend_w, plan.legend_h)
         self.logo_xy: Point = (plan.logo_x, plan.logo_y)
         self.logo_wh: Point = (plan.logo_w, plan.logo_h)
-        self.logo_free = plan.logo_free
+        self.logo_site = plan.logo_site
         self.logo_factor = float(graph.logo_scale)
         self.legend_size_req = (graph.legend_width, graph.legend_height)
         self.group_bands = list(plan.group_bands)
@@ -708,20 +709,16 @@ class _Working:
         self.legend_xy = edit.after
 
     def move_logo(self, edit: MoveLogoEdit, report: _Report) -> None:
-        if not logo_alone(self.plan):
-            report.skip(
-                edit,
-                "this map draws its logo in the legend"
-                if self.plan.show_logo
-                else "this map draws no logo",
-            )
+        refusal = logo_move_refusal(self.plan)
+        if refusal is not None:
+            report.skip(edit, refusal)
             return
         engine = (self.plan.logo_x, self.plan.logo_y)
         report.applied_or_drifted(
             edit, not points_close(engine, edit.before, DRIFT_TOLERANCE)
         )
         self.logo_xy = edit.after
-        self.logo_free = True
+        self.logo_site = "placed"
 
     def logo_scale(self, edit: LogoScaleEdit, report: _Report) -> None:
         plan = self.plan
@@ -787,7 +784,7 @@ class _Working:
             title_x, title_y = _title_origin(
                 plan.logo_x, cast(Any, plan.theme).title_font_size, None
             )
-        if not self.logo_free:
+        if self.logo_site != "placed":
             if self.logo_wh != (plan.logo_w, plan.logo_h) and logo_alone(plan):
                 title_x, title_y = _title_origin(
                     plan.title_x,
@@ -800,7 +797,7 @@ class _Working:
             "logo_y": logo_y,
             "logo_w": self.logo_wh[0],
             "logo_h": self.logo_wh[1],
-            "logo_free": self.logo_free,
+            "logo_site": self.logo_site,
             "title_x": title_x + origin[0],
             "title_y": title_y + origin[1],
             "legend_w": self.legend_wh[0],
@@ -2008,7 +2005,7 @@ def _content_coords(work: _Working, *, high: bool) -> tuple[list[float], list[fl
     if work.plan.show_legend:
         xs.append(work.legend_xy[0] + (work.legend_wh[0] if high else 0.0))
         ys.append(work.legend_xy[1] + (work.legend_wh[1] if high else 0.0))
-    if work.logo_free and logo_alone(work.plan):
+    if work.logo_site == "placed":
         xs.append(work.logo_xy[0] + (work.logo_wh[0] if high else 0.0))
         ys.append(work.logo_xy[1] + (work.logo_wh[1] if high else 0.0))
     return xs, ys
@@ -2016,19 +2013,33 @@ def _content_coords(work: _Working, *, high: bool) -> tuple[list[float], list[fl
 
 def _left_title_band(plan: RenderPlan, work: _Working) -> bool:
     """Whether *work* has moved a logo *plan* drew in the title band."""
-    return work.logo_free and not plan.logo_free and logo_alone(plan)
+    return plan.logo_site == "title" and work.logo_site == "placed"
+
+
+def _edited_band(plan: RenderPlan, work: _Working) -> float | None:
+    """The title band's depth once *work*'s logo edits apply, or None when
+    they leave it as the engine resolved it."""
+    graph: Any = plan.graph
+    if plan.logo_site != "title":
+        return None
+    if work.logo_site == "title" and work.logo_factor == graph.logo_scale:
+        return None
+    band = TITLE_BAND_BOTTOM if graph.title else 0.0
+    if work.logo_site == "title":
+        band = max(band, standalone_logo_bottom(work.logo_factor))
+    return band
 
 
 def _fitted_window(plan: RenderPlan, work: _Working) -> Box:
     """The window round *work*'s content with the engine's margins, the title
-    clear above it as the engine leaves it."""
+    band above it at the depth *work*'s logo leaves it."""
     low = _content_origin(work)
     engine = _content_origin(_Working(plan))
     high = _content_extent(work)
     top = engine[1]
-    if _left_title_band(plan, work):
+    band = _edited_band(plan, work)
+    if band is not None:
         graph: Any = plan.graph
-        band = TITLE_BAND_BOTTOM if graph.title else 0.0
         top += title_band_lift(graph, band) - graph.title_band_lift
     x, y = low[0] - engine[0], low[1] - top
     return Box(x, y, high[0] + plan.padding - x, high[1] + plan.padding - y)
