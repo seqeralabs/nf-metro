@@ -737,8 +737,8 @@ def test_the_validated_layout_passes(stem: str) -> None:
 
 
 STRADDLED_FAN_PORTS = [
-    ("side_branch_ascent_label_strike", "sec__entry_left_2"),
-    ("symmetric_deadend_fanout", "s1__entry_left_1"),
+    ("side_branch_ascent_label_strike", "sec__entry_left"),
+    ("symmetric_deadend_fanout", "s1__entry_left"),
 ]
 
 
@@ -784,7 +784,7 @@ def test_the_far_left_entry_u_turn_runs_over_the_top() -> None:
     drawn = _drawn(_curated("samerow_left_exit_far_left_entry"))
     graph, plan = drawn.graph, drawn.plan
     assert graph is not None and plan is not None
-    key = ("te__entry_left_9", "psite_id__exit_left_4")
+    key = ("te__entry_left", "psite_id__exit_left")
     approach = plan.port_orders.approaches[key]
     assert approach.rule is SideRule.CORRIDOR
     assert _screen_side(graph, key[0], approach.side) == -1

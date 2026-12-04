@@ -99,11 +99,11 @@ def test_an_entry_crossing_lies_in_the_bundles_last_bend() -> None:
     graph, _drawn, routes = _settled(CARRY_SANDWICH)
     assert graph._lane_plan is not None
     assert (
-        ForcedCrossing("sec3", None, ("l0", "l1"), "sec3__entry_left_4")
+        ForcedCrossing("sec3", None, ("l0", "l1"), "sec3__entry_left")
         in graph._lane_plan.tracks.forced
     )
     pair = [
-        _route(routes, "__junction_6", "sec3__entry_left_4", line)
+        _route(routes, "__junction_sec0__exit_top", "sec3__entry_left", line)
         for line in ("l0", "l1")
     ]
     flips = check_bundle_order_preserved(pair)
@@ -120,15 +120,15 @@ def test_an_interleaved_entry_lane_records_its_crossing() -> None:
             "sec1",
             None,
             ("l3", "l0", "l1", "l2"),
-            "sec1__entry_left_2",
+            "sec1__entry_left",
             turn="s1n1",
         ),
         ForcedCrossing(
             "sec2",
             None,
             ("l0", "l2", "l3", "l4"),
-            "sec2__entry_left_3",
-            "sec1__exit_right_1",
+            "sec2__entry_left",
+            "sec1__exit_right",
         ),
     )
 
@@ -138,15 +138,15 @@ def test_a_perpendicular_exit_takes_its_fed_entrys_gaps() -> None:
     feeder brings in between them, and the drawn turn columns keep it."""
     graph, _drawn, routes = _settled(FORK_PORT_STOP)
     assert graph._lane_plan is not None
-    perpendicular = graph._lane_plan.tracks.perpendicular["sec1__exit_right_1"]
+    perpendicular = graph._lane_plan.tracks.perpendicular["sec1__exit_right"]
     assert dict(perpendicular) == {"l4": 0, "l2": 1, "l3": 3}
     columns = {
-        line: _route(routes, "sec1__exit_right_1", "sec2__entry_left_3", line).points[
-            1
-        ][0]
+        line: _route(routes, "sec1__exit_right", "sec2__entry_left", line).points[1][0]
         for line in ("l4", "l2", "l3")
     }
-    riser = _route(routes, "__junction_4", "sec2__entry_left_3", "l0").points[-2][0]
+    riser = _route(
+        routes, "__junction_sec0__exit_right", "sec2__entry_left", "l0"
+    ).points[-2][0]
     step = 4.0
     assert columns["l2"] - columns["l4"] == pytest.approx(step)
     assert columns["l3"] - columns["l2"] == pytest.approx(2 * step)
@@ -155,7 +155,7 @@ def test_a_perpendicular_exit_takes_its_fed_entrys_gaps() -> None:
 
 def test_a_branch_into_a_bottom_entry_runs_outside_the_target_box() -> None:
     _graph, drawn, routes = _settled(FEEDERS, permissive=True)
-    branch = _route(routes, "__junction_9", "sec3__entry_bottom_7", "l3")
+    branch = _route(routes, "__junction_sec0__exit_right", "sec3__entry_bottom", "l3")
     section = drawn.sections["sec3"]
     bottom = section.bbox_y + section.bbox_h
     level = [
@@ -211,8 +211,9 @@ RL_RETURN = (
 
 def test_a_later_corridor_joiner_past_the_earlier_records_its_crossing() -> None:
     """``snvvcf`` (from ``small_variants``) and ``svvcf`` (from
-    ``__junction_19``) both drop from the top row into the return corridor
-    running east to ``annotation``'s RIGHT entry, ``svvcf`` joining later.
+    ``__junction_structural_variants__exit_right``) both drop from the top row
+    into the return corridor running east to ``annotation``'s RIGHT entry,
+    ``svvcf`` joining later.
     The entry holds ``svvcf`` on its travel's right of ``snvvcf``, and a
     bundle keeps its travel order round its turns, so ``svvcf`` lies on the
     corridor's right while joining it from the left: it crosses ``snvvcf``.
@@ -227,8 +228,8 @@ def test_a_later_corridor_joiner_past_the_earlier_records_its_crossing() -> None
             "annotation",
             None,
             ("svvcf", "snvvcf"),
-            "annotation__entry_right_14",
-            "small_variants__exit_right_2",
+            "annotation__entry_right",
+            "small_variants__exit_right",
         ),
     )
 
@@ -258,19 +259,24 @@ def test_off_level_joiners_running_with_the_entrys_travel_record_no_crossing(
 
 def test_a_corridor_crossing_pairs_the_crossed_lines_stroke() -> None:
     """``svvcf`` crosses ``snvvcf`` where ``snvvcf``'s branches out of
-    ``__junction_17`` still share one stroke, so the recorded pairs hold the
-    passing connector against each of those branches."""
+    ``__junction_small_variants__exit_right`` still share one stroke, so the
+    recorded pairs hold the passing connector against each of those
+    branches."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph = prepare_graph(RL_RETURN.read_text(), source_dir=str(RL_RETURN.parent))
-    passing = ("__junction_19", "annotation__entry_right_14", "svvcf")
+    passing = (
+        "__junction_structural_variants__exit_right",
+        "annotation__entry_right",
+        "svvcf",
+    )
     crossed = {other for key, other in recorded_crossing_pairs(graph) if key == passing}
     assert crossed == {
-        ("__junction_17", target, "snvvcf")
+        ("__junction_small_variants__exit_right", target, "snvvcf")
         for target in (
-            "annotation__entry_right_14",
-            "cnv_calling__entry_right_10",
-            "jointcalling__entry_left_13",
-            "phasing__entry_left_12",
+            "annotation__entry_right",
+            "cnv_calling__entry_right",
+            "jointcalling__entry_left",
+            "phasing__entry_left",
         )
     }

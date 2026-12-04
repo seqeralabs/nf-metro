@@ -382,8 +382,8 @@ BELOW_THE_MAP_TOP: tuple[tuple[Path, tuple[str, str] | None], ...] = (
             CANVAS_DATA / "f8402283.mmd",
         )
     ),
-    (CANVAS_DATA / "f8404063.mmd", ("sec3__entry_left_3", "sec2__exit_left_1")),
-    (CANVAS_DATA / "f8404575.mmd", ("sec3__entry_left_4", "sec2__exit_left_1")),
+    (CANVAS_DATA / "f8404063.mmd", ("sec3__entry_left", "sec2__exit_left")),
+    (CANVAS_DATA / "f8404575.mmd", ("sec3__entry_left", "sec2__exit_left")),
 )
 
 
@@ -422,27 +422,27 @@ def test_a_wrap_into_the_topmost_row_stays_below_the_map_top(
 # sends another line there: f8402603 from the loop's junction into a second
 # section, the others from another source into the loop's own entry.
 JOINED_OVER_TOP = (
-    (CANVAS_DATA / "f8402603.mmd", "sec1__entry_right_3", ("l2", "l3")),
-    (CANVAS_DATA / "f8403686.mmd", "sec2__entry_right_4", ("l0",)),
-    (CANVAS_DATA / "w2_01522.mmd", "z3__entry_right_5", ("m1",)),
+    (CANVAS_DATA / "f8402603.mmd", "sec1__entry_right", ("l2", "l3")),
+    (CANVAS_DATA / "f8403686.mmd", "sec2__entry_right", ("l0",)),
+    (CANVAS_DATA / "w2_01522.mmd", "z3__entry_right", ("m1",)),
     (
         ROOT / "examples/topologies/fan_over_top_reach_order.mmd",
-        "c__entry_right_3",
+        "c__entry_right",
         ("l1",),
     ),
     (
         ROOT / "tests/fixtures/regressions/outward_loop_top_right_entry.mmd",
-        "b__entry_right_2",
+        "b__entry_right",
         ("m3",),
     ),
     (
         ROOT / "tests/fixtures/regressions/departure_order_perpendicular_seam.mmd",
-        "z4__entry_right_7",
+        "z4__entry_right",
         ("m3",),
     ),
     (
         ROOT / "tests/fixtures/regressions/outward_loop_top_left_entry.mmd",
-        "b__entry_left_2",
+        "b__entry_left",
         ("m3",),
     ),
 )
@@ -481,11 +481,11 @@ def test_a_line_joins_the_bundle_below_its_entry() -> None:
     plan = _render_plan(path)
     graph = plan.graph
     top = min(s.bbox_y for s in graph.sections.values() if s.bbox_w > 0)
-    row = graph.sections[graph.ports["b__entry_right_2"].section_id]
+    row = graph.sections[graph.ports["b__entry_right"].section_id]
     (route,) = [
         route
         for route in plan.routes
-        if route.edge.target == "b__entry_right_2" and route.line_id == "m3"
+        if route.edge.target == "b__entry_right" and route.line_id == "m3"
     ]
     ys = [y for _x, y in route.points]
     assert min(ys) >= top, "m3 goes over the map"

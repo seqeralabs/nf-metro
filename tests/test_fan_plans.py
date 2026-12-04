@@ -2934,15 +2934,15 @@ def test_crossing_branches_hold_distinct_lanes_at_the_entry_they_cross() -> None
         if plan.owns_geometry
         for carrier in plan.offset_carriers
     }
-    assert "child__entry_left_5" not in carriers
+    assert "child__entry_left" not in carriers
     assert carriers["fastqc"] == {"main": 0, "spur": -1}
     assert carriers["align"] == {"main": 0, "parent_child": 1}
     lanes = recorded_lane_plan(graph).tracks.lanes
     assert (
         lanes[("fastqc", "spur")]
-        == lanes[("qc__exit_right_2", "spur")]
-        == lanes[("child__entry_left_5", "spur")]
-        != lanes[("child__entry_left_5", "parent_child")]
+        == lanes[("qc__exit_right", "spur")]
+        == lanes[("child__entry_left", "spur")]
+        != lanes[("child__entry_left", "parent_child")]
     )
 
 
@@ -3121,7 +3121,7 @@ def test_a_line_that_leaves_for_another_row_packs_where_it_starts_again() -> Non
     )
     compute_layout(graph)
     carriers = _owned_carrier_slots(graph)
-    assert carriers["s1__entry_left_2"]["l2"] == 2
+    assert carriers["s1__entry_left"]["l2"] == 2
     assert carriers["n1_3"] == {"l4": 0, "l2": 1}
 
 
@@ -3135,7 +3135,7 @@ def test_a_departing_name_takes_the_side_its_next_meeting_leaves_free(
         "align": frozenset({"main", "parent_child"}),
     }
     if holder_ahead:
-        carriers["__junction_6"] = frozenset({"main", "parent_child"})
+        carriers["__junction_parent__exit_right"] = frozenset({"main", "parent_child"})
     slots = fan_plans._run_consistent_slots(
         graph, ("main", "spur", "parent_child"), carriers
     )
@@ -3151,7 +3151,7 @@ def test_carriers_disagreeing_on_a_line_along_one_run_fail_closed(
     class Disagreeing(lane_plan._Tracks):
         def __init__(self, *args: object, **kwargs: object) -> None:
             super().__init__(*args, **kwargs)  # type: ignore[arg-type]
-            self.fan_slots[("child__entry_left_5", "parent_child")] = 2
+            self.fan_slots[("child__entry_left", "parent_child")] = 2
 
     monkeypatch.setattr(lane_plan, "_Tracks", Disagreeing)
     graph = parse_metro_mermaid(CROSSING_BRANCHES.read_text())

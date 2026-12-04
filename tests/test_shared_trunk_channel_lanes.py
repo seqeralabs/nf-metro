@@ -229,13 +229,13 @@ def test_a_trunk_packs_onto_a_distinct_line_run_at_the_graphs_own_pitch() -> Non
         for item in plan.convergence_plans
         if item.line_ids == ("assemblies",)
         and item.trunk_axis is not None
-        and "scaffolding__entry_left_5" in item.target_entry_port_ids
+        and "scaffolding__entry_left" in item.target_entry_port_ids
     )
     (member_run,) = (
         run
         for member in plan.member_geometry_plans
         if member.edge.line_id == "hic_reads"
-        and member.edge.target == "scaffolding__entry_left_5"
+        and member.edge.target == "scaffolding__entry_left"
         for run in zip(member.points[1:-2], member.points[2:-1], strict=True)
         if run[0][1] == run[1][1]
     )

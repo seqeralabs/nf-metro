@@ -241,11 +241,11 @@ def test_a_feed_into_a_perpendicular_entry_merge_crosses_no_section(
 @pytest.mark.parametrize(
     ("fixture", "entry", "exit_port", "side"),
     [
-        (MULTI_LINE, "z2__entry_left_2", "z0__exit_top_0", "below"),
-        (BT_TOP, "sec2__entry_left_3", "sec0__exit_top_2", "below"),
-        (BT_TOP, "sec3__entry_left_4", "sec0__exit_top_2", "below"),
-        (OVERRIDDEN, "sec3__entry_left_4", "sec1__exit_top_0", "above"),
-        (LR_TOP, "sec4__entry_left_5", "sec2__exit_top_1", "above"),
+        (MULTI_LINE, "z2__entry_left", "z0__exit_top", "below"),
+        (BT_TOP, "sec2__entry_left", "sec0__exit_top", "below"),
+        (BT_TOP, "sec3__entry_left", "sec0__exit_top", "below"),
+        (OVERRIDDEN, "sec3__entry_left", "sec1__exit_top", "above"),
+        (LR_TOP, "sec4__entry_left", "sec2__exit_top", "above"),
     ],
     ids=["inner_bundle", "inner_near", "inner_far", "outermost", "lr_outermost"],
 )
@@ -289,8 +289,8 @@ def test_no_two_branches_of_a_fork_cross_each_other(fixture: Path) -> None:
 @pytest.mark.parametrize(
     ("fixture", "entry"),
     [
-        (MULTI_LINE, "z2__entry_left_2"),
-        (REGRESSIONS / "departure_order_rejoining_rotation.mmd", "sec2__entry_left_3"),
+        (MULTI_LINE, "z2__entry_left"),
+        (REGRESSIONS / "departure_order_rejoining_rotation.mmd", "sec2__entry_left"),
     ],
     ids=["multi_line_feeder", "rejoining_rotation"],
 )
@@ -319,12 +319,13 @@ def test_a_far_side_branch_hugs_the_sections_it_passes(
 
 
 def test_lines_descending_from_one_fork_take_its_lanes_round_the_turn() -> None:
-    """``l1`` and ``l2`` leave ``__junction_8`` east on its planned lanes and
-    both turn down into the gap beyond it, ``l2`` on a convergence claim that
-    ``l1``'s member bundle is moved clear of.  The side ``l1`` moves to is the
-    fork's: each column is its line's lane carried round the turn, the inner
-    lane on the inner column, so the descents never cross each other."""
-    fork = "__junction_8"
+    """``l1`` and ``l2`` leave ``__junction_sec1__exit_right`` east on its
+    planned lanes and both turn down into the gap beyond it, ``l2`` on a
+    convergence claim that ``l1``'s member bundle is moved clear of.  The side
+    ``l1`` moves to is the fork's: each column is its line's lane carried round
+    the turn, the inner lane on the inner column, so the descents never cross
+    each other."""
+    fork = "__junction_sec1__exit_right"
     _graph, drawn = _render(LR_TOP)
     lanes = _RECORDS[LR_TOP].tracks.lanes  # type: ignore[attr-defined]
     descents = {

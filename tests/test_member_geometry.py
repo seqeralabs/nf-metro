@@ -1108,8 +1108,8 @@ def test_seed_77_compiles_atomic_single_lane_components() -> None:
     regions = {
         (claim.edge_key, claim.segment_rank): claim.region for claim in ledger.claims
     }
-    s5_carrier = regions[(("__junction_35", "s5__entry_right_17", "l0"), 3)]
-    s7_carrier = regions[(("__junction_40", "s7__entry_right_27", "l4"), 1)]
+    s5_carrier = regions[(("__junction_s0__exit_right", "s5__entry_right", "l0"), 3)]
+    s7_carrier = regions[(("__junction_s6__exit_right", "s7__entry_right", "l4"), 1)]
     assert s7_carrier == ColumnGapRegion(9, 10)
     assert s5_carrier != s7_carrier
     assert [
@@ -1135,7 +1135,7 @@ def test_reservation_reroute_reseats_port_peeloff_after_reconciliation() -> None
         item
         for item in observed.route_plan.member_geometry_plans
         if item.edge
-        == ResolvedEdge("dedup__exit_right_3", "merge_pt__entry_right_9", "main")
+        == ResolvedEdge("dedup__exit_right", "merge_pt__entry_right", "main")
     )
     reservation, claim = next(
         (reservation, claim)

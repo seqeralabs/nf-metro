@@ -126,8 +126,8 @@ def test_moved_landing_corner_nests_concentrically_with_its_mate(
     target_lane_transition's left entry 5px east, keeping their 4px pitch, so
     the outer ``second`` landing corner takes radius 14 around the inner
     ``third`` corner's 10, and the two arcs share one centre."""
-    inner_key = ("__junction_6", "source__entry_left_2", "third")
-    outer_key = ("__junction_6", "source__entry_left_2", "second")
+    inner_key = ("__junction_upstream__exit_right", "source__entry_left", "third")
+    outer_key = ("__junction_upstream__exit_right", "source__entry_left", "second")
     compiles = _compiles(monkeypatch, "examples/topologies/target_lane_transition.mmd")
     moved = [
         record
@@ -162,7 +162,7 @@ def test_unpatched_mate_in_a_moved_corner_cohort_is_resized(
     allocated, so it takes a radius-only patch: its points stay put, its
     landing corner re-nests inside the moved one."""
     mate_radii = {
-        ("__junction_9", "sec3__entry_right_5", "l0"): (14.0, 10.0),
+        ("__junction_sec0__exit_right", "sec3__entry_right", "l0"): (14.0, 10.0),
     }
     compiles = _compiles(
         monkeypatch, "tests/data/corridor_cohort_witnesses/unpatched_mates_resized.mmd"
@@ -325,7 +325,7 @@ def test_sizing_leaves_cohorts_no_moved_corner_touches(
     with its test lead's source corner seated 4px off, the rules re-size that
     fan, yet the move adopts exactly what it adopts with the fan left as
     drawn."""
-    distractor = ("preprocess__exit_right_1", "normalization__entry_left_7", "test")
+    distractor = ("preprocess__exit_right", "normalization__entry_left", "test")
     population, mutable, *rest = _sizing_calls(
         monkeypatch, "examples/variantbenchmarking_auto.mmd"
     )[0]
@@ -356,7 +356,7 @@ def test_sizing_leaves_cohorts_no_moved_corner_touches(
 def test_oracle_reports_a_sized_corner_drawn_off_its_radius() -> None:
     """The shadow oracle holds each corner the plan sized, a radius-only mate's
     included, to its sized radius on the drawn route."""
-    mate = ("z1__exit_right_1", "z2__entry_left_3", "m2")
+    mate = ("z1__exit_right", "z2__entry_left", "m2")
     drawn = cast(
         RoutedPath,
         SimpleNamespace(

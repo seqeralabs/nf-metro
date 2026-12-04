@@ -29,9 +29,10 @@ def test_bypass_into_far_left_entry_clears_sections() -> None:
 
 
 def test_lines_parting_at_the_fork_descend_in_their_departure_order() -> None:
-    """``main`` and ``side`` leave ``__junction_3`` westward on its lanes,
-    ``main`` on the north one, and share one descent in the gap before
-    ``main`` peels west into its loop and ``side`` runs on down to Sibling.
+    """``main`` and ``side`` leave ``__junction_source__exit_left`` westward on
+    its lanes, ``main`` on the north one, and share one descent in the gap
+    before ``main`` peels west into its loop and ``side`` runs on down to
+    Sibling.
 
     The descent carries the fork's order round its corner: the north lane
     turns outside, west of ``side``, so ``main`` peels away on the side it
@@ -47,7 +48,7 @@ def test_lines_parting_at_the_fork_descend_in_their_departure_order() -> None:
     branches = {
         route.line_id: points
         for route, points in zip(plan.routes, plan.route_polylines)
-        if route.edge.source == "__junction_3"
+        if route.edge.source == "__junction_source__exit_left"
     }
     (_, lane_main), (column_main, _) = branches["main"][0], branches["main"][1]
     (_, lane_side), (column_side, _) = branches["side"][0], branches["side"][1]

@@ -138,10 +138,10 @@ def test_cross_system_landing_corners_are_concentric_across_route_shapes() -> No
 def test_short_planned_source_leads_share_a_clamp_safe_reference_radius() -> None:
     """A compact planned fan keeps one centre without moving its frozen axes.
 
-    ``main`` and ``report`` leave ``__junction_12`` on the lanes the lane plan
-    gives them there and both turn down; the line on the upper lane is outside
-    the turn, so it takes the larger radius, turns one lane further on, and
-    shares the inner line's arc centre.
+    ``main`` and ``report`` leave ``__junction_fetch_ortho__exit_right`` on the
+    lanes the lane plan gives them there and both turn down; the line on the
+    upper lane is outside the turn, so it takes the larger radius, turns one
+    lane further on, and shares the inner line's arc centre.
     """
     path = FIXTURES / "route_reservations" / "reportho.metro"
     graph = parse_metro_mermaid_file(path)

@@ -31,7 +31,7 @@ RIBOSEQ_MAPS = (
     "tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd",
 )
 RL_RETURN = "tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd"
-PORT = "dst__entry_left_0"
+PORT = "dst__entry_left"
 
 
 def _graph(
@@ -145,15 +145,15 @@ def test_a_refused_port_passes_the_pair_to_the_next_port_both_lines_enter():
         ("sa", PORT, "a"),
         ("sa", PORT, "c"),
         ("sb", PORT, "b"),
-        ("sa", "zz__entry_left_0", "a"),
-        ("sb", "zz__entry_left_0", "b"),
+        ("sa", "zz__entry_left", "a"),
+        ("sb", "zz__entry_left", "b"),
     )
     graph.add_section(Section(id="zz", name="Zz", direction="LR"))
-    graph.add_port(Port(id="zz__entry_left_0", section_id="zz", side=PortSide.LEFT))
+    graph.add_port(Port(id="zz__entry_left", section_id="zz", side=PortSide.LEFT))
     band = [_trunk("a", "sa", PORT), _trunk("b", "sb", PORT)]
     ctx = _ctx(graph, {"a": -4.0, "b": 4.0})
     ctx.station_offsets.update(
-        {("zz__entry_left_0", "a"): 4.0, ("zz__entry_left_0", "b"): -4.0}
+        {("zz__entry_left", "a"): 4.0, ("zz__entry_left", "b"): -4.0}
     )
 
     assert _band_port_constraints(_coincident_trunk_slots(band), ctx, []) == [(0, 1)]
@@ -257,8 +257,8 @@ def test_riboseq_corridor_band_carries_the_orf_calling_entry_order(
     outer lane stays outer through both turns, so every trunk-slot plan of that
     band in the render, whichever pass makes it, stacks on top the line the
     entry holds on the larger offset."""
-    annotation = ("novel_transcripts__exit_right_5", "orf_calling__entry_left_7")
-    riboseq = ("__junction_13", "psite_id__entry_left_9")
+    annotation = ("novel_transcripts__exit_right", "orf_calling__entry_left")
+    riboseq = ("__junction_alignment__exit_right", "psite_id__entry_left")
     port = annotation[1]
     real_plan = normalize._plan_trunk_band
     real_stack = normalize._stack_trunk_bands

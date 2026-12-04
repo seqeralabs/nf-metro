@@ -89,12 +89,16 @@ def test_fan_descents_nest_in_the_junctions_planned_lane_order() -> None:
     _graph, offsets, plan = _plan(REGRESSIONS / "approach_order_junction_gap.mmd")
     descents = {}
     for line_id in ("l1", "l3"):
-        route = _route(plan, "__junction_8", "sec4__entry_left_7", line_id)
+        route = _route(plan, "__junction_sec2__exit_right", "sec4__entry_left", line_id)
         descents[line_id] = route.points[1][0]
     # Leaving rightward and turning down, the lower lane is the inner one and
     # turns first.
-    lower = max(("l1", "l3"), key=lambda lid: offsets["__junction_8", lid])
-    upper = min(("l1", "l3"), key=lambda lid: offsets["__junction_8", lid])
+    lower = max(
+        ("l1", "l3"), key=lambda lid: offsets["__junction_sec2__exit_right", lid]
+    )
+    upper = min(
+        ("l1", "l3"), key=lambda lid: offsets["__junction_sec2__exit_right", lid]
+    )
     assert descents[lower] < descents[upper]
 
 
@@ -119,17 +123,17 @@ def test_fan_slots_follow_the_record_with_lines_running_straight_on() -> None:
     graph, offsets, _ = _plan(REGRESSIONS / "approach_order_interleaved_feeders.mmd")
     fan = _record_fan_info(graph, offsets)
     slots = {
-        line_id: fan["__junction_9", target, line_id][0]
+        line_id: fan["__junction_z1__exit_right", target, line_id][0]
         for target, line_id in (
-            ("z2__entry_left_6", "m2"),
-            ("z2__entry_left_6", "m3"),
-            ("z3__entry_left_5", "m1"),
+            ("z2__entry_left", "m2"),
+            ("z2__entry_left", "m3"),
+            ("z3__entry_left", "m1"),
         )
     }
     # Leaving rightward, travel-left is screen-up: slots run in the record's
     # lane order whichever of the lines turns through the corner.
     assert sorted(slots, key=slots.__getitem__) == sorted(
-        slots, key=lambda lid: offsets["__junction_9", lid]
+        slots, key=lambda lid: offsets["__junction_z1__exit_right", lid]
     )
 
 
@@ -148,13 +152,13 @@ def _vertical_leg(route, down: bool) -> float:
     [
         (
             TOPOLOGIES / "member_channel_runway_candidate_outside_band.mmd",
-            ("__junction_8", "sec4__entry_left_4", "l0"),
-            ("__junction_9", "__merge_2", "l1"),
+            ("__junction_sec2__exit_right", "sec4__entry_left", "l0"),
+            ("__junction_sec1__exit_right", "__merge_sec3__entry_left__l1", "l1"),
         ),
         (
             REGRESSIONS / "approach_order_interleaved_feeders.mmd",
-            ("__junction_9", "z3__entry_left_5", "m1"),
-            ("__junction_8", "z2__entry_left_6", "m0"),
+            ("__junction_z1__exit_right", "z3__entry_left", "m1"),
+            ("__junction_z0__exit_right", "z2__entry_left", "m0"),
         ),
     ],
     ids=["descent-beside-convergence-riser", "lone-turner-beside-riser"],
@@ -181,20 +185,22 @@ def _gap_run(route) -> float:
 
 
 @pytest.mark.parametrize(
-    ("path", "fan_target", "fan_lines", "other", "other_line"),
+    ("path", "fan", "fan_target", "fan_lines", "other", "other_line"),
     [
         (
             REGRESSIONS / "riboseq_row_trunk_subrun.mmd",
-            "orf_calling__entry_left_8",
+            "__junction_alignment__exit_right",
+            "orf_calling__entry_left",
             ("riboseq", "tiseq"),
-            ("novel_transcripts__exit_right_2", "te__entry_left_9"),
+            ("novel_transcripts__exit_right", "te__entry_left"),
             "rnaseq",
         ),
         (
             REPROS / "inter_row_corridor_overflow.mmd",
-            "calling__entry_left_8",
+            "__junction_primary__exit_right",
+            "calling__entry_left",
             ("la", "lc"),
-            ("discovery__exit_right_2", "ratio__entry_left_9"),
+            ("discovery__exit_right", "ratio__entry_left"),
             "lb",
         ),
     ],
@@ -202,6 +208,7 @@ def _gap_run(route) -> float:
 )
 def test_a_line_runs_its_fan_lane_in_a_gap_the_fan_shares(
     path: Path,
+    fan: str,
     fan_target: str,
     fan_lines: tuple[str, ...],
     other: tuple[str, str],
@@ -211,14 +218,12 @@ def test_a_line_runs_its_fan_lane_in_a_gap_the_fan_shares(
     a straight-on fan line's lane carries that line's own wrap, not a hole."""
     graph, offsets, plan = _plan(path)
     step = graph_offset_step(graph)
-    runs = {
-        lid: _gap_run(_route(plan, "__junction_12", fan_target, lid))
-        for lid in fan_lines
-    }
+    runs = {lid: _gap_run(_route(plan, fan, fan_target, lid)) for lid in fan_lines}
     runs[other_line] = _gap_run(_route(plan, *other, other_line))
-    fan = _record_fan_info(graph, offsets)
     slot = {
-        lid: pos for (jid, _t, lid), (pos, _n) in fan.items() if jid == "__junction_12"
+        lid: pos
+        for (jid, _t, lid), (pos, _n) in _record_fan_info(graph, offsets).items()
+        if jid == fan
     }
     ys = [runs[lid] for lid in sorted(runs, key=slot.__getitem__)]
     steps = [b - a for a, b in zip(ys, ys[1:])]
@@ -228,7 +233,7 @@ def test_a_line_runs_its_fan_lane_in_a_gap_the_fan_shares(
 
 def test_a_straight_on_fan_branch_stays_on_its_track() -> None:
     _graph, _offsets, plan = _plan(REPROS / "bt_bottom_entry_rise_from_junction.mmd")
-    route = _route(plan, "__junction_4", "z2__entry_left_3", "m1")
+    route = _route(plan, "__junction_z0__exit_right", "z2__entry_left", "m1")
     riser = next(
         i
         for i, (a, b) in enumerate(zip(route.points, route.points[1:]))
@@ -242,7 +247,7 @@ def test_a_lone_wrap_keeps_clear_of_the_lines_its_descent_crosses() -> None:
         TOPOLOGIES / "packed_cell_right_exit_left_entry_wrap.mmd"
     )
     step = graph_offset_step(graph)
-    wrap = _route(plan, "__junction_11", "polish__entry_left_7", "short")
+    wrap = _route(plan, "__junction_prep__exit_right", "polish__entry_left", "short")
     (_, top), (descent_x, run_y), (run_end_x, _) = wrap.points[1:4]
     assert wrap.curve_radii is not None
     arc_top = run_y - wrap.curve_radii[1]
@@ -272,8 +277,8 @@ def test_a_restacked_corner_turning_alone_keeps_the_base_radius() -> None:
     _graph, _offsets, plan = _plan(ROOT / "examples" / "riboseq_metro.mmd")
     route = _route(
         plan,
-        "novel_transcripts__exit_right_5",
-        "orf_calling__entry_left_7",
+        "novel_transcripts__exit_right",
+        "orf_calling__entry_left",
         "annotation",
     )
     assert route.curve_radii is not None
@@ -285,13 +290,13 @@ def test_a_restacked_corner_turning_alone_keeps_the_base_radius() -> None:
     [
         (
             REPROS / "inter_row_corridor_overflow.mmd",
-            "__junction_12",
-            (("calling__entry_left_8", "la"), ("calling__entry_left_8", "lc")),
+            "__junction_primary__exit_right",
+            (("calling__entry_left", "la"), ("calling__entry_left", "lc")),
         ),
         (
             TOPOLOGIES / "seed72_cross_family_fan.mmd",
-            "__junction_4",
-            (("exempt_target__entry_right_3", "exempt"),),
+            "__junction_source__exit_right",
+            (("exempt_target__entry_right", "exempt"),),
         ),
     ],
     ids=["two_turners", "lone_turner"],
@@ -315,8 +320,8 @@ def test_a_fan_corner_is_sized_by_the_lines_turning_through_it(
 
 def test_an_around_below_branch_reads_its_slot_in_its_descents_frame() -> None:
     _graph, _offsets, plan = _plan(TOPOLOGIES / "bypass_left_entry_from_right.mmd")
-    wrap = _route(plan, "__junction_3", "target__entry_left_1", "main")
-    mate = _route(plan, "__junction_3", "sibling__entry_left_2", "side")
+    wrap = _route(plan, "__junction_source__exit_left", "target__entry_left", "main")
+    mate = _route(plan, "__junction_source__exit_left", "sibling__entry_left", "side")
     step = graph_offset_step(_graph)
     assert wrap.curve_radii is not None and mate.curve_radii is not None
     assert wrap.curve_radii[:2] == (CURVE_RADIUS + step,) * 2
@@ -360,8 +365,15 @@ def test_a_merge_riser_steps_out_past_the_lines_turning_inside_it() -> None:
         ROOT / "tests" / "fixtures" / "route_reservations" / "reportho.metro"
     )
     step = graph_offset_step(graph)
-    report = _route(plan, "__junction_12", "__merge_5", "report")
-    main = _route(plan, "__junction_12", "fetch_seqs__entry_left_6", "main")
+    report = _route(
+        plan,
+        "__junction_fetch_ortho__exit_right",
+        "__merge_report__entry_left__report",
+        "report",
+    )
+    main = _route(
+        plan, "__junction_fetch_ortho__exit_right", "fetch_seqs__entry_left", "main"
+    )
     assert report.points[1][0] - main.points[1][0] == pytest.approx(step)
     assert report.curve_radii is not None and main.curve_radii is not None
     assert main.curve_radii[0] == pytest.approx(CURVE_RADIUS)
@@ -370,9 +382,11 @@ def test_a_merge_riser_steps_out_past_the_lines_turning_inside_it() -> None:
 
 def test_merge_feeders_land_on_the_trunk_their_line_converges_on() -> None:
     _graph, _offsets, plan = _plan(TOPOLOGIES / "exit_run_three_drop_columns.mmd")
-    trunk = _route(plan, "__junction_7", "__merge_4", "report")
-    for source in ("__junction_8", "__junction_9"):
-        feeder = _route(plan, source, "__merge_4", "report")
+    trunk = _route(
+        plan, "__junction_a__exit_right", "__merge_e__entry_left__report", "report"
+    )
+    for source in ("__junction_b__exit_right", "__junction_c__exit_right"):
+        feeder = _route(plan, source, "__merge_e__entry_left__report", "report")
         assert (
             point_to_polyline_distance(feeder.points[-1], list(trunk.points))
             <= COORD_TOLERANCE
