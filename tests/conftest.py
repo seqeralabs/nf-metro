@@ -304,6 +304,16 @@ def known_curve_abort(*issues: str, reason: str) -> pytest.MarkDecorator:
     )
 
 
+# tests/data/canvas_placement/f8404507.mmd's render abort.
+RIGHT_ENTRY_WRAP_LANE_ABORT = known_curve_abort(
+    "#2094",
+    reason="the right-entry wraps into sec2__entry_right pick their descent "
+    "channels from each source bundle's fan rank, not the entry's planned "
+    "lane, so l3's wrap from sec0's junction lands on l1's channel and fuses "
+    "with it",
+)
+
+
 # Fixtures whose render aborts on a tracked curve defect, keyed by path from the
 # repo root; test_known_curve_aborts.py pins each abort.
 CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {

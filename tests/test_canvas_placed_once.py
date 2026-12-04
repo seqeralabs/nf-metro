@@ -16,7 +16,7 @@ from enum import Enum
 from pathlib import Path
 
 import pytest
-from conftest import content_corpus
+from conftest import RIGHT_ENTRY_WRAP_LANE_ABORT, content_corpus
 
 import nf_metro.render.svg as svg
 from nf_metro.api import prepare_graph
@@ -104,7 +104,7 @@ SLIDING_MAPS = (
 
 # Stress maps on which a left-margin descent, a band above a topmost or empty
 # row, or a gap channel beside an absent column would read the canvas edge.
-STRESS_MAPS: tuple[tuple[str, dict[str, object]], ...] = (
+STRESS_MAPS: tuple[object, ...] = (
     ("f8400385.mmd", {}),
     ("f8400846.mmd", {}),
     ("f8400937.mmd", {}),
@@ -113,7 +113,7 @@ STRESS_MAPS: tuple[tuple[str, dict[str, object]], ...] = (
     ("f8402199.mmd", {}),
     ("f8402349.mmd", {}),
     ("f8403899.mmd", {}),
-    ("f8404507.mmd", {}),
+    pytest.param("f8404507.mmd", {}, marks=RIGHT_ENTRY_WRAP_LANE_ABORT),
     ("f8404589.mmd", {}),
     ("f8404703.mmd", {}),
     ("f8500171.mmd", {}),

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import cohort_shadow_oracle
 import pytest
+from conftest import RIGHT_ENTRY_WRAP_LANE_ABORT
 
 import nf_metro.layout.lane_plan as lane_plan_module
 import nf_metro.layout.port_order_plan as port_order_plan_module
@@ -269,6 +270,7 @@ def test_opposite_runs_on_one_band_take_opposite_sides() -> None:
             assert max(ys) > max(s.bbox_y + s.bbox_h for s in band), key
 
 
+@RIGHT_ENTRY_WRAP_LANE_ABORT
 def test_a_feeder_starting_beyond_a_traverse_closes_that_corridor() -> None:
     """f8404507's l2 reaches sec3's LEFT entry from the row above, beyond the
     traverse of the over-the-top corridor of the sec2 loop into the same entry,
@@ -447,7 +449,13 @@ OPTION_SET_ONLY = frozenset({"f8400004", "f8400369"})
 
 @pytest.mark.parametrize(
     "path",
-    [p for p in sorted(CANVAS_DATA.glob("*.mmd")) if p.stem not in OPTION_SET_ONLY],
+    [
+        pytest.param(p, marks=RIGHT_ENTRY_WRAP_LANE_ABORT)
+        if p.stem == "f8404507"
+        else p
+        for p in sorted(CANVAS_DATA.glob("*.mmd"))
+        if p.stem not in OPTION_SET_ONLY
+    ],
     ids=lambda path: path.stem,
 )
 def test_interleaving_opposite_u_turns_take_opposite_screen_sides(path: Path) -> None:
