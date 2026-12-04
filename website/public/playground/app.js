@@ -2890,6 +2890,7 @@ function wireEditTools() {
     addSection();
   });
   el("preview").addEventListener("click", onPreviewClick);
+  el("preview").addEventListener("dblclick", onPreviewDblClick);
   wireFreeEdit();
   el("prop-close").addEventListener("click", () => {
     const selected =
@@ -2906,6 +2907,92 @@ function wireEditTools() {
     if (!picker.contains(e.target) && !e.target.closest("#preview"))
       closeLinePicker();
   });
+}
+
+// Double-clicking drawn text edits the source it came from, in any mode that
+// isn't placing stations or edges. The legend carries no line id, so its text
+// is matched to a line by display name.
+function textSourceAt(x, y) {
+  for (const hit of document.elementsFromPoint(x, y)) {
+    const text = hit.closest("text");
+    if (!text) continue;
+    const station = text.getAttribute("data-station-id");
+    if (station)
+      return [text, stationLabel(station), (v) => renameStation(station, v)];
+    const section = text.getAttribute("data-section-id");
+    const block = section && findSectionBlock(section);
+    if (block) return [text, block.name, (v) => renameSection(section, v)];
+    if (text.classList.contains("nf-metro-legend-text")) {
+      const def = parseLineDefs().find(
+        (d) => d.name === text.textContent.trim(),
+      );
+      if (def) return [text, def.name, (v) => renameLine(def.id, v)];
+    }
+    if (text.classList.contains("nf-metro-title"))
+      return [
+        text,
+        mapTitle(),
+        (v) => {
+          setDirective("title", v);
+          doRender();
+        },
+      ];
+  }
+  return null;
+}
+
+function onPreviewDblClick(e) {
+  if (editMode !== "select" && editMode !== "free-edit") return;
+  const found = textSourceAt(e.clientX, e.clientY);
+  if (!found) return;
+  e.preventDefault();
+  window.getSelection()?.removeAllRanges();
+  const [text, value, commit] = found;
+  const box = text.getBoundingClientRect();
+  const fontSize =
+    parseFloat(text.getAttribute("font-size") || 13) *
+    (text.getScreenCTM()?.a || 1);
+  // Labels spell a line break as a literal `\n`; the box shows real ones.
+  const input = document.createElement("textarea");
+  input.className = "inline-text-edit";
+  input.value = value.replaceAll("\\n", "\n");
+  const fit = () => (input.rows = input.value.split("\n").length);
+  fit();
+  Object.assign(input.style, {
+    left: `${box.left}px`,
+    top: `${box.top}px`,
+    width: `${Math.max(box.width + 24, 120)}px`,
+    fontSize: `${Math.max(fontSize, 12)}px`,
+    fontFamily: getComputedStyle(text).fontFamily,
+    fontWeight: getComputedStyle(text).fontWeight,
+  });
+  el("preview").closest(".nfm-playground").append(input);
+  input.focus();
+  input.select();
+  let done = false;
+  // Free edit's canvas cancels pointerdown, so focus never leaves the input
+  // and blur alone would not fire on a click elsewhere.
+  const outside = (ev) => ev.target !== input && finish(true);
+  document.addEventListener("pointerdown", outside, true);
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    document.removeEventListener("pointerdown", outside, true);
+    const next = input.value.trim().replaceAll("\n", "\\n");
+    input.remove();
+    if (save && next && next !== value) commit(next);
+  };
+  input.addEventListener("input", fit);
+  input.addEventListener("keydown", (k) => {
+    if (k.key === "Enter" && !k.shiftKey) {
+      k.preventDefault();
+      finish(true);
+    } else if (k.key === "Escape") {
+      k.preventDefault();
+      finish(false);
+    }
+  });
+  input.addEventListener("blur", () => finish(true));
 }
 
 // Escape steps back one level: the line picker, then the selection, then the

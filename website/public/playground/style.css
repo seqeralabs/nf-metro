@@ -1948,3 +1948,17 @@ html:has(#split) li.CodeMirror-hint-active {
   gap: 4px;
   margin-top: 4px;
 }
+
+.inline-text-edit {
+  position: fixed;
+  z-index: 1000;
+  padding: 2px 6px;
+  line-height: 1.2;
+  white-space: pre;
+  overflow: hidden;
+  resize: none;
+  color: var(--pg-text);
+  background: var(--pg-panel);
+  border: 1px solid var(--pg-accent);
+  border-radius: 4px;
+}
