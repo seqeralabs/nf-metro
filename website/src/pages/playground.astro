@@ -217,6 +217,19 @@ const asset = (path: string) =>
               </div>
               <div id="line-colors" class="swatches"></div>
             </section>
+            <details id="legend-settings" class="settings-group advanced">
+              <summary>Legend and logo</summary>
+              <label>Entries
+                <select id="opt-legend-layout"><option value="">vertical</option><option value="horizontal">horizontal</option></select>
+              </label>
+              <label>Logo side
+                <select id="opt-legend-logo" title="Where the logo sits in the legend"><option value="">left</option><option value="top">top</option><option value="right">right</option><option value="bottom">bottom</option></select>
+              </label>
+              <label>Logo position
+                <select id="opt-logo-position" title="Put the logo in the legend, by the title, or on its own"><option value="">in legend</option><option value="title">by title</option><option value="tl">top left</option><option value="tr">top right</option><option value="bl">bottom left</option><option value="br">bottom right</option><option value="bottom">below</option><option value="right">right</option></select>
+              </label>
+              <label>Logo scale <input type="number" id="opt-logo-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
+            </details>
             <details id="advanced" class="settings-group advanced">
               <summary>Layout</summary>
               <label>Line spread
@@ -235,7 +248,6 @@ const asset = (path: string) =>
               <label>Line gap <input type="number" id="opt-track-gap" min="0" max="3" step="0.5" placeholder="1.0" /></label>
               <label>Font scale <input type="number" id="opt-font-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
               <label>Stroke scale <input type="number" id="opt-stroke-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
-              <label>Logo scale <input type="number" id="opt-logo-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
               <label>Fold cols <input type="number" id="opt-fold-threshold" min="1" step="1" placeholder="auto" /></label>
               <label>X-spacing <input type="number" id="opt-x-spacing" min="1" step="10" placeholder="auto" /></label>
               <label>Y-spacing <input type="number" id="opt-y-spacing" min="1" step="10" placeholder="auto" /></label>

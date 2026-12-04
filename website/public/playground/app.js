@@ -1123,6 +1123,9 @@ const DIRECTIVE_CONTROLS = [
   ["opt-font-scale", "font_scale", "number"],
   ["opt-stroke-scale", "stroke_scale", "number"],
   ["opt-logo-scale", "logo_scale", "number"],
+  ["opt-legend-layout", "legend_layout", "choice"],
+  ["opt-legend-logo", "legend_logo", "choice"],
+  ["opt-logo-position", "logo_position", "choice"],
   ["opt-fold-threshold", "fold_threshold", "number"],
   ["opt-x-spacing", "x_spacing", "number"],
   ["opt-y-spacing", "y_spacing", "number"],
@@ -2311,7 +2314,8 @@ const MODE_HELP = [
     [
       "Moves the drawn map by hand; the source does not change.",
       "Drag inside a section to move it with its content, or its border to resize it.",
-      "Drag stations, ports, junctions, the legend or any line to move that stretch.",
+      "Drag stations, ports, junctions, the legend, a standalone logo or any line to move that stretch.",
+      "Select the logo (or the legend holding it) and drag a corner handle to resize it.",
       "Dragging a bundled line moves the whole bundle; hold Cmd/Ctrl for one line.",
       "Moves snap to half a station step, onto straight lines and onto other sections' edges; hold Alt to move freely.",
       "Shift-click or Shift-drag to select several; arrow keys nudge the selection.",
@@ -3004,6 +3008,7 @@ const KINDS = {
   port: { op: "move_port", table: "ports" },
   junction: { op: "move_junction", table: "junctions" },
   legend: { op: "move_legend", table: "legends" },
+  logo: { op: "move_logo", table: "logos" },
   route: { op: "route_shape", table: "routes" },
 };
 const NODE_KINDS = ["station", "port", "junction"];
@@ -3014,6 +3019,8 @@ const HANDLE_KINDS = {
   port: "port",
   junction: "junction",
   legend: "legend",
+  logo: "logo",
+  "logo-resize": "logo",
   segment: "route",
   vertex: "route",
 };
@@ -3057,6 +3064,7 @@ function editTarget(edit) {
     edit.port ||
     edit.junction ||
     edit.legend ||
+    edit.logo ||
     edit.bundle ||
     edit.route
   );
@@ -4043,6 +4051,21 @@ function drawFreeHandles(g, s) {
       g,
     );
   });
+  const logo = geo.logos && geo.logos.logo;
+  if (logo && !logo.in_legend)
+    svgEl(
+      "rect",
+      {
+        x: logo.x,
+        y: logo.y,
+        width: logo.w,
+        height: logo.h,
+        class: handleClass("nfm-h-legend", "logo", "logo"),
+        "data-h": "logo",
+        "data-id": "logo",
+      },
+      g,
+    );
   Object.entries(geo.junctions || {}).forEach(([id, j]) => {
     svgEl(
       "circle",
@@ -4093,6 +4116,33 @@ function drawFreeHandles(g, s) {
   });
   // Drawn last: a resize handle can sit exactly on a port at a box edge.
   const primary = primarySelection();
+  if (
+    logo &&
+    primary &&
+    primary.kind === (logo.in_legend ? "legend" : "logo")
+  ) {
+    if (logo.in_legend)
+      svgEl(
+        "rect",
+        {
+          x: logo.x,
+          y: logo.y,
+          width: logo.w,
+          height: logo.h,
+          class: "nfm-logo-outline",
+          "stroke-width": s / 3,
+        },
+        g,
+      );
+    logoResizeHandles(logo).forEach(([x, y, edge]) =>
+      squareHandle(g, x, y, s, {
+        class: "nfm-h nfm-h-resize",
+        "data-h": "logo-resize",
+        "data-edge": edge,
+        "data-id": "logo",
+      }),
+    );
+  }
   if (primary && primary.kind === "section" && geo.sections[primary.id])
     sectionResizeHandles(geo.sections[primary.id].bbox).forEach(
       ([x, y, edge]) =>
@@ -4190,6 +4240,37 @@ function sectionResizeHandles(b) {
     [x, y + h, "sw"],
     [x, y + h / 2, "w"],
   ];
+}
+
+function logoResizeHandles(b) {
+  const { x, y, w, h } = b;
+  return [
+    [x, y, "nw"],
+    [x + w, y, "ne"],
+    [x + w, y + h, "se"],
+    [x, y + h, "sw"],
+  ];
+}
+
+// The logo keeps its aspect ratio: the corner drag's larger stretch wins,
+// pinning the opposite corner.
+function resizedLogo(b, edge, dx, dy) {
+  const sx = edge.includes("w") ? -1 : 1;
+  const sy = edge.includes("n") ? -1 : 1;
+  const minFactor = 0.1 / b.scale;
+  const factor = Math.max(
+    minFactor,
+    Math.max((b.w + sx * dx) / b.w, (b.h + sy * dy) / b.h),
+  );
+  const w = b.w * factor;
+  const h = b.h * factor;
+  return {
+    x: sx < 0 ? b.x + b.w - w : b.x,
+    y: sy < 0 ? b.y + b.h - h : b.y,
+    w,
+    h,
+    scale: Math.round(b.scale * factor * 1000) / 1000,
+  };
 }
 
 /* ------------------------------ dragging ------------------------------ */
@@ -4434,7 +4515,23 @@ function dragResult(drag, p) {
     case "port":
     case "junction":
     case "legend":
+    case "logo":
       return groupMove(drag, rawDx, rawDy, free);
+    case "logo-resize": {
+      const logo = geo.logos && geo.logos.logo;
+      if (!logo) return null;
+      const box = resizedLogo(logo, drag.edge, rawDx, rawDy);
+      const gestures = [{ op: "logo_scale", logo: "logo", after: box.scale }];
+      // A standalone logo grows from its top-left corner; any other dragged
+      // corner moves it too, so the opposite corner stays put.
+      if (!logo.in_legend && (box.x !== logo.x || box.y !== logo.y))
+        gestures.push({
+          op: "move_logo",
+          logo: "logo",
+          after: [round2(box.x), round2(box.y)],
+        });
+      return { gestures, boxes: [box] };
+    }
     case "section-resize": {
       const b = sectionBox(drag.id);
       const movingEdges = ([dx, dy]) => {
@@ -4816,7 +4913,7 @@ function moveGestures(group, dx, dy, guides = []) {
       const after = [round2(pos[0] + dx), round2(pos[1] + dy)];
       gestures.push({ op: KINDS[s.kind].op, [s.kind]: s.id, after });
       const entry = geometryEntry(s.kind, s.id);
-      if (s.kind === "legend")
+      if (s.kind === "legend" || s.kind === "logo")
         boxes.push({ x: after[0], y: after[1], w: entry.w, h: entry.h });
       else points.push(after);
     }
@@ -5043,6 +5140,8 @@ function resetGestures(kind, id) {
   if (kind === "route")
     return [{ op: "route_shape", route: id, after: entry.points }];
   const move = { op: KINDS[kind].op, [kind]: id, after: [entry.x, entry.y] };
+  if (kind === "logo")
+    return [move, { op: "logo_scale", logo: id, after: entry.scale }];
   if (kind === "station" && entry.label_side)
     return [move, { op: "label_side", station: id, after: entry.label_side }];
   return [move];
@@ -5052,6 +5151,7 @@ function resetGestures(kind, id) {
 const EXTRA_OPS = {
   section: ["section_bbox"],
   station: ["label_side"],
+  logo: ["logo_scale"],
 };
 
 function hasEdits(kind, id) {
@@ -5149,6 +5249,19 @@ function renderFreeProps(body) {
         ),
       ),
     );
+    const logo = lastGeometry.logos && lastGeometry.logos.logo;
+    if (
+      logo &&
+      (sel.kind === "logo" || (sel.kind === "legend" && logo.in_legend))
+    )
+      body.append(
+        propRow(
+          "Logo scale (drag a corner handle to resize)",
+          scaleInput(logo.scale, (after) =>
+            sendGesture({ op: "logo_scale", logo: "logo", after }),
+          ),
+        ),
+      );
   }
   if (hasEdits(sel.kind, sel.id))
     body.append(
@@ -5222,6 +5335,19 @@ function numberInputs(values, onCommit) {
     return input;
   });
   return wrap;
+}
+
+function scaleInput(value, onCommit) {
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "0.1";
+  input.step = "0.1";
+  input.value = String(value);
+  input.addEventListener("change", () => {
+    const v = Number(input.value);
+    if (v > 0) onCommit(v);
+  });
+  return input;
 }
 
 function laneButton(text, title, onClick) {
