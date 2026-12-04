@@ -2008,11 +2008,11 @@
     "status": "needs-review"
   },
   "co_row.py::if abs(own - step) < COORD_TOLERANCE_FINE:::#1": {
-    "note": "_at_one_slope: two co-row feeders step across the same lateral distance, so they share one window. Witnessed at 4b92f8d8e by `tests/fixtures/co_column_feeders_shared_diagonal_bt.mmd` and f8403750. The fixture lost it to main's #2238 (id order; reverting #2238 restores it); f8403750 lost it to #2234, then S2. Live: 111 ok-rendering generated maps take it; smallest is 8k `realistic/f8404745.mmd` (585 bytes, rendered, clean). Open until that map is added to gate_witnesses.",
+    "note": "_at_one_slope: two co-row feeders step across the same lateral distance, so they share one window. Witnessed at 4b92f8d8e by `tests/fixtures/co_column_feeders_shared_diagonal_bt.mmd` and f8403750. The fixture lost it to main's #2238 (id order; reverting #2238 restores it); f8403750 lost it to #2234, then S2. Live: 111 ok-rendering generated maps take it, but none of the 18 smallest that render without a guard downgrade draws cleanly, so none is a witness: the smallest, 8k `realistic/f8404745.mmd`, has orange and purple rise across green out of index_report and Merge's bypass of bam cross both twice, all avoidable by lane order. Open until a cleanly drawn map is found.",
     "status": "needs-review"
   },
   "common.py::if abs(y4 - y3) > COORD_TOLERANCE or abs(x4 - x3) <= COORD_TOLERANCE:::#1": {
-    "note": "Witnessed at 4b92f8d8e only by `tests/data/gate_witnesses/f8401189.mmd`. Main's #2238 (content-derived synthetic ids) changes the order the map's helpers sort in, so the map no longer reaches the arm (it still aborts at the same exit-turn snapshot assertion); reverting #2238 on the merged tree restores the arm. Live: port_peeloff_tail declines a tail whose trunk is not horizontal. 9 ok-rendering generated maps take it; smallest is 8k `wf2/w2_01398.mmd` (rendered; no line crosses a marker).",
+    "note": "Witnessed at 4b92f8d8e only by `tests/data/gate_witnesses/f8401189.mmd`. Main's #2238 (content-derived synthetic ids) changes the order the map's helpers sort in, so the map no longer reaches the arm (it still aborts at the same exit-turn snapshot assertion); reverting #2238 on the merged tree restores the arm. Live: port_peeloff_tail declines a tail whose trunk is not horizontal. 9 ok-rendering generated maps take it, none drawn cleanly, so none is a witness: 8k `wf2/w2_01398.mmd` draws m1 through non-consumer q2x0 (a downgraded marker-strike guard), and the 4 that render without a downgrade (`realistic/f8400407`, `f8401661`, `f8401955`, `f8404751`) show shallow off-45 lane jogs mid-run or avoidable crossings.",
     "status": "needs-review"
   },
   "exit_turns.py::if len({coordinate for _line, _offset, coordinate in values}) != len(values):::#1": {
@@ -2020,7 +2020,7 @@
     "status": "needs-review"
   },
   "exit_turns.py::if not mismatched:::#1": {
-    "note": "The `mismatched` branch of _source_lane_ownership (source lane differs from the planned exit lane). Witnessed at 4b92f8d8e only by f8403750; lost to main's #2234 (reverting #2238 does not restore it). Live: 8 ok-rendering generated maps take it; smallest is 8k `wf2/w2_01015.mmd` (rendered; one L1/L3 crossing in Zone 1, no marker strike). The gates inside the branch (len(candidates), the DemandAxis.Y split, transition is None) stay open for the same reason.",
+    "note": "The `mismatched` branch of _source_lane_ownership (source lane differs from the planned exit lane). Witnessed at 4b92f8d8e only by f8403750; lost to main's #2234 (reverting #2238 does not restore it). Live: 8 ok-rendering generated maps take it, none drawn cleanly, so none is a witness: the 4 without a guard downgrade all cross avoidably; the smallest, 8k `wf2/w2_01015.mmd`, has L1 dive across L2 and L3 into Zone 1, L3 cross its own bypass, and L1 and L3 swap lanes at Zone 1's exit. The gates inside the branch (len(candidates), the DemandAxis.Y split, transition is None) stay open for the same reason.",
     "status": "needs-review"
   },
   "exit_turns.py::if reason is not None:::#1": {
@@ -2047,14 +2047,6 @@
     "note": "Band-hop (cell-mate) path of a LEFT-entry feed. Witnessed at 4b92f8d8e only by `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, which aborts in validate_member_geometry_emission before and after the merge. Main's #2234 gives that map chain helpers (`__bypass_plastid_*_psite__entry_left_b0/_b1`), so the band-hop geometry is no longer computed for it. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found.",
     "status": "needs-review"
   },
-  "inter_section_handlers.py::if not _gap_above_holds_run(graph, f.tgt_row):::#1": {
-    "note": "LEFT-entry gap-above feed declines when the band above the target row cannot hold the run. Witnessed at 4b92f8d8e only by the riboseq band-hop seam repro (lost to main's #2234, see the band-hop entries). Live: 3 ok-rendering generated maps take it; smallest is 8k `realistic/f8404250.mmd` (rendered; one line routes round the canvas bottom, no strike).",
-    "status": "needs-review"
-  },
-  "intra_handlers.py::if not (::#1": {
-    "note": "Bow-side ordering skips a station outside the arc's x-span. Witnessed at 4b92f8d8e by f8400987, then by f8403750 until S2: S2's loop-rider fail-closed raise stops f8403750 in the lane plan. Live: 70 ok-rendering generated maps take it; smallest is 8k `realistic/f8400944.mmd` (524 bytes, render not inspected).",
-    "status": "needs-review"
-  },
   "normalize.py::and crossed[0] < span[1]::#1": {
     "note": "Lane-move guard `_run_enters_section` (a corridor lane's target would land inside a section). Witnessed at 4b92f8d8e by f8401189 (aborts), then by `tests/fixtures/regressions/approach_order_shared_line_feeders.mmd` while that map aborted with CurveInvariantError (through S2). C2 (label room) repaired that map, so it renders and no longer reaches the arm. All 59 generated and fuzz maps that reach the arm abort. Reachable only by a defective render so far.",
     "status": "needs-review"
@@ -2072,7 +2064,7 @@
     "status": "needs-review"
   },
   "normalize.py::if any(::#1": {
-    "note": "A centre-line pin check returns None when the pinned candidates disagree by more than the tolerance. Witnessed at 4b92f8d8e only by f8403750; lost to S2 (its loop-rider raise stops f8403750 in the lane plan). Live: 21 ok-rendering generated maps take it; smallest is 8k `wf2/w2_00732.mmd` (render not inspected).",
+    "note": "A centre-line pin check returns None when the pinned candidates disagree by more than the tolerance. Witnessed at 4b92f8d8e only by f8403750; lost to S2 (its loop-rider raise stops f8403750 in the lane plan). Live: 21 ok-rendering generated maps take it, none drawn cleanly, so none is a witness: the 7 without a guard downgrade all cross avoidably; the smallest, 8k `wf2/w2_00732.mmd`, also leaves Q1X0 on an off-45 diagonal and bows L1 across L2 in Zone 2.",
     "status": "needs-review"
   },
   "normalize.py::if tail is None:::#2": {
