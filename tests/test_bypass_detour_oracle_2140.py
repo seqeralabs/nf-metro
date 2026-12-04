@@ -52,7 +52,7 @@ _SKIP_SEEN_ONLY_ON_THE_ROW_GRID = (
     "grid, after the Stage 1.1 track test found no station to detour round"
 )
 
-_MAIN_DRAWS_IT_TOO = (
+_PARSER_LOOPS_FIRE_IT = (
     "#2140: the parser makes these request loops, and the clause fires on the same map"
 )
 
@@ -146,7 +146,7 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         "the parser's loops leave unseated"
     ),
     **{
-        pair: _MAIN_DRAWS_IT_TOO
+        pair: _PARSER_LOOPS_FIRE_IT
         for pair in (
             (
                 "examples/topologies/entry_cohort_interleaved_fixed_lane.mmd",
