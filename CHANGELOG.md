@@ -15,6 +15,19 @@ history.
 
 ## [Unreleased]
 
+### Added
+
+- `%%metro legend_layout: horizontal` (`--legend-layout`) lays the legend
+  entries out in rows that wrap at the map's width.
+- `%%metro legend_logo: left|top|right|bottom` (`--legend-logo`) sets the
+  side of the legend entries the logo sits on.
+- `%%metro logo_position:` (`--logo-position`) takes the logo out of the
+  legend: `title` puts it beside the title, and a `legend:` keyword, offset or
+  `x,y` gives it its own place, clear of the sections and the legend.
+- Free edit: drag a standalone logo (`move_logo`), and resize the logo by its
+  corner handles (`logo_scale`), in the legend or on its own.
+- Playground: a Legend and logo group in Map settings for the new options.
+
 ---
 
 ## [3.3.0] — 2026-12-03

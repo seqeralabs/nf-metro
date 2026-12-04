@@ -364,8 +364,8 @@ These go at the top of the file, before `graph LR`.
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `%%metro title: <text>`                                                    | Map title                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `%%metro caption: <text>`                                                  | Free-text caption or attribution line rendered bottom-left of the map (for example, `Adapted from Author et al., Journal (Year)`).                                                                                                                                                                                                                                                                                                    |
-| `%%metro logo: <path>` or `%%metro logo: <light> \| <dark>`                | Logo image, bundled into the legend (or top-left, with the title beside it, if there is no legend; HTML output always draws it there). A single path is used in every display mode. The two-path form supplies a light-mode and a dark-mode asset (see the logo notes that follow). Paths resolve relative to the `.mmd` file's directory, and an unresolvable path is an error.                                                      |
-| `%%metro logo_scale: <factor>`                                             | Scale the logo (`1.0` = default auto-size), in the legend block or standalone at the top-left. Values above 1 grow the legend box to contain the logo.                                                                                                                                                                                                                                                                                |
+| `%%metro logo: <path>` or `%%metro logo: <light> \| <dark>`                | Logo image, bundled into the legend (or top-left, with the title beside it, if there is no legend; HTML output always draws it there). `logo_position:` moves it out of the legend. A single path is used in every display mode. The two-path form supplies a light-mode and a dark-mode asset (see the logo notes that follow). Paths resolve relative to the `.mmd` file's directory, and an unresolvable path is an error.         |
+| `%%metro logo_scale: <factor>`                                             | Scale the logo (`1.0` = default auto-size), in the legend block or standalone. Values above 1 grow the legend box to contain the logo.                                                                                                                                                                                                                                                                                                |
 | `%%metro theme: <name>`                                                    | Theme: `seqera`, `transparent` (the embed theme), a transit theme (`london-tube`, `nyc-subway`, `paris-metro`, `tokyo-metro`, `washington-metro`), a `.yaml` theme file, or a comma-separated stack of these merged left to right over the `default` base. `%%metro mode:` picks the palette. Selects the render theme unless `--theme` is passed. `%%metro style:` is accepted as another spelling. See [Themes](/nf-metro/themes/). |
 | `%%metro mode: <light\|dark>`                                              | Display mode, an axis independent of the brand. An SVG carries both palettes via CSS `light-dark()` and adapts to the viewer's `color-scheme`. Set this only to bake a concrete palette (a PNG export, say). CLI equivalent `--mode`.                                                                                                                                                                                                 |
 | `%%metro edits: v1.<data>`                                                 | Hand edits from the playground's **Free edit** mode, written by **Save → Map + edits** as the file's last line. Tools write it, people don't. Every render applies it. See [Hand edits](/nf-metro/dev/free_edit/#edits-in-the-map-file).                                                                                                                                                                                              |
@@ -390,7 +390,10 @@ These go at the top of the file, before `graph LR`.
 | `%%metro font_scale: <factor>`                                             | Scale every text size and the label-width metrics that drive layout spacing (`1.0` = default)                                                                                                                                                                                                                                                                                                                                         |
 | `%%metro stroke_scale: <factor>`                                           | Scale track widths and station pills. Bundle spacing, marker clearance, corner radius, and rail pitch scale with them (`1.0` = default)                                                                                                                                                                                                                                                                                               |
 | `%%metro row_align: content\|top`                                          | Section box vertical sizing within a shared grid row: `content` hugs each section's own content, `top` grows shorter row-mates upward so their box tops and header badges sit flush with the tallest section in the row (`content` = default)                                                                                                                                                                                         |
-| `%%metro legend_logo_gap: <pixels>`                                        | Horizontal gap between the logo and the legend entries                                                                                                                                                                                                                                                                                                                                                                                |
+| `%%metro legend_layout: vertical\|horizontal`                              | Stack the legend entries (`vertical`, default), or lay them out in rows that wrap at the map's width (`horizontal`). See the legend layout notes that follow.                                                                                                                                                                                                                                                                         |
+| `%%metro legend_logo: left\|top\|right\|bottom`                            | Side of the legend entries the logo sits on (`left` = default).                                                                                                                                                                                                                                                                                                                                                                       |
+| `%%metro logo_position: <position>`                                        | Where the logo goes: `legend` (default), `title` (top-left, beside the title), or its own block, placed with the same keywords, `\| canvas`, `\| <dx>,<dy>` and `<x>,<y>` forms as `legend:`. A bare keyword moves the logo clear of sections, routes and the legend.                                                                                                                                                                 |
+| `%%metro legend_logo_gap: <pixels>`                                        | Gap between the logo and the legend entries                                                                                                                                                                                                                                                                                                                                                                                           |
 | `%%metro width: <pixels>`                                                  | Output width in pixels (default: auto from content)                                                                                                                                                                                                                                                                                                                                                                                   |
 | `%%metro height: <pixels>`                                                 | Output height in pixels (default: auto from content)                                                                                                                                                                                                                                                                                                                                                                                  |
 | `%%metro animate: true`                                                    | Add animated balls traveling along the metro lines                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -436,6 +439,30 @@ In the playground, the **Logo** button takes an image and the path it will have 
 The map keeps that path, so a render in the repo uses the real file.
 The playground shows the uploaded image at that path, or a placeholder if nothing is uploaded.
 Leave the path empty to embed the image in the map instead.
+
+**Legend and logo layout.** Three directives arrange the legend and its logo.
+`legend_layout: horizontal` lays the entries out in rows instead of a column, as many to a row as fit the map's width.
+`legend_logo:` puts the logo `left` (the default), `top`, `right` or `bottom` of the entries.
+`logo_position:` takes the logo out of the legend: `title` draws it top-left with the title beside it, and a `legend:` keyword or `x,y` gives it its own place on the map.
+Like the legend, a logo placed with a bare keyword moves clear of any section, route or legend in its way.
+
+```metro
+%%metro legend: bottom
+%%metro legend_layout: horizontal
+%%metro legend_logo: left
+%%metro logo_scale: 2.5
+```
+
+<Metro src="examples/legend_layout.mmd" mmd={false} />
+
+```metro
+%%metro logo_position: br
+```
+
+<Metro src="examples/logo_position.mmd" mmd={false} />
+
+A logo beside a one-row legend is only as tall as that row, so raise `logo_scale:` or `legend_min_height:` to enlarge it.
+In the playground's **Free edit** mode, drag a standalone logo to move it, and drag a corner handle of the logo to resize it, in the legend or on its own.
 
 **Compact offsets.** By default each line reserves a fixed vertical slot across the whole map, based on its declaration order.
 Define three lines and every station carrying even one of them grows to fit all three.
@@ -638,6 +665,9 @@ An unknown or wrong-case value exits with an error, where the directive warns an
 | `legend:`             | `--legend`                                   | auto               |
 | `legend_min_height:`  | `--legend-min-height`                        | 0                  |
 | `legend_logo_gap:`    | `--legend-logo-gap`                          | auto               |
+| `legend_layout:`      | `--legend-layout`                            | `vertical`         |
+| `legend_logo:`        | `--legend-logo`                              | `left`             |
+| `logo_position:`      | `--logo-position`                            | `legend`           |
 | `width:`              | `--width`                                    | auto               |
 | `height:`             | `--height`                                   | auto               |
 | `animate:`            | `--animate` / `--no-animate`                 | off                |
@@ -706,6 +736,8 @@ The toolbar above the map holds the edit modes.
 - Drag section boxes, stations, ports, and line segments or bends.
 - Reorder the lanes of a bundle.
   The new order holds along the whole run.
+- Drag the legend, or a logo that stands on its own.
+  Drag a corner handle of the logo to resize it; a logo in the legend grows the legend with it.
 - **Fit box to content** (on a selected section) and **Fit all boxes** shrink section boxes to their content.
   **Fit canvas** trims the canvas round the map once; the canvas then grows only to keep the map in view.
 - **Engine layout** (or the `E` key) shows the map without your hand edits, and back again.
