@@ -2527,11 +2527,14 @@ test("the welcome dialog closes with Escape and stays dismissed", async () => {
   await expect(page.locator("#welcome-import")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator("#welcome-modal")).toBeHidden();
-  expect(
-    await page.evaluate(() =>
-      localStorage.getItem("nf-metro-playground-welcome-v1"),
-    ),
-  ).toBe("seen");
+  // A dialog's close event fires in a later task than it hides.
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        localStorage.getItem("nf-metro-playground-welcome-v1"),
+      ),
+    )
+    .toBe("seen");
 });
 
 test("the line picker works from the keyboard", async () => {
