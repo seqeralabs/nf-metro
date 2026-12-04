@@ -1355,14 +1355,6 @@
     "note": "The loop skips the section's ports by id one statement earlier, and every id in section.station_ids resolves to a station, so the skip arm never fires. Not reached by the corpus, the test fixtures, or 8000 generated maps.",
     "status": "defensive"
   },
-  "tb_handlers.py::if route is not None:::#1": {
-    "note": "A flow-side entry the lane change declines falls back to the perpendicular L-shape. Reached by `tests/test_flow_entry_bypass_crossings.py` (_LATER_DEPARTURES); a generated-map sweep reaches it (517 of 8000 maps). The sweep's roots exclude tests/fixtures/regressions/ and maps written inline in tests, so no swept fixture evaluates it.",
-    "status": "needs-review"
-  },
-  "tb_handlers.py::if slack < spread:::#1": {
-    "note": "A flow-side run too short for the parallel diagonals' spread leaves the bundle to the perpendicular turn-in. A generated-map sweep reaches it (355 of 8000 maps), but no committed map: needs a fixture with a multi-line BOTTOM entry into a BT section whose first station is one row in.",
-    "status": "needs-review"
-  },
   "tb_handlers.py::if upstream is not None:::#1": {
     "note": "The chain search recurses upstream until it reaches the entry lane. Reached by `tests/test_flow_entry_bypass_crossings.py` (_TWO_COLUMN_CHAIN) and `tests/test_vertical_flow_entry_runway.py` (_BYPASS_MAPS bypass_into_shared_column_bt); a generated-map sweep reaches it (21 of 8000 maps) / A generated-map sweep reaches it (7 of 8000 maps). The sweep's roots exclude tests/fixtures/regressions/ and maps written inline in tests, so no swept fixture evaluates it.",
     "status": "needs-review"
@@ -1919,10 +1911,6 @@
     "note": "Two lanes whose neighbouring claims turn together within a pixel of each other have no side to keep across the corner, so they give no corner order. Same-line pairs never reach it (their zero pair clearance skips them first), and no swept render draws two lines' turning claims on one track. Exercised by tests/test_corridor_cohort_integration.py::test_guard_corner_orders_bind_only_lanes_turning_together_uncrossed[neighbours-tie]. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
-  "normalize.py::if not movable or not anchors:::#1": {
-    "note": "_renest_residual_fused_clusters skips a fused cluster with no movable lane or no immovable anchor. No corpus map reaches this arm: tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd, the map that exercises the band-hop seam, aborts at validate_member_geometry_emission before it, because bypass nesting lifts a leg its member geometry plan owns. needs-review because the arm is reachable, not because it is unreachable.",
-    "status": "needs-review"
-  },
   "landing_deal.py::and target.endpoint_lane_coordinate is not None::#1": {
     "note": "A cohort target with an endpoint lane axis and no coordinate is skipped. The two are set together on a target, so no target presents one; the operand narrows the type for the code below, and no test pins the skip.",
     "status": "defensive"
@@ -2003,38 +1991,6 @@
     "note": "_route_diagonal draws an LR co-row feeder at its planned group's window. The one swept map that plans a group, `tests/fixtures/co_column_feeders_shared_diagonal_bt.mmd`, is BT and is drawn by `tb_handlers`; no swept LR map plans one, and a search of 6500 small LR maps that keep one path per line found none. Open: whether an LR map reaches the arm without a line taking two paths.",
     "status": "needs-review"
   },
-  "exit_turns.py::elif wrap_kind is _LeftEntryRoute.BAND_HOP:::#1": {
-    "note": "Bypass-split cell-mate path: a LEFT-entry wrap that takes the band-hop route round a packed cell-mate of its source. The dispatch reaches it for any such entry, so it is reachable by construction; the gate corpus holds one map with the shape, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`. That map reached the arm only while its title band shaped layout. Under the post-layout title-band lift it lays out as its untitled form does, and both forms abort earlier in member-geometry validation (`bypass-left-entry owned segment 1 geometry changed`), a member-geometry ownership defect on the riboseq member `__junction_alignment__exit_right -> orf_calling__entry_left`, not a sign that the arm is unreachable. Open until that abort is fixed or a rendering witness with a band-hop entry beside a cell-mate is added.",
-    "status": "needs-review"
-  },
-  "exit_turns.py::if primary_delta * run_direction.sign < 2 * min_straight_edge() + diagonal:::#1": {
-    "note": "Bypass-split cell-mate path: a LEFT-entry wrap that takes the band-hop route round a packed cell-mate of its source. The dispatch reaches it for any such entry, so it is reachable by construction; the gate corpus holds one map with the shape, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`. That map reached the arm only while its title band shaped layout. Under the post-layout title-band lift it lays out as its untitled form does, and both forms abort earlier in member-geometry validation (`bypass-left-entry owned segment 1 geometry changed`), a member-geometry ownership defect on the riboseq member `__junction_alignment__exit_right -> orf_calling__entry_left`, not a sign that the arm is unreachable. Open until that abort is fixed or a rendering witness with a band-hop entry beside a cell-mate is added.",
-    "status": "needs-review"
-  },
-  "exit_turns.py::if transition is None:::#2": {
-    "note": "Bypass-split cell-mate path: a LEFT-entry wrap that takes the band-hop route round a packed cell-mate of its source. The dispatch reaches it for any such entry, so it is reachable by construction; the gate corpus holds one map with the shape, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`. That map reached the arm only while its title band shaped layout. Under the post-layout title-band lift it lays out as its untitled form does, and both forms abort earlier in member-geometry validation (`bypass-left-entry owned segment 1 geometry changed`), a member-geometry ownership defect on the riboseq member `__junction_alignment__exit_right -> orf_calling__entry_left`, not a sign that the arm is unreachable. Open until that abort is fixed or a rendering witness with a band-hop entry beside a cell-mate is added.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if cellmate_left is None:::#1": {
-    "note": "Bypass-split cell-mate path: a LEFT-entry wrap that takes the band-hop route round a packed cell-mate of its source. The dispatch reaches it for any such entry, so it is reachable by construction; the gate corpus holds one map with the shape, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`. That map reached the arm only while its title band shaped layout. Under the post-layout title-band lift it lays out as its untitled form does, and both forms abort earlier in member-geometry validation (`bypass-left-entry owned segment 1 geometry changed`), a member-geometry ownership defect on the riboseq member `__junction_alignment__exit_right -> orf_calling__entry_left`, not a sign that the arm is unreachable. Open until that abort is fixed or a rendering witness with a band-hop entry beside a cell-mate is added.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if other.bbox_x <= source_right + COORD_TOLERANCE:::#1": {
-    "note": "Bypass-split cell-mate path: a LEFT-entry wrap that takes the band-hop route round a packed cell-mate of its source. The dispatch reaches it for any such entry, so it is reachable by construction; the gate corpus holds one map with the shape, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`. That map reached the arm only while its title band shaped layout. Under the post-layout title-band lift it lays out as its untitled form does, and both forms abort earlier in member-geometry validation (`bypass-left-entry owned segment 1 geometry changed`), a member-geometry ownership defect on the riboseq member `__junction_alignment__exit_right -> orf_calling__entry_left`, not a sign that the arm is unreachable. Open until that abort is fixed or a rendering witness with a band-hop entry beside a cell-mate is added.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if run_direction is None:::#1": {
-    "note": "Bypass-split cell-mate path: a LEFT-entry wrap that takes the band-hop route round a packed cell-mate of its source. The dispatch reaches it for any such entry, so it is reachable by construction; the gate corpus holds one map with the shape, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`. That map reached the arm only while its title band shaped layout. Under the post-layout title-band lift it lays out as its untitled form does, and both forms abort earlier in member-geometry validation (`bypass-left-entry owned segment 1 geometry changed`), a member-geometry ownership defect on the riboseq member `__junction_alignment__exit_right -> orf_calling__entry_left`, not a sign that the arm is unreachable. Open until that abort is fixed or a rendering witness with a band-hop entry beside a cell-mate is added.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if self.launch_coordinate is None or self.axis_coordinate is None:::#1": {
-    "note": "Bypass-split cell-mate path: a LEFT-entry wrap that takes the band-hop route round a packed cell-mate of its source. The dispatch reaches it for any such entry, so it is reachable by construction; the gate corpus holds one map with the shape, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`. That map reached the arm only while its title band shaped layout. Under the post-layout title-band lift it lays out as its untitled form does, and both forms abort earlier in member-geometry validation (`bypass-left-entry owned segment 1 geometry changed`), a member-geometry ownership defect on the riboseq member `__junction_alignment__exit_right -> orf_calling__entry_left`, not a sign that the arm is unreachable. Open until that abort is fixed or a rendering witness with a band-hop entry beside a cell-mate is added.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if source.id not in members:::#1": {
-    "note": "Bypass-split cell-mate path: a LEFT-entry wrap that takes the band-hop route round a packed cell-mate of its source. The dispatch reaches it for any such entry, so it is reachable by construction; the gate corpus holds one map with the shape, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`. That map reached the arm only while its title band shaped layout. Under the post-layout title-band lift it lays out as its untitled form does, and both forms abort earlier in member-geometry validation (`bypass-left-entry owned segment 1 geometry changed`), a member-geometry ownership defect on the riboseq member `__junction_alignment__exit_right -> orf_calling__entry_left`, not a sign that the arm is unreachable. Open until that abort is fixed or a rendering witness with a band-hop entry beside a cell-mate is added.",
-    "status": "needs-review"
-  },
   "inter_section_handlers.py::if not straight_drop:::#1": {
     "note": "Witnessed only by `tests/data/gate_witnesses/f8401189.mmd`. Since main's #2192 source-row seat (`ordering.py`) merged under the lane plan, that map aborts earlier (exit-turn plan: port-peeloff reconciliation changed planned exit-turn geometry) and no longer reaches this arm. Reachable; open until the #2192 merge conflicts (S6 on #2094) are resolved or a rendering witness is found.",
     "status": "needs-review"
@@ -2054,13 +2010,5 @@
   "tb_handlers.py::if min(abs(lane - tgt_lane), abs(lane - src_lane)) < COORD_TOLERANCE:::#1": {
     "note": "Witnessed only by `tests/data/gate_witnesses/f8401189.mmd`. Since main's #2192 source-row seat (`ordering.py`) merged under the lane plan, that map aborts earlier (exit-turn plan: port-peeloff reconciliation changed planned exit-turn geometry) and no longer reaches this arm. Reachable; open until the #2192 merge conflicts (S6 on #2094) are resolved or a rendering witness is found.",
     "status": "needs-review"
-  },
-  "normalize.py::if not trunk_depths_contiguous(trunk_ys, n, step):::#1": {
-    "note": "Witnessed only by `tests/data/gate_witnesses/f8400987.mmd` within the gate corpus (outside it, `tests/fixtures/hash_seed_determinism/seed_15.mmd` and `regressions/cohort_grant_beside_seated_runs.mmd` still reach it). Since main's #2192 source-row seat (`ordering.py`) merged under the lane plan, f8400987 no longer reaches it. Reachable; open until the #2192 merge conflicts (S6 on #2094) are resolved.",
-    "status": "needs-review"
-  },
-  "intra_handlers.py::and abs(st.y - sy) < COORD_TOLERANCE_FINE::#1": {
-    "note": "Trunk-row entry bow (#1315). Exercised by tests/fixtures/regressions/entry_trunk_row_bow.mmd, which is kept out of the validate=True corpus and the gate-coverage corpus (it exercises the always-on render path only), so no clean corpus fixture takes this arm. The render-path invariant test test_entry_trunk_row_bow_clears_non_consumer covers the drawn detour.",
-    "status": "defensive"
   }
 }
