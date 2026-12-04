@@ -372,6 +372,11 @@ def _layout_single_section(
         flow_horizontal=lanes_run_along_y(section.direction),
         priority_lane_sign=priority_lane_sign,
         contenders=(G, contenders),
+        request_legs=tuple(
+            (r.source, r.skipped)
+            for r in graph.bypass_requests
+            if r.section_id == section.id
+        ),
     )
     # Widen track spacing when multi-line labels need more vertical room
     effective_y_spacing = _multiline_track_spacing(sub, y_spacing)
