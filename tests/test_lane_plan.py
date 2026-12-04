@@ -99,6 +99,7 @@ ROTATION_FIXTURES = [
     ROOT / "examples" / "live" / "pipeline.mmd",
     TOPOLOGIES / "bypass_fan_in_outer_slot.mmd",
     TOPOLOGIES / "merge_right_entry.mmd",
+    ROOT / "tests" / "data" / "canvas_placement" / "f8401577.mmd",
     FIXTURES / "regressions" / "departure_order_carry_replay.mmd",
     TOPOLOGIES / "terminated_exit_lane_compaction.mmd",
     FIXTURES / "regressions" / "departure_order_level_exit_feeder.mmd",
