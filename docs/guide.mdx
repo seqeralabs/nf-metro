@@ -391,6 +391,9 @@ These go at the top of the file, before `graph LR`.
 | `%%metro stroke_scale: <factor>`                                           | Scale track widths and station pills. Bundle spacing, marker clearance, corner radius, and rail pitch scale with them (`1.0` = default)                                                                                                                                                                                                                                                                                               |
 | `%%metro row_align: content\|top`                                          | Section box vertical sizing within a shared grid row: `content` hugs each section's own content, `top` grows shorter row-mates upward so their box tops and header badges sit flush with the tallest section in the row (`content` = default)                                                                                                                                                                                         |
 | `%%metro legend_layout: vertical\|horizontal`                              | Stack the legend entries (`vertical`, default), or lay them out in rows that wrap at the map's width (`horizontal`). See the legend layout notes that follow.                                                                                                                                                                                                                                                                         |
+| `%%metro legend_align: left\|right\|center\|between\|evenly`               | Where the legend entries sit in the room the box leaves: `left`, `right` (each swatch after its label), `center`, or with the spare room shared `between` the entries or `evenly` round them. Unset, entries sit left, or centred under a wider top or bottom logo.                                                                                                                                                                   |
+| `%%metro legend_width: <pixels>`                                           | Legend box width. A `horizontal` legend fills each row with as many entries as fit it. A width too small for the entries or logo grows to the least that holds them (default: auto from the entries).                                                                                                                                                                                                                                 |
+| `%%metro legend_height: <pixels>`                                          | Legend box height. A `vertical` legend fills each column with as many entries as fit it, then starts the next. A height too small grows to the least that holds the entries (default: auto from the entries).                                                                                                                                                                                                                         |
 | `%%metro legend_logo: left\|top\|right\|bottom`                            | Side of the legend entries the logo sits on (`left` = default).                                                                                                                                                                                                                                                                                                                                                                       |
 | `%%metro logo_position: <position>`                                        | Where the logo goes: `legend` (default), `title` (top-left, beside the title), or its own block, placed with the same keywords, `\| canvas`, `\| <dx>,<dy>` and `<x>,<y>` forms as `legend:`. A bare keyword moves the logo clear of sections, routes and the legend.                                                                                                                                                                 |
 | `%%metro legend_logo_gap: <pixels>`                                        | Gap between the logo and the legend entries                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -442,6 +445,10 @@ Leave the path empty to embed the image in the map instead.
 
 **Legend and logo layout.** Three directives arrange the legend and its logo.
 `legend_layout: horizontal` lays the entries out in rows instead of a column, as many to a row as fit the map's width.
+`legend_width:` and `legend_height:` size the legend box, and the entries flow to fit it: a horizontal legend fills each row as far as the width allows, a vertical one each column as far as the height allows.
+The logo's space comes out of the box first, and a box too small for the entries or the logo grows to the least that holds them.
+In rows, each entry takes its own width, so a row wraps only when its entries do not fit.
+`legend_align:` places the entries in the room left over: `left`, `right` (with each swatch after its label), `center`, `between` or `evenly`.
 `legend_logo:` puts the logo `left` (the default), `top`, `right` or `bottom` of the entries.
 `logo_position:` takes the logo out of the legend: `title` draws it top-left with the title beside it, and a `legend:` keyword or `x,y` gives it its own place on the map.
 Like the legend, a logo placed with a bare keyword moves clear of any section, route or legend in its way.
@@ -666,6 +673,9 @@ An unknown or wrong-case value exits with an error, where the directive warns an
 | `legend_min_height:`  | `--legend-min-height`                        | 0                  |
 | `legend_logo_gap:`    | `--legend-logo-gap`                          | auto               |
 | `legend_layout:`      | `--legend-layout`                            | `vertical`         |
+| `legend_align:`       | `--legend-align`                             | left               |
+| `legend_width:`       | `--legend-width`                             | auto               |
+| `legend_height:`      | `--legend-height`                            | auto               |
 | `legend_logo:`        | `--legend-logo`                              | `left`             |
 | `logo_position:`      | `--logo-position`                            | `legend`           |
 | `width:`              | `--width`                                    | auto               |
@@ -738,6 +748,8 @@ The toolbar above the map holds the edit modes.
   The new order holds along the whole run.
 - Drag the legend, or a logo that stands on its own.
   Drag a corner handle of the logo to resize it; a logo in the legend grows the legend with it.
+- Select the legend and drag an edge or corner handle to resize it; its entries flow to fit (`legend_size`).
+  Its panel takes a width and height and an alignment too; a blank one fits the entries, and the panel says when a size too small has grown to fit.
 - Click the legend or the logo for its panel.
   The legend's panel includes or leaves out the logo, and sets the logo's side and the entries' layout.
   The logo's panel sets where it goes and can put it back in the legend.

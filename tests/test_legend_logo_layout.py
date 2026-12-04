@@ -21,6 +21,7 @@ from nf_metro.api import (
 from nf_metro.cli import cli
 from nf_metro.edits import (
     EditsDocument,
+    LegendSizeEdit,
     LogoScaleEdit,
     MoveLogoEdit,
     apply_edits,
@@ -32,6 +33,7 @@ from nf_metro.edits import (
     snapshot_geometry,
 )
 from nf_metro.edits.apply import rebase_and_apply
+from nf_metro.edits.check import check_edits
 from nf_metro.edits.embed import embed_edits
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.render.constants import LEGEND_COLUMN_GAP
@@ -98,19 +100,11 @@ def _layout(plan):
     )
 
 
-def _entry_boxes(plan, layout):
+def _entry_boxes(plan, layout, markers=False):
     """``(x, y, w, h)`` of each line entry's swatch and text."""
-    w = layout.column_pitch - LEGEND_COLUMN_GAP
     lh = plan.theme.legend_line_height
-    return [
-        (
-            layout.entries_left + (i % layout.columns) * layout.column_pitch,
-            layout.text_top + (i // layout.columns) * lh,
-            w,
-            lh,
-        )
-        for i in range(len(layout.rows))
-    ]
+    slots = layout.slots if markers else layout.slots[: len(layout.rows)]
+    return [(s.x, s.top + s.index * lh, s.width, lh) for s in slots]
 
 
 def _overlap(a, b) -> bool:
@@ -277,6 +271,178 @@ def test_a_narrow_map_wraps_a_horizontal_legend_onto_more_rows():
 
 
 # --------------------------------------------------------------------------
+# legend size
+
+# Four lines and a marker key entry, with no logo: five cells to flow.
+FLOW_MAP = "%%metro marker_legend: circle, open | Optional step\n" + MAP.replace(
+    "%%metro logo: nf-core-rnaseq_logo_light.png\n", ""
+)
+
+
+def _flow_graph(*directives: str):
+    head = "".join(f"%%metro {d}\n" for d in directives)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return prepare_graph(head + FLOW_MAP, source_dir=str(EXAMPLES))
+
+
+def _flow_plan(*directives: str):
+    graph = _flow_graph(*directives)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return build_render_plan(graph, resolve_theme(graph, None))
+
+
+def _cells(layout):
+    return [layout.cell(i) for i in range(len(layout.rows) + 1)]
+
+
+def _natural_widths():
+    layout = _layout(_flow_plan("legend_layout: horizontal"))
+    return [slot.width for slot in layout.slots]
+
+
+@pytest.mark.parametrize("per_row", [1, 2, 4, 5])
+def test_a_sized_horizontal_legend_fills_each_row_as_far_as_its_width(per_row):
+    widths = _natural_widths()
+    pad = _flow_plan().theme.legend_padding
+    # Room for exactly the widest run of per_row entries.
+    runs = [
+        sum(widths[i : i + per_row]) + LEGEND_COLUMN_GAP * (per_row - 1)
+        for i in range(0, 5, per_row)
+    ]
+    width = 2 * pad + max(runs) + 0.5
+    plan = _flow_plan("legend_layout: horizontal", f"legend_width: {width}")
+    layout = _layout(plan)
+    assert _cells(layout) == [(i % per_row, i // per_row) for i in range(5)]
+    rows = -(-5 // per_row)
+    theme = plan.theme
+    assert (plan.legend_w, plan.legend_h) == pytest.approx(
+        (width, 2 * pad + rows * theme.legend_line_height)
+    )
+
+
+def test_a_box_as_wide_as_the_entries_holds_them_in_one_row():
+    widths = _natural_widths()
+    pad = _flow_plan().theme.legend_padding
+    exact = 2 * pad + sum(widths) + LEGEND_COLUMN_GAP * 4
+    plan = _flow_plan("legend_layout: horizontal", f"legend_width: {exact}")
+    one_row = _layout(plan)
+    assert {row for _, row in _cells(one_row)} == {0}
+    first, last = one_row.slots[0], one_row.slots[-1]
+    assert first.x - plan.legend_x == pytest.approx(pad)
+    assert plan.legend_x + exact - (last.x + last.width) == pytest.approx(pad)
+    narrower = _layout(
+        _flow_plan("legend_layout: horizontal", f"legend_width: {exact - 1}")
+    )
+    assert _cells(narrower)[-1] == (0, 1)
+
+
+def _row_edges(layout, row):
+    slots = [s for s, (_, r) in zip(layout.slots, layout.grid) if r == row]
+    return slots[0].x, slots[-1].x + slots[-1].width, slots
+
+
+@pytest.mark.parametrize("align", ["left", "right", "center", "between", "evenly"])
+def test_each_alignment_places_a_row_in_its_room(align):
+    widths = _natural_widths()
+    pad = _flow_plan().theme.legend_padding
+    used = sum(widths[:4]) + LEGEND_COLUMN_GAP * 3
+    width = 2 * pad + used + 3  # four to the first row, 3 px over
+    plan = _flow_plan(
+        "legend_layout: horizontal",
+        f"legend_width: {width + 120}",
+        f"legend_align: {align}",
+    )
+    layout = _layout(plan)
+    lo, hi = plan.legend_x + pad, plan.legend_x + plan.legend_w - pad
+    first, last, slots = _row_edges(layout, 0)
+    gaps = [b.x - (a.x + a.width) for a, b in zip(slots, slots[1:])]
+    slack = (hi - lo) - used
+    expected = {
+        "left": (lo, lo + used, LEGEND_COLUMN_GAP),
+        "right": (hi - used, hi, LEGEND_COLUMN_GAP),
+        "center": (lo + slack / 2, hi - slack / 2, LEGEND_COLUMN_GAP),
+        "between": (lo, hi, LEGEND_COLUMN_GAP + slack / 3),
+        "evenly": (lo + slack / 5, hi - slack / 5, LEGEND_COLUMN_GAP + slack / 5),
+    }[align]
+    assert (first, last) == pytest.approx(expected[:2])
+    assert gaps == pytest.approx([expected[2]] * 3)
+    assert layout.end == (align == "right")
+
+
+def test_a_right_aligned_legend_draws_each_swatch_after_its_label():
+    plan = _flow_plan("legend_align: right", "legend_width: 600")
+    layout = _layout(plan)
+    svg = emit_render_plan(plan)
+    right = plan.legend_x + plan.legend_w - plan.theme.legend_padding
+    assert all(s.x + s.width == pytest.approx(right) for s in layout.slots)
+    texts = re.findall(r'<text[^>]*text-anchor="end"[^>]*>([^<]*)</text>', svg)
+    assert {"DNA alignment", "Optional step"} <= set(texts)
+
+
+def test_an_unset_alignment_centres_entries_under_a_wider_logo():
+    plan = _plan("legend_logo: top", "logo_scale: 3")
+    layout = _layout(plan)
+    lo = plan.legend_x + plan.theme.legend_padding
+    hi = plan.legend_x + plan.legend_w - plan.theme.legend_padding
+    left = min(s.x for s in layout.slots)
+    right = max(s.x + s.width for s in layout.slots)
+    assert left - lo == pytest.approx(hi - right) and left > lo + 1
+
+
+@pytest.mark.parametrize("per_column", [4, 3, 2, 1])
+def test_a_sized_vertical_legend_fills_each_column_as_far_as_its_height(per_column):
+    theme = _flow_plan().theme
+    pad, lh = theme.legend_padding, theme.legend_line_height
+    height = 2 * pad + per_column * lh + 1
+    plan = _flow_plan(f"legend_height: {height}")
+    layout = _layout(plan)
+    assert _cells(layout) == [divmod(i, per_column) for i in range(5)]
+    assert plan.legend_h == pytest.approx(height)
+
+
+def test_a_vertical_legend_tall_enough_stays_stacked():
+    natural = _flow_plan()
+    plan = _flow_plan(f"legend_height: {natural.legend_h + 40}", "legend_width: 900")
+    layout = _layout(plan)
+    assert layout.columns == 1
+    assert layout.slots[-1].top > layout.slots[0].top
+    assert (plan.legend_w, plan.legend_h) == pytest.approx((900, natural.legend_h + 40))
+
+
+def test_a_legend_size_too_small_grows_to_the_least_that_fits():
+    horizontal = _flow_plan("legend_layout: horizontal", "legend_width: 10")
+    widest = _layout(_flow_plan("legend_layout: horizontal", "legend_width: 1"))
+    assert _layout(horizontal).columns == 1
+    assert horizontal.legend_w == pytest.approx(widest.width) and widest.width > 10
+    vertical = _flow_plan("legend_height: 10")
+    theme = vertical.theme
+    assert {row for _, row in _cells(_layout(vertical))} == {0}
+    assert vertical.legend_h == pytest.approx(
+        2 * theme.legend_padding + theme.legend_line_height
+    )
+
+
+@pytest.mark.parametrize("side", ["left", "top", "right", "bottom"])
+@pytest.mark.parametrize("size", [(10, 10), (1400, 300)], ids=["small", "large"])
+def test_a_sized_legend_keeps_its_logo_inside_and_clear(side, size):
+    plan = _plan(
+        f"legend_logo: {side}",
+        "legend_layout: horizontal",
+        f"legend_width: {size[0]}",
+        f"legend_height: {size[1]}",
+    )
+    layout = _layout(plan)
+    box = _legend_box(plan)
+    assert plan.legend_w >= size[0] and plan.legend_h >= size[1]
+    assert _inside(layout.logo, box)
+    for entry in _entry_boxes(plan, layout):
+        assert _inside(entry, box)
+        assert not _overlap(entry, layout.logo)
+
+
+# --------------------------------------------------------------------------
 # standalone logo
 
 
@@ -322,7 +488,11 @@ def test_a_title_logo_takes_the_title_band_and_leaves_the_legend():
 
 @pytest.mark.parametrize(
     "edit",
-    [MoveLogoEdit("logo", (1.0, 2.0), (3.0, 4.0)), LogoScaleEdit("logo", 1.0, 1.5)],
+    [
+        MoveLogoEdit("logo", (1.0, 2.0), (3.0, 4.0)),
+        LogoScaleEdit("logo", 1.0, 1.5),
+        LegendSizeEdit("legend", (300.0, 72.0), (600.0, None)),
+    ],
     ids=lambda e: e.op,
 )
 def test_each_logo_edit_round_trips_through_json(edit):
@@ -426,6 +596,83 @@ def test_a_rebased_logo_move_keeps_the_users_offset():
     edited, report = rebase_and_apply(plan, [stale])
     assert report.drifted and not report.skipped
     assert (edited.logo_x, edited.logo_y) == pytest.approx((engine[0] + 10, engine[1]))
+
+
+def test_widening_the_legend_by_hand_flows_it_into_one_row():
+    graph = _flow_graph("legend_layout: horizontal")
+    plan = editable_engine_plan(graph, resolve_theme(graph, None))
+    narrow = render_editable(
+        plan, [], [{"op": "legend_size", "legend": "legend", "after": [1, None]}]
+    )
+    wide = render_editable(
+        plan,
+        narrow["edits"],
+        [{"op": "legend_size", "legend": "legend", "after": [2000, None]}],
+    )
+    assert wide["gesture_errors"] == []
+    assert wide["edits"] == [
+        {
+            "op": "legend_size",
+            "legend": "legend",
+            "before": [round(plan.legend_w, 2), round(plan.legend_h, 2)],
+            "after": [2000.0, None],
+        }
+    ]
+    theme = plan.theme
+    one_row = 2 * theme.legend_padding + theme.legend_line_height
+    assert narrow["geometry"]["legends"]["legend"]["h"] > one_row
+    assert wide["geometry"]["legends"]["legend"] == {
+        "x": round(plan.legend_x, 2),
+        "y": round(plan.legend_y, 2),
+        "w": 2000.0,
+        "h": one_row,
+        "size": [2000.0, None],
+    }
+
+
+def test_a_legend_size_survives_the_maps_edits_line_and_compaction():
+    plan = _engine()
+    edits = fold_edit(
+        plan, (), {"op": "legend_size", "legend": "legend", "after": [700, None]}
+    )
+    source = embed_edits(MAP, edits, __version__)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(source, source_dir=str(EXAMPLES))
+    assert graph.hand_edits == edits
+    assert compact_edits(plan, edits) == edits
+
+
+def test_a_rebased_legend_size_keeps_the_users_size():
+    plan = _engine("legend_logo: top")
+    stale = LegendSizeEdit("legend", (100.0, 50.0), (900.0, None))
+    edited, report = rebase_and_apply(plan, [stale])
+    assert report.drifted and not report.skipped
+    assert (edited.legend_w, edited.graph.legend_width) == pytest.approx((900, 900))
+
+
+def test_check_edits_measures_a_legend_size():
+    plan = _engine()
+    result = render_editable(
+        plan, [], [{"op": "legend_size", "legend": "legend", "after": [900, None]}]
+    )
+    doc = EditsDocument.from_json(
+        {
+            "format": "nf-metro-edits",
+            "version": 1,
+            "nf_metro_version": __version__,
+            "source": MAP,
+            "render_options": {},
+            "baseline": result["baseline"],
+            "edits": result["edits"],
+            "result": result["geometry"],
+        }
+    )
+    jsonschema.validate(json.loads(doc.dumps()), edits_schema())
+    [unmet] = check_edits(doc, plan)
+    [met] = check_edits(doc, _engine("legend_width: 900"))
+    assert unmet.distance == pytest.approx(900 - plan.legend_w) and not unmet.satisfied
+    assert met.distance == pytest.approx(0) and met.satisfied
 
 
 def test_a_document_with_logo_edits_validates_against_the_schema():

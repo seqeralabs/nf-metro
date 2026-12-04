@@ -81,6 +81,27 @@
       "minItems": 2,
       "maxItems": 2
     },
+    "size": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    },
     "polyline": {
       "type": "array",
       "items": {
@@ -261,6 +282,30 @@
             },
             "after": {
               "$ref": "#/$defs/point"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "legend",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "legend_size"
+            },
+            "legend": {
+              "const": "legend"
+            },
+            "before": {
+              "$ref": "#/$defs/size"
+            },
+            "after": {
+              "$ref": "#/$defs/size"
             }
           },
           "additionalProperties": false

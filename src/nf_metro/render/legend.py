@@ -4,6 +4,7 @@ from __future__ import annotations
 
 __all__ = [
     "LegendLayout",
+    "LegendSlot",
     "compute_legend_dimensions",
     "legend_layout",
     "logo_image_kwargs",
@@ -260,28 +261,135 @@ def _scale_logo_to_width(
 
 
 @dataclass(frozen=True)
+class LegendSlot:
+    """Where one key entry sits: its left edge and width, and its centre
+    ``top + index * line_height + line_height / 2``."""
+
+    x: float
+    top: float
+    index: int
+    width: float
+
+
+@dataclass(frozen=True)
 class LegendLayout:
     """Where a legend drawn with its top-left at ``(x, y)`` puts everything.
 
-    Entry ``i`` of a key sits in column ``i % columns`` and row
-    ``i // columns``; columns are ``column_pitch`` apart.  Marker key entry
-    ``i`` takes cell ``marker_offset + i`` of the grid from ``marker_top``.
+    ``slots`` holds the line entries, then the marker key entries, in order;
+    ``grid`` gives each one's ``(column, row)``.  ``end`` puts each swatch
+    after its label, for a legend aligned right.
     """
 
     width: float
     height: float
     logo: tuple[float, float, float, float] | None
-    entries_left: float
-    text_top: float
-    columns: int
-    column_pitch: float
-    marker_top: float
     rows: list[_LegendRow]
-    marker_offset: int = 0
+    slots: tuple[LegendSlot, ...]
+    grid: tuple[tuple[int, int], ...]
+    end: bool = False
+
+    @property
+    def columns(self) -> int:
+        return max(column for column, _ in self.grid) + 1
+
+    def cell(self, i: int) -> tuple[int, int]:
+        """``(column, row)`` of entry ``i``."""
+        return self.grid[i]
 
 
-def _grid_rows(count: int, columns: int) -> int:
-    return -(-count // columns)
+def _offsets(widths: list[float], room: float, align: str) -> list[float]:
+    """Each item's start along a run *room* long, items *widths* long with
+    ``LEGEND_COLUMN_GAP`` between them, placed as *align* says."""
+    gap = LEGEND_COLUMN_GAP
+    slack = room - (sum(widths) + gap * (len(widths) - 1))
+    first, step = 0.0, gap
+    if align == "right":
+        first = slack
+    elif align == "center":
+        first = slack / 2
+    elif align == "between" and len(widths) > 1:
+        step = gap + slack / (len(widths) - 1)
+    elif align == "evenly":
+        first = slack / (len(widths) + 1)
+        step = gap + first
+    offsets = []
+    for width in widths:
+        offsets.append(first)
+        first += width + step
+    return offsets
+
+
+def _packed(widths: list[float], room: float) -> list[list[int]]:
+    """Entries in rows, each filled left to right as far as *room* allows."""
+    rows: list[list[int]] = []
+    used = 0.0
+    for i, width in enumerate(widths):
+        if rows and used + LEGEND_COLUMN_GAP + width <= room + 1e-6:
+            rows[-1].append(i)
+            used += LEGEND_COLUMN_GAP + width
+        else:
+            rows.append([i])
+            used = width
+    return rows
+
+
+def _balanced(widths: list[float], count: int) -> list[list[int]]:
+    """The narrowest packing of *widths* into at most *count* rows."""
+    n = len(widths)
+    spans = sorted(
+        {
+            sum(widths[i : j + 1]) + LEGEND_COLUMN_GAP * (j - i)
+            for i in range(n)
+            for j in range(i, n)
+        }
+    )
+    return next(
+        packed
+        for room in spans
+        if room >= max(widths) and len(packed := _packed(widths, room)) <= count
+    )
+
+
+def _slots(
+    groups: list[list[int]] | None,
+    across: bool,
+    natural: list[float],
+    group_w: list[float],
+    run: tuple[float, float],
+    align: str,
+    tops: tuple[float, float],
+    lines: int,
+) -> tuple[tuple[LegendSlot, ...], tuple[tuple[int, int], ...]]:
+    """Each entry's slot and ``(column, row)``, for :func:`legend_layout`.
+
+    *run* is the left edge and length the entries take; *tops* the tops of
+    the line block and of a stacked marker key.
+    """
+    left, room = run
+    text_top, marker_top = tops
+    count = len(natural)
+    slots: list[LegendSlot] = [LegendSlot(0.0, 0.0, 0, 0.0)] * count
+    grid: list[tuple[int, int]] = [(0, 0)] * count
+    if across and groups is not None:
+        for r, g in enumerate(groups):
+            widths = [natural[i] for i in g]
+            offsets = _offsets(widths, room, align)
+            for k, (i, offset, w) in enumerate(zip(g, offsets, widths)):
+                slots[i] = LegendSlot(left + offset, text_top, r, w)
+                grid[i] = (k, r)
+        return tuple(slots), tuple(grid)
+    columns = [list(range(count))] if groups is None else groups
+    for c, (g, start) in enumerate(zip(columns, _offsets(group_w, room, align))):
+        for k, i in enumerate(g):
+            # Aligned right, an entry ends at its column's right edge.
+            w = natural[i] if align == "right" else group_w[c]
+            x = left + start + (group_w[c] - w)
+            if groups is None and i >= lines:
+                slots[i] = LegendSlot(x, marker_top, i - lines, w)
+            else:
+                slots[i] = LegendSlot(x, text_top, k, w)
+            grid[i] = (c, k)
+    return tuple(slots), tuple(grid)
 
 
 def legend_layout(
@@ -296,8 +404,16 @@ def legend_layout(
     """Lay out the legend box, or None when it has no entries.
 
     ``logo_size`` is the logo's unscaled ``(width, height)`` when it sits in the
-    legend. A horizontal legend fills rows left to right, as many columns as
-    keep the box within ``wrap`` px.
+    legend. A horizontal legend packs its entries into rows at their own
+    widths, in as few rows as keep the box within ``wrap`` px, and those rows
+    as even as they can be.
+
+    A set ``legend_width`` or ``legend_height`` sizes the box instead: a
+    horizontal legend fills each row as far as the width allows, a vertical
+    one each column as far as the height allows, and a size too small for
+    the entries or the logo grows to the least that holds them.
+    ``legend_align`` places the entries in the room they leave; unset, they
+    sit left, or centred under or over a wider logo.
     """
     if not graph.lines:
         return None
@@ -316,24 +432,45 @@ def legend_layout(
         DEFAULT_TEXT_METRICS.reserve_width(label, style, TextRole.LEGEND_ENTRY)
         for label in labels
     )
-    pitch = text_offset + max_text_width + LEGEND_COLUMN_GAP
+    natural = [
+        text_offset + DEFAULT_TEXT_METRICS.advance(label, style, TextRole.LEGEND_ENTRY)
+        for label in labels
+    ]
     side = graph.legend_logo if logo_size else "left"
     logo_gap = _logo_gap(graph) if logo_size else 0.0
-    # A horizontal legend runs its marker key on in the lines' rows.
-    inline = graph.legend_layout == "horizontal"
-    cells = len(rows) + len(graph.marker_legend) if inline else len(rows)
+    horizontal = graph.legend_layout == "horizontal"
+    width_req, height_req = graph.legend_width, graph.legend_height
+    count, lines = len(labels), len(rows)
+    markers = count - lines
 
-    def arrange(columns: int) -> LegendLayout:
-        line_block_h = _grid_rows(cells, columns) * line_height
-        marker_block_h = (
-            LEGEND_MARKER_GAP
-            + _grid_rows(len(graph.marker_legend), columns) * line_height
-            if graph.marker_legend and not inline
-            else 0.0
-        )
+    def arrange(groups: list[list[int]] | None, across: bool = False) -> LegendLayout:
+        """The box for *groups* of entries: rows when *across*, else columns;
+        None is the classic stack, the marker key below the lines."""
+        if groups is None:
+            line_block_h = lines * line_height
+            marker_block_h = (
+                LEGEND_MARKER_GAP + markers * line_height if markers else 0.0
+            )
+            group_w = [text_offset + max_text_width]
+            entries_w = group_w[0]
+        elif across:
+            line_block_h = len(groups) * line_height
+            marker_block_h = 0.0
+            group_w = [
+                sum(natural[i] for i in g) + LEGEND_COLUMN_GAP * (len(g) - 1)
+                for g in groups
+            ]
+            entries_w = max(group_w)
+        else:
+            line_block_h = max(len(g) for g in groups) * line_height
+            marker_block_h = 0.0
+            group_w = [max(natural[i] for i in g) for g in groups]
+            entries_w = sum(group_w) + LEGEND_COLUMN_GAP * (len(groups) - 1)
         text_block_h = max(line_block_h + marker_block_h, graph.legend_min_height)
-        extra = (columns - 1) * pitch
-        entries_w = text_offset + max_text_width + extra
+        # The natural sizes keep their own sums, so an unsized legend's
+        # floats, and its render, stay exactly as before.
+        fill_w = (width_req or 0.0) - padding * 2
+        fill_h = (height_req or 0.0) - padding * 2
         logo_w = logo_h = 0.0
         if logo_size and side in ("left", "right"):
             logo_w, logo_h = _scale_logo_to_content(
@@ -343,10 +480,17 @@ def legend_layout(
             logo_w, logo_h = _scale_logo_to_width(
                 logo_size, entries_w, graph.logo_scale
             )
+        room = entries_w
         if side in ("left", "right"):
-            content_h = max(text_block_h, logo_h)
-            width = padding * 2 + logo_w + logo_gap + text_offset + max_text_width
-            width += extra
+            content_h = max(text_block_h, logo_h, fill_h)
+            if groups is None:
+                natural_w = (
+                    padding * 2 + logo_w + logo_gap + text_offset + max_text_width
+                )
+            else:
+                natural_w = padding * 2 + logo_w + logo_gap + entries_w
+            width = max(natural_w, width_req or 0.0)
+            room += width - natural_w
             height = padding * 2 + content_h
             text_top = y + padding + (content_h - text_block_h) / 2
             logo_y = y + padding + (content_h - logo_h) / 2
@@ -355,50 +499,78 @@ def legend_layout(
                 entries_left = x + padding + (logo_w + logo_gap if logo_size else 0.0)
             else:
                 entries_left = x + padding
-                logo_x = entries_left + entries_w + logo_gap
+                logo_x = entries_left + entries_w + logo_gap + (width - natural_w)
         else:
-            inner_w = max(entries_w, logo_w)
+            inner_w = max(entries_w, logo_w, fill_w)
             width = padding * 2 + inner_w
-            height = padding * 2 + logo_h + logo_gap + text_block_h
-            entries_left = x + padding + (inner_w - entries_w) / 2
+            natural_h = padding * 2 + logo_h + logo_gap + text_block_h
+            height = max(natural_h, height_req or 0.0)
+            if graph.legend_align is None:
+                entries_left = x + padding + (inner_w - entries_w) / 2
+            else:
+                entries_left, room = x + padding, inner_w
             logo_x = x + padding + (inner_w - logo_w) / 2
+            top = y + padding + (height - natural_h) / 2
             if side == "top":
-                logo_y = y + padding
+                logo_y = top
                 text_top = logo_y + logo_h + logo_gap
             else:
-                text_top = y + padding
+                text_top = top
                 logo_y = text_top + text_block_h + logo_gap
+        align = graph.legend_align or "left"
+        marker_top = text_top + line_block_h + LEGEND_MARKER_GAP
+        slots, grid = _slots(
+            groups,
+            across,
+            natural,
+            group_w,
+            (entries_left, room),
+            align,
+            (text_top, marker_top),
+            lines,
+        )
         return LegendLayout(
             width=width,
             height=height,
             logo=(logo_x, logo_y, logo_w, logo_h) if logo_size else None,
-            entries_left=entries_left,
-            text_top=text_top,
-            columns=columns,
-            column_pitch=pitch,
-            marker_top=text_top
-            if inline
-            else text_top + line_block_h + LEGEND_MARKER_GAP,
             rows=rows,
-            marker_offset=len(rows) if inline else 0,
+            slots=tuple(slots),
+            grid=tuple(grid),
+            end=align == "right",
         )
 
-    if not inline:
-        return arrange(1)
-    fitted = next(
-        (
-            layout
-            for columns in range(cells, 0, -1)
-            if wrap is None or (layout := arrange(columns)).width <= wrap
-        ),
-        None,
-    )
-    if fitted is None:
-        return arrange(1)
-    # As few columns as keep the same number of rows, so the last row is
-    # not left nearly empty.
-    rows_needed = _grid_rows(cells, fitted.columns)
-    return arrange(_grid_rows(cells, rows_needed))
+    if horizontal and width_req is not None:
+        # Each row as full as the width allows, beside a logo as tall as the
+        # rows it would take.
+        for most in range(1, count + 1):
+            room = width_req - padding * 2
+            if logo_size and side in ("left", "right"):
+                text_block_h = max(most * line_height, graph.legend_min_height)
+                logo_w = _scale_logo_to_content(
+                    logo_size, text_block_h, graph.logo_scale
+                )[0]
+                room -= logo_w + logo_gap
+            packed = _packed(natural, room)
+            if len(packed) <= most:
+                return arrange(packed, True)
+    if not horizontal and height_req is not None:
+        if arrange(None).height <= height_req:
+            return arrange(None)
+        for per_column in range(count - 1, 0, -1):
+            columns = [
+                list(range(i, min(i + per_column, count)))
+                for i in range(0, count, per_column)
+            ]
+            flowed = arrange(columns)
+            if flowed.height <= height_req or per_column == 1:
+                return flowed
+    if not horizontal:
+        return arrange(None)
+    for most in range(1, count + 1):
+        layout = arrange(_balanced(natural, most), True)
+        if wrap is None or layout.width <= wrap or most == count:
+            return layout
+    raise AssertionError("unreachable")
 
 
 def compute_legend_dimensions(
@@ -551,7 +723,6 @@ def render_legend(
 
     line_height = theme.legend_line_height
     swatch_width = theme.legend_swatch_width
-    text_offset = swatch_width + LEGEND_TEXT_GAP
 
     frame: dict[str, object] = {}
     if theme.legend_stroke and theme.legend_stroke_width:
@@ -626,12 +797,9 @@ def render_legend(
                 )
             )
 
-    for i, row in enumerate(layout.rows):
-        left = layout.entries_left + (i % layout.columns) * layout.column_pitch
-        entry_y = (
-            layout.text_top + (i // layout.columns) * line_height + line_height / 2
-        )
-
+    for slot, row in zip(layout.slots, layout.rows):
+        entry_y = slot.top + slot.index * line_height + line_height / 2
+        left = _swatch_left(layout, slot, swatch_width)
         _render_swatch(
             d,
             row,
@@ -641,22 +809,33 @@ def render_legend(
             swatch_width,
             inactive_line_ids,
         )
-
-        d.append(
-            draw.Text(
-                row.label,
-                theme.legend_font_size,
-                left + text_offset,
-                entry_y,
-                fill=theme.legend_text_color,
-                font_family=theme.label_font_family,
-                dy=TEXT_VCENTER_DY,
-                class_=_ns("nf-metro-legend-text"),
-            )
-        )
+        d.append(_entry_text(row.label, layout, slot, theme, entry_y))
 
     if graph.marker_legend:
-        _render_marker_key(d, graph, theme, layout, text_offset, line_height)
+        _render_marker_key(d, graph, theme, layout, line_height)
+
+
+def _swatch_left(layout: LegendLayout, slot: LegendSlot, swatch_width: float) -> float:
+    return slot.x + slot.width - swatch_width if layout.end else slot.x
+
+
+def _entry_text(
+    label: str, layout: LegendLayout, slot: LegendSlot, theme: Theme, entry_y: float
+) -> draw.Text:
+    """An entry's label: after its swatch, or ending before it when aligned right."""
+    text_offset = theme.legend_swatch_width + LEGEND_TEXT_GAP
+    anchor = {"text_anchor": "end"} if layout.end else {}
+    return draw.Text(
+        label,
+        theme.legend_font_size,
+        slot.x + slot.width - text_offset if layout.end else slot.x + text_offset,
+        entry_y,
+        fill=theme.legend_text_color,
+        font_family=theme.label_font_family,
+        dy=TEXT_VCENTER_DY,
+        class_=_ns("nf-metro-legend-text"),
+        **anchor,
+    )
 
 
 def _render_marker_key(
@@ -664,19 +843,17 @@ def _render_marker_key(
     graph: MetroGraph,
     theme: Theme,
     layout: LegendLayout,
-    text_offset: float,
     line_height: float,
 ) -> None:
     """Render the marker shape/fill key, below the line entries or inline after them."""
     r = LEGEND_MARKER_RADIUS
     stroke = theme.marker_stroke
     stroke_cls = _ns("nf-metro-marker-stroke")
-    for i, entry in enumerate(graph.marker_legend, start=layout.marker_offset):
-        left_x = layout.entries_left + (i % layout.columns) * layout.column_pitch
+    slots = layout.slots[len(layout.rows) :]
+    for slot, entry in zip(slots, graph.marker_legend):
+        left_x = _swatch_left(layout, slot, theme.legend_swatch_width)
         swatch_cx = left_x + theme.legend_swatch_width / 2
-        entry_y = (
-            layout.marker_top + (i // layout.columns) * line_height + line_height / 2
-        )
+        entry_y = slot.top + slot.index * line_height + line_height / 2
         fill = marker_fill_color(entry.style.fill, theme)
         if entry.style.shape == MARKER_SHAPE_CIRCLE:
             d.append(
@@ -711,15 +888,4 @@ def _render_marker_key(
                     class_=stroke_cls,
                 )
             )
-        d.append(
-            draw.Text(
-                entry.caption,
-                theme.legend_font_size,
-                left_x + text_offset,
-                entry_y,
-                fill=theme.legend_text_color,
-                font_family=theme.label_font_family,
-                dy=TEXT_VCENTER_DY,
-                class_=_ns("nf-metro-legend-text"),
-            )
-        )
+        d.append(_entry_text(entry.caption, layout, slot, theme, entry_y))

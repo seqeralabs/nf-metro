@@ -36,6 +36,7 @@ from nf_metro.edits.model import (
     EditsFormatError,
     FitCanvasEdit,
     LabelSideEdit,
+    LegendSizeEdit,
     LogoScaleEdit,
     MoveJunctionEdit,
     MoveLegendEdit,
@@ -51,6 +52,7 @@ from nf_metro.edits.model import (
     points_close,
     polylines_close,
     round_coord,
+    sizes_close,
 )
 from nf_metro.edits.rules import (
     MIN_TURN_ROOM,
@@ -193,6 +195,7 @@ class _Working:
         self.logo_wh: Point = (plan.logo_w, plan.logo_h)
         self.logo_free = plan.logo_free
         self.logo_factor = float(graph.logo_scale)
+        self.legend_size_req = (graph.legend_width, graph.legend_height)
         self.group_bands = list(plan.group_bands)
         # How far each route has been translated whole, so a route that only
         # moved keeps the engine's shape and is not reshaped by the rules.
@@ -732,12 +735,43 @@ class _Working:
             ratio = edit.after / engine
             self.logo_wh = (plan.logo_w * ratio, plan.logo_h * ratio)
         else:
-            self.legend_wh = compute_legend_dimensions(
-                cast(Any, with_fields(plan.graph, logo_scale=edit.after)),
-                cast(Any, plan.theme),
-                logo_size=plan.legend_logo_size,
-                wrap=plan.legend_wrap,
-            )
+            self.relayout_legend()
+
+    def legend_size(self, edit: LegendSizeEdit, report: _Report) -> None:
+        plan = self.plan
+        if not plan.show_legend:
+            report.skip(edit, "this map draws no legend")
+            return
+        engine = (plan.legend_w, plan.legend_h)
+        report.applied_or_drifted(
+            edit, not sizes_close(edit.before, engine, DRIFT_TOLERANCE)
+        )
+        graph: Any = plan.graph
+        w, h = edit.after
+        self.legend_size_req = (
+            graph.legend_width if w is None else w,
+            graph.legend_height if h is None else h,
+        )
+        self.relayout_legend()
+
+    def legend_overrides(self) -> dict[str, Any]:
+        """The graph fields the logo and legend edits change."""
+        graph: Any = self.plan.graph
+        wanted = {
+            "logo_scale": self.logo_factor,
+            "legend_width": self.legend_size_req[0],
+            "legend_height": self.legend_size_req[1],
+        }
+        return {k: v for k, v in wanted.items() if getattr(graph, k) != v}
+
+    def relayout_legend(self) -> None:
+        plan = self.plan
+        self.legend_wh = compute_legend_dimensions(
+            cast(Any, with_fields(plan.graph, **self.legend_overrides())),
+            cast(Any, plan.theme),
+            logo_size=plan.legend_logo_size,
+            wrap=plan.legend_wrap,
+        )
 
     def logo_fields(self, origin: Point) -> dict[str, Any]:
         """The plan's logo and title fields once the edits are applied.
@@ -2102,8 +2136,8 @@ def _apply(
     work.clear_legend(changeset)
 
     graph = work.frozen_graph()
-    if work.logo_factor != plan.graph.logo_scale:
-        graph = with_fields(graph, logo_scale=work.logo_factor)
+    if overrides := work.legend_overrides():
+        graph = with_fields(graph, **overrides)
     polylines = tuple(tuple(points) for points in work.polylines)
     radii = tuple(work.radii)
     window = _window(plan, work)
@@ -2609,6 +2643,8 @@ def _same_value(edit: Edit, engine: Any) -> bool:
         return not isinstance(edit.before, Box) or bool(engine.close_to(edit.before))
     if isinstance(edit, LogoScaleEdit):
         return abs(engine - edit.before) <= SCALE_TOLERANCE
+    if isinstance(edit, LegendSizeEdit):
+        return sizes_close(engine, edit.before)
     return points_close(engine, edit.before)
 
 
@@ -2636,7 +2672,7 @@ def _rebased(plan: RenderPlan, edit: Edit, engine: Any) -> Edit:
         return replace(
             edit, before=tuple(engine), after=_merged_lane_order(engine, edit.after)
         )
-    if isinstance(edit, LabelSideEdit):
+    if isinstance(edit, (LabelSideEdit, LegendSizeEdit)):
         return replace(edit, before=engine)
     if isinstance(edit, FitCanvasEdit):
         return replace(edit, before=engine) if isinstance(edit.after, Box) else edit
@@ -2668,6 +2704,7 @@ _COMPACT_ORDER = (
     BundleOrderEdit.OP,
     SectionBboxEdit.OP,
     MoveLegendEdit.OP,
+    LegendSizeEdit.OP,
     MoveLogoEdit.OP,
     LogoScaleEdit.OP,
     MoveSectionEdit.OP,
@@ -2676,7 +2713,13 @@ _COMPACT_ORDER = (
 # Coordinates within this (px) count as the same drawing.
 _COMPACT_TOLERANCE = 0.6
 _UNREPEATED_OPS = frozenset(
-    {LabelSideEdit.OP, MoveLegendEdit.OP, MoveLogoEdit.OP, LogoScaleEdit.OP}
+    {
+        LabelSideEdit.OP,
+        MoveLegendEdit.OP,
+        LegendSizeEdit.OP,
+        MoveLogoEdit.OP,
+        LogoScaleEdit.OP,
+    }
 )
 
 
@@ -2689,8 +2732,8 @@ def compact_edits(plan: RenderPlan, edits: Iterable[Edit]) -> tuple[Edit, ...]:
     there, a section move its nodes' own moves outweigh.  An edit the plan
     skips or finds drifted is kept: it draws nothing here only because its
     target is missing or moved, and it may draw again on another layout.  A
-    label flip, legend or logo move or logo resize is kept too, since no other
-    edit draws it.
+    label flip, legend or logo move or resize is kept too, since no other edit
+    draws it.
     *edits* must already sit on *plan*.
     """
     changeset = _canonical(plan, edits)

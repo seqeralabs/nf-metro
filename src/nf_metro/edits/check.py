@@ -22,6 +22,7 @@ from nf_metro.edits.model import (
     EditsDocument,
     FitCanvasEdit,
     LabelSideEdit,
+    LegendSizeEdit,
     LogoScaleEdit,
     Point,
     RouteShapeEdit,
@@ -44,7 +45,8 @@ class EditCheck:
 
     ``distance`` is how far the engine's target is from the user's ``after``
     (in px, for a bundle the number of lanes out of place, for a logo scale
-    the difference in scale);
+    the difference in scale, for a legend size the larger difference of the
+    sides it sets);
     ``baseline_distance`` is how far it was when the user made the edit (from
     ``before``).  ``None`` distance means the target is missing from the map.
     """
@@ -102,6 +104,12 @@ def _distance(edit: Edit, current: Any, wanted: Any) -> float:
         return polyline_distance(current, wanted)
     if isinstance(edit, LogoScaleEdit):
         return abs(current - wanted)
+    if isinstance(edit, LegendSizeEdit):
+        pairs = zip(current, wanted)
+        return max(
+            (abs(c - w) for c, w in pairs if c is not None and w is not None),
+            default=0.0,
+        )
     return math.dist(current, wanted)
 
 

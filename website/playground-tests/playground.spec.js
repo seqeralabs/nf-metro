@@ -2088,6 +2088,55 @@ test("dragging a section border in free edit resizes it at any zoom", async () =
   await page.evaluate(() => window.__nfMetro.resetEdits());
 });
 
+test("dragging the legend's edge wider flows its entries into one row", async () => {
+  await loadFreeMap(
+    FREE_MAP.replace("A | #f00", "Alignment of the reads | #f00")
+      .replace("B | #0af", "Base quality recalibration | #0af")
+      .replace(
+        "graph LR",
+        "%%metro marker_legend: circle, open | Optional step\n" +
+          "%%metro legend_layout: horizontal\ngraph LR",
+      ),
+  );
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  const textRows = () =>
+    page.evaluate(
+      () =>
+        new Set(
+          [...document.querySelectorAll('#preview [class*="legend-text"]')].map(
+            (t) => t.getAttribute("y"),
+          ),
+        ).size,
+    );
+  expect(await textRows()).toBeGreaterThan(1);
+  await page.locator('#nfm-overlay [data-h="legend"]').click();
+  const handle = page.locator(
+    '#nfm-overlay [data-h="legend-resize"][data-edge="e"]',
+  );
+  // Two more entries' width (about 520 map units) must fit in the pane.
+  const pane = await page.locator("#preview").boundingBox();
+  let hb = await handle.boundingBox();
+  while (hb.x + 600 * (await previewScale()).scale > pane.x + pane.width) {
+    await page.locator("#zoom-out").click();
+    hb = await handle.boundingBox();
+  }
+  const x = hb.x + hb.width / 2;
+  const y = hb.y + hb.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 600 * (await previewScale()).scale, y, {
+    steps: 10,
+  });
+  await page.mouse.up();
+  await expect.poll(textRows).toBe(1);
+  const [edit] = await edits();
+  expect(edit.op).toBe("legend_size");
+  expect(edit.after[1]).toBeNull();
+  await page.locator("#zoom-fit").click();
+  await page.locator('.mode-btn[data-mode="select"]').click();
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+});
+
 test("a resized section edge meets another section's edge off its snap grid", async () => {
   await loadFreeMap(
     FREE_MAP.replace("graph LR", "%%metro grid: s2 | 0,1\ngraph LR"),
@@ -2450,6 +2499,8 @@ test("the legend and logo panels write the legend and logo directives", async ()
   await expect.poll(getValue).toContain("%%metro legend_logo: top");
   await row("Entries").locator("select").selectOption("horizontal");
   await expect.poll(getValue).toContain("%%metro legend_layout: horizontal");
+  await row("Align").locator("select").selectOption("between");
+  await expect.poll(getValue).toContain("%%metro legend_align: between");
 
   await page.getByLabel("Include logo").uncheck();
   await expect.poll(getValue).toContain("%%metro logo_position: title");

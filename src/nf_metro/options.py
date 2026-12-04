@@ -330,6 +330,25 @@ LAYOUT_OPTIONS: tuple[LayoutOption, ...] = (
         help="Stack the legend entries, or lay them out in rows.",
     ),
     LayoutOption(
+        name="legend_align",
+        kind="choice",
+        choices=("left", "right", "center", "between", "evenly"),
+        help="Where the legend entries sit in the box: left, right, center, "
+        "or with the spare room shared between them or evenly around them.",
+    ),
+    LayoutOption(
+        name="legend_width",
+        kind="float",
+        sign="positive",
+        help="Legend box width in px; the entries flow to fit it.",
+    ),
+    LayoutOption(
+        name="legend_height",
+        kind="float",
+        sign="positive",
+        help="Legend box height in px; the entries flow to fit it.",
+    ),
+    LayoutOption(
         name="logo_position",
         kind="str",
         validate=parse_logo_position,

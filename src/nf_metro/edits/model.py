@@ -26,6 +26,7 @@ VERSION = 1
 NO_OP_TOLERANCE = 0.01
 
 Point: TypeAlias = tuple[float, float]
+Size: TypeAlias = tuple[float | None, float | None]
 
 
 class EditsFormatError(ValueError):
@@ -276,6 +277,46 @@ class MoveLogoEdit(_Targeted):
         return points_close(self.before, self.after)
 
 
+def _size(value: Any) -> Size:
+    if (
+        not isinstance(value, (list, tuple))
+        or len(value) != 2
+        or not all(v is None or (_coordinate(v) and v > 0) for v in value)
+    ):
+        raise EditsFormatError(
+            f"expected a [width, height] of positive numbers or nulls, got {value!r}"
+        )
+    w, h = value
+    return (None if w is None else float(w), None if h is None else float(h))
+
+
+def size_json(size: Size) -> list[float | None]:
+    return [None if v is None else round_coord(v) for v in size]
+
+
+def sizes_close(a: Size, b: Size, tol: float = NO_OP_TOLERANCE) -> bool:
+    """Whether every side *a* sets is *b*'s within *tol*."""
+    return all(p is None or (q is not None and abs(p - q) <= tol) for p, q in zip(a, b))
+
+
+@dataclass(frozen=True)
+class LegendSizeEdit(_Targeted):
+    """Resize the legend box, its entries flowing to fit; a null side fits them."""
+
+    OP: ClassVar[str] = "legend_size"
+    TARGET_KEY: ClassVar[str] = "legend"
+
+    legend: str
+    before: Size
+    after: Size
+
+    value_json = staticmethod(size_json)
+    parse_value = staticmethod(_size)
+
+    def is_no_op(self) -> bool:
+        return sizes_close(self.after, self.before)
+
+
 SCALE_TOLERANCE = 0.001
 
 
@@ -422,6 +463,7 @@ Edit: TypeAlias = (
     | MovePortEdit
     | MoveJunctionEdit
     | MoveLegendEdit
+    | LegendSizeEdit
     | MoveLogoEdit
     | LogoScaleEdit
     | LabelSideEdit
@@ -442,6 +484,7 @@ EDIT_TYPES: dict[str, type[Edit]] = {
         MovePortEdit,
         MoveJunctionEdit,
         MoveLegendEdit,
+        LegendSizeEdit,
         MoveLogoEdit,
         LogoScaleEdit,
         LabelSideEdit,

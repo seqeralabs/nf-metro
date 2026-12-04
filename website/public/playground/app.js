@@ -2311,7 +2311,7 @@ const MODE_HELP = [
       "Moves the drawn map by hand; the source does not change.",
       "Drag inside a section to move it with its content, or its border to resize it.",
       "Drag stations, ports, junctions, the legend, a standalone logo or any line to move that stretch.",
-      "Click the legend or the logo for its panel: its layout, the logo's place, scale and image. Drag a corner handle of the logo to resize it.",
+      "Click the legend or the logo for its panel: its layout and size, the logo's place, scale and image. Drag an edge or corner handle of the legend to resize it, and its entries flow to fit; drag a corner handle of the logo to resize it.",
       "Dragging a bundled line moves the whole bundle; hold Cmd/Ctrl for one line.",
       "Moves snap to half a station step, onto straight lines and onto other sections' edges; hold Alt to move freely.",
       "Shift-click or Shift-drag to select several; arrow keys nudge the selection.",
@@ -3015,6 +3015,7 @@ const HANDLE_KINDS = {
   port: "port",
   junction: "junction",
   legend: "legend",
+  "legend-resize": "legend",
   logo: "logo",
   "logo-resize": "logo",
   segment: "route",
@@ -4139,6 +4140,16 @@ function drawFreeHandles(g, s) {
       }),
     );
   }
+  const legend = geo.legends && geo.legends.legend;
+  if (legend && primary && primary.kind === "legend")
+    sectionResizeHandles(legend).forEach(([x, y, edge]) =>
+      squareHandle(g, x, y, s, {
+        class: "nfm-h nfm-h-resize",
+        "data-h": "legend-resize",
+        "data-edge": edge,
+        "data-id": "legend",
+      }),
+    );
   if (primary && primary.kind === "section" && geo.sections[primary.id])
     sectionResizeHandles(geo.sections[primary.id].bbox).forEach(
       ([x, y, edge]) =>
@@ -4525,6 +4536,25 @@ function dragResult(drag, p) {
           op: "move_logo",
           logo: "logo",
           after: [round2(box.x), round2(box.y)],
+        });
+      return { gestures, boxes: [box] };
+    }
+    case "legend-resize": {
+      const legend = geo.legends && geo.legends.legend;
+      if (!legend) return null;
+      const box = resizedBox(legend, drag.edge, rawDx, rawDy);
+      // A side the drag leaves alone keeps its own size, or keeps fitting
+      // the entries, so widening a legend into one row lets it get shorter.
+      const after = [
+        /[ew]/.test(drag.edge) ? box.w : legend.size[0],
+        /[ns]/.test(drag.edge) ? box.h : legend.size[1],
+      ];
+      const gestures = [{ op: "legend_size", legend: "legend", after }];
+      if (box.x !== legend.x || box.y !== legend.y)
+        gestures.push({
+          op: "move_legend",
+          legend: "legend",
+          after: [box.x, box.y],
         });
       return { gestures, boxes: [box] };
     }
@@ -5136,6 +5166,8 @@ function resetGestures(kind, id) {
   if (kind === "route")
     return [{ op: "route_shape", route: id, after: entry.points }];
   const move = { op: KINDS[kind].op, [kind]: id, after: [entry.x, entry.y] };
+  if (kind === "legend")
+    return [move, { op: "legend_size", legend: id, after: [null, null] }];
   if (kind === "logo")
     return [move, { op: "logo_scale", logo: id, after: entry.scale }];
   if (kind === "station" && entry.label_side)
@@ -5147,6 +5179,7 @@ function resetGestures(kind, id) {
 const EXTRA_OPS = {
   section: ["section_bbox"],
   station: ["label_side"],
+  legend: ["legend_size"],
   logo: ["logo_scale"],
 };
 
@@ -5333,6 +5366,43 @@ function logoFileControls() {
   return [change, actionControl("Remove logo", removeLogo)];
 }
 
+// A blank field leaves that side to fit the entries. A size too small for
+// them grows to the least that holds them, which the note reports.
+function legendSizeRows(legend) {
+  const wrap = document.createElement("div");
+  wrap.className = "prop-grid prop-grid-dense";
+  const drawn = [legend.w, legend.h];
+  const inputs = ["Legend width", "Legend height"].map((name, i) => {
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "1";
+    input.step = "1";
+    input.value = legend.size[i] === null ? "" : String(legend.size[i]);
+    input.placeholder = String(Math.round(drawn[i]));
+    input.setAttribute("aria-label", name);
+    input.addEventListener("change", () =>
+      sendGesture({
+        op: "legend_size",
+        legend: "legend",
+        after: inputs.map((x) =>
+          Number(x.value) > 0 ? Number(x.value) : null,
+        ),
+      }),
+    );
+    wrap.append(input);
+    return input;
+  });
+  const rows = [propRow("Size w, h (blank fits the entries)", wrap)];
+  if (legend.size.some((v, i) => v !== null && drawn[i] > v + 0.5)) {
+    const note = document.createElement("div");
+    note.className = "prop-empty";
+    note.id = "prop-legend-grown";
+    note.textContent = `Too small for the entries, so grown to ${Math.round(drawn[0])} × ${Math.round(drawn[1])}.`;
+    rows.push(note);
+  }
+  return rows;
+}
+
 function positionRow(kind, x, y) {
   return propRow(
     "Position x, y",
@@ -5376,7 +5446,23 @@ function renderLegendProps(body, entry) {
         (v) => setLogoDirective("legend_layout", v === "vertical" ? null : v),
       ),
     ),
+    propRow(
+      "Align",
+      selectControl(
+        [
+          ["auto", "Auto"],
+          ["left", "Left"],
+          ["right", "Right"],
+          ["center", "Centre"],
+          ["between", "Space between"],
+          ["evenly", "Space evenly"],
+        ],
+        (readDirective("legend_align") || "auto").toLowerCase(),
+        (v) => setLogoDirective("legend_align", v === "auto" ? null : v),
+      ),
+    ),
   );
+  body.append(...legendSizeRows(entry));
   if (inLegend) body.append(logoScaleRow(logo));
   body.append(positionRow("legend", entry.x, entry.y), ...logoFileControls());
   const reset = [

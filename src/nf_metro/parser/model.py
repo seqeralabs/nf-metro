@@ -793,6 +793,11 @@ class MetroGraph:
     legend_logo_gap: float | None = None  # px gap between logo and legend entries
     legend_logo: str = "left"  # side of the entries the bundled logo sits on
     legend_layout: str = "vertical"  # entries stacked, or "horizontal" in rows
+    # Where entries sit in the room the box leaves: left, right, center,
+    # between or evenly; None is left, or centred by a top or bottom logo.
+    legend_align: str | None = None
+    legend_width: float | None = None  # legend box size in px; None fits the entries
+    legend_height: float | None = None
     logo_position: str = "legend"  # as written; see options.parse_logo_position
     # Multiplies every text size for the render (station labels, title,
     # section labels, legend, terminus/icon captions) and the label-width

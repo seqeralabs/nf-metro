@@ -491,6 +491,9 @@ _LAYOUT_DEFAULT_TEXT: dict[str, str] = {
     "label_angle": "from theme",
     "curve_radius_ratio": "from theme",
     "legend_logo_gap": _trim_number(LOGO_GAP),
+    "legend_align": "left (centred under a top or bottom logo)",
+    "legend_width": "auto from entries",
+    "legend_height": "auto from entries",
     "width": "auto from content",
     "height": "auto from content",
 }
@@ -729,6 +732,9 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     options=[
         "--legend",
         "--legend-layout",
+        "--legend-align",
+        "--legend-width",
+        "--legend-height",
         "--legend-logo",
         "--logo-position",
         "--logo-scale",

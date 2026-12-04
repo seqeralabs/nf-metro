@@ -195,6 +195,10 @@ def snapshot_geometry(plan: RenderPlan) -> dict[str, Any]:
                     "y": round_coord(plan.legend_y),
                     "w": round_coord(plan.legend_w),
                     "h": round_coord(plan.legend_h),
+                    "size": [
+                        None if v is None else round_coord(v)
+                        for v in (plan.graph.legend_width, plan.graph.legend_height)
+                    ],
                 }
             }
             if plan.show_legend
@@ -271,6 +275,7 @@ def engine_values(plan: RenderPlan) -> dict[tuple[str, str], Any]:
         values[(node_op(station), station.id)] = (station.x, station.y)
     if plan.show_legend:
         values[("move_legend", "legend")] = (plan.legend_x, plan.legend_y)
+        values[("legend_size", "legend")] = (plan.legend_w, plan.legend_h)
     if logo_alone(plan):
         values[("move_logo", "logo")] = (plan.logo_x, plan.logo_y)
     if logo_box(plan) is not None:
