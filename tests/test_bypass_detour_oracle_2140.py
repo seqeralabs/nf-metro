@@ -129,6 +129,25 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         )
         for clause in ("chain_changes_lane", "unshared_loop")
     },
+    **{
+        ("tests/fixtures/regressions/approach_order_draft_off_lane.mmd", clause): (
+            f"#2140: main's parser makes these loops and main draws the same: {why}"
+        )
+        for clause, why in (
+            ("loop_off_centre", "l3's loop sits 1.2 px off the centre of s1n2"),
+            ("marker_strike", "l2 runs through s2n0"),
+            ("unshared_loop", "l2's chain helper and request helper pass s1n3 apart"),
+        )
+    },
+    (
+        "tests/fixtures/regressions/departure_order_perpendicular_seam.mmd",
+        "marker_strike",
+    ): (
+        "#2094 7rp-2: m4's leg runs through q0x3, which it skips: the exit port "
+        "takes its track after Stage 1.1, where the resolver judged the leg on the "
+        "port's earlier track and seated no loop; #2140: m1 runs through q3x0, as "
+        "main's parser draws it on main"
+    ),
 }
 
 

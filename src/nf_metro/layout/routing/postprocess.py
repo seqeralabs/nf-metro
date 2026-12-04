@@ -6,7 +6,10 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from nf_metro.layout.bypass_requests import request_helper_ids
+from nf_metro.layout.bypass_requests import (
+    request_lane_helpers,
+    request_seat_anchors,
+)
 from nf_metro.layout.constants import (
     COORD_GROUP_DIGITS_FINE,
     COORD_TOLERANCE,
@@ -898,14 +901,17 @@ def _apply_station_moves(
     diagonal can both be candidates, and each alone may leave the room that
     both together would take.
 
-    A helper a bypass request seated belongs to the column of the station it
-    skips, so it is never moved.
+    A request helper's seat is the column of the station it skips, so neither
+    the helper nor that station is moved; nor is a parser chain helper Stage
+    1.1 re-seated on a request's lane or spliced another line onto, whose seat
+    the lane's other helpers share.  A chain helper left where it was assigned
+    centres like any bypass V.
 
     The X-target is recorded in ``moves`` (a request the render path applies);
     the routes bounding the station are adjusted here, since those are routing
     output.  ``graph.stations`` is left untouched so routing is placement-pure.
     """
-    request_helpers = request_helper_ids(graph)
+    request_helpers = request_lane_helpers(graph) | request_seat_anchors(graph)
     for sid, (
         new_x,
         in_routes,

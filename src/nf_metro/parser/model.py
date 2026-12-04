@@ -246,6 +246,9 @@ class BypassRequestState:
     helper_ids: set[str] = field(default_factory=set)
     # Every request helper id any pass has made.
     known_ids: set[str] = field(default_factory=set)
+    # (helper, line) for each parser chain helper a request spliced into
+    # another line's path: withdrawn like a request helper, on that line only.
+    spliced: set[tuple[str, str]] = field(default_factory=set)
     # Each section's seat record, decided at Stage 1.1.
     seats: dict[str, SectionSeats] = field(default_factory=dict)
     # Whether Stage 6.12 has seated the MARGIN helpers.
