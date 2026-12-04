@@ -490,7 +490,7 @@
  "tests/fixtures/regressions/departure_order_fork_port_stop_tb.mmd": "fbd9de3458555f83",
  "tests/fixtures/regressions/departure_order_fork_two_feeders.mmd": "630ec82ab25d190c",
  "tests/fixtures/regressions/departure_order_level_exit_feeder.mmd": "b439f3fa7a86a71a",
- "tests/fixtures/regressions/departure_order_perpendicular_seam.mmd": "95a38e0616d2ad06",
+ "tests/fixtures/regressions/departure_order_perpendicular_seam.mmd": "f70ec8c8311a5ff5",
  "tests/fixtures/regressions/departure_order_rejoining_pair.mmd": "9995d9320d35e341",
  "tests/fixtures/regressions/departure_order_rejoining_pair_spaced.mmd": "9995d9320d35e341",
  "tests/fixtures/regressions/departure_order_rejoining_rotation.mmd": "97c4ab95ddf5e9c1",
