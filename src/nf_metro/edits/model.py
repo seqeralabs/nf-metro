@@ -258,6 +258,56 @@ class MoveLegendEdit(_Targeted):
         return points_close(self.before, self.after)
 
 
+@dataclass(frozen=True)
+class MoveLogoEdit(_Targeted):
+    """Move the standalone logo so its top-left lands here."""
+
+    OP: ClassVar[str] = "move_logo"
+    TARGET_KEY: ClassVar[str] = "logo"
+
+    logo: str
+    before: Point
+    after: Point
+
+    value_json = staticmethod(point_json)
+    parse_value = staticmethod(_point)
+
+    def is_no_op(self) -> bool:
+        return points_close(self.before, self.after)
+
+
+SCALE_TOLERANCE = 0.001
+
+
+def round_scale(value: float) -> float:
+    """Round a scale factor to the precision edits files store."""
+    return round(float(value), 3)
+
+
+def _scale(value: Any) -> float:
+    if not _coordinate(value) or value <= 0:
+        raise EditsFormatError(f"expected a positive scale, got {value!r}")
+    return float(value)
+
+
+@dataclass(frozen=True)
+class LogoScaleEdit(_Targeted):
+    """Resize the logo (its ``logo_scale``), in the legend or standalone."""
+
+    OP: ClassVar[str] = "logo_scale"
+    TARGET_KEY: ClassVar[str] = "logo"
+
+    logo: str
+    before: float
+    after: float
+
+    value_json = staticmethod(round_scale)
+    parse_value = staticmethod(_scale)
+
+    def is_no_op(self) -> bool:
+        return abs(self.before - self.after) <= SCALE_TOLERANCE
+
+
 LABEL_SIDES = ("above", "below")
 
 
@@ -372,6 +422,8 @@ Edit: TypeAlias = (
     | MovePortEdit
     | MoveJunctionEdit
     | MoveLegendEdit
+    | MoveLogoEdit
+    | LogoScaleEdit
     | LabelSideEdit
     | BundleOrderEdit
     | RouteShapeEdit
@@ -390,6 +442,8 @@ EDIT_TYPES: dict[str, type[Edit]] = {
         MovePortEdit,
         MoveJunctionEdit,
         MoveLegendEdit,
+        MoveLogoEdit,
+        LogoScaleEdit,
         LabelSideEdit,
         BundleOrderEdit,
         RouteShapeEdit,

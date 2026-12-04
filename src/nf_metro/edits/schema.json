@@ -269,6 +269,56 @@
           "type": "object",
           "required": [
             "op",
+            "logo",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "move_logo"
+            },
+            "logo": {
+              "const": "logo"
+            },
+            "before": {
+              "$ref": "#/$defs/point"
+            },
+            "after": {
+              "$ref": "#/$defs/point"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "logo",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "logo_scale"
+            },
+            "logo": {
+              "const": "logo"
+            },
+            "before": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "after": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
             "station",
             "before",
             "after"

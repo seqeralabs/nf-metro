@@ -21,20 +21,25 @@ from nf_metro.edits.geometry import (
     engine_values,
     label_side,
     lane_order,
+    logo_alone,
+    logo_box,
     node_op,
     snapshot_geometry,
     station_pitch,
 )
 from nf_metro.edits.model import (
     EDIT_TYPES,
+    SCALE_TOLERANCE,
     Box,
     BundleOrderEdit,
     Edit,
     EditsFormatError,
     FitCanvasEdit,
     LabelSideEdit,
+    LogoScaleEdit,
     MoveJunctionEdit,
     MoveLegendEdit,
+    MoveLogoEdit,
     MovePortEdit,
     MoveSectionEdit,
     MoveStationEdit,
@@ -88,6 +93,7 @@ from nf_metro.layout.pass_metrics import active_curve_radius, graph_radius_conte
 from nf_metro.parser.model import PortSide
 from nf_metro.render.bridges import BridgeInvariantError
 from nf_metro.render.constants import LEGEND_GAP
+from nf_metro.render.legend import compute_legend_dimensions
 from nf_metro.render.plan import (
     FrozenMap,
     FrozenRecord,
@@ -95,7 +101,11 @@ from nf_metro.render.plan import (
     route_id,
     with_fields,
 )
-from nf_metro.render.svg import _icon_obstacles_by_station, _legend_overlaps_content
+from nf_metro.render.svg import (
+    _icon_obstacles_by_station,
+    _legend_overlaps_content,
+    _title_origin,
+)
 
 NODE_MOVES = (MoveStationEdit, MovePortEdit, MoveJunctionEdit)
 
@@ -176,6 +186,11 @@ class _Working:
         self.polylines = [list(points) for points in plan.route_polylines]
         self.radii: list[Any] = list(plan.route_curve_radii)
         self.legend_xy: Point = (plan.legend_x, plan.legend_y)
+        self.legend_wh: Point = (plan.legend_w, plan.legend_h)
+        self.logo_xy: Point = (plan.logo_x, plan.logo_y)
+        self.logo_wh: Point = (plan.logo_w, plan.logo_h)
+        self.logo_free = plan.logo_free
+        self.logo_factor = float(graph.logo_scale)
         self.group_bands = list(plan.group_bands)
         # How far each route has been translated whole, so a route that only
         # moved keeps the engine's shape and is not reshaped by the rules.
@@ -687,6 +702,70 @@ class _Working:
         )
         self.legend_xy = edit.after
 
+    def move_logo(self, edit: MoveLogoEdit, report: _Report) -> None:
+        if not logo_alone(self.plan):
+            report.skip(
+                edit,
+                "this map draws its logo in the legend"
+                if self.plan.show_logo
+                else "this map draws no logo",
+            )
+            return
+        engine = (self.plan.logo_x, self.plan.logo_y)
+        report.applied_or_drifted(
+            edit, not points_close(engine, edit.before, DRIFT_TOLERANCE)
+        )
+        self.logo_xy = edit.after
+        self.logo_free = True
+
+    def logo_scale(self, edit: LogoScaleEdit, report: _Report) -> None:
+        plan = self.plan
+        if logo_box(plan) is None:
+            report.skip(edit, "this map draws no logo")
+            return
+        engine = float(plan.graph.logo_scale)
+        report.applied_or_drifted(edit, abs(engine - edit.before) > SCALE_TOLERANCE)
+        self.logo_factor = edit.after
+        if logo_alone(plan):
+            ratio = edit.after / engine
+            self.logo_wh = (plan.logo_w * ratio, plan.logo_h * ratio)
+        else:
+            self.legend_wh = compute_legend_dimensions(
+                cast(Any, with_fields(plan.graph, logo_scale=edit.after)),
+                cast(Any, plan.theme),
+                logo_size=plan.legend_logo_size,
+                wrap=plan.legend_wrap,
+            )
+
+    def logo_fields(self, origin: Point) -> dict[str, Any]:
+        """The plan's logo and title fields once the edits are applied.
+
+        A logo still in the title band keeps its place in the window, as the
+        title does, and the title stays beside it when it is resized.
+        """
+        plan = self.plan
+        title_x, title_y = plan.title_x, plan.title_y
+        logo_x, logo_y = self.logo_xy
+        if not self.logo_free:
+            if self.logo_wh != (plan.logo_w, plan.logo_h) and logo_alone(plan):
+                title_x, title_y = _title_origin(
+                    plan.title_x,
+                    cast(Any, plan.theme).title_font_size,
+                    (logo_x, logo_y, *self.logo_wh),
+                )
+            logo_x, logo_y = logo_x + origin[0], logo_y + origin[1]
+        return {
+            "logo_x": logo_x,
+            "logo_y": logo_y,
+            "logo_w": self.logo_wh[0],
+            "logo_h": self.logo_wh[1],
+            "logo_free": self.logo_free,
+            "title_x": title_x + origin[0],
+            "title_y": title_y + origin[1],
+            "legend_w": self.legend_wh[0],
+            "legend_h": self.legend_wh[1],
+        }
+
     def clear_legend(self, changeset: Sequence[Edit]) -> None:
         """Move an engine-placed legend that edited boxes or lines now run
         under to below the drawing, as the engine does with one that would."""
@@ -694,7 +773,7 @@ class _Working:
             isinstance(e, MoveLegendEdit) for e in changeset
         ):
             return
-        size = (self.plan.legend_w, self.plan.legend_h)
+        size = self.legend_wh
 
         def covers(
             graph: Any, polylines: Sequence[Sequence[Point]], headers: Any
@@ -1886,8 +1965,11 @@ def _content_coords(work: _Working, *, high: bool) -> tuple[list[float], list[fl
         xs.append(header.keepout[2] if high else header.keepout[0])
         ys.append(header.keepout[3] if high else header.keepout[1])
     if work.plan.show_legend:
-        xs.append(work.legend_xy[0] + (work.plan.legend_w if high else 0.0))
-        ys.append(work.legend_xy[1] + (work.plan.legend_h if high else 0.0))
+        xs.append(work.legend_xy[0] + (work.legend_wh[0] if high else 0.0))
+        ys.append(work.legend_xy[1] + (work.legend_wh[1] if high else 0.0))
+    if work.logo_free and logo_alone(work.plan):
+        xs.append(work.logo_xy[0] + (work.logo_wh[0] if high else 0.0))
+        ys.append(work.logo_xy[1] + (work.logo_wh[1] if high else 0.0))
     return xs, ys
 
 
@@ -2003,6 +2085,8 @@ def _apply(
     work.clear_legend(changeset)
 
     graph = work.frozen_graph()
+    if work.logo_factor != plan.graph.logo_scale:
+        graph = with_fields(graph, logo_scale=work.logo_factor)
     polylines = tuple(tuple(points) for points in work.polylines)
     radii = tuple(work.radii)
     window = _window(plan, work)
@@ -2022,6 +2106,7 @@ def _apply(
             header_placements=FrozenMap(tuple(work.headers.items())),
             legend_x=work.legend_xy[0],
             legend_y=work.legend_xy[1],
+            **work.logo_fields(origin),
         )
         return geometry_only, report.freeze()
     theme: Any = plan.theme
@@ -2075,14 +2160,11 @@ def _apply(
         svg_width=svg_width,
         svg_height=svg_height,
         canvas_origin=origin,
-        title_x=plan.title_x + origin[0],
-        title_y=plan.title_y + origin[1],
-        logo_x=plan.logo_x + origin[0],
-        logo_y=plan.logo_y + origin[1],
         manifest=manifest,
         legend_x=work.legend_xy[0],
         legend_y=work.legend_xy[1],
         group_bands=tuple(work.group_bands),
+        **work.logo_fields(origin),
     )
     return edited, report.freeze()
 
@@ -2508,6 +2590,8 @@ def _same_value(edit: Edit, engine: Any) -> bool:
         return bool(engine == edit.before)
     if isinstance(edit, FitCanvasEdit):
         return not isinstance(edit.before, Box) or bool(engine.close_to(edit.before))
+    if isinstance(edit, LogoScaleEdit):
+        return abs(engine - edit.before) <= SCALE_TOLERANCE
     return points_close(engine, edit.before)
 
 
@@ -2539,6 +2623,8 @@ def _rebased(plan: RenderPlan, edit: Edit, engine: Any) -> Edit:
         return replace(edit, before=engine)
     if isinstance(edit, FitCanvasEdit):
         return replace(edit, before=engine) if isinstance(edit.after, Box) else edit
+    if isinstance(edit, LogoScaleEdit):
+        return replace(edit, before=engine, after=edit.after * engine / edit.before)
     dx, dy = engine[0] - edit.before[0], engine[1] - edit.before[1]
     return replace(edit, before=engine, after=(edit.after[0] + dx, edit.after[1] + dy))
 
@@ -2565,12 +2651,16 @@ _COMPACT_ORDER = (
     BundleOrderEdit.OP,
     SectionBboxEdit.OP,
     MoveLegendEdit.OP,
+    MoveLogoEdit.OP,
+    LogoScaleEdit.OP,
     MoveSectionEdit.OP,
     FitCanvasEdit.OP,
 )
 # Coordinates within this (px) count as the same drawing.
 _COMPACT_TOLERANCE = 0.6
-_UNREPEATED_OPS = frozenset({LabelSideEdit.OP, MoveLegendEdit.OP})
+_UNREPEATED_OPS = frozenset(
+    {LabelSideEdit.OP, MoveLegendEdit.OP, MoveLogoEdit.OP, LogoScaleEdit.OP}
+)
 
 
 def compact_edits(plan: RenderPlan, edits: Iterable[Edit]) -> tuple[Edit, ...]:
@@ -2582,7 +2672,8 @@ def compact_edits(plan: RenderPlan, edits: Iterable[Edit]) -> tuple[Edit, ...]:
     there, a section move its nodes' own moves outweigh.  An edit the plan
     skips or finds drifted is kept: it draws nothing here only because its
     target is missing or moved, and it may draw again on another layout.  A
-    label flip or legend move is kept too, since no other edit draws it.
+    label flip, legend or logo move or logo resize is kept too, since no other
+    edit draws it.
     *edits* must already sit on *plan*.
     """
     changeset = _canonical(plan, edits)
