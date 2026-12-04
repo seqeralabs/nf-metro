@@ -372,8 +372,8 @@ def _layout_single_section(
         flow_horizontal=lanes_run_along_y(section.direction),
         priority_lane_sign=priority_lane_sign,
         contenders=(G, contenders),
-        request_paths=tuple(
-            frozenset({r.source, r.target, *r.skipped})
+        request_legs=tuple(
+            (r.source, r.skipped)
             for r in graph.bypass_requests
             if r.section_id == section.id
         ),

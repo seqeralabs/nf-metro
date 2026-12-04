@@ -159,15 +159,16 @@ def _feeder_real_helper_fan() -> tuple[MetroGraph, nx.DiGraph[str]]:
 
 
 @pytest.mark.parametrize(
-    ("request_paths", "real_track"),
+    ("request_legs", "real_track"),
     [
-        pytest.param((frozenset({"f", "t", "r"}),), 0.0, id="request_path"),
-        pytest.param((frozenset({"q", "t", "r"}),), -0.5, id="feeder_off_path"),
+        pytest.param((("f", frozenset({"r"})),), 0.0, id="leaves_the_feeder"),
+        pytest.param((("q", frozenset({"f", "r"})),), -0.5, id="skips_the_feeder"),
+        pytest.param((("q", frozenset({"r"})),), -0.5, id="leaves_another_station"),
         pytest.param((), -0.5, id="no_request"),
     ],
 )
 def test_a_no_trunk_bypass_fan_seats_a_request_member_on_the_feeder_lane(
-    request_paths: tuple[frozenset[str], ...], real_track: float
+    request_legs: tuple[tuple[str, frozenset[str]], ...], real_track: float
 ) -> None:
     graph, G = _feeder_real_helper_fan()
     helper = f"{BYPASS_V_PREFIX}r"
@@ -182,7 +183,7 @@ def test_a_no_trunk_bypass_fan_seats_a_request_member_on_the_feeder_lane(
         {"f": "l0", "r": "l0", helper: "l1"},
         1.0,
         {"l0": 0.0, "l1": 1.0},
-        request_paths,
+        request_legs,
     )
     assert tracks["r"] == pytest.approx(real_track)
     assert tracks[helper] == pytest.approx(real_track + 1.0)

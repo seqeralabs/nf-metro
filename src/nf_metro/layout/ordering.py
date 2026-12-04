@@ -48,7 +48,7 @@ def assign_tracks(
     flow_horizontal: bool = True,
     priority_lane_sign: float | None = None,
     contenders: tuple[nx.DiGraph[str], dict[str, list[tuple[str, str]]]] | None = None,
-    request_paths: tuple[frozenset[str], ...] = (),
+    request_legs: tuple[tuple[str, frozenset[str]], ...] = (),
 ) -> dict[str, float]:
     """Assign each station a track using the track-per-line strategy.
 
@@ -220,7 +220,7 @@ def assign_tracks(
             orphan_track += 1
 
         # Equalize cross-line fork groups at this layer so downstream
-        # placement sees corrected positions.  Request paths seat fan members
+        # placement sees corrected positions.  Request legs seat fan members
         # only where lanes run along y: the grid snap rounds a half track there
         # to a side picked from cross-section geometry, while a vertical
         # section's lanes are never snapped and keep the half track as drawn.
@@ -233,7 +233,7 @@ def assign_tracks(
             node_primary,
             line_gap,
             line_base,
-            request_paths if flow_horizontal else (),
+            request_legs if flow_horizontal else (),
         )
         if flow_horizontal:
             _step_off_exit_rows(
@@ -1810,7 +1810,7 @@ def _equalize_fork_groups(
     node_primary: dict[str, str | None],
     line_gap: float,
     line_base: dict[str, float],
-    request_paths: tuple[frozenset[str], ...] = (),
+    request_legs: tuple[tuple[str, frozenset[str]], ...] = (),
 ) -> None:
     """Redistribute cross-line fork siblings to equidistant spacing.
 
@@ -1974,7 +1974,7 @@ def _equalize_fork_groups(
             if v_helpers and len({len(graph.station_lines(s)) for s in group}) == 1:
                 anchor_track = pred_mean
                 anchor_slot = _request_member_slot(
-                    group, slot_of, slot_of[-1] / 2, G, request_paths
+                    group, slot_of, slot_of[-1] / 2, G, request_legs
                 )
             else:
 
@@ -2002,21 +2002,24 @@ def _request_member_slot(
     slot_of: list[int],
     midpoint: float,
     G: nx.DiGraph[str],
-    request_paths: tuple[frozenset[str], ...],
+    request_legs: tuple[tuple[str, frozenset[str]], ...],
 ) -> float:
     """The slot a no-trunk bypass-V fan centres on its feeder.
 
     *midpoint* falls between two lanes when the fan has an even slot count.  A
-    real member next to it that lies on a bypass request's path with the
-    feeder takes the feeder's lane instead, so the resolver judges that request
-    on whole lanes rather than half a track off them.
+    real member next to it that a bypass request leaving the feeder skips takes
+    the feeder's lane instead, so the resolver judges that request's loop on
+    whole lanes rather than half a track off them.  *request_legs* holds each
+    request's source and skipped stations.
     """
     feeders = {p for sid in group for p in G.predecessors(sid)}
     for sid, slot in zip(group, slot_of):
         if (
             not is_bypass_v(sid)
             and abs(abs(slot - midpoint) - 0.5) < COORD_TOLERANCE_FINE
-            and any(sid in path and feeders & path for path in request_paths)
+            and any(
+                source in feeders and sid in skipped for source, skipped in request_legs
+            )
         ):
             return slot
     return midpoint
