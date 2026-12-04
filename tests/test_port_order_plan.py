@@ -171,6 +171,7 @@ ALLOWED_IMPORTS = {
             ("nf_metro.layout.geometry", "AxisFrame"),
             ("nf_metro.layout.geometry", "flow_entry_side"),
             ("nf_metro.layout.geometry", "perpendicular_port_sides"),
+            ("nf_metro.layout.level_runs", "level_runs"),
             ("nf_metro.layout.port_order_plan", "ApproachKind"),
             ("nf_metro.layout.port_order_plan", "PortOrderPlan"),
             ("nf_metro.layout.port_order_plan", "PortOrderBuilder"),
