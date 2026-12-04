@@ -434,6 +434,18 @@ Stage 1.1's entry-side room owners (`_adjust_tb_entry_shifts`,
 port straight, a diagonal and a station flat inside the box edge the port sits
 on (`_reserve_loop_entry_runway`).
 
+**Beside-label room.**  At the close of a vertical-flow section's Stage 1.1,
+`record_beside_label_sides` records, for each station a helper skirts, the side
+along X the helper sits on (`beside_label_sides` on the same state; a later
+Stage 1.1 of the section replaces its entries).  The station's beside-pill
+label takes the other side.  `_reserve_beside_label_room` reserves its room
+there, up to the nearest column whose lines run through the label's height
+(`_column_runs`: a column's in-section neighbours, and its port runs taken to
+the flow's start or end edge) or else the box edge; a column in the way moves
+out, with everything beyond it, by the shortfall, and a box edge moves out by
+the shortfall.  The render label pass (`_place_tb_label`) reads the same
+record, so a label drawn on its recorded side grows no box.
+
 **Materialisation.**  `seat_margin_helpers` runs once per pass at the close
 of Stage 6.12, after the last stage that moves a station within its row and
 before the Stage 6.12 snap and the lane-plan seal.  Each MARGIN helper takes
