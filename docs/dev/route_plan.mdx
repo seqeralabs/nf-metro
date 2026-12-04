@@ -311,7 +311,8 @@ A fan plan's carrier keeps its slot even where bundles entering a pinned part dr
 A bypass helper holds no lane of its own: each line on it holds the lane it holds at the loop's sources, the nodes it reaches back through helpers.
 A helper whose sources lie on another run rides that run instead of its own, and so does a flow-side exit port carrying one line that the helper alone feeds.
 Sources on two runs or two lanes, two lines riding one lane of a node, and a riding line stepping lanes along a level edge all raise.
-A run feeding a perpendicular exit beside a riding loop takes the loop's order on the lines they share, the order the loop took where it left its sources.
+A run feeding a perpendicular exit beside a riding loop orders its lines by one merge of two partial orders: the loop's order on the lines they share, taken where the loop left its sources, and each entry's order on the lines the run takes from it, since a bundle keeps its order across a section boundary.
+Where the two cycle, the plan raises.
 
 A line on no entry of its section is born there.
 A born line leaving an exit on whose level run it is born, beside lines that entered the section, moves in the section order past each of them whose nearest consumer lies beyond its own across the exit's travel; where no consumer separates them, by the side it joins its consumer entries from.

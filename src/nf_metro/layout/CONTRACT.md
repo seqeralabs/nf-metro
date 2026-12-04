@@ -472,8 +472,10 @@ theirs, seated on the sources' lanes as that run is placed.  A helper's sources
 lie on one run and each line's on one lane, two lines riding a node take two
 lanes, and a riding line steps no lane along a level edge: anything else raises,
 with no fallback.  A perpendicular exit port's offsets run across the turn and
-stay with the perpendicular-port rule; a run feeding such an exit beside a
-riding loop takes the loop's order on the lines they share.
+stay with the perpendicular-port rule.  A run feeding such an exit beside a
+riding loop orders its lines by one merge of the loop's order on the lines
+they share and each entry's order on the lines it takes from that entry, and
+raises where the two cycle.
 
 ## Stage overview
 
