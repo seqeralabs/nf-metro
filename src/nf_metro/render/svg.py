@@ -903,6 +903,7 @@ _FINAL_RENDER_PLAN_FINGERPRINT_SOURCES = {
     "inactive_line_ids": "inactive_line_ids",
     "directional_chevrons": "directional_chevrons",
     "canvas_origin": "canvas_origin",
+    "text_blocks": "text_blocks",
 }
 
 

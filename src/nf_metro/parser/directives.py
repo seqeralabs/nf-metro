@@ -696,7 +696,8 @@ def _parse_text_directive(value: str, graph: MetroGraph) -> None:
     The text is everything after the second ``|``, so it may hold pipes; a
     ``\\n`` breaks the line. Options: ``size=<px>``, ``bold``, ``italic``,
     ``align=left|center|right`` and ``color=<colour>[,<dark colour>]``. A
-    re-declared id replaces the earlier box.
+    re-declared id replaces the earlier box. Negative coordinates clamp to 0:
+    the canvas grows right and down only.
     """
     parts = [part.strip() for part in value.split("|", 2)]
     expected = "'id | x,y[,width] [options] | text'"
@@ -709,8 +710,8 @@ def _parse_text_directive(value: str, graph: MetroGraph) -> None:
     box = CanvasText(
         id=text_id,
         text=_normalize_multiline_text(parts[2]),
-        x=float(where.group(1)),
-        y=float(where.group(2)),
+        x=max(0.0, float(where.group(1))),
+        y=max(0.0, float(where.group(2))),
         width=width if width else None,
     )
     for option in parts[1][where.end() :].split():

@@ -5860,7 +5860,8 @@ function parseTextLine(line) {
 
 function formatTextLine(def) {
   const num = (v) => String(round2(v));
-  const where = [def.x, def.y, ...(def.w ? [def.w] : [])].map(num).join(",");
+  const xy = [Math.max(0, def.x), Math.max(0, def.y)];
+  const where = [...xy, ...(def.w ? [def.w] : [])].map(num).join(",");
   const options = [
     def.size ? `size=${num(def.size)}` : "",
     def.bold ? "bold" : "",
@@ -6018,8 +6019,8 @@ function placedBox(start, p) {
   const w = Math.abs(p.x - start.x);
   const dragged = w >= TEXT_MIN_WIDTH;
   return {
-    x: Math.round(dragged ? Math.min(start.x, p.x) : start.x),
-    y: Math.round(start.y),
+    x: Math.max(0, Math.round(dragged ? Math.min(start.x, p.x) : start.x)),
+    y: Math.max(0, Math.round(start.y)),
     w: Math.round(dragged ? w : TEXT_DEFAULT_WIDTH),
   };
 }
@@ -6036,13 +6037,14 @@ function textDragResult(drag, p) {
   const b = textBox(drag.id);
   if (!b) return null;
   if (drag.kind === "text") {
-    const x = Math.round(b.x + dx);
-    const y = Math.round(b.y + dy);
+    const x = Math.max(0, Math.round(b.x + dx));
+    const y = Math.max(0, Math.round(b.y + dy));
     return { text: { id: drag.id, x, y }, boxes: [{ ...b, x, y }] };
   }
-  const w = Math.round(
+  let w = Math.round(
     Math.max(TEXT_MIN_WIDTH, drag.edge === "w" ? b.w - dx : b.w + dx),
   );
+  if (drag.edge === "w") w = Math.min(w, Math.round(b.x + b.w));
   const x = drag.edge === "w" ? Math.round(b.x + b.w - w) : b.x;
   return { text: { id: drag.id, x, w }, boxes: [{ ...b, x, w }] };
 }

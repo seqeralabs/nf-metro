@@ -48,7 +48,7 @@ def test_directive_reads_position_width_options_and_text():
         )
     )
     (box,) = graph.texts
-    assert (box.id, box.x, box.y, box.width) == ("note", 12.5, -4.0, 200.0)
+    assert (box.id, box.x, box.y, box.width) == ("note", 12.5, 0.0, 200.0)
     assert (box.font_size, box.bold, box.italic, box.align) == (
         16,
         True,
