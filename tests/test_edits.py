@@ -56,7 +56,14 @@ from nf_metro.edits.rules import (
     route_style,
     shifted_segment,
 )
-from nf_metro.edits.sides import OUTWARD, nearest_side, onto_side, polyline_hits_boxes
+from nf_metro.edits.sides import (
+    FLOW,
+    OUTWARD,
+    nearest_side,
+    onto_side,
+    polyline_hits_boxes,
+    right_of,
+)
 from nf_metro.layout.constants import (
     CURVE_RADIUS,
     DIAGONAL_RUN,
@@ -1660,7 +1667,15 @@ def test_a_section_turned_lr_to_tb_keeps_its_drawn_layout_turned():
     for k in stations:
         rows.setdefault(round(old["stations"][k]["y"]), set()).add(k)
     for row in rows.values():
-        assert len({round(stations[k]["x"]) for k in row}) == 1
+        tracks: dict[str, set[int]] = {}
+        for r in geo["routes"].values():
+            for node, (x, _) in (
+                (r["source"], r["points"][0]),
+                (r["target"], r["points"][-1]),
+            ):
+                if node in row:
+                    tracks.setdefault(r["line"], set()).add(round(x))
+        assert tracks and all(len(xs) == 1 for xs in tracks.values()), tracks
     order = sorted(stations, key=lambda k: old["stations"][k]["x"])
     ys = [
         stations[k]["y"] for k in order if k in rows[round(old["stations"]["p"]["y"])]
@@ -1723,6 +1738,69 @@ def test_a_turned_section_keeps_a_turns_room_between_its_bends_and_stations():
     assert before
     for key, was in before.items():
         assert after[key] >= min(was, floor) - 0.01, (key, was, after[key])
+
+
+def test_a_turned_station_meets_its_lines_on_its_own_lanes_in_the_turned_order():
+    wide = _TURN_MAP.replace(
+        "graph LR", "%%metro x_spacing: 140\n%%metro y_spacing: 40\ngraph LR"
+    )
+    old = snapshot_geometry(_engine(wide))
+    turned = _engine(_with_direction(wide, "one", "TB"))
+    res = render_editable(
+        turned,
+        [],
+        [
+            {
+                "op": "reorient_section",
+                "section": "one",
+                "layout": _section_layout(old, "one"),
+            }
+        ],
+    )
+    out, _ = rebase_and_apply(turned, [edit_from_json(e) for e in res["edits"]])
+    old_right, new_right = right_of(FLOW["LR"]), right_of(FLOW["TB"])
+
+    def places(routes, at, right):
+        found = {}
+        for line, source, target, pts in routes:
+            for node, end in ((source, pts[0]), (target, pts[-1])):
+                if node in at:
+                    off = (end[0] - at[node][0], end[1] - at[node][1])
+                    found.setdefault(node, {}).setdefault(line, set()).add(
+                        round(off[0] * right[0] + off[1] * right[1], 2)
+                    )
+        return found
+
+    stations = {
+        k: (v["x"], v["y"]) for k, v in old["stations"].items() if v["section"] == "one"
+    }
+    was = places(
+        [
+            (r["line"], r["source"], r["target"], r["points"])
+            for r in old["routes"].values()
+        ],
+        stations,
+        old_right,
+    )
+
+    def drawn(plan):
+        return places(
+            [
+                (r.line_id, r.edge.source, r.edge.target, pts)
+                for r, pts in zip(plan.routes, plan.route_polylines, strict=True)
+            ],
+            {k: (plan.graph.stations[k].x, plan.graph.stations[k].y) for k in stations},
+            new_right,
+        )
+
+    lanes, now = drawn(turned), drawn(out)
+    for sid in stations:
+        at = {line: v.pop() for line, v in now[sid].items() if len(v) == 1}
+        assert set(at) == set(lanes[sid]), (sid, now[sid])
+        marker = sorted(v for vs in lanes[sid].values() for v in vs)
+        assert sorted(at.values()) == pytest.approx(marker), (sid, at, lanes[sid])
+        old_order = sorted(was[sid], key=lambda line: min(was[sid][line]))
+        assert sorted(at, key=at.__getitem__) == old_order, (sid, at)
 
 
 _FANNED_ENTRY_MAP = (
