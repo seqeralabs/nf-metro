@@ -341,9 +341,9 @@ def test_requests_from_two_runs_never_share_a_helper(path: Path) -> None:
     run_of: dict[str, dict[str, str]] = {}
     riders = lane_plan._Tracks._loop_riders
 
-    def spy(self, section_id, node_set, ins, runs, level_runs):  # type: ignore[no-untyped-def]
-        run_of[section_id] = dict(level_runs)
-        return riders(self, section_id, node_set, ins, runs, level_runs)
+    def spy(self, section_id, node_set, ins, runs, runs_of, level_run_of):  # type: ignore[no-untyped-def]
+        run_of[section_id] = dict(runs_of)
+        return riders(self, section_id, node_set, ins, runs, runs_of, level_run_of)
 
     with pytest.MonkeyPatch.context() as mp, warnings.catch_warnings():
         warnings.simplefilter("ignore")
