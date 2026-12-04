@@ -377,15 +377,21 @@ its section's stations take.
 step that moves tracks (`assign_tracks`, then the phantom pass-through and
 straight-diamond trunk alignment) has run.  It is the lane the request's own
 parser chain rides once an earlier request seated it, else the lane a
-same-side request holds at its first column, else a fresh lane:
+same-side request from its source's level run (`level_runs.py`, the lane plan's
+runs on the Stage 1.1 tracks) holds at its first column, else a fresh lane.  A
+helper carries loops from one source run only, since the lane plan seats each
+loop on its source's run; a lane another run decided holds its slot like a
+station.  A port source lies on the run of the stations it feeds when it sits
+on a flow side and they share one run, else alone:
 - A request with a parser chain takes the nearest whole-pitch lane outward from
   its first column's anchor that no station but its own chain helpers holds in
   any column from the first to the last its loop holds, and pins each chain
   helper there, in the column of the station it passes.  The parser leaves
   every column the chain serves out of the request's skipped stations, so a
   passed station in such a column on the section's layers raises
-  `ChainColumnSkipped`.  A request of another line that crosses a column a
-  chain helper passes is spliced onto the chain helper instead
+  `ChainColumnSkipped`.  A request of another line from the same source run
+  that crosses a column a chain helper passes is spliced onto the chain helper
+  instead
   (`BypassRequestState.spliced`), and withdrawn from it on that line only.
 - A request without one opens its lane when a station (a skipped station or
   another line's parser helper among them) or a run holds it in any of its

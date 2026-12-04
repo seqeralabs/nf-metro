@@ -1,11 +1,12 @@
 """A request's loop lane is decided once, on settled Stage 1.1 tracks.
 
 A request rides the lane its own parser chain holds, else the lane a same-side
-request holds at its first column, else a fresh lane; a request with a chain
-takes the nearest whole-pitch lane no station but its own chain helpers holds
-in any column the detour crosses.  Nothing after the resolver moves a
-coordinate it wrote, and the render's bubble centring holds each seat's column
-anchor and every chain helper the resolver re-seated or spliced a line onto.
+request from its source's level run holds at its first column, else a fresh
+lane; a request with a chain takes the nearest whole-pitch lane no station but
+its own chain helpers holds in any column the detour crosses.  Nothing after
+the resolver moves a coordinate it wrote, and the render's bubble centring
+holds each seat's column anchor and every chain helper the resolver re-seated
+or spliced a line onto.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import pytest
 from conftest import parse_and_layout, route_graph
 
 import nf_metro.layout.bypass_requests as bypass_requests
+import nf_metro.layout.lane_plan as lane_plan
 import nf_metro.layout.phases.single_section as single_section
 from nf_metro.api import prepare_graph
 from nf_metro.layout.bypass_requests import (
@@ -31,7 +33,7 @@ from nf_metro.layout.bypass_requests import (
     withdraw_bypass_requests,
 )
 from nf_metro.layout.constants import LINE_GAP
-from nf_metro.parser.model import BypassRequest, MetroGraph
+from nf_metro.parser.model import BypassRequest, MetroGraph, is_bypass_v
 from nf_metro.render.svg import build_render_plan
 from nf_metro.themes import resolve_theme
 
@@ -41,6 +43,9 @@ REGRESSIONS = ROOT / "tests" / "fixtures" / "regressions"
 
 DRAFT_OFF_LANE = REGRESSIONS / "approach_order_draft_off_lane.mmd"
 SEAM = REGRESSIONS / "departure_order_perpendicular_seam.mmd"
+# Two requests of one column and side leave sec0's level run from either side
+# of a re-entry into it: l3 from s0n0 on its chain, l2 from s0n3.
+FEEDER_CONFLICT = REGRESSIONS / "perp_entry_column_feeder_conflict.mmd"
 GUIDE_05 = ROOT / "examples" / "guide" / "05_file_icons.mmd"
 # Each map's chain request plans a fresh lane of its own.
 FRESH_CHAIN_LANES = [DRAFT_OFF_LANE, CANVAS / "f8402283.mmd", CANVAS / "f8500171.mmd"]
@@ -307,3 +312,51 @@ def test_a_map_whose_request_lane_met_a_station_renders(path: Path) -> None:
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
         build_render_plan(graph, resolve_theme(graph))
+
+
+def _request_helpers(graph: MetroGraph, request: BypassRequest) -> set[str]:
+    """The bypass helpers *request*'s line reaches from its source."""
+    found: set[str] = set()
+    stack = [request.source]
+    while stack:
+        for edge in graph.edges_from(stack.pop()):
+            if (
+                edge.line_id == request.line_id
+                and is_bypass_v(edge.target)
+                and edge.target not in found
+            ):
+                found.add(edge.target)
+                stack.append(edge.target)
+    return found
+
+
+@pytest.mark.parametrize(
+    "path", [FEEDER_CONFLICT, *CHAIN_MAPS, SEAM, GUIDE_05], ids=_ids
+)
+def test_requests_from_two_runs_never_share_a_helper(path: Path) -> None:
+    """A helper carries loops from one source run of the lane plan: a request
+    whose source lies on another run than a column-side's lane holder takes a
+    lane and helper of its own."""
+    run_of: dict[str, dict[str, str]] = {}
+    riders = lane_plan._Tracks._loop_riders
+
+    def spy(self, section_id, node_set, ins, runs, level_runs):  # type: ignore[no-untyped-def]
+        run_of[section_id] = dict(level_runs)
+        return riders(self, section_id, node_set, ins, runs, level_runs)
+
+    with pytest.MonkeyPatch.context() as mp, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mp.setattr(lane_plan._Tracks, "_loop_riders", spy)
+        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    riding: dict[str, set[str]] = defaultdict(set)
+    for request in graph.bypass_requests:
+        runs = run_of[request.section_id]
+        for helper in _request_helpers(graph, request):
+            riding[helper].add(runs[request.source])
+    shared = {helper: runs for helper, runs in riding.items() if len(runs) > 1}
+    assert not shared
+    if path == FEEDER_CONFLICT:
+        (l2,) = [r for r in graph.bypass_requests if r.line_id == "l2"]
+        (l3,) = [r for r in graph.bypass_requests if r.line_id == "l3"]
+        assert run_of["sec0"][l2.source] != run_of["sec0"][l3.source]
+        assert l3.chain[0] not in _request_helpers(graph, l2)
