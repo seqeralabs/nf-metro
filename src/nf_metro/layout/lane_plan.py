@@ -47,6 +47,17 @@ part is the number of re-entry nodes it is, or lies downstream of.  Runs
 are decided in the order of the section's run graph, the nearest the flow
 start first among runs ready together or on a cycle.
 
+**Loops.**  A bypass helper is no station its line stops at, so it holds no
+lane of its own.  Per line, its *loop sources* are the nodes the line reaches
+back from it through helpers.  A helper whose loop sources lie on another run
+than its own *rides* their run instead: each of its lines takes the lane the
+line holds at its sources there, once that run is placed, and the run
+graph counts it as theirs.  So does a flow-side exit port carrying one line
+that the helper alone feeds.  A
+helper's loop sources lie on one run, every line's on one lane; two lines
+riding a node take two lanes; and a riding line steps no lane along a level
+edge.  Anything else fails closed.
+
 **Seams.**  A line reaching a flow-side entry through junctions only from a
 facing flow-side exit, the two ports on one lane coordinate with their grid
 cells level in one band and no section between, crosses a *straight seam*:
@@ -137,6 +148,16 @@ other way crosses them there.  A run moves its born lines and applies its
 section's peel and parting orders as the section order does.  An exit
 carries, on lines it shares with an upstream exit it descends from, that
 exit's order where both reach one entry.
+
+**Perpendicular exits.**  Where a run node other than a helper feeds a
+perpendicular exit a riding loop also feeds, the run orders its lines by one
+merge of two partial orders: the lines the node shares with that loop, two
+or more, as the loop holds them (the loop took that order where it left its
+sources, so the merging run follows the fork), and the lines the node takes
+from an entry as the entry holds them (a bundle keeps its order across a
+section boundary).  The merged lines keep the places they held in the run's
+order, which also breaks ties.  Orders that cycle, or a loop not yet laned
+when the run is placed, fail closed.
 
 **Lanes.**  A fan plan's carriers keep their slot, one per line on a run
 (carriers disagreeing on a line's slot along one run fail closed); a line
@@ -557,6 +578,15 @@ class _Reach(NamedTuple):
 _Mates = tuple[str, ...]
 
 
+class _Rider(NamedTuple):
+    """A ``(node, line)`` a loop carries on its sources' lane (the module
+    docstring's loops)."""
+
+    node: str
+    line: str
+    sources: tuple[str, ...]
+
+
 @dataclass
 class _Section:
     """One section's nodes, in-section edges and level runs."""
@@ -567,9 +597,12 @@ class _Section:
     outs: dict[tuple[str, str], list[str]]
     runs: dict[str, list[str]]
     run_of: dict[str, str]
+    """The run each node lies in or rides."""
     level_run_of: dict[str, str]
     """The unsplit level run each node lies in."""
     later_parts: set[str]
+    riders: dict[str, list[_Rider]] = field(default_factory=dict)
+    """Per run, the loop riders it seats."""
 
 
 @dataclass
@@ -1537,6 +1570,7 @@ class _Tracks:
             self._place_run(
                 sec, run, entry_orders, order, slots, carried, born, born_chains
             )
+        self._check_rider_steps(sec)
         self.busy.discard(section_id)
         self.done.add(section_id)
         return True
@@ -1642,9 +1676,96 @@ class _Tracks:
                     later_parts.add(key)
                 runs.setdefault(key, []).append(n)
                 run_of[n] = key
+        riders = self._loop_riders(section_id, node_set, ins, runs, run_of)
         return _Section(
-            section_id, nodes, ins, outs, runs, run_of, level_run_of, later_parts
+            section_id,
+            nodes,
+            ins,
+            outs,
+            runs,
+            run_of,
+            level_run_of,
+            later_parts,
+            riders,
         )
+
+    def _loop_riders(
+        self,
+        section_id: str,
+        node_set: set[str],
+        ins: Mapping[tuple[str, str], list[str]],
+        runs: dict[str, list[str]],
+        run_of: dict[str, str],
+    ) -> dict[str, list[_Rider]]:
+        """Move each loop rider off its own run onto its sources' run, and
+        return the riders each run seats."""
+        graph = self.graph
+
+        def sources_of(node: str, lid: str) -> tuple[str, ...]:
+            found: set[str] = set()
+            seen: set[str] = set()
+            stack = [node]
+            while stack:
+                at = stack.pop()
+                if not is_bypass_v(at):
+                    found.add(at)
+                elif at not in seen:
+                    seen.add(at)
+                    stack.extend(ins.get((at, lid), []))
+            if len({run_of[n] for n in found}) != 1:
+                raise RuntimeError(
+                    f"bypass helper {node!r} of {section_id!r} takes {lid!r} "
+                    f"from {sorted(found)}, not from one run"
+                )
+            return tuple(sorted(found))
+
+        borne: dict[str, list[_Rider]] = {}
+        for node in sorted(node_set):
+            if not is_bypass_v(node):
+                continue
+            for lid in graph.station_lines(node):
+                sources = sources_of(node, lid)
+                borne.setdefault(node, []).append(_Rider(node, lid, sources))
+                port_id = self._loop_only_exit(section_id, node, lid)
+                if port_id is not None:
+                    borne.setdefault(port_id, []).append(_Rider(port_id, lid, sources))
+        riders: dict[str, list[_Rider]] = {}
+        moved: dict[str, str] = {}
+        for node, keys in sorted(borne.items()):
+            source_runs = sorted({run_of[key.sources[0]] for key in keys})
+            if len(source_runs) != 1:
+                raise RuntimeError(
+                    f"loop rider {node!r} of {section_id!r} carries loops "
+                    f"from runs {source_runs}"
+                )
+            if source_runs[0] != run_of[node]:
+                riders.setdefault(source_runs[0], []).extend(keys)
+                moved[node] = source_runs[0]
+        for node, source_run in moved.items():
+            own = runs[run_of[node]]
+            own.remove(node)
+            if not own:
+                del runs[run_of[node]]
+            run_of[node] = source_run
+        return riders
+
+    def _loop_only_exit(self, section_id: str, node: str, lid: str) -> str | None:
+        """The flow-side exit port of *section_id* carrying *lid* alone that
+        *node* alone feeds, if any."""
+        graph = self.graph
+        for edge in graph.edges_from(node):
+            port = graph.ports.get(edge.target)
+            if (
+                edge.line_id == lid
+                and port is not None
+                and not port.is_entry
+                and port.section_id == section_id
+                and graph.station_lines(edge.target) == [lid]
+                and all(e.source == node for e in graph.edges_to(edge.target))
+                and not self.perpendicular(edge.target)
+            ):
+                return edge.target
+        return None
 
     def _run_order(self, sec: _Section) -> list[str]:
         first = {
@@ -1819,6 +1940,7 @@ class _Tracks:
         mates = self._bundle_mates(run, chains) if chains else []
         if chains:
             order = self._keep_bundles(run, order, mates)
+        order = self._loop_led_order(sec, members, order, entry_orders)
         for exit_id in [n for n in members if n in carried]:
             for chain in carried[exit_id]:
                 seq = [
@@ -1885,6 +2007,129 @@ class _Tracks:
                 self.lanes[(n, lid)] = lane_at(n, lid)
                 if lid in fan_seamed:
                     self.fan_seams[(n, lid)] = lane_at(n, lid)
+        self._seat_riders(sec, key, lane_at)
+
+    def _loop_led_order(
+        self,
+        sec: _Section,
+        members: Sequence[str],
+        order: list[str],
+        entry_orders: Mapping[str, list[str]],
+    ) -> list[str]:
+        """*order* with the module docstring's perpendicular-exit merge
+        applied."""
+        graph = self.graph
+        chains: list[list[str]] = []
+        led: list[str] = []
+        for n, chain in self._loop_led_chains(sec, members):
+            if chain not in chains:
+                chains.append(chain)
+            if n not in led:
+                led.append(n)
+        for n in led:
+            for port_id, held in sorted(entry_orders.items()):
+                fed = {e.line_id for e in graph.edges_from(port_id) if e.target == n}
+                chain = [lid for lid in held if lid in fed]
+                if len(chain) >= 2 and chain not in chains:
+                    chains.append(chain)
+        if not chains:
+            return order
+        merged = _merge_chains(order, chains)
+        if merged is None:
+            raise RuntimeError(
+                f"run of {led[0]!r} in {sec.id!r} takes orders {chains} from its "
+                "entries and the loops beside it into a perpendicular exit, "
+                "which cycle"
+            )
+        return merged
+
+    def _loop_led_chains(
+        self, sec: _Section, members: Sequence[str]
+    ) -> list[tuple[str, list[str]]]:
+        """Per non-helper member feeding a perpendicular exit beside a riding
+        loop, the two or more lines they share in the loop's lane order."""
+        graph = self.graph
+        riding = {rider.node for riders in sec.riders.values() for rider in riders}
+        chains: list[tuple[str, list[str]]] = []
+        for n in members:
+            if is_bypass_v(n):
+                continue
+            into: dict[str, set[str]] = {}
+            for e in graph.edges_from(n):
+                port = graph.ports.get(e.target)
+                if (
+                    port is not None
+                    and not port.is_entry
+                    and port.section_id == sec.id
+                    and self.perpendicular(e.target)
+                ):
+                    into.setdefault(e.target, set()).add(e.line_id)
+            for port_id, lines in sorted(into.items()):
+                feeds: dict[str, set[str]] = {}
+                for e in graph.edges_to(port_id):
+                    feeds.setdefault(e.source, set()).add(e.line_id)
+                for loop in sorted(riding & (feeds.keys() - {n})):
+                    shared = sorted(lines & feeds[loop])
+                    if len(shared) < 2:
+                        continue
+                    if any((loop, lid) not in self.lanes for lid in shared):
+                        raise RuntimeError(
+                            f"loop {loop!r} into {port_id!r} is undecided when "
+                            f"the run of {n!r} orders {shared}"
+                        )
+                    chains.append(
+                        (n, sorted(shared, key=lambda lid: self.lanes[(loop, lid)]))
+                    )
+        return chains
+
+    def _seat_riders(
+        self, sec: _Section, key: str, lane_at: Callable[[str, str], int]
+    ) -> None:
+        """Seat run *key*'s loop riders on their sources' lanes there."""
+        graph = self.graph
+        for node, lid, sources in sec.riders.get(key, ()):
+            held = sorted({lane_at(source, lid) for source in sources})
+            if len(held) != 1:
+                raise RuntimeError(
+                    f"loop rider {node!r} of {sec.id!r} takes {lid!r} from "
+                    f"{list(sources)} on lanes {held}"
+                )
+            lane = held[0]
+            taken = [
+                m
+                for m in graph.station_lines(node)
+                if m != lid and self.lanes.get((node, m)) == lane
+            ]
+            if taken:
+                raise RuntimeError(
+                    f"loop rider {node!r} of {sec.id!r} rides {lid!r} on "
+                    f"lane {lane} of {sources[0]!r}, which {taken[0]!r} holds there"
+                )
+            self.lanes[(node, lid)] = lane
+
+    def _check_rider_steps(self, sec: _Section) -> None:
+        """Raise where a loop rider's line steps lanes along a level edge."""
+        graph = self.graph
+        for riders in sec.riders.values():
+            for node, lid, _sources in riders:
+                lane = self.lanes[(node, lid)]
+                at = self.lateral(node, sec.id)
+                for m in (
+                    *sec.ins.get((node, lid), ()),
+                    *sec.outs.get((node, lid), ()),
+                ):
+                    if (
+                        m in graph.ports
+                        and self.perpendicular(m)
+                        or abs(self.lateral(m, sec.id) - at) > SAME_Y_TOLERANCE
+                    ):
+                        continue
+                    if self.lanes[(m, lid)] != lane:
+                        raise RuntimeError(
+                            f"loop rider {node!r} of {sec.id!r} rides {lid!r} "
+                            f"on lane {lane} level into {m!r}, which steps it to "
+                            f"lane {self.lanes[(m, lid)]}"
+                        )
 
     def _close_up(
         self,
@@ -3015,6 +3260,42 @@ def _opposed(bundles: Sequence[Sequence[str]]) -> tuple[str, ...]:
                     if _carries_ahead([other], b, a):
                         found.update((a, b))
     return tuple(sorted(found))
+
+
+def _merge_chains(
+    order: Sequence[str], chains: Sequence[Sequence[str]]
+) -> list[str] | None:
+    """*order* with the lines of *chains* reordered, in the places they hold,
+    to the one order every chain agrees with, ties kept in *order*'s order;
+    ``None`` where the chains cycle."""
+    rank = {lid: i for i, lid in enumerate(order)}
+    lines = sorted(
+        {lid for chain in chains for lid in chain if lid in rank}, key=rank.__getitem__
+    )
+    succ: dict[str, set[str]] = {lid: set() for lid in lines}
+    indeg = dict.fromkeys(lines, 0)
+    for chain in chains:
+        kept = [lid for lid in chain if lid in rank]
+        for a, b in zip(kept, kept[1:]):
+            if b not in succ[a]:
+                succ[a].add(b)
+                indeg[b] += 1
+    heap = [(rank[lid], lid) for lid in lines if indeg[lid] == 0]
+    heapify(heap)
+    seq: list[str] = []
+    while heap:
+        _, lid = heappop(heap)
+        seq.append(lid)
+        for m in succ[lid]:
+            indeg[m] -= 1
+            if indeg[m] == 0:
+                heappush(heap, (rank[m], m))
+    if len(seq) != len(lines):
+        return None
+    out = list(order)
+    for i, lid in zip(sorted(rank[lid] for lid in lines), seq):
+        out[i] = lid
+    return out
 
 
 def _apply_chain(order: Sequence[str], chain: Sequence[str]) -> list[str]:
