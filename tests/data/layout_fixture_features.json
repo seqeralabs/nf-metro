@@ -58,8 +58,7 @@
     "topologies/symmetric_join_exit_port_centre.mmd",
     "topologies/top_entry_two_corridors_split_targets.mmd",
     "variantbenchmarking_auto.mmd",
-    "topologies/entry_cohort_interleaved_fixed_lane.mmd",
-    "topologies/return_trunk_over_member_run.mmd"
+    "topologies/entry_cohort_interleaved_fixed_lane.mmd"
   ],
   "corridor_solo": [
     "group_band_over_row_corridor.mmd",

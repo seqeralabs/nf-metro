@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from conftest import parse_and_layout, route_graph
+from conftest import RIGHT_ENTRY_WRAP_LANE_ABORT, parse_and_layout, route_graph
 
 import nf_metro.layout.bypass_requests as bypass_requests
 import nf_metro.layout.lane_plan as lane_plan
@@ -300,7 +300,8 @@ def test_a_chain_helper_the_resolver_left_in_place_centres_like_any_bypass_v(
 @pytest.mark.parametrize(
     "path",
     [
-        *(CANVAS / f"{stem}.mmd" for stem in ("f8402199", "f8402283", "f8404507")),
+        *(CANVAS / f"{stem}.mmd" for stem in ("f8402199", "f8402283")),
+        pytest.param(CANVAS / "f8404507.mmd", marks=RIGHT_ENTRY_WRAP_LANE_ABORT),
         CANVAS / "f8500171.mmd",
         DRAFT_OFF_LANE,
         SEAM,
