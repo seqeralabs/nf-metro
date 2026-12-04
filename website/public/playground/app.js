@@ -3433,7 +3433,7 @@ function updateFreeEditStatus() {
   const skipped = lastEditReport.skipped;
   if (skipped.length)
     parts.push(
-      `${plural(skipped.length, "edit")} no longer apply to this map: ` +
+      `${plural(skipped.length, "edit")} no longer ${skipped.length === 1 ? "applies" : "apply"} to this map: ` +
         skipped.map((s) => s.reason).join("; ") +
         ".",
     );
