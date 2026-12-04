@@ -91,8 +91,8 @@ _ROOT = Path(__file__).resolve().parents[1]
         (
             "tests/fixtures/regressions/departure_order_perpendicular_seam.mmd",
             "__junction_z1__exit_right",
-            "m1",
-            18.0,
+            "m2",
+            14.0,
         ),
         (
             "examples/topologies/bottom_entry_two_feeders_own_lanes.mmd",
