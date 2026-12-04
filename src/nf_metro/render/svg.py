@@ -741,8 +741,8 @@ def render_svg(
     ``width``, ``height``, and ``animate`` fall back to the graph's fields
     (set by directive or CLI flag) when left unset.
 
-    If ``legend_position`` is given it overrides ``graph.legend_position``
-    for this render only, without mutating the graph.
+    If ``legend_position`` is given it replaces ``graph.legend_placement``
+    with that bare keyword for this render only, without mutating the graph.
 
     If ``responsive`` is True the root ``<svg>`` element omits fixed
     ``width``/``height`` attributes and adds
