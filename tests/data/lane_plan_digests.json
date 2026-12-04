@@ -470,7 +470,7 @@
  "tests/fixtures/regressions/approach_order_junction_gap.mmd": "5e8d5b3da54ce0a2",
  "tests/fixtures/regressions/approach_order_multi_line_feeder.mmd": "1189ba6f0f3fc3f0",
  "tests/fixtures/regressions/approach_order_overridden_later.mmd": "7f14cbaa617a5da7",
- "tests/fixtures/regressions/approach_order_shared_line_feeders.mmd": "e53b3666d6f7db75",
+ "tests/fixtures/regressions/approach_order_shared_line_feeders.mmd": "8c2df5b5c22bb995",
  "tests/fixtures/regressions/approach_order_tied_risers.mmd": "9757ca52686f341e",
  "tests/fixtures/regressions/away_exit_wrap_interior_left.mmd": "ab04fc2ea344bb5f",
  "tests/fixtures/regressions/away_exit_wrap_interior_right.mmd": "ab04fc2ea344bb5f",
