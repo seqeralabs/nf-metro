@@ -13,10 +13,10 @@ They climb as one bundle, so the map plans no group.
 ``co_column_feeders_shared_diagonal_bt.mmd`` is the vertical-flow witness of
 the drawn result: its feeders reach one top exit from distinct sources, one
 starting past the other's dive, so the map plans no group.
-``gate_witnesses/f8404438.mmd`` is the witness of the group planner: Vcf's
-bypass round ``report`` and Bin_Bam's run from ``sort`` climb into
-``markdup_count`` from one row.  The planned group draws them on one diagonal
-at their lanes' spacing; drawn alone, their diagonals overlay.
+``gate_witnesses/w2_00504.mmd`` is the witness of the group planner: ``m0``
+from ``Q0X0`` and ``m1`` on its loop round ``Q0X2`` climb into Zone 0's right
+exit from one row.  Drawn alone, ``m1`` dives first and the two cross twice;
+the planned group draws them on one diagonal at their lanes' spacing.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ SHARED_DIAGONAL_BT = (
     / "co_column_feeders_shared_diagonal_bt.mmd"
 )
 SHARED_DIAGONAL_GROUP = (
-    Path(__file__).resolve().parent / "data" / "gate_witnesses" / "f8404438.mmd"
+    Path(__file__).resolve().parent / "data" / "gate_witnesses" / "w2_00504.mmd"
 )
 
 # Co-row feeders whose own windows never cross twice, while a shared window would
