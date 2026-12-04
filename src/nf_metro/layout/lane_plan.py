@@ -251,6 +251,7 @@ from nf_metro.layout.geometry import (
     perpendicular_port_sides,
     section_lanes_follow_line_priority,
 )
+from nf_metro.layout.level_runs import level_runs
 from nf_metro.layout.port_order_plan import (
     ApproachKind,
     PortOrder,
@@ -1609,85 +1610,18 @@ class _Tracks:
         graph = self.graph
         nodes = [n for n, st in graph.stations.items() if st.section_id == section_id]
         node_set = set(nodes)
-        parent = {n: n for n in nodes}
-
-        def find(x: str) -> str:
-            while parent[x] != x:
-                parent[x] = parent[parent[x]]
-                x = parent[x]
-            return x
-
         ins: dict[tuple[str, str], list[str]] = {}
         outs: dict[tuple[str, str], list[str]] = {}
         for e in graph.edges:
             if e.source in node_set and e.target in node_set:
                 outs.setdefault((e.source, e.line_id), []).append(e.target)
                 ins.setdefault((e.target, e.line_id), []).append(e.source)
-                if (
-                    abs(
-                        self.lateral(e.source, section_id)
-                        - self.lateral(e.target, section_id)
-                    )
-                    <= SAME_Y_TOLERANCE
-                ):
-                    parent[find(e.source)] = find(e.target)
-        level: dict[str, list[str]] = {}
-        for n in nodes:
-            level.setdefault(find(n), []).append(n)
-        level_run_of = {n: find(n) for n in nodes}
-        succ: dict[str, set[str]] = {}
-        pred: dict[str, set[str]] = {}
-        for (src, _lid), targets in outs.items():
-            succ.setdefault(src, set()).update(targets)
-            for t in targets:
-                pred.setdefault(t, set()).add(src)
-
-        def downstream(starts: Sequence[str]) -> set[str]:
-            seen, stack = set(), list(starts)
-            while stack:
-                for y in succ.get(stack.pop(), ()):
-                    if y not in seen:
-                        seen.add(y)
-                        stack.append(y)
-            return seen
-
-        def edge_source(u: str) -> str:
-            seen = set()
-            while is_bypass_v(u) and u not in seen:
-                seen.add(u)
-                feeders = sorted(p for p in pred.get(u, ()) if p in node_set)
-                if not feeders:
-                    break
-                u = feeders[0]
-            return u
-
-        runs: dict[str, list[str]] = {}
-        run_of = dict(level_run_of)
-        later_parts: set[str] = set()
-        for root, members in level.items():
-            member_set = set(members)
-            reached = downstream(members)
-            reentries = [
-                v
-                for v in sorted(members)
-                if any(
-                    u not in member_set
-                    and u in reached
-                    and edge_source(u) not in member_set
-                    for u in pred.get(v, ())
-                )
-            ]
-            below = {v: downstream([v]) | {v} for v in reentries}
-            part = {n: sum(1 for v in reentries if n in below[v]) for n in members}
-            if len(set(part.values())) <= 1:
-                runs[root] = members
-                continue
-            for n in members:
-                key = root if part[n] == 0 else f"{root}#{part[n]}"
-                if part[n]:
-                    later_parts.add(key)
-                runs.setdefault(key, []).append(n)
-                run_of[n] = key
+        runs, run_of, level_run_of, later_parts = level_runs(
+            nodes,
+            graph.edges,
+            partial(self.lateral, section_id=section_id),
+            SAME_Y_TOLERANCE,
+        )
         riders = self._loop_riders(section_id, node_set, ins, runs, run_of)
         return _Section(
             section_id,

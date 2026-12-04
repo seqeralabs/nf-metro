@@ -29,6 +29,7 @@ from enum import Enum
 
 from nf_metro.layout.constants import LINE_GAP, SAME_COORD_TOLERANCE
 from nf_metro.layout.geometry import flow_port_sides, lanes_run_along_y
+from nf_metro.layout.level_runs import level_runs
 from nf_metro.parser.model import (
     BYPASS_V_PREFIX,
     BypassRequest,
@@ -56,6 +57,13 @@ class _Chain:
     helpers: list[str]
     side: float
     span: tuple[float, float]
+    run: str
+
+
+# A request loop's column, side and source run: requests share a lane and a
+# helper only under one key, since the lane plan seats each loop on the run its
+# source lies on.
+_LaneKey = tuple[int, float, str]
 
 
 @dataclass(frozen=True)
@@ -797,6 +805,25 @@ def _crosses_loop(
     )
 
 
+def _source_run(
+    graph: MetroGraph, section: Section, source: str, run_of: Mapping[str, str]
+) -> str:
+    """The level run *source* lies on, or *source* alone off every run.
+
+    A port has no track until after the resolver.  One on a flow side lies
+    level with the stations it feeds once they share one run; a perpendicular
+    port sits on the section's edge, level with none.
+    """
+    if source in run_of:
+        return run_of[source]
+    port = graph.ports.get(source)
+    if port is not None and port.side in flow_port_sides(section.direction):
+        fed = {run_of[e.target] for e in graph.edges_from(source) if e.target in run_of}
+        if len(fed) == 1:
+            return fed.pop()
+    return source
+
+
 def _fresh_lane(
     sub: MetroGraph,
     planned: _Plan,
@@ -804,7 +831,8 @@ def _fresh_lane(
     own_chain: list[str],
     layers: Mapping[str, int],
     tracks: dict[str, float],
-    lane_of: dict[tuple[int, float], tuple[float, str]],
+    lane_of: dict[_LaneKey, tuple[float, str]],
+    run: str,
 ) -> float:
     """A lane on *side* of the anchor of *planned*'s first column.
 
@@ -812,7 +840,9 @@ def _fresh_lane(
     chain helpers.  A request with a chain steps outward to the first lane
     that no station but its own chain helpers holds in any column it crosses.
     One without, when its lane is held, opens it instead: every station and
-    decided lane from it outward moves one step further out.
+    decided lane from it outward moves one step further out.  A lane another
+    source *run* decided in a crossed column holds it like a station: its
+    helper has no track until every lane is decided.
     """
     anchor = planned.anchors[planned.first]
     members = [
@@ -822,12 +852,21 @@ def _fresh_lane(
     ]
     pitch = _column_pitch(sub, anchor, members, tracks)
     lane = tracks[anchor] + side * pitch
+
+    def taken(slot: float, exclude: set[str]) -> bool:
+        return _slot_occupied(
+            sub, slot, pitch, planned.crossed, layers, tracks, exclude
+        ) or any(
+            column in planned.crossed
+            and other != run
+            and abs(track - slot) < pitch - TRACK_TOLERANCE
+            for (column, _side, other), (track, _anchor) in lane_of.items()
+        )
+
     if own_chain:
-        while _slot_occupied(
-            sub, lane, pitch, planned.crossed, layers, tracks, set(own_chain)
-        ):
+        while taken(lane, set(own_chain)):
             lane += side * pitch
-    elif _slot_occupied(sub, lane, pitch, planned.crossed, layers, tracks, set()):
+    elif taken(lane, set()):
         for sid in tracks:
             if side * (tracks[sid] - lane) >= -TRACK_TOLERANCE:
                 tracks[sid] += side * pitch
@@ -855,7 +894,8 @@ def resolve_section_bypass_requests(
     Stage 1.1 track mover has settled:
 
     - the lane its own parser chain rides, once an earlier request seated it;
-    - else the lane a request on the same side holds at its first column;
+    - else the lane a request on the same side from the same source run holds
+      at its first column;
     - else a fresh lane beside that column's nearest station
       (:func:`_fresh_lane`).
 
@@ -864,8 +904,8 @@ def resolve_section_bypass_requests(
 
     Every request is judged on the tracks as they stand before any slot is
     opened.  A column a parser chain helper passes on one side takes no other
-    helper there; requests of any line crossing a column on the same side
-    share its helper.
+    helper there for the chain's source run; requests of any line from one
+    source run crossing a column on the same side share its helper.
 
     Each helper's seat is decided here, once, as the section's
     :class:`SectionSeats`; *lane_step* is the section's lane pitch along its
@@ -884,18 +924,25 @@ def resolve_section_bypass_requests(
     if not requests or not tracks:
         return _seat_nothing(state, section)
 
-    helper_of: dict[tuple[int, float], str] = {}
+    helper_of: dict[_LaneKey, str] = {}
     helper_anchor: dict[str, str] = {}
     helper_lane_anchor: dict[str, str] = {}
     helper_lines: dict[str, list[str]] = defaultdict(list)
     chains: list[_Chain] = []
     decided: list[tuple[_Chain, _Plan]] = []
-    # Each (column, side)'s lane and the station that lane is offset from.
-    lane_of: dict[tuple[int, float], tuple[float, str]] = {}
-    chain_at: dict[tuple[int, float], str] = {}
+    # Each (column, side, source run)'s lane and the station that lane is
+    # offset from.
+    lane_of: dict[_LaneKey, tuple[float, str]] = {}
+    chain_at: dict[_LaneKey, str] = {}
     chain_lane_anchor: dict[str, str] = {}
     spliced_chain: set[str] = set()
     assigned = {sid: (layers.get(sid), tracks[sid]) for sid in tracks}
+    run_of = level_runs(
+        [sid for sid in sub.stations if sid in tracks],
+        sub.edges,
+        tracks.__getitem__,
+        TRACK_TOLERANCE,
+    ).run_of
 
     def flow(sid: str) -> float | None:
         return _flow_position(graph, section, sid, layers)
@@ -930,14 +977,17 @@ def resolve_section_bypass_requests(
             side = -side
         own_chain = [sid for sid in request.chain if sid in tracks]
         ridden = [sid for sid in own_chain if sid in chain_lane_anchor]
+        run = _source_run(graph, section, request.source, run_of)
         if ridden:
             lane_anchor = chain_lane_anchor[ridden[0]]
             lane = tracks[ridden[0]]
             side = 1.0 if lane >= tracks[anchor] else -1.0
-        elif (first, side) in lane_of:
-            lane, lane_anchor = lane_of[(first, side)]
+        elif (first, side, run) in lane_of:
+            lane, lane_anchor = lane_of[(first, side, run)]
         else:
-            lane = _fresh_lane(sub, planned, side, own_chain, layers, tracks, lane_of)
+            lane = _fresh_lane(
+                sub, planned, side, own_chain, layers, tracks, lane_of, run
+            )
             lane_anchor = own_chain[0] if own_chain else anchor
         for sid in own_chain:
             tracks[sid] = lane
@@ -945,17 +995,17 @@ def resolve_section_bypass_requests(
             if bypassed is not None and bypassed in layers:
                 layers[sid] = layers[bypassed]
             chain_lane_anchor.setdefault(sid, lane_anchor)
-            chain_at.setdefault((layers[sid], side), sid)
+            chain_at.setdefault((layers[sid], side, run), sid)
         for column in {*columns, *(layers[sid] for sid in own_chain)}:
-            lane_of.setdefault((column, side), (lane, lane_anchor))
-        chain = _Chain(request, columns, [], side, span)
+            lane_of.setdefault((column, side, run), (lane, lane_anchor))
+        chain = _Chain(request, columns, [], side, span, run)
         chains.append(chain)
         decided.append((chain, planned))
 
     for chain, planned in decided:
         request, side = chain.request, chain.side
         for column in chain.columns:
-            key = (column, side)
+            key = (column, side, chain.run)
             helper_id = chain_at.get(key) or helper_of.get(key)
             if helper_id is None:
                 column_anchor = planned.anchors[column]

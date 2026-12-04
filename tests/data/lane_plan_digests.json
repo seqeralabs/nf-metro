@@ -506,7 +506,7 @@
  "tests/fixtures/regressions/outward_loop_bottom_right_entry.mmd": "42f8be005487bf4f",
  "tests/fixtures/regressions/outward_loop_top_left_entry.mmd": "71e494806a55477a",
  "tests/fixtures/regressions/outward_loop_top_right_entry.mmd": "61ba897a66cd013d",
- "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd": null,
+ "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd": "1a5deffaedf2076a",
  "tests/fixtures/regressions/perp_entry_column_merge_feeder.mmd": "0f02d42239a2743c",
  "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": "31b2be3f755ce9bf",
  "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": "ac18483760e0eabf",
