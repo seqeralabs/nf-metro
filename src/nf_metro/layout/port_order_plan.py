@@ -1004,13 +1004,16 @@ class PortOrderBuilder:
         side and no two linked hops on one screen side, the group's partners
         (direct turn-rounds linked to a hop, :meth:`turn_rounds`) counted at
         their own sides; with none, every hop takes the turn-round side, recorded
-        in :attr:`turn_round_fallbacks`."""
+        in :attr:`turn_round_fallbacks`.  A partnerless group whose winner puts
+        every hop on the turn-round side and ties the mirror assignment on
+        detour and room was decided by that convention alone, so it records
+        :attr:`SideRule.TURN_ROUND`."""
         partners = [
             (turn, turn.held[0])
             for turn in self.turn_rounds().values()
             if turn.held is not None and any(_runs_opposite(turn, h) for h in group)
         ]
-        best: tuple[tuple[float, int, tuple[int, ...]], tuple[int, ...]] | None = None
+        scores: dict[tuple[int, ...], tuple[float, int]] = {}
         choices = [[hop.held[0]] if hop.held else [1, -1] for hop in group]
         for combo in product(*choices):
             pairs = list(zip(group, combo))
@@ -1022,30 +1025,39 @@ class PortOrderBuilder:
                 for hop, side in pairs
             ):
                 continue
-            rank = (
-                round(sum(h.corridor(s).detour for h, s in pairs), 6),
+            scores[combo] = (
+                sum(h.corridor(s).detour for h, s in pairs),
                 sum(not h.corridor(s).room for h, s in pairs),
-                tuple(int(side != 1) for side in combo),
             )
-            if best is None or rank < best[0]:
-                best = (rank, combo)
-        if best is None:
+        if not scores:
             for hop in group:
                 self.corridor_sides[hop.key] = (1, SideRule.TURN_ROUND)
                 self.turn_round_fallbacks.append(hop.key)
             return
-        for hop, side in zip(group, best[1]):
+        best = min(
+            scores,
+            key=lambda combo: (
+                round(scores[combo][0], 6),
+                scores[combo][1],
+                tuple(int(side != 1) for side in combo),
+            ),
+        )
+        # A partner holds its side in every frame, so a tie beside one is
+        # still the partner's choice rather than the turn-round convention.
+        mirror = scores.get(tuple(-side for side in best))
+        tie = (
+            not partners
+            and mirror is not None
+            and abs(mirror[0] - scores[best][0]) <= SAME_Y_TOLERANCE
+            and mirror[1] == scores[best][1]
+            and set(best) == {1}
+        )
+        for hop, side in zip(group, best):
             if hop.held is not None:
                 self.corridor_sides[hop.key] = (side, hop.held[1])
-                continue
-            tie = (
-                len(group) == 1
-                and not partners
-                and abs(hop.right.detour - hop.left.detour) <= SAME_Y_TOLERANCE
-                and hop.right.room == hop.left.room
-            )
-            rule = SideRule.TURN_ROUND if tie and side == 1 else SideRule.CORRIDOR
-            self.corridor_sides[hop.key] = (side, rule)
+            else:
+                rule = SideRule.TURN_ROUND if tie else SideRule.CORRIDOR
+                self.corridor_sides[hop.key] = (side, rule)
 
     def bypass_side(
         self, entry_id: str, source_id: str, below: int
