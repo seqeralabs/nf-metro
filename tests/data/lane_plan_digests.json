@@ -511,7 +511,7 @@
  "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": "31b2be3f755ce9bf",
  "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": "ac18483760e0eabf",
  "tests/fixtures/regressions/perp_entry_column_two_feeders.mmd": "9a2f8dee85583b04",
- "tests/fixtures/regressions/perp_exit_single_feeder_landing.mmd": "119c88ef5248211d",
+ "tests/fixtures/regressions/perp_exit_single_feeder_landing.mmd": "93144cf9fd0a37dc",
  "tests/fixtures/regressions/plan_owned_distinct_lane_separation_reordered.mmd": "2a13ec74af6e15b1",
  "tests/fixtures/regressions/riboseq_row_trunk_subrun.mmd": "b2b816061fd26eb2",
  "tests/fixtures/regressions/rnaseq_branch_fold_wrap.mmd": "2b63484108f6bb54",
