@@ -2226,6 +2226,30 @@ def _confined_stack_width(lanes: Sequence[_BoundaryLane]) -> float:
     )
 
 
+def _stacked_reaches(lanes: Sequence[_BoundaryLane]) -> list[_BoundaryLane]:
+    """One group's *lanes*, each reaching only as far into its band as the
+    group's own lanes drawn beyond it on that side leave room for.
+
+    A group's lanes keep their drawn order inside one band, so a lane can stand
+    no nearer an edge than the stack of its bundle-mates between it and that
+    edge allows; reading the bare band would count a peer beside the bundle as
+    clear of it where the bundle itself fills the room.
+    """
+    out = []
+    for lane in lanes:
+        at = lane.leg.coordinate
+        below = [item for item in lanes if item.leg.coordinate < at] + [lane]
+        above = [lane] + [item for item in lanes if item.leg.coordinate > at]
+        out.append(
+            replace(
+                lane,
+                band_low=lane.band_low + _confined_stack_width(below),
+                band_high=lane.band_high - _confined_stack_width(above),
+            )
+        )
+    return out
+
+
 def _unfiled_lanes_in_band(
     group: tuple[_ObservedClaim, ...],
     band: _GroupBand,
@@ -2306,9 +2330,15 @@ def _peer_widths(
         band = bands[index]
         if band is None:
             continue
-        for claim in group:
-            by_axis[claim.orientation].append(
-                _BoundaryLane(claim.leg, index, band.low, band.high)
+        for orientation in dict.fromkeys(claim.orientation for claim in group):
+            by_axis[orientation].extend(
+                _stacked_reaches(
+                    [
+                        _BoundaryLane(claim.leg, index, band.low, band.high)
+                        for claim in group
+                        if claim.orientation is orientation
+                    ]
+                )
             )
         unfiled_by_group[index] = _unfiled_lanes_in_band(group, band, unfiled_runs)
     widths: defaultdict[int, float] = defaultdict(float)

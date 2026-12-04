@@ -81,7 +81,9 @@ REPORTED = {
 }
 
 FUSED_WITHOUT_THE_PASS = {
-    REGRESSIONS / "entry_trunk_row_bow.mmd": frozenset({("l1", "l2", "Y")}),
+    EXAMPLE_TOPOLOGIES / "reversed_section_junction_reseat.mmd": frozenset(
+        {("a", "b", "Y")}
+    ),
 }
 
 # Pairs whose owner seats them on the pitch outright, so the separation stages
@@ -96,6 +98,7 @@ SEATED_WITHOUT_THE_PASS = {
         {("l1", "l2", "X")}
     ),
     THROUGH_SECTION / "riboseq_packed_lr.mmd": frozenset({("riboseq", "rnaseq", "X")}),
+    REGRESSIONS / "entry_trunk_row_bow.mmd": frozenset({("l1", "l2", "Y")}),
 }
 
 

@@ -590,6 +590,15 @@ class PortOrderBuilder:
             return None
         return self.section_centre(section)
 
+    def section_extent(
+        self, node_id: str, travel: Direction
+    ) -> tuple[float, float] | None:
+        """The grid span of *node_id*'s section across *travel*."""
+        section = self.section_of(node_id)
+        if section is None or section.grid_col < 0:
+            return None
+        return _section_extent(section, _across_rows(travel))
+
     def shared_band(
         self, a: str, b: str, travel: Direction
     ) -> tuple[float, float] | None:

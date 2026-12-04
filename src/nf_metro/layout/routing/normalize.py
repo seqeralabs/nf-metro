@@ -4516,7 +4516,11 @@ def _band_order_deficits(
             )
             < min(_band_order_crossings(o, feats) for o in expressed)
         )
-        if best < cur or not honoured or fused or free_deficit:
+        split = strict and any(
+            max(t.y for t in sg) - min(t.y for t in sg) > COORD_TOLERANCE
+            for sg in slots
+        )
+        if best < cur or not honoured or fused or free_deficit or split:
             out.append((min(t.y for t in band), cur, best))
     return out
 
