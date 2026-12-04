@@ -1,0 +1,396 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://seqeralabs.github.io/nf-metro/edits.schema.json",
+  "title": "nf-metro edits",
+  "description": "A canonical changeset of hand edits from nf-metro's rendered layout (baseline) to a user's (result): one entry per changed target.",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "source",
+    "edits"
+  ],
+  "properties": {
+    "format": {
+      "const": "nf-metro-edits"
+    },
+    "version": {
+      "const": 1
+    },
+    "nf_metro_version": {
+      "type": "string"
+    },
+    "source_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "source": {
+      "type": "string",
+      "description": "The full .mmd the edits were made on."
+    },
+    "render_options": {
+      "type": "object"
+    },
+    "comment": {
+      "type": "string",
+      "description": "The user's own words on what looked wrong."
+    },
+    "baseline": {
+      "$ref": "#/$defs/geometry"
+    },
+    "result": {
+      "$ref": "#/$defs/geometry"
+    },
+    "edits": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edit"
+      }
+    },
+    "files": {
+      "type": "object",
+      "description": "Images the playground previewed at paths the source names (for example a logo's place in its repo), as data URIs. nf-metro itself reads the real files.",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^data:"
+      }
+    }
+  },
+  "$defs": {
+    "canvas": {
+      "description": "The window of the map the SVG shows, which grows to hold the content; true fits it round the content on every render.",
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/box"
+        }
+      ]
+    },
+    "point": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "polyline": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/point"
+      },
+      "minItems": 2
+    },
+    "box": {
+      "type": "object",
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        }
+      }
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 2,
+      "uniqueItems": true
+    },
+    "edit": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "section",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "move_section"
+            },
+            "section": {
+              "type": "string"
+            },
+            "before": {
+              "$ref": "#/$defs/point"
+            },
+            "after": {
+              "$ref": "#/$defs/point"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "section",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "section_bbox"
+            },
+            "section": {
+              "type": "string"
+            },
+            "before": {
+              "$ref": "#/$defs/box"
+            },
+            "after": {
+              "$ref": "#/$defs/box"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "station",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "move_station"
+            },
+            "station": {
+              "type": "string"
+            },
+            "before": {
+              "$ref": "#/$defs/point"
+            },
+            "after": {
+              "$ref": "#/$defs/point"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "port",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "move_port"
+            },
+            "port": {
+              "type": "string"
+            },
+            "before": {
+              "$ref": "#/$defs/point"
+            },
+            "after": {
+              "$ref": "#/$defs/point"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "junction",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "move_junction"
+            },
+            "junction": {
+              "type": "string"
+            },
+            "before": {
+              "$ref": "#/$defs/point"
+            },
+            "after": {
+              "$ref": "#/$defs/point"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "legend",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "move_legend"
+            },
+            "legend": {
+              "const": "legend"
+            },
+            "before": {
+              "$ref": "#/$defs/point"
+            },
+            "after": {
+              "$ref": "#/$defs/point"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "station",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "label_side"
+            },
+            "station": {
+              "type": "string"
+            },
+            "before": {
+              "$ref": "#/$defs/label_side"
+            },
+            "after": {
+              "$ref": "#/$defs/label_side"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "bundle",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "bundle_order"
+            },
+            "bundle": {
+              "type": "string"
+            },
+            "before": {
+              "$ref": "#/$defs/lines"
+            },
+            "after": {
+              "$ref": "#/$defs/lines"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "route",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "route_shape"
+            },
+            "route": {
+              "type": "string"
+            },
+            "before": {
+              "$ref": "#/$defs/polyline"
+            },
+            "after": {
+              "$ref": "#/$defs/polyline"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "canvas",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "fit_canvas"
+            },
+            "canvas": {
+              "const": "canvas"
+            },
+            "before": {
+              "$ref": "#/$defs/canvas"
+            },
+            "after": {
+              "$ref": "#/$defs/canvas"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "geometry": {
+      "type": "object",
+      "properties": {
+        "canvas": {
+          "type": "object"
+        },
+        "sections": {
+          "type": "object"
+        },
+        "stations": {
+          "type": "object"
+        },
+        "ports": {
+          "type": "object"
+        },
+        "routes": {
+          "type": "object"
+        },
+        "bundles": {
+          "type": "object"
+        }
+      }
+    },
+    "label_side": {
+      "enum": [
+        "above",
+        "below"
+      ]
+    }
+  }
+}

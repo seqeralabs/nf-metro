@@ -68,7 +68,7 @@ def test_feed_and_drop_share_trunk_column() -> None:
     one X (the trunk column), so they meet as a single straight stroke."""
     graph = _graph()
     routes = _routes(graph)
-    port = graph.stations["first__entry_top_1"]
+    port = graph.stations["first__entry_top"]
     feed = _feed(routes)
     drop = _drop(routes)
     # The approach lands on, and the drop departs from, the port's trunk column.

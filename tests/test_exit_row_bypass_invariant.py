@@ -76,10 +76,13 @@ def test_reported_fastq_line_runs_along_its_exit_row() -> None:
     exit row and climb only at the end -- no mid-lane up-step at the exit.
     """
     graph, routes = _route(REPORTED_FIXTURE)
-    src = graph.stations["__junction_5"]
-    target = "multiqc__entry_left_4"
+    src = graph.stations["__junction_fastq_files__exit_right"]
+    target = "multiqc__entry_left"
     matches = [
-        r for r in routes if r.edge.source == "__junction_5" and r.edge.target == target
+        r
+        for r in routes
+        if r.edge.source == "__junction_fastq_files__exit_right"
+        and r.edge.target == target
     ]
     assert matches, "expected a routed FASTQ-Files line into MultiQC"
     route = matches[0]
@@ -101,22 +104,22 @@ def _build_graph():
     return graph
 
 
-_EDGE = Edge("__junction_5", "multiqc__entry_left_4", "fastq_files")
+_EDGE = Edge("__junction_fastq_files__exit_right", "multiqc__entry_left", "fastq_files")
 
-# The reported up-step: leave the exit at y=320, climb to a mid-lane y=275
+# The reported up-step: leave the exit at y=360, climb to a mid-lane y=275
 # (just below the intervening Run-Folder box), run the long traverse there,
 # then climb again into MultiQC.
 _UP_STEP = [
-    (474.0, 320.0),
+    (474.0, 360.0),
     (492.0, 275.0),
     (865.0, 275.0),
     (879.0, 138.0),
     (904.0, 124.0),
 ]
-# The straight run: stay on the exit row y=320 across the span, turn up once.
+# The straight run: stay on the exit row y=360 across the span, turn up once.
 _STRAIGHT = [
-    (474.0, 320.0),
-    (865.0, 320.0),
+    (474.0, 360.0),
+    (865.0, 360.0),
     (879.0, 138.0),
     (904.0, 124.0),
 ]
@@ -138,7 +141,7 @@ def test_checker_flags_exit_row_up_step() -> None:
     graph = _build_graph()
     violations = check_exit_row_bypass_no_early_upstep(graph, _route_with(_UP_STEP))
     assert violations, "expected an early-up-step violation over the clear corridor"
-    assert violations[0].source == "__junction_5"
+    assert violations[0].source == "__junction_fastq_files__exit_right"
 
 
 def test_checker_passes_straight_exit_row_run() -> None:

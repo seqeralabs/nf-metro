@@ -37,9 +37,10 @@ grouping leaves ``groups``/``regions`` empty and uses ``nodes`` alone.
 Coordinate space
 ----------------
 ``x``/``y``/``r`` are absolute SVG user units inside the ``viewBox`` declared by
-the manifest's ``width``/``height`` (a producer must emit
-``viewBox="0 0 width height"`` with no outer transform), so an overlay sharing
-that viewBox lines up exactly.  Coordinates are rounded to one decimal place.
+the manifest's ``x``/``y`` (0 when absent) and ``width``/``height`` (a producer
+must emit ``viewBox="x y width height"`` with no outer transform), so an
+overlay sharing that viewBox lines up exactly.  Coordinates are rounded to one
+decimal place.
 
 Matching
 --------

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from nf_metro.layout.bypass_requests import feed_y
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     ENTRY_SHIFT_TB,
@@ -1188,7 +1189,7 @@ def _snap_grid_group_exit_ports(graph: MetroGraph) -> None:
             exit_lines.add(edge.line_id)
             src = graph.station_for_edge_source(edge)
             if not src.is_port and src.section_id == section.id:
-                source_ys.append(src.y)
+                source_ys.append(feed_y(graph, edge, port_id, src))
 
         if not source_ys:
             continue

@@ -26,7 +26,7 @@ RISE = (
     / "bt_bottom_entry_rise_from_junction.mmd"
 )
 
-CASES = [(RISE, "z1__entry_bottom_2")]
+CASES = [(RISE, "z1__entry_bottom")]
 
 
 @pytest.mark.parametrize(

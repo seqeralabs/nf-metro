@@ -23,6 +23,7 @@ from nf_metro.api import (
     RenderConfig,
     _parse_source,
     apply_theme_layout,
+    editable_engine_plan,
     prepare_graph,
     render_graph_result,
     resolve_theme,
@@ -35,6 +36,22 @@ from nf_metro.console import (
     progress_bar,
 )
 from nf_metro.convert import INPUT_FORMATS, LINE_MODES, InputFormat, LineMode
+from nf_metro.edits import (
+    ApplyReport,
+    BundleOrderEdit,
+    Edit,
+    EditsDocument,
+    EditsFormatError,
+    LabelSideEdit,
+)
+from nf_metro.edits.check import DEFAULT_TOLERANCE as DEFAULT_EDIT_TOLERANCE
+from nf_metro.edits.check import check_edits
+from nf_metro.edits.embed import (
+    decode_edits,
+    embedded_edits_payload,
+    strip_embedded_edits,
+)
+from nf_metro.edits.model import source_sha256
 from nf_metro.explain import build_explain, format_explain_json, format_explain_text
 from nf_metro.introspect import (
     build_info,
@@ -90,6 +107,7 @@ from nf_metro.themes import (
     anchor_stack,
     bound_stack,
     check_stack,
+    pinned_colors_note,
     resolve_stack,
 )
 
@@ -149,7 +167,8 @@ help_config = click.RichHelpConfiguration(
 @click.rich_config(help_config=help_config)
 @click.command_panel("Render", commands=["render", "render-many", "convert"])
 @click.command_panel(
-    "Inspect", commands=["validate", "validate-svg", "info", "explain"]
+    "Inspect",
+    commands=["validate", "validate-svg", "info", "explain", "check-edits"],
 )
 @click.command_panel(
     "Live progress", commands=["serve", "serve-multi", "check-mapping"]
@@ -724,6 +743,7 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     ],
 )
 @click.option_panel("Line styling", options=["--inactive-lines", "--directional"])
+@click.option_panel("Hand edits", options=["--edits", "--no-edits"])
 @click.option_panel(
     "Animation and raster output",
     options=["--animate", "--fps", "--duration", "--scale", "--raster-width"],
@@ -808,7 +828,7 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     callback=_theme_stack,
     default=None,
     cls=_DescribedDefault,
-    default_text="from %%metro style, else default",
+    default_text="from %%metro theme, else default",
     help=(
         "Visual theme: default, seqera, transparent, or a transit theme "
         "(london-tube, nyc-subway, paris-metro, tokyo-metro, washington-metro), "
@@ -929,6 +949,20 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     help="Comma-separated line IDs to render inactive.",
 )
 @click.option(
+    "--edits",
+    "edits_file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Apply a playground edits file ([code]*.edits.json[/]) to the render.",
+)
+@click.option(
+    "--no-edits",
+    is_flag=True,
+    default=False,
+    help="Ignore the map's own [code]%%metro edits:[/] line and draw the "
+    "engine's layout.",
+)
+@click.option(
     "--reject-output-outside-source/--no-reject-output-outside-source",
     default=False,
     help="Reject a [code]%%metro output[/] path outside the "
@@ -961,13 +995,17 @@ def render(
     bare: bool,
     validate_geometry: bool,
     inactive_lines: str | None,
+    edits_file: Path | None,
+    no_edits: bool,
     reject_output_outside_source: bool,
     **layout_opts: object,
 ) -> None:
     """Render Mermaid metro map definitions to SVG, PNG, or interactive HTML.
 
     Several INPUT_FILEs render in one process. Every file is attempted, and
-    the exit code is non-zero if any failed.
+    the exit code is non-zero if any failed. A playground edits file
+    ([code]*.edits.json[/]) renders on its own: the map it carries, with its
+    hand edits.
 
     Output paths come from [code]-o[/], repeatable for several formats, else from
     the map's [code]%%metro output[/] directives, else [code]{input}.{format}[/]. A
@@ -981,6 +1019,10 @@ def render(
         raise click.UsageError("-o/--output can only be used with a single INPUT_FILE.")
 
     inactive_line_ids = _parse_inactive_lines(inactive_lines)
+    if no_edits and edits_file is not None:
+        raise click.UsageError("--edits and --no-edits cannot be combined.")
+    edits = () if no_edits else _render_edits(input_files, edits_file)
+    theme = _edits_file_options(input_files, theme, layout_opts)
     if input_format == "snakemake":
         _echo_snakemake_quip()
 
@@ -1041,6 +1083,7 @@ def render(
             bare=bare,
             validate_geometry=validate_geometry,
             inactive_line_ids=inactive_line_ids,
+            edits=edits,
             layout_opts=_job_layout_opts(overrides),
             quiet=quiet,
             graph=graph,
@@ -1060,11 +1103,11 @@ def render(
         if declared:
             return [_out_job(out, overrides) for out, overrides in declared]
         fmt = format_ or "svg"
-        return [
-            _OutputJob(
-                source.name, source.with_suffix(f".{fmt}"), cast(RenderFormat, fmt), {}
-            )
-        ]
+        target = source.with_suffix(f".{fmt}")
+        if _edits_document_at(source) is not None:
+            map_name = source.name.removesuffix(".json").removesuffix(".edits")
+            target = source.with_name(f"{map_name}.{fmt}")
+        return [_OutputJob(source.name, target, cast(RenderFormat, fmt), {})]
 
     def _parse_for_planning(source: Path, *, quiet: bool) -> MetroGraph:
         """Read and parse *source* once, for planning and for the render.
@@ -1081,7 +1124,7 @@ def render(
             if permissive:
                 warnings.filterwarnings("always", category=PermissiveGuardWarning)
             try:
-                text = source.read_text()
+                text = _source_text(source)
                 return _parse_source(
                     text,
                     input_format=input_format,
@@ -1208,6 +1251,140 @@ def render(
     _print_render_result(list(input_files), written)
 
 
+def _render_edits(
+    input_files: tuple[Path, ...], edits_file: Path | None
+) -> tuple[Edit, ...] | None:
+    """The hand edits a render applies: from ``--edits``, or an edits file input.
+
+    ``None`` leaves each map's own ``%%metro edits:`` line to apply.
+    """
+    embedded = [doc for path in input_files if (doc := _edits_document_at(path))]
+    if embedded:
+        if len(input_files) > 1 or edits_file is not None:
+            raise click.UsageError(
+                "an edits file renders on its own: pass it as the only "
+                "INPUT_FILE, without --edits."
+            )
+        return embedded[0].edits
+    if edits_file is None:
+        return None
+    if len(input_files) > 1:
+        raise click.UsageError("--edits can only be used with a single INPUT_FILE.")
+    return _load_edits_for(edits_file, input_files[0])
+
+
+def _edits_file_options(
+    input_files: tuple[Path, ...], theme: str | None, layout_opts: dict[str, object]
+) -> str | None:
+    """The theme to render with, after an edits file input's own options.
+
+    An edits file records the theme and layout options its edits were made
+    with; they apply unless the command line sets them.  Display mode is a
+    colour choice, so it is left to the command line.
+    """
+    document = next(
+        (doc for path in input_files if (doc := _edits_document_at(path))), None
+    )
+    if document is None:
+        return theme
+    options = document.render_options
+    stored = options.get("layout_options")
+    if isinstance(stored, dict):
+        for key, value in stored.items():
+            if layout_opts.get(key) is None:
+                layout_opts[key] = value
+    stored_theme = options.get("theme")
+    if theme is None and isinstance(stored_theme, str) and stored_theme:
+        return stored_theme
+    return theme
+
+
+def _edits_document_at(path: Path) -> EditsDocument | None:
+    """The edits document *path* holds, when it is one rather than a map.
+
+    A ``.json`` file that is not an edits document is reported as such
+    rather than read as a map.
+    """
+    if path.suffix.lower() != ".json":
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    try:
+        return EditsDocument.loads(text)
+    except EditsFormatError as e:
+        raise click.ClickException(f"{path}: {e}") from None
+
+
+def _source_text(path: Path) -> str:
+    """The map source in *path*: the file itself, or an edits file's embedded map.
+
+    An edits file carries the map it was made on, so it renders on its own,
+    its logo and output paths resolving from the edits file's folder.
+    """
+    document = _edits_document_at(path)
+    return document.source if document is not None else path.read_text()
+
+
+def _read_edits_document(edits_file: Path) -> EditsDocument:
+    try:
+        return EditsDocument.loads(edits_file.read_text(encoding="utf-8"))
+    except EditsFormatError as e:
+        raise click.ClickException(f"{edits_file}: {e}") from None
+
+
+def _check_edits_document(path: Path) -> EditsDocument:
+    """The edits document *path* holds, or the one its map's edits line makes."""
+    document = _edits_document_at(path)
+    if document is not None:
+        if not document.source:
+            raise click.ClickException(f"{path}: the file embeds no map source.")
+        return document
+    source = path.read_text(encoding="utf-8")
+    payload = embedded_edits_payload(source)
+    if payload is None:
+        raise click.ClickException(f"{path}: the map has no %%metro edits: line.")
+    try:
+        embedded = decode_edits(payload)
+    except EditsFormatError as e:
+        raise click.ClickException(f"{path}: %%metro edits: {e}") from None
+    return dataclasses.replace(embedded, source=strip_embedded_edits(source))
+
+
+def _load_edits_for(edits_file: Path, source: Path) -> tuple[Edit, ...]:
+    """Read an edits file, warning when it was made for other source or engine."""
+    document = _read_edits_document(edits_file)
+    warnings_: list[str] = []
+    if document.source and source_sha256(
+        strip_embedded_edits(document.source)
+    ) != source_sha256(strip_embedded_edits(source.read_text(encoding="utf-8"))):
+        warnings_.append(
+            f"{edits_file} was made for a different version of {source.name}; "
+            "edits whose targets are gone are skipped."
+        )
+    if document.nf_metro_version and document.nf_metro_version != __version__:
+        warnings_.append(
+            f"{edits_file} was made with nf-metro {document.nf_metro_version}, "
+            f"this is {__version__}; edits whose geometry moved are reported as "
+            "drifted."
+        )
+    _echo_block("Hand edits", warnings_)
+    return document.edits
+
+
+def _report_edit_application(report: ApplyReport, prefix: str) -> None:
+    entries = [f"{prefix}edit skipped: {s.reason}" for s in report.skipped]
+    entries.extend(f"{prefix}{w}" for w in report.warnings)
+    if report.drifted:
+        targets = ", ".join(e.target for e in report.drifted)
+        entries.append(
+            f"{prefix}the engine's layout moved under {len(report.drifted)} "
+            f"edit(s) ({targets}); carried onto the new layout."
+        )
+    _echo_block("Hand edits", entries)
+
+
 def _print_render_result(sources: list[Path], paths: list[Path]) -> None:
     """Print the render result (version, inputs, output paths) as YAML on stdout.
 
@@ -1287,6 +1464,7 @@ def _render_one(
     quiet: bool,
     graph: MetroGraph | None = None,
     parsed: MetroGraph | None = None,
+    edits: tuple[Edit, ...] | None = None,
 ) -> None:
     # Applied here rather than in either caller, so `render` and `render-many`
     # both get it; `render`'s graph cache keys on the same predicate, so a
@@ -1331,6 +1509,7 @@ def _render_one(
                 quiet=quiet,
                 graph=graph,
                 parsed=parsed,
+                edits=edits,
             )
         except click.ClickException:
             raise
@@ -1367,7 +1546,7 @@ def _prepare_graph_for_render(
     Without *parsed*, the file is read and parsed here instead.
     """
     source: str | MetroGraph = (
-        copy.deepcopy(parsed) if parsed is not None else input_file.read_text()
+        copy.deepcopy(parsed) if parsed is not None else _source_text(input_file)
     )
     try:
         return prepare_graph(
@@ -1418,6 +1597,7 @@ def _render_one_unsafe(
     quiet: bool,
     graph: MetroGraph | None = None,
     parsed: MetroGraph | None = None,
+    edits: tuple[Edit, ...] | None = None,
 ) -> None:
     error_prefix = _error_prefix(input_file, quiet)
     # PNG renders through the SVG backend and is rasterised afterward; every
@@ -1499,9 +1679,12 @@ def _render_one_unsafe(
                 embed_basename=output.name,
                 inactive_line_ids=inactive_line_ids,
                 animation_frame_slot=format_ in VIDEO_FORMATS,
+                edits=edits,
             ),
         )
         content = rendered.content
+        if rendered.edit_report is not None:
+            _report_edit_application(rendered.edit_report, error_prefix)
     except (ValueError, FoldThresholdError, PhaseInvariantError) as e:
         _clean_error(e, error_prefix)
 
@@ -1687,6 +1870,7 @@ def render_many(manifest_file: Path) -> None:
                 bare=bool(job.get("bare", False)),
                 validate_geometry=bool(job.get("validate", False)),
                 inactive_line_ids=_parse_inactive_lines(job.get("inactive_lines")),
+                edits=() if job.get("no_edits") else None,
                 layout_opts=dict(lo_raw) if isinstance(lo_raw, dict) else {},
                 quiet=True,
             )
@@ -1841,6 +2025,8 @@ def validate(input_file: Path, with_layout: bool, strict: bool) -> None:
     errors = [i for i in issues if i.severity == ERROR]
     warns = [i for i in issues if i.severity == WARNING]
 
+    if note := pinned_colors_note(graph):
+        _echo_block("Notes", [note])
     if warns:
         _echo_issues("Validation warnings", warns, input_file)
     if errors:
@@ -1889,10 +2075,9 @@ def info(input_file: Path, as_json: bool, verbose: bool) -> None:
 
     # The JSON and the verbose text report both carry the captured warnings;
     # the default summary does not, so they surface on stderr instead.
-    if messages and not (as_json or verbose):
-        _echo_block("Warnings", messages)
-
     report = build_info(graph, messages, section_numbers=section_numbers)
+    if report["warnings"] and not (as_json or verbose):
+        _echo_block("Warnings", report["warnings"])
     if as_json:
         click.echo(format_info_json(report))
     else:
@@ -1945,6 +2130,100 @@ def explain(
         click.echo(format_explain_text(report))
 
 
+@cli.command(name="check-edits")
+@click.argument(
+    "edits_file", type=click.Path(exists=True, dir_okay=False, path_type=Path)
+)
+@click.option(
+    "--source-dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=None,
+    help="Directory the embedded map's relative paths resolve against "
+    "(default: the edits file's directory).",
+)
+@click.option(
+    "--tolerance",
+    type=float,
+    default=DEFAULT_EDIT_TOLERANCE,
+    show_default=True,
+    help="Distance (px) within which the engine matches an edit.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Emit the results as JSON.")
+def check_edits_cmd(
+    edits_file: Path, source_dir: Path | None, tolerance: float, as_json: bool
+) -> None:
+    """Check whether the current engine reproduces a map's hand edits.
+
+    EDITS_FILE is a playground edits file ([code]*.edits.json[/]) or a map
+    whose last line holds its hand edits ([code]%%metro edits:[/]). Renders
+    the map with no edits applied and reports,
+    for each hand edit, how far the engine's own layout is from where the user
+    put that target. Use it to measure a layout change against the edits users
+    made to work around the engine.
+    """
+    document = _check_edits_document(edits_file)
+    options = document.render_options
+    layout_options = options.get("layout_options")
+    theme = str(options.get("theme") or "") or None
+    mode = str(options.get("mode") or "") or None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            graph = prepare_graph(
+                document.source,
+                layout_options=layout_options
+                if isinstance(layout_options, dict)
+                else None,
+                theme=theme,
+                source_dir=str(source_dir or edits_file.parent),
+            )
+            theme_obj = resolve_theme(graph, mode=mode)
+            plan = editable_engine_plan(graph, theme_obj)
+        except (ValueError, FoldThresholdError, PhaseInvariantError) as e:
+            _clean_error(e, f"{edits_file}: ")
+    checks = check_edits(document, plan, tolerance)
+    satisfied = sum(c.satisfied for c in checks)
+    if as_json:
+        click.echo(
+            json.dumps(
+                {
+                    "nf_metro_version": __version__,
+                    "edits_nf_metro_version": document.nf_metro_version,
+                    "satisfied": satisfied,
+                    "total": len(checks),
+                    "checks": [c.to_json() for c in checks],
+                },
+                indent=2,
+            )
+        )
+        return
+    for c in checks:
+        if c.distance is None:
+            state, detail = "[red]missing[/]", "target not in this map"
+        elif isinstance(c.edit, BundleOrderEdit):
+            state = "[green]match[/]" if c.satisfied else "[yellow]differs[/]"
+            detail = (
+                f"{c.distance:.0f} lane(s) out of place (was {c.baseline_distance:.0f})"
+            )
+        elif isinstance(c.edit, LabelSideEdit):
+            state = "[green]match[/]" if c.satisfied else "[yellow]differs[/]"
+            detail = (
+                f"label {c.edit.after}" if c.satisfied else "label on the other side"
+            )
+        elif c.satisfied:
+            state, detail = "[green]match[/]", f"{c.distance:.1f}px off"
+        else:
+            state = "[yellow]differs[/]"
+            detail = f"{c.distance:.1f}px off (was {c.baseline_distance:.1f}px)"
+        console.print(
+            f"{state} {escape(c.edit.op)} {escape(c.edit.target)}: {detail}",
+            highlight=False,
+        )
+    console.print(
+        f"{satisfied}/{len(checks)} edits reproduced by nf-metro {__version__}"
+    )
+
+
 @cli.command(context_settings={"ignore_unknown_options": True})
 @click.option_panel("Server", options=["--port", "--host", "--token", "--open"])
 @click.option_panel("Display", options=["--theme", "--overlay"])
@@ -1967,7 +2246,7 @@ def explain(
     callback=_theme_stack,
     default=None,
     cls=_DescribedDefault,
-    default_text="from %%metro style, else default",
+    default_text="from %%metro theme, else default",
     help="Visual theme for a [code].mmd[/] input, the same values as render's.",
 )
 @click.option(

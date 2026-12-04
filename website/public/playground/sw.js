@@ -5,11 +5,21 @@
 // assets from the previous version.
 const PYODIDE_VERSION = "v0.27.2";
 const PYODIDE_BASE = `https://cdn.jsdelivr.net/pyodide/${PYODIDE_VERSION}/full/`;
-const CACHE_NAME = `nfm-playground-${PYODIDE_VERSION}`;
+// Caches belong to the origin, but each docs version (/dev/, /latest/,
+// /x.y.z/) registers its own worker with its own Pyodide and wheel, so every
+// cache name carries this worker's scope and cleanup touches only its own.
+const SCOPE = new URL(self.registration.scope).pathname;
+const CACHE_PREFIX = "nfm-playground-";
+const CACHE_NAME = `${CACHE_PREFIX}${PYODIDE_VERSION}@${SCOPE}`;
 
 // The deploy stamps a content hash into each dev wheel's build tag, so a
 // wheel URL names one immutable build and is safe to cache indefinitely.
 const WHEEL_URL = /\/wheels\/[^/]+\.whl$/;
+
+// A wheel file name starts with its distribution name, up to the first "-".
+function wheelProject(url) {
+  return url.split("/").pop().split("-")[0].toLowerCase();
+}
 
 function shouldCache(url) {
   // wheels/index.json is fetched with cache: "no-store" by app.js for wheel
@@ -38,11 +48,12 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      await Promise.all(
-        keys
-          .filter((k) => k.startsWith("nfm-playground-") && k !== CACHE_NAME)
-          .map((k) => caches.delete(k)),
-      );
+      // A name with no scope belongs to no current worker.
+      const stale = (k) =>
+        k.startsWith(CACHE_PREFIX) &&
+        k !== CACHE_NAME &&
+        (k.endsWith(`@${SCOPE}`) || !k.includes("@"));
+      await Promise.all(keys.filter(stale).map((k) => caches.delete(k)));
       await self.clients.claim();
     })(),
   );
@@ -60,11 +71,18 @@ self.addEventListener("fetch", (event) => {
       const response = await fetch(event.request);
       if (response.ok) {
         await cache.put(url, response.clone());
-        // A fresh wheel hash supersedes earlier builds; drop their entries so
-        // the cache holds only the current wheel rather than one per deploy.
+        // A new build of a distribution (a fresh hash or version in its
+        // file name) supersedes its earlier ones in this scope; drop those so
+        // the cache holds one wheel per distribution rather than one per
+        // deploy.
         if (WHEEL_URL.test(url)) {
+          const project = wheelProject(url);
           for (const req of await cache.keys()) {
-            if (req.url !== url && WHEEL_URL.test(req.url)) {
+            if (
+              req.url !== url &&
+              WHEEL_URL.test(req.url) &&
+              wheelProject(req.url) === project
+            ) {
               await cache.delete(req);
             }
           }

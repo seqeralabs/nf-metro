@@ -8,7 +8,15 @@ from dataclasses import replace
 
 import drawsvg as draw
 import pytest
-from theme_helpers import MMD, RNASEQ, SVG_NS, classed, station_glyphs, write
+from theme_helpers import (
+    MMD,
+    RNASEQ,
+    SVG_NS,
+    classed,
+    station_glyphs,
+    uncoloured,
+    write,
+)
 
 from nf_metro.api import render_string
 from nf_metro.parser import parse_metro_mermaid
@@ -24,7 +32,7 @@ from nf_metro.render.glyphs import (
 from nf_metro.themes import DEFAULT_LIGHT_THEME, resolve_stack
 
 _TUBE_DARK = resolve_stack("london-tube").dark
-_MAP = RNASEQ.read_text()
+_MAP = uncoloured(RNASEQ.read_text())
 
 
 def _render(theme: str, **kwargs) -> ET.Element:

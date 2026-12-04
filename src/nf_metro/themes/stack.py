@@ -231,6 +231,12 @@ def merge_layers(layers: Sequence[ThemeLayer], *, name: str) -> ResolvedTheme:
     for layer in layers:
         light.update(layer.light)
         dark.update(layer.dark)
+        # A layer's palette for one mode stands for the other too, unless the
+        # layer gives that mode its own.
+        if "line_colors" in layer.light and "line_colors" not in layer.dark:
+            dark["line_colors"] = ()
+        elif "line_colors" in layer.dark and "line_colors" not in layer.light:
+            light["line_colors"] = ()
         layout.update(layer.layout)
     light, dark = _complete(light), _complete(dark)
     mode_colors = tuple(

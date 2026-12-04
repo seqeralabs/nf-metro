@@ -17,6 +17,203 @@ history.
 
 ---
 
+## [3.3.0] — 2026-12-03
+
+### Added
+
+- Free edit: a port dragged onto another side of its box moves there, and
+  moving or resizing a box re-sides ports that end up facing away.
+- Free edit: changing a section's direction carries its hand edits onto the
+  turned layout (`reorient_section`).
+- A `label_side` edit flips a station label above or below its marker;
+  `nf-metro check-edits` reports it.
+- Playground: a Logo scale control, and Reset restores the map as opened.
+
+### Changed
+
+- Saving, copying or sharing a map drops hand edits the rest of the changeset
+  already draws, so the `%%metro edits:` line is shorter.
+- Playground: map links skip the welcome dialog, SVG logos are refused with a
+  message, and a failed render states its cause over the canvas.
+
+### Fixed
+
+- Playground: a moved or resized section edge locks onto the edges of other
+  sections, even off the grid; straight lines beat edge locks and resize locks
+  respect the minimum size.
+- A grid drop that would break the flow is undone.
+
+---
+
+## [3.2.0] — 2026-12-01
+
+### Fixed
+
+- **A color written in a `%%metro line:` directive wins over the theme
+  palette.** A line that names a color keeps it under every theme, and a line
+  with no color takes the theme's palette by declaration order. This restores
+  the behavior of 2.x: 3.0.0 let a theme's `line_colors` override a map's own
+  colors (`london-tube` and the other palette themes), and 3.1.0 did the same
+  for `seqera`. Lines that pin a color still count for their place in the
+  palette, so pinning one line does not shift the others within it. Past the
+  palette's end the generated colors steer clear of pinned colors, so they can
+  change.
+  If your map sets a color on every line and you want a theme's colors, remove
+  the colors from the lines.
+
+- **Hand edits: lines between sections follow the boxes beside them.** Moving or
+  resizing a section re-centres the corridors in its gaps and keeps them clear
+  of its edges; a box grown over a corridor pushes it out. Dragging the run off
+  a hidden fork junction leaves the junction in place, a dragged bundle keeps
+  its lane order through every turn, a run can be dragged past its corners, and
+  a step of more than a row between sections is a riser.
+- **Hand edits: Fit canvas works on the drawn coordinates.** Drags, **Reset**
+  and the section position panel land where they should after a fit, and
+  nothing is clipped off the top. A node can be dropped onto another one.
+
+### Changed
+
+- In dark mode, a pinned single color below 3:1 contrast on the dark background
+  is lightened to reach it. A `light, dark` pair is used as written.
+- Every built-in theme, including `default` and `transparent`, has a
+  `line_colors` palette. Reordering the `%%metro line:` directives changes the
+  theme colors of lines without a color, and legend codes follow the same order.
+- `nf-metro convert` writes `%%metro line: id | name` with no color, so
+  converted maps take the theme's palette.
+- Stacking a theme file with `line_colors: []` no longer restores a map's
+  colors, because a pinned color is always kept. Lines without a color get
+  generated, distinct colors instead of one grey.
+- A palette set under `light:` or `dark:` alone also serves the other mode: the
+  dark palette is the light one lightened to 3:1, and the light palette is the
+  dark one darkened to 3:1.
+- Internal: SVG paint classes are named after the line id
+  (`nf-metro-line-paint-<id>-stroke`) instead of its palette index,
+  `LINE_COLORS` is no longer exported from `nf_metro.convert`, and
+  `MetroLine.color` is `str | None` with a `dark_color` and a `pinned` property.
+- Free edit: **Fit canvas** trims the canvas once and stores the window the SVG
+  shows (`fit_canvas` `{x, y, w, h}`), which then grows to keep the map in view.
+  A map saved with `fit_canvas: true` refits on every render and draws as
+  before.
+
+### Added
+
+- The color field of `%%metro line:` is optional and takes a light and dark pair
+  (`#0570b0, #7ab8e6` or `light-dark(#0570b0, #7ab8e6)`).
+- Fields of `%%metro line:` after the name are read by content: `solid`,
+  `dashed` or `dotted` is the style, `inactive` is the state, an empty field is
+  skipped, and anything else is the color. `id | name | dashed | inactive` is
+  valid, and every earlier form parses as before. A misspelt style such as
+  `dashd` is reported as a bad color field, and the line follows the theme.
+- `%%metro theme:` is the documented spelling of the theme directive.
+  `%%metro style:` still works, with no warning, and takes the same value,
+  including a comma-separated stack of theme files.
+- Warnings for the fields of `%%metro line:` say what is wrong: a misspelt
+  keyword or style gets a did-you-mean (`dashd` suggests `dashed`), a hex value
+  without its `#` suggests the `#` form, a display name written where the color
+  belongs is explained, and a repeated style is reported with the last one
+  used. A color the parser cannot read, alone or in a pair, leaves the line to
+  the theme.
+- `nf-metro validate` prints a note listing lines whose own color differs from
+  the theme's palette. It does not count towards `--strict`.
+- `nf-metro info` reports each line's resolved light and dark color and whether
+  it is pinned, and keeps working when the map's theme file is missing, with the
+  colors left unresolved and a warning.
+- Playground: choosing a swatch color pins it, and a swatch action returns a
+  line to the theme's color. Pinning a color can change the generated colors of
+  lines past the palette's end.
+- Playground: a hint beside the theme selector counts the lines that have their
+  own colors, with a **Use theme colors for all lines** button that removes
+  them in one undoable edit.
+- The manifest carries a fitted canvas's `viewBox` origin as optional top-level
+  `x` and `y` (0 when absent), and `overlay_svg()` uses them.
+- Playground: **↺ Reset all** in the **Line colours** header returns every line
+  to the theme's color.
+
+---
+
+## [3.1.0] — 2026-11-30
+
+### Added
+
+- Playground **Free edit** mode: drag section boxes, stations, ports,
+  junctions, the legend and any stretch of line, and reorder a bundle's
+  lanes, without changing the source. Edits keep the map's rules (45-degree
+  angles, parallel bundles, symmetric fans). **Fit box to content**,
+  **Fit all boxes** and **Fit canvas** tidy the result, and **Engine layout**
+  (`E`) flips to the map without the edits and back. Edits survive theme
+  changes and changes elsewhere in the source, such as a new section or line,
+  and are kept in drafts, share links and exports.
+- **Save → Map + edits** keeps the hand edits in the map, as one
+  `%%metro edits:` line at the end. `nf-metro render`, `render-many` and the
+  docs site's `<Metro>` embeds apply them with no extra options, and
+  **Open** reads them back. **Save → Map + edits (uncompressed)** writes
+  the line as uncompressed JSON, and **Copy** includes the line. The source
+  pane shows the line read-only under the map, updated as you edit, and a
+  `<Metro>` embed of a map with edits adds a **Without edits** tab.
+- **Save → Hand edits report** writes one `.edits.json` file with
+  the map, its net edits, both layouts and any uploaded logos, to attach to a
+  layout report. **Open** reads it back.
+- `nf-metro render map.edits.json` renders an edits file.
+  `nf-metro render --edits FILE` applies one to a map, and
+  `nf-metro render --no-edits` (`no_edits` in `render-many`) ignores the map's
+  own edits line.
+  `nf-metro check-edits FILE` reports which edits the engine reproduces, from
+  an edits file or a map with a `%%metro edits:` line.
+- Playground grid dragging: in Select mode, drag a section to another grid
+  cell (or onto an occupied one to swap) and drag its right or bottom edge to
+  set its span. Each drag writes a `%%metro grid:` directive.
+- Playground line order: drag lines into a new order from a selected line or
+  **Map settings**. This reorders the `%%metro line:` directives.
+- The **Logo** dialog takes the logo's path in your repo. The map keeps that
+  path while the preview shows the uploaded image (or a placeholder).
+- Playground layout: one editing toolbar above the map, map settings in the
+  side panel, **Save** and **Export** menus, a help dialog (`?`), and a full
+  window mode (**⤢**, or `?full=1` in the link). With no `%%metro mode:`, the
+  Mode setting is **auto** and the map follows the site's light or dark theme.
+- Drawn routes carry `data-route-id` (`<source>-><target>:<line>`); the
+  driver contract is `1.1`.
+- Playground share links carry the pixel size of each uploaded logo they
+  leave out, so the recipient's placeholder takes the logo's shape.
+- Playground command palette (`Ctrl`/`Cmd` + `K`) lists every station and
+  section: choosing one selects it and moves focus into its panel, so the
+  selection is reachable from the keyboard.
+
+### Fixed
+
+- A bypass is one chained path per skipping edge, with one helper per
+  skipped column; edges of a line that skip the same station share one loop.
+- The `seqera` theme follows the 2026 Seqera brand manual.
+- Docs site: each embedded map has its own SVG class prefix, so maps with
+  different palettes on one page no longer override each other.
+- Playground: lane swatches in a bundle's panel and the line order list use
+  the colours the map draws, including a style's own palette (such as
+  `london-tube`) and its light or dark variant.
+- Playground: opening a share link keeps the draft it replaces, with its
+  hand edits, in **Recent**; a malformed or oversized link says so instead
+  of stopping the page.
+- Playground: a burst of edits (typing, colour dragging, held arrow keys)
+  runs one render at a time instead of queueing dozens, and a render the
+  worker fails on offers **Retry** instead of hanging free-edit undo.
+- Playground: the selection panel keeps focus and half-typed values across
+  renders.
+- Playground: a map's own `%%metro style:` renders as written, including
+  `transparent`, theme stacks and theme files.
+- Playground: each graphical edit is one undo step, and names containing `$`
+  are written literally.
+- Playground: dialogs are native modal dialogs (Escape closes, focus
+  returns), the line picker works from the keyboard, toasts and errors are
+  announced politely, and form fields and small accent text meet WCAG
+  contrast.
+- Playground: touch scrolling works outside drag targets, the status bar
+  shows, and the zoom controls are no longer hidden behind the side panel.
+- Playground: docs versions no longer evict each other's cached runtime,
+  the runtime installs the dependency wheels the docs build pinned and
+  ships beside its own (so it no longer waits on PyPI to start), and
+  the page loads its scripts with a build hash, CodeMirror with SRI, and
+  under a Content Security Policy.
+
+---
+
 ## [3.0.0] — 2026-11-25
 
 ### Breaking changes

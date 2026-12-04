@@ -8,6 +8,7 @@ import math
 from collections.abc import Callable
 from typing import NamedTuple
 
+from nf_metro.layout.bypass_requests import request_helper_ids
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
@@ -134,6 +135,16 @@ def _section_link_route(
 
     # Different X tracks: route with vertical runs + 45-degree diagonal
     if own is not None:
+        loop = _request_loop_placement(edge, src, tgt, ctx, section)
+        if loop is not None:
+            return RoutedPath(
+                edge=edge,
+                line_id=edge.line_id,
+                points=diagonal_centreline(
+                    section.direction, (sx, src.y), (tx, tgt.y), *loop
+                ),
+                offset_regime=OffsetRegime.BAKED,
+            )
         key = (edge.source, edge.target, edge.line_id)
         group = ctx.co_row_diagonal_groups.get(key)
         window = group.window_for(key) if group is not None else (own.start, own.end)
@@ -485,6 +496,80 @@ def _route_perp_entry_l_shape(
     )
 
 
+def _request_loop_placement(
+    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx, section: Section
+) -> tuple[float, float] | None:
+    """Flow-axis start and end of a request loop leg's lane-change diagonal.
+
+    A bypass request's loop leaves its end's lane before the first station it
+    passes on that lane and rejoins after the last, so its flat is centred
+    over them only when both legs keep one clearance from them: the smaller of
+    the rooms the legs into and out of the helper each have, after the
+    straight their end needs (a port's runway, a station's minimum straight).
+    ``None`` for a leg that neither enters nor leaves a request helper from a
+    real end.
+    """
+    graph = ctx.graph
+    helpers = request_helper_ids(graph)
+    if (edge.source in helpers) == (edge.target in helpers):
+        return None
+    helper = tgt if edge.target in helpers else src
+    flow_axis, _lane_axis = AxisFrame.axes_for_direction(section.direction)
+
+    def flow(station: Station) -> float:
+        return axis_split(flow_axis, (station.x, station.y))[0]
+
+    def lane(station: Station) -> float:
+        return axis_split(flow_axis, (station.x, station.y))[1]
+
+    def end_straight(station: Station) -> float:
+        if station.is_port:
+            return ctx.curve_radius + MIN_STRAIGHT_PORT
+        return min_straight_edge()
+
+    ends = []
+    for hop in (graph.edges_to(helper.id), graph.edges_from(helper.id)):
+        end_id = next(
+            (
+                e.source if e.target == helper.id else e.target
+                for e in hop
+                if e.line_id == edge.line_id
+            ),
+            None,
+        )
+        end = graph.stations.get(end_id or "")
+        if end is None or end.id in helpers:
+            return None
+        ends.append(end)
+    hp = flow(helper)
+    passed: list[float] = []
+    for end in ends:
+        lo, hi = sorted((flow(end), hp))
+        between = [
+            flow(st)
+            for sid in section.station_ids
+            if (st := graph.stations.get(sid)) is not None
+            and not st.is_port
+            and sid not in helpers
+            and lo < flow(st) < hi
+            and abs(lane(st) - lane(end)) < COORD_TOLERANCE
+        ]
+        passed.append(min(between, key=lambda p: abs(p - flow(end)), default=hp))
+    rooms = [
+        abs(first - flow(end)) - end_straight(end) - ctx.diagonal_run
+        for end, first in zip(ends, passed)
+    ]
+    clearance = min(rooms)
+    if clearance < 0:
+        return None
+    far = flow(src) if edge.target in helpers else flow(tgt)
+    near = passed[0] if edge.target in helpers else passed[1]
+    sign = 1.0 if near > far else -1.0
+    edge_of_flat = near - sign * clearance
+    diagonal = (edge_of_flat - sign * ctx.diagonal_run, edge_of_flat)
+    return diagonal if edge.target in helpers else (diagonal[1], diagonal[0])
+
+
 def entry_runway_placement(
     edge: Edge,
     src: Station,
@@ -594,16 +679,18 @@ def _route_flow_side_lane_change(
     if slack < spread:
         return None
 
-    placement = entry_runway_placement(
-        edge, src, tgt, ctx, section
-    ) or _compute_diagonal_placement(
-        sp,
-        tp,
-        ctx.diagonal_run,
-        min_straight_edge(),
-        min_straight_edge(),
-        is_fork=True,
-        is_join=False,
+    placement = (
+        _request_loop_placement(edge, src, tgt, ctx, section)
+        or entry_runway_placement(edge, src, tgt, ctx, section)
+        or _compute_diagonal_placement(
+            sp,
+            tp,
+            ctx.diagonal_run,
+            min_straight_edge(),
+            min_straight_edge(),
+            is_fork=True,
+            is_join=False,
+        )
     )
     frame = _section_lane_frame(ctx.graph, section, ctx.positive_fan)
     src_lane, tgt_lane = (

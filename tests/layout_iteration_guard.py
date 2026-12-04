@@ -209,6 +209,7 @@ PLACEMENT_MODULES = frozenset(
     {
         "__init__.py",
         "auto_layout.py",
+        "bypass_requests.py",
         "constants.py",
         "engine.py",
         "geometric_bypass.py",

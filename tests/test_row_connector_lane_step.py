@@ -47,10 +47,10 @@ FIXTURES = [
 FIXTURE_IDS = [Path(f).stem for f in FIXTURES]
 
 STEP_FIXTURE = "tests/data/row_connector_lane_step/port_step_hand_over.mmd"
-STEP_EDGE = ("__junction_4", "sec1__entry_left_3", "l2")
+STEP_EDGE = ("__junction_sec0__exit_top", "sec1__entry_left", "l2")
 
 SHARED_PORT_FIXTURE = "tests/data/row_connector_lane_step/shared_port_level_feeder.mmd"
-SHARED_PORT_EDGE = ("sec2__exit_right_0", "sec3__entry_left_3", "l0")
+SHARED_PORT_EDGE = ("sec2__exit_right", "sec3__entry_left", "l0")
 
 _TOLERANCE = 0.5
 

@@ -14,6 +14,7 @@ import warnings
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterator
 
+from nf_metro.layout.bypass_requests import margin_loop_at, seat_position
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
     EDGE_TO_BUNDLE_CLEARANCE,
@@ -1861,15 +1862,21 @@ def _find_downstream_bundle_y(
     )
     src_ys: set[float] = set()
     for sid in internal_ids:
+        st = stations.get(sid)
+        if st is None or st.is_port:
+            continue
+        direct = False
         for edge in graph.edges_from(sid):
             if edge.target != exit_port_id:
                 continue
-            st = stations.get(sid)
-            if st and not st.is_port:
+            loop = margin_loop_at(graph, edge, exit_port_id)
+            if loop is not None:
+                src_ys.add(round(seat_position(graph, loop, stations)[1], 1))
+            elif not direct:
+                direct = True
                 src_ys.add(round(st.y, 1))
-                if len(src_ys) >= 2:
-                    return None
-                break
+            if len(src_ys) >= 2:
+                return None
 
     entry_ids: list[str] = []
     for edge in graph.edges_from(exit_port_id):
@@ -1936,17 +1943,27 @@ def _find_connected_internal_coord(
     Returns the average X or Y (determined by *axis*) of all connected
     internal stations, or None if no connections found.  Bypass V
     helpers (ids starting with ``__bypass_``) are skipped so the port
-    anchors to the visible trunk rather than an off-trunk routing aid.
+    anchors to the visible trunk rather than an off-trunk routing aid,
+    and so is an edge that reaches the port through a request loop not
+    yet seated as a station.
     """
     internal_ids = (
         set(section.station_ids) - set(section.entry_ports) - set(section.exit_ports)
     )
     vals: list[float] = []
     for edge in graph.edges_from(port_id):
-        if edge.target in internal_ids and not is_bypass_v(edge.target):
+        if (
+            edge.target in internal_ids
+            and not is_bypass_v(edge.target)
+            and margin_loop_at(graph, edge, port_id) is None
+        ):
             vals.append(getattr(graph.stations[edge.target], axis))
     for edge in graph.edges_to(port_id):
-        if edge.source in internal_ids and not is_bypass_v(edge.source):
+        if (
+            edge.source in internal_ids
+            and not is_bypass_v(edge.source)
+            and margin_loop_at(graph, edge, port_id) is None
+        ):
             vals.append(getattr(graph.stations[edge.source], axis))
     if vals:
         return sum(vals) / len(vals)

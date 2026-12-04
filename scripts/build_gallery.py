@@ -31,6 +31,7 @@ sys.path.insert(0, str(project_root / "tests"))
 from layout_metrics import compute_metrics  # noqa: E402
 
 from nf_metro.api import prepare_graph, resolve_theme  # noqa: E402
+from nf_metro.edits import apply_hand_edits  # noqa: E402
 from nf_metro.render.svg import build_render_plan, emit_render_plan  # noqa: E402
 
 DEBUG_RENDERS = "--debug" in sys.argv
@@ -248,6 +249,7 @@ def render_mmd(
         debug=debug,
         inactive_line_ids=graph.default_inactive_line_ids(),
     )
+    plan, _ = apply_hand_edits(plan, None, graph.hand_edits)
     svg_str = emit_render_plan(
         plan,
         self_color_scheme=self_color_scheme,

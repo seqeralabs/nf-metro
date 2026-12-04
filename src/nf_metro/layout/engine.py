@@ -48,6 +48,7 @@ from nf_metro.layout.phase_state import CANONICAL_STAGE_ORDER
 
 if TYPE_CHECKING:
     from nf_metro.render.style import Theme
+from nf_metro.layout.bypass_requests import seat_margin_helpers
 from nf_metro.layout.layers import assign_layers
 from nf_metro.layout.ordering import assign_tracks
 from nf_metro.layout.phases._common import (
@@ -1284,29 +1285,13 @@ def _layout_once(
     Clears ``_cross_column_perp_bridge_ports`` before the pass and prunes it
     against the pass's final boxes after, so it holds only this pass's bridges.
     """
-    from nf_metro.layout.fan_plans import (
-        build_fan_plan_execution,
-        install_fan_plan_execution,
-    )
+    from nf_metro.layout.bypass_requests import withdraw_bypass_requests
     from nf_metro.layout.lane_plan import seal_lane_plan, start_layout
-    from nf_metro.parser.route_topology import build_route_topology_query
 
     graph._cross_column_perp_bridge_ports.clear()
     start_layout(graph)
-    topology = build_route_topology_query(graph)
-    if topology is not None:
-        install_fan_plan_execution(
-            graph,
-            build_fan_plan_execution(
-                graph,
-                topology,
-                x_spacing=x_spacing,
-                y_spacing=y_spacing,
-                minimum_runway=inter_row_edge_clearance(),
-            ),
-        )
-    else:
-        graph.fan_plan_execution = None
+    withdraw_bypass_requests(graph)
+    _install_fan_plans(graph, x_spacing, y_spacing)
     if not graph.sections:
         _compute_flat_layout(
             graph,
@@ -1331,6 +1316,30 @@ def _layout_once(
         validate=validate,
     )
     prune_settled_cross_column_perp_bridges(graph)
+
+
+def _install_fan_plans(graph: MetroGraph, x_spacing: float, y_spacing: float) -> None:
+    """Plan the graph's fans over its current resolved routes."""
+    from nf_metro.layout.fan_plans import (
+        build_fan_plan_execution,
+        install_fan_plan_execution,
+    )
+    from nf_metro.parser.route_topology import build_route_topology_query
+
+    topology = build_route_topology_query(graph)
+    if topology is None:
+        graph.fan_plan_execution = None
+        return
+    install_fan_plan_execution(
+        graph,
+        build_fan_plan_execution(
+            graph,
+            topology,
+            x_spacing=x_spacing,
+            y_spacing=y_spacing,
+            minimum_runway=inter_row_edge_clearance(),
+        ),
+    )
 
 
 def _compute_flat_layout(
@@ -1470,9 +1479,10 @@ def _compute_section_layout(
     6. **Pass C - vertical settling & finishing** (Stages 6.1 to
        6.18a).  Fan content upward, snap to grid, re-anchor off-track,
        recenter full-bundle columns and restore their invariants,
-       balance content around trunk, loop-side X recenter, decide the
-       lane plan, reserve the perpendicular-port edge inset on X, level a
-       grid column's shared-runway edges, align TB bbox bottoms, bbox shrink +
+       balance content around trunk, loop-side X recenter, seat the
+       MARGIN request helpers, decide the lane plan, reserve the
+       perpendicular-port edge inset on X, level a grid column's
+       shared-runway edges, align TB bbox bottoms, bbox shrink +
        row tighten / push, captioned-icon pad, fit bbox tops to content,
        re-snap the canvas grid, re-align vertical-flow entry ports and
        junctions with their settled feeders, settle semantic fans, seat
@@ -2093,9 +2103,12 @@ def _place_pass_c_content(
     # dissolves a half-pitch pair; the Stage 6.17 marks name only plan-owned
     # stations, which it skips.
     _expand_orphaned_half_grid_stations(graph, y_spacing, section_y_padding)
+    # Every mover of stations within a row has run: the MARGIN request helpers
+    # take their seats beside their settled anchors, and the lane plan is
+    # decided with them in it.  The box sizers below read its lanes and move no
+    # station relative to another.
+    seat_margin_helpers(graph)
     _snap(graph, "6.12")
-    # Every mover of stations within a row has run: decide the lane plan.  The
-    # box sizers below read its lanes and move no station relative to another.
     seal_lane_plan(graph)
     if graph.has_rail_sections:
         _guard_rail_interior_as_laid(graph, "at the Stage 6.12 seal")

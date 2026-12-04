@@ -577,11 +577,36 @@ def _build_metrics_html(
 # The renderer stamps its own version into the attribution watermark, so a
 # version bump alone makes every SVG differ while the drawing stays the same.
 _WATERMARK_VERSION_RE = re.compile(rb"(created with nf-metro )v[^<]*")
+# Route ids name routes by topology; a change in them alone draws nothing new.
+_ROUTE_ID_RE = re.compile(rb' data-route-id="[^"]*"')
+# A debug render labels each port and junction marker "<node id> (<side>)",
+# and each hidden helper with its bare "__" id, in a debug colour.
+# Those ids are engine-internal, so only they are masked; the side is
+# geometry and takes part in the comparison.
+# The fills are nf_metro.render.constants' DEBUG_*_COLOR values, spelled out
+# so this script stays free of nf_metro imports.
+DEBUG_LABEL_FILLS = (
+    "rgba(255, 80, 80, 0.7)",
+    "rgba(80, 180, 255, 0.7)",
+    "rgba(180, 80, 255, 0.7)",
+)
+_DEBUG_LABEL = (
+    rb'(<text\b[^>]*\bfill="(?:'
+    + b"|".join(re.escape(fill.encode()) for fill in DEBUG_LABEL_FILLS)
+    + rb')"[^>]*>)'
+)
+_DEBUG_PORT_ID_RE = re.compile(
+    _DEBUG_LABEL + rb"[^<\s]+( \((?:left|right|top|bottom|\?)\)</text>)"
+)
+_DEBUG_HIDDEN_ID_RE = re.compile(_DEBUG_LABEL + rb"__[^<\s]*(</text>)")
 
 
 def _comparable_bytes(path: Path) -> bytes:
-    """*path*'s bytes with the watermark version masked, for change detection."""
-    return _WATERMARK_VERSION_RE.sub(rb"\1v", path.read_bytes())
+    """*path*'s bytes with the watermark version and node ids masked."""
+    content = _WATERMARK_VERSION_RE.sub(rb"\1v", path.read_bytes())
+    content = _ROUTE_ID_RE.sub(b"", content)
+    content = _DEBUG_PORT_ID_RE.sub(rb"\1\2", content)
+    return _DEBUG_HIDDEN_ID_RE.sub(rb"\1\2", content)
 
 
 _TOGGLE_BAR = (

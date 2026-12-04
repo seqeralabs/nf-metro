@@ -2532,7 +2532,7 @@ def test_around_section_diversion_up_leg_centers_in_row_gap():
         edge = getattr(rp, "edge", None)
         if (
             not edge
-            or edge.source != "__junction_13"
+            or edge.source != "__junction_inputs__exit_right"
             or "normalization" not in edge.target
         ):
             continue

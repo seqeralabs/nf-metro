@@ -216,13 +216,13 @@ def test_unlevelled_tie_rides_with_the_station_more_lines_reach(reflect: bool) -
         for c in _group_snap_calls(TB_EXIT.read_text(), TB_EXIT.parent)
         if c[2] == ["te"]
     )
-    assert "te__entry_left_7" in _tied_ids(call[0], call[2], call[1])
+    assert "te__entry_left" in _tied_ids(call[0], call[2], call[1])
     frozen = _reflected(call) if reflect else call
     for dy in (0.0, *_offsets(call[1])):
         snapped = _snapped(frozen, dy)
-        assert snapped["te__entry_left_7"] == pytest.approx(
+        assert snapped["te__entry_left"] == pytest.approx(
             snapped["te_counts_prep"], abs=ORIGIN_ROUNDING_PX
-        ), (dy, snapped["te__entry_left_7"], snapped["te_counts_prep"])
+        ), (dy, snapped["te__entry_left"], snapped["te_counts_prep"])
 
 
 DRAFT_OFF_LANE = (
@@ -239,7 +239,7 @@ def _draft_off_lane_call() -> _SnapCall:
         for c in _group_snap_calls(DRAFT_OFF_LANE.read_text(), DRAFT_OFF_LANE.parent)
         if c[2] == ["sec1"]
     )
-    assert {"s1n0", "sec1__entry_left_2"} <= _tied_ids(call[0], call[2], call[1])
+    assert {"s1n0", "sec1__entry_left"} <= _tied_ids(call[0], call[2], call[1])
     return call
 
 
@@ -265,7 +265,7 @@ def test_an_unlevelled_tie_carries_on_the_level_run_reaching_it(reflect: bool) -
     for dy in (0.0, *_offsets(pitch)):
         snapped = _snapped(frozen, dy)
         assert snapped["s1n0"] == pytest.approx(onward, abs=ORIGIN_ROUNDING_PX), dy
-        assert snapped["sec1__entry_left_2"] == pytest.approx(
+        assert snapped["sec1__entry_left"] == pytest.approx(
             onward, abs=ORIGIN_ROUNDING_PX
         ), dy
 
@@ -273,14 +273,15 @@ def test_an_unlevelled_tie_carries_on_the_level_run_reaching_it(reflect: bool) -
 def test_a_junction_its_tied_anchor_carries_gives_no_vote(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """__junction_4 holds its row only while the exit port it is derived from
-    does not snap with the tie; anchored on a tied station of the group, it
-    moves with the snap and the run through it votes for nothing."""
+    """__junction_sec0__exit_bottom holds its row only while the exit port it
+    is derived from does not snap with the tie; anchored on a tied station of
+    the group, it moves with the snap and the run through it votes for
+    nothing."""
     call = _draft_off_lane_call()
-    component = ["s1n0", "sec1__entry_left_2"]
+    component = ["s1n0", "sec1__entry_left"]
     assert _level_run_vote(call, component) == grid_snap._DOWN
     monkeypatch.setattr(
-        grid_snap, "junction_anchor_port", lambda _graph, _jid: "sec1__entry_left_2"
+        grid_snap, "junction_anchor_port", lambda _graph, _jid: "sec1__entry_left"
     )
     assert _level_run_vote(call, component) == 0
 
@@ -295,11 +296,11 @@ def test_a_merge_junction_on_a_tied_entry_gives_no_vote() -> None:
         if c[2] == ["reporting"]
     )
     graph = call[0]
-    assert "reporting__entry_left_7" in _tied_ids(graph, call[2], call[1])
+    assert "reporting__entry_left" in _tied_ids(graph, call[2], call[1])
     merges = {
         e.source
         for e in graph.edges
-        if e.target == "reporting__entry_left_7" and e.source in graph.junction_ids
+        if e.target == "reporting__entry_left" and e.source in graph.junction_ids
     }
     assert merges
-    assert _level_run_vote(call, ["reporting__entry_left_7"]) == 0
+    assert _level_run_vote(call, ["reporting__entry_left"]) == 0

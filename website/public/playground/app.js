@@ -2,12 +2,150 @@
 
 const REPO = "seqeralabs/nf-metro";
 const DRAFT_KEY = "nf-metro-playground-draft-v2";
+// Uploaded logo images (data URIs) by the repo path a %%metro logo: names,
+// stored apart from the draft and sent to the worker only when they change.
+const LOGO_KEY = "nf-metro-playground-logos-v1";
+let logoFiles = {};
+let logoFilesVersion = 0;
+let logoFilesSent = -1;
+
+// Logo paths are kept only when relative and inside the worker's sandbox
+// (its map folder and the one above, where a repo's docs/ sits beside
+// assets/).
+function sandboxedLogoPath(path) {
+  if (!path || path.startsWith("/") || path.split("/")[0].includes(":"))
+    return false;
+  let depth = 0;
+  for (const part of path.split("/")) {
+    if (part === "..") depth -= 1;
+    else if (part && part !== ".") depth += 1;
+    if (depth < -1) return false;
+  }
+  return true;
+}
+
+// An edits file's images are kept only as image data URIs at sandboxed paths.
+// nf-metro reads logos with Pillow, which opens these formats but not SVG.
+const LOGO_URI = /^data:image\/(png|jpeg|gif|webp);base64,/;
+
+function acceptedLogoFiles(files) {
+  if (!files || typeof files !== "object" || Array.isArray(files)) return {};
+  const accepted = {};
+  for (const [path, uri] of Object.entries(files)) {
+    if (typeof uri !== "string" || !LOGO_URI.test(uri)) continue;
+    if (sandboxedLogoPath(path)) accepted[path] = uri;
+  }
+  return accepted;
+}
+
+// Pixel sizes ([width, height]) of logos this browser has no file for, as a
+// share link reported them. nf-metro draws a logo at a fixed height with its
+// image's aspect ratio, so the placeholder standing in for one is drawn at
+// this size to take the same room in the layout. A link carries only these
+// sizes, never the images.
+let logoSizes = {};
+const MAX_LOGO_SIDE = 20000;
+
+function acceptedLogoSizes(sizes) {
+  if (!sizes || typeof sizes !== "object" || Array.isArray(sizes)) return {};
+  const accepted = {};
+  for (const [path, size] of Object.entries(sizes).slice(0, 16)) {
+    if (!sandboxedLogoPath(path) || !Array.isArray(size)) continue;
+    const [w, h] = size;
+    const valid = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_LOGO_SIDE;
+    if (valid(w) && valid(h)) accepted[path] = [w, h];
+  }
+  return accepted;
+}
+
+// `path:WxH` entries, comma-separated, each path URI-encoded so commas and
+// colons in it survive.
+function encodeLogoSizes(sizes) {
+  return Object.entries(sizes)
+    .map(([path, [w, h]]) => `${encodeURIComponent(path)}:${w}x${h}`)
+    .join(",");
+}
+
+function decodeLogoSizes(text) {
+  const sizes = {};
+  for (const entry of (text || "").split(",")) {
+    const match = entry.match(/^(.+):(\d{1,5})x(\d{1,5})$/);
+    if (!match) continue;
+    try {
+      sizes[decodeURIComponent(match[1])] = [
+        Number(match[2]),
+        Number(match[3]),
+      ];
+    } catch (_) {}
+  }
+  return acceptedLogoSizes(sizes);
+}
+
+const imageSizes = new Map();
+
+function imageSize(uri) {
+  const current = new Set(Object.values(logoFiles));
+  for (const key of imageSizes.keys())
+    if (!current.has(key)) imageSizes.delete(key);
+  if (!imageSizes.has(uri)) {
+    imageSizes.set(
+      uri,
+      new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () =>
+          resolve(
+            img.naturalWidth && img.naturalHeight
+              ? [img.naturalWidth, img.naturalHeight]
+              : null,
+          );
+        img.onerror = () => resolve(null);
+        img.src = uri;
+      }),
+    );
+  }
+  return imageSizes.get(uri);
+}
+
+// The size of each logo the map names by path: measured from the uploaded
+// file when there is one, else as an earlier link reported it.
+async function mapLogoSizes() {
+  const sizes = placeholderSizes();
+  for (const path of logoDirectivePaths()) {
+    const size = logoFiles[path] && (await imageSize(logoFiles[path]));
+    if (size) sizes[path] = size;
+  }
+  return acceptedLogoSizes(sizes);
+}
+
+// The placeholder sizes the worker needs: paths the map names that have no
+// uploaded file but a known size.
+function placeholderSizes() {
+  return Object.fromEntries(
+    logoDirectivePaths()
+      .filter((path) => !logoFiles[path] && logoSizes[path])
+      .map((path) => [path, logoSizes[path]]),
+  );
+}
+
+function setLogoFiles(next) {
+  logoFiles = next;
+  logoFilesVersion += 1;
+  try {
+    localStorage.setItem(LOGO_KEY, JSON.stringify(logoFiles));
+  } catch (_) {
+    // Too large to keep locally; the logos still work for this session.
+  }
+}
 const RECENTS_KEY = "nf-metro-playground-recents-v1";
 const WELCOME_KEY = "nf-metro-playground-welcome-v1";
+const MAP_HASH = /[#&](mmd|mmd-gz|edits-gz)=/;
+// Read before dropMapHash clears the address bar, which can happen before the
+// renderer is ready to decide on the welcome dialog.
+const openedFromLink = MAP_HASH.test(location.hash);
 
 const SEED = `%%metro title: Example Pipeline
-%%metro line: qc | QC | #2dd4bf
-%%metro line: main | Main | #c792ea
+%%metro line: qc | QC
+%%metro line: main | Main
 
 graph LR
     subgraph input [Input]
@@ -48,8 +186,8 @@ const SAMPLE_NEXTFLOW_DAG = `flowchart TB
 
 const SOURCE_COMPLETIONS = [
   ["%%metro title: ", "Map title"],
-  ["%%metro line: id | Name | #19b7a5", "Define a route"],
-  ["%%metro style: seqera", "Map theme"],
+  ["%%metro line: id | Name", "Define a route"],
+  ["%%metro theme: seqera", "Map theme"],
   ["%%metro mode: light", "Light or dark output"],
   ["%%metro direction: LR", "Section direction"],
   ["%%metro grid: section | 0,0", "Place a section"],
@@ -66,15 +204,31 @@ const SOURCE_COMPLETIONS = [
 ].map(([text, detail]) => ({ text, displayText: `${text}  -  ${detail}` }));
 
 const el = (id) => document.getElementById(id);
+// The site loads app.js with a build hash in its query string; the worker is
+// requested with the same one, so both come from the same deploy.
+const ASSET_QUERY = document.currentScript
+  ? new URL(document.currentScript.src).search
+  : "";
 let editor = null;
 let renderWorker = null;
 let workerReady = false;
 let workerRequestId = 0;
 let bootTimeout = null;
-let latestRenderId = 0;
-let queuedRender = null;
+// At most one render is in flight; requests made meanwhile collapse into one
+// follow-up render of whatever the state is when the first one returns.
+let renderInFlight = 0;
+let renderQueued = false;
+// The source the latest render request was made for, so the editor's
+// debounced change render can skip a source an explicit render already sent.
+let requestedSource = null;
+// The source the render in flight carries.
+let inFlightSource = null;
 const workerRequests = new Map();
 let lastSvg = "";
+// The engine's own drawing, returned only while the engine view is on;
+// lastSvg (what exports use) keeps the hand edits either way.
+let lastEngineSvg = "";
+let engineView = false;
 let nfMetroVersion = "";
 let buildSha = "";
 let draftTimer = null;
@@ -145,16 +299,25 @@ function initEditor() {
       "Cmd-Space": showSourceCompletions,
     },
   });
-  editor.setValue(loadInitialSource());
-  lastSavedSource = editor.getValue();
-  loadFromHashGz().then((src) => {
-    if (src != null) editor.setValue(src);
+  editor.getInputField().setAttribute("aria-label", "Map source");
+  editor.on("beforeChange", (_, change) => {
+    if (change.update) takeEmbeddedEdits(change);
+    noteSourceOrigin(change.origin);
   });
-  const renderAfterChange = debounce(doRender, 300);
+  editor.setValue(loadInitialSource());
+  sourceBeforeTweaks = storedJson(DRAFT_KEY, null)?.sourceBeforeTweaks ?? null;
+  lastSavedSource = editor.getValue();
+  loadHashMap();
+  window.addEventListener("hashchange", loadHashMap);
+  const renderAfterChange = debounce(() => {
+    if (editor.getValue() !== requestedSource) doRender();
+  }, 300);
   editor.on("change", () => {
+    dropMapHash();
     renderAfterChange();
     scheduleDraftSave();
     updateDocumentState();
+    refreshEditsLine();
   });
 
   // CodeMirror measures gutter and line geometry once at creation and never
@@ -186,6 +349,23 @@ function initEditor() {
     deleteSection,
     splitEdge,
     parseEdges,
+    gesture: sendGesture,
+    getEdits: () => freeEdits,
+    getFreeSelection: () => freeSelected,
+    setEdits: (edits) => setFreeEdits(edits),
+    undoEdit: undoFreeEdit,
+    redoEdit: redoFreeEdit,
+    resetEdits: resetFreeEdits,
+    getGeometry: () => lastGeometry,
+    getEditReport: () => lastEditReport,
+    editsDocument,
+    shareUrl: () => compressedShareUrl(),
+    dragSectionToCell,
+    setSectionSpan,
+    setLogoFile: (path, uri) => setLogoFiles({ ...logoFiles, [path]: uri }),
+    previewMove: (kind, id, dx, dy) =>
+      groupMove({ kind, id }, dx, dy, false).gestures,
+    settle: () => renderAfterChange.flush(),
   };
 }
 
@@ -215,9 +395,13 @@ function storedJson(key, fallback) {
 }
 
 function loadInitialSource() {
-  const shared = loadFromHash();
-  if (shared != null) return shared;
   const draft = storedJson(DRAFT_KEY, null);
+  if (draft && Array.isArray(draft.edits)) freeEdits = draft.edits;
+  editsAnchor = freeEdits;
+  logoFiles = acceptedLogoFiles(
+    storedJson(LOGO_KEY, null) || draft?.logoFiles || {},
+  );
+  logoSizes = acceptedLogoSizes(draft?.logoSizes);
   return draft && draft.source ? draft.source : SEED;
 }
 
@@ -243,6 +427,9 @@ function saveDraft() {
       DRAFT_KEY,
       JSON.stringify({
         source,
+        edits: freeEdits,
+        sourceBeforeTweaks,
+        logoSizes: placeholderSizes(),
         title: mapTitle(source),
         updatedAt: Date.now(),
       }),
@@ -251,6 +438,48 @@ function saveDraft() {
     updateDocumentState();
   } catch (_) {
     el("draft-status").textContent = "Local saving unavailable";
+  }
+}
+
+// A map opened from a link lives in the draft from then on, so a reload after
+// editing it keeps the edits instead of reopening the link. The address bar
+// only carries a map (#mmd=...) while it matches what is on screen.
+function dropMapHash() {
+  if (!MAP_HASH.test(location.hash)) return;
+  history.replaceState(history.state, "", location.pathname + location.search);
+}
+
+// Load the map a link carries (#mmd-gz=, with #edits-gz=, or plain #mmd=),
+// on page load and when a link is opened in a tab already on the playground.
+// The draft it replaces is kept in Recent maps.
+async function loadHashMap() {
+  let map;
+  try {
+    map = await readHashMap();
+  } catch (err) {
+    dropMapHash();
+    toast(
+      err instanceof LinkTooLarge
+        ? "This link's map is too large to open"
+        : "This link couldn't be read",
+    );
+    return;
+  }
+  if (!map) return;
+  const current = editor.getValue();
+  if (current !== map.source) archiveSource();
+  discardFreeEdits();
+  freeEdits = map.edits;
+  editsAnchor = freeEdits;
+  logoSizes = map.logoSizes;
+  if (map.editsUnreadable) toast("This link's hand edits couldn't be read");
+  if (current === map.source) {
+    saveDraft();
+    dropMapHash();
+    doRender();
+  } else {
+    editor.setValue(map.source);
+    editor.clearHistory();
   }
 }
 
@@ -263,13 +492,18 @@ function recentDocuments() {
   return storedJson(RECENTS_KEY, []);
 }
 
-function archiveSource(source = editor.getValue()) {
+// Keeps the open map in Recent maps with its hand edits and the logo sizes
+// its placeholders use, so reopening it restores both.
+function archiveSource() {
+  const source = editor.getValue();
   if (!source.trim() || source === SEED) return;
   const recents = recentDocuments().filter((entry) => entry.source !== source);
   recents.unshift({
     id: String(Date.now()),
     title: mapTitle(source),
     source,
+    edits: freeEdits,
+    logoSizes: placeholderSizes(),
     updatedAt: Date.now(),
   });
   try {
@@ -293,6 +527,10 @@ function loadRecent(id) {
   const entry = recentDocuments().find((item) => item.id === id);
   if (!entry) return;
   archiveSource();
+  discardFreeEdits();
+  freeEdits = Array.isArray(entry.edits) ? entry.edits : [];
+  editsAnchor = freeEdits;
+  logoSizes = { ...logoSizes, ...acceptedLogoSizes(entry.logoSizes) };
   editor.setValue(entry.source);
   el("recent-select").value = "";
   toast(`Opened ${entry.title}`);
@@ -300,6 +538,7 @@ function loadRecent(id) {
 
 function replaceDocument(source, message) {
   archiveSource();
+  discardFreeEdits();
   editor.setValue(source);
   editor.clearHistory();
   saveDraft();
@@ -319,6 +558,11 @@ function newDocument() {
 async function openSourceFile(file) {
   if (!file) return;
   const source = await file.text();
+  const edits = parseEditsFile(source);
+  if (edits) {
+    openEditsDocument(edits, file.name);
+    return;
+  }
   if (
     /^\s*(?:flowchart|graph)\s+(?:TB|TD)\b/m.test(source) &&
     !source.includes("%%metro")
@@ -328,8 +572,14 @@ async function openSourceFile(file) {
       return;
     }
     setRenderStatus("Converting Nextflow DAG", "loading");
-    const result = await workerCall("convert", { source });
+    let result;
+    try {
+      result = await workerCall("convert", { source });
+    } catch (err) {
+      result = { ok: false, error: err.message };
+    }
     if (!result.ok) {
+      setRenderStatus("Conversion failed", "error");
       showError(`Conversion failed: ${result.error}`);
       return;
     }
@@ -337,6 +587,42 @@ async function openSourceFile(file) {
     return;
   }
   replaceDocument(source, `Opened ${file.name}`);
+}
+
+// An edits file carries its whole map, so opening one opens that map with
+// its hand edits in place.
+function parseEditsFile(text) {
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch (_) {
+    return null;
+  }
+  return doc && doc.format === EDITS_FORMAT ? doc : null;
+}
+
+function openEditsDocument(doc, name) {
+  if (doc.version !== EDITS_VERSION || typeof doc.source !== "string") {
+    showError(
+      `${name} is an nf-metro edits file this playground cannot read ` +
+        `(version ${doc.version}).`,
+    );
+    return;
+  }
+  // The file's own edits win over any edits line in its source.
+  replaceDocument(
+    splitEmbeddedEdits(doc.source).source,
+    `Opened ${name} with its hand edits`,
+  );
+  freeEdits = Array.isArray(doc.edits) ? doc.edits : [];
+  editsAnchor = freeEdits;
+  lastPlanKey = null;
+  const images = acceptedLogoFiles(doc.files);
+  if (Object.keys(images).length) setLogoFiles({ ...logoFiles, ...images });
+  el("free-edit-comment").value = doc.comment || "";
+  saveDraft();
+  setMode("free-edit");
+  doRender();
 }
 
 function setRenderStatus(message, state) {
@@ -377,15 +663,25 @@ function workerCall(type, payload = {}) {
   });
 }
 
+function rejectWorkerRequests(reason) {
+  workerRequests.forEach(({ reject }) => reject(new Error(reason)));
+  workerRequests.clear();
+}
+
 function boot() {
   clearTimeout(bootTimeout);
-  if (renderWorker) renderWorker.terminate();
+  if (renderWorker) {
+    renderWorker.terminate();
+    rejectWorkerRequests("The renderer restarted");
+  }
   workerReady = false;
+  renderInFlight = 0;
   el("boot").classList.remove("hidden");
   el("boot").querySelector(".spinner").classList.remove("hidden");
   el("boot-retry").classList.add("hidden");
   setBootMsg("Loading the browser runtime");
-  renderWorker = new Worker("worker.js");
+  renderWorker = new Worker(`worker.js${ASSET_QUERY}`);
+  logoFilesSent = -1;
   renderWorker.onmessage = ({ data }) => {
     if (data.type === "progress") {
       setBootMsg(data.message);
@@ -396,11 +692,19 @@ function boot() {
       workerReady = true;
       nfMetroVersion = data.version;
       el("runtime-version").textContent = `nf-metro ${nfMetroVersion}`;
+      setThemeOptions(data.themes);
       setRenderStatus("Renderer ready", "ready");
       el("route-layout").classList.add("complete");
-      showWelcomeIfNeeded();
+      if (!openedFromLink) showWelcomeIfNeeded();
       el("boot").classList.add("hidden");
-      doRender();
+      if (crashedSource === null || editor.getValue() !== crashedSource) {
+        crashedSource = null;
+        doRender();
+      } else {
+        renderQueued = false;
+        settleRenderQueue();
+        setRenderStatus("Renderer restarted; Retry renders the map", "error");
+      }
       window.__nfMetroReady = true;
       return;
     }
@@ -410,6 +714,10 @@ function boot() {
     }
     if (data.type === "render-result") {
       handleRenderResult(data);
+      return;
+    }
+    if (data.type === "worker-error" && data.operation === "render") {
+      handleRenderFailure(data);
       return;
     }
     const pending = workerRequests.get(data.id);
@@ -437,17 +745,21 @@ function currentOptions() {
   // Layout/style directives live in the source (parsed on render); only the
   // preview-overlay toggles are passed as render overrides here.
   return {
-    theme: themeKeyFromSource(),
     mode: modeFromSource(),
     debug: el("opt-debug").checked,
     layout_options: {
-      animate: el("opt-animate").checked,
-      directional: el("opt-directional").checked,
       // Always on: a guard failure on a novel/edge-case topology should
       // still produce a render (with a visible warning) instead of leaving
       // the preview blank.
       permissive: true,
     },
+    edits: freeEdits,
+    anchor: pendingGestures.length ? null : editsAnchor,
+    gestures: pendingGestures.slice(),
+    have_plan: lastPlanKey,
+    files: logoFilesSent === logoFilesVersion ? undefined : logoFiles,
+    logo_sizes: placeholderSizes(),
+    engine_svg: engineView,
   };
 }
 
@@ -462,13 +774,35 @@ function diagnosticPosition(message) {
   };
 }
 
+function setDiagnosticMarker(position, severity) {
+  const marker = document.createElement("span");
+  marker.className = `diagnostic-marker ${severity}`;
+  marker.textContent = severity === "warning" ? "!" : "×";
+  marker.title = severity === "warning" ? "Layout warning" : "Source error";
+  editor.setGutterMarker(position.line, "nfm-diagnostics", marker);
+}
+
 function clearDiagnosticMarker() {
   editor.clearGutter("nfm-diagnostics");
 }
 
-function showError(msg, severity = "error") {
+let errorText = "";
+
+// `action` ({ label, run }) adds a button after the message; `title` replaces
+// the default heading. The box is a polite live region, so it is rebuilt (and
+// announced) only when its content changes.
+function showError(msg, severity = "error", { action = null, title } = {}) {
   const box = el("error");
+  const heading =
+    title || (severity === "warning" ? "Layout warning" : "Source error");
+  const text = msg ? [severity, heading, msg, action?.label].join("\n") : "";
+  // The gutter marker goes whenever the editor rewrites that line, so it is
+  // put back even when the message itself is unchanged.
+  const position = msg ? diagnosticPosition(msg) : null;
   clearDiagnosticMarker();
+  if (position) setDiagnosticMarker(position, severity);
+  if (text === errorText) return;
+  errorText = text;
   if (!msg) {
     box.classList.add("hidden");
     box.textContent = "";
@@ -477,18 +811,13 @@ function showError(msg, severity = "error") {
     box.replaceChildren();
     box.dataset.severity = severity;
     const label = document.createElement("strong");
-    label.textContent =
-      severity === "warning" ? "Layout warning" : "Source error";
+    label.textContent = heading;
     const text = document.createElement("span");
     text.textContent = msg;
-    box.append(label, text);
-    const position = diagnosticPosition(msg);
+    const buttons = document.createElement("div");
+    buttons.className = "diagnostic-actions";
+    box.append(label, text, buttons);
     if (position) {
-      const marker = document.createElement("span");
-      marker.className = `diagnostic-marker ${severity}`;
-      marker.textContent = severity === "warning" ? "!" : "×";
-      marker.title = severity === "warning" ? "Layout warning" : "Source error";
-      editor.setGutterMarker(position.line, "nfm-diagnostics", marker);
       const jump = document.createElement("button");
       jump.className = "diagnostic-jump";
       jump.textContent = `Go to line ${position.line + 1}`;
@@ -496,40 +825,127 @@ function showError(msg, severity = "error") {
         editor.setCursor(position);
         editor.focus();
       });
-      box.append(jump);
+      buttons.append(jump);
     }
+    if (action) {
+      const button = document.createElement("button");
+      button.className = "diagnostic-jump";
+      button.textContent = action.label;
+      button.addEventListener("click", () => {
+        showError(null);
+        action.run();
+      });
+      buttons.append(button);
+    }
+    // A dismissed warning keeps its errorText, so the identical warning from
+    // the next render stays hidden; an error shows again on its next render.
+    const dismiss = document.createElement("button");
+    dismiss.className = "diagnostic-dismiss";
+    dismiss.textContent = "\u00d7";
+    dismiss.title = "Dismiss";
+    dismiss.setAttribute("aria-label", "Dismiss");
+    dismiss.addEventListener("click", () => {
+      box.classList.add("hidden");
+      if (severity !== "warning") errorText = null;
+    });
+    buttons.append(dismiss);
     box.classList.remove("hidden");
   }
 }
 
 function doRender() {
-  queuedRender = {
-    mmd: editor.getValue(),
-    options: JSON.stringify(currentOptions()),
-  };
-  if (!workerReady) return;
+  requestedSource = editor.getValue();
+  if (!workerReady || renderInFlight) {
+    renderQueued = true;
+    return;
+  }
+  renderQueued = false;
   const id = ++workerRequestId;
-  latestRenderId = id;
-  const payload = queuedRender;
-  queuedRender = null;
+  renderInFlight = id;
+  inFlightSource = requestedSource;
+  noteRenderGestures(id);
   el("preview").classList.add("rendering");
-  el("stale-preview").classList.toggle("hidden", !lastSvg);
+  showStalePreview(Boolean(lastSvg));
   setRenderStatus("Rendering map", "loading");
   el("route-layout").classList.add("active");
-  renderWorker.postMessage({ type: "render", id, ...payload });
-  return id;
+  renderWorker.postMessage({
+    type: "render",
+    id,
+    mmd: requestedSource,
+    options: JSON.stringify(currentOptions()),
+  });
+  logoFilesSent = logoFilesVersion;
 }
 
-function handleRenderResult({ id, result: res, duration }) {
-  if (id !== latestRenderId) return;
-  el("preview").classList.remove("rendering");
-  el("stale-preview").classList.add("hidden");
-  el("route-layout").classList.remove("active");
-  if (res.svg) {
-    lastSvg = res.svg;
-    el("preview").innerHTML = res.svg;
-    applyZoom();
+// Sends the render requested while the last one was in flight, if any. Runs
+// only once a result has been applied, so the follow-up carries its state.
+function settleRenderQueue() {
+  if (renderQueued) {
+    doRender();
+    return;
   }
+  el("preview").classList.remove("rendering");
+  el("route-layout").classList.remove("active");
+}
+
+// The worker threw instead of returning a result: the gestures that render
+// carried are dropped. A newer queued render is still sent, and reports for
+// itself. A runtime that cannot recover is restarted, but the source that
+// crashed it is not re-rendered on its own (it would crash it again).
+function handleRenderFailure({ id, error, fatal }) {
+  if (id !== renderInFlight) return;
+  renderInFlight = 0;
+  const sent = id === gestureRenderId ? gesturesInFlight : 0;
+  if (sent) {
+    pendingGestures.splice(0, sent);
+    if (!pendingGestures.length) releaseGestureWaiters();
+    updateFreeEditStatus();
+  }
+  const retry = { label: "Retry", run: retryRender };
+  if (fatal) {
+    crashedSource = inFlightSource;
+    renderQueued = false;
+    showError(`It crashed and was restarted: ${error}`, "error", {
+      title: "Renderer error",
+      action: retry,
+    });
+    boot();
+    return;
+  }
+  settleRenderQueue();
+  if (renderQueued || renderInFlight) return;
+  el("route-layout").classList.add("error");
+  showStalePreview(true, error);
+  setRenderStatus("Render failed", "error");
+  showError(error, "error", { title: "Renderer error", action: retry });
+}
+
+// The source whose render crashed the runtime, held back from the automatic
+// render a restarted worker would otherwise send.
+let crashedSource = null;
+
+function retryRender() {
+  crashedSource = null;
+  doRender();
+}
+
+// The error box sits in the source pane, which free edit and Hide collapse,
+// so a failed render also names its cause over the canvas.
+function showStalePreview(show, reason = "") {
+  const banner = el("stale-preview");
+  const cause =
+    String(reason)
+      .split("\n")
+      .find((line) => line.trim()) || "";
+  const parts = [];
+  if (lastSvg) parts.push("Showing the previous render");
+  if (cause) parts.push(`Render failed: ${cause}`);
+  banner.textContent = parts.join(". ");
+  banner.classList.toggle("hidden", !show || !parts.length);
+}
+
+function reportRender(res, duration) {
+  settleGridDrop(res);
   const warnings =
     res.warnings && res.warnings.length ? res.warnings.join("\n\n") : "";
   if (!res.ok) {
@@ -543,13 +959,79 @@ function handleRenderResult({ id, result: res, duration }) {
     el("route-layout").classList.add("warning");
   } else {
     showError(null);
-    setRenderStatus(`Rendered in ${duration} ms`, "ready");
+    const stand = res.logo_placeholders || [];
+    setRenderStatus(
+      stand.length
+        ? `Rendered in ${duration} ms, with a placeholder for ${stand.join(", ")} (upload it with Logo)`
+        : `Rendered in ${duration} ms`,
+      "ready",
+    );
     el("route-layout").classList.remove("error", "warning");
     el("route-layout").classList.add("complete");
   }
+}
+
+function handleRenderResult({ id, result: res, duration }) {
+  if (id !== renderInFlight) return;
+  renderInFlight = 0;
+  showStalePreview(
+    !renderQueued && !res.ok,
+    renderQueued ? "" : res.error || "",
+  );
+  if (res.svg) {
+    lastSvg = res.svg;
+    lastEngineSvg = res.engine_svg || "";
+    el("preview").innerHTML = shownSvg();
+    applyZoom();
+  }
+  // With a newer render queued, this one is drawn but only that one reports.
+  if (!renderQueued) reportRender(res, duration);
   refreshLineColors();
   syncDirectiveControls();
+  refreshLineOrder();
   reapplySelection();
+  onFreeEditRender(id, res);
+  refreshEditsLine();
+  settleRenderQueue();
+}
+
+/* ------------------------- keyboard selection ------------------------- */
+
+// The canvas is pointer-driven, so the command palette is the keyboard route
+// to the selection: it lists every drawn section and station by name, and
+// choosing one selects it as a click would and moves focus into its panel.
+function selectionCommands() {
+  const geo = lastGeometry;
+  if (!geo) return [];
+  const named = (kind, id, name) => ({
+    label: name && name !== id ? `${name} (${id})` : id,
+    group: `Select ${kind}`,
+    run: () => selectFromKeyboard(kind, id),
+  });
+  const sectionNames = new Map(sectionBlocks().map((b) => [b.id, b.name]));
+  const stationLabels = new Map();
+  for (const line of docLines()) {
+    const m = !HAS_ARROW.test(line) && line.match(STATION_LABEL_RE);
+    if (m && !stationLabels.has(m[1])) stationLabels.set(m[1], m[2].trim());
+  }
+  return [
+    ...Object.keys(geo.sections).map((id) =>
+      named("section", id, (sectionNames.get(id) || "").trim()),
+    ),
+    ...Object.keys(geo.stations).map((id) =>
+      named("station", id, stationLabels.get(id)),
+    ),
+  ];
+}
+
+function selectFromKeyboard(kind, id) {
+  if (editMode === "free-edit") setFreeSelection([{ kind, id }]);
+  else {
+    if (editMode !== "select") setMode("select");
+    setSelection({ kind, id });
+  }
+  const target = el("prop-body").querySelector("input, select, button");
+  (target || el("prop-close")).focus();
 }
 
 /* --------------------------------- zoom -------------------------------- */
@@ -610,16 +1092,23 @@ function zoomFit() {
 // animate/chevrons/debug toggles are preview overlays handled separately.)
 
 // The selector picks the theme; light/dark is the separate Mode control, so
-// theme and mode stay independent.
-const THEME_KEYS = [
-  "default",
-  "seqera",
-  "london-tube",
-  "nyc-subway",
-  "paris-metro",
-  "tokyo-metro",
-  "washington-metro",
-];
+// theme and mode stay independent. Its options are the built-in themes the
+// loaded nf-metro reports (see setThemeOptions); the markup lists the common
+// ones so the selector is usable before the renderer starts.
+function themeKeys() {
+  return [...el("opt-theme").options].map((option) => option.value);
+}
+
+function setThemeOptions(names) {
+  const select = el("opt-theme");
+  const known = new Set(themeKeys());
+  for (const name of names || []) {
+    if (known.has(name)) continue;
+    const label = name.replace(/-/g, " ");
+    select.append(new Option(label[0].toUpperCase() + label.slice(1), name));
+  }
+  select.value = themeKeyFromSource();
+}
 
 // [control id, directive key, kind]
 const DIRECTIVE_CONTROLS = [
@@ -627,10 +1116,13 @@ const DIRECTIVE_CONTROLS = [
   ["opt-diamond-style", "diamond_style", "choice"],
   ["opt-line-order", "line_order", "choice"],
   ["opt-center-ports", "center_ports", "bool"],
+  ["opt-animate", "animate", "bool"],
+  ["opt-directional", "directional", "bool"],
   ["opt-compact-offsets", "compact_offsets", "bool"],
   ["opt-track-gap", "track_gap", "number"],
   ["opt-font-scale", "font_scale", "number"],
   ["opt-stroke-scale", "stroke_scale", "number"],
+  ["opt-logo-scale", "logo_scale", "number"],
   ["opt-fold-threshold", "fold_threshold", "number"],
   ["opt-x-spacing", "x_spacing", "number"],
   ["opt-y-spacing", "y_spacing", "number"],
@@ -646,7 +1138,7 @@ function readDirective(key) {
 // value === null removes the directive line; otherwise it is set (inserted
 // after a %%metro title: line if present, else at the top - directives must
 // precede the graph block).
-function setDirective(key, value) {
+const setDirective = asOneEdit(function setDirective(key, value) {
   const lines = editor.getValue().split("\n");
   const idx = lines.findIndex((l) =>
     new RegExp(`^\\s*%%metro\\s+${key}:`).test(l),
@@ -657,7 +1149,7 @@ function setDirective(key, value) {
   } else if (idx >= 0) {
     const updated = lines[idx].replace(
       new RegExp(`(%%metro\\s+${key}:\\s*).*`),
-      `$1${value}`,
+      (_, head) => head + value,
     );
     editor.replaceRange(
       updated,
@@ -669,7 +1161,7 @@ function setDirective(key, value) {
     const at = titleIdx >= 0 ? titleIdx + 1 : 0;
     editor.replaceRange(`%%metro ${key}: ${value}\n`, { line: at, ch: 0 });
   }
-}
+});
 
 function applyDirectiveControl(id, key, kind) {
   const control = el(id);
@@ -684,43 +1176,60 @@ function applyDirectiveControl(id, key, kind) {
   doRender();
 }
 
-// A stack (`seqera, london-tube`) passes through when every entry is a
-// built-in theme; the selector then shows no single theme.
+// The map's theme value: the last `%%metro theme:` or `%%metro style:` line
+// wins, as in the parser. Empty with none.
+function themeDirectiveValue() {
+  let value = "";
+  for (const line of editor.getValue().split("\n")) {
+    const m = line.match(/^\s*%%metro\s+(?:theme|style):\s*(.+?)\s*$/);
+    if (m) value = m[1];
+  }
+  return value;
+}
+
+// The selector's value for the map's `%%metro theme:` (or `style:`): "default" with none,
+// else the style itself, which matches no option (so the selector shows
+// none) for a stack, a theme file, or a name this nf-metro does not know.
+// The renderer always reads the style from the source itself.
 function themeKeyFromSource() {
-  const entries = (readDirective("style") || "")
-    .toLowerCase()
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
-  if (entries.length && entries.every((key) => THEME_KEYS.includes(key)))
-    return entries.join(", ");
-  return "default";
+  return themeDirectiveValue().trim().toLowerCase() || "default";
 }
 
 // Every stack starts from `default`, so picking it drops the directive.
 function setThemeDirective(themeKey) {
-  setDirective("style", themeKey === "default" ? null : themeKey);
+  editor.operation(() => {
+    setDirective("style", null);
+    setDirective("theme", themeKey === "default" ? null : themeKey);
+  });
   doRender();
 }
 
 // Render mode (light/dark) is a property of the produced map, distinct from the
 // playground UI theme. It defaults to the UI theme but is set independently via
 // the Mode control, persisted as %%metro mode: so it travels with the map.
-function modeFromSource() {
+// The map's own `%%metro mode:`, or "" when it sets none and follows the site.
+function declaredMode() {
   const value = (readDirective("mode") || "").toLowerCase();
-  if (value === "light" || value === "dark") return value;
-  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  return value === "light" || value === "dark" ? value : "";
+}
+
+function modeFromSource() {
+  return (
+    declaredMode() ||
+    (document.documentElement.dataset.theme === "light" ? "light" : "dark")
+  );
 }
 
 // The preview SVG inherits the preview container's color-scheme (it carries no
-// scheme of its own), so its light-dark() chrome shows the chosen render mode
-// regardless of the surrounding UI theme.
+// scheme of its own). A declared mode pins it; with none the container
+// inherits the playground's scheme, which tracks the site theme, so the map
+// follows a theme switch with no re-render.
 function applyPreviewMode(mode) {
   el("preview").style.colorScheme = mode;
 }
 
 function setModeDirective(mode) {
-  setDirective("mode", mode);
+  setDirective("mode", mode || null);
   applyPreviewMode(mode);
   doRender();
 }
@@ -731,13 +1240,13 @@ function syncDirectiveControls() {
   const focused = document.activeElement;
   const themeControl = el("opt-theme");
   if (themeControl !== focused) themeControl.value = themeKeyFromSource();
-  const mode = modeFromSource();
+  const mode = declaredMode();
   const modeControl = el("opt-mode");
   if (modeControl !== focused) modeControl.value = mode;
   applyPreviewMode(mode);
   for (const [id, key, kind] of DIRECTIVE_CONTROLS) {
     const control = el(id);
-    if (control === focused) continue;
+    if (control === focused && kind !== "bool") continue;
     const value = readDirective(key);
     if (kind === "bool")
       control.checked = _TRUE.has((value || "").toLowerCase());
@@ -747,9 +1256,6 @@ function syncDirectiveControls() {
 
 /* ----------------------------- line colors ---------------------------- */
 
-const LINE_RE =
-  /^\s*%%metro\s+line:\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*(#[0-9a-fA-F]{3,8})/;
-
 function expandHex(hex) {
   if (/^#[0-9a-fA-F]{3}$/.test(hex)) {
     return "#" + hex.slice(1).replace(/./g, (c) => c + c);
@@ -757,56 +1263,261 @@ function expandHex(hex) {
   return /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : null;
 }
 
+// The comma-separated colours of a `%%metro line:` colour field, a
+// `light-dark(...)` wrapper unwrapped; commas inside parentheses stay put.
+function splitColorField(text) {
+  const inner = text.match(/^light-dark\((.*)\)$/i);
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  const body = inner ? inner[1] : text;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "(") depth++;
+    else if (body[i] === ")") depth--;
+    else if (body[i] === "," && depth === 0) {
+      parts.push(body.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(body.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+const LINE_STYLE_WORDS = new Set(["solid", "dashed", "dotted"]);
+
+// The index, among a declaration's `|` fields, of its colour: the first field
+// after the name that is not empty, a style word or `inactive`; -1 for none.
+function colorFieldIndex(fields) {
+  for (let i = 2; i < fields.length; i++) {
+    const word = fields[i].toLowerCase();
+    if (word && !LINE_STYLE_WORDS.has(word) && word !== "inactive") return i;
+  }
+  return -1;
+}
+
+// Whether *field*, a `%%metro line:` colour field, holds only colours the
+// browser can read, as the parser does; an empty field holds none.
+function isReadableColorField(field) {
+  const parts = splitColorField(field);
+  return (
+    parts.length > 0 &&
+    parts.every((c) => typeof CSS === "undefined" || CSS.supports("color", c))
+  );
+}
+
+// Every `%%metro line:` declaration. `color` is the colour as written, empty
+// for a line that takes its theme's colour; `pinned` says it names one.
 function parseLineDefs() {
   const defs = [];
   const doc = editor.getValue().split("\n");
   doc.forEach((line, n) => {
-    const m = line.match(LINE_RE);
-    if (m) defs.push({ line: n, id: m[1], name: m[2], color: m[3] });
+    const m = line.match(/^\s*%%metro\s+line:\s*(.*)$/);
+    if (!m) return;
+    const fields = m[1].split("|").map((f) => f.trim());
+    if (fields.length < 2 || !fields[0] || !fields[1]) return;
+    const at = colorFieldIndex(fields);
+    const color = at < 0 ? "" : fields[at];
+    defs.push({
+      line: n,
+      id: fields[0],
+      name: fields[1],
+      color,
+      pinned: isReadableColorField(color),
+      light: splitColorField(color)[0] || "",
+    });
   });
   return defs;
 }
 
+// A computed `rgb(r, g, b)` colour as `#rrggbb`, for an <input type="color">.
+function rgbToHex(rgb) {
+  const m = (rgb || "").match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+  if (!m) return expandHex(rgb);
+  return (
+    "#" +
+    [m[1], m[2], m[3]]
+      .map((n) => Number(n).toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
+// The hex a line's swatch shows: its pinned light colour, else what the
+// preview draws for it under the current theme and mode.
+function swatchColor(def) {
+  return expandHex(def.light) || rgbToHex(lineColor(def.id)) || "#888888";
+}
+
 // Rebuild the swatch row only when the set of lines changes, not when a colour
 // changes: tearing down a live <input type="color"> would freeze the picker
-// the user is dragging in.
+// the user is dragging in. Colours are refreshed in place instead.
 let lineColorSignature = "";
 
 function refreshLineColors() {
   const defs = parseLineDefs();
   const signature = defs.map((d) => `${d.line}:${d.id}`).join("|");
-  if (signature === lineColorSignature) return;
-  lineColorSignature = signature;
-
   const box = el("line-colors");
-  box.textContent = "";
-  defs.forEach((def) => {
-    const value = expandHex(def.color);
-    if (!value) return;
-    const label = document.createElement("label");
-    label.className = "swatch";
-    label.title = `${def.name} (${def.color})`;
-    const input = document.createElement("input");
-    input.type = "color";
-    input.value = value;
-    input.addEventListener("input", () => setLineColor(def.line, input.value));
-    const span = document.createElement("span");
-    span.textContent = def.id;
-    label.append(input, span);
-    box.append(label);
+  if (signature !== lineColorSignature) {
+    lineColorSignature = signature;
+    box.textContent = "";
+    defs.forEach((def) => {
+      const item = document.createElement("span");
+      item.className = "swatch-item";
+      item.dataset.lineId = def.id;
+      const label = document.createElement("label");
+      label.className = "swatch";
+      const input = document.createElement("input");
+      input.type = "color";
+      wireColorInput(input, def.id);
+      const span = document.createElement("span");
+      span.textContent = def.id;
+      label.append(input, span);
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.className = "swatch-reset ghost";
+      reset.textContent = "\u21ba";
+      reset.title = `Use the theme colour for ${def.id}`;
+      reset.setAttribute("aria-label", reset.title);
+      reset.addEventListener("click", () => setLineColor(def.id, null));
+      item.append(label, reset);
+      box.append(item);
+    });
+  }
+  refreshPinnedColorsHint(defs.filter((d) => d.pinned).length);
+  defs.forEach((def, i) => {
+    const item = box.children[i];
+    const label = item.firstChild;
+    const input = label.firstChild;
+    label.title = `${def.name} (${def.pinned ? def.color : "theme colour"})`;
+    item.lastChild.hidden = !def.pinned;
+    if (input !== document.activeElement) input.value = swatchColor(def);
   });
 }
 
-function setLineColor(lineNo, hex) {
-  const text = editor.getLine(lineNo);
-  if (text === undefined) return;
-  const updated = text.replace(/#[0-9a-fA-F]{3,8}/, hex);
-  editor.replaceRange(
-    updated,
-    { line: lineNo, ch: 0 },
-    { line: lineNo, ch: text.length },
+// Shows how many lines keep their own colour, with a button that hands every
+// one of them back to the theme as a single undoable edit.
+function refreshPinnedColorsHint(pinned) {
+  el("pinned-colors-hint").classList.toggle("hidden", pinned === 0);
+  el("btn-reset-line-colors").hidden = pinned === 0;
+  el("pinned-colors-text").textContent =
+    pinned === 1
+      ? "1 line has its own color, so the theme's color does not apply to it."
+      : `${pinned} lines have their own colors, so the theme's colors do not apply to them.`;
+}
+
+const useThemeColorsForAll = asOneEdit(function useThemeColorsForAll() {
+  const lines = editor.getValue().split("\n");
+  stripLineColors(lines.join("\n"))
+    .split("\n")
+    .forEach((text, n) => {
+      if (text !== lines[n]) replaceLine(n, text);
+    });
+  doRender();
+});
+
+// Rewrite the `%%metro line:` declarations in `order`, each keeping the slot
+// one of them held, as one undo step. With `line_order: definition` (the
+// default) this order is the order lines take across every bundle.
+function reorderLineDefs(order) {
+  const defs = parseLineDefs();
+  const text = new Map(defs.map((d) => [d.id, editor.getLine(d.line)]));
+  if (order.length !== defs.length || order.some((id) => !text.has(id))) return;
+  editor.operation(() =>
+    defs.forEach((d, i) => replaceLine(d.line, text.get(order[i]))),
   );
   doRender();
+}
+
+function lineOrderControl(current) {
+  const wrap = document.createElement("div");
+  const ids = parseLineDefs().map((d) => d.id);
+  if (ids.length < 2) return wrap;
+  wrap.append(
+    orderList(ids, reorderLineDefs, {
+      before: "earlier",
+      after: "later",
+      current,
+    }),
+  );
+  if (el("opt-line-order").value === "span") {
+    const note = document.createElement("div");
+    note.className = "prop-empty";
+    note.textContent =
+      "Line order is span, so the map orders lines by their span instead.";
+    wrap.append(note);
+  }
+  return wrap;
+}
+
+function refreshLineOrder() {
+  const box = el("line-order-list");
+  const fresh = document.createElement("div");
+  fresh.append(lineOrderControl());
+  patchChildren(box, fresh);
+  restoreLaneFocus(box);
+}
+
+// *doc* with the colour removed from every `%%metro line:` declaration that
+// has one, so each line follows the theme. Other fields stay where they are.
+function stripLineColors(doc) {
+  return doc
+    .split("\n")
+    .map((line) =>
+      /^\s*%%metro\s+line:/.test(line) ? rewriteColorField(line, null) : line,
+    )
+    .join("\n");
+}
+
+// *text*, a `%%metro line:` declaration, with its colour set to *hex*, or
+// removed when *hex* is null; every other field stays. A `light, dark` pair
+// keeps its dark half when the light one changes.
+function rewriteColorField(text, hex) {
+  const head = text.match(/^(\s*%%metro\s+line:)(.*)$/);
+  const parts = head[2].split("|");
+  const at = colorFieldIndex(parts.map((f) => f.trim()));
+  const dark = at < 0 ? undefined : splitColorField(parts[at].trim())[1];
+  const value = hex === null ? "" : dark ? `${hex}, ${dark}` : hex;
+  if (at >= 0 && value) {
+    const [, lead = "", trail = ""] = parts[at].match(/^(\s*).*?(\s*)$/) || [];
+    parts[at] = (lead || " ") + value + trail;
+  } else if (at >= 0) {
+    parts.splice(at, 1);
+  } else if (value) {
+    parts[1] = parts[1].trimEnd() + " ";
+    parts.splice(2, 0, " " + value + (parts.length > 2 ? " " : ""));
+  }
+  return head[1] + parts.join("|").replace(/\s+$/, "");
+}
+
+// Sets the colour field of line *lineId*, inserting it when the line takes its
+// theme's colour. A null *hex* empties the field, returning the line to the
+// theme. A `light, dark` pair keeps its dark half when the light one changes.
+function setLineColor(lineId, hex, origin) {
+  const def = lineDef(lineId);
+  if (!def) return;
+  const text = editor.getLine(def.line);
+  editor.replaceRange(
+    rewriteColorField(text, hex),
+    { line: def.line, ch: 0 },
+    { line: def.line, ch: text.length },
+    origin,
+  );
+  doRender();
+}
+
+let colorDrags = 0;
+
+// A colour picker fires `input` continuously while dragged; the source is
+// rewritten at most every 100 ms. CodeMirror folds consecutive changes whose
+// shared origin starts with "*" into one undo step, so each drag (ended by
+// `change`) undoes at once.
+function wireColorInput(input, lineId) {
+  let origin = `*line-colour-${++colorDrags}`;
+  const apply = throttle(() => setLineColor(lineId, input.value, origin), 100);
+  input.addEventListener("input", apply);
+  input.addEventListener("change", () => {
+    apply.flush();
+    origin = `*line-colour-${++colorDrags}`;
+  });
 }
 
 /* ------------------------------- snippets ------------------------------ */
@@ -816,7 +1527,7 @@ const SNIPPETS = {
     "    subgraph new_section [New Section]\n" +
     "        node1[Node 1]\n" +
     "    end\n",
-  "btn-line": "%%metro line: new_line | New Line | #ff7f50\n",
+  "btn-line": "%%metro line: new_line | New Line\n",
   "btn-edge": "    node_a -->|line_id| node_b\n",
 };
 
@@ -834,7 +1545,7 @@ function insertSnippet(id) {
 // re-derived by id after each render because the SVG innerHTML is replaced
 // wholesale, so element references never survive a render.
 
-let editMode = "select"; // "select" | "add-station" | "add-edge"
+let editMode = "select"; // "select" | "add-station" | "add-edge" | "free-edit"
 let selection = null; // { kind: "station" | "section" | "line", id }
 let pendingSource = null; // source station id chosen in connect mode
 
@@ -888,8 +1599,7 @@ function parseEdges() {
 }
 
 // Depth-aware subgraph blocks: [{ id, name, start, end }] (end = the `end` line).
-function sectionBlocks() {
-  const lines = docLines();
+function sectionBlocks(lines = docLines()) {
   const stack = [];
   const blocks = [];
   lines.forEach((line, n) => {
@@ -924,13 +1634,13 @@ function findStationDecl(id) {
   return -1;
 }
 
+const STATION_LABEL_RE = /^\s*([A-Za-z0-9_]+)\s*[[({]+(.*?)[\])}]+\s*$/;
+
 function stationLabel(id) {
   const n = findStationDecl(id);
   if (n < 0) return id;
-  const m = editor
-    .getLine(n)
-    .match(/^\s*[A-Za-z0-9_]+\s*[[({]+(.*?)[\])}]+\s*$/);
-  return m ? m[1].trim() : id;
+  const m = editor.getLine(n).match(STATION_LABEL_RE);
+  return m ? m[2].trim() : id;
 }
 
 function existingIds() {
@@ -963,11 +1673,11 @@ function findEdgeLineNo(src, tgt, line) {
   return e ? e.lineNo : -1;
 }
 
-// The drawn manifest exposes every station's centre; routes do not carry their
-// edge identity, so a clicked segment is mapped back to an edge by matching its
-// own endpoints to stations (works whenever both ends sit on a station, i.e.
-// every in-section edge). Inter-section legs end on invisible ports and resolve
-// to null, falling back to selecting the whole line.
+// A drawn route names its edge through data-route-id, whose geometry entry
+// gives the real stations at either end (through any ports and junctions).
+// Without geometry, a clicked segment is mapped back to an edge by matching its
+// own endpoints to the manifest's station centres, which resolves only when
+// both ends sit on a station; otherwise the whole line is selected.
 let _manifestText = "";
 let _manifestValue = null;
 function currentManifest() {
@@ -1014,6 +1724,10 @@ function nearestStation(pt, tol) {
 }
 
 function resolveEdge(elm, lineId) {
+  const route =
+    lastGeometry && lastGeometry.routes[elm.getAttribute("data-route-id")];
+  if (route && findEdgeLineNo(route.from, route.to, lineId) >= 0)
+    return { src: route.from, tgt: route.to, line: lineId };
   const ends = elementEndpoints(elm);
   if (!ends) return null;
   const a = nearestStation(ends[0], 18);
@@ -1042,6 +1756,12 @@ function sectionOf(id) {
 
 /* ---------------------------- text mutations -------------------------- */
 
+// A graphical edit is one CodeMirror operation, so it is one undo step
+// however many lines it touches.
+function asOneEdit(fn) {
+  return (...args) => editor.operation(() => fn(...args));
+}
+
 function replaceLine(n, text) {
   editor.replaceRange(
     text,
@@ -1062,17 +1782,22 @@ function removeLines(indices) {
     );
 }
 
-function addStationToSection(sectionId, label) {
-  const block = findSectionBlock(sectionId);
-  if (!block) return null;
-  const id = uniqueId("node");
-  insertLineAt(block.end, "        " + id + "[" + (label || "New node") + "]");
-  doRender();
-  setSelection({ kind: "station", id });
-  return id;
-}
+const addStationToSection = asOneEdit(
+  function addStationToSection(sectionId, label) {
+    const block = findSectionBlock(sectionId);
+    if (!block) return null;
+    const id = uniqueId("node");
+    insertLineAt(
+      block.end,
+      "        " + id + "[" + (label || "New node") + "]",
+    );
+    doRender();
+    setSelection({ kind: "station", id });
+    return id;
+  },
+);
 
-function addSection(name) {
+const addSection = asOneEdit(function addSection(name) {
   const id = uniqueId("section");
   const nodeId = uniqueId("node");
   const lines = docLines();
@@ -1099,9 +1824,9 @@ function addSection(name) {
   doRender();
   setSelection({ kind: "section", id });
   return id;
-}
+});
 
-function connect(src, tgt, line) {
+const connect = asOneEdit(function connect(src, tgt, line) {
   if (!src || !tgt || !line || src === tgt) return false;
   const bs = sectionOf(src);
   const bt = sectionOf(tgt);
@@ -1121,16 +1846,19 @@ function connect(src, tgt, line) {
   }
   doRender();
   return true;
-}
+});
 
-function reassignEdgeLine(lineNo, newLine) {
+const reassignEdgeLine = asOneEdit(function reassignEdgeLine(lineNo, newLine) {
   const text = editor.getLine(lineNo);
   if (text == null) return;
-  replaceLine(lineNo, text.replace(/\|([^|]*)\|/, "|" + newLine + "|"));
+  replaceLine(
+    lineNo,
+    text.replace(/\|([^|]*)\|/, () => `|${newLine}|`),
+  );
   doRender();
-}
+});
 
-function renameStation(id, label) {
+const renameStation = asOneEdit(function renameStation(id, label) {
   const n = findStationDecl(id);
   if (n < 0) return false;
   const line = editor.getLine(n);
@@ -1141,50 +1869,215 @@ function renameStation(id, label) {
     n,
     shaped
       ? shaped[1] + shaped[2] + label + shaped[4] + shaped[5]
-      : line.replace(/^(\s*[A-Za-z0-9_]+)\s*$/, "$1[" + label + "]"),
+      : line.replace(/^(\s*[A-Za-z0-9_]+)\s*$/, (_, id) => `${id}[${label}]`),
   );
   doRender();
   return true;
-}
+});
 
-function renameSection(id, name) {
+const renameSection = asOneEdit(function renameSection(id, name) {
   const b = findSectionBlock(id);
   if (!b) return false;
   const line = editor.getLine(b.start);
   replaceLine(
     b.start,
     /\[.*\]\s*$/.test(line)
-      ? line.replace(/\[.*\]\s*$/, "[" + name + "]")
+      ? line.replace(/\[.*\]\s*$/, () => `[${name}]`)
       : line.replace(
           /(subgraph\s+(?:"[^"]*"|[A-Za-z0-9_]+))\s*$/,
-          "$1 [" + name + "]",
+          (_, head) => `${head} [${name}]`,
         ),
   );
   doRender();
   return true;
-}
+});
 
 // col === null removes the grid directive (back to auto placement).
-function setSectionGrid(id, col, row) {
+function writeSectionGrid(id, col, row, rowspan = 1, colspan = 1) {
   const lines = docLines();
   const idx = lines.findIndex((l) =>
     new RegExp("^\\s*%%metro\\s+grid:\\s*" + escapeRe(id) + "\\s*\\|").test(l),
   );
+  const spans =
+    Number(rowspan) > 1 || Number(colspan) > 1
+      ? "," + rowspan + "," + colspan
+      : "";
+  const directive = "%%metro grid: " + id + " | " + col + "," + row + spans;
   if (col === null) {
     if (idx >= 0) removeLines([idx]);
   } else if (idx >= 0) {
-    replaceLine(idx, "%%metro grid: " + id + " | " + col + "," + row);
+    replaceLine(idx, directive);
   } else {
     const directives = lines
       .map((l, i) => (/^\s*%%metro\b/.test(l) ? i : -1))
       .filter((i) => i >= 0);
     const at = directives.length ? Math.max(...directives) + 1 : 0;
-    insertLineAt(at, "%%metro grid: " + id + " | " + col + "," + row);
+    insertLineAt(at, directive);
   }
-  doRender();
 }
 
-function deleteStation(id) {
+const setSectionGrid = asOneEdit(function setSectionGrid(
+  id,
+  col,
+  row,
+  rowspan = 1,
+  colspan = 1,
+) {
+  writeSectionGrid(id, col, row, rowspan, colspan);
+  doRender();
+});
+
+function editKey(edit) {
+  return `${edit.op} ${editTarget(edit)}`;
+}
+
+// Each section's drawn and source-fixed flow direction, the skipped edits
+// and the drawn geometry as of the last render with nothing newer queued,
+// for the same map (keyed by its stations).
+let settledLayout = null;
+
+// Each section's `%%metro direction:` in *source*, or null where the engine
+// infers it.
+function fixedDirections(source) {
+  const lines = source.split("\n");
+  return Object.fromEntries(
+    sectionBlocks(lines).map((b) => {
+      const n = sectionDirectionLine(b, lines);
+      return [
+        b.id,
+        n < 0 ? null : lines[n].match(DIRECTION_RE)[1].toUpperCase(),
+      ];
+    }),
+  );
+}
+
+function layoutSnapshot(geo, report, source) {
+  return {
+    map: Object.keys(geo.stations || {})
+      .sort()
+      .join(" "),
+    directions: Object.fromEntries(
+      Object.entries(geo.sections || {}).map(([id, s]) => [id, s.direction]),
+    ),
+    fixed: fixedDirections(source),
+    skipped: new Set(report.skipped.map((s) => editKey(s.edit))),
+    geo,
+  };
+}
+
+// A section's drawn geometry, for laying it out again in another direction.
+function sectionLayout(geo, id) {
+  const pick = (table) =>
+    Object.fromEntries(
+      Object.entries(geo[table] || {}).filter(([, n]) => n.section === id),
+    );
+  const stations = pick("stations");
+  const junctions = pick("junctions");
+  const ports = pick("ports");
+  const inside = (nid) => nid in stations || nid in junctions || nid in ports;
+  return {
+    direction: geo.sections[id].direction,
+    stations,
+    junctions,
+    ports,
+    routes: Object.fromEntries(
+      Object.entries(geo.routes || {}).filter(
+        ([, r]) => inside(r.source) && inside(r.target),
+      ),
+    ),
+  };
+}
+
+// What a direction change does to the hand edits. Only a change to the
+// source's directive turns a section by hand; an inferred direction that
+// shifts with the rest of the map is the engine's own layout. Edits the turn
+// left with no target go; each turned section is laid out as its old drawing
+// turned into the new direction (`reorient_section`), which replaces the
+// edits that shaped it.
+function turnedLayout(before, now) {
+  const none = { stale: [], gestures: [] };
+  if (!before || before.map !== now.map) return none;
+  const turned = Object.keys(now.directions).filter(
+    (id) =>
+      id in before.directions &&
+      before.directions[id] !== now.directions[id] &&
+      before.fixed[id] !== now.fixed[id],
+  );
+  if (!turned.length) return none;
+  return {
+    stale: freeEdits.filter(
+      (e) => now.skipped.has(editKey(e)) && !before.skipped.has(editKey(e)),
+    ),
+    gestures: turned.map((id) => ({
+      op: "reorient_section",
+      section: id,
+      layout: sectionLayout(before.geo, id),
+    })),
+  };
+}
+
+const DIRECTION_RE = /^\s*%%metro\s+direction:\s*(\S*)/;
+
+// The `%%metro direction:` line inside a section's subgraph, or -1.
+function sectionDirectionLine(block, lines = docLines()) {
+  for (let n = block.start + 1; n < block.end; n++)
+    if (DIRECTION_RE.test(lines[n])) return n;
+  return -1;
+}
+
+function sectionDirection(id) {
+  const block = findSectionBlock(id);
+  const n = block ? sectionDirectionLine(block) : -1;
+  return n < 0 ? null : docLines()[n].match(DIRECTION_RE)[1].toUpperCase();
+}
+
+// Set a section's flow direction in the source, or drop the directive so
+// the engine infers it again (`dir` null).
+const setSectionDirection = asOneEdit(function setSectionDirection(id, dir) {
+  const block = findSectionBlock(id);
+  if (!block) return;
+  const n = sectionDirectionLine(block);
+  if (!dir) {
+    if (n >= 0) removeLines([n]);
+  } else if (n >= 0) {
+    const indent = (docLines()[n].match(/^\s*/) || [""])[0];
+    replaceLine(n, `${indent}%%metro direction: ${dir}`);
+  } else {
+    const next = docLines()[block.start + 1] || "";
+    const indent = /^\s*end\b/.test(next)
+      ? "        "
+      : (next.match(/^\s*/) || [""])[0] || "        ";
+    insertLineAt(block.start + 1, `${indent}%%metro direction: ${dir}`);
+  }
+  doRender();
+});
+
+// A picker for a section's flow direction: Auto (as the engine infers it,
+// named in brackets) or one the source fixes.
+function directionControl(id) {
+  const select = document.createElement("select");
+  const drawn = lastGeometry?.sections?.[id]?.direction;
+  const fixed = sectionDirection(id);
+  [
+    ["", drawn ? `Auto (${drawn})` : "Auto"],
+    ["LR", "LR, left to right"],
+    ["RL", "RL, right to left"],
+    ["TB", "TB, top to bottom"],
+    ["BT", "BT, bottom to top"],
+  ].forEach(([value, text]) => {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = text;
+    if (value === (fixed || "")) opt.selected = true;
+    select.append(opt);
+  });
+  select.addEventListener("change", () =>
+    setSectionDirection(id, select.value || null),
+  );
+  return select;
+}
+
+const deleteStation = asOneEdit(function deleteStation(id) {
   const remove = new Set();
   const decl = findStationDecl(id);
   if (decl >= 0) remove.add(decl);
@@ -1194,14 +2087,14 @@ function deleteStation(id) {
   removeLines([...remove]);
   doRender();
   clearSelection();
-}
+});
 
-function deleteEdge(lineNo) {
+const deleteEdge = asOneEdit(function deleteEdge(lineNo) {
   removeLines([lineNo]);
   doRender();
-}
+});
 
-function deleteSection(id) {
+const deleteSection = asOneEdit(function deleteSection(id) {
   const b = findSectionBlock(id);
   if (!b) return;
   const lines = docLines();
@@ -1229,13 +2122,13 @@ function deleteSection(id) {
   removeLines([...remove]);
   doRender();
   clearSelection();
-}
+});
 
 // Splice a new station into an edge: src -->|L| tgt becomes src -->|L| new and
 // new -->|L| tgt. When both ends share a section the new node is declared there
 // (for a friendly label); otherwise the edge is inter-section and the node is
 // left to its edge-implied placement.
-function splitEdge(src, tgt, line) {
+const splitEdge = asOneEdit(function splitEdge(src, tgt, line) {
   const lineNo = findEdgeLineNo(src, tgt, line);
   if (lineNo < 0) return;
   const text = editor.getLine(lineNo);
@@ -1253,7 +2146,7 @@ function splitEdge(src, tgt, line) {
   }
   doRender();
   setSelection({ kind: "station", id: newId });
-}
+});
 
 /* ------------------------------ selection ----------------------------- */
 
@@ -1271,7 +2164,6 @@ function selectorFor(sel) {
 
 function setSelection(sel) {
   selection = sel;
-  if (sel) showControlPanel("inspect");
   highlightSelection();
   renderPropPanel();
   if (sel && sel.kind === "station") jumpToStation(sel.id);
@@ -1297,22 +2189,29 @@ function reapplySelection() {
     }
   }
   highlightSelection();
-  renderPropPanel();
+  // Free edit refreshes the panel once its geometry is in (onFreeEditRender).
+  if (editMode !== "free-edit") renderPropPanel();
 }
 
 function highlightSelection() {
   const preview = el("preview");
   preview
-    .querySelectorAll(".nfm-sel, .nfm-edge-src")
-    .forEach((n) => n.classList.remove("nfm-sel", "nfm-edge-src"));
-  const sel = selectorFor(selection);
-  if (sel)
-    preview.querySelectorAll(sel).forEach((n) => n.classList.add("nfm-sel"));
+    .querySelectorAll(".nfm-edge-src")
+    .forEach((n) => n.classList.remove("nfm-edge-src"));
   if (pendingSource) {
     preview
       .querySelectorAll('[data-station-id="' + cssEsc(pendingSource) + '"]')
       .forEach((n) => n.classList.add("nfm-edge-src"));
   }
+  preview
+    .querySelectorAll(".nfm-touch-drag")
+    .forEach((n) => n.classList.remove("nfm-touch-drag"));
+  if (editMode === "select" && selection?.kind === "section") {
+    preview
+      .querySelectorAll(`[data-section-id="${cssEsc(selection.id)}"]`)
+      .forEach((n) => n.classList.add("nfm-touch-drag"));
+  }
+  drawOverlay();
 }
 
 function jumpToStation(id) {
@@ -1336,18 +2235,120 @@ function setMode(mode) {
   const preview = el("preview");
   preview.classList.toggle("mode-add-station", mode === "add-station");
   preview.classList.toggle("mode-add-edge", mode === "add-edge");
+  preview.classList.toggle("mode-free-edit", mode === "free-edit");
+  el("free-edit-bar").classList.toggle("hidden", mode !== "free-edit");
+  syncSourceForFreeEdit(mode);
+  if (mode !== "free-edit" && engineView) setEngineView(false);
+  if (mode === "free-edit") {
+    if (selection) freeSelected = freeSelectionFrom(selection);
+    selection = null;
+  } else {
+    if (freeSelected.length) selection = selectionFromFree(primarySelection());
+    freeSelected = [];
+  }
   highlightSelection();
-  setEditHint(
-    mode === "add-station"
-      ? "Click a section to add a station."
-      : mode === "add-edge"
-        ? "Click a source station, then a target."
-        : "Click an element to select it.",
+  renderPropPanel();
+  updateFreeEditStatus();
+  setEditHint(MODE_HINTS[mode]);
+}
+
+// Stations and sections are the same targets in both modes, and a free-edit
+// route is a source edge, so a selection carries across a mode switch.
+function freeSelectionFrom(sel) {
+  const geo = lastGeometry;
+  if (!geo) return [];
+  if (sel.kind === "station" && geo.stations[sel.id]) return [sel];
+  if (sel.kind === "section" && geo.sections[sel.id]) return [sel];
+  if (sel.kind === "edge" && sel.route && geo.routes[sel.route])
+    return [{ kind: "route", id: sel.route }];
+  return [];
+}
+
+function selectionFromFree(sel) {
+  if (!sel) return null;
+  if (sel.kind === "station" || sel.kind === "section") return sel;
+  const route = sel.kind === "route" && lastGeometry?.routes[sel.id];
+  if (!route || findEdgeLineNo(route.from, route.to, route.line) < 0)
+    return null;
+  return {
+    kind: "edge",
+    src: route.from,
+    tgt: route.to,
+    line: route.line,
+    route: sel.id,
+  };
+}
+
+// A short prompt under the toolbar; the full explanation of each mode is in
+// the help dialog (MODE_HELP).
+const MODE_HINTS = {
+  select: "",
+  "add-station": "Click a section to add a station.",
+  "add-edge": "Click a source station, then a target.",
+  "free-edit": "",
+};
+
+const MODE_HELP = [
+  [
+    "select",
+    "Select",
+    [
+      "Click a station, line, edge or section to see and edit its properties.",
+      "Drag a section onto another grid cell to move it; this writes a %%metro grid: line.",
+      "Drag a selected section's right or bottom edge to make it span more cells.",
+      "Cmd/Ctrl+Z undoes a source change; Escape clears the selection.",
+    ],
+  ],
+  ["add-station", "Add station", ["Click a section to add a station to it."]],
+  [
+    "add-edge",
+    "Connect",
+    ["Click a source station, then a target, and pick the line."],
+  ],
+  [
+    "free-edit",
+    "Free edit",
+    [
+      "Moves the drawn map by hand; the source does not change.",
+      "Drag inside a section to move it with its content, or its border to resize it.",
+      "Drag stations, ports, junctions, the legend or any line to move that stretch.",
+      "Dragging a bundled line moves the whole bundle; hold Cmd/Ctrl for one line.",
+      "Moves snap to half a station step, onto straight lines and onto other sections' edges; hold Alt to move freely.",
+      "Shift-click or Shift-drag to select several; arrow keys nudge the selection.",
+      "Click a route for its bends and lane order.",
+      "Cmd/Ctrl+Z undoes a hand edit and Cmd/Ctrl+Shift+Z redoes it.",
+      "Engine layout (or the E key) flips to the layout without your hand edits and back; the edits are kept.",
+    ],
+  ],
+];
+
+function openHelp() {
+  const body = el("help-body");
+  body.textContent = "";
+  const order = [...MODE_HELP].sort(
+    (a, b) => (b[0] === editMode) - (a[0] === editMode),
   );
+  for (const [, title, items] of order) {
+    const heading = document.createElement("h3");
+    heading.textContent = title;
+    const list = document.createElement("ul");
+    for (const item of items) {
+      const entry = document.createElement("li");
+      entry.textContent = item;
+      list.append(entry);
+    }
+    body.append(heading, list);
+  }
+  openDialog("help-modal", "help-close");
+}
+
+function closeHelp() {
+  closeDialog("help-modal");
 }
 
 function setEditHint(text) {
   el("edit-hint").textContent = text;
+  el("edit-hint").classList.toggle("hidden", !text);
 }
 
 function hitTest(target) {
@@ -1363,6 +2364,14 @@ function hitTest(target) {
 }
 
 function onPreviewClick(e) {
+  if (suppressNextClick) {
+    suppressNextClick = false;
+    return;
+  }
+  if (editMode === "free-edit") {
+    onFreeEditClick(e);
+    return;
+  }
   const hit = hitTest(e.target);
   if (editMode === "add-station") {
     if (hit && hit.kind === "section") addStationToSection(hit.id);
@@ -1407,8 +2416,8 @@ function onPreviewClick(e) {
         src: edge.src,
         tgt: edge.tgt,
         line: edge.line,
+        route: lineEl.getAttribute("data-route-id"),
       });
-      lineEl.classList.add("nfm-sel");
     } else {
       setSelection({ kind: "line", id: lineId });
     }
@@ -1434,8 +2443,10 @@ function openLinePicker(e, src, tgt) {
     return;
   }
   const picker = el("line-picker");
+  pickerReturnFocus = document.activeElement;
   picker.textContent = "";
   const title = document.createElement("div");
+  title.id = "line-picker-title";
   title.className = "picker-title";
   title.textContent = "Connect " + src + " → " + tgt + " on:";
   picker.append(title);
@@ -1443,7 +2454,7 @@ function openLinePicker(e, src, tgt) {
     const b = document.createElement("button");
     const dot = document.createElement("span");
     dot.className = "dot";
-    dot.style.background = d.color;
+    dot.style.background = swatchColor(d);
     const name = document.createElement("span");
     name.textContent = d.id;
     b.append(dot, name);
@@ -1456,14 +2467,36 @@ function openLinePicker(e, src, tgt) {
     });
     picker.append(b);
   });
-  const pane = el("preview-pane").getBoundingClientRect();
-  picker.style.left = Math.min(e.clientX - pane.left, pane.width - 160) + "px";
-  picker.style.top = Math.min(e.clientY - pane.top, pane.height - 90) + "px";
-  picker.classList.remove("hidden");
+  const at = (v, room, size) => Math.max(8, Math.min(v, room - size - 8));
+  picker.style.left = at(e.clientX, innerWidth, 168) + "px";
+  picker.style.top = at(e.clientY, innerHeight, 40 + 32 * defs.length) + "px";
+  if (!linePickerOpen()) picker.showPopover();
+  picker.querySelector("button")?.focus();
+}
+
+let pickerReturnFocus = null;
+
+function linePickerOpen() {
+  return el("line-picker").matches(":popover-open");
 }
 
 function closeLinePicker() {
-  el("line-picker").classList.add("hidden");
+  if (!linePickerOpen()) return;
+  const picker = el("line-picker");
+  const hadFocus = picker.contains(document.activeElement);
+  picker.hidePopover();
+  if (hadFocus && pickerReturnFocus?.isConnected) pickerReturnFocus.focus();
+  pickerReturnFocus = null;
+}
+
+// Arrow keys move between the picker's lines; Enter or Space picks one.
+function onLinePickerKey(e) {
+  const buttons = [...el("line-picker").querySelectorAll("button")];
+  const at = buttons.indexOf(document.activeElement);
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!step || !buttons.length) return;
+  e.preventDefault();
+  buttons[(at + step + buttons.length) % buttons.length].focus();
 }
 
 /* --------------------------- property panel --------------------------- */
@@ -1519,18 +2552,114 @@ function idRow(text) {
 
 function renderPropPanel() {
   const panel = el("prop-panel");
-  if (!selection) {
-    panel.classList.add("hidden");
+  const body = el("prop-body");
+  const free = editMode === "free-edit";
+  const selected = free ? freeSelected.length > 0 : Boolean(selection);
+  const showMap = !selected && mapSettingsOpen;
+  panel.classList.toggle("hidden", !selected && !showMap);
+  panel.classList.toggle("map-mode", showMap);
+  el("map-settings").classList.toggle("hidden", !showMap);
+  el("hand-edit-settings").classList.toggle(
+    "hidden",
+    !free && !freeEdits.length,
+  );
+  const fresh = document.createElement("div");
+  if (showMap) {
+    el("prop-kind").textContent = "Map";
+  } else if (selected && free) {
+    el("prop-kind").textContent =
+      freeSelected.length > 1 ? "selection" : primarySelection().kind;
+    renderFreeProps(fresh);
+  } else if (selected) {
+    el("prop-kind").textContent = selection.kind;
+    if (selection.kind === "station") renderStationProps(fresh, selection.id);
+    else if (selection.kind === "section")
+      renderSectionProps(fresh, selection.id);
+    else if (selection.kind === "line") renderLineProps(fresh, selection.id);
+    else if (selection.kind === "edge") renderEdgeProps(fresh, selection);
+  }
+  // The same selection is patched in place, so a render never takes focus
+  // or a half-typed value from the panel; a new selection starts afresh.
+  const key = JSON.stringify([free, showMap, free ? freeSelected : selection]);
+  if (key === panelKey) patchChildren(body, fresh);
+  else body.replaceChildren(...fresh.childNodes);
+  panelKey = key;
+  restoreLaneFocus(body);
+}
+
+let panelKey = null;
+
+// Gives `container` the children of `fresh`. When both have the same shape
+// (tags, input types, child counts) the existing nodes stay and only their
+// attributes, text and values change, so focus, an open colour picker and
+// a half-typed value survive; the focused control's value is never
+// overwritten. Panel handlers therefore read the state they act on when
+// they fire, not from closures over the render that built them. A changed
+// shape replaces the children, carrying focus and a typed value over to the
+// control in the same place.
+function patchChildren(container, fresh) {
+  if (sameShape(container, fresh)) {
+    syncChildren(container, fresh);
     return;
   }
-  panel.classList.remove("hidden");
-  el("prop-kind").textContent = selection.kind;
-  const body = el("prop-body");
-  body.textContent = "";
-  if (selection.kind === "station") renderStationProps(body, selection.id);
-  else if (selection.kind === "section") renderSectionProps(body, selection.id);
-  else if (selection.kind === "line") renderLineProps(body, selection.id);
-  else if (selection.kind === "edge") renderEdgeProps(body, selection);
+  const focused = document.activeElement;
+  const path = container.contains(focused)
+    ? nodePath(container, focused)
+    : null;
+  container.replaceChildren(...fresh.childNodes);
+  const twin = path && nodeAt(container, path);
+  if (twin && twin.tagName === focused.tagName && twin.type === focused.type) {
+    if ("value" in focused && focused.type !== "button") {
+      twin.value = focused.value;
+    }
+    twin.focus();
+  }
+}
+
+function sameShape(a, b) {
+  if (a.nodeType !== b.nodeType) return false;
+  if (a.nodeType !== Node.ELEMENT_NODE) return true;
+  if (
+    a.tagName !== b.tagName ||
+    a.getAttribute("type") !== b.getAttribute("type")
+  )
+    return false;
+  if (a.childNodes.length !== b.childNodes.length) return false;
+  for (let i = 0; i < a.childNodes.length; i++)
+    if (!sameShape(a.childNodes[i], b.childNodes[i])) return false;
+  return true;
+}
+
+function syncChildren(a, b) {
+  a.childNodes.forEach((child, i) => syncNode(child, b.childNodes[i]));
+}
+
+function syncNode(a, b) {
+  if (a.nodeType !== Node.ELEMENT_NODE) {
+    if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue;
+    return;
+  }
+  for (const { name } of [...a.attributes])
+    if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name, value } of [...b.attributes])
+    if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  syncChildren(a, b);
+  if (a === document.activeElement) return;
+  if (a.matches("input, select, textarea")) {
+    if (a.value !== b.value) a.value = b.value;
+    if (a.checked !== b.checked) a.checked = b.checked;
+  }
+}
+
+function nodePath(root, node) {
+  const path = [];
+  for (let n = node; n !== root; n = n.parentNode)
+    path.unshift([...n.parentNode.childNodes].indexOf(n));
+  return path;
+}
+
+function nodeAt(root, path) {
+  return path.reduce((n, i) => n?.childNodes[i], root);
 }
 
 function renderEdgeProps(body, sel) {
@@ -1587,13 +2716,26 @@ function renderSectionProps(body, id) {
     const commit = () => {
       const c = colInput.value.trim();
       const r = rowInput.value.trim();
+      const now = currentGrid(id);
       if (c === "" && r === "") setSectionGrid(id, null);
-      else setSectionGrid(id, c === "" ? 0 : c, r === "" ? 0 : r);
+      else
+        setSectionGrid(
+          id,
+          c === "" ? 0 : c,
+          r === "" ? 0 : r,
+          now ? now.rowspan : 1,
+          now ? now.colspan : 1,
+        );
     };
     colInput.addEventListener("change", commit);
     rowInput.addEventListener("change", commit);
     wrap.append(colInput, rowInput);
     body.append(propRow("Grid col, row (blank = auto)", wrap));
+    body.append(propRow("Direction", directionControl(id)));
+    if (grid)
+      body.append(
+        actionControl("Back to auto placement", () => setSectionGrid(id, null)),
+      );
   }
   body.append(deleteControl("Delete section", () => deleteSection(id)));
 }
@@ -1606,15 +2748,27 @@ function renderLineProps(body, id) {
     body.append(
       propRow(
         "Display name",
-        textControl(def.name, (v) => renameLine(def.line, v.trim() || id)),
+        textControl(def.name, (v) => renameLine(id, v.trim() || id)),
       ),
     );
     const color = document.createElement("input");
     color.type = "color";
-    const hex = expandHex(def.color);
-    if (hex) color.value = hex;
-    color.addEventListener("input", () => setLineColor(def.line, color.value));
-    body.append(propRow("Colour", color));
+    color.value = swatchColor(def);
+    wireColorInput(color, def.id);
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.textContent = "Use theme colour";
+    reset.hidden = !def.pinned;
+    reset.addEventListener("click", () => setLineColor(def.id, null));
+    const colorRow = document.createElement("div");
+    colorRow.append(color, reset);
+    body.append(propRow("Colour", colorRow));
+    body.append(
+      propRow(
+        "Line order (bundles stack lines in this order)",
+        lineOrderControl(id),
+      ),
+    );
   }
   const heading = document.createElement("label");
   heading.className = "prop-row";
@@ -1636,6 +2790,9 @@ function renderLineProps(body, id) {
 function edgeRow(edge, lineId, defs) {
   const row = document.createElement("div");
   row.className = "prop-edge";
+  row.dataset.src = edge.src;
+  row.dataset.tgt = edge.tgt;
+  const lineNo = () => findEdgeLineNo(row.dataset.src, row.dataset.tgt, lineId);
   const ends = document.createElement("span");
   ends.className = "ends";
   ends.textContent = edge.src + " → " + edge.tgt;
@@ -1650,22 +2807,28 @@ function edgeRow(edge, lineId, defs) {
       if (d.id === lineId) opt.selected = true;
       select.append(opt);
     });
-    select.addEventListener("change", () =>
-      reassignEdgeLine(edge.lineNo, select.value),
-    );
+    select.addEventListener("change", () => {
+      const n = lineNo();
+      if (n >= 0) reassignEdgeLine(n, select.value);
+    });
     row.append(select);
   }
   const add = document.createElement("button");
   add.className = "add";
   add.textContent = "+";
   add.title = "Add a station on this edge";
-  add.addEventListener("click", () => splitEdge(edge.src, edge.tgt, lineId));
+  add.addEventListener("click", () =>
+    splitEdge(row.dataset.src, row.dataset.tgt, lineId),
+  );
   row.append(add);
   const del = document.createElement("button");
   del.className = "del";
   del.textContent = "×";
   del.title = "Delete edge";
-  del.addEventListener("click", () => deleteEdge(edge.lineNo));
+  del.addEventListener("click", () => {
+    const n = lineNo();
+    if (n >= 0) deleteEdge(n);
+  });
   row.append(del);
   return row;
 }
@@ -1686,56 +2849,2896 @@ function currentGrid(id) {
       new RegExp(
         "^\\s*%%metro\\s+grid:\\s*" +
           escapeRe(id) +
-          "\\s*\\|\\s*(\\d+)\\s*,\\s*(\\d+)",
+          "\\s*\\|\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*(\\d+))?(?:\\s*,\\s*(\\d+))?",
         "m",
       ),
     );
-  return m ? { col: m[1], row: m[2] } : null;
+  return m
+    ? { col: m[1], row: m[2], rowspan: m[3] || 1, colspan: m[4] || 1 }
+    : null;
 }
 
-function renameLine(lineNo, name) {
-  const text = editor.getLine(lineNo);
-  if (text == null) return;
+const renameLine = asOneEdit(function renameLine(lineId, name) {
+  const def = lineDef(lineId);
+  if (!def) return;
   replaceLine(
-    lineNo,
-    text.replace(
-      /^(\s*%%metro\s+line:\s*[^|]+\|\s*)([^|]+?)(\s*\|)/,
-      "$1" + name + "$3",
-    ),
+    def.line,
+    editor
+      .getLine(def.line)
+      .replace(
+        /^(\s*%%metro\s+line:\s*[^|]+\|\s*)([^|]+?)(\s*(?:\||$))/,
+        (_, head, _name, tail) => head + name + tail,
+      ),
   );
   doRender();
-}
+});
 
 function wireEditTools() {
   document
     .querySelectorAll(".mode-btn")
-    .forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+    .forEach((b) =>
+      b.addEventListener("click", () =>
+        setMode(
+          b.dataset.mode === editMode && editMode !== "select"
+            ? "select"
+            : b.dataset.mode,
+        ),
+      ),
+    );
   el("btn-add-section").addEventListener("click", () => {
     setMode("select");
     addSection();
   });
   el("preview").addEventListener("click", onPreviewClick);
-  el("prop-close").addEventListener("click", clearSelection);
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
-    if (!el("line-picker").classList.contains("hidden")) {
-      closeLinePicker();
-      pendingSource = null;
-      highlightSelection();
-    } else if (editMode !== "select") {
-      setMode("select");
-    } else if (selection) {
-      clearSelection();
-    }
+  wireFreeEdit();
+  el("prop-close").addEventListener("click", () => {
+    const selected =
+      editMode === "free-edit" ? freeSelected.length > 0 : Boolean(selection);
+    if (!selected) setMapSettingsOpen(false);
+    else if (editMode === "free-edit") setFreeSelection([]);
+    else clearSelection();
   });
   // A click outside the picker that is also outside the canvas dismisses it; a
   // click inside the canvas is the connect flow itself, so it is left alone.
   document.addEventListener("click", (e) => {
     const picker = el("line-picker");
-    if (picker.classList.contains("hidden")) return;
+    if (!linePickerOpen()) return;
     if (!picker.contains(e.target) && !e.target.closest("#preview"))
       closeLinePicker();
   });
+}
+
+// Escape steps back one level: the line picker, then the selection, then the
+// mode.
+function editEscape() {
+  if (linePickerOpen()) {
+    closeLinePicker();
+    pendingSource = null;
+    highlightSelection();
+  } else if (editMode === "free-edit" && freeSelected.length) {
+    setFreeSelection([]);
+  } else if (editMode !== "select") {
+    setMode("select");
+  } else if (selection) {
+    clearSelection();
+  } else if (fullWindow()) {
+    setFullWindow(false);
+  }
+}
+
+/* ---------------------------- full window ---------------------------- */
+
+// Full window covers the site's header and sidebar and is kept in the URL
+// (`?full=1`), so a reload or a shared link opens the same way. Browser full
+// screen needs a click, so it is a separate button shown only in full window.
+function fullWindow() {
+  return document.documentElement.classList.contains("nfm-full");
+}
+
+function setFullWindow(on) {
+  document.documentElement.classList.toggle("nfm-full", on);
+  el("btn-full-window").setAttribute("aria-pressed", String(on));
+  el("btn-screen").classList.toggle(
+    "hidden",
+    !on || !document.fullscreenEnabled,
+  );
+  const url = new URL(location.href);
+  if (on) url.searchParams.set("full", "1");
+  else url.searchParams.delete("full");
+  history.replaceState(history.state, "", url);
+  if (!on && document.fullscreenElement) document.exitFullscreen();
+  requestAnimationFrame(() => editor.refresh());
+}
+
+function toggleScreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+}
+
+function wireFullWindow() {
+  el("btn-full-window").addEventListener("click", () =>
+    setFullWindow(!fullWindow()),
+  );
+  el("btn-screen").addEventListener("click", toggleScreen);
+  document.addEventListener("fullscreenchange", () =>
+    el("btn-screen").setAttribute(
+      "aria-pressed",
+      String(Boolean(document.fullscreenElement)),
+    ),
+  );
+  const full = new URLSearchParams(location.search).get("full");
+  if (full !== null && full !== "0" && full !== "false") setFullWindow(true);
+}
+
+// `?mode=<mode>` (for example `?mode=free-edit`) opens in that edit mode.
+function applyModeParam() {
+  const mode = new URLSearchParams(location.search).get("mode");
+  if (
+    mode &&
+    document.querySelector(`.mode-btn[data-mode="${CSS.escape(mode)}"]`)
+  )
+    setMode(mode);
+}
+
+/* ------------------------------ free edit ------------------------------ */
+
+// Free edit moves the rendered geometry by hand without touching the source.
+// The state is a canonical changeset (one entry per changed target, engine
+// value -> user value) that Python owns: each drag is sent as gestures, the
+// worker folds them into the changeset, and the result's `edits` replace ours.
+// Undo/redo snapshots live only in memory; everything persisted or shared is
+// the canonical changeset alone.
+const EDITS_FORMAT = "nf-metro-edits";
+const EDITS_VERSION = 1;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const DRAG_THRESHOLD_PX = 4;
+const UNDO_LIMIT = 200;
+// Screen distance within which a dragged section edge locks onto another's.
+const ALIGN_SNAP_PX = 6;
+const AXIS_EPS = 0.01;
+
+// Each selectable kind: the edit op that moves it and its geometry table.
+const KINDS = {
+  section: { op: "move_section", table: "sections" },
+  station: { op: "move_station", table: "stations" },
+  port: { op: "move_port", table: "ports" },
+  junction: { op: "move_junction", table: "junctions" },
+  legend: { op: "move_legend", table: "legends" },
+  route: { op: "route_shape", table: "routes" },
+};
+const NODE_KINDS = ["station", "port", "junction"];
+const HANDLE_KINDS = {
+  "section-move": "section",
+  "section-resize": "section",
+  station: "station",
+  port: "port",
+  junction: "junction",
+  legend: "legend",
+  segment: "route",
+  vertex: "route",
+};
+const OCTILINEAR = [
+  [1, 0],
+  [1, 1],
+  [0, 1],
+  [-1, 1],
+  [-1, 0],
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+];
+
+let freeEdits = [];
+let pendingGestures = [];
+let gestureRenderId = 0;
+let gesturesInFlight = 0;
+// The changeset as the user last left it, in the layout they edited it on.
+// A render with no new gesture carries it from that layout onto the current
+// one, so trying another theme and coming back restores it exactly, which
+// carrying the already-carried edits would not.
+let editsAnchor = null;
+let editUndo = [];
+let editRedo = [];
+let lastGeometry = null;
+let lastBaseline = null;
+let lastPlanKey = null;
+let lastEditReport = { skipped: [], drifted: [], warnings: [] };
+// Why the last gesture was refused, shown until the next one.
+let lastGestureErrors = [];
+let freeSelected = []; // [{ kind: keyof KINDS, id }], most recent last
+let dragState = null;
+let suppressNextClick = false;
+const gestureWaiters = [];
+
+function editTarget(edit) {
+  return (
+    edit.section ||
+    edit.station ||
+    edit.port ||
+    edit.junction ||
+    edit.legend ||
+    edit.bundle ||
+    edit.route
+  );
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function releaseGestureWaiters() {
+  gestureWaiters.splice(0).forEach((resolve) => resolve(freeEdits));
+}
+
+function sendGesture(gesture) {
+  const gestures = Array.isArray(gesture) ? gesture : [gesture];
+  if (!gestures.length) return Promise.resolve(freeEdits);
+  dropMapHash();
+  if (engineView) setEngineView(false);
+  pendingGestures.push(...gestures);
+  doRender();
+  return new Promise((resolve) => gestureWaiters.push(resolve));
+}
+
+// The newest value a target is headed for: a gesture still waiting on its
+// render wins over the last drawn geometry, so quick repeated nudges add up.
+function latestAfter(op, target, drawn) {
+  for (let i = pendingGestures.length - 1; i >= 0; i--) {
+    const g = pendingGestures[i];
+    if (g.op === op && editTarget(g) === target) return g.after;
+  }
+  return drawn;
+}
+
+function nodePosition(kind, id) {
+  const node = geometryEntry(kind, id);
+  return node && latestAfter(KINDS[kind].op, id, [node.x, node.y]);
+}
+
+// Where a section's move has taken it, which is not its drawn box: a resize
+// can shift the box's corner without moving the content. A move gesture is
+// measured from here.
+function sectionMoveOrigin(id, pending = true) {
+  const committed = freeEdits.find(
+    (e) => e.op === "move_section" && e.section === id,
+  );
+  const base = lastBaseline && lastBaseline.sections[id];
+  let origin = null;
+  if (committed) origin = committed.after;
+  else if (base) origin = [base.bbox.x, base.bbox.y];
+  return pending ? latestAfter("move_section", id, origin) : origin;
+}
+
+// A section's box as it will be drawn once pending gestures land.
+function sectionBox(id) {
+  const sec = lastGeometry && lastGeometry.sections[id];
+  if (!sec) return null;
+  const pendingBox = latestAfter("section_bbox", id, null);
+  if (pendingBox) return pendingBox;
+  const now = sectionMoveOrigin(id);
+  const drawn = sectionMoveOrigin(id, false);
+  const shift = now && drawn ? sub(now, drawn) : [0, 0];
+  return { ...sec.bbox, x: sec.bbox.x + shift[0], y: sec.bbox.y + shift[1] };
+}
+
+function pushUndo(stack, edits) {
+  const snapshot = JSON.stringify(edits);
+  if (stack[stack.length - 1] === snapshot) return;
+  stack.push(snapshot);
+  if (stack.length > UNDO_LIMIT) stack.shift();
+}
+
+function setFreeEdits(edits, { record = true } = {}) {
+  dropMapHash();
+  if (engineView) setEngineView(false);
+  if (record) {
+    pushUndo(editUndo, freeEdits);
+    editRedo = [];
+  }
+  freeEdits = edits;
+  editsAnchor = edits;
+  scheduleDraftSave();
+  doRender();
+}
+
+function undoFreeEdit() {
+  if (pendingGestures.length || !editUndo.length) return false;
+  pushUndo(editRedo, freeEdits);
+  setFreeEdits(JSON.parse(editUndo.pop()), { record: false });
+  return true;
+}
+
+function redoFreeEdit() {
+  if (pendingGestures.length || !editRedo.length) return false;
+  pushUndo(editUndo, freeEdits);
+  setFreeEdits(JSON.parse(editRedo.pop()), { record: false });
+  return true;
+}
+
+// Undo follows the mode: hand edits in free edit, the source everywhere else.
+function undoAny() {
+  if (editMode === "free-edit") undoFreeEdit();
+  else editor.undo();
+}
+
+function redoAny() {
+  if (editMode === "free-edit") redoFreeEdit();
+  else editor.redo();
+}
+
+// The source as it was before the playground's own controls (a section's
+// direction, grid cell, ...) first changed it, or null when they have not
+// since the map was opened or last typed in. Programmatic changes carry no
+// origin; typing, pasting and loading do.
+let sourceBeforeTweaks = null;
+const TYPED_ORIGIN = /^(\+input|\+delete|paste|cut|drag|\*compose)/;
+
+function noteSourceOrigin(origin) {
+  if (!origin) {
+    if (sourceBeforeTweaks === null) sourceBeforeTweaks = editor.getValue();
+  } else if (origin === "setValue" || TYPED_ORIGIN.test(origin)) {
+    sourceBeforeTweaks = null;
+  }
+}
+
+// A render of this source records its layout without reading a direction
+// change in it as a section turned by hand.
+let untwistedSource = null;
+
+function hasTweaks() {
+  return (
+    freeEdits.length > 0 ||
+    (sourceBeforeTweaks !== null && sourceBeforeTweaks !== editor.getValue())
+  );
+}
+
+// Back to the map as it was before any hand edit or control change.
+function resetFreeEdits() {
+  if (!hasTweaks()) return;
+  const source = sourceBeforeTweaks;
+  if (source !== null && source !== editor.getValue()) {
+    untwistedSource = source;
+    const last = editor.lastLine();
+    editor.replaceRange(
+      source,
+      { line: 0, ch: 0 },
+      { line: last, ch: editor.getLine(last).length },
+      "reset",
+    );
+  }
+  sourceBeforeTweaks = null;
+  setFreeEdits([]);
+  toast("Hand edits and layout changes cleared");
+}
+
+// A saved map carries its hand edits as a last `%%metro edits:` line
+// (nf_metro.edits.embed). The editor's text never holds it; `freeEdits` does,
+// and a read-only widget under the last line shows the line a save would write.
+const embeddedEditsLine = () => /^[ \t]*%%metro[ \t]+edits:[^\n]*(?:\n|$)/gm;
+
+function splitEmbeddedEdits(source) {
+  const lines = source.match(embeddedEditsLine());
+  if (!lines) return { source, payload: null };
+  const last = lines[lines.length - 1];
+  return {
+    source: source.replace(embeddedEditsLine(), "").trimEnd() + "\n",
+    payload: last.slice(last.indexOf(":") + 1).trim(),
+  };
+}
+
+async function encodeEmbeddedEdits(edits, { raw = false } = {}) {
+  const data = { nf_metro_version: nfMetroVersion, edits };
+  if (raw) return JSON.stringify({ version: EDITS_VERSION, ...data });
+  return `v${EDITS_VERSION}.${await b64urlEncodeGz(JSON.stringify(data))}`;
+}
+
+async function decodeEmbeddedEdits(payload) {
+  let data;
+  if (payload.startsWith("{")) {
+    data = JSON.parse(payload);
+    if (data?.version !== EDITS_VERSION)
+      throw new Error("unsupported edits version");
+  } else {
+    const dot = payload.indexOf(".");
+    if (payload.slice(0, dot) !== `v${EDITS_VERSION}`)
+      throw new Error("unsupported edits version");
+    data = JSON.parse(await b64urlDecodeGz(payload.slice(dot + 1)));
+  }
+  if (!data || !Array.isArray(data.edits)) throw new Error("not a changeset");
+  return data.edits;
+}
+
+// What a saved map or link carries: the hand edits the drawing needs, without
+// those the rest already draw. The session keeps every edit for undo.
+// freeEdits is replaced, never changed in place, so its identity keys the
+// compacted copy.
+let compacted = { edits: null, kept: null };
+async function savedEdits() {
+  if (!freeEdits.length || !workerReady) return freeEdits;
+  if (compacted.edits === freeEdits) return compacted.kept;
+  const edits = freeEdits;
+  try {
+    const kept = await workerCall("compact", { edits: JSON.stringify(edits) });
+    compacted = { edits, kept };
+    return kept;
+  } catch (_) {
+    return edits;
+  }
+}
+
+async function sourceWithEdits(source, options) {
+  const body = splitEmbeddedEdits(source).source;
+  const edits = await savedEdits();
+  if (!edits.length) return body;
+  const line = `%%metro edits: ${await encodeEmbeddedEdits(edits, options)}`;
+  return `${body.trimEnd()}\n\n${line}\n`;
+}
+
+let editsLineWidget = null;
+let editsLineKey = "[]";
+let editsLineText = "";
+
+function refreshEditsLine() {
+  const key = JSON.stringify(freeEdits);
+  if (key === editsLineKey) {
+    placeEditsLine();
+    return;
+  }
+  editsLineKey = key;
+  if (!freeEdits.length) {
+    editsLineText = "";
+    placeEditsLine();
+    return;
+  }
+  encodeEmbeddedEdits(freeEdits).then((payload) => {
+    if (key !== editsLineKey) return;
+    editsLineText = `%%metro edits: ${payload}`;
+    placeEditsLine();
+  });
+}
+
+function placeEditsLine() {
+  const last = editor.lastLine();
+  const shown = editsLineWidget?.node.textContent;
+  if (
+    editsLineWidget &&
+    shown === editsLineText &&
+    editor.getLineNumber(editsLineWidget.line) === last
+  )
+    return;
+  editsLineWidget?.clear();
+  editsLineWidget = null;
+  if (!editsLineText) return;
+  const node = document.createElement("div");
+  node.className = "nfm-edits-line";
+  node.id = "edits-line";
+  node.title = "Hand edits, written as the map's last line when it is saved";
+  node.textContent = editsLineText;
+  editsLineWidget = editor.addLineWidget(last, node);
+}
+
+// Text entering the editor with an edits line (an opened file, a paste)
+// lands without it, and its changeset replaces the current hand edits.
+function takeEmbeddedEdits(change) {
+  const { source, payload } = splitEmbeddedEdits(change.text.join("\n"));
+  if (payload === null) return;
+  change.update(undefined, undefined, source.replace(/\n$/, "").split("\n"));
+  const generation = documentGeneration;
+  decodeEmbeddedEdits(payload).then(
+    (edits) => {
+      if (generation === documentGeneration)
+        setFreeEdits(edits, { record: false });
+    },
+    () => toast("This map's hand edits couldn't be read"),
+  );
+}
+
+// Edits target one map; a different document starts with none.
+let documentGeneration = 0;
+function discardFreeEdits() {
+  documentGeneration += 1;
+  freeEdits = [];
+  editsAnchor = null;
+  pendingGestures = [];
+  releaseGestureWaiters();
+  editUndo = [];
+  editRedo = [];
+  freeSelected = [];
+  lastPlanKey = null;
+}
+
+function noteRenderGestures(id) {
+  gestureRenderId = id;
+  gesturesInFlight = pendingGestures.length;
+}
+
+function onFreeEditRender(id, res) {
+  const sent = id === gestureRenderId ? gesturesInFlight : 0;
+  if (res.ok) {
+    const edits = res.edits || [];
+    if (sent && JSON.stringify(edits) !== JSON.stringify(freeEdits)) {
+      pushUndo(editUndo, freeEdits);
+      editRedo = [];
+    }
+    freeEdits = edits;
+    if (sent) editsAnchor = edits;
+    lastGeometry = res.geometry || null;
+    if (res.baseline) {
+      lastBaseline = res.baseline;
+      lastPlanKey = res.plan_key;
+    }
+    lastEditReport = {
+      skipped: res.skipped || [],
+      drifted: res.drifted || [],
+      warnings: res.rule_warnings || [],
+    };
+    if (lastGeometry && !renderQueued) {
+      const now = layoutSnapshot(lastGeometry, lastEditReport, inFlightSource);
+      const untwisted = untwistedSource !== null;
+      if (requestedSource === untwistedSource) untwistedSource = null;
+      const turn = untwisted
+        ? { stale: [], gestures: [] }
+        : turnedLayout(settledLayout, now);
+      settledLayout = now;
+      if (turn.stale.length) {
+        const stale = new Set(turn.stale);
+        setFreeEdits(freeEdits.filter((e) => !stale.has(e)));
+      }
+      if (turn.gestures.length) {
+        sendGesture(turn.gestures);
+        toast(
+          `${turn.gestures.map((g) => g.section).join(", ")} laid out as before, turned`,
+        );
+      } else if (turn.stale.length) {
+        toast(
+          `${plural(turn.stale.length, "hand edit")} on the old layout removed`,
+        );
+      }
+    }
+    if (sent) lastGestureErrors = res.gesture_errors || [];
+    lastGestureErrors.forEach((msg) => toast(msg));
+    if (sent || lastEditReport.drifted.length) scheduleDraftSave();
+  } else if (sent) {
+    toast("That edit could not be drawn; it was dropped.");
+  }
+  pendingGestures.splice(0, sent);
+  if (!pendingGestures.length) releaseGestureWaiters();
+  freeSelected = freeSelected.filter((s) => geometryEntry(s.kind, s.id));
+  updateFreeEditStatus();
+  drawOverlay();
+  if (editMode === "free-edit") renderPropPanel();
+}
+
+function geometryEntry(kind, id, geometry = lastGeometry) {
+  const table = geometry && geometry[KINDS[kind].table];
+  return table ? table[id] : undefined;
+}
+
+function updateFreeEditStatus() {
+  const n = freeEdits.length;
+  el("free-edit-count").textContent = plural(n, "hand edit");
+  el("btn-free-undo").disabled = !editUndo.length;
+  el("btn-free-redo").disabled = !editRedo.length;
+  el("btn-free-reset").disabled = !hasTweaks();
+  el("btn-edits-download").disabled = !n;
+  el("btn-save-mmd-raw").disabled = !n;
+  el("btn-save-mmd").textContent = n ? "Map + edits" : "Map";
+  const parts = [];
+  if (n && editMode !== "free-edit")
+    parts.push(`${plural(n, "hand edit")} applied.`);
+  const skipped = lastEditReport.skipped;
+  if (skipped.length)
+    parts.push(
+      `${plural(skipped.length, "edit")} no longer apply to this map: ` +
+        skipped.map((s) => s.reason).join("; ") +
+        ".",
+    );
+  if (lastGestureErrors.length)
+    parts.push(`Not applied: ${lastGestureErrors.join("; ")}.`);
+  const warnings = lastEditReport.warnings || [];
+  if (warnings.length) parts.push(`Check: ${warnings.join("; ")}.`);
+  const status = el("free-edit-status");
+  status.textContent = parts.join(" ");
+  status.classList.toggle("hidden", !parts.length);
+}
+
+/* ------------------------------ geometry ------------------------------ */
+
+// Moves snap to half the map's station pitch; holding Alt lifts the grid but
+// never the angle rules.
+function snapUnit(axis) {
+  const pitch = (lastGeometry && lastGeometry.pitch) || { x: 60, y: 40 };
+  return pitch[axis] / 2;
+}
+
+function snapDelta(d, axis, free) {
+  if (free) return round2(d);
+  const unit = snapUnit(axis);
+  return round2(Math.round(d / unit) * unit);
+}
+
+function round2(v) {
+  return Math.round(v * 100) / 100;
+}
+
+function cross(a, b) {
+  return a[0] * b[1] - a[1] * b[0];
+}
+
+function sub(a, b) {
+  return [a[0] - b[0], a[1] - b[1]];
+}
+
+function add(a, b) {
+  return [a[0] + b[0], a[1] + b[1]];
+}
+
+// Where the line through p along u meets the line through q along v.
+function intersect(p, u, q, v) {
+  const denom = cross(u, v);
+  if (Math.abs(denom) < 1e-9) return null;
+  const t = cross(sub(q, p), v) / denom;
+  return [p[0] + t * u[0], p[1] + t * u[1]];
+}
+
+function sameDirection(a, b) {
+  return a[0] * b[0] + a[1] * b[1] > 0;
+}
+
+function segmentAxis(a, b) {
+  if (Math.abs(a[1] - b[1]) < AXIS_EPS) return "h";
+  if (Math.abs(a[0] - b[0]) < AXIS_EPS) return "v";
+  return null;
+}
+
+// A transition between two runs along one axis slides along that axis, so
+// dragging an S-curve's diagonal moves where the S happens, not its shape.
+function transitionAxis(pts, index) {
+  const before = index > 0 ? segmentAxis(pts[index - 1], pts[index]) : null;
+  const after =
+    index + 2 < pts.length ? segmentAxis(pts[index + 1], pts[index + 2]) : null;
+  const axes = new Set([before, after].filter(Boolean));
+  return axes.size === 1 ? [...axes][0] : null;
+}
+
+// Room a turn needs on each side; the renderer's rules publish it.
+function turnRoom() {
+  return (lastGeometry && lastGeometry.turn_room) || 12;
+}
+
+// Limit a transition's slide along `axis` so it keeps a turn's room from the
+// corners before and after it, like a slider stopping at its ends.
+function clampSlide(pts, index, axis, d) {
+  const a = pts[index][axis];
+  const b = pts[index + 1][axis];
+  let lo = -Infinity;
+  let hi = Infinity;
+  const limit = (from, to) => {
+    // `from` may not come within a turn's room of `to` or cross it.
+    if (to < from) lo = Math.max(lo, to + turnRoom() - from);
+    else hi = Math.min(hi, to - turnRoom() - from);
+  };
+  if (index > 0) limit(a, pts[index - 1][axis]);
+  if (index + 2 < pts.length) limit(b, pts[index + 2][axis]);
+  return round2(Math.min(hi, Math.max(lo, d)));
+}
+
+// A transition slid next to a route's start (or end) locks onto the
+// transitions of the other routes leaving (or joining) the same node, so a
+// fan can be made symmetric by hand.
+function alignToFan(rid, index, off, free) {
+  const geo = lastGeometry;
+  const pts = geo.routes[rid].points;
+  const axis = transitionAxis(pts, index);
+  if (free || !axis) return { off, guides: [] };
+  const k = axis === "h" ? 0 : 1;
+  const atStart = index === 1;
+  const atEnd = index === pts.length - 3;
+  if (!atStart && !atEnd) return { off, guides: [] };
+  const vertex = atStart ? pts[1] : pts[pts.length - 2];
+  const node = atStart ? geo.routes[rid].source : geo.routes[rid].target;
+  const tol = ALIGN_SNAP_PX / Math.max(currentScale(), 0.05);
+  let best = null;
+  Object.entries(geo.routes).forEach(([other, route]) => {
+    if (other === rid) return;
+    if ((atStart ? route.source : route.target) !== node) return;
+    const q = route.points;
+    if (q.length < 4) return;
+    const j = atStart ? 1 : q.length - 3;
+    if (transitionAxis(q, j) !== axis) return;
+    const sibling = atStart ? q[1] : q[q.length - 2];
+    const d = sibling[k] - (vertex[k] + off[k]);
+    if (Math.abs(d) <= tol && (!best || Math.abs(d) < Math.abs(best.d)))
+      best = { d, sibling };
+  });
+  if (!best) return { off, guides: [] };
+  const snapped = off.slice();
+  snapped[k] = round2(off[k] + best.d);
+  const mine = add(vertex, snapped);
+  return { off: snapped, guides: [{ span: [mine, best.sibling] }] };
+}
+
+// The drag offset along a segment's normal, snapped so the segment moves in
+// half-pitch steps (a diagonal by its horizontal crossing point).
+function segmentOffset(pts, index, dx, dy, free) {
+  const [ax, ay] = pts[index];
+  const [bx, by] = pts[index + 1];
+  const axis = segmentAxis(pts[index], pts[index + 1]);
+  if (axis === "h") return [0, snapDelta(dy, "y", free)];
+  if (axis === "v") return [snapDelta(dx, "x", free), 0];
+  const slide = transitionAxis(pts, index);
+  if (slide === "h")
+    return [clampSlide(pts, index, 0, snapDelta(dx, "x", free)), 0];
+  if (slide === "v")
+    return [0, clampSlide(pts, index, 1, snapDelta(dy, "y", free))];
+  const len = Math.hypot(bx - ax, by - ay);
+  const n = [-(by - ay) / len, (bx - ax) / len];
+  let along = dx * n[0] + dy * n[1];
+  if (!free) {
+    const step = snapUnit("x") * Math.abs(n[0]);
+    along = Math.round(along / step) * step;
+  }
+  return [n[0] * along, n[1] * along];
+}
+
+// A route's first or last straight run dragged along itself moves the bend at
+// its inner end, together with that bend on every route meeting the same node
+// along the same axis and carrying one of the grabbed bundle's lines, so a
+// fan-out or a confluence of those lines slides as one. Cmd/Ctrl keeps it to
+// the grabbed bundle.
+function endRunSlide(drag, rawDx, rawDy, free) {
+  const geo = lastGeometry;
+  const route = geo.routes[drag.id];
+  const pts = route.points;
+  const i = drag.index;
+  const last = pts.length - 2;
+  const axis = segmentAxis(pts[i], pts[i + 1]);
+  if (!axis || pts.length < 4 || (i !== 0 && i !== last)) return null;
+  const k = axis === "h" ? 0 : 1;
+  const raw = [rawDx, rawDy];
+  if (Math.abs(raw[k]) <= Math.abs(raw[1 - k])) return null;
+  const atEnd = i === last;
+  const node = atEnd ? route.target : route.source;
+  const group = routeGroup(drag.id, false);
+  const own = new Set(group);
+  const lines = new Set(group.map((rid) => geo.routes[rid].line));
+  const members = Object.entries(geo.routes)
+    .filter(([rid, r]) => {
+      const q = r.points;
+      if (drag.single ? !own.has(rid) : !lines.has(r.line)) return false;
+      if ((atEnd ? r.target : r.source) !== node || q.length < 4) return false;
+      return segmentAxis(...(atEnd ? q.slice(-2) : q.slice(0, 2))) === axis;
+    })
+    .map(([rid, r]) => ({
+      rid,
+      pts: r.points,
+      index: atEnd ? r.points.length - 3 : 1,
+    }));
+  let d = snapDelta(raw[k], axis === "h" ? "x" : "y", free);
+  for (let pass = 0; pass < 2; pass++)
+    members.forEach((m) => (d = clampSlide(m.pts, m.index, k, d)));
+  const off = k === 0 ? [d, 0] : [0, d];
+  return {
+    gestures: members.map((m) => ({
+      op: "shift_segment",
+      route: m.rid,
+      index: m.index,
+      offset: off,
+      single: true,
+    })),
+    lines: members.map((m) =>
+      m.pts.map((q, j) =>
+        j === m.index || j === m.index + 1 ? add(q, off) : q,
+      ),
+    ),
+    guides: [],
+  };
+}
+
+// A corner between a diagonal and a straight run, dragged along the run,
+// moves the diagonal without reshaping it: the segment to drag instead, or
+// null when the drag is a reshape. At a route's first or last run that is the
+// run itself, so the bends meeting at its node slide together.
+function cornerSlide(pts, i, rawDx, rawDy) {
+  const axes = [
+    segmentAxis(pts[i - 1], pts[i]),
+    segmentAxis(pts[i], pts[i + 1]),
+  ];
+  const r = axes.findIndex(Boolean);
+  if (r === -1 || axes[1 - r]) return null;
+  const run = i - 1 + r;
+  const diagonal = i - r;
+  const k = axes[r] === "h" ? 0 : 1;
+  const raw = [rawDx, rawDy];
+  if (Math.abs(raw[k]) <= Math.abs(raw[1 - k])) return null;
+  if (run === 0 || run === pts.length - 2) return run;
+  return transitionAxis(pts, diagonal) === axes[r] ? diagonal : null;
+}
+
+// A route's first or last run that ends at a junction the line runs
+// straight through is no end at all: dragged along itself, it slides the
+// bend next to it, as a run in the middle of a route would. The segment to
+// drag instead, or null.
+function runThrough(drag, rawDx, rawDy) {
+  const pts = lastGeometry.routes[drag.id].points;
+  const i = drag.index;
+  const axis = segmentAxis(pts[i], pts[i + 1]);
+  if (!axis || pts.length < 3) return null;
+  const k = axis === "h" ? 0 : 1;
+  const raw = [rawDx, rawDy];
+  if (Math.abs(raw[k]) <= Math.abs(raw[1 - k])) return null;
+  if (i === 0 && straightThrough(drag.id, false)) return 1;
+  if (i === pts.length - 2 && straightThrough(drag.id, true)) return i - 1;
+  return null;
+}
+
+// The junction a route starts (or ends) at, when one other route runs on
+// straight through it: a hidden join that a slide can carry along.
+function straightThrough(rid, atEnd) {
+  const geo = lastGeometry;
+  const route = geo.routes[rid];
+  const pts = route.points;
+  const node = atEnd ? route.target : route.source;
+  if (!geo.junctions?.[node] || pts.length < 2) return null;
+  const run = atEnd ? pts.slice(-2) : pts.slice(0, 2);
+  const axis = segmentAxis(...run);
+  if (!axis) return null;
+  const others = Object.entries(geo.routes).filter(
+    ([, r]) => (atEnd ? r.source : r.target) === node,
+  );
+  if (others.length !== 1) return null;
+  const q = others[0][1].points;
+  const far = atEnd ? q[1] : q[q.length - 2];
+  const near = atEnd ? run[0] : run[1];
+  if (q.length < 2 || segmentAxis(far, near) !== axis) return null;
+  return { node, points: q };
+}
+
+// A route's points with any straight-through junction at either end
+// replaced by the run beyond it, and `index` renumbered to match, so a
+// slide is limited by the corners past a hidden junction, not the junction.
+function throughJunctions(rid, index) {
+  let pts = lastGeometry.routes[rid].points;
+  let at = index;
+  const head = straightThrough(rid, false);
+  if (head) {
+    pts = [...head.points.slice(0, -1), ...pts.slice(1)];
+    at += head.points.length - 2;
+  }
+  const tail = straightThrough(rid, true);
+  if (tail) pts = [...pts.slice(0, -1), ...tail.points.slice(1)];
+  return { pts, index: at };
+}
+
+// The junctions a slide of segment `index` by `off` pushes ahead of it so
+// they stay a turn's room from its moved ends, as move gestures.
+function pushedJunctions(rids, index, off) {
+  const out = { gestures: [], at: {} };
+  const k =
+    off[0] !== 0 && off[1] === 0 ? 0 : off[1] !== 0 && off[0] === 0 ? 1 : -1;
+  if (k === -1) return out;
+  rids.forEach((rid) => {
+    const route = lastGeometry.routes[rid];
+    const pts = route.points;
+    [
+      [false, 0, index === 1 && pts[index]],
+      [true, pts.length - 1, index + 2 === pts.length - 1 && pts[index + 1]],
+    ].forEach(([atEnd, j, moved]) => {
+      if (!moved || !straightThrough(rid, atEnd)) return;
+      const node = atEnd ? route.target : route.source;
+      const junction = lastGeometry.junctions[node];
+      const now = [junction.x, junction.y];
+      const dir = Math.sign(moved[k] - pts[j][k]);
+      const reach = moved[k] + off[k] - dir * turnRoom();
+      if ((reach - now[k]) * dir >= 0 || out.at[node]) return;
+      const after = now.slice();
+      after[k] = round2(reach);
+      out.at[node] = after;
+      out.gestures.push({ op: "move_junction", junction: node, after });
+    });
+  });
+  return out;
+}
+
+// A straight run dragged across its own direction prefers the centre of the
+// gap between the sections either side of it: within half a snap step of
+// that centre, the whole bundle centres on it.
+function centreInGap(rids, index, off, raw, free) {
+  const out = { off, guides: [] };
+  if (free) return out;
+  const geo = lastGeometry;
+  const runs = rids.map((rid) =>
+    geo.routes[rid].points.slice(index, index + 2),
+  );
+  const run = segmentAxis(...runs[0]);
+  if (!run) return out;
+  const across = run === "v" ? 0 : 1;
+  const along = 1 - across;
+  const levels = runs.map((r) => r[0][across]);
+  const centre = (Math.min(...levels) + Math.max(...levels)) / 2;
+  const lo = Math.min(...runs.flat().map((p) => p[along]));
+  const hi = Math.max(...runs.flat().map((p) => p[along]));
+  const wanted = centre + raw[across];
+  let before = -Infinity;
+  let after = Infinity;
+  Object.values(geo.sections).forEach((sec) => {
+    const b = sec.bbox;
+    const start = across === 0 ? b.x : b.y;
+    const end = start + (across === 0 ? b.w : b.h);
+    const from = across === 0 ? b.y : b.x;
+    const to = from + (across === 0 ? b.h : b.w);
+    if (to <= lo || from >= hi) return;
+    if (end <= wanted) before = Math.max(before, end);
+    if (start >= wanted) after = Math.min(after, start);
+  });
+  if (!Number.isFinite(before) || !Number.isFinite(after)) return out;
+  const middle = (before + after) / 2;
+  const axis = across === 0 ? "x" : "y";
+  if (Math.abs(middle - wanted) > snapUnit(axis) / 2) return out;
+  const shift = round2(middle - centre);
+  out.off = across === 0 ? [shift, off[1]] : [off[0], shift];
+  out.guides.push({
+    span:
+      across === 0
+        ? [
+            [middle, lo],
+            [middle, hi],
+          ]
+        : [
+            [lo, middle],
+            [hi, middle],
+          ],
+  });
+  return out;
+}
+
+// Whether `after` heads nowhere `before` was heading back from, on either axis.
+function keepsHeading(before, after) {
+  return [0, 1].every((k) => before[k] * after[k] > -AXIS_EPS);
+}
+
+// The vertex position nearest `target` whose segments to both neighbours run
+// at a multiple of 45 degrees, without either segment turning back on the
+// way it ran through `current`, so a route never doubles back on itself.
+function octilinearVertex(prev, next, target, current) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const a of OCTILINEAR) {
+    for (const b of OCTILINEAR) {
+      const p = intersect(prev, a, next, b);
+      if (
+        !p ||
+        !sameDirection(sub(p, prev), a) ||
+        !sameDirection(sub(p, next), b) ||
+        !keepsHeading(sub(current, prev), sub(p, prev)) ||
+        !keepsHeading(sub(next, current), sub(next, p))
+      )
+        continue;
+      const d = Math.hypot(p[0] - target[0], p[1] - target[1]);
+      if (d < bestDist) {
+        best = p;
+        bestDist = d;
+      }
+    }
+  }
+  return best && [round2(best[0]), round2(best[1])];
+}
+
+function bundleOfRoute(routeId) {
+  if (!lastGeometry) return null;
+  for (const [id, bundle] of Object.entries(lastGeometry.bundles || {})) {
+    if (Object.values(bundle.routes).includes(routeId))
+      return { id, ...bundle };
+  }
+  return null;
+}
+
+// The routes a drag on one route moves: its whole bundle, unless Cmd/Ctrl is
+// held.
+function routeGroup(routeId, single) {
+  const bundle = !single && bundleOfRoute(routeId);
+  const ids = bundle ? Object.values(bundle.routes) : [routeId];
+  const count = lastGeometry.routes[routeId].points.length;
+  return ids.filter((id) => lastGeometry.routes[id].points.length === count);
+}
+
+/* ------------------------------ overlay ------------------------------- */
+
+function previewSvg() {
+  return el("preview").querySelector("svg");
+}
+
+function svgPoint(svg, event) {
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return { x: 0, y: 0 };
+  const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(
+    ctm.inverse(),
+  );
+  return { x: p.x, y: p.y };
+}
+
+function svgEl(tag, attrs, parent) {
+  const node = document.createElementNS(SVG_NS, tag);
+  Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, String(v)));
+  if (parent) parent.append(node);
+  return node;
+}
+
+function squareHandle(g, x, y, s, attrs) {
+  return svgEl(
+    "rect",
+    { x: x - s / 2, y: y - s / 2, width: s, height: s, ...attrs },
+    g,
+  );
+}
+
+function handleClass(base, kind, id) {
+  return "nfm-h " + base + (isFreeSelected(kind, id) ? " nfm-h-selected" : "");
+}
+
+function handleSize() {
+  // Constant on screen whatever the zoom.
+  return 9 / Math.max(currentScale(), 0.05);
+}
+
+function isFreeSelected(kind, id) {
+  return freeSelected.some((s) => s.kind === kind && s.id === id);
+}
+
+function primarySelection() {
+  return freeSelected[freeSelected.length - 1] || null;
+}
+
+function drawOverlay() {
+  const svg = previewSvg();
+  if (!svg) return;
+  svg.querySelector("#nfm-overlay")?.remove();
+  if (!lastGeometry) return;
+  const free = editMode === "free-edit";
+  if (free && engineView) return;
+  if (!free && !(editMode === "select" && selection)) return;
+  const g = svgEl("g", { id: "nfm-overlay" }, svg);
+  const s = handleSize();
+  if (free) drawFreeHandles(g, s);
+  else drawSelectionMarks(g, s, selection);
+}
+
+// Select mode marks its selection with the same shapes free edit uses, so a
+// selected target looks the same in either mode.
+function drawSelectionMarks(g, s, sel) {
+  const geo = lastGeometry;
+  if (sel.kind === "section" && geo.sections[sel.id]) {
+    sectionOutline(g, s, geo.sections[sel.id].bbox);
+    drawSpanHandles(g, s, sel.id);
+  } else if (sel.kind === "station" && geo.stations[sel.id]) {
+    const st = geo.stations[sel.id];
+    svgEl(
+      "circle",
+      {
+        cx: st.x,
+        cy: st.y,
+        r: s * 0.9,
+        class: "nfm-h-station nfm-h-selected nfm-h-mark",
+      },
+      g,
+    );
+  } else if (sel.kind === "edge" || sel.kind === "line") {
+    Object.entries(geo.routes)
+      .filter(([id, r]) =>
+        sel.kind === "edge" ? id === sel.route : r.line === sel.id,
+      )
+      .forEach(([, r]) => routeTrace(g, s, r.points));
+  }
+}
+
+function sectionOutline(g, s, b) {
+  svgEl(
+    "rect",
+    {
+      x: b.x,
+      y: b.y,
+      width: b.w,
+      height: b.h,
+      class: "nfm-section-outline",
+      "stroke-width": s / 3,
+    },
+    g,
+  );
+}
+
+function routeTrace(g, s, pts) {
+  svgEl(
+    "polyline",
+    {
+      points: pts.map((p) => p.join(",")).join(" "),
+      class: "nfm-route-trace",
+      "stroke-width": s / 3,
+    },
+    g,
+  );
+}
+
+function drawStationGrid(g, s) {
+  const geo = lastGeometry;
+  const anchor = Object.values(geo.stations)[0];
+  if (!anchor || !geo.pitch) return;
+  const { x: px, y: py } = geo.pitch;
+  const pattern = svgEl(
+    "pattern",
+    {
+      id: "nfm-grid-pattern",
+      patternUnits: "userSpaceOnUse",
+      width: px,
+      height: py,
+      x: anchor.x % px,
+      y: anchor.y % py,
+    },
+    svgEl("defs", {}, g),
+  );
+  [
+    [0, 0, 0.22],
+    [px / 2, 0, 0.12],
+    [0, py / 2, 0.12],
+    [px / 2, py / 2, 0.12],
+    [px, 0, 0.22],
+    [0, py, 0.22],
+    [px, py, 0.22],
+  ].forEach(([cx, cy, r]) =>
+    svgEl("circle", { cx, cy, r: s * r, class: "nfm-grid-dot" }, pattern),
+  );
+  svgEl(
+    "rect",
+    {
+      x: geo.canvas.x || 0,
+      y: geo.canvas.y || 0,
+      width: geo.canvas.width,
+      height: geo.canvas.height,
+      fill: "url(#nfm-grid-pattern)",
+      class: "nfm-grid",
+    },
+    g,
+  );
+}
+
+function drawFreeHandles(g, s) {
+  const geo = lastGeometry;
+  drawStationGrid(g, s);
+  Object.entries(geo.sections).forEach(([id, sec]) => {
+    const b = sec.bbox;
+    if (isFreeSelected("section", id)) sectionOutline(g, s, b);
+    sectionEdgeStrips(b, s).forEach(([x, y, w, h, edge]) =>
+      svgEl(
+        "rect",
+        {
+          x,
+          y,
+          width: w,
+          height: h,
+          class: "nfm-h nfm-h-edge",
+          "data-h": "section-resize",
+          "data-edge": edge,
+          "data-id": id,
+        },
+        g,
+      ),
+    );
+  });
+  const routes = freeSelected.filter((sel) => sel.kind === "route");
+  routes.forEach((sel) => {
+    const route = geo.routes[sel.id];
+    if (route) drawRouteHandles(g, s, sel.id, route.points);
+  });
+  Object.entries(geo.legends || {}).forEach(([id, b]) => {
+    svgEl(
+      "rect",
+      {
+        x: b.x,
+        y: b.y,
+        width: b.w,
+        height: b.h,
+        class: handleClass("nfm-h-legend", "legend", id),
+        "data-h": "legend",
+        "data-id": id,
+      },
+      g,
+    );
+  });
+  Object.entries(geo.junctions || {}).forEach(([id, j]) => {
+    svgEl(
+      "circle",
+      {
+        cx: j.x,
+        cy: j.y,
+        r: s * (isFreeSelected("junction", id) ? 0.75 : 0.5),
+        class: handleClass("nfm-h-junction", "junction", id),
+        "data-h": "junction",
+        "data-id": id,
+      },
+      g,
+    );
+  });
+  Object.entries(geo.stations).forEach(([id, st]) => {
+    const selected = isFreeSelected("station", id);
+    svgEl(
+      "circle",
+      {
+        cx: st.x,
+        cy: st.y,
+        r: s * (selected ? 0.9 : 0.6),
+        class: handleClass("nfm-h-station", "station", id),
+        "data-h": "station",
+        "data-id": id,
+      },
+      g,
+    );
+  });
+  // Over the lines and stations: a port sits where its bundle leaves the
+  // box, so a smaller mark would be lost under the lines.
+  const shown = new Set(
+    freeSelected.filter((sel) => sel.kind === "section").map((sel) => sel.id),
+  );
+  Object.entries(geo.ports).forEach(([id, p]) => {
+    if (shown.has(p.section))
+      svgEl(
+        "circle",
+        { cx: p.x, cy: p.y, r: s * 1.6, class: "nfm-port-ring" },
+        g,
+      );
+    squareHandle(g, p.x, p.y, s * 1.5, {
+      transform: `rotate(45 ${p.x} ${p.y})`,
+      class: handleClass("nfm-h-port", "port", id),
+      "data-h": "port",
+      "data-id": id,
+    });
+  });
+  // Drawn last: a resize handle can sit exactly on a port at a box edge.
+  const primary = primarySelection();
+  if (primary && primary.kind === "section" && geo.sections[primary.id])
+    sectionResizeHandles(geo.sections[primary.id].bbox).forEach(
+      ([x, y, edge]) =>
+        squareHandle(g, x, y, s, {
+          class: "nfm-h nfm-h-resize",
+          "data-h": "section-resize",
+          "data-edge": edge,
+          "data-id": primary.id,
+        }),
+    );
+}
+
+function drawRouteHandles(g, s, id, pts) {
+  routeTrace(g, s, pts);
+  for (let i = 0; i + 1 < pts.length; i++) {
+    squareHandle(
+      g,
+      (pts[i][0] + pts[i + 1][0]) / 2,
+      (pts[i][1] + pts[i + 1][1]) / 2,
+      s,
+      {
+        rx: s / 4,
+        class: "nfm-h nfm-h-segment",
+        "data-h": "segment",
+        "data-id": id,
+        "data-index": i,
+      },
+    );
+  }
+  for (let i = 1; i + 1 < pts.length; i++) {
+    svgEl(
+      "circle",
+      {
+        cx: pts[i][0],
+        cy: pts[i][1],
+        r: s * 0.45,
+        class: "nfm-h nfm-h-vertex",
+        "data-h": "vertex",
+        "data-id": id,
+        "data-index": i,
+      },
+      g,
+    );
+  }
+}
+
+// Grab strips along a section's border: each edge resizes that edge, each
+// corner both of its edges.
+function sectionEdgeStrips(b, s) {
+  const { x, y, w, h } = b;
+  const half = s / 2;
+  return [
+    [x, y - half, w, s, "n"],
+    [x, y + h - half, w, s, "s"],
+    [x - half, y, s, h, "w"],
+    [x + w - half, y, s, h, "e"],
+    [x - half, y - half, s, s, "nw"],
+    [x + w - half, y - half, s, s, "ne"],
+    [x - half, y + h - half, s, s, "sw"],
+    [x + w - half, y + h - half, s, s, "se"],
+  ];
+}
+
+// A section's header (number badge or title) grabs the section to move it.
+function sectionHeaderAt(target) {
+  const el = target.closest("[data-section-id]");
+  if (!el || target.closest("[data-station-id]")) return null;
+  if (el.tagName.toLowerCase() === "rect") return null;
+  return el.getAttribute("data-section-id");
+}
+
+// The section under a point (the smallest, where boxes overlap): a drag
+// inside it moves it and a click selects it.
+function sectionAt(p) {
+  let best = null;
+  Object.entries(lastGeometry.sections).forEach(([id, sec]) => {
+    const b = sec.bbox;
+    const inside =
+      p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+    if (inside && (!best || b.w * b.h < best.area))
+      best = { id, area: b.w * b.h };
+  });
+  return best ? best.id : null;
+}
+
+function sectionResizeHandles(b) {
+  const { x, y, w, h } = b;
+  return [
+    [x, y, "nw"],
+    [x + w / 2, y, "n"],
+    [x + w, y, "ne"],
+    [x + w, y + h / 2, "e"],
+    [x + w, y + h, "se"],
+    [x + w / 2, y + h, "s"],
+    [x, y + h, "sw"],
+    [x, y + h / 2, "w"],
+  ];
+}
+
+/* ------------------------------ dragging ------------------------------ */
+
+function onOverlayPointerDown(e) {
+  const svg = previewSvg();
+  if (!svg || e.button !== 0) return;
+  const handle = e.target.closest("[data-h]");
+  if (editMode === "free-edit" && engineView) return;
+  if (editMode === "free-edit") {
+    const section =
+      !handle &&
+      !e.shiftKey &&
+      lastGeometry &&
+      !e.target.closest("[data-route-id]") &&
+      (sectionHeaderAt(e.target) || sectionAt(svgPoint(svg, e)));
+    const routeEl = !handle && e.target.closest("[data-route-id]");
+    const route =
+      routeEl &&
+      lastGeometry &&
+      lastGeometry.routes[routeEl.getAttribute("data-route-id")];
+    if (handle) {
+      startDrag(e, {
+        kind: handle.dataset.h,
+        id: handle.dataset.id,
+        edge: handle.dataset.edge,
+        index: Number(handle.dataset.index),
+      });
+    } else if (route) {
+      startDrag(e, {
+        kind: "segment",
+        id: routeEl.getAttribute("data-route-id"),
+        index: nearestSegment(route.points, svgPoint(svg, e)),
+      });
+    } else if (section) {
+      startDrag(e, { kind: "section-move", id: section });
+    } else if (!e.target.closest("[data-route-id]")) {
+      startDrag(e, { kind: "marquee" });
+    }
+    return;
+  }
+  if (editMode !== "select" || !lastGeometry) return;
+  if (handle && handle.dataset.h === "span") {
+    startDrag(e, {
+      kind: "span",
+      id: handle.dataset.id,
+      edge: handle.dataset.edge,
+    });
+    return;
+  }
+  const sectionEl = e.target.closest("[data-section-id]");
+  const id = sectionEl && sectionEl.getAttribute("data-section-id");
+  if (
+    id &&
+    lastGeometry.sections[id] &&
+    !e.target.closest("[data-station-id], [data-line-id]")
+  )
+    startDrag(e, { kind: "grid-move", id });
+}
+
+// Which segment of a polyline a point is closest to, so a press anywhere on a
+// line grabs the stretch under the pointer.
+function nearestSegment(pts, p) {
+  let best = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [ax, ay] = pts[i];
+    const [bx, by] = pts[i + 1];
+    const ux = bx - ax;
+    const uy = by - ay;
+    const len = ux * ux + uy * uy || 1;
+    const t = Math.max(
+      0,
+      Math.min(1, ((p.x - ax) * ux + (p.y - ay) * uy) / len),
+    );
+    const d = Math.hypot(p.x - (ax + t * ux), p.y - (ay + t * uy));
+    if (d < bestDist) {
+      best = i;
+      bestDist = d;
+    }
+  }
+  return best;
+}
+
+// A drag reads the live preview SVG at every step: a render that lands
+// mid-drag replaces the element, and the old one has no screen transform.
+function startDrag(e, target) {
+  e.preventDefault();
+  const svg = previewSvg();
+  const grid = target.kind === "grid-move" || target.kind === "span";
+  dragState = {
+    ...target,
+    pointerId: e.pointerId,
+    startClient: { x: e.clientX, y: e.clientY },
+    start: svgPoint(svg, e),
+    additive: e.shiftKey,
+    moved: false,
+    tracks: grid ? { x: gridTracks("x"), y: gridTracks("y") } : null,
+  };
+}
+
+function onOverlayPointerMove(e) {
+  if (!dragState || e.pointerId !== dragState.pointerId) return;
+  if (!dragState.moved) {
+    const dx = e.clientX - dragState.startClient.x;
+    const dy = e.clientY - dragState.startClient.y;
+    if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+    dragState.moved = true;
+    try {
+      el("preview").setPointerCapture(e.pointerId);
+    } catch (_) {}
+  }
+  e.preventDefault();
+  dragState.free = e.altKey;
+  dragState.single = e.metaKey || e.ctrlKey;
+  const svg = previewSvg();
+  if (!svg) return;
+  dragState.pointer = svgPoint(svg, e);
+  if (dragState.frame) return;
+  dragState.frame = requestAnimationFrame(() => {
+    if (!dragState) return;
+    dragState.frame = 0;
+    const live = previewSvg();
+    if (live) drawGhost(live, dragState.pointer);
+  });
+}
+
+function onOverlayPointerUp(e) {
+  if (!dragState || e.pointerId !== dragState.pointerId) return;
+  const drag = dragState;
+  dragState = null;
+  if (drag.frame) cancelAnimationFrame(drag.frame);
+  const svg = previewSvg();
+  svg?.querySelector("#nfm-ghost")?.remove();
+  if (!drag.moved) return;
+  suppressNextClick = true;
+  drag.free = e.altKey;
+  drag.single = e.metaKey || e.ctrlKey;
+  const p = svg ? svgPoint(svg, e) : drag.start;
+  if (drag.kind === "marquee") {
+    selectInMarquee(drag, p);
+    return;
+  }
+  const result = dragResult(drag, p);
+  if (!result) return;
+  if (result.grid) applyGridDrop(result.grid);
+  else sendGesture(result.gestures);
+}
+
+function resizedBox(b, edge, dx, dy) {
+  let { x, y, w, h } = b;
+  const min = 10;
+  if (edge.includes("w")) {
+    const nx = Math.min(x + dx, x + w - min);
+    w += x - nx;
+    x = nx;
+  }
+  if (edge.includes("e")) w = Math.max(min, w + dx);
+  if (edge.includes("n")) {
+    const ny = Math.min(y + dy, y + h - min);
+    h += y - ny;
+    y = ny;
+  }
+  if (edge.includes("s")) h = Math.max(min, h + dy);
+  return { x: round2(x), y: round2(y), w: round2(w), h: round2(h) };
+}
+
+// Edges of the other sections that a dragged box's edges can lock onto.
+function alignmentTargets(exclude) {
+  const xs = [];
+  const ys = [];
+  Object.entries(lastGeometry.sections).forEach(([id, sec]) => {
+    if (exclude.has(id)) return;
+    const b = sec.bbox;
+    xs.push({ v: b.x, box: b }, { v: b.x + b.w, box: b });
+    ys.push({ v: b.y, box: b }, { v: b.y + b.h, box: b });
+  });
+  return { xs, ys };
+}
+
+// Per axis, the nearest other-section edge within reach of any of `edges`:
+// the shift onto it and the guide to draw, or null.
+function nearestEdges(edges, exclude) {
+  const tol = ALIGN_SNAP_PX / Math.max(currentScale(), 0.05);
+  const targets = alignmentTargets(exclude);
+  const out = {};
+  [
+    ["x", targets.xs],
+    ["y", targets.ys],
+  ].forEach(([axis, candidates]) => {
+    let best = null;
+    edges[axis].forEach((v) =>
+      candidates.forEach((t) => {
+        const d = t.v - v;
+        if (Math.abs(d) <= tol && (!best || Math.abs(d) < Math.abs(best.d)))
+          best = { d, t };
+      }),
+    );
+    out[axis] = best && {
+      d: best.d,
+      guide: { axis, v: best.t.v, box: best.t.box },
+    };
+  });
+  return out;
+}
+
+// The delta a drag ends on, per axis: its moving edges (`edgesAt(delta)`)
+// lock onto another section's edge within reach of where the cursor puts
+// them, else of where the grid snap puts them, else take the snap. Reaching
+// from the cursor lets an edge meet one that sits off its own snap grid.
+function alignedDelta(edgesAt, raw, snapped, exclude, free) {
+  const delta = snapped.slice();
+  const guides = [];
+  if (free) return { delta, guides };
+  const fromCursor = nearestEdges(edgesAt(raw), exclude);
+  const fromSnap = nearestEdges(edgesAt(snapped), exclude);
+  ["x", "y"].forEach((axis, k) => {
+    const [base, hit] = fromCursor[axis]
+      ? [raw, fromCursor[axis]]
+      : [snapped, fromSnap[axis]];
+    if (!hit) return;
+    delta[k] = round2(base[k] + hit.d);
+    guides.push(hit.guide);
+  });
+  return { delta, guides };
+}
+
+function boxEdges(b) {
+  return { x: [b.x, b.x + b.w], y: [b.y, b.y + b.h] };
+}
+
+// The gestures (or grid drop) a drag ends in, plus what its ghost shows.
+function dragResult(drag, p) {
+  const geo = lastGeometry;
+  if (!geo) return null;
+  const rawDx = p.x - drag.start.x;
+  const rawDy = p.y - drag.start.y;
+  const free = drag.free;
+  switch (drag.kind) {
+    case "section-move":
+    case "station":
+    case "port":
+    case "junction":
+    case "legend":
+      return groupMove(drag, rawDx, rawDy, free);
+    case "section-resize": {
+      const b = sectionBox(drag.id);
+      const movingEdges = ([dx, dy]) => {
+        const r = resizedBox(b, drag.edge, dx, dy);
+        return {
+          x: [
+            drag.edge.includes("w") ? r.x : null,
+            drag.edge.includes("e") ? r.x + r.w : null,
+          ].filter((v) => v !== null),
+          y: [
+            drag.edge.includes("n") ? r.y : null,
+            drag.edge.includes("s") ? r.y + r.h : null,
+          ].filter((v) => v !== null),
+        };
+      };
+      // The cursor's delta as far as the minimum size lets the edge go, so a
+      // lock measured from the clamped edge is one the box can reach.
+      const reached = resizedBox(b, drag.edge, rawDx, rawDy);
+      const cursor = [
+        drag.edge.includes("w") ? reached.x - b.x : reached.w - b.w,
+        drag.edge.includes("n") ? reached.y - b.y : reached.h - b.h,
+      ];
+      const { delta, guides } = alignedDelta(
+        movingEdges,
+        cursor,
+        [snapDelta(rawDx, "x", free), snapDelta(rawDy, "y", free)],
+        new Set([drag.id]),
+        free,
+      );
+      const box = resizedBox(b, drag.edge, delta[0], delta[1]);
+      const landed = movingEdges(delta);
+      return {
+        gestures: [{ op: "section_bbox", section: drag.id, after: box }],
+        boxes: [box],
+        guides: guides.filter((g) =>
+          landed[g.axis].some((v) => Math.abs(v - g.v) < AXIS_EPS),
+        ),
+      };
+    }
+    case "segment": {
+      drag = { ...drag, index: runThrough(drag, rawDx, rawDy) ?? drag.index };
+      const slid = endRunSlide(drag, rawDx, rawDy, free);
+      if (slid) return slid;
+      const pts = geo.routes[drag.id].points;
+      const through = throughJunctions(drag.id, drag.index);
+      let off = segmentOffset(through.pts, through.index, rawDx, rawDy, free);
+      const i = drag.index;
+      const gap = centreInGap(
+        routeGroup(drag.id, drag.single),
+        i,
+        off,
+        [rawDx, rawDy],
+        free,
+      );
+      off = gap.off;
+      const fan = alignToFan(drag.id, i, off, free);
+      off = fan.off;
+      const pushed = pushedJunctions(routeGroup(drag.id, drag.single), i, off);
+      const lines = routeGroup(drag.id, drag.single).map((rid) => {
+        const route = geo.routes[rid];
+        return route.points.map((q, k) => {
+          if (k === i || k === i + 1) return add(q, off);
+          const end =
+            k === 0
+              ? route.source
+              : k === route.points.length - 1 && route.target;
+          return pushed.at[end] || q;
+        });
+      });
+      return {
+        gestures: [
+          ...pushed.gestures,
+          {
+            op: "shift_segment",
+            route: drag.id,
+            index: i,
+            offset: off.map(round2),
+            single: Boolean(drag.single),
+          },
+        ],
+        lines,
+        guides: [...gap.guides, ...fan.guides],
+      };
+    }
+    case "vertex": {
+      const pts = geo.routes[drag.id].points;
+      const i = drag.index;
+      const slid = cornerSlide(pts, i, rawDx, rawDy);
+      if (slid !== null)
+        return dragResult({ ...drag, kind: "segment", index: slid }, p);
+      const target = [pts[i][0] + rawDx, pts[i][1] + rawDy];
+      const chosen = octilinearVertex(pts[i - 1], pts[i + 1], target, pts[i]);
+      if (!chosen) return null;
+      const delta = sub(chosen, pts[i]);
+      const gestures = [];
+      for (const rid of routeGroup(drag.id, drag.single)) {
+        const own = geo.routes[rid].points.map((q) => [q[0], q[1]]);
+        const want = add(own[i], delta);
+        const placed =
+          rid === drag.id
+            ? want
+            : octilinearVertex(own[i - 1], own[i + 1], want, own[i]);
+        if (!placed) return null;
+        own[i] = [round2(placed[0]), round2(placed[1])];
+        gestures.push({ op: "route_shape", route: rid, after: own });
+      }
+      return { gestures, lines: gestures.map((g) => g.after) };
+    }
+    case "grid-move": {
+      const cell = gridCellAt(drag.tracks, p);
+      return cell ? { grid: { kind: "move", id: drag.id, cell } } : null;
+    }
+    case "span":
+      return {
+        grid: {
+          kind: "span",
+          id: drag.id,
+          ...spanAt(drag.tracks, drag.id, drag.edge, p),
+        },
+      };
+    default:
+      return null;
+  }
+}
+
+// Move every selected section, station and port when the grabbed one is
+// selected; otherwise just the grabbed one. Straight lines win over tidy
+// boxes: a move first lines up the lines it drags with their fixed far runs,
+// and sections lock onto other sections' edges only on an axis no line
+// claimed.
+function groupMove(drag, rawDx, rawDy, free) {
+  const grabbed = { kind: HANDLE_KINDS[drag.kind], id: drag.id };
+  const movable = freeSelected.filter((s) => s.kind !== "route");
+  const group = isFreeSelected(grabbed.kind, grabbed.id) ? movable : [grabbed];
+  let dx = snapDelta(rawDx, "x", free);
+  let dy = snapDelta(rawDy, "y", free);
+  drag.moving ||= movingNodes(group);
+  const straight = straightenLines(drag.moving, dx, dy, free);
+  dx = straight.dx;
+  dy = straight.dy;
+  let guides = straight.guides;
+  const lined = stationAligned(
+    drag.moving,
+    [rawDx, rawDy],
+    [dx, dy],
+    straight.claimed,
+    free,
+  );
+  dx = lined.delta[0];
+  dy = lined.delta[1];
+  guides = guides.concat(lined.guides);
+  const sections = group.filter((s) => s.kind === "section");
+  if (sections.length) {
+    const boxes = sections.map((s) => sectionBox(s.id));
+    const movedEdges = ([mx, my]) => {
+      const edges = { x: [], y: [] };
+      boxes.forEach((b) => {
+        const moved = boxEdges({ ...b, x: b.x + mx, y: b.y + my });
+        if (!straight.claimed.x) edges.x.push(...moved.x);
+        if (!straight.claimed.y) edges.y.push(...moved.y);
+      });
+      return edges;
+    };
+    const align = alignedDelta(
+      movedEdges,
+      [rawDx, rawDy],
+      [dx, dy],
+      new Set(sections.map((s) => s.id)),
+      free,
+    );
+    // A lock can land within straightening reach that the snapped delta
+    // missed; straight lines win there too.
+    const settled = straightenLines(drag.moving, ...align.delta, free);
+    dx = settled.dx;
+    dy = settled.dy;
+    guides = settled.guides.concat(
+      align.guides.filter((g) => !settled.claimed[g.axis]),
+    );
+  }
+  if (group.length === 1 && group[0].kind === "port") {
+    const seated = portOnEdge(group[0].id, dx, dy);
+    if (seated) {
+      const result = moveGestures(group, seated.dx, seated.dy, [
+        ...guides,
+        ...seated.guides,
+      ]);
+      return { ...result, lines: seated.lines };
+    }
+  }
+  return moveGestures(group, dx, dy, guides);
+}
+
+const PORT_OUTWARD = {
+  left: [-1, 0],
+  right: [1, 0],
+  top: [0, -1],
+  bottom: [0, 1],
+};
+
+// A dragged port stays on its section's box outline: it lands on the edge
+// nearest the cursor. On another side than it was drawn on, the preview
+// shows its lines meeting that side square, as the render will draw them.
+function portOnEdge(id, dx, dy) {
+  const port = lastGeometry.ports[id];
+  const b = port && sectionBox(port.section);
+  if (!b) return null;
+  const pos = nodePosition("port", id);
+  const want = [pos[0] + dx, pos[1] + dy];
+  const edges = boxEdges(b);
+  const gaps = {
+    left: Math.abs(want[0] - edges.x[0]),
+    right: Math.abs(edges.x[1] - want[0]),
+    top: Math.abs(want[1] - edges.y[0]),
+    bottom: Math.abs(edges.y[1] - want[1]),
+  };
+  const side = Object.keys(gaps).reduce((a, k) => (gaps[k] < gaps[a] ? k : a));
+  const across = side === "left" || side === "right" ? "x" : "y";
+  const level = edges[across][side === "left" || side === "top" ? 0 : 1];
+  const [x0, x1] = edges.x;
+  const [y0, y1] = edges.y;
+  const x = Math.min(Math.max(want[0], x0), x1);
+  const y = Math.min(Math.max(want[1], y0), y1);
+  const at = across === "x" ? [level, y] : [x, level];
+  const edge =
+    across === "x"
+      ? [
+          [level, y0],
+          [level, y1],
+        ]
+      : [
+          [x0, level],
+          [x1, level],
+        ];
+  const out = {
+    dx: round2(at[0] - pos[0]),
+    dy: round2(at[1] - pos[1]),
+    guides: [{ span: edge }],
+    lines: [],
+  };
+  if (side === port.side) return out;
+  const n = PORT_OUTWARD[side];
+  const axis = n[0] ? 0 : 1;
+  Object.values(lastGeometry.routes).forEach((route) => {
+    if (route.source !== id && route.target !== id) return;
+    const pts =
+      route.source === id ? [...route.points].reverse() : route.points;
+    if (route.inter_section) {
+      out.lines.push([at, [at[0] + n[0] * 30, at[1] + n[1] * 30]]);
+      return;
+    }
+    const head = pts.slice(0, -1);
+    let k = head.length - 1;
+    while (k >= 1 && Math.abs(head[k - 1][1 - axis] - head[k][1 - axis]) > 0.01)
+      k--;
+    const near = [at[0] - n[0] * 12, at[1] - n[1] * 12];
+    out.lines.push([...head.slice(0, k + 1), near, at]);
+  });
+  return out;
+}
+
+// Per axis no straight line claimed, a moved station locks onto the
+// coordinate of another station in its section within reach of where the cursor puts it, else within
+// half a snap step of where the grid snap puts it, so stations line up in a
+// column or row even when the other one sits off the grid.
+function stationAligned(moving, raw, snapped, claimed, free) {
+  const out = { delta: snapped.slice(), guides: [] };
+  if (free) return out;
+  const stations = lastGeometry.stations;
+  const own = [...moving]
+    .filter((id) => stations[id])
+    .map((id) => stations[id]);
+  if (!own.length) return out;
+  const homes = new Set(own.map((st) => st.section));
+  const others = Object.entries(stations)
+    .filter(([id, st]) => !moving.has(id) && homes.has(st.section))
+    .map(([, st]) => [st.x, st.y]);
+  const cursorReach = ALIGN_SNAP_PX / Math.max(currentScale(), 0.05);
+  const hits = [];
+  ["x", "y"].forEach((axis, k) => {
+    if (claimed[axis]) return;
+    const nearest = (delta, reach) => {
+      let best = null;
+      own.forEach((st) => {
+        const at = [st.x + delta[0], st.y + delta[1]];
+        others.forEach((o) => {
+          const d = o[k] - at[k];
+          if (Math.abs(d) <= reach && (!best || Math.abs(d) < Math.abs(best.d)))
+            best = { d, st, o };
+        });
+      });
+      return best && { ...best, base: delta[k] };
+    };
+    const hit =
+      nearest(raw, cursorReach) ||
+      nearest(snapped, snapUnit(axis) / 2 - AXIS_EPS);
+    if (!hit) return;
+    out.delta[k] = round2(hit.base + hit.d);
+    hits.push(hit);
+  });
+  out.guides = hits.map((h) => ({
+    span: [[h.st.x + out.delta[0], h.st.y + out.delta[1]], h.o],
+  }));
+  return out;
+}
+
+// The nodes a move of *group* takes along: the selected nodes, and what each
+// moved section carries as the renderer decides it.
+function movingNodes(group) {
+  const moving = new Set();
+  group.forEach((s) => {
+    if (s.kind === "section")
+      (lastGeometry.sections[s.id]?.carried || []).forEach((id) =>
+        moving.add(id),
+      );
+    else if (NODE_KINDS.includes(s.kind)) moving.add(s.id);
+  });
+  return moving;
+}
+
+// A move prefers a position where a line it drags runs straight into the
+// fixed run at that line's far end: within half a snap step of one, it takes
+// it, so a line is never left with a tiny kink. Lines between two moving
+// nodes keep their shape and are ignored.
+function straightenLines(moving, dx, dy, free) {
+  const out = { dx, dy, guides: [], claimed: { x: false, y: false } };
+  if (free || !moving.size) return out;
+  const best = { x: null, y: null };
+  Object.values(lastGeometry.routes).forEach((route) => {
+    const pts = route.points;
+    if (pts.length < 2) return;
+    const fromMoving = moving.has(route.source);
+    if (fromMoving === moving.has(route.target)) return;
+    const end = fromMoving ? pts[0] : pts[pts.length - 1];
+    const [a, b] = fromMoving
+      ? [pts[pts.length - 1], pts[pts.length - 2]]
+      : [pts[0], pts[1]];
+    const consider = (axis, k, move) => {
+      const d = a[k] - (end[k] + move);
+      const reach = snapUnit(axis) / 2;
+      if (Math.abs(d) >= reach) return;
+      if (!best[axis] || Math.abs(d) < Math.abs(best[axis].d))
+        best[axis] = { d, from: a, end };
+    };
+    if (Math.abs(a[1] - b[1]) < AXIS_EPS) consider("y", 1, dy);
+    if (Math.abs(a[0] - b[0]) < AXIS_EPS) consider("x", 0, dx);
+  });
+  if (best.y) out.dy = round2(dy + best.y.d);
+  if (best.x) out.dx = round2(dx + best.x.d);
+  ["x", "y"].forEach((axis) => {
+    const hit = best[axis];
+    if (!hit) return;
+    out.claimed[axis] = true;
+    if (Math.abs(hit.d) >= AXIS_EPS || Math.abs(out[`d${axis}`]) >= AXIS_EPS)
+      out.guides.push({
+        span: [hit.from, [hit.end[0] + out.dx, hit.end[1] + out.dy]],
+      });
+  });
+  return out;
+}
+
+function moveGestures(group, dx, dy, guides = []) {
+  const gestures = [];
+  const boxes = [];
+  const points = [];
+  group.forEach((s) => {
+    if (s.kind === "section") {
+      const b = sectionBox(s.id);
+      const origin = sectionMoveOrigin(s.id);
+      if (!b || !origin) return;
+      gestures.push({
+        op: "move_section",
+        section: s.id,
+        after: [round2(origin[0] + dx), round2(origin[1] + dy)],
+      });
+      boxes.push({ ...b, x: b.x + dx, y: b.y + dy });
+    } else {
+      const pos = nodePosition(s.kind, s.id);
+      if (!pos) return;
+      const after = [round2(pos[0] + dx), round2(pos[1] + dy)];
+      gestures.push({ op: KINDS[s.kind].op, [s.kind]: s.id, after });
+      const entry = geometryEntry(s.kind, s.id);
+      if (s.kind === "legend")
+        boxes.push({ x: after[0], y: after[1], w: entry.w, h: entry.h });
+      else points.push(after);
+    }
+  });
+  return { gestures, boxes, points, guides };
+}
+
+function drawGhost(svg, p) {
+  const drag = dragState;
+  svg.querySelector("#nfm-ghost")?.remove();
+  const g = svgEl("g", { id: "nfm-ghost" }, svg);
+  const s = handleSize();
+  if (drag.tracks) {
+    drawGridGhost(g, drag, p, s);
+    return;
+  }
+  if (drag.kind === "marquee") {
+    const r = marqueeRect(drag, p);
+    svgEl("rect", { ...r, class: "nfm-marquee", "stroke-width": s / 4 }, g);
+    return;
+  }
+  const result = dragResult(drag, p);
+  if (!result) return;
+  (result.boxes || []).forEach((b) =>
+    svgEl(
+      "rect",
+      {
+        x: b.x,
+        y: b.y,
+        width: b.w,
+        height: b.h,
+        class: "nfm-ghost",
+        "stroke-width": s / 3,
+      },
+      g,
+    ),
+  );
+  (result.lines || []).forEach((pts) =>
+    svgEl(
+      "polyline",
+      {
+        points: pts.map((q) => q.join(",")).join(" "),
+        class: "nfm-ghost",
+        "stroke-width": s / 2,
+      },
+      g,
+    ),
+  );
+  (result.points || []).forEach(([x, y]) =>
+    svgEl(
+      "circle",
+      { cx: x, cy: y, r: s, class: "nfm-ghost", "stroke-width": s / 3 },
+      g,
+    ),
+  );
+  (result.guides || []).forEach((guide) =>
+    drawGuide(g, guide, result.boxes || [], s),
+  );
+}
+
+function drawGuide(g, guide, boxes, s) {
+  const attrs = { class: "nfm-guide", "stroke-width": s / 4 };
+  if (guide.span) {
+    const [p, q] = guide.span;
+    svgEl("line", { x1: p[0], y1: p[1], x2: q[0], y2: q[1], ...attrs }, g);
+    return;
+  }
+  const spans = [guide.box, ...boxes];
+  if (guide.axis === "x") {
+    const y0 = Math.min(...spans.map((b) => b.y)) - s;
+    const y1 = Math.max(...spans.map((b) => b.y + b.h)) + s;
+    svgEl("line", { x1: guide.v, y1: y0, x2: guide.v, y2: y1, ...attrs }, g);
+  } else {
+    const x0 = Math.min(...spans.map((b) => b.x)) - s;
+    const x1 = Math.max(...spans.map((b) => b.x + b.w)) + s;
+    svgEl("line", { x1: x0, y1: guide.v, x2: x1, y2: guide.v, ...attrs }, g);
+  }
+}
+
+function marqueeRect(drag, p) {
+  return {
+    x: Math.min(drag.start.x, p.x),
+    y: Math.min(drag.start.y, p.y),
+    width: Math.abs(p.x - drag.start.x),
+    height: Math.abs(p.y - drag.start.y),
+  };
+}
+
+function selectInMarquee(drag, p) {
+  const r = marqueeRect(drag, p);
+  const inside = (x, y) =>
+    x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height;
+  const hits = [];
+  NODE_KINDS.forEach((kind) =>
+    Object.entries(lastGeometry[KINDS[kind].table] || {}).forEach(([id, n]) => {
+      if (inside(n.x, n.y)) hits.push({ kind, id });
+    }),
+  );
+  Object.entries(lastGeometry.sections).forEach(([id, sec]) => {
+    const b = sec.bbox;
+    if (inside(b.x, b.y) && inside(b.x + b.w, b.y + b.h))
+      hits.push({ kind: "section", id });
+  });
+  const base = drag.additive ? freeSelected : [];
+  setFreeSelection([
+    ...base,
+    ...hits.filter(
+      (h) => !base.some((s) => s.kind === h.kind && s.id === h.id),
+    ),
+  ]);
+}
+
+/* ----------------------- free-edit clicks and keys --------------------- */
+
+function onFreeEditClick(e) {
+  if (engineView) return;
+  const svg = previewSvg();
+  const inside = svg && !e.shiftKey && sectionAt(svgPoint(svg, e));
+  const hit =
+    clickTarget(e.target) || (inside && { kind: "section", id: inside });
+  if (!hit) {
+    if (!e.shiftKey) setFreeSelection([]);
+    return;
+  }
+  if (!e.shiftKey) {
+    setFreeSelection([hit]);
+    return;
+  }
+  const rest = freeSelected.filter(
+    (s) => !(s.kind === hit.kind && s.id === hit.id),
+  );
+  setFreeSelection(rest.length === freeSelected.length ? [...rest, hit] : rest);
+}
+
+function clickTarget(target) {
+  const handle = target.closest("[data-h]");
+  const kind = handle && HANDLE_KINDS[handle.dataset.h];
+  if (kind) return { kind, id: handle.dataset.id };
+  const header = sectionHeaderAt(target);
+  if (header && lastGeometry.sections[header])
+    return { kind: "section", id: header };
+  const routeEl = target.closest("[data-route-id]");
+  if (routeEl)
+    return { kind: "route", id: routeEl.getAttribute("data-route-id") };
+  return null;
+}
+
+function setFreeSelection(selected) {
+  freeSelected = selected;
+  drawOverlay();
+  renderPropPanel();
+}
+
+function isTypingTarget(target) {
+  return Boolean(
+    target &&
+    (target.closest("input, textarea, select, [contenteditable]") ||
+      target.closest(".CodeMirror")),
+  );
+}
+
+function shownSvg() {
+  return engineView && lastEngineSvg ? lastEngineSvg : lastSvg;
+}
+
+// Show the engine's layout in place of the hand-edited one; the edits stay
+// as they are and come back when the view is turned off.
+function setEngineView(on) {
+  engineView = on && editMode === "free-edit";
+  el("btn-engine-view").setAttribute("aria-pressed", String(engineView));
+  el("preview").classList.toggle("engine-view", engineView);
+  if (engineView && !lastEngineSvg) {
+    doRender();
+    return;
+  }
+  if (!lastSvg) return;
+  el("preview").innerHTML = shownSvg();
+  applyZoom();
+  highlightSelection();
+}
+
+// Arrow keys nudge the selection by half a station pitch; Shift moves a whole
+// pitch and Alt a single pixel. E flips to the engine's layout and back.
+function onFreeEditKey(e) {
+  if (editMode !== "free-edit" || isTypingTarget(e.target)) return;
+  if (e.key.toLowerCase() === "e" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    setEngineView(!engineView);
+    return;
+  }
+  if (!freeSelected.length || engineView) return;
+  const dir = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+  }[e.key];
+  if (!dir) return;
+  const group = freeSelected.filter((s) => s.kind !== "route");
+  if (!group.length) return;
+  e.preventDefault();
+  const step = (axis) => (e.altKey ? 1 : snapUnit(axis) * (e.shiftKey ? 2 : 1));
+  const straight = straightenLines(
+    movingNodes(group),
+    dir[0] * step("x"),
+    dir[1] * step("y"),
+    e.altKey,
+  );
+  const dx = dir[0] ? straight.dx : 0;
+  const dy = dir[1] ? straight.dy : 0;
+  sendGesture(moveGestures(group, dx, dy).gestures);
+}
+
+// The `after` that puts a target back where the engine drew it; the worker
+// drops an edit whose after equals its before.
+function resetGestures(kind, id) {
+  const entry = geometryEntry(kind, id, lastBaseline);
+  if (!entry) return [];
+  if (kind === "section")
+    return [
+      { op: "move_section", section: id, after: [entry.bbox.x, entry.bbox.y] },
+      { op: "section_bbox", section: id, after: entry.bbox },
+    ];
+  if (kind === "route")
+    return [{ op: "route_shape", route: id, after: entry.points }];
+  const move = { op: KINDS[kind].op, [kind]: id, after: [entry.x, entry.y] };
+  if (kind === "station" && entry.label_side)
+    return [move, { op: "label_side", station: id, after: entry.label_side }];
+  return [move];
+}
+
+// The ops beyond a kind's move that also edit it.
+const EXTRA_OPS = {
+  section: ["section_bbox"],
+  station: ["label_side"],
+};
+
+function hasEdits(kind, id) {
+  const ops = [KINDS[kind].op, ...(EXTRA_OPS[kind] || [])];
+  return freeEdits.some((e) => editTarget(e) === id && ops.includes(e.op));
+}
+
+function renderFreeProps(body) {
+  if (freeSelected.length > 1) {
+    renderGroupProps(body);
+    return;
+  }
+  const sel = primarySelection();
+  const entry = sel && geometryEntry(sel.kind, sel.id);
+  if (!entry) return;
+  body.append(idRow(sel.id));
+  if (sel.kind === "section") {
+    const b = entry.bbox;
+    body.append(
+      propRow(
+        "Position x, y (moves its content)",
+        numberInputs([b.x, b.y], ([x, y]) =>
+          sendGesture({ op: "move_section", section: sel.id, after: [x, y] }),
+        ),
+      ),
+      propRow(
+        "Size w, h",
+        numberInputs([b.w, b.h], ([w, h]) => {
+          const { x, y } = geometryEntry("section", sel.id).bbox;
+          sendGesture({
+            op: "section_bbox",
+            section: sel.id,
+            after: { x, y, w, h },
+          });
+        }),
+      ),
+      actionControl("Fit box to content", () =>
+        sendGesture({ op: "fit_section", section: sel.id }),
+      ),
+    );
+    if (findSectionBlock(sel.id))
+      body.append(propRow("Direction", directionControl(sel.id)));
+    const ports = Object.values(lastGeometry.ports).filter(
+      (p) => p.section === sel.id,
+    );
+    if (ports.length) {
+      const text = document.createElement("span");
+      text.textContent = ["entry", "exit"]
+        .map((role) => {
+          const sides = ports
+            .filter((p) => p.entry === (role === "entry"))
+            .map((p) => p.side);
+          return sides.length
+            ? `${role === "entry" ? "Entry" : "Exit"}: ${sides.join(", ")}`
+            : null;
+        })
+        .filter(Boolean)
+        .join(" \u00b7 ");
+      text.title =
+        "Drag a port (the ringed diamond) to another edge to change its side";
+      body.append(propRow("Ports", text));
+    }
+  } else if (sel.kind === "route") {
+    body.append(
+      idRow(
+        `${entry.from} → ${entry.to} (${entry.line}), ${entry.points.length} points`,
+      ),
+    );
+    const bundle = bundleOfRoute(sel.id);
+    if (bundle)
+      body.append(
+        propRow(
+          "Bundle lanes, left → right of travel (drag to reorder)",
+          laneControl(bundle),
+        ),
+      );
+  } else {
+    if (sel.kind === "station" && entry.label_side) {
+      const other = entry.label_side === "above" ? "below" : "above";
+      body.append(
+        actionControl(`Put label ${other}`, () =>
+          sendGesture({ op: "label_side", station: sel.id, after: other }),
+        ),
+      );
+    }
+    body.append(
+      propRow(
+        "Position x, y",
+        numberInputs([entry.x, entry.y], ([x, y]) =>
+          sendGesture({
+            op: KINDS[sel.kind].op,
+            [sel.kind]: sel.id,
+            after: [x, y],
+          }),
+        ),
+      ),
+    );
+  }
+  if (hasEdits(sel.kind, sel.id))
+    body.append(
+      actionControl("Reset to engine layout", () =>
+        sendGesture(resetGestures(sel.kind, sel.id)),
+      ),
+    );
+}
+
+function renderGroupProps(body) {
+  const counts = {};
+  freeSelected.forEach((s) => (counts[s.kind] = (counts[s.kind] || 0) + 1));
+  body.append(
+    idRow(
+      Object.entries(counts)
+        .map(([k, n]) => plural(n, k))
+        .join(", "),
+    ),
+  );
+  const nodes = freeSelected.filter((s) => NODE_KINDS.includes(s.kind));
+  if (nodes.length > 1) {
+    const align = (axis) => {
+      const anchor = nodePosition(nodes[0].kind, nodes[0].id);
+      sendGesture(
+        nodes.map((s) => {
+          const pos = nodePosition(s.kind, s.id);
+          const after =
+            axis === "y" ? [pos[0], anchor[1]] : [anchor[0], pos[1]];
+          return { op: KINDS[s.kind].op, [s.kind]: s.id, after };
+        }),
+      );
+    };
+    body.append(
+      actionControl("Align in a row", () => align("y")),
+      actionControl("Align in a column", () => align("x")),
+    );
+  }
+  const sections = freeSelected.filter((s) => s.kind === "section");
+  if (sections.length)
+    body.append(
+      actionControl("Fit selected boxes to content", () =>
+        sendGesture(
+          sections.map((s) => ({ op: "fit_section", section: s.id })),
+        ),
+      ),
+    );
+  body.append(
+    idRow("Drag any selected item or use the arrow keys to move them all."),
+  );
+  const edited = () => freeSelected.filter((s) => hasEdits(s.kind, s.id));
+  if (edited().length)
+    body.append(
+      actionControl("Reset selection to engine layout", () =>
+        sendGesture(edited().flatMap((s) => resetGestures(s.kind, s.id))),
+      ),
+    );
+}
+
+function numberInputs(values, onCommit) {
+  const wrap = document.createElement("div");
+  wrap.className = "prop-grid prop-grid-dense";
+  const inputs = values.map((v) => {
+    const input = document.createElement("input");
+    input.type = "number";
+    input.step = "1";
+    input.value = String(v);
+    input.addEventListener("change", () =>
+      onCommit(inputs.map((i) => Number(i.value))),
+    );
+    wrap.append(input);
+    return input;
+  });
+  return wrap;
+}
+
+function laneButton(text, title, onClick) {
+  const button = document.createElement("button");
+  button.textContent = text;
+  button.title = title;
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+function laneControl(bundle) {
+  return orderList(
+    bundle.lines,
+    (after) => sendGesture({ op: "bundle_order", bundle: bundle.id, after }),
+    { before: "left of travel", after: "right of travel", flip: true },
+  );
+}
+
+// A reorderable list of line ids (drag a row, or use its arrows); `onOrder`
+// receives the whole new order. Handlers read the order from the rows
+// themselves, which the panel patch keeps current.
+function orderList(order, onOrder, { before, after, flip, current } = {}) {
+  const wrap = document.createElement("div");
+  wrap.className = "lane-list";
+  const rows = () => [...wrap.querySelectorAll(".lane-row")];
+  const currentOrder = () => rows().map((r) => r.dataset.line);
+  const move = (from, to) => {
+    const next = currentOrder();
+    if (from === to || to < 0 || to >= next.length) return;
+    next.splice(to, 0, ...next.splice(from, 1));
+    onOrder(next);
+  };
+  const step = (row, by) => {
+    const from = rows().indexOf(row);
+    laneFocus = {
+      line: row.dataset.line,
+      direction: by < 0 ? "up" : "down",
+      from,
+      list: wrap.closest("#prop-body, #line-order-list")?.id,
+    };
+    move(from, from + by);
+  };
+  let dragging = null;
+  order.forEach((line, i) => {
+    const row = document.createElement("div");
+    row.className = "lane-row" + (line === current ? " current" : "");
+    row.dataset.line = line;
+    row.draggable = true;
+    row.title = "Drag to move this line, or use the arrows";
+    const grip = document.createElement("span");
+    grip.className = "lane-grip";
+    grip.textContent = "⠿";
+    const swatch = document.createElement("i");
+    swatch.className = "lane-swatch";
+    const color = lineColor(line);
+    if (color) swatch.style.background = color;
+    const name = document.createElement("span");
+    name.className = "lane-name";
+    name.textContent = line;
+    const up = laneButton("↑", `Move this line one place ${before}`, () =>
+      step(row, -1),
+    );
+    up.dataset.direction = "up";
+    up.disabled = i === 0;
+    const down = laneButton("↓", `Move this line one place ${after}`, () =>
+      step(row, 1),
+    );
+    down.dataset.direction = "down";
+    down.disabled = i === order.length - 1;
+    row.append(grip, swatch, name, up, down);
+    row.addEventListener("dragstart", (e) => {
+      dragging = rows().indexOf(row);
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", line);
+      row.classList.add("dragging");
+    });
+    row.addEventListener("dragend", () => row.classList.remove("dragging"));
+    row.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      row.classList.add("drop-target");
+    });
+    row.addEventListener("dragleave", () =>
+      row.classList.remove("drop-target"),
+    );
+    row.addEventListener("drop", (e) => {
+      e.preventDefault();
+      row.classList.remove("drop-target");
+      if (dragging !== null) move(dragging, rows().indexOf(row));
+    });
+    wrap.append(row);
+  });
+  if (flip) {
+    const footer = document.createElement("div");
+    footer.className = "lane-flips";
+    footer.append(
+      laneButton("Flip", "Reverse the order", () =>
+        onOrder(currentOrder().reverse()),
+      ),
+    );
+    wrap.append(footer);
+  }
+  return wrap;
+}
+
+// The line a row's arrow button just moved, so focus can follow it to its
+// new row once the reordered list is drawn.
+let laneFocus = null;
+
+function restoreLaneFocus(container) {
+  if (!laneFocus || laneFocus.list !== container.id) return;
+  const rows = [...container.querySelectorAll(".lane-row")];
+  const row = rows.find((r) => r.dataset.line === laneFocus.line);
+  if (!row || rows.indexOf(row) === laneFocus.from) return;
+  const buttons = [...row.querySelectorAll("button[data-direction]")];
+  const target =
+    buttons.find(
+      (b) => b.dataset.direction === laneFocus.direction && !b.disabled,
+    ) || buttons.find((b) => !b.disabled);
+  if (target && document.activeElement !== target) target.focus();
+  laneFocus = null;
+}
+
+function lineDef(lineId) {
+  return parseLineDefs().find((d) => d.id === lineId);
+}
+
+// The colour the preview paints, which a style's palette or the viewer's mode
+// can make differ from the `%%metro line:` declaration.
+function lineColor(lineId) {
+  const drawn = el("preview").querySelector(
+    "[data-route-id]" + selectorFor({ kind: "line", id: lineId }),
+  );
+  const stroke = drawn && getComputedStyle(drawn).stroke;
+  if (stroke && stroke !== "none") return stroke;
+  const def = lineDef(lineId);
+  return def ? expandHex(def.light) : null;
+}
+
+/* --------------------------- edits document --------------------------- */
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+// An edits file keeps sections, stations and ports whole as layout context,
+// but only the routes and bundles the edits changed.
+function documentGeometry(baseline, result) {
+  const trimmed = [{ ...baseline }, { ...result }];
+  ["routes", "bundles"].forEach((key) => {
+    const before = baseline[key] || {};
+    const after = result[key] || {};
+    const changed = new Set(
+      [...Object.keys(before), ...Object.keys(after)].filter(
+        (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]),
+      ),
+    );
+    const pick = (table) =>
+      Object.fromEntries(Object.entries(table).filter(([k]) => changed.has(k)));
+    trimmed[0][key] = pick(before);
+    trimmed[1][key] = pick(after);
+  });
+  return trimmed;
+}
+
+async function editsDocument() {
+  const source = editor.getValue();
+  const opts = currentOptions();
+  const [baseline, result] =
+    lastBaseline && lastGeometry
+      ? documentGeometry(lastBaseline, lastGeometry)
+      : [{}, {}];
+  return {
+    format: EDITS_FORMAT,
+    version: EDITS_VERSION,
+    nf_metro_version: nfMetroVersion,
+    source_sha256: await sha256Hex(source),
+    source,
+    render_options: {
+      mode: opts.mode,
+      layout_options: opts.layout_options,
+    },
+    comment: el("free-edit-comment").value.trim(),
+    baseline,
+    edits: freeEdits,
+    result,
+    files: Object.fromEntries(
+      logoDirectivePaths()
+        .filter((path) => logoFiles[path])
+        .map((path) => [path, logoFiles[path]]),
+    ),
+  };
+}
+
+async function downloadEdits() {
+  const doc = await editsDocument();
+  downloadBlob(
+    new Blob([JSON.stringify(doc, null, 2) + "\n"], {
+      type: "application/json",
+    }),
+    mapSlug() + ".edits.json",
+  );
+}
+
+function reportFromFreeEdit() {
+  openReport();
+  const comment = el("free-edit-comment").value.trim();
+  el("report-text").value =
+    (comment ? comment + "\n\n" : "") +
+    "I fixed the layout by hand in the playground's free-edit mode. " +
+    "The attached edits file shows where I wanted things.";
+  el("report-submit").disabled = false;
+}
+
+// Free edit works on the drawing, so it hides the source when entered and
+// puts it back as it was on leaving.
+let sourceHiddenBeforeFreeEdit = null;
+
+function syncSourceForFreeEdit(mode) {
+  const hidden = el("split").classList.contains("source-hidden");
+  if (mode === "free-edit" && sourceHiddenBeforeFreeEdit === null) {
+    sourceHiddenBeforeFreeEdit = hidden;
+    if (!hidden) setSourceHidden(true);
+  } else if (mode !== "free-edit" && sourceHiddenBeforeFreeEdit !== null) {
+    if (!sourceHiddenBeforeFreeEdit) setSourceHidden(false);
+    sourceHiddenBeforeFreeEdit = null;
+  }
+}
+
+function setSourceHidden(hidden) {
+  el("split").classList.toggle("source-hidden", hidden);
+  el("btn-show-source").classList.toggle("hidden", !hidden);
+  if (!hidden) editor.refresh();
+  drawOverlay();
+}
+
+/* ---------------------------- grid dragging --------------------------- */
+
+const GRID_AXES = {
+  x: { cell: "col", pos: "x", size: "w", span: "colspan" },
+  y: { cell: "row", pos: "y", size: "h", span: "rowspan" },
+};
+
+// Each grid column spans the boxes of the sections whose cell starts in it;
+// a column no section starts in sits between its neighbours at the mean
+// column width. One spare column and row past the far edges take a section
+// into new space.
+function gridTracks(axis) {
+  const a = GRID_AXES[axis];
+  const tracks = new Map();
+  Object.values(lastGeometry.sections).forEach((sec) => {
+    const i = sec.grid[a.cell];
+    if (i < 0) return;
+    const lo = sec.bbox[a.pos];
+    const hi = lo + sec.bbox[a.size] / Math.max(1, sec.grid[a.span]);
+    const t = tracks.get(i);
+    tracks.set(i, t ? [Math.min(t[0], lo), Math.max(t[1], hi)] : [lo, hi]);
+  });
+  if (!tracks.size) return [];
+  const max = Math.max(...tracks.keys());
+  const known = [...tracks.values()];
+  const mean = known.reduce((sum, t) => sum + (t[1] - t[0]), 0) / known.length;
+  const out = [];
+  for (let i = 0; i <= max + 1; i++) {
+    if (tracks.has(i))
+      out.push({ i, lo: tracks.get(i)[0], hi: tracks.get(i)[1] });
+    else {
+      const prev = out.length ? out[out.length - 1].hi : 0;
+      out.push({ i, lo: prev + 20, hi: prev + 20 + mean });
+    }
+  }
+  return out;
+}
+
+function trackAt(tracks, v) {
+  if (!tracks.length) return null;
+  const gap = (t) =>
+    v >= t.lo && v <= t.hi
+      ? 0
+      : Math.min(Math.abs(v - t.lo), Math.abs(v - t.hi));
+  return tracks.reduce((best, t) => (gap(t) < gap(best) ? t : best));
+}
+
+function gridCellAt(tracks, p) {
+  const col = trackAt(tracks.x, p.x);
+  const row = trackAt(tracks.y, p.y);
+  return col && row
+    ? { col: col.i, row: row.i, colTrack: col, rowTrack: row }
+    : null;
+}
+
+function spanAt(tracks, id, edge, p) {
+  const grid = lastGeometry.sections[id].grid;
+  const span = { rowspan: grid.rowspan, colspan: grid.colspan };
+  const axis = edge === "e" ? "x" : "y";
+  const a = GRID_AXES[axis];
+  const track = trackAt(tracks[axis], p[axis]);
+  if (track) span[a.span] = Math.max(1, track.i - grid[a.cell] + 1);
+  return span;
+}
+
+function drawGridGhost(g, drag, p, s) {
+  const { x: cols, y: rows } = drag.tracks;
+  if (!cols.length || !rows.length) return;
+  const top = rows[0].lo;
+  const bottom = rows[rows.length - 1].hi;
+  const left = cols[0].lo;
+  const right = cols[cols.length - 1].hi;
+  const outline = { class: "nfm-grid-track", "stroke-width": s / 4 };
+  cols.forEach((c) =>
+    svgEl(
+      "rect",
+      { x: c.lo, y: top, width: c.hi - c.lo, height: bottom - top, ...outline },
+      g,
+    ),
+  );
+  rows.forEach((r) =>
+    svgEl(
+      "rect",
+      {
+        x: left,
+        y: r.lo,
+        width: right - left,
+        height: r.hi - r.lo,
+        ...outline,
+      },
+      g,
+    ),
+  );
+  let c0;
+  let c1;
+  let r0;
+  let r1;
+  if (drag.kind === "grid-move") {
+    const cell = gridCellAt(drag.tracks, p);
+    if (!cell) return;
+    [c0, c1, r0, r1] = [
+      cell.colTrack,
+      cell.colTrack,
+      cell.rowTrack,
+      cell.rowTrack,
+    ];
+  } else {
+    const grid = lastGeometry.sections[drag.id].grid;
+    const span = spanAt(drag.tracks, drag.id, drag.edge, p);
+    const at = (tracks, i) =>
+      tracks.find((t) => t.i === i) || tracks[tracks.length - 1];
+    c0 = at(cols, grid.col);
+    c1 = at(cols, grid.col + span.colspan - 1);
+    r0 = at(rows, grid.row);
+    r1 = at(rows, grid.row + span.rowspan - 1);
+  }
+  svgEl(
+    "rect",
+    {
+      x: c0.lo,
+      y: r0.lo,
+      width: c1.hi - c0.lo,
+      height: r1.hi - r0.lo,
+      class: "nfm-grid-target",
+    },
+    g,
+  );
+}
+
+function drawSpanHandles(g, s, id) {
+  const sec = lastGeometry.sections[id];
+  if (!sec) return;
+  sectionEdgeStrips(sec.bbox, s)
+    .filter(([, , , , edge]) => edge === "e" || edge === "s")
+    .forEach(([x, y, w, h, edge]) =>
+      svgEl(
+        "rect",
+        {
+          x,
+          y,
+          width: w,
+          height: h,
+          class: "nfm-h nfm-h-edge",
+          "data-h": "span",
+          "data-edge": edge,
+          "data-id": id,
+        },
+        g,
+      ),
+    );
+  sectionResizeHandles(sec.bbox)
+    .filter(([, , edge]) => edge === "e" || edge === "s")
+    .forEach(([x, y, edge]) =>
+      squareHandle(g, x, y, s, {
+        class: "nfm-h nfm-h-resize",
+        "data-h": "span",
+        "data-edge": edge,
+        "data-id": id,
+      }),
+    );
+}
+
+const applyGridDrop = asOneEdit(function applyGridDrop(drop) {
+  const cur = lastGeometry && lastGeometry.sections[drop.id]?.grid;
+  if (!cur) return;
+  if (drop.kind === "span") {
+    if (drop.rowspan === cur.rowspan && drop.colspan === cur.colspan) return;
+    setSectionGrid(drop.id, cur.col, cur.row, drop.rowspan, drop.colspan);
+    return;
+  }
+  const { col, row } = drop.cell;
+  if (col === cur.col && row === cur.row) return;
+  const spot = { col, row, rowspan: cur.rowspan, colspan: cur.colspan };
+  const shifted = insertedRows(drop.id, spot);
+  if (shifted === null) {
+    toast(
+      "Another section spans that row, so there is no room to insert one there. Free edit can place it anywhere.",
+    );
+    return;
+  }
+  for (const [sid, g] of shifted)
+    writeSectionGrid(sid, g.col, g.row + spot.rowspan, g.rowspan, g.colspan);
+  setSectionGrid(drop.id, col, row, cur.rowspan, cur.colspan);
+  gridDropCheck = editor.getValue();
+});
+
+function gridOverlap(a, b) {
+  return (
+    colsMeet(a, b) && a.row < b.row + b.rowspan && b.row < a.row + a.rowspan
+  );
+}
+
+function colsMeet(a, b) {
+  return a.col < b.col + b.colspan && b.col < a.col + a.colspan;
+}
+
+// The sections a drop at `spot` pushes down a row to make room: those it
+// lands on, and every section at or below that row sharing columns with
+// the drop or with one already pushed. An empty list when the cell is free;
+// null when a section reaching down into the row from above blocks it.
+function insertedRows(id, spot) {
+  const others = Object.entries(lastGeometry.sections).filter(
+    ([sid]) => sid !== id,
+  );
+  if (!others.some(([, s]) => gridOverlap(s.grid, spot))) return [];
+  const pushed = new Map();
+  const reach = [spot];
+  while (reach.length) {
+    const from = reach.pop();
+    for (const [sid, s] of others) {
+      if (pushed.has(sid) || !colsMeet(s.grid, from)) continue;
+      if (s.grid.row >= spot.row) {
+        pushed.set(sid, s.grid);
+        reach.push(s.grid);
+      } else if (s.grid.row + s.grid.rowspan > spot.row) {
+        return null;
+      }
+    }
+  }
+  return [...pushed];
+}
+
+// The source a grid drop wrote, until its render reports: a drop the engine
+// cannot lay out is undone rather than left as a broken map.
+let gridDropCheck = null;
+
+function settleGridDrop(res) {
+  if (gridDropCheck === null || requestedSource !== gridDropCheck) return;
+  gridDropCheck = null;
+  if (res.ok) return;
+  editor.undo();
+  const reason = String(res.error || "")
+    .replace(/^\w+Error:\s*/, "")
+    .split(/[.:]\s/)[0];
+  toast(
+    `That arrangement can't be laid out (${reason}), so it was undone. Free edit can place a section anywhere.`,
+  );
+}
+
+function dragSectionToCell(id, col, row) {
+  applyGridDrop({ kind: "move", id, cell: { col, row } });
+}
+
+function setSectionSpan(id, rowspan, colspan) {
+  applyGridDrop({ kind: "span", id, rowspan, colspan });
+}
+
+function wireFreeEdit() {
+  const preview = el("preview");
+  preview.addEventListener("pointerdown", onOverlayPointerDown);
+  preview.addEventListener("pointermove", onOverlayPointerMove);
+  preview.addEventListener("pointerup", onOverlayPointerUp);
+  preview.addEventListener("pointercancel", () => {
+    previewSvg()?.querySelector("#nfm-ghost")?.remove();
+    dragState = null;
+  });
+  el("btn-free-undo").addEventListener("click", undoFreeEdit);
+  el("btn-free-redo").addEventListener("click", redoFreeEdit);
+  el("btn-free-reset").addEventListener("click", resetFreeEdits);
+  el("btn-engine-view").addEventListener("click", () =>
+    setEngineView(!engineView),
+  );
+  el("btn-fit-canvas").addEventListener("click", () =>
+    sendGesture({ op: "fit_canvas", canvas: "canvas" }),
+  );
+  el("btn-fit-sections").addEventListener("click", () => {
+    const ids = Object.keys(lastGeometry?.sections || {});
+    if (ids.length)
+      sendGesture(ids.map((id) => ({ op: "fit_section", section: id })));
+  });
+  el("btn-edits-download").addEventListener("click", downloadEdits);
+  el("btn-edits-report").addEventListener("click", reportFromFreeEdit);
+  el("btn-hide-source").addEventListener("click", () => setSourceHidden(true));
+  el("btn-show-source").addEventListener("click", () => setSourceHidden(false));
+  document.addEventListener("keydown", onFreeEditKey);
+  updateFreeEditStatus();
 }
 
 /* -------------------------------- export ------------------------------- */
@@ -1812,14 +5815,21 @@ async function exportPng() {
   }
 }
 
-function exportSourceFile() {
-  const source = editor.getValue();
-  const name =
+function mapSlug(source = editor.getValue()) {
+  return (
     mapTitle(source)
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "metro-map";
-  downloadBlob(new Blob([source], { type: "text/plain" }), `${name}.mmd`);
+      .replace(/^-|-$/g, "") || "metro-map"
+  );
+}
+
+async function exportSourceFile(options) {
+  const source = editor.getValue();
+  downloadBlob(
+    new Blob([await sourceWithEdits(source, options)], { type: "text/plain" }),
+    `${mapSlug(source)}.mmd`,
+  );
   saveDraft();
   markExportComplete();
 }
@@ -1842,8 +5852,17 @@ function _b64urlToBytes(b64) {
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
+// A link's map is read with a cap on its size, so a crafted link cannot make
+// the page decompress gigabytes.
+const MAX_LINK_BYTES = 4 * 1024 * 1024;
+
+class LinkTooLarge extends Error {}
+
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+
 function b64urlDecode(b64) {
-  return new TextDecoder().decode(_b64urlToBytes(b64));
+  if ((b64.length * 3) / 4 > MAX_LINK_BYTES) throw new LinkTooLarge();
+  return strictUtf8.decode(_b64urlToBytes(b64));
 }
 
 async function b64urlEncodeGz(str) {
@@ -1859,46 +5878,81 @@ async function b64urlEncodeGz(str) {
 async function b64urlDecodeGz(b64) {
   const ds = new DecompressionStream("gzip");
   const writer = ds.writable.getWriter();
-  writer.write(_b64urlToBytes(b64));
-  writer.close();
-  return new TextDecoder().decode(
-    await new Response(ds.readable).arrayBuffer(),
-  );
-}
-
-function _hashParam(key) {
-  const m = location.hash.match(new RegExp("[#&]" + key + "=([^&]+)"));
-  return m ? decodeURIComponent(m[1]) : null;
-}
-
-function loadFromHash() {
-  const raw = _hashParam("mmd");
-  if (!raw) return null;
-  try {
-    return b64urlDecode(raw);
-  } catch (_) {
-    return null;
+  writer.write(_b64urlToBytes(b64)).catch(() => {});
+  writer.close().catch(() => {});
+  const reader = ds.readable.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_LINK_BYTES) {
+      reader.cancel().catch(() => {});
+      throw new LinkTooLarge();
+    }
+    chunks.push(value);
   }
+  return strictUtf8.decode(await new Blob(chunks).arrayBuffer());
 }
 
-async function loadFromHashGz() {
-  const raw = _hashParam("mmd-gz");
-  if (!raw) return null;
-  try {
-    return await b64urlDecodeGz(raw);
-  } catch (_) {
-    return null;
+// The map a link's hash carries, or null when it carries none. Throws when
+// the map is there but cannot be decoded; unreadable hand edits only flag
+// `editsUnreadable`, since the map itself still opens.
+async function readHashMap() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const gz = params.get("mmd-gz");
+  const plain = params.get("mmd");
+  if (!gz && !plain) return null;
+  const source = gz ? await b64urlDecodeGz(gz) : b64urlDecode(plain);
+  const map = {
+    source,
+    edits: [],
+    editsUnreadable: false,
+    logoSizes: decodeLogoSizes(params.get("logos")),
+  };
+  const edits = params.get("edits-gz");
+  if (edits) {
+    try {
+      const parsed = JSON.parse(await b64urlDecodeGz(edits));
+      if (!Array.isArray(parsed)) throw new Error("not a changeset");
+      map.edits = parsed;
+    } catch (_) {
+      map.editsUnreadable = true;
+    }
   }
+  return map;
 }
 
+// A link made in free edit opens in free edit (`?mode=free-edit`).
 function _pageUrl(hash) {
-  return location.origin + location.pathname + location.search + hash;
+  const params = new URLSearchParams(location.search);
+  if (editMode === "free-edit") params.set("mode", "free-edit");
+  else params.delete("mode");
+  const search = params.toString();
+  return (
+    location.origin + location.pathname + (search ? "?" + search : "") + hash
+  );
 }
 
 async function compressedShareUrl(source = editor.getValue()) {
-  return _pageUrl(
-    "#mmd-gz=" + encodeURIComponent(await b64urlEncodeGz(source)),
-  );
+  const params = new URLSearchParams({
+    "mmd-gz": await b64urlEncodeGz(source),
+  });
+  const edits = await savedEdits();
+  if (edits.length)
+    params.set("edits-gz", await b64urlEncodeGz(JSON.stringify(edits)));
+  const sizes = encodeLogoSizes(await mapLogoSizes());
+  if (sizes) params.set("logos", sizes);
+  return _pageUrl(`#${params}`);
+}
+
+// Logos uploaded for a repo path stay in this browser; a link carries only
+// the path, so the recipient sees a placeholder.
+function logoShareNote() {
+  return logoDirectivePaths().some((p) => logoFiles[p])
+    ? ". Uploaded logos are not in links (recipients see a same-size placeholder); Save → Hand edits report keeps them."
+    : "";
 }
 
 async function shareLink() {
@@ -1907,18 +5961,32 @@ async function shareLink() {
   markExportComplete();
   try {
     await navigator.clipboard.writeText(url);
-    toast("Share link copied to clipboard");
+    toast("Share link copied to clipboard" + logoShareNote());
   } catch (_) {
-    toast("Share link is in the address bar");
+    toast("Share link is in the address bar" + logoShareNote());
   }
 }
 
+// The clipboard item takes the text as a promise because encoding the edits
+// is async, and Safari only allows a clipboard write inside the click itself.
 async function copySource() {
+  const text = sourceWithEdits(editor.getValue());
+  const copied = freeEdits.length
+    ? "Source and hand edits copied to clipboard"
+    : "Source copied to clipboard";
   try {
-    await navigator.clipboard.writeText(editor.getValue());
-    toast("Source copied to clipboard");
+    const blob = text.then((t) => new Blob([t], { type: "text/plain" }));
+    await navigator.clipboard.write([
+      new ClipboardItem({ "text/plain": blob }),
+    ]);
+    toast(copied);
   } catch (_) {
-    toast("Copy failed — select all in the editor and copy manually");
+    try {
+      await navigator.clipboard.writeText(await text);
+      toast(copied);
+    } catch (_) {
+      toast("Copy failed — select all in the editor and copy manually");
+    }
   }
 }
 
@@ -1946,7 +6014,6 @@ function issueExplanationBlock(explanation, limit) {
 
 function issueUrl(explanation, opts, mmd, sourceLimit, reproduceUrl) {
   const mmdBlock = issueSourceBlock(mmd, sourceLimit, Boolean(reproduceUrl));
-  const lo = opts.layout_options;
   const reproduce = reproduceUrl
     ? `[Open this map in the playground](${reproduceUrl})`
     : "The map is too large for a reproduce link. Attach the `.mmd` file to this issue.";
@@ -1963,15 +6030,19 @@ ${mmdBlock}
 ## Reproduce
 
 ${reproduce}
-
+${
+  freeEdits.length
+    ? `
+The reporter hand-edited ${freeEdits.length} part(s) of the layout in free-edit mode; the reproduce link carries those edits. Attach the downloaded \`.edits.json\` file for the full before/after geometry.
+`
+    : ""
+}
 ## Environment
 
 - nf-metro: ${nfMetroVersion || "unknown"}
 - build: ${buildSha || "unknown"}
-- theme: ${opts.theme}
+- theme: ${themeDirectiveValue() || "default"}
 - debug: ${opts.debug}
-- animate: ${lo.animate}
-- directional: ${lo.directional}
 - page: ${location.href.split("#")[0]}
 - user agent: ${navigator.userAgent}
 `;
@@ -2058,12 +6129,11 @@ async function buildIssueUrl(explanation) {
 function openReport() {
   el("report-text").value = "";
   el("report-submit").disabled = true;
-  el("report-modal").classList.remove("hidden");
-  el("report-text").focus();
+  openDialog("report-modal", "report-text");
 }
 
 function closeReport() {
-  el("report-modal").classList.add("hidden");
+  closeDialog("report-modal");
 }
 
 async function submitReport() {
@@ -2087,12 +6157,11 @@ async function submitReport() {
 function openConvert() {
   el("convert-text").value = SAMPLE_NEXTFLOW_DAG;
   el("convert-error").classList.add("hidden");
-  el("convert-modal").classList.remove("hidden");
-  el("convert-text").focus();
+  openDialog("convert-modal", "convert-text");
 }
 
 function closeConvert() {
-  el("convert-modal").classList.add("hidden");
+  closeDialog("convert-modal");
 }
 
 async function submitConvert() {
@@ -2115,22 +6184,24 @@ async function submitConvert() {
     box.classList.remove("hidden");
     return;
   }
+  discardFreeEdits();
   editor.setValue(res.mmd);
   closeConvert();
 }
 
 /* ----------------------------- logo upload ------------------------------ */
 
-// The playground runs entirely in the browser (Pyodide has no access to the
-// user's disk), so a %%metro logo: directive can only resolve a path that
-// already exists inside that sandbox - which is never true for an uploaded
-// image. Embedding the image as a data: URI sidesteps the filesystem
-// entirely: the bytes travel as inline text in the map source itself, so
-// nf-metro can decode and render them with no path lookup at all.
+// The playground runs in the browser, with no access to the user's disk, so a
+// logo comes in one of two ways. With a repo path, the directive keeps that
+// path (as the map's repo needs it) and the uploaded image is placed at it
+// inside the worker's sandbox, so the preview and exports show the real
+// logo; a path with no upload renders a placeholder. Without a path, the
+// image is embedded in the directive as a data: URI and travels with the
+// source.
 const LOGO_DATA_URI_WARN_LENGTH = 70_000; // ~50KB of image data, base64-inflated
 
-// The data URI chosen in the logo modal, applied on "Use this logo".
-let pendingLogoUri = null;
+// The data URIs chosen in the logo modal, light then dark.
+const pendingLogo = { light: null, dark: null };
 
 function readFileAsDataUri(file) {
   return new Promise((resolve, reject) => {
@@ -2142,64 +6213,117 @@ function readFileAsDataUri(file) {
   });
 }
 
+function logoDirectivePaths() {
+  return (readDirective("logo") || "")
+    .split("|")
+    .map((p) => p.trim())
+    .filter((p) => p && !p.startsWith("data:"));
+}
+
 function openLogo() {
-  el("logo-file").value = "";
-  el("logo-preview").src = "";
-  el("logo-preview").classList.add("hidden");
+  const [light = "", dark = ""] = logoDirectivePaths();
+  for (const variant of ["", "-dark"]) {
+    el(`logo-file${variant}`).value = "";
+    el(`logo-preview${variant}`).src = "";
+    el(`logo-preview${variant}`).classList.add("hidden");
+  }
+  el("logo-path").value = light;
+  el("logo-path-dark").value = dark;
   el("logo-warn").classList.add("hidden");
   el("logo-error").classList.add("hidden");
-  el("logo-submit").disabled = true;
-  pendingLogoUri = null;
-  el("logo-modal").classList.remove("hidden");
+  pendingLogo.light = null;
+  pendingLogo.dark = null;
+  updateLogoSubmit();
+  openDialog("logo-modal", "logo-file");
 }
 
 function closeLogo() {
-  el("logo-modal").classList.add("hidden");
+  closeDialog("logo-modal");
 }
 
-async function handleLogoFile(file) {
+function updateLogoSubmit() {
+  const path = el("logo-path").value.trim();
+  el("logo-submit").disabled = !(pendingLogo.light || path);
+  const embedding = !path && pendingLogo.light;
+  el("logo-warn").classList.toggle(
+    "hidden",
+    !embedding || pendingLogo.light.length <= LOGO_DATA_URI_WARN_LENGTH,
+  );
+}
+
+function logoError(message) {
+  el("logo-error").textContent = message;
+  el("logo-error").classList.remove("hidden");
+}
+
+async function handleLogoFile(file, variant) {
   el("logo-error").classList.add("hidden");
   if (!file) return;
   let uri;
   try {
     uri = await readFileAsDataUri(file);
   } catch (err) {
-    el("logo-error").textContent = "Could not read that file: " + err;
-    el("logo-error").classList.remove("hidden");
+    logoError("Could not read that file: " + err);
     return;
   }
-  el("logo-preview").src = uri;
-  el("logo-preview").classList.remove("hidden");
-  el("logo-warn").classList.toggle(
-    "hidden",
-    uri.length <= LOGO_DATA_URI_WARN_LENGTH,
-  );
-  pendingLogoUri = uri;
-  el("logo-submit").disabled = false;
+  // Drop once the renderer reads SVG logos (seqeralabs/nf-metro#2251).
+  if (!LOGO_URI.test(uri)) {
+    logoError(
+      "Use a PNG, JPEG, GIF or WebP image; nf-metro cannot read SVG logos.",
+    );
+    return;
+  }
+  const suffix = variant === "dark" ? "-dark" : "";
+  el(`logo-preview${suffix}`).src = uri;
+  el(`logo-preview${suffix}`).classList.remove("hidden");
+  pendingLogo[variant] = uri;
+  updateLogoSubmit();
 }
 
 function submitLogo() {
-  if (!pendingLogoUri) return;
-  setDirective("logo", pendingLogoUri);
+  const path = el("logo-path").value.trim();
+  const darkPath = el("logo-path-dark").value.trim();
+  let value;
+  if (path) {
+    const next = { ...logoFiles };
+    if (pendingLogo.light) next[path] = pendingLogo.light;
+    if (darkPath && pendingLogo.dark) next[darkPath] = pendingLogo.dark;
+    setLogoFiles(next);
+    for (const uploaded of Object.keys(next)) delete logoSizes[uploaded];
+    value = darkPath ? `${path} | ${darkPath}` : path;
+  } else if (pendingLogo.light) {
+    value = pendingLogo.dark
+      ? `${pendingLogo.light} | ${pendingLogo.dark}`
+      : pendingLogo.light;
+  } else {
+    return;
+  }
+  setDirective("logo", value);
   closeLogo();
+  saveDraft();
   doRender();
 }
 
 function removeLogo() {
+  const next = { ...logoFiles };
+  for (const path of logoDirectivePaths()) {
+    delete next[path];
+    delete logoSizes[path];
+  }
+  setLogoFiles(next);
   setDirective("logo", null);
   closeLogo();
+  saveDraft();
   doRender();
 }
 
-// A %%metro logo: path the playground genuinely cannot resolve (it isn't a
-// data URI and there is no source repo on disk to resolve it against) is the
-// single most common reason a pasted map fails to render here; point at the
-// fix rather than leaving the raw parser error to puzzle out.
+// An absolute or URL logo path the sandbox cannot resolve still fails the
+// render; point at the fix rather than leaving the raw parser error.
 function friendlyRenderError(msg) {
   if (/%%metro logo:.*not found/.test(msg)) {
     return (
       msg +
-      '\n\nThe playground can\'t read logo files from disk - use the "+ Logo" button to attach the image instead.'
+      "\n\nThe playground can't read logo files from disk - use the Logo button to upload the image for that path, or give a path relative to the map."
     );
   }
   return msg;
@@ -2207,21 +6331,58 @@ function friendlyRenderError(msg) {
 
 /* -------------------------------- utils -------------------------------- */
 
-function debounce(fn, ms) {
-  let t;
-  return (...args) => {
-    clearTimeout(t);
-    t = setTimeout(() => fn(...args), ms);
+function throttle(fn, ms) {
+  let last = 0;
+  let timer = null;
+  const run = () => {
+    clearTimeout(timer);
+    timer = null;
+    last = Date.now();
+    fn();
   };
+  const throttled = () => {
+    if (timer) return;
+    const wait = last + ms - Date.now();
+    if (wait <= 0) run();
+    else timer = setTimeout(run, wait);
+  };
+  throttled.flush = () => {
+    if (timer) run();
+  };
+  return throttled;
+}
+
+function debounce(fn, ms) {
+  let t = null;
+  let pending = null;
+  const run = () => {
+    clearTimeout(t);
+    t = null;
+    const args = pending;
+    pending = null;
+    fn(...args);
+  };
+  const debounced = (...args) => {
+    pending = args;
+    clearTimeout(t);
+    t = setTimeout(run, ms);
+  };
+  debounced.flush = () => {
+    if (t !== null) run();
+  };
+  return debounced;
 }
 
 let toastTimer;
 function toast(msg) {
   const t = el("toast");
   t.textContent = msg;
-  t.classList.remove("hidden");
+  t.classList.remove("is-hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add("hidden"), 1800);
+  toastTimer = setTimeout(() => {
+    t.classList.add("is-hidden");
+    toastTimer = setTimeout(() => (t.textContent = ""), 200);
+  }, 2400);
 }
 
 /* ------------------------------ examples ------------------------------ */
@@ -2309,7 +6470,10 @@ function loadExample(value) {
 }
 
 function closeWelcome() {
-  el("welcome-modal")?.classList.add("hidden");
+  closeDialog("welcome-modal");
+}
+
+function markWelcomeSeen() {
   try {
     localStorage.setItem(WELCOME_KEY, "seen");
   } catch (_) {}
@@ -2327,23 +6491,29 @@ function showWelcomeIfNeeded() {
       "hidden",
       !draft?.source || draft.source === SEED,
     );
-    el("welcome-modal").classList.remove("hidden");
-    el("welcome-import").focus();
+    openDialog("welcome-modal", "welcome-import");
   }
 }
 
-function showControlPanel(name) {
-  document.querySelectorAll(".preview-tab").forEach((button) => {
-    const active = button.dataset.panel === name;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-selected", String(active));
-  });
-  document.querySelectorAll(".control-panel").forEach((panel) => {
-    const active = panel.id === `panel-${name}`;
-    panel.classList.toggle("active", active);
-    panel.hidden = !active;
-  });
-  if (name === "layout") el("advanced").open = true;
+// The map's own settings share the side panel with the selection: they show
+// whenever the panel is open and nothing is selected.
+const MAP_SETTINGS_KEY = "nf-metro-playground-map-settings";
+let mapSettingsOpen = storedJson(MAP_SETTINGS_KEY, false) === true;
+
+function setMapSettingsOpen(open, { layout = false } = {}) {
+  mapSettingsOpen = open;
+  try {
+    localStorage.setItem(MAP_SETTINGS_KEY, JSON.stringify(open));
+  } catch (_) {
+    // Per-viewer convenience only.
+  }
+  if (layout) el("advanced").open = true;
+  if (open) {
+    if (editMode === "free-edit") setFreeSelection([]);
+    else clearSelection();
+  }
+  el("btn-map-settings").setAttribute("aria-pressed", String(open));
+  renderPropPanel();
 }
 
 function showMobileView(view) {
@@ -2375,30 +6545,64 @@ function wireFileDrop() {
   );
 }
 
-function cycleFocusInModal(event) {
-  if (event.key !== "Tab") return;
-  const modal = event.currentTarget;
-  const focusable = [
-    ...modal.querySelectorAll("button, input, textarea, select, a[href]"),
-  ].filter((node) => !node.disabled && !node.classList.contains("hidden"));
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable.at(-1);
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
+// Modal dialogs are native <dialog>s: showModal() makes the rest of the page
+// inert and keeps focus inside, and Escape closes them. Focus goes back to
+// what had it before the dialog opened (or before the dialog that opened
+// this one).
+const dialogReturnFocus = new Map();
+
+// Where focus returns for a dialog opened by a palette action, which runs
+// after the palette has closed.
+let paletteReturnFocus = null;
+
+function openDialog(id, focusId) {
+  const dialog = el(id);
+  if (!dialog.open) {
+    let back = paletteReturnFocus || document.activeElement;
+    const host = back?.closest("dialog");
+    if (host && dialogReturnFocus.has(host)) back = dialogReturnFocus.get(host);
+    dialogReturnFocus.set(dialog, back);
+    dialog.showModal();
   }
+  if (focusId) el(focusId).focus();
+}
+
+function closeDialog(id) {
+  const dialog = el(id);
+  if (dialog.open) dialog.close();
+}
+
+function wireDialogs() {
+  document.querySelectorAll("dialog.modal-dialog").forEach((dialog) => {
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+    // Focus goes back only if the dialog's action left it unclaimed.
+    dialog.addEventListener("close", () => {
+      const back = dialogReturnFocus.get(dialog);
+      dialogReturnFocus.delete(dialog);
+      const active = document.activeElement;
+      const unclaimed =
+        active === document.body || active === back || dialog.contains(active);
+      if (
+        back?.isConnected &&
+        unclaimed &&
+        !document.querySelector("dialog[open]")
+      )
+        back.focus();
+    });
+  });
+  el("welcome-modal").addEventListener("close", markWelcomeSeen);
 }
 
 let commandSelection = 0;
+// The actions, built once each time the palette opens.
+let commandList = [];
 
 function commandActions() {
   return [
     ["Import a Nextflow DAG", "Document", openConvert],
-    ["Open a map file", "Document", () => el("file-open").click()],
+    ["Open a map or edits file", "Document", () => el("file-open").click()],
     ["Start a new map", "Document", newDocument],
     [
       "Show source completions",
@@ -2414,21 +6618,28 @@ function commandActions() {
     ["Insert an edge", "Source", () => insertSnippet("btn-edge")],
     ["Undo source edit", "Source", () => editor.undo()],
     ["Redo source edit", "Source", () => editor.redo()],
-    ["Open style controls", "Preview", () => showControlPanel("style")],
-    ["Open layout controls", "Preview", () => showControlPanel("layout")],
-    ["Inspect the map", "Preview", () => showControlPanel("inspect")],
+    ["Open map settings", "Preview", () => setMapSettingsOpen(true)],
+    [
+      "Open layout settings",
+      "Preview",
+      () => setMapSettingsOpen(true, { layout: true }),
+    ],
+    ["Report a layout problem", "Preview", reportFromFreeEdit],
     ["Fit map to view", "Preview", zoomFit],
+    ["Toggle full window", "Preview", () => setFullWindow(!fullWindow())],
     ["Share this map", "Export", shareLink],
     ["Download SVG", "Export", exportSvg],
     ["Download PNG", "Export", exportPng],
     ["Download metro source", "Export", exportSourceFile],
     ["Report a problem", "Help", openReport],
-  ].map(([label, group, run]) => ({ label, group, run }));
+  ]
+    .map(([label, group, run]) => ({ label, group, run }))
+    .concat(selectionCommands());
 }
 
 function visibleCommands() {
   const query = el("command-search").value.trim().toLowerCase();
-  return commandActions().filter(({ label, group }) =>
+  return commandList.filter(({ label, group }) =>
     `${label} ${group}`.toLowerCase().includes(query),
   );
 }
@@ -2452,43 +6663,53 @@ function renderCommands() {
         textContent: action.group,
       }),
     );
-    button.addEventListener("mouseenter", () => {
-      commandSelection = index;
-      renderCommands();
-    });
+    button.addEventListener("mouseenter", () => highlightCommand(index));
     button.addEventListener("click", () => runCommand(action));
     list.append(button);
   });
 }
 
+function highlightCommand(index) {
+  commandSelection = index;
+  el("command-list")
+    .querySelectorAll(".command-item")
+    .forEach((item, i) => {
+      item.classList.toggle("selected", i === index);
+      item.setAttribute("aria-selected", String(i === index));
+    });
+}
+
 function runCommand(action = visibleCommands()[commandSelection]) {
   if (!action) return;
+  paletteReturnFocus = dialogReturnFocus.get(el("command-modal")) || null;
   closeCommands();
-  action.run();
+  try {
+    action.run();
+  } finally {
+    paletteReturnFocus = null;
+  }
 }
 
 function openCommands() {
+  commandList = commandActions();
   commandSelection = 0;
   el("command-search").value = "";
   renderCommands();
-  el("command-modal").classList.remove("hidden");
-  el("command-search").focus();
+  openDialog("command-modal", "command-search");
 }
 
 function closeCommands() {
-  el("command-modal").classList.add("hidden");
+  closeDialog("command-modal");
 }
 
 function handleCommandKeys(event) {
   const actions = visibleCommands();
   if (event.key === "ArrowDown") {
     event.preventDefault();
-    commandSelection = Math.min(actions.length - 1, commandSelection + 1);
-    renderCommands();
+    highlightCommand(Math.min(actions.length - 1, commandSelection + 1));
   } else if (event.key === "ArrowUp") {
     event.preventDefault();
-    commandSelection = Math.max(0, commandSelection - 1);
-    renderCommands();
+    highlightCommand(Math.max(0, commandSelection - 1));
   } else if (event.key === "Enter") {
     event.preventDefault();
     runCommand(actions[commandSelection]);
@@ -2523,16 +6744,26 @@ function wireControls() {
     renderCommands();
   });
   el("command-search").addEventListener("keydown", handleCommandKeys);
-  el("command-modal").addEventListener("click", (event) => {
-    if (event.target === el("command-modal")) closeCommands();
+  el("btn-map-settings").addEventListener("click", () =>
+    setMapSettingsOpen(!mapSettingsOpen),
+  );
+  el("btn-map-settings").setAttribute("aria-pressed", String(mapSettingsOpen));
+  el("btn-save-mmd").addEventListener("click", () => exportSourceFile());
+  el("btn-save-mmd-raw").addEventListener("click", () =>
+    exportSourceFile({ raw: true }),
+  );
+  el("btn-edit-help").addEventListener("click", openHelp);
+  el("help-close").addEventListener("click", closeHelp);
+  document.querySelectorAll(".menu").forEach((menu) =>
+    menu.addEventListener("click", (event) => {
+      if (event.target.closest(".menu-items button")) menu.open = false;
+    }),
+  );
+  document.addEventListener("click", (event) => {
+    document.querySelectorAll(".menu[open]").forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
   });
-  document
-    .querySelectorAll(".preview-tab")
-    .forEach((button) =>
-      button.addEventListener("click", () =>
-        showControlPanel(button.dataset.panel),
-      ),
-    );
   document
     .querySelectorAll(".mobile-view")
     .forEach((button) =>
@@ -2540,6 +6771,8 @@ function wireControls() {
         showMobileView(button.dataset.view),
       ),
     );
+  el("btn-theme-colors").addEventListener("click", useThemeColorsForAll);
+  el("btn-reset-line-colors").addEventListener("click", useThemeColorsForAll);
   el("opt-theme").addEventListener("change", (e) =>
     setThemeDirective(e.target.value),
   );
@@ -2551,9 +6784,7 @@ function wireControls() {
       applyDirectiveControl(id, key, kind),
     ),
   );
-  ["opt-animate", "opt-directional", "opt-debug"].forEach((id) =>
-    el(id).addEventListener("change", doRender),
-  );
+  el("opt-debug").addEventListener("change", doRender);
   Object.keys(SNIPPETS).forEach((id) =>
     el(id).addEventListener("click", () => insertSnippet(id)),
   );
@@ -2572,27 +6803,23 @@ function wireControls() {
   el("report-text").addEventListener("input", (e) => {
     el("report-submit").disabled = e.target.value.trim() === "";
   });
-  el("report-modal").addEventListener("click", (e) => {
-    if (e.target === el("report-modal")) closeReport();
-  });
 
   el("btn-convert").addEventListener("click", openConvert);
   el("convert-cancel").addEventListener("click", closeConvert);
   el("convert-submit").addEventListener("click", submitConvert);
-  el("convert-modal").addEventListener("click", (e) => {
-    if (e.target === el("convert-modal")) closeConvert();
-  });
 
   el("btn-logo").addEventListener("click", openLogo);
+  el("btn-style-logo").addEventListener("click", openLogo);
   el("logo-file").addEventListener("change", (e) =>
-    handleLogoFile(e.target.files[0]),
+    handleLogoFile(e.target.files[0], "light"),
   );
+  el("logo-file-dark").addEventListener("change", (e) =>
+    handleLogoFile(e.target.files[0], "dark"),
+  );
+  el("logo-path").addEventListener("input", updateLogoSubmit);
   el("logo-cancel").addEventListener("click", closeLogo);
   el("logo-remove").addEventListener("click", removeLogo);
   el("logo-submit").addEventListener("click", submitLogo);
-  el("logo-modal").addEventListener("click", (e) => {
-    if (e.target === el("logo-modal")) closeLogo();
-  });
 
   el("welcome-import").addEventListener("click", () => {
     closeWelcome();
@@ -2608,16 +6835,18 @@ function wireControls() {
   });
   el("welcome-continue").addEventListener("click", closeWelcome);
 
-  document
-    .querySelectorAll(".modal-overlay")
-    .forEach((modal) => modal.addEventListener("keydown", cycleFocusInModal));
+  wireDialogs();
+  el("line-picker").addEventListener("keydown", onLinePickerKey);
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (!el("command-modal").classList.contains("hidden")) closeCommands();
-      if (!el("report-modal").classList.contains("hidden")) closeReport();
-      if (!el("convert-modal").classList.contains("hidden")) closeConvert();
-      if (!el("logo-modal").classList.contains("hidden")) closeLogo();
+      if (!document.querySelector("dialog[open]") && !e.defaultPrevented)
+        editEscape();
+      return;
+    }
+    if (e.key === "?" && !isTypingTarget(e.target)) {
+      e.preventDefault();
+      openHelp();
       return;
     }
     if (!(e.metaKey || e.ctrlKey)) return;
@@ -2630,11 +6859,20 @@ function wireControls() {
     } else if (e.key.toLowerCase() === "o") {
       e.preventDefault();
       el("file-open").click();
+    } else if (
+      ["z", "y"].includes(e.key.toLowerCase()) &&
+      !isTypingTarget(e.target)
+    ) {
+      e.preventDefault();
+      if (e.key.toLowerCase() === "y" || e.shiftKey) redoAny();
+      else undoAny();
     }
   });
 
   wireFileDrop();
   wireEditTools();
+  wireFullWindow();
+  applyModeParam();
 }
 
 /* --------------------------- light / dark theme ----------------------- */
@@ -2670,6 +6908,12 @@ function wireTheme() {
       apply(next);
     });
   }
+  // A site theme switch recolours the map through CSS with no render, so the
+  // lane swatches, which copy its drawn colours, are rebuilt here.
+  new MutationObserver(() => {
+    refreshLineOrder();
+    renderPropPanel();
+  }).observe(document.documentElement, { attributeFilter: ["data-theme"] });
 }
 
 wireTheme();
@@ -2681,3 +6925,6 @@ window.addEventListener("pagehide", () => {
   if (editor) saveDraft();
 });
 boot();
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}

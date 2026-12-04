@@ -1118,14 +1118,16 @@ def heads_its_own_fork(graph: MetroGraph, station_id: str) -> bool:
     and off-track outputs leave the apex free: none of them takes a lane out of
     the section's own frame.
     """
+    from nf_metro.layout.bypass_requests import authored_targets
+
     section_id = graph.section_for_station(station_id)
     successors = {
-        edge.target
-        for edge in graph.edges_from(station_id)
-        if edge.target not in graph.ports
-        and edge.target not in graph.junction_ids
-        and graph.section_for_station(edge.target) == section_id
-        and (target := graph.stations.get(edge.target)) is not None
+        target_id
+        for target_id in authored_targets(graph, station_id)
+        if target_id not in graph.ports
+        and target_id not in graph.junction_ids
+        and graph.section_for_station(target_id) == section_id
+        and (target := graph.stations.get(target_id)) is not None
         and not target.off_track
     }
     return len(successors) >= 2
@@ -3770,10 +3772,17 @@ def install_fan_plan_execution(graph: MetroGraph, execution: FanPlanExecution) -
     graph.fan_plan_execution = execution
 
 
-def _fan_runtime_edges(plan: FanPlan) -> tuple[ResolvedEdge, ...]:
-    """Return the planned members and neighbouring hand-off edges."""
+def _fan_runtime_edges(graph: MetroGraph, plan: FanPlan) -> tuple[ResolvedEdge, ...]:
+    """Return the planned members and neighbouring hand-off edges.
+
+    The plan names authored hops; a hop a bypass request detoured is realised
+    by the hops through its helpers.
+    """
+    from nf_metro.layout.bypass_requests import authored_hops
+
     return _ordered_unique(
-        (
+        hop
+        for edge in (
             *(expectation.edge for expectation in plan.route_expectations),
             *(
                 edge
@@ -3781,6 +3790,7 @@ def _fan_runtime_edges(plan: FanPlan) -> tuple[ResolvedEdge, ...]:
                 for edge in path
             ),
         )
+        for hop in authored_hops(graph, edge)
     )
 
 
@@ -4018,7 +4028,7 @@ def validate_fan_route_emissions(
         if not emitted_plan(plan):
             continue
         bound_routes: dict[ResolvedEdge, RoutedPath] = {}
-        for edge in _fan_runtime_edges(plan):
+        for edge in _fan_runtime_edges(graph, plan):
             bound = routes_by_edge.get(edge, ())
             if not bound and edge in covered_edges:
                 continue

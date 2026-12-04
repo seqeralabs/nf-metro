@@ -560,7 +560,11 @@ def _section_trunk_info(
     section,
     offsets: dict[tuple[str, str], float],
 ) -> tuple[float, float, float] | None:
-    """Return ``(cy, y_min, y_max)`` of the trunk station, or ``None``."""
+    """Return ``(cy, y_min, y_max)`` of the trunk station, or ``None``.
+
+    A request helper draws its line's lane like a station, so one on the
+    trunk row carries the trunk there.
+    """
     port_ys = _section_lr_port_ys(graph, section)
     if not port_ys:
         return None
@@ -569,12 +573,13 @@ def _section_trunk_info(
     if not bundle:
         return None
     port_set = set(section.entry_ports) | set(section.exit_ports)
+    lanes = graph._bypass_request_state.helper_ids
     best: tuple[float, float, float, float] | None = None
     for sid in section.station_ids:
         if sid in port_set:
             continue
         st = graph.stations.get(sid)
-        if st is None or st.is_port or st.is_hidden:
+        if st is None or st.is_port or (st.is_hidden and sid not in lanes):
             continue
         lines = graph.station_lines(sid)
         if set(lines) != bundle:
@@ -1430,9 +1435,9 @@ def test_seed_72_flow_exit_reconciles_to_carrier_without_moving_consumer_entry()
     """
     graph = _layout("hash_seed_determinism/seed_72.mmd", center_ports=False)
 
-    exit_port = graph.stations["s7__exit_left_5"]
+    exit_port = graph.stations["s7__exit_left"]
     carrier = graph.stations["n7_3"]
-    entry_port = graph.stations["s8__entry_right_13"]
+    entry_port = graph.stations["s8__entry_right"]
     consumer = graph.stations["n8_0"]
 
     assert abs(exit_port.y - carrier.y) <= _Y_TOL
@@ -1446,8 +1451,8 @@ def test_seed_72_flow_exit_reconciles_to_carrier_without_moving_consumer_entry()
     # Both anchors are displaced, so the replayed pass has to tell the exit it
     # owns from the entry it does not; with the two rows coincident, an entry
     # left on the carrier row is otherwise indistinguishable from one held.
-    _set_port_y(graph, "s7__exit_left_5", carrier.y - 40.0)
-    _set_port_y(graph, "s8__entry_right_13", consumer.y - 24.0)
+    _set_port_y(graph, "s7__exit_left", carrier.y - 40.0)
+    _set_port_y(graph, "s8__entry_right", consumer.y - 24.0)
     displaced_ys = {sid: station.y for sid, station in graph.stations.items()}
     _reconcile_flow_exit_carrier_anchors(graph)
 
@@ -1455,11 +1460,11 @@ def test_seed_72_flow_exit_reconciles_to_carrier_without_moving_consumer_entry()
         sid
         for sid, y in displaced_ys.items()
         if abs(graph.stations[sid].y - y) > _Y_TOL
-    } == {"s7__exit_left_5"}
-    assert abs(graph.stations["s7__exit_left_5"].y - carrier.y) <= _Y_TOL
-    assert abs(graph.ports["s7__exit_left_5"].y - carrier.y) <= _Y_TOL
-    assert graph.stations["s8__entry_right_13"].y == pytest.approx(consumer.y - 24.0)
-    assert graph.ports["s8__entry_right_13"].y == pytest.approx(consumer.y - 24.0)
+    } == {"s7__exit_left"}
+    assert abs(graph.stations["s7__exit_left"].y - carrier.y) <= _Y_TOL
+    assert abs(graph.ports["s7__exit_left"].y - carrier.y) <= _Y_TOL
+    assert graph.stations["s8__entry_right"].y == pytest.approx(consumer.y - 24.0)
+    assert graph.ports["s8__entry_right"].y == pytest.approx(consumer.y - 24.0)
 
 
 @pytest.mark.parametrize(
@@ -1512,7 +1517,7 @@ def test_single_line_dual_source_exit_shares_feeder_row():
     into a pair of near-parallel diagonals through the section's bottom corner.
     """
     graph = _layout("topologies/single_line_dual_source_stacked_exit.mmd")
-    exit_pid = "src__exit_right_0"
+    exit_pid = "src__exit_right"
     feeder_ys = [graph.stations[s].y for s in ("a", "b")]
     port_y = graph.stations[exit_pid].y
     assert all(abs(port_y - fy) <= _Y_TOL for fy in feeder_ys), (
@@ -2080,8 +2085,8 @@ def test_riboseq_row_bundle_reaches_alignment_without_a_dogleg():
     seam = [
         apply_route_offsets(route, offsets)
         for route in routes
-        if route.edge.source == "preprocessing__exit_right_0"
-        and route.edge.target == "alignment__entry_left_6"
+        if route.edge.source == "preprocessing__exit_right"
+        and route.edge.target == "alignment__entry_left"
     ]
     assert len(seam) == 3, f"expected the three-line seam, routed {len(seam)}"
     for pts in seam:
@@ -2356,7 +2361,7 @@ def test_out_of_section_retag_exit_lanes_ordered_by_source_height():
     )
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
-    port_id = "secA__exit_right_1"
+    port_id = "secA__exit_right"
 
     feeder_y: dict[str, float] = {}
     for edge in graph.edges_to(port_id):
@@ -3365,7 +3370,7 @@ def test_peeloff_riser_keeps_bundle_order():
     assert not crossings, "; ".join(v.message for v in crossings)
 
     port_order = _routes_ordered_by_y(
-        [rp for rp in routes if rp.edge.target == "dst__entry_left_2"],
+        [rp for rp in routes if rp.edge.target == "dst__entry_left"],
         offsets,
         at_target=True,
     )
@@ -3402,7 +3407,7 @@ def test_peeloff_riser_crossing_free_extra_line_consumer():
     assert not crossings, "; ".join(v.message for v in crossings)
 
     port_order = _routes_ordered_by_y(
-        [rp for rp in routes if rp.edge.target == "dst__entry_left_2"],
+        [rp for rp in routes if rp.edge.target == "dst__entry_left"],
         offsets,
         at_target=True,
     )
@@ -3423,7 +3428,7 @@ def test_junction_fanout_convergence_turns_concentric():
     risers at the corner (#940).
 
     In ``junction_fanout_convergence`` three lines converge into
-    ``joint__entry_left_3``: ``a`` and ``b`` bypass the intervening sections and
+    ``joint__entry_left``: ``a`` and ``b`` bypass the intervening sections and
     climb risers into the port while ``c`` joins flat from the adjacent column.
     In declaration order ``c`` is slotted port-far and crosses both risers on
     the turn; approach-depth slotting must put the shallow feeder port-near
@@ -3433,7 +3438,7 @@ def test_junction_fanout_convergence_turns_concentric():
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
 
-    port = "joint__entry_left_3"
+    port = "joint__entry_left"
     converging = [rp for rp in routes if rp.edge.target == port]
     assert {rp.edge.line_id for rp in converging} == {"a", "b", "c"}, (
         "fixture precondition: a, b, c converge into the joint port"
@@ -3460,7 +3465,7 @@ def test_cross_row_convergence_turns_concentric():
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
 
-    port = "cnv_calling__entry_left_10"
+    port = "cnv_calling__entry_left"
     converging = [rp for rp in routes if rp.edge.target == port]
     assert {rp.edge.line_id for rp in converging} == {"other", "snvvcf"}, (
         "fixture precondition: other and snvvcf converge into the CNV port"
@@ -3517,13 +3522,13 @@ def test_rl_return_row_convergence_renders_cleanly():
     [
         (
             "topologies/serpentine_rl_right_entry_bundle.mmd",
-            "quantification__exit_right_1",
-            "variant_calling__entry_right_4",
+            "quantification__exit_right",
+            "variant_calling__entry_right",
         ),
         (
             "topologies/right_entry_wrap_bundle.mmd",
-            "source__exit_right_0",
-            "target__entry_right_1",
+            "source__exit_right",
+            "target__entry_right",
         ),
     ],
 )
@@ -3706,13 +3711,13 @@ def test_fanout_bundle_plus_spurs_renders_cleanly():
     branch_bundle = {
         r.line_id: _opening_descent_x(r)
         for r in routes
-        if r.edge.target == "branch__entry_left_1"
+        if r.edge.target == "branch__entry_left"
     }
     assert branch_bundle.keys() == {"a", "b", "c"}, branch_bundle
     assert branch_bundle["a"] > branch_bundle["b"] > branch_bundle["c"], (
         f"branch bundle fan order broken: {branch_bundle}"
     )
-    solo_b = next(r for r in routes if r.edge.target == "solo_b__entry_left_3")
+    solo_b = next(r for r in routes if r.edge.target == "solo_b__entry_left")
     spur_x = _opening_descent_x(solo_b)
     assert abs(spur_x - branch_bundle["b"]) < 0.5, (
         f"line b's spur descent must fuse onto its bundle member's X, not the "
@@ -4207,7 +4212,7 @@ def test_off_track_noop_on_hub_station():
     )
     n2_y = graph.stations["n2"].y
     out1_y = graph.stations["out1"].y
-    exit_port_y = graph.stations["s1__exit_right_0"].y
+    exit_port_y = graph.stations["s1__exit_right"].y
     assert out1_y == pytest.approx(n2_y, abs=_Y_TOL), (
         f"out1 y={out1_y} not level with n2 y={n2_y}; off_track lifted it "
         f"off the trunk despite having nothing to protect"
@@ -4581,7 +4586,7 @@ def test_bypass_v_flat_guard_catches_a_collapse():
     graph = _layout("topologies/bypass_v_tight.mmd", _cache=False)
     _guard_bypass_v_flat_visible(graph, "test")
 
-    graph.stations["mid__exit_right_1"].x -= X_SPACING
+    graph.stations["mid__exit_right"].x -= X_SPACING
     with pytest.raises(PhaseInvariantError, match="bypass-V flat"):
         _guard_bypass_v_flat_visible(graph, "test")
 
@@ -5998,7 +6003,7 @@ def test_entry_arrival_hands_over_on_one_flat_lane():
     offsets = compute_station_offsets(graph)
     route_edges(graph, station_offsets=offsets)
 
-    arrival = offsets[("s1__entry_left_5", "obstacle_feed")]
+    arrival = offsets[("s1__entry_left", "obstacle_feed")]
     assert set(graph.station_lines("n1_0")) == {"obstacle", "obstacle_feed"}
     assert set(graph.station_lines("n1_1")) == {"obstacle", "upper"}
     assert [
@@ -6067,7 +6072,7 @@ def test_perp_entry_boundary_no_lateral_reversal(fixture):
     must cross the section boundary at one consistent per-line X.  When they
     disagree the line lands on the port marker, then re-fans off it - a visible
     S-cusp on the boundary (the ``cross_row_gap_wrap`` feed line entering Merge
-    through ``merge_pt__entry_top_6``).
+    through ``merge_pt__entry_top``).
     """
     from nf_metro.layout.routing.invariants import (
         check_perp_entry_boundary_consistent,
@@ -6438,8 +6443,8 @@ def test_corridor_viability_requires_full_clearance_band():
     graph = _layout("topologies/corridor_narrow_gap_fallback.mmd")
     offsets = compute_station_offsets(graph)
     ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
-    src = graph.stations["source__exit_right_0"]
-    ep = graph.stations["target__entry_left_2"]
+    src = graph.stations["source__exit_right"]
+    ep = graph.stations["target__entry_left"]
     src_col, src_row = _resolve_section_colrow(graph, src)
     gap_top = row_bottom_edge(graph, src_row, col=src_col)
     gap_bottom = row_top_edge(graph, src_row + 1, col=src_col, default=gap_top)
@@ -6478,7 +6483,7 @@ def test_junction_same_line_fans_coincide_or_separate(fixture):
     either coincide on their source-side vertical channel or separate
     clearly - never smear by a few px (#437).
 
-    the ``__junction_9`` (Post-processing's right exit) fans the same
+    the junction on Post-processing's right exit fans the same
     three lines to two destinations: the spine into Annotation (a LEFT-entry
     wrap) and the QC feed down the inter-column corridor to MultiQC.  The
     engine assigns both a shared :func:`_compute_junction_fan_info` position
@@ -7107,8 +7112,7 @@ def test_cross_column_perp_drop_leadin_clears_trunk():
     feeder = next(
         r
         for r in routes
-        if r.edge.source == "align__exit_bottom_0"
-        and r.edge.target == "qc__entry_top_1"
+        if r.edge.source == "align__exit_bottom" and r.edge.target == "qc__entry_top"
     )
 
     # The final segment enters the TOP port from above the section boundary.
@@ -11039,7 +11043,7 @@ def test_refanned_trunk_stays_on_inflated_row_pitch():
     -- the fanned ``minimap2``/``cooler``, the hub ``yahs`` and the exit port
     -- collinear."""
     graph = _layout("genomeassembly_organellar.mmd")
-    trunk = ["scaffolding_minimap2", "yahs", "cooler", "scaffolding__exit_right_3"]
+    trunk = ["scaffolding_minimap2", "yahs", "cooler", "scaffolding__exit_right"]
     ys = [graph.stations[sid].y for sid in trunk]
     assert max(ys) - min(ys) < 1.0, dict(zip(trunk, ys))
 
@@ -11102,8 +11106,8 @@ def test_cross_row_top_entry_bundle_corners_are_concentric():
         values = dict(record.values.entries)
         edge = dict(values["edge"].values.entries)
         if (edge["source"], edge["target"]) == (
-            "__junction_8",
-            "merge_pt__entry_top_6",
+            "__junction_ingest__exit_right",
+            "merge_pt__entry_top",
         ):
             bundle.append((values["line_id"], values["points"], values["curve_radii"]))
     assert len(bundle) == 2, f"expected 2 lines, got {len(bundle)}"

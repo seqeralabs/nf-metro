@@ -65,7 +65,7 @@ def test_rna_bypass_descends_clear_of_realign() -> None:
         for rp in routes
         if rp.line_id == "rna"
         and rp.is_inter_section
-        and rp.edge.target == "reporting__entry_right_11"
+        and rp.edge.target == "reporting__entry_right"
     ]
     assert descents, "expected an inter-section rna route into reporting"
     for rp in descents:

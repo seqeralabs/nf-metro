@@ -4,7 +4,7 @@
     "status": "defensive"
   },
   "centrelines.py::or edge.target not in ctx.graph.ports::#1": {
-    "note": "The lane-change step declines a run whose target is not the port the connector is drawn to: a run into a merge ends where the convergence planner re-seats it, so spending a target runway there leaves a zero-length tail. tests/fixtures/hash_seed_determinism/seed_41.mmd reaches the arm (its __junction_33 hands lines into __merge_11 and __merge_15 a lane out, with room to step), but the sweep's corpus roots do not include tests/fixtures/hash_seed_determinism, so no swept fixture evaluates it.",
+    "note": "The lane-change step declines a run whose target is not the port the connector is drawn to: a run into a merge ends where the convergence planner re-seats it, so spending a target runway there leaves a zero-length tail. tests/fixtures/hash_seed_determinism/seed_41.mmd reaches the arm (its __junction_s11__exit_left hands lines into __merge_s12__entry_right__l0 and __merge_s12__entry_right__l4 a lane out, with room to step), but the sweep's corpus roots do not include tests/fixtures/hash_seed_determinism, so no swept fixture evaluates it.",
     "status": "needs-review"
   },
   "centrelines.py::or run_direction is None::#1": {
@@ -663,10 +663,6 @@
     "note": "Entry-runway trunk-row non-consumer bypass (#1293). Descent-clips-blocker fall-through: the join-biased diagonal cannot start past the furthest target-row non-consumer (a blocker within diagonal_run+tgt_min of the target). Corpus blockers sit far enough forward; defensive.",
     "status": "defensive"
   },
-  "tb_handlers.py::if abs(nearest_src - sp) < src_min + ctx.diagonal_run:::#1": {
-    "note": "Entry-runway 'too tight' return cannot fire for an LR/RL section: |nearest_src - entry_port_x| is floored at SECTION_X_PADDING (50px, the entry port sits at section.bbox_x = min(internal_station_x) - SECTION_X_PADDING), while src_min + diagonal_run = CURVE_RADIUS(10) + MIN_STRAIGHT_PORT(5) + DIAGONAL_RUN(30) = 45px. Since 50 >= 45 the guard is always False. A vertical section's flow-side entry reaches the same placement; no corpus fixture exercises the arm there either.",
-    "status": "defensive"
-  },
   "intra_handlers.py::if abs(tgt.x - src.x) >= COORD_TOLERANCE:::#1": {
     "note": "_route_near_zero_gap_straight: the straight-return arm needs a same-section, non-TB intra edge with |tgt.x - src.x| < COORD_TOLERANCE (1px) and non-zero dy. Layering assigns increasing X along edges, so the minimum |dx| reaching the intra-section shapes across the gate corpus is 50px (port spacing / off-track output lead), and TB same-track edges that could reach |dx|=0 are intercepted by _route_tb_internal before this handler. The generated map f8403881 (8k sample, aborts later) takes it. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
@@ -1296,7 +1292,7 @@
     "status": "defensive"
   },
   "convergences.py::if movable and abs(channel.x - reference) > COORD_TOLERANCE:::#1": {
-    "note": "The seat arm fuses a feeder's final port approach onto the merge trunk's target flank before the landing states the feeder's opening column. tests/fixtures/hash_seed_determinism/seed_15.mmd reaches it (__junction_27->__merge_11 climbs into s8__entry_right_17 16px beside the trunk's flank at x=780), but the sweep's corpus roots do not include tests/fixtures/hash_seed_determinism, and seed_15 aborts on unrelated guards, so no swept fixture evaluates it.",
+    "note": "The seat arm fuses a feeder's final port approach onto the merge trunk's target flank before the landing states the feeder's opening column. tests/fixtures/hash_seed_determinism/seed_15.mmd reaches it (__junction_s7__exit_left->__merge_s8__entry_right__l0 climbs into s8__entry_right 16px beside the trunk's flank at x=780), but the sweep's corpus roots do not include tests/fixtures/hash_seed_determinism, and seed_15 aborts on unrelated guards, so no swept fixture evaluates it.",
     "status": "needs-review"
   },
   "tb_handlers.py::if (late[0] - early[1]) * math.copysign(1.0, tp - sp) < room_for_two_turns:::#1": {
@@ -2062,5 +2058,9 @@
   "normalize.py::if not trunk_depths_contiguous(trunk_ys, n, step):::#1": {
     "note": "Witnessed only by `tests/data/gate_witnesses/f8400987.mmd` within the gate corpus (outside it, `tests/fixtures/hash_seed_determinism/seed_15.mmd` and `regressions/cohort_grant_beside_seated_runs.mmd` still reach it). Since main's #2192 source-row seat (`ordering.py`) merged under the lane plan, f8400987 no longer reaches it. Reachable; open until the #2192 merge conflicts (S6 on #2094) are resolved.",
     "status": "needs-review"
+  },
+  "intra_handlers.py::and abs(st.y - sy) < COORD_TOLERANCE_FINE::#1": {
+    "note": "Trunk-row entry bow (#1315). Exercised by tests/fixtures/regressions/entry_trunk_row_bow.mmd, which is kept out of the validate=True corpus and the gate-coverage corpus (it exercises the always-on render path only), so no clean corpus fixture takes this arm. The render-path invariant test test_entry_trunk_row_bow_clears_non_consumer covers the drawn detour.",
+    "status": "defensive"
   }
 }

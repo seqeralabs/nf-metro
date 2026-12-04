@@ -116,11 +116,11 @@ def test_bypass_descent_keeps_its_runway_into_the_entry_port() -> None:
     at the bottom.
     """
     graph, routes = _route(TOPOLOGIES / "merge_offrow_continuation.mmd")
-    port_x = graph.stations["sink__entry_left_3"].x
+    port_x = graph.stations["sink__entry_left"].x
     bypass = next(
         rp
         for rp in routes
-        if rp.edge.source == "above_src__exit_right_0" and rp.line_id == "bypass"
+        if rp.edge.source == "above_src__exit_right" and rp.line_id == "bypass"
     )
     descent_x = bypass.points[-2][0]
     assert port_x - descent_x >= CURVE_RADIUS - _RADIUS_TOL, (
@@ -141,7 +141,8 @@ def test_bypass_trunk_step_keeps_its_runway_off_the_source_leg() -> None:
     bypass = next(
         rp
         for rp in routes
-        if rp.edge.source == "__junction_10" and rp.edge.target == "annot__entry_left_9"
+        if rp.edge.source == "__junction_input__exit_right"
+        and rp.edge.target == "annot__entry_left"
     )
     source_leg_y, trunk_y = bypass.points[1][1], bypass.points[2][1]
     assert trunk_y - source_leg_y >= 2 * CURVE_RADIUS - _RADIUS_TOL, (
@@ -159,8 +160,8 @@ def test_bundle_lead_in_covers_the_widest_lane_arc() -> None:
     exit -- a lead sized to the base radius clamps both lanes to it.
     """
     graph, routes = _route(TOPOLOGIES / "lr_to_tb_top_two_lines.mmd")
-    exit_x = graph.stations["src_sec__exit_right_0"].x
-    drops = [rp for rp in routes if rp.edge.source == "src_sec__exit_right_0"]
+    exit_x = graph.stations["src_sec__exit_right"].x
+    drops = [rp for rp in routes if rp.edge.source == "src_sec__exit_right"]
     assert len(drops) == 2, "fixture must route two lines out of the RIGHT exit"
     widest = max(drops, key=lambda rp: rp.curve_radii[0])
     assert widest.curve_radii[0] == pytest.approx(

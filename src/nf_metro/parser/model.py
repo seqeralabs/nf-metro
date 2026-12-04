@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, ClassVar, Literal, TypedDict
@@ -12,12 +12,15 @@ from nf_metro.errors import NfMetroError, UnknownInactiveLineError
 from nf_metro.parser.provenance import LayoutProvenance
 
 if TYPE_CHECKING:
+    from nf_metro.edits.model import Edit
+    from nf_metro.layout.bypass_requests import SectionSeats
     from nf_metro.layout.fan_plans import FanPlanExecution, FanPlanQuery
     from nf_metro.layout.lane_plan import LanePlan
     from nf_metro.layout.pass_metrics import LayoutMetrics
     from nf_metro.layout.rail_mode import RailLay
     from nf_metro.layout.route_plan import FanPlan
     from nf_metro.parser.route_topology import (
+        ResolvedEdge,
         RouteResolutionTrace,
         RouteTopology,
         RouteTopologyQuery,
@@ -151,7 +154,10 @@ class MetroLine:
 
     id: str
     display_name: str
-    color: str
+    # The light colour the map pins this line to; ``None`` leaves the line to
+    # its theme's palette. ``dark_color`` is the authored dark value, or
+    # ``None`` to derive it from ``color`` against the theme's dark background.
+    color: str | None = None
     style: str = "solid"
     # Marked inactive by the ``%%metro line:`` directive's optional ``inactive``
     # field. A render greys such lines unless a caller override (the
@@ -161,6 +167,15 @@ class MetroLine:
     # Declaration order, which picks the line's colour from a theme's
     # ``line_colors``; layout may reorder ``MetroGraph.lines``, this never.
     palette_index: int = 0
+    dark_color: str | None = None
+    # The colours every line of the map pins, which generated palette extras
+    # steer clear of; kept current by ``MetroGraph.add_line``.
+    map_pins: tuple[str, ...] = ()
+
+    @property
+    def pinned(self) -> bool:
+        """Whether the map fixes this line's colour instead of the theme."""
+        return self.color is not None
 
 
 @dataclass(frozen=True)
@@ -199,6 +214,52 @@ def is_bypass_v(station_id: str) -> bool:
     the one place the prefix is interpreted.
     """
     return station_id.startswith(BYPASS_V_PREFIX)
+
+
+@dataclass(frozen=True, slots=True)
+class BypassRequest:
+    """An edge of one line that skips stations its line also runs through.
+
+    Whether the edge detours, and where, needs the section's tracks, so the
+    parser records the request and leaves the authored edge direct; the layout
+    resolves it once the skipped stations are seated.  ``skipped`` holds the
+    stations of the columns no other helper serves, and ``chain`` the helpers
+    the parser already routed the edge through, in flow order.  ``dead_ends``
+    holds the stations the edge passes where its line stops: a loop the edge
+    already rides runs on past them rather than rejoining through them.
+    """
+
+    source: str
+    target: str
+    line_id: str
+    section_id: str
+    skipped: frozenset[str]
+    chain: tuple[str, ...] = ()
+    dead_ends: frozenset[str] = frozenset()
+
+
+@dataclass
+class BypassRequestState:
+    """The helpers one layout pass resolved its bypass requests to."""
+
+    # Request helpers present in the graph.
+    helper_ids: set[str] = field(default_factory=set)
+    # Every request helper id any pass has made.
+    known_ids: set[str] = field(default_factory=set)
+    # Each section's seat record, decided at Stage 1.1.
+    seats: dict[str, SectionSeats] = field(default_factory=dict)
+    # Whether Stage 6.12 has seated the MARGIN helpers.
+    margin_seated: bool = False
+    # The graph's edges and trace before the pass resolved any request, and its
+    # edges after: the next pass restores the authored edges exactly when
+    # nothing else rewrote them in between.
+    authored_edges: list[Edge] | None = None
+    resolved_edges: list[Edge] | None = None
+    authored_trace: RouteResolutionTrace | None = None
+    # Each authored hop the pass rewrote, with the hops through its helpers.
+    replacements: dict[ResolvedEdge, tuple[ResolvedEdge, ...]] = field(
+        default_factory=dict
+    )
 
 
 CONVERGE_PREFIX = "__converge_"
@@ -371,6 +432,47 @@ class Port:
     y: float = 0.0
 
 
+# Synthetic node ids are built from the node's section, side, port and line,
+# so a hand edit addressed to one survives changes elsewhere in the source.
+# A section has at most one entry and one exit port per side, an exit port at
+# most one fork junction, and an entry port at most one merge junction per
+# line.
+
+FORK_JUNCTION_PREFIX = "__junction_"
+MERGE_JUNCTION_PREFIX = "__merge_"
+
+
+def section_port_id(section_id: str, side: PortSide, *, is_entry: bool) -> str:
+    """Return the id of *section_id*'s entry or exit port on *side*."""
+    kind = "entry" if is_entry else "exit"
+    return f"{section_id}__{kind}_{side.value}"
+
+
+def fork_junction_id(exit_port_id: str) -> str:
+    """Return the id of the junction where *exit_port_id*'s lines split."""
+    return f"{FORK_JUNCTION_PREFIX}{exit_port_id}"
+
+
+def merge_junction_id(entry_port_id: str, line_id: str) -> str:
+    """Return the id of the junction where *line_id* merges into *entry_port_id*."""
+    return f"{MERGE_JUNCTION_PREFIX}{entry_port_id}__{line_id}"
+
+
+def converge_junction_id(terminus_id: str, step: int) -> str:
+    """Return the id of the *step*-th convergence in front of *terminus_id*."""
+    return f"{CONVERGE_PREFIX}{terminus_id}_{step}"
+
+
+def unique_node_id(base: str, taken: Container[str]) -> str:
+    """Return *base*, or *base* with the first free ``_n`` suffix if taken."""
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}_{n}" in taken:
+        n += 1
+    return f"{base}_{n}"
+
+
 @dataclass
 class Section:
     """A first-class visual grouping of stations (subgraph).
@@ -533,6 +635,12 @@ class MetroGraph:
         default=None, compare=False, repr=False
     )
     _lane_plan: LanePlan | None = field(default=None, compare=False, repr=False)
+    bypass_requests: tuple[BypassRequest, ...] = field(
+        default=(), compare=False, repr=False
+    )
+    _bypass_request_state: BypassRequestState = field(
+        default_factory=BypassRequestState, compare=False, repr=False
+    )
     groups: list[StationGroup] = field(default_factory=list)
     grid_overrides: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
     layout_provenance: LayoutProvenance = field(
@@ -659,6 +767,9 @@ class MetroGraph:
         "logo_path_dark",
     )
     source_dir: str = ""
+    # Hand edits from a %%metro edits: line, applied over the finished render
+    # plan unless the caller passes its own (nf_metro.edits).
+    hand_edits: tuple[Edit, ...] = ()
     # Output paths from %%metro output:, exactly as written, each paired with
     # the per-output render overrides declared after its `|` (empty for a bare
     # path). Consumed only by the CLI's job planning, which resolves each path
@@ -826,6 +937,15 @@ class MetroGraph:
         known = self.lines.get(line.id)
         line.palette_index = known.palette_index if known else len(self.lines)
         self.lines[line.id] = line
+        pins = tuple(
+            c
+            for peer in self.lines.values()
+            if peer.color is not None
+            for c in (peer.color, peer.dark_color)
+            if c is not None
+        )
+        for peer in self.lines.values():
+            peer.map_pins = pins
 
     def default_inactive_line_ids(self) -> frozenset[str]:
         """Line IDs the map declares inactive via the ``line:`` directive.

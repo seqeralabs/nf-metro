@@ -287,6 +287,10 @@ pass:
   an exit on that bundle's settled Y while it still lines up with it.
 - `graph._consumers_grid_snapped` - set right after the Stage 6.4 snap; the
   Stage 6.6 off-track reanchor carries its own always-on guard on it.
+- `graph._bypass_request_state` - the request-helper seat record, written by
+  Stage 1.1 and read through `bypass_requests.section_seats`, which raises
+  `HelperSeatsUndecided` for a section with requests whose Stage 1.1 has not
+  run in the pass (see "Bypass-request helpers").
 
 The remaining channels tolerate an unwritten value by design (their read sites
 fall back to live geometry or a `None`/empty default), so they are documented in
@@ -351,6 +355,118 @@ runtime check either:
   reads the same flag, passing `include_deferred_final` and forcing strict
   judgement so those guards run on the geometry the renderer is handed.
 
+## Bypass-request helpers
+
+A bypass request (`graph.bypass_requests`, recorded by the parser) is an edge of
+one line that skips stations its line also runs through.  Stage 1.1
+(`resolve_section_bypass_requests`, `bypass_requests.py`) decides, on the
+section's tracks, whether each request detours and, where it does, routes it
+through a chain of hidden `__bypass_` helpers, one per skipped column.
+
+**The seat record.**  Each helper's seat is decided there, once per layout pass,
+as an immutable `HelperSeat` (held per section in a `SectionSeats` on
+`graph._bypass_request_state.seats`): its column anchor (the station it skips,
+whose column it sits in), its lane anchor (the station whose row its lane is
+offset from), and its signed cross-axis `slots` (at most one lane).  A lane is
+one whole row of the grid the section is drawn on (`seat_position`): the Stage
+1.2 row-group pitch for a section in a shared row grid, else the section's
+Stage 1.1 lane pitch, so a helper never sits a fraction of a row off the rows
+its section's stations take.  The lane is decided against every column the
+chain crosses: when a station (a skipped station or another line's parser
+helper among them) or a run holds it in any of them, the stations from the
+lane outward are moved one lane further out first, so the seat is free by
+construction.  `section_seats` raises `HelperSeatsUndecided` for
+a section whose Stage 1.1 has not run in the pass; `withdraw_bypass_requests`
+drops the record with the helpers at the start of every pass, so each pass
+decides afresh.
+
+**Side.**  A loop stacks on its anchor's side that line priority gives it
+against the lines staying on the anchor.  When no such line orders it, a loop
+in a horizontal-flow section passes the stations it skips from outside: on
+the side where its anchor is the outermost of them.
+
+**Kind, decided once on tracks.**
+- `ROW`: the helper's track lies strictly between the tracks of the section's
+  stations (not ports, not off-track, not request helpers; a parser helper
+  counts).  Its lane is a row other content contends for, so it is an ordinary
+  station from Stage 1.1 on: it joins the subgraph, `graph.stations` and the
+  edges there, and every stage moves it like any station.  Three rules are
+  keyed on it: in the Stage 1.1 collision pass it and its lane anchor keep
+  their planned slots unless other stations of their cell group lie on both
+  sides, it rides the Stage 1.2 row grid without making its layer
+  multi-station (`row_helpers`), and Stage 6.7
+  (`_recenter_full_bundle_columns`) re-fans no column of its section, whose
+  rows Stage 1.1 seated with the loop's lane among them.
+- `MARGIN`: the helper's track lies beyond them.  It is no station during
+  layout: absent from the subgraph, `graph.stations`, the section's
+  `station_ids`, the edges and the canonical trace, which keep the authored
+  edge.  The stages that need the loop read the record instead:
+  - Stage 1.1 fork/join room (`_compute_fork_join_gaps` over
+    `margin_loop_view`): the line leaves the trunk onto the loop's lane and
+    back, so its diagonals get the room a branch would.  A helper with no
+    slots (`lane_changing_helpers`), seated on its lane anchor's own lane,
+    leaves no lane, so it gets none.
+  - Stage 1.1 TB/BT label room (`_adjust_tb_labels`): the loop's lane counts in
+    the lane-axis extent the side labels clear.
+  - Stage 3.1 port anchoring (`_find_connected_internal_coord`) skips an edge
+    that reaches its port through a loop; Stage 3.1's fan-in test
+    (`_find_downstream_bundle_y`), the Stage 4.4 exit snap and the Stage 5.5
+    fan-in test count such a feed as arriving from the loop's lane row.
+  - Exit carriers (`_in_section_exit_carriers`, read at Stage 4.8a and by
+    `flow_exit_carrier_anchor`): a feed through a loop counts as its lane
+    anchor.
+  - Stage 6.7 (`_recenter_full_bundle_columns`): a column anchor with a
+    MARGIN loop holds its seated order.
+  - The box sizers (`_predict_section_content_bottom`,
+    `_section_content_hug_top`, `_section_band_is_empty`): the loop's lane,
+    its lines' reach on that lane (their offsets on the lane anchor's row) and
+    the curve clearance lie inside the box.
+  - The Stage 4.7 and 5.3 row flushes (`row_flush_tops`): a box a loop holds
+    above its content stands in its row's header line at the top its content
+    alone would take, so the flush neither lifts a row-mate to the loop's band
+    nor undoes the Stage 6.15a hug that lowers a row-mate's empty band below it.
+    Every flush runs before the seal, so that content top reads no lanes.
+
+**Entry runway.**  A loop of either kind that leaves a flow-side entry port
+(`loop_departures`) turns off the port's lane before the station it passes, so
+Stage 1.1's entry-side room owners (`_adjust_tb_entry_shifts`,
+`_adjust_lr_entry_inset`), after their own terms, stand that station's column a
+port straight, a diagonal and a station flat inside the box edge the port sits
+on (`_reserve_loop_entry_runway`).
+
+**Materialisation.**  `seat_margin_helpers` runs once per pass at the close
+of Stage 6.12, after the last stage that moves a station within its row and
+before the Stage 6.12 snap and the lane-plan seal.  Each MARGIN helper takes
+the column anchor's flow coordinate and its lane anchor's cross coordinate
+plus its `slots` in lanes, joins `graph.stations` and its section, and the
+edges and trace are rewritten through it; a seat that holds another station
+of its section raises `HelperSeatTaken`.  From then on every request helper is
+in `request_helper_ids(graph)`, and the lane plan, routing, labels and the
+guards read the same stations whatever their kind.  No stage reads lanes
+before the seal, so no reader sees a loop's lanes without its helpers.
+
+**Topology legs.**  Every request helper, ROW at Stage 1.1 and MARGIN at Stage
+6.12, enters the canonical trace's `request_helper_ids` as it is spliced in,
+and the route topology query reads each run through them as the one authored
+hop it subdivides.  The route-plan scaffold is built at the start of the pass,
+with no request helper in the graph, so its leg ranks and the topology's agree
+by construction.
+
+**Dead ends a loop passes.**  The parser records on a request the stations its
+edge passes where its line stops (`BypassRequest.dead_ends`: the line arrives
+and runs nowhere from there).  Such a station is a column of the edge's chain
+only once the edge rides a loop: its parser chain, or a skipped column its leg
+strikes on the section's tracks.  The branch then stays on the loop past it
+instead of rejoining the line's slot through its marker, and the branch that
+ends there rises from the loop into it.  An edge riding no loop leaves its dead
+ends alone.
+
+**One slot round a loop.**  A helper is no station its line stops at, so it has
+no slot of its own.  A line riding a loop belongs on the slot it holds at the
+loop's source (the visible station the run through the helpers leaves from),
+and so does a single-line exit port the loop alone feeds.  No lane-plan rule
+binds them, so the plan can seat a loop off its source's slot.
+
 ## Stage overview
 
 The pipeline groups into six stages aligned with the coord-regime
@@ -386,7 +502,9 @@ in pipeline order.
   `bbox_x/y/w/h` reflect the local content extent, and `Section.lane_ends`
   holds the lines pinned to an end of the section's lane order (read by the
   lane plan, see "Lane plan record"), and `Section.lane_end_seeds` maps each
-  such line to the contenders that set its pin.
+  such line to the contenders that set its pin.  The section's request-helper
+  seats are decided (see "Bypass-request helpers"): ROW helpers are stations
+  of the subgraph and the graph, MARGIN helpers are in neither.
 - **Invariants preserved**: Ports (`is_port=True`) are not positioned.
   Inter-section edges in `graph.edges` are untouched. Junctions are not
   positioned.
