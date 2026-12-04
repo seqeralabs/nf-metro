@@ -1888,6 +1888,9 @@ def _content_coords(work: _Working, *, high: bool) -> tuple[list[float], list[fl
     if work.plan.show_legend:
         xs.append(work.legend_xy[0] + (work.plan.legend_w if high else 0.0))
         ys.append(work.legend_xy[1] + (work.plan.legend_h if high else 0.0))
+    for block in work.plan.text_blocks:
+        xs.append(block.x + (block.w if high else 0.0))
+        ys.append(block.y + (block.h if high else 0.0))
     return xs, ys
 
 

@@ -2536,3 +2536,37 @@ test("mobile switches between full-height source and preview views", async () =>
   expect(sizes[1]).toBeLessThanOrEqual(sizes[0]);
   await page.setViewportSize({ width: 1280, height: 720 });
 });
+
+test("a text box is placed, typed on the canvas, styled and deleted", async () => {
+  await loadEditMap();
+  await page.locator("#btn-add-text").click();
+  const box = await page.locator("#preview svg").first().boundingBox();
+  const x = box.x + box.width * 0.2;
+  const y = box.y + box.height * 0.85;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 120, y, { steps: 5 });
+  await page.mouse.up();
+
+  const area = page.locator(".nfm-inline-text");
+  await expect(area).toBeFocused();
+  await page.keyboard.type("Hello <map>");
+  await page.keyboard.press("Escape");
+  await expect(area).toHaveCount(0);
+  await expect
+    .poll(getValue)
+    .toMatch(/%%metro text: text1 \| [\d.,-]+ \| Hello <map>\n/);
+  await renderIdle();
+  await expect(page.locator('#preview [data-text-id="text1"]')).toContainText(
+    "<map>",
+  );
+
+  await expect(page.locator("#prop-kind")).toHaveText("text");
+  await page.locator("#prop-body .prop-bold").click();
+  await expect
+    .poll(getValue)
+    .toMatch(/%%metro text: text1 \| [\d.,-]+ bold \|/);
+
+  await page.getByRole("button", { name: "Delete text" }).click();
+  await expect.poll(getValue).not.toContain("%%metro text:");
+});

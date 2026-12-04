@@ -158,6 +158,7 @@ from nf_metro.parser.model import (
     Station,
 )
 from nf_metro.render.bridges import BridgeBreak, compute_bridges
+from nf_metro.render.canvas_text import draw_texts, layout_texts
 from nf_metro.render.constants import (
     DEBUG_DIAMOND_RADIUS,
     DEBUG_ENTRY_PORT_COLOR,
@@ -2503,6 +2504,11 @@ def _build_render_plan_scaled(
         max_x = max(max_x, legend_x + legend_w)
         max_y = max(max_y, legend_y + legend_h)
 
+    text_blocks = layout_texts(graph.texts, theme)
+    for block in text_blocks:
+        max_x = max(max_x, block.x + block.w)
+        max_y = max(max_y, block.y + block.h)
+
     # Standalone logo positioning (only when no legend to embed it in)
     positive_fan = frozenset(tb_positive_fan_sections(graph))
     directional_chevrons = (
@@ -2728,6 +2734,7 @@ def _build_render_plan_scaled(
         draws_standalone_title=published_geometry.draws_standalone_title,
         inactive_line_ids=inactive_line_ids,
         directional_chevrons=directional_chevrons,
+        text_blocks=text_blocks,
     ), route_plan
 
 
@@ -2971,6 +2978,8 @@ def _emit_render_plan(
             ),
             logo_size=legend_logo_size,
         )
+
+    draw_texts(d, plan.text_blocks, theme, chrome_css)
 
     # Attribution watermark
     watermark_x_inset = _watermark_x_inset(bare, padding)
