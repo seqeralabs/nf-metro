@@ -15,6 +15,34 @@ history.
 
 ## [Unreleased]
 
+### Added
+
+- `%%metro legend_layout: horizontal` (`--legend-layout`) lays the legend
+  entries, marker key included, out in rows that wrap at the map's width.
+- `%%metro legend_width:` and `legend_height:` (`--legend-width`,
+  `--legend-height`) size the legend box, and its entries flow to fit: rows
+  fill to the width, columns to the height. A size too small grows to fit.
+- `%%metro legend_align: left|right|center|between|evenly` (`--legend-align`)
+  places the legend entries in the box; `right` puts each swatch after its
+  label.
+- A horizontal legend packs each row at its entries' own widths, so a row
+  wraps only when they do not fit.
+- `%%metro legend_logo: left|top|right|bottom` (`--legend-logo`) sets the
+  side of the legend entries the logo sits on.
+- `%%metro logo_position:` (`--logo-position`) takes the logo out of the
+  legend: `title` puts it beside the title, and a `legend:` keyword, offset or
+  `x,y` gives it its own place, clear of the sections and the legend.
+- Free edit: resize the legend by its edge and corner handles, or with the
+  width and height in its panel (`legend_size`).
+- Free edit: drag a standalone logo (`move_logo`), and resize the logo by its
+  corner handles (`logo_scale`), in the legend or on its own. A title logo
+  moved out of the title band takes its space with it, so Fit canvas fits
+  tightly.
+- Playground: clicking the legend or the logo in Free edit opens a panel with
+  every legend and logo option, including adding, changing or removing the
+  logo image. The Logo button opens it; Map settings no longer has logo
+  controls.
+
 ---
 
 ## [3.3.0] — 2026-12-03

@@ -17,10 +17,12 @@ from typing import Literal
 from nf_metro.options import (
     INVALID,
     LAYOUT_OPTIONS,
+    LEGEND_POSITIONS,
     MODES,
     LayoutOption,
     coerce,
     is_line_order,
+    parse_placement,
 )
 from nf_metro.parser.grammar import (
     _IDENTIFIER_CHARSET,
@@ -572,20 +574,6 @@ def _parse_grid_directive(value: str, graph: MetroGraph) -> None:
         graph.cell_packs[col, row] = member_ids
 
 
-_LEGEND_KEYWORDS = ("bl", "br", "tl", "tr", "bottom", "right", "none")
-
-
-def _parse_xy(text: str) -> tuple[float, float] | None:
-    """Parse a ``x,y`` pair into floats, or None if it is not a number pair."""
-    if "," not in text:
-        return None
-    x_str, _, y_str = text.partition(",")
-    try:
-        return (float(x_str.strip()), float(y_str.strip()))
-    except ValueError:
-        return None
-
-
 def apply_legend_directive(value: str, graph: MetroGraph) -> None:
     """Parse the %%metro legend: directive positioning the legend+logo block.
 
@@ -597,48 +585,16 @@ def apply_legend_directive(value: str, graph: MetroGraph) -> None:
         legend: <keyword> | <dx>,<dy>  nudge the keyword anchor by an offset
         legend: <x>,<y>                absolute top-left coordinates
     """
-    # Reset modifiers so a re-declared directive starts clean.
-    graph.legend_anchor = "content"
-    graph.legend_offset = None
-    graph.legend_at = None
-
-    head, sep, qualifier = value.partition("|")
-    head = head.strip().lower()
-    qualifier = qualifier.strip().lower()
-
-    coords = _parse_xy(head)
-    if coords is not None:
-        graph.legend_at = coords
-        graph.legend_position = "free"
-        if sep:
-            _warn_directive(
-                "legend",
-                f"qualifier {qualifier!r} ignored with absolute coordinates",
-            )
-        return
-
-    if head not in _LEGEND_KEYWORDS:
-        _warn_directive(
+    placement = parse_placement(value, LEGEND_POSITIONS)
+    if placement is None:
+        _warn_malformed(
             "legend",
-            f"unknown position {head!r}; expected one of "
-            f"{'/'.join(_LEGEND_KEYWORDS)} or 'x,y'. Ignoring",
+            value,
+            f"one of {'/'.join(LEGEND_POSITIONS)} with an optional '| canvas' "
+            "or '| dx,dy', or 'x,y'",
         )
         return
-    graph.legend_position = head
-
-    if not qualifier:
-        return
-    if qualifier == "canvas":
-        graph.legend_anchor = "canvas"
-        return
-    offset = _parse_xy(qualifier)
-    if offset is not None:
-        graph.legend_offset = offset
-    else:
-        _warn_directive(
-            "legend",
-            f"unknown qualifier {qualifier!r}; expected 'canvas' or 'dx,dy'. Ignoring",
-        )
+    graph.legend_placement = placement
 
 
 def _parse_group_directive(value: str, graph: MetroGraph) -> None:

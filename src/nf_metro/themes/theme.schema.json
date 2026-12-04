@@ -323,6 +323,22 @@
           "type": "number",
           "minimum": 0
         },
+        "legend_logo": {
+          "description": "Side of the legend entries the logo sits on.",
+          "enum": [
+            "left",
+            "top",
+            "right",
+            "bottom"
+          ]
+        },
+        "legend_layout": {
+          "description": "Stack the legend entries, or lay them out in rows.",
+          "enum": [
+            "vertical",
+            "horizontal"
+          ]
+        },
         "directional": {
           "description": "Draw chevrons showing each route's flow direction.",
           "type": "boolean"

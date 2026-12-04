@@ -126,6 +126,19 @@ gallery:
       the embedded logo. The directive also supports `| dx,dy` offsets and absolute `x,y` placement;
       the block auto-avoids sections and routes. The QC line shows a downward cross-column feeder
       dropping straight into its consumer section."
+  - id: legend_layout
+    source_dir: examples
+    category: Feature Showcase
+    description:
+      "Demonstrates `%%metro legend_layout: horizontal`: the legend entries run in a row
+      across the bottom of the map, wrapping at its width. `%%metro legend_logo: left` puts the
+      logo beside them and `%%metro logo_scale:` enlarges it."
+  - id: logo_position
+    source_dir: examples
+    category: Feature Showcase
+    description:
+      "Demonstrates `%%metro logo_position: br`: the logo leaves the legend and takes its
+      own corner, clear of the sections and the legend, in the same grammar as `%%metro legend:`."
   - id: legend_combo
     source_dir: examples
     category: Feature Showcase

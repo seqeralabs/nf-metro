@@ -56,6 +56,9 @@ LOGO_SCALE_FACTOR: float = 0.95
 LOGO_GAP: float = 12.0
 """Gap between logo and line entries in legend."""
 
+LEGEND_COLUMN_GAP: float = 24.0
+"""Gap between the columns of a horizontal legend."""
+
 LEGEND_BORDER_RADIUS: int = 6
 """Corner radius for legend background rectangle."""
 

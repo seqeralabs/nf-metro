@@ -140,7 +140,9 @@ from nf_metro.layout.routing.system_emission import (
     validate_published_route_attribution,
 )
 from nf_metro.layout.settlement_demand import BoundaryClearanceDemand
+from nf_metro.layout.title_band import logo_site
 from nf_metro.manifest import manifest_metadata_svg, node_data_attrs
+from nf_metro.options import LogoSite, Placement
 from nf_metro.parser.model import (
     ICON_TYPE_DIR,
     ICON_TYPE_FILE,
@@ -457,107 +459,137 @@ def _position_legend(
     logo_in_legend: bool,
     logo_w: float,
     logo_h: float,
-    legend_position: str,
+    placement: Placement,
     routes: list[RoutedPath],
     header_placements: dict[str, SectionHeaderPlacement],
     content_origin: tuple[float, float],
+    wrap: float | None = None,
 ) -> tuple[float, float, float, float, bool]:
     """Compute legend position and dimensions.
 
-    Returns (legend_x, legend_y, legend_w, legend_h, show_legend).
+    Returns (legend_x, legend_y, legend_w, legend_h, show_legend). ``wrap`` is
+    the width a horizontal legend's rows wrap at.
 
     ``content_origin`` is the top-left corner of the drawn content
     (:func:`_content_origin`), which a content-framed keyword anchors against.
 
-    ``legend_position`` is passed in because callers may override it per render
-    (only ``"none"`` is overridden in practice); the placement modifiers
-    (``legend_anchor``/``legend_offset``/``legend_at``) are read from ``graph``.
-
-    A casual corner keyword auto-relocates to the bottom-left when it would
-    overlap a section or a routed line. An explicit pin (canvas anchor, offset,
-    or absolute coordinates) is honoured as placed, but warns on overlap.
+    ``placement`` is passed in because callers may override it per render
+    (only to ``"none"`` in practice).
     """
     legend_logo_size = (logo_w, logo_h) if logo_in_legend else None
     legend_w, legend_h = compute_legend_dimensions(
-        graph, theme, logo_size=legend_logo_size
+        graph, theme, logo_size=legend_logo_size, wrap=wrap
     )
-    show_legend = legend_position != "none" and legend_w > 0
-    legend_x = 0.0
-    legend_y = 0.0
-
+    show_legend = placement.position != "none" and legend_w > 0
     if not show_legend:
-        return legend_x, legend_y, legend_w, legend_h, show_legend
+        return 0.0, 0.0, legend_w, legend_h, show_legend
+    legend_x, legend_y = _place_block(
+        "legend",
+        placement,
+        legend_w,
+        legend_h,
+        graph,
+        max_x,
+        max_y,
+        padding,
+        routes,
+        header_placements,
+        content_origin,
+    )
+    return legend_x, legend_y, legend_w, legend_h, show_legend
 
-    # Absolute placement (legend: x,y) pins the block top-left exactly.
-    if graph.legend_at is not None:
-        legend_x, legend_y = graph.legend_at
-        if _legend_overlaps_content(
-            legend_x, legend_y, legend_w, legend_h, graph, routes, header_placements
-        ):
+
+def _place_block(
+    name: str,
+    placement: Placement,
+    block_w: float,
+    block_h: float,
+    graph: MetroGraph,
+    max_x: float,
+    max_y: float,
+    padding: float,
+    routes: list[RoutedPath],
+    header_placements: dict[str, SectionHeaderPlacement],
+    content_origin: tuple[float, float],
+    avoid: Sequence[tuple[float, float, float, float]] = (),
+) -> tuple[float, float]:
+    """Top-left of a legend-style block (the legend, or a standalone logo).
+
+    A casual corner keyword auto-relocates to the bottom-left when it would
+    overlap a section, a routed line or an ``avoid`` box. An explicit pin
+    (canvas anchor, offset, or absolute coordinates) is honoured as placed,
+    but warns on overlap.
+    """
+
+    def overlaps(bx: float, by: float) -> bool:
+        return _legend_overlaps_content(
+            bx, by, block_w, block_h, graph, routes, header_placements
+        ) or any(
+            bx < ax + aw and ax < bx + block_w and by < ay + ah and ay < by + block_h
+            for ax, ay, aw, ah in avoid
+        )
+
+    if placement.at is not None:
+        block_x, block_y = placement.at
+        if overlaps(block_x, block_y):
             warnings.warn(
-                f"legend placed at {graph.legend_at} overlaps a section or route.",
+                f"{name} placed at {placement.at} overlaps a section or route.",
                 category=LayoutGeometryWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
-        return legend_x, legend_y, legend_w, legend_h, show_legend
+        return block_x, block_y
 
-    pos = legend_position
+    pos = placement.position
     gap = LEGEND_GAP
     inset = LEGEND_INSET
     content_left, content_top = content_origin
+    block_x = 0.0
+    block_y = 0.0
 
     # Frame the keyword anchor against the drawn content (default) or the canvas
     # margin. The canvas frame lets a corner fill the empty drawing margin.
-    if graph.legend_anchor == "canvas":
+    if placement.anchor == "canvas":
         left, top = padding, padding
     else:
         left, top = content_left, content_top
     right, bottom = max_x, max_y
 
     if pos == "bl":
-        legend_x = left
-        legend_y = bottom - legend_h
+        block_x = left
+        block_y = bottom - block_h
     elif pos == "br":
-        legend_x = right - legend_w - inset
-        legend_y = bottom - legend_h - inset
+        block_x = right - block_w - inset
+        block_y = bottom - block_h - inset
     elif pos == "tl":
-        legend_x = left + inset
-        legend_y = top + inset
+        block_x = left + inset
+        block_y = top + inset
     elif pos == "tr":
-        legend_x = right - legend_w - inset
-        legend_y = top + inset
+        block_x = right - block_w - inset
+        block_y = top + inset
     elif pos == "bottom":
-        legend_x = left
-        legend_y = bottom + gap
+        block_x = left
+        block_y = bottom + gap
     elif pos == "right":
-        legend_x = right + gap
-        legend_y = top
+        block_x = right + gap
+        block_y = top
 
-    # An explicit pin (canvas anchor or offset) means the author placed the
-    # block deliberately, so don't auto-relocate it; warn instead if it
-    # overlaps. A casual corner keyword relocates to the bottom-left when it
-    # would overlap a section or a routed line.
-    explicit_pin = graph.legend_anchor == "canvas" or graph.legend_offset is not None
-    if graph.legend_offset is not None:
-        legend_x += graph.legend_offset[0]
-        legend_y += graph.legend_offset[1]
+    explicit_pin = placement.anchor == "canvas" or placement.offset is not None
+    if placement.offset is not None:
+        block_x += placement.offset[0]
+        block_y += placement.offset[1]
 
     if explicit_pin:
-        if _legend_overlaps_content(
-            legend_x, legend_y, legend_w, legend_h, graph, routes, header_placements
-        ):
+        if overlaps(block_x, block_y):
             warnings.warn(
-                f"legend pinned at '{pos}' overlaps a section or route.",
+                f"{name} pinned at '{pos}' overlaps a section or route.",
                 category=LayoutGeometryWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
-    elif pos not in ("bottom", "right") and _legend_overlaps_content(
-        legend_x, legend_y, legend_w, legend_h, graph, routes, header_placements
-    ):
-        legend_x = content_left
-        legend_y = max_y + gap
+    elif pos not in ("bottom", "right") and overlaps(block_x, block_y):
+        block_x = content_left
+        block_y = max_y + gap
 
-    return legend_x, legend_y, legend_w, legend_h, show_legend
+    return block_x, block_y
 
 
 def _terminus_stacked_pad(theme: Theme, has_stacked: bool) -> float:
@@ -709,8 +741,8 @@ def render_svg(
     ``width``, ``height``, and ``animate`` fall back to the graph's fields
     (set by directive or CLI flag) when left unset.
 
-    If ``legend_position`` is given it overrides ``graph.legend_position``
-    for this render only, without mutating the graph.
+    If ``legend_position`` is given it replaces ``graph.legend_placement``
+    with that bare keyword for this render only, without mutating the graph.
 
     If ``responsive`` is True the root ``<svg>`` element omits fixed
     ``width``/``height`` attributes and adds
@@ -839,7 +871,7 @@ class _FinalPublishedGeometry(FinalCanvasGeometry):
     legend_h: float
     show_legend: bool
     show_logo: bool
-    logo_in_legend: bool
+    logo_site: LogoSite
     adaptive_logo: bool
     effective_logo: str
     resolved_logo_light: str
@@ -851,6 +883,7 @@ class _FinalPublishedGeometry(FinalCanvasGeometry):
     title_x: float
     title_y: float
     legend_logo_size: tuple[float, float] | None
+    legend_wrap: float | None
     manifest: Mapping[str, object] | None
     debug: bool
     chrome_css: bool
@@ -882,7 +915,7 @@ _FINAL_RENDER_PLAN_FINGERPRINT_SOURCES = {
     "legend_h": "published.legend_h",
     "show_legend": "published.show_legend",
     "show_logo": "published.show_logo",
-    "logo_in_legend": "published.logo_in_legend",
+    "logo_site": "published.logo_site",
     "adaptive_logo": "published.adaptive_logo",
     "effective_logo": "published.effective_logo",
     "resolved_logo_light": "published.resolved_logo_light",
@@ -894,6 +927,7 @@ _FINAL_RENDER_PLAN_FINGERPRINT_SOURCES = {
     "title_x": "published.title_x",
     "title_y": "published.title_y",
     "legend_logo_size": "published.legend_logo_size",
+    "legend_wrap": "published.legend_wrap",
     "manifest": "published.manifest",
     "debug": "published.debug",
     "chrome_css": "published.chrome_css",
@@ -2366,8 +2400,10 @@ def _build_render_plan_scaled(
     inactive_line_ids: frozenset[str] = frozenset(),
 ) -> tuple[RenderPlan, RoutePlan]:
     """Finish render geometry on a private graph copy and freeze the result."""
-    effective_legend_position = (
-        legend_position if legend_position is not None else source_graph.legend_position
+    legend_placement = (
+        source_graph.legend_placement
+        if legend_position is None
+        else Placement(legend_position)
     )
 
     offset_step = graph_offset_step(source_graph, theme.line_width)
@@ -2476,34 +2512,65 @@ def _build_render_plan_scaled(
         else ""
     )
 
-    logo_in_legend = show_logo and effective_legend_position != "none"
-    legend_logo_size = (logo_w, logo_h) if logo_in_legend else None
+    site = logo_site(
+        graph,
+        show_logo=show_logo,
+        legend_drawn=legend_placement.position != "none",
+        draws_chrome=not bare,
+    )
+    legend_logo_size = (logo_w, logo_h) if site == "legend" else None
 
     # Whether this render draws the map title as standalone chrome: the one
     # predicate that both the canvas-sizing term and the title-draw block read,
     # so the two cannot drift and reintroduce a clipped or unmeasured title.
     draws_standalone_title = not bare and bool(graph.title)
 
+    content_origin = _content_origin(graph, route_polylines, debug, padding=padding)
+    legend_wrap = (
+        max_x - content_origin[0] if graph.legend_layout == "horizontal" else None
+    )
     legend_x, legend_y, legend_w, legend_h, show_legend = _position_legend(
         graph,
         theme,
         max_x,
         max_y,
         padding,
-        logo_in_legend,
+        site == "legend",
         logo_w,
         logo_h,
-        effective_legend_position,
+        legend_placement,
         routes,
         header_placements,
-        _content_origin(graph, route_polylines, debug, padding=padding),
+        content_origin,
+        legend_wrap,
     )
 
     if show_legend:
         max_x = max(max_x, legend_x + legend_w)
         max_y = max(max_y, legend_y + legend_h)
 
-    # Standalone logo positioning (only when no legend to embed it in)
+    logo_x = 0.0
+    logo_y = 0.0
+    if site == "placed":
+        logo_w *= graph.logo_scale
+        logo_h *= graph.logo_scale
+        logo_x, logo_y = _place_block(
+            "logo",
+            graph.logo_position,
+            logo_w,
+            logo_h,
+            graph,
+            max_x,
+            max_y,
+            padding,
+            routes,
+            header_placements,
+            content_origin,
+            avoid=[(legend_x, legend_y, legend_w, legend_h)] if show_legend else (),
+        )
+        max_x = max(max_x, logo_x + logo_w)
+        max_y = max(max_y, logo_y + logo_h)
+
     positive_fan = frozenset(tb_positive_fan_sections(graph))
     directional_chevrons = (
         compute_directional_chevrons(
@@ -2528,15 +2595,20 @@ def _build_render_plan_scaled(
         labels=labels,
         header_placements=header_placements,
         group_bands=group_bands,
-        legend_left=legend_x if show_legend else None,
+        legend_left=min(
+            (
+                x
+                for x, shown in ((legend_x, show_legend), (logo_x, site == "placed"))
+                if shown
+            ),
+            default=None,
+        ),
         caption_left=_watermark_x_inset(bare, padding) if graph.caption else None,
         debug=debug,
     )
     block_left = padding if block_left is None else max(block_left, 0.0)
-    logo_x = 0.0
-    logo_y = 0.0
     standalone_logo_box: tuple[float, float, float, float] | None = None
-    if show_logo and not show_legend:
+    if site == "title":
         logo_w *= graph.logo_scale
         logo_h *= graph.logo_scale
         logo_x = block_left
@@ -2623,7 +2695,7 @@ def _build_render_plan_scaled(
         legend_h=legend_h,
         show_legend=show_legend,
         show_logo=show_logo,
-        logo_in_legend=logo_in_legend,
+        logo_site=site,
         adaptive_logo=adaptive_logo,
         effective_logo=effective_logo,
         resolved_logo_light=resolved_logo_light,
@@ -2635,6 +2707,7 @@ def _build_render_plan_scaled(
         title_x=title_x,
         title_y=title_y,
         legend_logo_size=legend_logo_size,
+        legend_wrap=legend_wrap,
         manifest=manifest,
         debug=debug,
         chrome_css=chrome_css,
@@ -2705,7 +2778,7 @@ def _build_render_plan_scaled(
         legend_h=published_geometry.legend_h,
         show_legend=published_geometry.show_legend,
         show_logo=published_geometry.show_logo,
-        logo_in_legend=published_geometry.logo_in_legend,
+        logo_site=published_geometry.logo_site,
         adaptive_logo=published_geometry.adaptive_logo,
         effective_logo=published_geometry.effective_logo,
         resolved_logo_light=published_geometry.resolved_logo_light,
@@ -2717,6 +2790,7 @@ def _build_render_plan_scaled(
         title_x=published_geometry.title_x,
         title_y=published_geometry.title_y,
         legend_logo_size=published_geometry.legend_logo_size,
+        legend_wrap=published_geometry.legend_wrap,
         manifest=(
             freeze_render_value(published_geometry.manifest)
             if published_geometry.manifest is not None
@@ -2799,8 +2873,7 @@ def _emit_render_plan(
     padding = plan.padding
     legend_x, legend_y = plan.legend_x, plan.legend_y
     show_legend = plan.show_legend
-    show_logo = plan.show_logo
-    logo_in_legend = plan.logo_in_legend
+    logo_in_legend = plan.logo_site == "legend"
     adaptive_logo = plan.adaptive_logo
     effective_logo = plan.effective_logo
     resolved_logo_light = plan.resolved_logo_light
@@ -2854,26 +2927,24 @@ def _emit_render_plan(
             )
         )
 
+    def draw_standalone_logo() -> None:
+        if adaptive_logo:
+            _render_adaptive_logo(
+                d,
+                resolved_logo_light,
+                resolved_logo_dark,
+                logo_x,
+                logo_y,
+                logo_w,
+                logo_h,
+            )
+        else:
+            _render_logo(d, effective_logo, logo_x, logo_y, logo_w, logo_h)
+
     # Title / Logo (omitted in bare mode; standalone logo only when not in legend)
     if not bare:
-        standalone_logo_box = (
-            (logo_x, logo_y, logo_w, logo_h)
-            if show_logo and not logo_in_legend
-            else None
-        )
-        if standalone_logo_box is not None:
-            if adaptive_logo:
-                _render_adaptive_logo(
-                    d,
-                    resolved_logo_light,
-                    resolved_logo_dark,
-                    logo_x,
-                    logo_y,
-                    logo_w,
-                    logo_h,
-                )
-            else:
-                _render_logo(d, effective_logo, logo_x, logo_y, logo_w, logo_h)
+        if plan.logo_site == "title":
+            draw_standalone_logo()
         if plan.draws_standalone_title:
             d.append(
                 draw.Text(
@@ -2970,7 +3041,12 @@ def _emit_render_plan(
                 resolved_logo_dark if (adaptive_logo and _in_legend) else None
             ),
             logo_size=legend_logo_size,
+            wrap=plan.legend_wrap,
         )
+
+    # Drawn over the map like the legend, which a hand-moved logo may cover.
+    if plan.logo_site == "placed":
+        draw_standalone_logo()
 
     # Attribution watermark
     watermark_x_inset = _watermark_x_inset(bare, padding)
