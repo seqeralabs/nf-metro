@@ -166,10 +166,8 @@ def content_corpus() -> list[tuple[str, Path, bool]]:
 # gallery render.
 KNOWN_FINAL_GUARD_ABORTS: dict[str, str] = {
     "tests/co_column_feeders_shared_diagonal_bt": (
-        "#1792: _guard_no_line_crosses_non_consumer (l0 on the s0n1->s0n0 bypass "
-        "crosses s0n2's marker) and _guard_fan_merge_no_partition_crossing "
-        "(l2/l0 cross at s0n0) fire; the defects are intrinsic to the test-only "
-        "BT co-column witness"
+        "#1792: _guard_fan_merge_no_partition_crossing (l2/l0 cross at s0n0) "
+        "fires; the defect is intrinsic to the test-only BT co-column witness"
     ),
 }
 
@@ -346,17 +344,6 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
             "TOP exit, ahead of the tracked curve defects #2121, #2151",
         )
     ),
-    "tests/fixtures/regressions/perp_exit_single_feeder_landing.mmd": (
-        known_curve_abort(
-            "#2124",
-            "#2152",
-            "#2146",
-            reason="Assemble 3's RL BOTTOM exit crosses l0 and l1; l1's two legs "
-            "into that exit turn at radii 10 and 14 and double over; "
-            "_route_perp_exit leaves s3n0's single-line L into the exit DEFERRED, "
-            "so its offset applies along the vertical leg",
-        )
-    ),
     "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": (
         known_curve_abort(
             "#2149",
@@ -365,16 +352,6 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
             "pinches l0 and l1 through non-concentric arc centres; l0 and l4 "
             "overlay on one descent channel; l3's turn into "
             "__merge_sec3__entry_left__l3 rounds to radius 1 of the 10 requested",
-        )
-    ),
-    "tests/fixtures/regressions/cohort_line_split_branches.mmd": (
-        known_curve_abort(
-            "#2086",
-            "#1550",
-            reason="__junction_sec0__exit_left's RIGHT-entry corner into sec1 "
-            "crosses l3 over l2 and pinches l0 and l3 through non-concentric arc "
-            "centres; l2's two legs from __junction_sec0__exit_left turn at one "
-            "vertex with radii 2.6 and 18 and double over",
         )
     ),
 }

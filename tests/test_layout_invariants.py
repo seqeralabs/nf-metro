@@ -8000,13 +8000,7 @@ def test_sparse_loop_column_clearance_guard_catches_crowding():
 # ---------------------------------------------------------------------------
 
 
-_XFAIL_NON_CONSUMER_CROSSING: dict[str, str] = {
-    "co_column_feeders_shared_diagonal_bt.mmd": (
-        "#1792: l0 on the s0n1->s0n0 bypass crosses s0n2's marker "
-        "(_guard_no_line_crosses_non_consumer); the defect is intrinsic to the "
-        "test-only BT co-column witness"
-    ),
-}
+_XFAIL_NON_CONSUMER_CROSSING: dict[str, str] = {}
 
 
 @pytest.mark.parametrize(
