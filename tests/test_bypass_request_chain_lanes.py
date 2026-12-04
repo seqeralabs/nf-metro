@@ -33,7 +33,7 @@ from nf_metro.layout.bypass_requests import (
     withdraw_bypass_requests,
 )
 from nf_metro.layout.constants import LINE_GAP
-from nf_metro.parser.model import BypassRequest, MetroGraph, is_bypass_v
+from nf_metro.parser.model import BypassRequest, MetroGraph, Station, is_bypass_v
 from nf_metro.render.svg import build_render_plan
 from nf_metro.themes import resolve_theme
 
@@ -360,3 +360,20 @@ def test_requests_from_two_runs_never_share_a_helper(path: Path) -> None:
         (l3,) = [r for r in graph.bypass_requests if r.line_id == "l3"]
         assert run_of["sec0"][l2.source] != run_of["sec0"][l3.source]
         assert l3.chain[0] not in _request_helpers(graph, l2)
+
+
+@pytest.mark.parametrize(("holder", "opened"), [("other", True), ("mine", False)])
+def test_a_lane_another_run_decided_holds_its_slot(holder: str, opened: bool) -> None:
+    """A lane decided for another source run has no helper on the tracks yet,
+    so a fresh lane opens past it rather than seating a second helper there."""
+    sub = MetroGraph()
+    sub.add_station(Station("a", "a", section_id="s"))
+    planned = bypass_requests._Plan([1], {1: "a"}, 1, (0, 2), frozenset({1}))
+    key = (1, 1.0, holder)
+    lane_of = {key: (LINE_GAP, "a")}
+    tracks = {"a": 0.0}
+    lane = bypass_requests._fresh_lane(
+        sub, planned, 1.0, [], {"a": 1}, tracks, lane_of, "mine"
+    )
+    assert lane == LINE_GAP
+    assert lane_of[key][0] == (2 * LINE_GAP if opened else LINE_GAP)
