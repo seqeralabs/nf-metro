@@ -8,7 +8,6 @@ import warnings
 from pathlib import Path
 
 import pytest
-from test_co_row_diagonal_group import ENTRY_RUNWAY_SIBLING
 from test_entry_frame_through_junction import STRANDED_BRANCH_MMD, _polylines
 
 import nf_metro.layout.routing.exit_turns as exit_turns_module
@@ -17,6 +16,30 @@ from nf_metro.layout import engine as engine_module
 from nf_metro.layout.lane_plan import GapLeg, gap_counter_runners
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
+
+ENTRY_RUNWAY_SIBLING = """\
+%%metro title: Co-row feeders beside an entry runway
+%%metro line: l0 | Red | #e6194b
+%%metro line: l1 | Green | #3cb44b
+%%metro line: l2 | Blue | #4363d8
+graph LR
+    subgraph sec0 [Trim]
+        s0n0 -->|l2| s0n2
+    end
+    subgraph sec1 [Bin]
+        s1n0[summarise]
+    end
+    subgraph sec2 [Quant]
+        s2n0 -->|l0| s2n2
+        s2n0 -->|l1| s2n1
+        s2n1 -->|l1| s2n2
+    end
+    s1n2 -->|l0| s2n0
+    s0n4 -->|l1| s2n0
+    s0n0 -->|l1| s2n2
+    s0n4 -->|l2| s1n0
+    s0n4 -->|l2| s2n2
+"""
 
 MULTI_SOURCE = (
     Path(__file__).resolve().parent / "data" / "landing_deal" / "multi_source.mmd"

@@ -156,32 +156,10 @@ def test_feeders_that_never_cross_twice_render_unchanged(
     )
 
 
-# A same-row feeder of ``s2n2`` enters through the section's left port, which
-# ``_route_entry_runway`` draws; its two diagonal siblings would share a window
-# on their own.
-ENTRY_RUNWAY_SIBLING = """\
-%%metro title: Co-row feeders beside an entry runway
-%%metro line: l0 | Red | #e6194b
-%%metro line: l1 | Green | #3cb44b
-%%metro line: l2 | Blue | #4363d8
-graph LR
-    subgraph sec0 [Trim]
-        s0n0 -->|l2| s0n2
-    end
-    subgraph sec1 [Bin]
-        s1n0[summarise]
-    end
-    subgraph sec2 [Quant]
-        s2n0 -->|l0| s2n2
-        s2n0 -->|l1| s2n1
-        s2n1 -->|l1| s2n2
-    end
-    s1n2 -->|l0| s2n0
-    s0n4 -->|l1| s2n0
-    s0n0 -->|l1| s2n2
-    s0n4 -->|l2| s1n0
-    s0n4 -->|l2| s2n2
-"""
+# ``p1``'s feeders share the row of Process's left entry: line a's diagonal from
+# the hidden pass-through and line b's lead in from the port, which
+# ``_route_entry_runway`` draws.
+ENTRY_RUNWAY_SIBLING = TOPOLOGIES / "compact_hidden_passthrough.mmd"
 
 # Both feeders of ``s2n4`` would be diagonals if routed alone, but
 # ``_route_tb_section`` draws the entry-port one.
@@ -245,7 +223,7 @@ def _drawn_as_planned(edge: Edge, ctx: _RoutingCtx) -> bool:
 
 @pytest.mark.parametrize(
     "text",
-    [ENTRY_RUNWAY_SIBLING, TB_SECTION_SIBLING],
+    [ENTRY_RUNWAY_SIBLING.read_text(), TB_SECTION_SIBLING],
     ids=["entry_runway_sibling", "tb_section_sibling"],
 )
 def test_group_is_its_whole_row_and_each_member_is_drawn_as_planned(
