@@ -462,10 +462,18 @@ ends there rises from the loop into it.  An edge riding no loop leaves its dead
 ends alone.
 
 **One slot round a loop.**  A helper is no station its line stops at, so it has
-no slot of its own.  A line riding a loop belongs on the slot it holds at the
-loop's source (the visible station the run through the helpers leaves from),
-and so does a single-line exit port the loop alone feeds.  No lane-plan rule
-binds them, so the plan can seat a loop off its source's slot.
+no slot of its own.  Each line on a helper, of either kind, holds the lane it
+holds at the loop's sources (the nodes the line reaches back from the helper
+through helpers), and so does a flow-side exit port carrying one line that the
+helper alone feeds.  The lane plan builds this into its runs
+(`_Tracks._loop_riders`): a helper on its sources' run holds their lanes as one
+of its members; one whose sources lie on another run leaves its own and rides
+theirs, seated on the sources' lanes as that run is placed.  A helper's sources
+lie on one run and each line's on one lane, two lines riding a node take two
+lanes, and a riding line steps no lane along a level edge: anything else raises,
+with no fallback.  A perpendicular exit port's offsets run across the turn and
+stay with the perpendicular-port rule; a run feeding such an exit beside a
+riding loop takes the loop's order on the lines they share.
 
 ## Stage overview
 

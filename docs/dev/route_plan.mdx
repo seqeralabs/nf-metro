@@ -308,6 +308,10 @@ No line takes a lane beside a line that runs from the run's entry port past one 
 Two lines coexist when the flow spans of their connected pieces on the run overlap; touching at one station is a hand-over when one ends there and the other starts there.
 A cycle among the bundle orders a section or part must keep is recorded as a forced crossing, broken by the merge's tie-break.
 A fan plan's carrier keeps its slot even where bundles entering a pinned part drop a pin on its line.
+A bypass helper holds no lane of its own: each line on it holds the lane it holds at the loop's sources, the nodes it reaches back through helpers.
+A helper whose sources lie on another run rides that run instead of its own, and so does a flow-side exit port carrying one line that the helper alone feeds.
+Sources on two runs or two lanes, two lines riding one lane of a node, and a riding line stepping lanes along a level edge all raise.
+A run feeding a perpendicular exit beside a riding loop takes the loop's order on the lines they share, the order the loop took where it left its sources.
 
 A line on no entry of its section is born there.
 A born line leaving an exit on whose level run it is born, beside lines that entered the section, moves in the section order past each of them whose nearest consumer lies beyond its own across the exit's travel; where no consumer separates them, by the side it joins its consumer entries from.
