@@ -109,7 +109,9 @@ peel order, read in the section flow's frame; two or more other born lines
 leaving one exit take the order of the sides they head for where their
 bundle first parts, followed through sections each of them enters and leaves
 by single ports, unless one line forking right past that exit has sides
-straddling another's.  A line's *section slot* is one past the highest slot
+straddling another's; of lines heading for one side, the one whose consumer
+lies further behind that exit turns further round and lies further to that
+side.  A line's *section slot* is one past the highest slot
 of an earlier line it coexists with in the section.
 
 **Run order.**  The run's lines sort by their arrival key: zero for a line
@@ -136,7 +138,10 @@ lane order; another bundle entering it that carries two of those lines the
 other way crosses them there.  A run moves its born lines and applies its
 section's peel and parting orders as the section order does.  An exit
 carries, on lines it shares with an upstream exit it descends from, that
-exit's order where both reach one entry.
+exit's order where both reach one entry, or where a U-turn from the upstream
+exit into an entry of the section passes it on the side the exit's lines head
+for, into the band next to it at or behind the exit: both then run back along
+the one gap as one trunk.
 
 **Lanes.**  A fan plan's carriers keep their slot, one per line on a run
 (carriers disagreeing on a line's slot along one run fail closed); a line
@@ -1346,24 +1351,29 @@ class _Tracks:
             group = sorted(lid for lid in graph.station_lines(exit_id) if lid in born)
             if len(group) < 2:
                 continue
-            laterals = self._parting(exit_id, group)
-            if laterals is None or len({round(v, 3) for v in laterals.values()}) < 2:
+            heads = self._parting(exit_id, group)
+            if heads is None or len({round(r.lateral, 3) for r in heads.values()}) < 2:
                 continue
             sense = self.senses[exit_id]
             position = {
                 lid: order.index(lid) if lid in order else len(order) for lid in group
             }
-            out.append(
-                sorted(
-                    group,
-                    key=lambda lid: (round(sense * laterals[lid], 3), position[lid]),
+
+            def key(lid: str, sense: int = sense) -> tuple[float, float, int]:
+                head = heads[lid]
+                round_by = -(head.ahead or 0.0) * _sign(head.lateral)
+                return (
+                    round(sense * head.lateral, 3),
+                    round(sense * round_by, 3),
+                    position[lid],
                 )
-            )
+
+            out.append(sorted(group, key=key))
         return out
 
-    def _parting(self, exit_id: str, group: Sequence[str]) -> dict[str, float] | None:
-        """Each line's lateral, across the travel of the exit where the bundle
-        leaving *exit_id* first parts, of the side it heads for there;
+    def _parting(self, exit_id: str, group: Sequence[str]) -> dict[str, _Reach] | None:
+        """Each line's nearest reach, across the travel of the exit where the
+        bundle leaving *exit_id* first parts, of the side it heads for there;
         ``None`` where the bundle parts inside a section or the sides of a
         line forking right past that exit straddle another's."""
         graph = self.graph
@@ -1386,10 +1396,12 @@ class _Tracks:
                 continue
             reaches = {lid: self._downstream(exit_id, lid) for lid in group}
             sides: dict[str, list[float]] = {}
+            nearest: dict[str, _Reach] = {}
             for lid, found in reaches.items():
                 if found is None:
                     return None
                 sides[lid] = [r.lateral for r in found]
+                nearest[lid] = min(found, key=lambda r: abs(r.lateral))
             if any(len(v) > 1 for v in sides.values()) and self._near_fork(
                 exit_id, group
             ):
@@ -1401,7 +1413,7 @@ class _Tracks:
                             or max(sides[b]) <= min(sides[a]) + SAME_Y_TOLERANCE
                         ):
                             return None
-            return {lid: _closest(v) for lid, v in sides.items()}
+            return nearest
         return None
 
     def perpendicular_seams(self) -> dict[str, dict[str, int]]:
@@ -1680,6 +1692,7 @@ class _Tracks:
                     port = graph.ports.get(node)
                     if port is not None and port.is_entry:
                         reached.setdefault(node, set()).add(lid)
+            sharings = []
             for entry_id, lines in sorted(reached.items()):
                 shared_with: dict[str, set[str]] = {}
                 for lid in lines:
@@ -1690,12 +1703,96 @@ class _Tracks:
                             and exit_id in self._descendants(node)
                         ):
                             shared_with.setdefault(node, set()).add(lid)
+                sharings.append(shared_with)
+            sharings.append(self._trunk_mates(exit_id))
+            for shared_with in sharings:
                 for upstream, shared in sorted(shared_with.items()):
                     held = self.builder.order_of(upstream) if len(shared) >= 2 else None
                     if held is not None and held.lines is not None:
                         out.setdefault(exit_id, []).append(
                             [lid for lid in held.lines if lid in shared]
                         )
+        return out
+
+    def _trunk_mates(self, exit_id: str) -> dict[str, set[str]]:
+        """Each upstream exit whose U-turn into an entry of *exit_id*'s
+        section runs back through the gap *exit_id*'s lines also run back
+        through, with the lines both carry there.
+
+        The U-turn runs back from a source ahead of the exit through the gap
+        between the source and the section, or round the side it turns to
+        where the source lies level with the section; *exit_id*'s lines head
+        for the band past that same gap, at or behind the exit.  Both run
+        against the section's travel along that one gap, over the stretch
+        behind the exit: one trunk, one order.
+        """
+        graph, builder = self.graph, self.builder
+        here = builder.cell_centre(exit_id)
+        travel = self.travels[exit_id]
+        extent = builder.section_extent(exit_id, travel)
+        if here is None or extent is None or self.perpendicular(exit_id):
+            return {}
+        section = graph.sections[graph.ports[exit_id].section_id]
+        low, high = extent
+        sides: dict[str, tuple[int, bool]] = {}
+        for lid in graph.station_lines(exit_id):
+            consumers = _consumers(builder, exit_id, lid)
+            reaches = self._downstream(exit_id, lid)
+            if (
+                not consumers
+                or reaches is None
+                or len(reaches) != len(consumers)
+                or any(r.ahead is None or r.ahead > SAME_Y_TOLERANCE for r in reaches)
+            ):
+                continue
+            found = {_sign(r.lateral) for r in reaches}
+            extents = [
+                e
+                for node in consumers
+                if (e := builder.section_extent(node, travel)) is not None
+            ]
+            gaps = {e[0] == high for e in extents}
+            if (
+                len(found) == 1
+                and len(extents) == len(consumers)
+                and all(e[0] == high or e[1] == low for e in extents)
+                and len(gaps) == 1
+            ):
+                sides[lid] = (found.pop(), gaps.pop())
+        out: dict[str, set[str]] = {}
+        for entry_id in sorted(section.entry_ports):
+            if (
+                entry_id not in graph.ports
+                or self.perpendicular(entry_id)
+                or _dot(self.travels[entry_id], travel) < 0.5
+            ):
+                continue
+            for lid in graph.station_lines(entry_id):
+                if lid not in sides:
+                    continue
+                for node, _via in builder.upstream_sources(entry_id, lid):
+                    if (
+                        node not in graph.ports
+                        or exit_id not in self._descendants(node)
+                        or (cell := builder.cell_centre(node)) is None
+                        or _ahead(cell, here, travel) <= SAME_Y_TOLERANCE
+                    ):
+                        continue
+                    approach = builder.approach(entry_id, node)
+                    if approach.kind is not ApproachKind.U_TURN:
+                        continue
+                    side, beyond_high = sides[lid]
+                    up = builder.section_extent(node, travel)
+                    if up is None:
+                        continue
+                    if up[0] >= high:
+                        same_gap = beyond_high
+                    elif up[1] <= low:
+                        same_gap = not beyond_high
+                    else:
+                        same_gap = approach.side == side
+                    if same_gap:
+                        out.setdefault(node, set()).add(lid)
         return out
 
     def _descendants(self, node: str) -> set[str]:
