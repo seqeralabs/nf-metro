@@ -225,7 +225,8 @@ def test_a_rider_level_with_a_multi_line_exit_holds_its_lane_into_it(
 def test_a_perpendicular_exit_feeder_follows_the_loop_order() -> None:
     """q1x2 and the loop round it both feed z1's right exit (perpendicular to
     its TB flow) with m1 and m4: q1x2 takes them in the loop's order, so the
-    bundle reaches the exit uncrossed."""
+    bundle reaches the exit uncrossed, and keeps m4 before m2 as z1's left
+    entry hands them over, so the bundle crosses that boundary uncrossed."""
     render_string(SEAM.read_text(), source_dir=str(SEAM.parent))
     graph = _laid_out(SEAM).graph
     assert graph is not None
@@ -237,6 +238,11 @@ def test_a_perpendicular_exit_feeder_follows_the_loop_order() -> None:
         return sorted(("m1", "m4"), key=lambda lid: lanes[(node, lid)])
 
     assert order("q1x2") == order(loop)
+    assert sorted(("m1", "m2", "m4"), key=lambda lid: lanes[("q1x2", lid)]) == [
+        "m1",
+        "m4",
+        "m2",
+    ]
 
 
 # ---- fail closed
@@ -376,3 +382,53 @@ def test_a_riding_line_stepping_lanes_along_a_level_edge_raises() -> None:
         tracks._check_rider_steps(sec)
     tracks.lanes[("c", "l0")] = 0
     tracks._check_rider_steps(sec)
+
+
+LED = "__bypass_n__a"
+
+
+def _led_section(
+    loop_lanes: dict[str, int], fed_by_loop: tuple[str, ...]
+) -> tuple[lane_plan_module._Section, lane_plan_module._Tracks]:
+    """Run ``mid`` holds ``n``, fed l0 and l1 by the left entry and l2 by
+    ``b``; a loop from ``a`` on run ``top`` feeds *fed_by_loop* beside it
+    into the bottom exit, perpendicular to the flow."""
+    entry, exit_id = "s__entry_left", "s__exit_bottom"
+    graph = _graph(
+        (entry, "n", "l0"),
+        (entry, "n", "l1"),
+        ("b", "n", "l2"),
+        *(("a", LED, lid) for lid in fed_by_loop),
+        *((LED, exit_id, lid) for lid in fed_by_loop),
+        *(("n", exit_id, lid) for lid in ("l0", "l1", "l2")),
+    )
+    graph.ports[entry] = Port(entry, "s", PortSide.LEFT, is_entry=True)
+    graph.ports[exit_id] = Port(exit_id, "s", PortSide.BOTTOM, is_entry=False)
+    tracks = _planner(graph)
+    tracks.perpendicular = lambda port_id: port_id == exit_id  # type: ignore[method-assign]
+    sec, _ = _section(
+        graph,
+        {"top": ["a"], "low": [LED], "mid": [entry, "b", "n", exit_id]},
+        tracks,
+    )
+    for lid, lane in loop_lanes.items():
+        tracks.lanes[(LED, lid)] = lane
+    return sec, tracks
+
+
+def test_a_merging_run_takes_one_merge_of_the_loop_and_entry_orders() -> None:
+    """The loop holds l0 before l2 and the entry hands over l1 before l0:
+    the run takes l1, l0, l2, honouring both."""
+    sec, tracks = _led_section({"l0": 0, "l2": 1}, ("l0", "l2"))
+    order = tracks._loop_led_order(
+        sec, sec.runs["mid"], ["l2", "l0", "l1"], {"s__entry_left": ["l1", "l0"]}
+    )
+    assert order == ["l1", "l0", "l2"]
+
+
+def test_a_loop_and_an_entry_ordering_lines_both_ways_raise() -> None:
+    sec, tracks = _led_section({"l1": 0, "l0": 1}, ("l0", "l1"))
+    with pytest.raises(RuntimeError, match="which cycle"):
+        tracks._loop_led_order(
+            sec, sec.runs["mid"], ["l0", "l1", "l2"], {"s__entry_left": ["l0", "l1"]}
+        )
