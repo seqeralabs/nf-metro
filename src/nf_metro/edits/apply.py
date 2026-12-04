@@ -800,7 +800,7 @@ class _Working:
 
     def _holds_its_lanes(self, node_id: str) -> bool:
         """Whether station *node_id*'s lines each end on a different one of
-        the lanes the engine gives it, wherever the station now sits."""
+        the lanes the engine gives it, wherever the station sits."""
         station = self.stations[node_id]
         if node_op(station) != MoveStationEdit.OP:
             return False

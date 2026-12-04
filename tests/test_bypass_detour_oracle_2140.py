@@ -53,8 +53,7 @@ _SKIP_SEEN_ONLY_ON_THE_ROW_GRID = (
 )
 
 _MAIN_DRAWS_IT_TOO = (
-    "#2140: main's parser makes these request loops and main's layout of this "
-    "map fires the same clause"
+    "#2140: the parser makes these request loops, and the clause fires on the same map"
 )
 
 # (fixture path relative to the repo root, clause) -> "#issue: why it fires".
@@ -129,7 +128,7 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
     },
     **{
         ("tests/fixtures/regressions/approach_order_draft_off_lane.mmd", clause): (
-            f"#2140: main's parser makes these loops and main draws the same: {why}"
+            f"#2140: the parser makes these loops and the layout draws them: {why}"
         )
         for clause, why in (
             ("loop_off_centre", "l3's loop sits 1.2 px off the centre of s1n2"),
@@ -143,8 +142,8 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
     ): (
         "#2094 7rp-2: m4's leg runs through q0x3, which it skips: the exit port "
         "takes its track after Stage 1.1, where the resolver judged the leg on the "
-        "port's earlier track and seated no loop; #2140: m1 runs through q3x0, as "
-        "main's parser draws it on main"
+        "port's earlier track and seated no loop; #2140: m1 runs through q3x0, which "
+        "the parser's loops leave unseated"
     ),
     **{
         pair: _MAIN_DRAWS_IT_TOO
@@ -260,15 +259,12 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         "loop_off_centre",
     ): (
         "#2094 S2 (loop riders): l2's loop round s0n3 rides its source's lane and "
-        "sits 6.6 px off the centre of the stations it skips; main centres it"
+        "sits 6.6 px off the centre of the stations it skips"
     ),
     (
         "tests/fixtures/regressions/departure_order_fork_two_feeders.mmd",
         "marker_strike",
-    ): (
-        "#2094 S2 (loop riders): l2 runs through s1n1's marker on its vertical "
-        "leg; main's layout of this map keeps l2 clear of s1n1"
-    ),
+    ): ("#2094 S2 (loop riders): l2 runs through s1n1's marker on its vertical leg"),
 }
 
 

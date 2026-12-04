@@ -154,7 +154,7 @@ class ChainColumnSkipped(RuntimeError):
 
     The parser leaves every column the chain serves out of the request's
     skipped stations, so such a station on the section's layers means the
-    layers no longer match the columns the chain was built on.
+    layers do not match the columns the chain was built on.
     """
 
 

@@ -1051,8 +1051,8 @@ class PortOrderBuilder:
                 tuple(int(side != 1) for side in combo),
             ),
         )
-        # A partner holds its side in every frame, so a tie beside one is
-        # still the partner's choice rather than the turn-round convention.
+        # A partner holds its side in every frame, so a tie beside one
+        # takes the partner's side, not the turn-round convention.
         mirror = scores.get(tuple(-side for side in best))
         tie = (
             not partners
