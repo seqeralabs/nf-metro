@@ -21,7 +21,15 @@ import networkx as nx
 import pytest
 
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.ordering import _equalize_fork_groups
 from nf_metro.parser.mermaid import parse_metro_mermaid
+from nf_metro.parser.model import (
+    BYPASS_V_PREFIX,
+    Edge,
+    MetroGraph,
+    MetroLine,
+    Station,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE_DIRS = [
@@ -128,3 +136,53 @@ def test_fork_group_symmetric_about_trunk(fixture):
         f"Fan-out column not symmetric about trunk in {fixture}:\n"
         + "\n".join(violations)
     )
+
+
+def _feeder_real_helper_fan() -> tuple[MetroGraph, nx.DiGraph[str]]:
+    """Feeder ``f`` forks to real ``r`` (l0) and a bypass-V helper (l1)."""
+    graph = MetroGraph()
+    for lid in ("l0", "l1"):
+        graph.add_line(MetroLine(id=lid, display_name=lid))
+    helper = f"{BYPASS_V_PREFIX}r"
+    for sid in ("f", "r", helper, "t"):
+        graph.add_station(Station(id=sid, label=sid))
+    for source, target, lid in (
+        ("f", "r", "l0"),
+        ("f", helper, "l1"),
+        ("r", "t", "l0"),
+        (helper, "t", "l1"),
+    ):
+        graph.add_edge(Edge(source=source, target=target, line_id=lid))
+    G: nx.DiGraph[str] = nx.DiGraph()
+    G.add_edges_from((e.source, e.target) for e in graph.edges)
+    return graph, G
+
+
+@pytest.mark.parametrize(
+    ("request_paths", "real_track"),
+    [
+        pytest.param((frozenset({"f", "t", "r"}),), 0.0, id="request_path"),
+        pytest.param((frozenset({"q", "t", "r"}),), -0.5, id="feeder_off_path"),
+        pytest.param((), -0.5, id="no_request"),
+    ],
+)
+def test_a_no_trunk_bypass_fan_seats_a_request_member_on_the_feeder_lane(
+    request_paths: tuple[frozenset[str], ...], real_track: float
+) -> None:
+    graph, G = _feeder_real_helper_fan()
+    helper = f"{BYPASS_V_PREFIX}r"
+    layers = {"f": 0, "r": 1, helper: 1, "t": 2}
+    tracks = {"f": 0.0, "r": 0.0, helper: 2.0}
+    _equalize_fork_groups(
+        1,
+        layers,
+        tracks,
+        G,
+        graph,
+        {"f": "l0", "r": "l0", helper: "l1"},
+        1.0,
+        {"l0": 0.0, "l1": 1.0},
+        request_paths,
+    )
+    assert tracks["r"] == pytest.approx(real_track)
+    assert tracks[helper] == pytest.approx(real_track + 1.0)
