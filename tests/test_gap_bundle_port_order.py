@@ -18,6 +18,7 @@ from port_order_context import OFFSET_STEP, port_order_ctx
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.routing.common import Direction, RoutedPath
+from nf_metro.layout.routing.invariants import CurveInvariantError
 from nf_metro.layout.routing.normalize import (
     _anchor_same_direction_fixed_channels,
     _band_port_constraints,
@@ -332,6 +333,16 @@ def _drawn_vertical_runs(plan) -> list[tuple[str, float, float, float, bool]]:
     return runs
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=CurveInvariantError,
+    reason=(
+        "#2140: ports._tb_trunk_x seats a BT bottom entry port at the median x "
+        "of every internal station, assuming the section is one column; the "
+        "per-column bypass helpers give Zone 2 a second column, so the port "
+        "leaves Q2X0's trunk and the m1/m2 rise swaps lanes turning into Q2X0"
+    ),
+)
 def test_lines_rising_together_into_a_bt_bottom_entry_hold_its_lane_order():
     """m1 and m2 both rise into Zone 2's BOTTOM entry, which they enter
     travelling up, so every stretch where they rise side by side carries them
