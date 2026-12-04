@@ -141,6 +141,15 @@ class HelperSeatTaken(RuntimeError):
     """A MARGIN helper's seat holds another station of its section."""
 
 
+class ChainColumnSkipped(RuntimeError):
+    """A request skips a station in a column its own parser chain passes.
+
+    The parser leaves every column the chain serves out of the request's
+    skipped stations, so such a station on the section's layers means the
+    layers no longer match the columns the chain was built on.
+    """
+
+
 def section_seats(graph: MetroGraph, section_id: str) -> Mapping[str, HelperSeat]:
     """The request-helper seats Stage 1.1 decided for *section_id* this pass.
 
@@ -659,9 +668,10 @@ def _plan_request(
 
     A dead end the edge passes is a column of the detour only once the edge
     rides a loop: its parser chain, or a skipped column its leg strikes.  A
-    column one of the request's own chain helpers passes round takes no other
-    helper.  A request with a chain crosses every column from the first to the
-    last its loop holds, so its lane must be free in each of them.
+    request with a chain crosses every column from the first to the last its
+    loop holds, so its lane must be free in each of them.  Raises
+    :class:`ChainColumnSkipped` when a station it passes sits in a column one of
+    its own chain helpers passes round.
     """
 
     def flow(sid: str) -> float | None:
@@ -681,13 +691,15 @@ def _plan_request(
     }
     by_column: dict[int, list[str]] = defaultdict(list)
     for sid in section.station_ids:
-        if (
-            sid in passed
-            and sid in layers
-            and low < layers[sid] < high
-            and layers[sid] not in served
-        ):
+        if sid in passed and sid in layers and low < layers[sid] < high:
             by_column[layers[sid]].append(sid)
+    if doubled := sorted(set(by_column) & served):
+        raise ChainColumnSkipped(
+            f"request {request.source!r} -> {request.target!r} on "
+            f"{request.line_id!r} in section {section.id!r} passes "
+            f"{sorted(sid for c in doubled for sid in by_column[c])} in "
+            f"column(s) {doubled}, which its parser chain already passes"
+        )
     if not any(
         request.line_id in graph.station_lines(sid)
         for members in by_column.values()

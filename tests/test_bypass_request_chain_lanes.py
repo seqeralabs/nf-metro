@@ -24,6 +24,7 @@ import nf_metro.layout.bypass_requests as bypass_requests
 import nf_metro.layout.phases.single_section as single_section
 from nf_metro.api import prepare_graph
 from nf_metro.layout.bypass_requests import (
+    ChainColumnSkipped,
     SectionBypassHelpers,
     request_lane_helpers,
     request_seat_anchors,
@@ -109,11 +110,11 @@ def _served(
 
 
 @pytest.mark.parametrize("path", CHAIN_MAPS, ids=_ids)
-def test_a_column_its_chain_passes_takes_no_request_helper(
+def test_a_chain_request_needs_its_lane_free_across_its_whole_loop(
     path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A chain request's lane must be free from its first held column to its
-    last, but a column its own chain helper passes round takes no new helper."""
+    """A chain request's lane must be free from the first column its loop
+    holds to the last, including the columns its chain helpers pass round."""
     with _recording_resolver(monkeypatch) as calls:
         graph = _laid_out(path)
     chained = 0
@@ -128,6 +129,29 @@ def test_a_column_its_chain_passes_takes_no_request_helper(
             held = served | set(plan.columns)
             assert plan.crossed == set(range(min(held), max(held) + 1))
     assert chained
+
+
+def test_a_station_passed_in_a_column_its_own_chain_serves_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The parser keeps a chain's columns out of its request's skipped
+    stations, so layers that put a skipped station in one raise."""
+    plan_request = bypass_requests._plan_request
+    with _recording_resolver(monkeypatch) as calls:
+        graph = _laid_out(DRAFT_OFF_LANE)
+    call, request = next(
+        (call, planned.request)
+        for call in calls
+        for planned in call.plans
+        if _served(graph, planned.request, call.layers)
+    )
+    section = graph.sections[call.section_id]
+    assert plan_request(graph, section, request, call.layers, call.tracks)
+    (served,) = _served(graph, request, call.layers)
+    moved = min(request.skipped)
+    layers = {**call.layers, moved: served}
+    with pytest.raises(ChainColumnSkipped, match=moved):
+        plan_request(graph, section, request, layers, call.tracks)
 
 
 @pytest.mark.parametrize("path", FRESH_CHAIN_LANES, ids=_ids)

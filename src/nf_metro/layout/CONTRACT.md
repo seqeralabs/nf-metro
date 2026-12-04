@@ -381,9 +381,11 @@ same-side request holds at its first column, else a fresh lane:
 - A request with a parser chain takes the nearest whole-pitch lane outward from
   its first column's anchor that no station but its own chain helpers holds in
   any column from the first to the last its loop holds, and pins each chain
-  helper there, in the column of the station it passes.  A column a chain
-  helper passes takes no request helper; a request of another line that
-  crosses it is spliced onto the chain helper instead
+  helper there, in the column of the station it passes.  The parser leaves
+  every column the chain serves out of the request's skipped stations, so a
+  passed station in such a column on the section's layers raises
+  `ChainColumnSkipped`.  A request of another line that crosses a column a
+  chain helper passes is spliced onto the chain helper instead
   (`BypassRequestState.spliced`), and withdrawn from it on that line only.
 - A request without one opens its lane when a station (a skipped station or
   another line's parser helper among them) or a run holds it in any of its
