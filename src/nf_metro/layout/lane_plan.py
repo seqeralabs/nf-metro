@@ -149,11 +149,15 @@ section's peel and parting orders as the section order does.  An exit
 carries, on lines it shares with an upstream exit it descends from, that
 exit's order where both reach one entry.
 
-**Perpendicular exits.**  A run node other than a helper that feeds a
-perpendicular exit a riding loop also feeds orders the lines it shares with
-that loop, two or more, as the loop holds them: the loop took that order
-where it left its sources, so the merging run follows the fork.  A loop not
-yet laned when the run is placed fails closed.
+**Perpendicular exits.**  Where a run node other than a helper feeds a
+perpendicular exit a riding loop also feeds, the run orders its lines by one
+merge of two partial orders: the lines the node shares with that loop, two
+or more, as the loop holds them (the loop took that order where it left its
+sources, so the merging run follows the fork), and the lines the node takes
+from an entry as the entry holds them (a bundle keeps its order across a
+section boundary).  The merged lines keep the places they held in the run's
+order, which also breaks ties.  Orders that cycle, or a loop not yet laned
+when the run is placed, fail closed.
 
 **Lanes.**  A fan plan's carriers keep their slot, one per line on a run
 (carriers disagreeing on a line's slot along one run fail closed); a line
@@ -1936,8 +1940,7 @@ class _Tracks:
         mates = self._bundle_mates(run, chains) if chains else []
         if chains:
             order = self._keep_bundles(run, order, mates)
-        for chain in self._loop_led_chains(sec, members):
-            order = _apply_chain(order, chain)
+        order = self._loop_led_order(sec, members, order, entry_orders)
         for exit_id in [n for n in members if n in carried]:
             for chain in carried[exit_id]:
                 seq = [
@@ -2006,14 +2009,48 @@ class _Tracks:
                     self.fan_seams[(n, lid)] = lane_at(n, lid)
         self._seat_riders(sec, key, lane_at)
 
+    def _loop_led_order(
+        self,
+        sec: _Section,
+        members: Sequence[str],
+        order: list[str],
+        entry_orders: Mapping[str, list[str]],
+    ) -> list[str]:
+        """*order* with the module docstring's perpendicular-exit merge
+        applied."""
+        graph = self.graph
+        chains: list[list[str]] = []
+        led: list[str] = []
+        for n, chain in self._loop_led_chains(sec, members):
+            if chain not in chains:
+                chains.append(chain)
+            if n not in led:
+                led.append(n)
+        for n in led:
+            for port_id, held in sorted(entry_orders.items()):
+                fed = {e.line_id for e in graph.edges_from(port_id) if e.target == n}
+                chain = [lid for lid in held if lid in fed]
+                if len(chain) >= 2 and chain not in chains:
+                    chains.append(chain)
+        if not chains:
+            return order
+        merged = _merge_chains(order, chains)
+        if merged is None:
+            raise RuntimeError(
+                f"run of {led[0]!r} in {sec.id!r} takes orders {chains} from its "
+                "entries and the loops beside it into a perpendicular exit, "
+                "which cycle"
+            )
+        return merged
+
     def _loop_led_chains(
         self, sec: _Section, members: Sequence[str]
-    ) -> list[list[str]]:
-        """Per perpendicular exit a non-helper member feeds beside a riding
+    ) -> list[tuple[str, list[str]]]:
+        """Per non-helper member feeding a perpendicular exit beside a riding
         loop, the two or more lines they share in the loop's lane order."""
         graph = self.graph
         riding = {rider.node for riders in sec.riders.values() for rider in riders}
-        chains: list[list[str]] = []
+        chains: list[tuple[str, list[str]]] = []
         for n in members:
             if is_bypass_v(n):
                 continue
@@ -2040,9 +2077,9 @@ class _Tracks:
                             f"loop {loop!r} into {port_id!r} is undecided when "
                             f"the run of {n!r} orders {shared}"
                         )
-                    chain = sorted(shared, key=lambda lid: self.lanes[(loop, lid)])
-                    if chain not in chains:
-                        chains.append(chain)
+                    chains.append(
+                        (n, sorted(shared, key=lambda lid: self.lanes[(loop, lid)]))
+                    )
         return chains
 
     def _seat_riders(
@@ -3223,6 +3260,42 @@ def _opposed(bundles: Sequence[Sequence[str]]) -> tuple[str, ...]:
                     if _carries_ahead([other], b, a):
                         found.update((a, b))
     return tuple(sorted(found))
+
+
+def _merge_chains(
+    order: Sequence[str], chains: Sequence[Sequence[str]]
+) -> list[str] | None:
+    """*order* with the lines of *chains* reordered, in the places they hold,
+    to the one order every chain agrees with, ties kept in *order*'s order;
+    ``None`` where the chains cycle."""
+    rank = {lid: i for i, lid in enumerate(order)}
+    lines = sorted(
+        {lid for chain in chains for lid in chain if lid in rank}, key=rank.__getitem__
+    )
+    succ: dict[str, set[str]] = {lid: set() for lid in lines}
+    indeg = dict.fromkeys(lines, 0)
+    for chain in chains:
+        kept = [lid for lid in chain if lid in rank]
+        for a, b in zip(kept, kept[1:]):
+            if b not in succ[a]:
+                succ[a].add(b)
+                indeg[b] += 1
+    heap = [(rank[lid], lid) for lid in lines if indeg[lid] == 0]
+    heapify(heap)
+    seq: list[str] = []
+    while heap:
+        _, lid = heappop(heap)
+        seq.append(lid)
+        for m in succ[lid]:
+            indeg[m] -= 1
+            if indeg[m] == 0:
+                heappush(heap, (rank[m], m))
+    if len(seq) != len(lines):
+        return None
+    out = list(order)
+    for i, lid in zip(sorted(rank[lid] for lid in lines), seq):
+        out[i] = lid
+    return out
 
 
 def _apply_chain(order: Sequence[str], chain: Sequence[str]) -> list[str]:
