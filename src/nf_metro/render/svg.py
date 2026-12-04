@@ -3004,12 +3004,14 @@ def _emit_render_plan(
             )
         )
 
-    svg = d.as_svg()
+    # Browsers drop the dy of an empty <tspan>, closing up blank label lines.
+    svg = _EMPTY_TSPAN_RE.sub(r"\1&#160;\2", d.as_svg())
     if responsive:
         svg = _strip_svg_dimensions(svg)
     return svg
 
 
+_EMPTY_TSPAN_RE = re.compile(r"(<tspan\b[^>]*>)(</tspan>)")
 _SVG_OPEN_TAG_RE = re.compile(r"(<svg\b[^>]*?>)", re.DOTALL)
 _SVG_WH_ATTR_RE = re.compile(r'\s+(?:width|height)="[^"]*"')
 
