@@ -224,25 +224,20 @@ def test_a_rider_level_with_a_multi_line_exit_holds_its_lane_into_it(
 
 def test_a_perpendicular_exit_feeder_follows_the_loop_order() -> None:
     """q1x2 and the loop round it both feed z1's right exit (perpendicular to
-    its TB flow) with m1 and m4: q1x2 takes them in the loop's order, so the
-    bundle reaches the exit uncrossed, and keeps m4 before m2 as z1's left
-    entry hands them over, so the bundle crosses that boundary uncrossed."""
+    its TB flow): the loop's lines take q1x2's lanes nearest the loop, in the
+    loop's order, so the loop joins q1x2's bundle at the exit uncrossed, and
+    q1x2 keeps m4 before m2 as z1's left entry hands them over.  m4 rides its
+    own request chain round q1x1, so the loop round q1x2 carries m1 alone."""
     render_string(SEAM.read_text(), source_dir=str(SEAM.parent))
     graph = _laid_out(SEAM).graph
     assert graph is not None
     lanes = graph._lane_plan.tracks.lanes
     loop = "__bypass_q1x2_q1x0_b2"
-    assert {"m1", "m4"} <= set(graph.station_lines(loop))
-
-    def order(node: str) -> list[str]:
-        return sorted(("m1", "m4"), key=lambda lid: lanes[(node, lid)])
-
-    assert order("q1x2") == order(loop)
-    assert sorted(("m1", "m2", "m4"), key=lambda lid: lanes[("q1x2", lid)]) == [
-        "m1",
-        "m4",
-        "m2",
-    ]
+    riding = graph.station_lines(loop)
+    assert riding == ["m1"]
+    ordered = sorted(graph.station_lines("q1x2"), key=lambda lid: lanes[("q1x2", lid)])
+    assert ordered[-len(riding) :] == sorted(riding, key=lambda lid: lanes[(loop, lid)])
+    assert ordered.index("m4") < ordered.index("m2")
 
 
 # ---- fail closed
