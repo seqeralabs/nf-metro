@@ -212,6 +212,37 @@ def unseated_margin_loops(graph: MetroGraph, section_id: str) -> list[HelperSeat
     return list(margin_seats(section_seats(graph, section_id)).values())
 
 
+def record_beside_label_sides(
+    graph: MetroGraph, section_id: str, stations: Mapping[str, Station]
+) -> None:
+    """Record the side along X each vertical-flow request helper skirts on.
+
+    Read from the positions *stations* hold at the end of *section_id*'s
+    Stage 1.1, replacing any earlier run's record for those stations.  Where
+    several helpers skirt one station, the first by helper id that sits off
+    its X decides.  The skipped station's beside-pill label takes the other
+    side: Stage 1.1 reserves its room there and the label pass draws it there.
+    """
+    sides = graph._bypass_request_state.beside_label_sides
+    for sid in stations:
+        sides.pop(sid, None)
+    for _helper_id, seat in sorted(section_seats(graph, section_id).items()):
+        if (
+            seat.flow_on_x
+            or seat.column_anchor in sides
+            or not {seat.column_anchor, seat.lane_anchor} <= stations.keys()
+        ):
+            continue
+        delta = seat_position(graph, seat, stations)[0] - stations[seat.column_anchor].x
+        if abs(delta) > SAME_COORD_TOLERANCE:
+            sides[seat.column_anchor] = 1.0 if delta > 0 else -1.0
+
+
+def beside_label_side(graph: MetroGraph, station_id: str) -> float | None:
+    """The side along X a request helper skirts vertical-flow *station_id* on."""
+    return graph._bypass_request_state.beside_label_sides.get(station_id)
+
+
 def seat_position(
     graph: MetroGraph, seat: HelperSeat, stations: Mapping[str, Station] | None = None
 ) -> tuple[float, float]:

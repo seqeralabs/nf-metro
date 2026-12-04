@@ -23,7 +23,7 @@ import math
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from nf_metro.layout.bypass_requests import request_helper_ids
+from nf_metro.layout.bypass_requests import beside_label_side, request_helper_ids
 from nf_metro.layout.constants import (
     COLLISION_MULTIPLIER,
     COORD_TOLERANCE_FINE,
@@ -1598,7 +1598,12 @@ def _place_tb_label(
     station: Station,
     placements: list[LabelPlacement],
 ) -> LabelPlacement:
-    """Place a TB-section label beside the horizontal pill (left, else right)."""
+    """Place a TB-section label beside the horizontal pill.
+
+    It goes on the side Stage 1.1 recorded and reserved room on (away from
+    the request helper that skirts the station), else left, and takes the
+    other side only when that one collides.
+    """
     graph = ctx.graph
     lines = graph.station_lines(station.id)
     # The pill spans the bundle as drawn, which sits to one side of the station
@@ -1619,7 +1624,7 @@ def _place_tb_label(
         drawn = [-half, half]
     pill_left = station.x + min(drawn) - TB_PILL_EDGE_OFFSET
     pill_right = station.x + max(drawn) + TB_PILL_EDGE_OFFSET
-    left = _request_helper_side(graph, station, "x") != -1.0
+    left = beside_label_side(graph, station.id) != -1.0
     candidate = (
         label_beside_pill(station, pill_left, left=True)
         if left

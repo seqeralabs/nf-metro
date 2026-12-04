@@ -250,6 +250,9 @@ class BypassRequestState:
     seats: dict[str, SectionSeats] = field(default_factory=dict)
     # Whether Stage 6.12 has seated the MARGIN helpers.
     margin_seated: bool = False
+    # Each vertical-flow station a request helper skirts, and the side along X
+    # the helper sits on, decided at its section's Stage 1.1.
+    beside_label_sides: dict[str, float] = field(default_factory=dict)
     # The graph's edges and trace before the pass resolved any request, and its
     # edges after: the next pass restores the authored edges exactly when
     # nothing else rewrote them in between.
