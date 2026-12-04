@@ -22,8 +22,9 @@ area so all three agents carry it:
 > (`git show <merge-base>:<file>`). Prioritise: one decision computed in several
 > places (layout vs render vs `edits/`); private imports across packages;
 > history-narrating comments, docstrings and test names; new cost on the
-> default render path that maps not using the new options would pay;
-> playground handlers that render per pointer move or leak listeners. Back any
+> default render path that maps not using the new options would pay; if the
+> PR touches the playground, handlers that render per pointer move or leak
+> listeners. Back any
 > performance claim with a timing at a realistic size, and say what was timed.
 
 ## 2. Adversarial correctness
@@ -46,10 +47,12 @@ This is the part the simplify pass does not cover. Launch it as a
 > 2. Probe edge values for each new option or op: zero, negative, tiny, huge,
 >    non-numeric, missing companions, conflicting combinations, empty
 >    inputs.
-> 3. Check that layout and render agree with each other, and that `edits/`
->    agrees with the directive path (`check-edits` vs `render --edits`, and an
->    edit vs the equivalent directive).
-> 4. Check precedence (CLI > directive > theme > default) and error behaviour.
+> 3. Check that layout and render agree with each other. If the PR adds an
+>    edit op, check that `edits/` agrees with the directive path
+>    (`check-edits` vs `render --edits`, and an edit vs the equivalent
+>    directive).
+> 4. If the PR adds an option or directive, check precedence (CLI >
+>    directive > theme > default) and error behaviour.
 > 5. Run the touched test modules and report `gh pr checks N`.
 > Report only confirmed defects, each with a minimal inline repro, observed vs
 > expected, and the cause at file:line. List plausible-but-unconfirmed concerns

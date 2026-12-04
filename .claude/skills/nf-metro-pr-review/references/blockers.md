@@ -15,9 +15,9 @@ someone else's diff.
 | Generated artifacts edited by hand, goldens churned beyond the intended fixtures | [gate-ratchet.md](../../fix-issue/references/gate-ratchet.md) | `git log -p` the artifact: was it regenerated or typed? |
 | xfail as an escape hatch, deleted checks | [regression-locks.md](../../fix-issue/references/regression-locks.md) | |
 | Ratchet baseline raised; a new one-sided LR/RL or TB/BT branch instead of `AxisFrame` | [CONTRACT.md, TB policy](../../../../src/nf_metro/layout/CONTRACT.md) | The ratchet tests' docstrings name the sanctioned helper to ask for. |
-| Anchor moved or live geometry read in a content-placement phase | [CONTRACT.md](../../../../src/nf_metro/layout/CONTRACT.md) | |
+| Anchor moved or live geometry read in a content-placement phase | [CONTRACT.md, "Anchor invariant" and "Content-placement purity"](../../../../src/nf_metro/layout/CONTRACT.md) | |
 | Set iteration or `next(iter(...))` choosing geometry | [determinism.mdx](../../../../docs/dev/determinism.mdx) | |
-| Fallout deferred to a follow-up instead of fixed in the PR | [scope-discipline.md](../../fix-issue/references/scope-discipline.md) | Applies to our own PRs. For an outside contributor, ask for bounded fallout, not our backlog. |
+| Fallout deferred to a follow-up instead of fixed in the PR | [scope-discipline.md, "The snowball checkpoint"](../../fix-issue/references/scope-discipline.md) | Applies to our own PRs. For an outside contributor, ask for bounded fallout, not our backlog. |
 
 Not written down elsewhere in the repo:
 
@@ -56,8 +56,10 @@ same shapes in code someone else wrote, often under friendlier names:
   invite a render-time re-layout. Point the author at the existing plan-time
   rule the directive path already uses.
 - **The guard test.** If `tests/test_layout_iteration_guard.py` exists, its
-  allowlist may only shrink, and an added row is a blocker. Until #2015 merges
-  it lives on that branch, so apply the shapes by reading.
+  allowlist may only shrink, and an added row is a blocker. While #2015 is
+  open, the guard lives on that branch, so apply the shapes by reading. When
+  #2015 merges, the coordinator block moves or goes, so update this line and
+  the table row above to point at the guard.
 
 ## Changed renders
 

@@ -56,6 +56,8 @@ both sections and the title goes off the canvas".
   blocks only work inline).
 - One concern per comment. Group the review body by nothing fancier than a
   short lead line.
+- Blockers and bugs first. Past about five comments, cut from the bottom:
+  a long review buries its important points.
 
 ## Suggestion blocks
 

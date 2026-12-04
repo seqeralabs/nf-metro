@@ -23,7 +23,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 STYLE_RULES = [
     ("—", "em dash"),
     (r"(?i)^\s*(thanks|thank you)\b", "thank-you opener"),
@@ -36,31 +36,39 @@ STYLE_RULES = [
 
 
 def right_side_hunks(diff: str) -> dict[str, list[set[int]]]:
-    """Per file, the RIGHT-side line numbers of each hunk (added and context lines)."""
+    """Per file, the RIGHT-side line numbers of each hunk (added and context lines).
+
+    Hunk bodies are consumed by the line counts in their ``@@`` header, so an
+    added line whose text begins ``++ `` is never mistaken for a file header.
+    """
     files: dict[str, list[set[int]]] = {}
     path: str | None = None
-    line = 0
+    line = old_left = new_left = 0
     for raw in diff.splitlines():
+        if old_left > 0 or new_left > 0:
+            if raw.startswith("\\"):
+                continue
+            if path is not None and raw[:1] in ("+", " "):
+                files[path][-1].add(line)
+            if raw[:1] in ("+", " "):
+                line += 1
+                new_left -= 1
+            if raw[:1] in ("-", " "):
+                old_left -= 1
+            continue
         if raw.startswith("+++ "):
             target = raw[4:].strip()
             path = None if target == "/dev/null" else target.removeprefix("b/")
             if path is not None:
                 files.setdefault(path, [])
             continue
-        if raw.startswith(("--- ", "diff --git", "index ")):
-            continue
         match = HUNK.match(raw)
-        if match and path is not None:
-            line = int(match.group(1))
-            files[path].append(set())
-            continue
-        if path is None or not files.get(path):
-            continue
-        if raw.startswith("+") or raw.startswith(" "):
-            files[path][-1].add(line)
-            line += 1
-        elif raw.startswith("\\"):
-            continue
+        if match:
+            old_left = int(match.group(1) or 1)
+            line = int(match.group(2))
+            new_left = int(match.group(3) or 1)
+            if path is not None:
+                files[path].append(set())
     return files
 
 
@@ -143,7 +151,12 @@ def self_test() -> int:
         "@@ -20,2 +21,2 @@\n-old\n+new2\n ctx4\n"
     )
     hunks = right_side_hunks(diff)
+    tricky = (
+        "diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n"
+        "@@ -1 +1,3 @@\n ctx\n+++ looks like a header\n+tail\n"
+    )
     cases = [
+        (right_side_hunks(tricky) == {"a.md": [{1, 2, 3}]}, "'+++' body line kept"),
         (hunks == {"a.py": [{1, 2, 3, 4}, {21, 22}]}, "hunk lines parsed"),
         (
             check_comment({"path": "a.py", "line": 2}, hunks) is None,

@@ -1,6 +1,6 @@
 ---
 name: nf-metro-pr-review
-description: Adversarial review of an nf-metro pull request (someone else's or our own) ending in a verified, concise GitHub review posted through the API with inline suggestion blocks. Use whenever the user asks to review, critique, sanity-check or "give adversarial review on" an nf-metro PR, wants review comments drafted or posted on one, asks whether a PR is safe to merge or goes against the layout planning strategy, or runs /simplify on a PR URL. Covers checking out the PR head in a worktree, turning each of the PR's claims into a test, parallel reuse/quality/efficiency/adversarial reviewers, the nf-metro blocker list (iteration/repair shapes, render-time patches, determinism, station-as-elbow, generated-artifact edits), the gate matrix per change type, verifying every finding before it reaches the review, and writing comments that say what to change and why. For driving our own stacked chain to merge use `pr-chain-vet`; for fixing an issue use `fix-issue`.
+description: Adversarial review of a seqeralabs/nf-metro pull request, ours or a contributor's, that tests the PR's claims, verifies every finding, and drafts or posts a concise GitHub review with tested suggestion blocks. Use when the user asks to review, critique or "give adversarial review on" an nf-metro PR, wants review comments on one, asks whether one is safe to merge or goes against the layout planning strategy, or wants /simplify plus review on someone's PR. Not for fixing an issue (`fix-issue`), vetting our own stacked chain (`pr-chain-vet`), or PRs on other repos such as Nextflow pipelines.
 ---
 
 # Adversarial review of an nf-metro PR
@@ -22,28 +22,37 @@ timing, and a "private import" complaint about a pattern main already had. A
 finding you have not reproduced is a question at most; a suggestion block you
 have not applied and tested does not get posted.
 
-Conventions: checkout at `~/projects/nf-metro`, upstream `seqeralabs/nf-metro`,
-env via `source ~/.local/bin/mm-activate nf-metro` with
-`PYTHONPATH=<worktree>/src` (not an editable install). Never run the full
-pytest suite locally; name test files, use `-k`, cap at `-n 4`.
+Conventions: run from a checkout of this repo (commands assume
+`~/projects/nf-metro`), env via `source ~/.local/bin/mm-activate nf-metro`
+with `PYTHONPATH=<worktree>/src` (not an editable install), and a session
+scratch directory for `<scratch>`. CI runs the full pytest suite; locally,
+name test files, use `-k`, cap at `-n 4`. Requires the `pinin4fjords:simplify`
+skill (also used by `fix-issue-simplifier`) and `gh` authenticated for the repo.
 
 ## Step 1: Set up against the true base
 
 ```bash
 gh pr view <N> --json title,body,author,headRefName,headRefOid,baseRefName,files,commits
-git -C ~/projects/nf-metro fetch origin main pull/<N>/head:pr-<N>-review
+git -C ~/projects/nf-metro fetch origin main +pull/<N>/head:pr-<N>-review
 git -C ~/projects/nf-metro worktree add ~/projects/nf-metro-pr<N>-review pr-<N>-review
 BASE=$(git -C ~/projects/nf-metro-pr<N>-review merge-base HEAD origin/main)
 git -C ~/projects/nf-metro-pr<N>-review diff $BASE HEAD > <scratch>/pr<N>.diff
 gh pr checks <N>
+gh api repos/seqeralabs/nf-metro/pulls/<N>/reviews
+gh api repos/seqeralabs/nf-metro/pulls/<N>/comments
 ```
 
+- On a re-review the worktree exists: reuse it and `git checkout` the
+  refetched `pr-<N>-review` (the `+` survives an author's force-push).
 - Diff and compare against the **merge-base**, not the local main checkout,
   which is often detached at an old commit. Before/after renders use the
   merge-base too.
+- Read every existing review thread, human or bot. A point already raised is
+  not repeated; if you have something to add, it becomes a reply on that
+  thread.
 - Note who wrote it. On an outside contributor's PR, nothing gets pushed to
   their branch without the user's say-so; fixes travel as suggestion blocks.
-- List the PR description's claims. Each becomes a check in Step 3.
+- List the PR description's claims. Each becomes a check.
 - Take subsystem facts from `origin/main`'s `CLAUDE.md` and the `docs/dev/`
   deep dive for each touched subsystem, not from memory.
 
@@ -58,35 +67,32 @@ Briefs are in [reviewer-briefs.md](references/reviewer-briefs.md):
   repro `.mmd` files and renders, byte-diffs the corpus against the base,
   probes edge values and runs the touched test modules.
 
-Put the user's own focus, if they gave one, into every brief.
+Put the user's own focus, if they gave one, into every brief. For a docs-only
+or very small diff, skip the fan-out and do Steps 3 and 4 yourself: the agents
+pay off when the diff changes `src/` logic or makes claims about behaviour.
 
 ## Step 3: Check the PR against the blockers and the strategy
 
 While the reviewers run, read the diff yourself against
-[blockers.md](references/blockers.md). Most often missed: iteration or repair
-under a friendly name, render-time patches, a second decider for something
-already owned, and set-order-dependent geometry. For every loop, fallback or
-"what if" computation the PR adds or extends, note which of the five shapes it
-matches.
+[blockers.md](references/blockers.md). The most often missed:
+- iteration or repair under a friendly name;
+- render-time patches;
+- a second decider for something already owned;
+- geometry that depends on set order.
 
-Place each finding in one of three cases, because they lead to different
-comments:
-- **New:** block it, or ask for a change.
-- **Extends an existing pattern to more cases:** say so plainly, usually as a
-  non-blocking note.
-- **Pre-existing and merely touched:** not the contributor's job; it goes on
-  our own removal list. Asking an outside contributor to redesign a pattern
-  main already has is outside their PR.
+Classify each loop, fallback or "what if" computation the PR adds or extends
+as new, extended or pre-existing, following "Applying the planning rules to a
+diff" in that file.
 
 Then decide which gates the change type owes, from [gates.md](references/gates.md).
-CI on the head SHA covers most of them; confirm with `gh pr checks` that every
-job ran on that SHA and passed. Run locally only what CI does not cover or
-what your own suggestions change.
+CI on the head SHA covers most of them; run locally only the gaps and what
+your own suggestions change.
 
 ## Step 4: Verify every finding
 
-Aggregate the reviewers' reports, dedupe, then put each surviving point
-through the check that fits it:
+Aggregate the reviewers' reports, dedupe against each other and against the
+existing threads, then put each surviving point through the check that fits
+it:
 
 | Finding type | Verification |
 |---|---|
@@ -96,55 +102,49 @@ through the check that fits it:
 | Performance figure | Time it yourself at a realistic size; report the measured number, not the agent's. Drop it if it does not matter at real sizes. |
 | Type-system or tooling claim | Check the repo config (`pyproject.toml` mypy section) supports it. |
 | "Pre-existing" vs "new" | `git show $BASE:<file>` to see whether main already had it. |
-| Strategy concern | Re-read the code path; place it in new / extended / pre-existing. |
 
 Drop what fails. Reword what partly survives with the evidence you found (a
 concrete divergence beats an abstract "could drift"). Keep a short
 verified/dropped list for the user; it is how they trust the rest.
 
-If the user asks whether you ran "all the checks", answer with a table of
-gate vs head-SHA CI vs your scratch branch, and close any gap before saying
-yes.
+## Step 5: Answer, or draft the review
 
-## Step 5: Write the review
+If the user asked a question ("is this safe to merge?", "does this go
+backwards on the planning work?"), answer it in chat with the verified list
+and a recommendation, and offer to turn it into a review. Draft a GitHub
+review only when they asked for a review or comments.
 
-Read [writing.md](references/writing.md) before drafting. The short version:
+To draft one, read [writing.md](references/writing.md) first: each comment
+names a change and a reason, there is no preamble, inline comments sit only
+inside diff hunks, suggestion blocks only when verified, blockers first, and
+cut from the bottom past about five comments.
 
-- Every comment states **the change you want and why it matters**. "X prints
-  px" is an observation; "show it as a ratio, because a scale has no unit and
-  the message misleads" is a review comment.
-- No preamble or sign-off: no thanks-and-what-I-tested opener, no "happy to
-  help". Start with the first point.
-- Inline comments only on lines inside the diff's hunks (RIGHT side). Findings
-  on unchanged lines go in the review body with a code snippet.
-- One concern per comment, anchored where the fix goes. Suggestion blocks only
-  for verified, self-contained replacements; mention any import they need.
-- Skip nits that do not earn the contributor's time.
-
-Build the payload with the bundled script, which checks every anchor against
-the live PR diff and pins the head SHA:
+Write the review as `<scratch>/review_spec.json`: `body`, `event`
+(`COMMENT` unless the user says to request changes) and `comments` (`path`,
+`line`, optional `start_line`, `body`). Then build the payload, which checks
+every anchor against the live PR diff and pins the head SHA:
 
 ```bash
 python .claude/skills/nf-metro-pr-review/scripts/review_payload.py \
   --pr <N> --spec <scratch>/review_spec.json --out <scratch>/review_payload.json
 ```
 
-`review_spec.json` holds `body`, `event` (`COMMENT` unless the user says to
-request changes) and `comments` (`path`, `line`, optional `start_line`,
-`body`). The script prints the review as it will read; show that to the user
-and wait for their go-ahead and tone notes before posting:
+Show the user the review as the script prints it, and wait for their go-ahead
+and tone notes. Apply the notes to the spec, then rerun the script right
+before posting, so the anchors and `commit_id` match the head at that moment:
 
 ```bash
 gh api repos/seqeralabs/nf-metro/pulls/<N>/reviews --input <scratch>/review_payload.json
 ```
 
-Afterwards confirm every inline comment landed (none `position: null`). A
+Afterwards confirm every inline comment landed (none with `position: null`). A
 later addition to an existing point goes as a reply on that thread
 (`pulls/<N>/comments/<id>/replies`), not a new review.
 
 ## Step 6: Clean up
 
 Tell the user where the review worktree and scratch branch are. Remove them
-once the PR settles (check for uncommitted work first):
-`git worktree remove ~/projects/nf-metro-pr<N>-review && git branch -D pr-<N>-review verify-review-<N>`
-needs the user's OK for `-D`.
+once the PR settles, after checking for uncommitted work:
+`git worktree remove ~/projects/nf-metro-pr<N>-review`. Deleting the
+`pr-<N>-review` and `verify-review-<N>` branches with `-D` needs the user's
+OK.
