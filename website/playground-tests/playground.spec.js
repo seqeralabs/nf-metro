@@ -1171,6 +1171,22 @@ test("free edit is a mode with its own toolbar", async () => {
   await expect(page.locator("#free-edit-bar")).toBeHidden();
 });
 
+test("double-clicking drawn text in free edit renames it in the source", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  await page
+    .locator('#preview text.nf-metro-station-label[data-station-id="n1"]')
+    .dblclick();
+  await page.locator(".inline-text-edit").fill("Retitled");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("map");
+  await page.keyboard.press("Enter");
+  expect(await getValue()).toContain("n1[Retitled\\n\\nmap]");
+  await expect(page.locator("#free-edit-bar")).toBeVisible();
+  await page.locator('.mode-btn[data-mode="select"]').click();
+});
+
 test("each free-edit op moves the drawn geometry without touching the source", async () => {
   await loadFreeMap();
   const source = await getValue();
