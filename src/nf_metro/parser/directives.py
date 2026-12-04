@@ -21,6 +21,7 @@ from nf_metro.options import (
     LayoutOption,
     coerce,
     is_line_order,
+    parse_xy,
 )
 from nf_metro.parser.grammar import (
     _IDENTIFIER_CHARSET,
@@ -575,17 +576,6 @@ def _parse_grid_directive(value: str, graph: MetroGraph) -> None:
 _LEGEND_KEYWORDS = ("bl", "br", "tl", "tr", "bottom", "right", "none")
 
 
-def _parse_xy(text: str) -> tuple[float, float] | None:
-    """Parse a ``x,y`` pair into floats, or None if it is not a number pair."""
-    if "," not in text:
-        return None
-    x_str, _, y_str = text.partition(",")
-    try:
-        return (float(x_str.strip()), float(y_str.strip()))
-    except ValueError:
-        return None
-
-
 def apply_legend_directive(value: str, graph: MetroGraph) -> None:
     """Parse the %%metro legend: directive positioning the legend+logo block.
 
@@ -606,7 +596,7 @@ def apply_legend_directive(value: str, graph: MetroGraph) -> None:
     head = head.strip().lower()
     qualifier = qualifier.strip().lower()
 
-    coords = _parse_xy(head)
+    coords = parse_xy(head)
     if coords is not None:
         graph.legend_at = coords
         graph.legend_position = "free"
@@ -631,7 +621,7 @@ def apply_legend_directive(value: str, graph: MetroGraph) -> None:
     if qualifier == "canvas":
         graph.legend_anchor = "canvas"
         return
-    offset = _parse_xy(qualifier)
+    offset = parse_xy(qualifier)
     if offset is not None:
         graph.legend_offset = offset
     else:

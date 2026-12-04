@@ -791,6 +791,9 @@ class MetroGraph:
     declared_outputs: list[tuple[str, dict[str, object]]] = field(default_factory=list)
     logo_scale: float = 1.0  # multiplies the logo size, in the legend or standalone
     legend_logo_gap: float | None = None  # px gap between logo and legend entries
+    legend_logo: str = "left"  # side of the entries the bundled logo sits on
+    legend_layout: str = "vertical"  # entries stacked, or "horizontal" in rows
+    logo_position: str = "legend"  # as written; see options.parse_logo_position
     # Multiplies every text size for the render (station labels, title,
     # section labels, legend, terminus/icon captions) and the label-width
     # metrics that drive layout spacing, so render and layout scale together.

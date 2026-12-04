@@ -18,6 +18,7 @@ layout engine and renderer read it. Precedence is uniform: CLI flag (when set)
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, TypeGuard
 
@@ -43,6 +44,54 @@ def is_line_order(value: object) -> TypeGuard[LineOrder]:
     return isinstance(value, str) and value in LINE_ORDER_CHOICES
 
 
+def parse_xy(text: str) -> tuple[float, float] | None:
+    """Parse a ``x,y`` pair into floats, or None if it is not a number pair."""
+    if "," not in text:
+        return None
+    x_str, _, y_str = text.partition(",")
+    try:
+        return (float(x_str.strip()), float(y_str.strip()))
+    except ValueError:
+        return None
+
+
+#: Where a standalone logo can go: in the legend, by the title, or a block
+#: keyword shared with ``%%metro legend:``.
+LOGO_POSITIONS = ("legend", "title", "tl", "tr", "bl", "br", "bottom", "right")
+
+
+@dataclass(frozen=True)
+class Placement:
+    """A block position: a keyword refined by an anchor or offset, or ``at``."""
+
+    position: str
+    anchor: str = "content"
+    offset: tuple[float, float] | None = None
+    at: tuple[float, float] | None = None
+
+
+def parse_logo_position(text: str) -> Placement | None:
+    """Parse a ``%%metro logo_position:`` value, or None when it is malformed.
+
+    Same grammar as ``%%metro legend:``: ``<keyword>``, ``<keyword> | canvas``,
+    ``<keyword> | <dx>,<dy>`` or ``<x>,<y>``.
+    """
+    head, sep, qualifier = text.partition("|")
+    head = head.strip().lower()
+    qualifier = qualifier.strip().lower()
+    at = parse_xy(head)
+    if at is not None:
+        return None if qualifier else Placement("free", at=at)
+    if head not in LOGO_POSITIONS:
+        return None
+    if not qualifier:
+        return Placement(head)
+    if qualifier == "canvas":
+        return Placement(head, anchor="canvas")
+    offset = parse_xy(qualifier)
+    return Placement(head, offset=offset) if offset is not None else None
+
+
 @dataclass(frozen=True)
 class LayoutOption:
     """One tunable settable via ``%%metro`` and the equivalent CLI flag.
@@ -61,6 +110,10 @@ class LayoutOption:
     max_val: float | None = None  # inclusive upper bound for numeric options
     parse_time: bool = False  # consumed during parsing, not after
     hidden: bool = False  # omit the generated CLI flag from --help
+    # A ``str`` option's grammar: returns None for a malformed value, which
+    # ``expected`` then describes.
+    validate: Callable[[str], object] | None = None
+    expected: str = ""
 
     @property
     def target_attr(self) -> str:
@@ -125,6 +178,8 @@ def coerce(opt: LayoutOption, raw: str) -> tuple[Any, str]:
         if opt.max_val is not None and num > opt.max_val:
             return INVALID, f"a number <= {opt.max_val}"
         return num, ""
+    if opt.validate is not None and opt.validate(text) is None:
+        return INVALID, opt.expected
     return text, ""
 
 
@@ -261,6 +316,29 @@ LAYOUT_OPTIONS: tuple[LayoutOption, ...] = (
         kind="float",
         sign="nonneg",
         help="Gap in px between the logo and the legend entries.",
+    ),
+    LayoutOption(
+        name="legend_logo",
+        kind="choice",
+        choices=("left", "top", "right", "bottom"),
+        help="Side of the legend entries the logo sits on.",
+    ),
+    LayoutOption(
+        name="legend_layout",
+        kind="choice",
+        choices=("vertical", "horizontal"),
+        help="Stack the legend entries, or lay them out in rows.",
+    ),
+    LayoutOption(
+        name="logo_position",
+        kind="str",
+        validate=parse_logo_position,
+        expected=(
+            "legend, title, a legend keyword (tl/tr/bl/br/bottom/right) with an "
+            "optional '| canvas' or '| dx,dy', or 'x,y'"
+        ),
+        help="Where the logo goes: in the legend, by the title, or its own "
+        "position, as for --legend.",
     ),
     LayoutOption(
         name="width",

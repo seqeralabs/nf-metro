@@ -235,6 +235,10 @@ class RenderPlan:
     # One entry per route, in ``routes`` order; empty unless the map is
     # directional.
     directional_chevrons: tuple[tuple[ChevronVertices, ...], ...] = ()
+    # Width a horizontal legend's rows wrap at; None for a vertical legend.
+    legend_wrap: float | None = None
+    # A standalone logo placed on the map, not in the title band.
+    logo_free: bool = False
 
     @cached_property
     def route_index(self) -> Mapping[str, int]:

@@ -80,8 +80,10 @@ from nf_metro.layout.constants import (
 from nf_metro.live.server import DEFAULT_OVERLAY, OVERLAY_STYLES
 from nf_metro.options import (
     DEFAULT_FOLD_THRESHOLD,
+    INVALID,
     LAYOUT_OPTIONS,
     LayoutOption,
+    coerce,
 )
 from nf_metro.parser import (
     ERROR,
@@ -555,7 +557,18 @@ def _layout_cli_option(opt: LayoutOption) -> Callable[..., Any]:
         help=opt.help,
         metavar=metavar,
         hidden=opt.hidden,
+        callback=_validated_str if opt.validate is not None else None,
     )
+
+
+def _validated_str(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> str | None:
+    """Reject a ``str`` flag value its option's grammar refuses."""
+    opt = next(o for o in LAYOUT_OPTIONS if o.name == param.name)
+    if value is not None and coerce(opt, value)[0] is INVALID:
+        raise click.BadParameter(f"expected {opt.expected}, got {value!r}")
+    return value
 
 
 def layout_cli_options(f: _F) -> _F:
@@ -713,7 +726,15 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
 )
 @click.option_panel(
     "Legend and logo",
-    options=["--legend", "--logo-scale", "--legend-min-height", "--legend-logo-gap"],
+    options=[
+        "--legend",
+        "--legend-layout",
+        "--legend-logo",
+        "--logo-position",
+        "--logo-scale",
+        "--legend-min-height",
+        "--legend-logo-gap",
+    ],
 )
 @click.option_panel(
     "Layout",

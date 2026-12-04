@@ -3,10 +3,10 @@
 Render draws the title, and a logo not folded into the legend, in the canvas-top
 padding.  Layout must keep every section's ink clear of that band, so the
 band's depth is resolved before layout from the same facts render keys its
-drawing on: whether chrome is drawn at all (``--bare``), and whether the legend
-is drawn to take the logo (``%%metro legend: none`` and HTML output both leave
-the logo standalone).  The finished layout is then moved below the band as one
-translation.
+drawing on: whether chrome is drawn at all (``--bare``), and whether the logo
+goes there (``%%metro logo_position: title``, or no legend to take it:
+``%%metro legend: none`` and HTML output both leave the logo standalone).  The
+finished layout is then moved below the band as one translation.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from nf_metro.layout.constants import (
     TITLE_BAND_HEADER_GAP,
 )
 from nf_metro.layout.phases.canvas import translate_graph
+from nf_metro.options import parse_logo_position
 from nf_metro.parser.model import MetroGraph
 
 
@@ -43,9 +44,16 @@ def resolve_title_band_bottom(
     if not draws_chrome:
         return 0.0
     bottom = TITLE_BAND_BOTTOM if graph.title else 0.0
-    if graph.has_logo and not legend_drawn:
+    if graph.has_logo and logo_in_title_band(graph, legend_drawn=legend_drawn):
         bottom = max(bottom, standalone_logo_bottom(graph.logo_scale))
     return bottom
+
+
+def logo_in_title_band(graph: MetroGraph, *, legend_drawn: bool) -> bool:
+    """Whether the logo is drawn in the band: by the title, or for want of a legend."""
+    placement = parse_logo_position(graph.logo_position)
+    position = placement.position if placement is not None else "legend"
+    return position == "title" or (position == "legend" and not legend_drawn)
 
 
 def title_band_bottom(graph: MetroGraph) -> float:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 __all__ = [
+    "LegendLayout",
     "compute_legend_dimensions",
+    "legend_layout",
     "logo_image_kwargs",
     "logo_is_resolvable",
     "marker_corner_radius",
@@ -26,6 +28,7 @@ import drawsvg as draw
 if TYPE_CHECKING:
     from PIL.Image import Image as PILImageType
 
+from nf_metro.layout.constants import LOGO_HEIGHT
 from nf_metro.parser.model import (
     MARKER_FILL_OPEN,
     MARKER_FILL_SOLID,
@@ -36,6 +39,7 @@ from nf_metro.parser.model import (
     MetroLine,
 )
 from nf_metro.render.constants import (
+    LEGEND_COLUMN_GAP,
     LEGEND_MARKER_GAP,
     LEGEND_MARKER_PILL_RATIO,
     LEGEND_MARKER_RADIUS,
@@ -211,7 +215,7 @@ def _legend_rows(graph: MetroGraph) -> list[_LegendRow]:
 
 
 def _logo_gap(graph: MetroGraph) -> float:
-    """Horizontal gap between the embedded logo and the legend entries.
+    """Gap between the embedded logo and the legend entries.
 
     An explicit ``%%metro legend_logo_gap:`` wins; otherwise the default gap
     tracks ``font_scale`` so an enlarged logo keeps proportional breathing room.
@@ -229,7 +233,7 @@ def _scale_logo_to_content(
     The logo is sized to ``LOGO_SCALE_FACTOR`` of the text block height, then
     multiplied by the user ``scale`` (``%%metro logo_scale:``). A scale above 1
     can make the logo taller than the text block, in which case the legend box
-    grows to contain it (see ``_legend_metrics``).
+    grows to contain it.
     """
     orig_w, orig_h = logo_size
     if orig_h <= 0:
@@ -239,59 +243,70 @@ def _scale_logo_to_content(
     return (target_h * aspect, target_h)
 
 
-def _legend_metrics(
-    graph: MetroGraph,
-    theme: Theme,
-    rows: list[_LegendRow],
-    logo_size: tuple[float, float] | None,
-) -> tuple[float, float, float, float]:
-    """Return (text_block_h, content_h, logo_w, logo_h) for the legend.
+def _scale_logo_to_width(
+    logo_size: tuple[float, float], entries_w: float, scale: float
+) -> tuple[float, float]:
+    """Scale a logo above or below the entries to their width.
 
-    ``content_h`` is the inner height of the legend box: the taller of the
-    text block and a (possibly enlarged) logo.
+    Capped at the standalone logo's height, so a long row of entries does not
+    blow it up.
     """
-    line_height = theme.legend_line_height
-    line_block_h = len(rows) * line_height
-    marker_block_h = (
-        LEGEND_MARKER_GAP + len(graph.marker_legend) * line_height
-        if graph.marker_legend
-        else 0.0
-    )
-    text_block_h = max(line_block_h + marker_block_h, graph.legend_min_height)
-    logo_w = logo_h = 0.0
-    if logo_size:
-        logo_w, logo_h = _scale_logo_to_content(
-            logo_size, text_block_h, graph.logo_scale
-        )
-    content_h = max(text_block_h, logo_h)
-    return text_block_h, content_h, logo_w, logo_h
+    orig_w, orig_h = logo_size
+    if orig_h <= 0 or orig_w <= 0:
+        return (0.0, 0.0)
+    aspect = orig_w / orig_h
+    target_h = min(entries_w * LOGO_SCALE_FACTOR / aspect, LOGO_HEIGHT) * scale
+    return (target_h * aspect, target_h)
 
 
-def compute_legend_dimensions(
+@dataclass(frozen=True)
+class LegendLayout:
+    """Where a legend drawn with its top-left at ``(x, y)`` puts everything.
+
+    Entry ``i`` of a key sits in column ``i % columns`` and row
+    ``i // columns``; columns are ``column_pitch`` apart.
+    """
+
+    width: float
+    height: float
+    logo: tuple[float, float, float, float] | None
+    entries_left: float
+    text_top: float
+    columns: int
+    column_pitch: float
+    marker_top: float
+    rows: list[_LegendRow]
+
+
+def _grid_rows(count: int, columns: int) -> int:
+    return -(-count // columns)
+
+
+def legend_layout(
     graph: MetroGraph,
     theme: Theme,
+    x: float = 0.0,
+    y: float = 0.0,
     logo_size: tuple[float, float] | None = None,
     rows: list[_LegendRow] | None = None,
-) -> tuple[float, float]:
-    """Compute the width and height of the legend without rendering it.
+    wrap: float | None = None,
+) -> LegendLayout | None:
+    """Lay out the legend box, or None when it has no entries.
 
-    Returns (width, height). Returns (0, 0) if there are no lines.
-    logo_size is the original (width, height) of the logo image if present.
-    ``rows`` may be passed by a caller that already built them (see
-    ``render_legend``) to avoid recomputing.
+    ``logo_size`` is the logo's unscaled ``(width, height)`` when it sits in the
+    legend. A horizontal legend fills rows left to right, as many columns as
+    keep the box within ``wrap`` px.
     """
     if not graph.lines:
-        return (0.0, 0.0)
-
+        return None
     if rows is None:
         rows = _legend_rows(graph)
     if not rows:
-        return (0.0, 0.0)
+        return None
 
     padding = theme.legend_padding
-    swatch_width = theme.legend_swatch_width
-    text_offset = swatch_width + LEGEND_TEXT_GAP
-
+    line_height = theme.legend_line_height
+    text_offset = theme.legend_swatch_width + LEGEND_TEXT_GAP
     labels = [row.label for row in rows]
     labels.extend(entry.caption for entry in graph.marker_legend)
     style = text_style(theme.legend_font_size)
@@ -299,15 +314,100 @@ def compute_legend_dimensions(
         DEFAULT_TEXT_METRICS.reserve_width(label, style, TextRole.LEGEND_ENTRY)
         for label in labels
     )
-
-    _text_h, content_height, logo_w, _logo_h = _legend_metrics(
-        graph, theme, rows, logo_size
-    )
+    pitch = text_offset + max_text_width + LEGEND_COLUMN_GAP
+    side = graph.legend_logo if logo_size else "left"
     logo_gap = _logo_gap(graph) if logo_size else 0.0
 
-    width = padding * 2 + logo_w + logo_gap + text_offset + max_text_width
-    height = padding * 2 + content_height
-    return (width, height)
+    def arrange(columns: int) -> LegendLayout:
+        line_block_h = _grid_rows(len(rows), columns) * line_height
+        marker_block_h = (
+            LEGEND_MARKER_GAP
+            + _grid_rows(len(graph.marker_legend), columns) * line_height
+            if graph.marker_legend
+            else 0.0
+        )
+        text_block_h = max(line_block_h + marker_block_h, graph.legend_min_height)
+        extra = (columns - 1) * pitch
+        entries_w = text_offset + max_text_width + extra
+        logo_w = logo_h = 0.0
+        if logo_size and side in ("left", "right"):
+            logo_w, logo_h = _scale_logo_to_content(
+                logo_size, text_block_h, graph.logo_scale
+            )
+        elif logo_size:
+            logo_w, logo_h = _scale_logo_to_width(
+                logo_size, entries_w, graph.logo_scale
+            )
+        if side in ("left", "right"):
+            content_h = max(text_block_h, logo_h)
+            width = padding * 2 + logo_w + logo_gap + text_offset + max_text_width
+            width += extra
+            height = padding * 2 + content_h
+            text_top = y + padding + (content_h - text_block_h) / 2
+            logo_y = y + padding + (content_h - logo_h) / 2
+            if side == "left":
+                logo_x = x + padding
+                entries_left = x + padding + (logo_w + logo_gap if logo_size else 0.0)
+            else:
+                entries_left = x + padding
+                logo_x = entries_left + entries_w + logo_gap
+        else:
+            inner_w = max(entries_w, logo_w)
+            width = padding * 2 + inner_w
+            height = padding * 2 + logo_h + logo_gap + text_block_h
+            entries_left = x + padding + (inner_w - entries_w) / 2
+            logo_x = x + padding + (inner_w - logo_w) / 2
+            if side == "top":
+                logo_y = y + padding
+                text_top = logo_y + logo_h + logo_gap
+            else:
+                text_top = y + padding
+                logo_y = text_top + text_block_h + logo_gap
+        return LegendLayout(
+            width=width,
+            height=height,
+            logo=(logo_x, logo_y, logo_w, logo_h) if logo_size else None,
+            entries_left=entries_left,
+            text_top=text_top,
+            columns=columns,
+            column_pitch=pitch,
+            marker_top=text_top + line_block_h + LEGEND_MARKER_GAP,
+            rows=rows,
+        )
+
+    if graph.legend_layout != "horizontal":
+        return arrange(1)
+    most = max(len(rows), len(graph.marker_legend))
+    fitted = next(
+        (
+            layout
+            for columns in range(most, 0, -1)
+            if wrap is None or (layout := arrange(columns)).width <= wrap
+        ),
+        None,
+    )
+    if fitted is None:
+        return arrange(1)
+    # As few columns as keep the same number of rows, so the last row is
+    # not left nearly empty.
+    rows_needed = _grid_rows(most, fitted.columns)
+    return arrange(_grid_rows(most, rows_needed))
+
+
+def compute_legend_dimensions(
+    graph: MetroGraph,
+    theme: Theme,
+    logo_size: tuple[float, float] | None = None,
+    rows: list[_LegendRow] | None = None,
+    wrap: float | None = None,
+) -> tuple[float, float]:
+    """Compute the width and height of the legend without rendering it.
+
+    Returns (width, height). Returns (0, 0) if there are no lines.
+    logo_size is the original (width, height) of the logo image if present.
+    """
+    layout = legend_layout(graph, theme, logo_size=logo_size, rows=rows, wrap=wrap)
+    return (0.0, 0.0) if layout is None else (layout.width, layout.height)
 
 
 def _render_swatch(
@@ -424,12 +524,13 @@ def render_legend(
     logo_path_light: str | None = None,
     logo_path_dark: str | None = None,
     logo_size: tuple[float, float] | None = None,
+    wrap: float | None = None,
 ) -> None:
     """Render a legend showing all metro lines and their colors.
 
     Positioned at (x, y), rendering downward. If a logo path and logo_size are
-    provided, the logo is embedded inside the legend box to the left of the
-    line entries.
+    provided, the logo is embedded inside the legend box on the
+    ``%%metro legend_logo:`` side of the line entries.
 
     ``logo_path`` is the always-shown single-path logo (backwards compatible).
     ``logo_path_light`` and ``logo_path_dark`` select adaptive rendering via
@@ -437,25 +538,13 @@ def render_legend(
     Either variant may be omitted to produce a single-mode adaptive logo
     (e.g. light-only or dark-only).
     """
-    if not graph.lines:
-        return
-
-    rows = _legend_rows(graph)
-    if not rows:
+    layout = legend_layout(graph, theme, x, y, logo_size, wrap=wrap)
+    if layout is None:
         return
 
     line_height = theme.legend_line_height
-    padding = theme.legend_padding
     swatch_width = theme.legend_swatch_width
     text_offset = swatch_width + LEGEND_TEXT_GAP
-
-    text_block_h, content_height, scaled_w, scaled_h = _legend_metrics(
-        graph, theme, rows, logo_size
-    )
-
-    legend_width, legend_height = compute_legend_dimensions(
-        graph, theme, logo_size=logo_size, rows=rows
-    )
 
     frame: dict[str, object] = {}
     if theme.legend_stroke and theme.legend_stroke_width:
@@ -467,8 +556,8 @@ def render_legend(
         draw.Rectangle(
             x,
             y,
-            legend_width,
-            legend_height,
+            layout.width,
+            layout.height,
             rx=theme.legend_corner_radius,
             ry=theme.legend_corner_radius,
             fill=theme.legend_fill,
@@ -477,13 +566,10 @@ def render_legend(
         )
     )
 
-    # Logo (left side, vertically centered in content area)
-    logo_offset = 0.0
     has_adaptive = bool(logo_path_light) or bool(logo_path_dark)
     active_logo = logo_path_dark or logo_path_light or logo_path
-    if active_logo and logo_size:
-        logo_x = x + padding
-        logo_y = y + padding + (content_height - scaled_h) / 2
+    if active_logo and layout.logo is not None:
+        logo_x, logo_y, scaled_w, scaled_h = layout.logo
         if has_adaptive:
             dark_mask_id, light_mask_id = _adaptive_logo_mask_ids()
             defs_parts = []
@@ -532,30 +618,28 @@ def render_legend(
                     **logo_image_kwargs(logo_path),
                 )
             )
-        logo_offset = scaled_w + _logo_gap(graph)
 
-    # Line entries, vertically centred within the content area (which can be
-    # taller than the text block when an enlarged logo grows the box).
-    text_top = y + padding + (content_height - text_block_h) / 2
-    for i, row in enumerate(rows):
-        entry_y = text_top + i * line_height + line_height / 2
+    for i, row in enumerate(layout.rows):
+        left = layout.entries_left + (i % layout.columns) * layout.column_pitch
+        entry_y = (
+            layout.text_top + (i // layout.columns) * line_height + line_height / 2
+        )
 
         _render_swatch(
             d,
             row,
             theme,
-            x + padding + logo_offset,
+            left,
             entry_y,
             swatch_width,
             inactive_line_ids,
         )
 
-        # Label
         d.append(
             draw.Text(
                 row.label,
                 theme.legend_font_size,
-                x + padding + logo_offset + text_offset,
+                left + text_offset,
                 entry_y,
                 fill=theme.legend_text_color,
                 font_family=theme.label_font_family,
@@ -565,33 +649,27 @@ def render_legend(
         )
 
     if graph.marker_legend:
-        _render_marker_key(
-            d,
-            graph,
-            theme,
-            x + padding + logo_offset,
-            text_top + len(rows) * line_height + LEGEND_MARKER_GAP,
-            text_offset,
-            line_height,
-        )
+        _render_marker_key(d, graph, theme, layout, text_offset, line_height)
 
 
 def _render_marker_key(
     d: draw.Drawing,
     graph: MetroGraph,
     theme: Theme,
-    left_x: float,
-    top_y: float,
+    layout: LegendLayout,
     text_offset: float,
     line_height: float,
 ) -> None:
     """Render the marker shape/fill key rows below the line legend."""
-    swatch_cx = left_x + theme.legend_swatch_width / 2
     r = LEGEND_MARKER_RADIUS
     stroke = theme.marker_stroke
     stroke_cls = _ns("nf-metro-marker-stroke")
     for i, entry in enumerate(graph.marker_legend):
-        entry_y = top_y + i * line_height + line_height / 2
+        left_x = layout.entries_left + (i % layout.columns) * layout.column_pitch
+        swatch_cx = left_x + theme.legend_swatch_width / 2
+        entry_y = (
+            layout.marker_top + (i // layout.columns) * line_height + line_height / 2
+        )
         fill = marker_fill_color(entry.style.fill, theme)
         if entry.style.shape == MARKER_SHAPE_CIRCLE:
             d.append(
