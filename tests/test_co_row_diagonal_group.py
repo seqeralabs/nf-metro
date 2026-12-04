@@ -10,9 +10,13 @@ exactly as its members would alone.
 green and orange leave ``stats`` on two bypass helpers round ``BAM_ALIGN`` and
 climb into the exit port that BAM_ALIGN's own lines reach on the row above.
 They climb as one bundle, so the map plans no group.
-``co_column_feeders_shared_diagonal_bt.mmd`` is the witness of the group
-planner: its feeders reach one top exit from distinct sources, and only the
-planned group keeps them on one diagonal.
+``co_column_feeders_shared_diagonal_bt.mmd`` is the vertical-flow witness of
+the drawn result: its feeders reach one top exit from distinct sources, one
+starting past the other's dive, so the map plans no group.
+``gate_witnesses/f8404438.mmd`` is the witness of the group planner: Vcf's
+bypass round ``report`` and Bin_Bam's run from ``sort`` climb into
+``markdup_count`` from one row.  The planned group draws them on one diagonal
+at their lanes' spacing; drawn alone, their diagonals overlay.
 """
 
 from __future__ import annotations
@@ -47,6 +51,9 @@ SHARED_DIAGONAL_BT = (
     Path(__file__).resolve().parent
     / "fixtures"
     / "co_column_feeders_shared_diagonal_bt.mmd"
+)
+SHARED_DIAGONAL_GROUP = (
+    Path(__file__).resolve().parent / "data" / "gate_witnesses" / "f8404438.mmd"
 )
 
 # Co-row feeders whose own windows never cross twice, while a shared window would
@@ -312,7 +319,7 @@ def test_shared_diagonal_keeps_the_end_spacing_of_its_lanes(
 ) -> None:
     """A planned group's lanes keep the spacing they have at either end of the
     diagonal they share."""
-    plan, groups = _render_with_groups(monkeypatch, SHARED_DIAGONAL_BT)
+    plan, groups = _render_with_groups(monkeypatch, SHARED_DIAGONAL_GROUP)
     assert groups
     drawn = {
         (route.edge.source, route.edge.target, route.line_id): points
