@@ -335,7 +335,7 @@ LEVEL_RETURN_MMD = """\
 %%metro line: l0 | Summarise | #e6194b
 %%metro line: l1 | Sort | #3cb44b
 %%metro grid: sec0 | 2,0
-%%metro grid: sec1 | 0,0
+%%metro grid: sec1 | 0,1
 
 graph LR
     subgraph sec0 [Report 0]
