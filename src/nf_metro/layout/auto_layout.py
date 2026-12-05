@@ -558,26 +558,31 @@ def _min_start(
         for rows in reversed(stacks):
             col = _free_col(col + 1, rows=rows, step=1, taken=taken)
         return col
-    col = floor
-    for rows in reversed(stacks):
-        col = _free_col(col - 1, rows=rows, step=-1, taken=taken)
-    return col + 1
+    return _seat_leftward(stacks, floor - 1, taken)[0] + 1
 
 
-def _seat_packed_right(
+def _greedy_last_col(
     stacks: Sequence[Sequence[int]], start: int, taken: AbstractSet[tuple[int, int]]
-) -> list[int]:
-    """Columns for ``stacks`` seated rightward with :func:`_free_col` from
-    ``start``, then packed right against the last stack's column.
-
-    The last column is the greedy one, so later seating is unaffected; a stack
-    that skips a pinned cell leaves its gap before the first stack instead of
-    between stacks.  Each column is at or right of its greedy one, so none is
-    left of ``start``.
-    """
+) -> int:
+    """Column the last of ``stacks`` lands on when each takes the first free
+    column right of the previous one, starting from ``start``."""
     last = start - 1
     for rows in stacks:
         last = _free_col(last + 1, rows=rows, step=1, taken=taken)
+    return last
+
+
+def _seat_leftward(
+    stacks: Sequence[Sequence[int]], last: int, taken: AbstractSet[tuple[int, int]]
+) -> list[int]:
+    """Columns for left-to-right ``stacks`` right-aligned against column
+    ``last``: each takes the latest free column left of the next one.
+
+    With ``last`` from :func:`_greedy_last_col`, every column is at or right
+    of its greedy one, so none is left of the greedy start, and a stack that
+    skips a pinned cell leaves its gap before the first stack instead of
+    between stacks.
+    """
     cols: list[int] = []
     col = last + 1
     for rows in reversed(stacks):
@@ -666,8 +671,9 @@ def _plan_bands(
         # fold to the next spine column (accepting a wider row) unless every
         # member's successor drops straight below the bridge.
         if need_fold and stack_size > 1:
-            next_sids = _next_col_sids(col_groups, sorted_cols, topo_idx)
-            if not _below_fold_drop_applies(sids, successors, next_sids):
+            if not _below_fold_successors(
+                col_groups, successors, sorted_cols, topo_idx
+            ):
                 need_fold = False
 
         bands[-1].stacks.append(
@@ -678,12 +684,15 @@ def _plan_bands(
             band_height = max(max_stack_in_band, stack_size)
             # Start new row band below all stacked rows in the current band
             band_start_row = max(band_start_row + max(band_height, 1), drop_end_row)
-            drops = _below_fold_drops(
-                col_groups, successors, sorted_cols, topo_idx, sids, band_height
+            # A return row beside a band of stacked sections would route
+            # backward over them, so single successors drop below the fold.
+            drops = (
+                _below_fold_successors(col_groups, successors, sorted_cols, topo_idx)
+                if band_height > 1
+                else []
             )
             if drops:
-                # Drops share the fold's column, so the fold stack holds them:
-                # it then seats only where its rows and the drop rows are free.
+                # Drops share the fold's column, so the fold stack holds them.
                 fold_rows = bands[-1].stacks[-1][1]
                 drop_rows = range(band_start_row, band_start_row + len(drops))
                 drop_end_row = drop_rows.stop
@@ -729,13 +738,16 @@ def _seat_bands(
 ) -> dict[str, tuple[int, int]]:
     """Seat planned bands from column ``origin``.
 
-    The first band is packed right against its last column (see
-    :func:`_seat_packed_right`).  Each later band starts one step past the
-    previous band's last column and each stack takes the next free column.
+    The first band is right-aligned against the column greedy seating from
+    ``origin`` ends on.  Each later band starts one step past the previous
+    band's last column and each stack takes the next free column.
     """
     first, *rest = bands
     placed: dict[str, tuple[int, int]] = {}
-    cols = _seat_packed_right([rows for _, rows in first.stacks], origin, taken)
+    first_rows = [rows for _, rows in first.stacks]
+    cols = _seat_leftward(
+        first_rows, _greedy_last_col(first_rows, origin, taken), taken
+    )
     for (sids, rows), col in zip(first.stacks, cols):
         placed.update((sid, (col, row)) for sid, row in zip(sids, rows))
     last = cols[-1]
@@ -759,48 +771,28 @@ def _next_col_sids(
     return col_groups[sorted_cols[nxt]] if nxt < len(sorted_cols) else []
 
 
-def _below_fold_drop_applies(
-    sids: list[str],
-    successors: dict[str, set[str]],
-    next_sids: list[str],
-) -> bool:
-    """True when a fold's sections can drop their successors straight below it.
-
-    Every fold section must have exactly one successor and those successors
-    together must be exactly the next topo column, so they seat in the fold
-    column under the bridge rather than on a backward-flowing return row.
-    """
-    fold_succs: set[str] = set()
-    for fs in sids:
-        fs_succs = successors.get(fs, set())
-        if len(fs_succs) != 1:
-            return False
-        fold_succs.update(fs_succs)
-    return bool(next_sids) and fold_succs == set(next_sids)
-
-
-def _below_fold_drops(
+def _below_fold_successors(
     col_groups: dict[int, list[str]],
     successors: dict[str, set[str]],
     sorted_cols: list[int],
     topo_idx: int,
-    sids: list[str],
-    band_height: int,
 ) -> list[str]:
-    """A fold's single successors to seat directly below it, or ``[]``.
+    """The next topo column's sections when they can drop straight below the
+    fold at ``topo_idx``, else ``[]``.
 
-    When the band has stacked sections (``band_height > 1``) a return row would
-    route backward over that content.  If every fold section has exactly one
-    successor and those successors are the only sections in the next topo
-    column, they seat in the fold column below the bridge, sharing rows with
-    the return row.
+    Every fold section must have exactly one successor and those successors
+    together must be exactly the next topo column.  They then seat in the fold
+    column under the bridge, one per row from the return band's first row
+    down, so they can run below the return band.
     """
-    if band_height <= 1 or topo_idx + 1 >= len(sorted_cols):
-        return []
     next_sids = _next_col_sids(col_groups, sorted_cols, topo_idx)
-    if not _below_fold_drop_applies(sids, successors, next_sids):
-        return []
-    return next_sids
+    fold_succs: set[str] = set()
+    for fs in col_groups[sorted_cols[topo_idx]]:
+        fs_succs = successors.get(fs, set())
+        if len(fs_succs) != 1:
+            return []
+        fold_succs.update(fs_succs)
+    return next_sids if next_sids and fold_succs == set(next_sids) else []
 
 
 def _assign_grid_positions(
@@ -1031,7 +1023,9 @@ def _place_with_convergence(
             if spine_rows
             else least_last_spine_col,
         )
-    spine_cols = _seat_packed_right(spine_rows, origin, taken)
+    spine_cols = _seat_leftward(
+        spine_rows, _greedy_last_col(spine_rows, origin, taken), taken
+    )
     for stack, col in zip(row0_stacks, spine_cols):
         folded.update((sid, (col, i)) for i, sid in enumerate(stack))
     max_row0_col = spine_cols[-1] if spine_cols else origin

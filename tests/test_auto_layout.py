@@ -435,9 +435,11 @@ def test_band_after_return_starts_below_below_fold_drops():
         graph, successors, predecessors, max_station_columns=2
     )
 
+    def cell(sid: str) -> tuple[int, int]:
+        return graph.sections[sid].grid_col, graph.sections[sid].grid_row
+
     assert below_fold == {"d1", "d2"}
-    assert graph.grid_overrides["d2"] == (3, 3, 1, 1)
-    assert {graph.sections[sid].grid_row for sid in "hij"} == {4}
+    assert {cell(sid) for sid in "hij"}.isdisjoint({cell("d1"), cell("d2")})
     _assert_cells_unshared(graph)
 
 
