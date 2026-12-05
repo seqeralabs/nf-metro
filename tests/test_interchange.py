@@ -23,9 +23,6 @@ from nf_metro.render import render_svg
 from nf_metro.themes import THEMES
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
-ALL_FIXTURES = sorted(EXAMPLES.glob("*.mmd")) + sorted(
-    (EXAMPLES / "topologies").glob("*.mmd")
-)
 
 # Two fully-parallel lanes (tumor/normal) sharing one step.
 _PARALLEL = (
@@ -295,17 +292,6 @@ def test_marked_interchange_renders_as_a_tinted_interchange():
     assert "#4CAF50" in svg
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES, ids=lambda p: p.name)
-def test_interchange_bar_never_spans_a_non_member_station(fixture):
-    """An interchange connector bar runs between its top and bottom member
-    rails; no other station may sit within that span at the bar's column, or
-    the bar would visibly cut through that station's marker.  This is exactly
-    the always-on guard's contract, so exercise it directly over the corpus."""
-    g = parse_metro_mermaid_file(fixture)
-    compute_layout(g)
-    _guard_interchange_bar_clears_non_members(g, fixture.name)
-
-
 # The issue's in-section repro: `c` is inferred as a two-member interchange and
 # `B`/`D` label above, so plain layer alternation would drop `C` below its own
 # marker -- onto the downward connector bridge.
@@ -350,16 +336,6 @@ def test_inferred_interchange_label_clears_the_connector_bridge():
     past the whole interchange instead."""
     g = _layout(_SKIP_INTERCHANGE)
     assert _interchange_label_on_bridge(g) == []
-
-
-@pytest.mark.parametrize("fixture", ALL_FIXTURES, ids=lambda p: p.name)
-def test_interchange_label_never_lands_on_its_connector(fixture):
-    """No cross-track interchange's label overlaps the connector bridge it spans,
-    across the whole corpus -- the always-on guard's contract, exercised
-    directly."""
-    g = parse_metro_mermaid_file(fixture)
-    compute_layout(g)
-    _guard_interchange_label_clears_connector(g, fixture.name)
 
 
 def test_runtime_guard_flags_an_interchange_label_on_its_connector(monkeypatch):

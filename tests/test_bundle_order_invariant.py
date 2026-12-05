@@ -2,8 +2,10 @@
 
 Covers:
 
-* Happy-path: every gallery fixture and example yields zero violations
-  when passed through :func:`check_bundle_order_preserved`.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
+* Corpus: ``test_no_shared_run_turn_flips_in_gallery`` holds every fixture and
+  example to :func:`check_shared_run_turn_preserves_bundle_order`.
 * Route-level negative: a synthetic ``RoutedPath`` pair with a
   hand-crafted flipped corner correctly surfaces as a violation.
 """
@@ -44,7 +46,7 @@ EXAMPLES = REPO_ROOT / "examples"
 
 
 # ---------------------------------------------------------------------------
-# Happy-path: every fixture and example must pass the invariant
+# Corpus fixtures for the shared-run turn sweep
 # ---------------------------------------------------------------------------
 
 
@@ -55,28 +57,6 @@ def _gather_fixtures() -> list[Path]:
     paths.extend(sorted(EXAMPLES.glob("*.mmd")))
     paths.extend(sorted((EXAMPLES / "topologies").glob("*.mmd")))
     return paths
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_bundle_order_violations_in_gallery(path: Path) -> None:
-    """Every shipped topology and example must route without a
-    bundle-order violation.
-
-    This is the corpus-level happy-path check.  A regression to a
-    routing handler that creates a flipped concentric bundle would
-    cause exactly one fixture to start failing here.
-    """
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_bundle_order_preserved(routes)
-    assert violations == [], (
-        f"{path.name}: {len(violations)} bundle-order violation(s); "
-        f"first: {violations[0].message() if violations else ''}"
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -171,28 +151,6 @@ def test_left_entry_wrap_preserves_bundle_order(
 # ---------------------------------------------------------------------------
 # TB exit-corner column-order preservation
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_tb_exit_corner_column_flips_in_gallery(path: Path) -> None:
-    """No shipped fixture turns a TB section's bundle out through a LEFT/RIGHT
-    exit in an order that disagrees with its in-section vertical column.
-
-    A disagreement crosses the two lines at the feeder station marker.  A
-    regression to the exit-corner drop X, the exit-port Y order, or the
-    downstream reversal flag would surface as exactly one fixture failing here.
-    """
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_tb_exit_corner_preserves_column_order(graph, routes, offsets)
-    assert violations == [], (
-        f"{path.name}: {len(violations)} TB exit-corner column flip(s); "
-        f"first: {violations[0].message() if violations else ''}"
-    )
 
 
 _TB_EXIT_CORNER_FIXTURES = [

@@ -2,8 +2,8 @@
 
 Covers:
 
-* Happy-path: every gallery fixture and example routes without a
-  non-concentric wholesale bundle corner.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to these
+  checks on the drawn routes.
 * Route-level positive/negative: hand-built bundles exercise the
   wholesale-vs-transition discriminator and the arc-centre test, so the
   invariant is shown to catch a real pinch rather than passing by accident.
@@ -38,45 +38,8 @@ from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import Edge
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-TOPOLOGIES = REPO_ROOT / "tests" / "fixtures" / "topologies"
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
 EXAMPLES = REPO_ROOT / "examples"
-
-
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    paths.extend(sorted(TOPOLOGIES.glob("*.mmd")))
-    paths.extend(sorted(FIXTURES.glob("*.mmd")))
-    paths.extend(sorted(EXAMPLES.glob("*.mmd")))
-    paths.extend(sorted((EXAMPLES / "topologies").glob("*.mmd")))
-    return paths
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_non_concentric_bundle_corners_in_gallery(path: Path) -> None:
-    """Every shipped fixture must route with concentric wholesale corners.
-
-    A handler that sizes a wholesale-translated bundle corner with a base
-    or hand-signed radius (instead of the geometry-derived concentric one)
-    surfaces here as a failing fixture, even when that radius traces to an
-    approved helper and so slips past the source ratchet.
-    """
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_concentric_bundle_corners(graph, routes, offsets)
-    assert violations == [], (
-        f"{path.name}: {len(violations)} non-concentric corner(s); "
-        f"first: {violations[0].message() if violations else ''}"
-    )
-    standard_violations = check_standard_source_bundle_corner_inputs(routes, offsets)
-    assert standard_violations == [], (
-        f"{path.name}: {len(standard_violations)} non-standard source corner(s); "
-        f"first: {standard_violations[0].message() if standard_violations else ''}"
-    )
 
 
 def test_source_seam_turns_are_concentric_across_destinations() -> None:

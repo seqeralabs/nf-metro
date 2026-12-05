@@ -8,8 +8,8 @@ fold corner, where ``orf_calling -> psite_id`` climbed ``orf_calling``'s left ed
 
 Covers:
 
-* Happy-path: every shipped topology and example routes with no riser hugging a
-  section edge.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
 * Targeted: ``riboseq_fold_two_dir_entry`` seats its ``orf_calling -> psite_id``
   back-connection midway in the corridor between ``psite_id`` and ``orf_calling``.
 * Meaningfulness: seating that same riser one curve radius off ``orf_calling``'s
@@ -23,8 +23,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from nf_metro.layout.constants import COORD_TOLERANCE, CURVE_RADIUS
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
@@ -37,19 +35,7 @@ from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import MetroGraph
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-FIXTURE_DIRS = (
-    REPO_ROOT / "tests" / "fixtures" / "topologies",
-    REPO_ROOT / "examples" / "topologies",
-    REPO_ROOT / "examples",
-)
 RIBOSEQ = REPO_ROOT / "examples" / "topologies" / "riboseq_fold_two_dir_entry.mmd"
-
-
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    for d in FIXTURE_DIRS:
-        paths.extend(sorted(d.glob("*.mmd")))
-    return paths
 
 
 def _route(path: Path):
@@ -58,16 +44,6 @@ def _route(path: Path):
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
     return graph, routes, offsets
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_riser_hugs_section_edge_in_gallery(path: Path) -> None:
-    """No TOP-entry riser climbs the outside of a section box in any fixture."""
-    graph, routes, offsets = _route(path)
-    violations = check_no_riser_hugs_section_edge(graph, routes, offsets)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 def _riboseq_back_connection(
