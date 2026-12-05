@@ -10,8 +10,8 @@ the fan-out-junction guard skips it, since these forks/merges have no junction.
 
 Covers:
 
-* Happy-path: every gallery example and topology fixture routes its
-  vertical-flow forks/merges without a partition crossing.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
 * The seam-free regression trio (``tb_convergence_straight_drop``,
   ``tb_passthrough_continuation``, ``tb_trunk_through_fan``) is crossing-free.
 * Meaningfulness: with the seam-free positive-fan classification and the fan-in
@@ -35,7 +35,6 @@ from nf_metro.parser.mermaid import parse_metro_mermaid_file
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 EXAMPLE_TOPOLOGIES = EXAMPLES / "topologies"
-FIXTURE_TOPOLOGIES = REPO_ROOT / "tests" / "fixtures" / "topologies"
 
 SEAM_FREE_TRIO = (
     "tb_convergence_straight_drop",
@@ -44,31 +43,12 @@ SEAM_FREE_TRIO = (
 )
 
 
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    paths.extend(sorted(EXAMPLES.glob("*.mmd")))
-    paths.extend(sorted(EXAMPLE_TOPOLOGIES.glob("*.mmd")))
-    paths.extend(sorted(FIXTURE_TOPOLOGIES.glob("*.mmd")))
-    return paths
-
-
 def _route(path: Path):
     graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
     return graph, routes, offsets
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_fan_merge_partition_crossing_in_gallery(path: Path) -> None:
-    """Every shipped example and topology routes its vertical-flow forks and
-    merges so partitioning lines stay clear of one another."""
-    graph, routes, offsets = _route(path)
-    violations = check_fan_merge_no_partition_crossing(graph, routes, offsets)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 @pytest.mark.parametrize("name", SEAM_FREE_TRIO)

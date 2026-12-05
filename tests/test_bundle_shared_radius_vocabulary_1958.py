@@ -19,8 +19,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
@@ -29,7 +27,6 @@ from nf_metro.layout.routing.invariants import check_bundle_corner_radius_floor
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXAMPLES = REPO_ROOT / "examples"
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
 REPRO = FIXTURES / "topologies" / "shared_entry_bundle_order_repro.mmd"
 REPRO_PORT = "reporting__entry_left"
@@ -85,27 +82,5 @@ def test_repro_bundle_shares_one_radius_vocabulary_across_its_turns() -> None:
 def test_repro_bundle_passes_the_radius_floor_oracle() -> None:
     """The floor oracle finds no sub-floor bundle corner on the repro."""
     graph, routes, offsets = _route(REPRO)
-    violations = check_bundle_corner_radius_floor(graph, routes, offsets)
-    assert violations == [], "\n".join(v.message() for v in violations)
-
-
-def _corpus_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    paths.extend(sorted(EXAMPLES.glob("*.mmd")))
-    paths.extend(sorted((EXAMPLES / "topologies").glob("*.mmd")))
-    paths.extend(sorted((FIXTURES / "topologies").glob("*.mmd")))
-    return paths
-
-
-@pytest.mark.parametrize("fixture", _corpus_fixtures(), ids=lambda p: p.stem)
-def test_no_shipped_fixture_seats_a_bundle_corner_below_the_floor(
-    fixture: Path,
-) -> None:
-    """No shipped map seats a bundle-run corner below ``CURVE_RADIUS``.
-
-    Parametrised over the whole corpus so RIGHT-side and TB/BT bundles reaching
-    this code path are covered without a hand-mirrored fixture per orientation.
-    """
-    graph, routes, offsets = _route(fixture)
     violations = check_bundle_corner_radius_floor(graph, routes, offsets)
     assert violations == [], "\n".join(v.message() for v in violations)

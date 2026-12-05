@@ -11,9 +11,8 @@ Covers:
 
 * ``apply_route_offsets`` is the single regime-aware applier: it shifts a
   deferred route's endpoints and returns a baked route's points verbatim.
-* Happy-path: every shipped fixture's deferred routes apply their separation
-  laterally (no deferred route carries an offset along a vertical terminal
-  segment).
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
 * Always-on + meaningfulness: a deferred route planted with a non-zero offset
   on a vertical terminal segment is caught by the check and aborts the render
   path, while the clean routing does not.
@@ -43,17 +42,7 @@ from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import Edge, PermissiveGuardWarning
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXAMPLES = REPO_ROOT / "examples"
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
-
-
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    paths.extend(sorted(EXAMPLES.glob("*.mmd")))
-    paths.extend(sorted((EXAMPLES / "topologies").glob("*.mmd")))
-    paths.extend(sorted((EXAMPLES / "guide").glob("*.mmd")))
-    paths.extend(sorted(FIXTURES.glob("*.mmd")))
-    return paths
 
 
 def _route(path: Path):
@@ -107,16 +96,6 @@ def test_default_regime_is_deferred() -> None:
         ).offset_regime
         is OffsetRegime.DEFERRED
     )
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_deferred_offsets_apply_laterally_in_gallery(path: Path) -> None:
-    """No shipped fixture defers an offset onto a vertical terminal segment."""
-    _graph, routes, offsets = _route(path)
-    violations = check_deferred_offsets_apply_laterally(routes, offsets)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 def _plant_vertical_deferred_offset(routes, offsets):

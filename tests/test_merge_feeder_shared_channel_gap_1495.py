@@ -17,7 +17,6 @@ generalises beyond the repro.
 
 from __future__ import annotations
 
-import glob
 from pathlib import Path
 
 import pytest
@@ -42,9 +41,6 @@ FIXTURES = [
     TOPOLOGIES / "merge_trunk_out_of_range_section.mmd",
 ]
 IDS = [p.stem for p in FIXTURES]
-
-CORPUS = sorted(glob.glob(str(ROOT / "examples" / "**" / "*.mmd"), recursive=True))
-CORPUS_IDS = [Path(p).stem for p in CORPUS]
 
 
 def _route(path: Path) -> tuple:
@@ -118,13 +114,6 @@ def test_merge_feeder_branch_tail_terminates_on_trunk() -> None:
         f"turn at x={trunk_turn_x:.1f} -- a dangling stub"
     )
     assert branch_tail_x <= descent_x + 0.5
-
-
-@pytest.mark.parametrize("path", CORPUS, ids=CORPUS_IDS)
-def test_orthogonal_turns_form_curves_corpus(path: str) -> None:
-    graph, routes = _route(Path(path))
-    violations = check_orthogonal_turns_form_curves(graph, routes)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 def test_orthogonal_turn_guard_fires_on_starved_corner() -> None:

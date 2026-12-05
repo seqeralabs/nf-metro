@@ -8,8 +8,8 @@ doubles it back to the port -- a catastrophic-looking route.
 
 Covers:
 
-* Happy-path: every gallery example, showcase fixture, and topology fixture
-  routes without an interior port-approach corner overshooting its port.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
 * Regression: the reported ``near_edge_exit_corner`` map turns its exit down
   through the port with the corner inside the section box.
 * Meaningfulness: the checker fires on an overshooting corner and stays silent
@@ -20,8 +20,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.common import OffsetRegime, RoutedPath
@@ -31,20 +29,9 @@ from nf_metro.parser.model import Edge
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
-SHOWCASE = EXAMPLES / "showcase"
 EXAMPLE_TOPOLOGIES = EXAMPLES / "topologies"
-FIXTURE_TOPOLOGIES = REPO_ROOT / "tests" / "fixtures" / "topologies"
 
 REPORTED_FIXTURE = EXAMPLE_TOPOLOGIES / "near_edge_exit_corner.mmd"
-
-
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    paths.extend(sorted(EXAMPLES.glob("*.mmd")))
-    paths.extend(sorted(SHOWCASE.glob("*.mmd")))
-    paths.extend(sorted(EXAMPLE_TOPOLOGIES.glob("*.mmd")))
-    paths.extend(sorted(FIXTURE_TOPOLOGIES.glob("*.mmd")))
-    return paths
 
 
 def _route(path: Path):
@@ -53,20 +40,6 @@ def _route(path: Path):
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
     return graph, offsets, routes
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_port_corner_overshoot_in_gallery(path: Path) -> None:
-    """Every shipped fixture turns its interior port approaches down inside the
-    section box, never overshooting a boundary port and doubling back."""
-    try:
-        graph, _offsets, routes = _route(path)
-    except Exception as exc:  # intentionally-invalid authoring fixtures
-        pytest.skip(f"fixture does not lay out: {exc}")
-    violations = check_port_corner_within_bbox(graph, routes)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 def test_reported_exit_turns_down_inside_box() -> None:

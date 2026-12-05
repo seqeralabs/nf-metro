@@ -9,9 +9,8 @@ its descent (issue #702).
 
 Covers:
 
-* Happy-path: every gallery example and topology fixture (including
-  ``divergent_fanout_split``, the reported defect) routes without a split
-  same-line fan-out descent.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
 * Meaningfulness: with the fan-out fuse pass disabled the checker fires on the
   reported fixture, so the invariant genuinely encodes the bug.
 """
@@ -35,15 +34,6 @@ from nf_metro.parser.mermaid import parse_metro_mermaid_file
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 EXAMPLE_TOPOLOGIES = EXAMPLES / "topologies"
-FIXTURE_TOPOLOGIES = REPO_ROOT / "tests" / "fixtures" / "topologies"
-
-
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    paths.extend(sorted(EXAMPLES.glob("*.mmd")))
-    paths.extend(sorted(EXAMPLE_TOPOLOGIES.glob("*.mmd")))
-    paths.extend(sorted(FIXTURE_TOPOLOGIES.glob("*.mmd")))
-    return paths
 
 
 def _route(path: Path):
@@ -52,17 +42,6 @@ def _route(path: Path):
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
     return graph, routes, offsets
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_split_same_line_fanout_descents_in_gallery(path: Path) -> None:
-    """Every shipped example and topology routes same-line fan-outs as one
-    fused trunk, never as two Y-overlapping descents at distinct Xs."""
-    graph, routes, offsets = _route(path)
-    violations = check_no_split_same_line_fanout_descents(graph, routes, offsets)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 def test_checker_fires_without_fuse_pass(monkeypatch: pytest.MonkeyPatch) -> None:
