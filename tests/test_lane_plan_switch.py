@@ -26,11 +26,16 @@ from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from conftest import CURVE_ABORT_FIXTURES, ROUTE_EMISSION_ABORT_FIXTURES
 from test_lane_plan import (
+    CURATED,
     LAYOUT_ABORTS,
+    ROOT,
+    Abort,
     _abort,
+    _corpus,
     _hold_every_property,
-    _lays_out_or_is_listed,
+    _rel,
 )
 
 import nf_metro.layout.lane_plan as lane_plan_module
@@ -58,31 +63,19 @@ from nf_metro.layout.routing import exit_turns as exit_turns_module
 from nf_metro.layout.routing import offsets as offsets_module
 from nf_metro.layout.routing.common import right_normal_axis_sign
 from nf_metro.layout.routing.context import _section_lane_frame
+from nf_metro.layout.routing.convergences import ConvergenceInvariantError
+from nf_metro.layout.routing.invariants import CurveInvariantError
 from nf_metro.layout.routing.orientation import (
     DemandAxis,
     lateral_axis,
 )
 from nf_metro.parser.model import LineSpread, MetroGraph
 
-ROOT = Path(__file__).resolve().parents[1]
-TOPOLOGIES = ROOT / "examples" / "topologies"
-FIXTURES = ROOT / "tests" / "fixtures"
-
-CURATED = sorted(
-    p
-    for p in [*(ROOT / "examples").rglob("*.mmd"), *FIXTURES.rglob("*.mmd")]
-    if "invalid" not in p.parts
-)
-
 DRAWN_TOLERANCE = 0.5
 """Pixels a drawn lane may sit off its planned coordinate."""
 APPROACH_BEYOND_TAPER = 12.0
 """Pixels off the port a route must lie before its side counts: inside that,
 the lane taper into the port."""
-
-
-def _rel(path: Path) -> str:
-    return str(path.relative_to(ROOT))
 
 
 def _curated(stem: str) -> Path:
@@ -101,11 +94,16 @@ class _Drawn:
     seam_pins: Mapping[tuple[str, str], str] = field(default_factory=dict)
     """Keyed ``(entry, line)``: the exit the sealed record's planner pins a
     line across a straight seam from."""
-    error: str | None = None
+    error: Abort | None = None
     """Why the map did not draw, when it did not."""
 
 
-@lru_cache(maxsize=None)
+UNSETTLED: Abort = (RuntimeError, "the render settled no geometry")
+"""The error ``_drawn`` records for a render that raised nothing and settled
+nothing."""
+
+
+@lru_cache(maxsize=8)
 def _drawn(path: Path) -> _Drawn:
     """Lay out and render *path*, keeping the geometry the render draws and
     the graph copy it draws it on, both placed on the canvas; ``graph`` is
@@ -137,7 +135,7 @@ def _drawn(path: Path) -> _Drawn:
         except Exception as exc:
             return _Drawn(None, error=_abort(exc))
     if not settled:
-        return _Drawn(None, error="no settled render")
+        return _Drawn(None, error=UNSETTLED)
     graph, last = settled[-1]
     with graph_layout_context(graph):
         step = graph_offset_step(graph)
@@ -841,83 +839,75 @@ DRAWN_PROPERTIES = [
     _every_approach_arrives_on_its_planned_side,
     _every_planned_exit_turn_lane_is_the_record,
 ]
-APPROACH_EXTRAS = [
-    ROOT / "tests" / "data" / "canvas_placement" / f"{stem}.mmd"
-    for stem in (
-        "f8401267",
-        "f8401678",
-        "f8402283",
-        "f8402603",
-        "f8403686",
-        "f8404063",
-        "f8404575",
-        "w2_01522",
-    )
-]
-"""Maps outside the corpus that only the approach-side property reads."""
+# Per property, maps outside the corpus it alone reads.
+DRAWN_EXTRAS = {
+    _every_approach_arrives_on_its_planned_side: [
+        ROOT / "tests" / "data" / "canvas_placement" / f"{stem}.mmd"
+        for stem in (
+            "f8401267",
+            "f8401678",
+            "f8402283",
+            "f8402603",
+            "f8403686",
+            "f8404063",
+            "f8404575",
+            "w2_01522",
+        )
+    ],
+}
 
-_DEFECTIVE_CURVES = (
-    "CurveInvariantError: render aborted: a routing handler produced defective "
-    "bundle curves."
+_DEFECTIVE_CURVES: Abort = (
+    CurveInvariantError,
+    "render aborted: a routing handler produced defective bundle curves.",
 )
-# Per map whose render aborts, the start of the abort it raises.
-DRAW_ABORTS: dict[str, str] = {
+_REGRESSIONS = "tests/fixtures/regressions"
+# Per map whose render aborts, its exception type and message start.
+DRAW_ABORTS: dict[str, Abort] = {
     **LAYOUT_ABORTS,
     "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd": (
-        "RuntimeError: member geometry plan route-member-geometry|685:route-system|"
+        RuntimeError,
+        "member geometry plan route-member-geometry|685:route-system|",
     ),
     "tests/fixtures/hash_seed_determinism/seed_15.mmd": _DEFECTIVE_CURVES,
     "tests/fixtures/hash_seed_determinism/seed_41.mmd": (
-        "ConvergenceInvariantError: convergence system route-system|"
+        ConvergenceInvariantError,
+        "convergence system route-system|",
     ),
     "tests/fixtures/hash_seed_determinism/seed_77.mmd": _DEFECTIVE_CURVES,
-    "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": (
-        _DEFECTIVE_CURVES
-    ),
-    "tests/fixtures/regressions/departure_order_fork_port_stop_tb.mmd": (
-        _DEFECTIVE_CURVES
-    ),
-    "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd": (
-        _DEFECTIVE_CURVES
-    ),
-    "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
-        _DEFECTIVE_CURVES
-    ),
-    "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
-        "ExitTurnInvariantError: exit-turn plan exit-turn-plan|"
+    f"{_REGRESSIONS}/cohort_grant_beside_seated_runs.mmd": _DEFECTIVE_CURVES,
+    f"{_REGRESSIONS}/departure_order_fork_port_stop_tb.mmd": _DEFECTIVE_CURVES,
+    f"{_REGRESSIONS}/perp_entry_column_feeder_conflict.mmd": _DEFECTIVE_CURVES,
+    f"{_REGRESSIONS}/perp_entry_column_opposite_side_fan.mmd": _DEFECTIVE_CURVES,
+    f"{_REGRESSIONS}/perp_entry_column_straight_drop.mmd": (
+        exit_turns_module.ExitTurnInvariantError,
+        "exit-turn plan exit-turn-plan|",
     ),
 }
+assert set(CURVE_ABORT_FIXTURES) | ROUTE_EMISSION_ABORT_FIXTURES <= set(DRAW_ABORTS)
 
 _L_SHAPE_DROP = (
-    "main's orientation-asymmetric TOP/BOTTOM-entry L-shape dispatch drops "
-    "straight in on the port column past a section on the band, where the "
-    "turned LR hop the record states bypasses it (#1058/#1521); renders == "
-    "main; rotating it is a #2094 item"
+    "the TOP/BOTTOM entry's L-shaped connector drops straight in on the port "
+    "column past a section on the band, on the other side from the turned "
+    "hop round that section the record states"
 )
 # Per property, the maps it is known to fail on, with why.
-DRAWN_PROPERTY_FAILURES: dict[str, dict[str, str]] = {
-    "every_approach_arrives_on_its_planned_side": {
+DRAWN_PROPERTY_FAILURES = {
+    _every_approach_arrives_on_its_planned_side: {
         "examples/topologies/peeloff_straight_drop_near_wall.mmd": _L_SHAPE_DROP,
         "examples/topologies/tb_bottom_exit_fork_diamond.mmd": _L_SHAPE_DROP,
     },
 }
 
 
-@pytest.mark.parametrize("path", [*CURATED, *APPROACH_EXTRAS], ids=_rel)
+@pytest.mark.parametrize("path", _corpus(DRAWN_EXTRAS), ids=_rel)
 def test_every_drawn_property_holds(path: Path) -> None:
     """The map draws, or aborts as ``DRAW_ABORTS`` lists, and every property
     in ``DRAWN_PROPERTIES`` holds of its one render."""
-    drawn = _drawn(path)
-    properties = (
-        [_every_approach_arrives_on_its_planned_side]
-        if path in APPROACH_EXTRAS
-        else DRAWN_PROPERTIES
-    )
     _hold_every_property(
         path,
-        [
-            ("draws", _lays_out_or_is_listed(_rel(path), drawn.error, DRAW_ABORTS)),
-            *((check.__name__.lstrip("_"), check) for check in properties),
-        ],
-        DRAWN_PROPERTY_FAILURES,
+        _drawn(path).error,
+        DRAW_ABORTS,
+        DRAWN_PROPERTIES,
+        extras=DRAWN_EXTRAS,
+        expected_failures=DRAWN_PROPERTY_FAILURES,
     )

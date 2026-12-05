@@ -20,7 +20,15 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from test_lane_plan import ROOT, _laid_out, _map_digest, _pinned_digests, _rel
+from test_lane_plan import (
+    ROOT,
+    _laid_out,
+    _loop_keys,
+    _map_digest,
+    _off_source_lane,
+    _pinned_digests,
+    _rel,
+)
 
 import nf_metro.layout.lane_plan as lane_plan_module
 from nf_metro.api import prepare_graph, render_string
@@ -58,67 +66,6 @@ SEAM = REGRESSIONS / "departure_order_perpendicular_seam.mmd"
 def _perpendicular(graph: MetroGraph, port_id: str) -> bool:
     port = graph.ports[port_id]
     return port.side in perpendicular_port_sides(graph.section_for_port(port).direction)
-
-
-def _loop_sources(graph: MetroGraph, helper: str, line_id: str) -> set[str]:
-    """Every node *line_id* reaches back from *helper* through helpers."""
-    section_id = graph.stations[helper].section_id
-    found: set[str] = set()
-    seen: set[str] = set()
-    stack = [helper]
-    while stack:
-        node = stack.pop()
-        if not is_bypass_v(node):
-            found.add(node)
-        elif node not in seen:
-            seen.add(node)
-            stack.extend(
-                e.source
-                for e in graph.edges_to(node)
-                if e.line_id == line_id
-                and graph.stations[e.source].section_id == section_id
-            )
-    return found
-
-
-def _loop_keys(graph: MetroGraph) -> dict[tuple[str, str], set[str]]:
-    """Each loop-borne ``(node, line)``, helper or loop-only flow-side
-    single-line exit port, with its loop sources."""
-    keys: dict[tuple[str, str], set[str]] = {}
-    for helper in graph.stations:
-        if not is_bypass_v(helper):
-            continue
-        for line_id in graph.station_lines(helper):
-            sources = _loop_sources(graph, helper, line_id)
-            keys[(helper, line_id)] = sources
-            for edge in graph.edges_from(helper):
-                port = graph.ports.get(edge.target)
-                if (
-                    edge.line_id == line_id
-                    and port is not None
-                    and not port.is_entry
-                    and not _perpendicular(graph, edge.target)
-                    and graph.station_lines(edge.target) == [line_id]
-                    and all(e.source == helper for e in graph.edges_to(edge.target))
-                ):
-                    keys[(edge.target, line_id)] = sources
-    return keys
-
-
-def _off_source_lane(graph: MetroGraph) -> list[tuple[str, str, int, dict[str, int]]]:
-    lanes = graph._lane_plan.tracks.lanes
-    return [
-        (node, line_id, lanes[(node, line_id)], at_sources)
-        for (node, line_id), sources in sorted(_loop_keys(graph).items())
-        if (
-            at_sources := {
-                source: lanes[(source, line_id)]
-                for source in sorted(sources)
-                if (source, line_id) in lanes
-            }
-        )
-        and set(at_sources.values()) != {lanes[(node, line_id)]}
-    ]
 
 
 @pytest.mark.parametrize("path", RIDING_WITNESSES, ids=_rel)

@@ -70,7 +70,7 @@ from nf_metro.layout.routing.orientation import (
     lateral_axis,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
-from nf_metro.parser.model import Edge, MetroGraph, PortSide
+from nf_metro.parser.model import Edge, MetroGraph, PortSide, is_bypass_v
 
 ROOT = Path(__file__).resolve().parents[1]
 TOPOLOGIES = ROOT / "examples" / "topologies"
@@ -120,7 +120,7 @@ class _Run:
     failures: list[str] = field(default_factory=list)
     planner: lane_plan_module._Tracks | None = None
     """The planner behind the last record built."""
-    error: str | None = None
+    error: Abort | None = None
     """Why the map did not lay out, when it did not."""
 
 
@@ -163,14 +163,16 @@ def _recording_builds(run: _Run) -> Iterator[None]:
         yield
 
 
-def _abort(exc: BaseException) -> str:
-    """*exc* as an abort list names it: its type and its message's first
-    line."""
-    first = str(exc).splitlines()[0] if str(exc) else ""
-    return f"{type(exc).__name__}: {first}"
+Abort = tuple[type[BaseException], str]
+"""An abort as an abort list names it: its exception type and the start of
+its message's first line."""
 
 
-@lru_cache(maxsize=None)
+def _abort(exc: BaseException) -> Abort:
+    return type(exc), (str(exc).splitlines() or [""])[0]
+
+
+@lru_cache(maxsize=8)
 def _laid_out(path: Path) -> _Run:
     """Lay *path* out, keeping every record built; ``graph`` is ``None`` and
     ``error`` names why when the map does not parse or its layout aborts."""
@@ -1001,8 +1003,7 @@ def _write_record_digests() -> None:
     RECORD_DIGESTS.write_text(json.dumps(digests, indent=1, sort_keys=True) + "\n")
 
 
-@pytest.mark.parametrize("path", CURATED, ids=_rel)
-def test_the_record_matches_its_pinned_digest(path: Path) -> None:
+def _the_record_matches_its_pinned_digest(path: Path) -> None:
     """Each curated map seals the records pinned in ``RECORD_DIGESTS``, so a
     change to any track or port-order rule shows as the maps it moves.
 
@@ -1964,28 +1965,36 @@ def _a_bypass_parting_at_its_entry_lies_outermost(path: Path) -> None:
     assert bad == []
 
 
-def test_a_corridor_side_is_a_same_axis_u_turn() -> None:
+def _corridor_sides(path: Path) -> int:
+    """Check every CORRIDOR approach of *path*'s record; return how many."""
+    graph = _laid_out(path).graph
+    if graph is None or graph._lane_plan is None:
+        return 0
+    seen = 0
+    for (
+        entry_id,
+        source_id,
+    ), approach in graph._lane_plan.port_orders.approaches.items():
+        if approach.rule is not SideRule.CORRIDOR:
+            continue
+        entry, source = graph.ports[entry_id], graph.ports[source_id]
+        assert approach.kind is ApproachKind.U_TURN
+        assert not source.is_entry
+        assert lateral_axis(EXIT_SIDE_DIRECTION[source.side]) == lateral_axis(
+            port_travel(entry)
+        )
+        seen += 1
+    return seen
+
+
+def _a_corridor_side_is_a_same_axis_u_turn(path: Path) -> None:
     """Only a U-turn from an exit heading along or against its entry's travel
     takes a corridor."""
-    seen = 0
-    for path in CURATED:
-        graph = _laid_out(path).graph
-        if graph is None or graph._lane_plan is None:
-            continue
-        for (
-            entry_id,
-            source_id,
-        ), approach in graph._lane_plan.port_orders.approaches.items():
-            if approach.rule is not SideRule.CORRIDOR:
-                continue
-            entry, source = graph.ports[entry_id], graph.ports[source_id]
-            assert approach.kind is ApproachKind.U_TURN
-            assert not source.is_entry
-            assert lateral_axis(EXIT_SIDE_DIRECTION[source.side]) == lateral_axis(
-                port_travel(entry)
-            )
-            seen += 1
-    assert seen > 0
+    _corridor_sides(path)
+
+
+def test_a_corridor_side_is_a_same_axis_u_turn() -> None:
+    assert _corridor_sides(TOPOLOGIES / "samerow_left_exit_far_left_entry.mmd") > 0
 
 
 def _linked_bypass_u_turns_take_opposite_screen_sides(path: Path) -> None:
@@ -2177,22 +2186,32 @@ def _the_record_and_dispatch_agree_on_every_fan_out_junction(path: Path) -> None
 # ---- screen conventions the record keeps
 
 
-def test_the_row_top_corridor_is_dispatch_rule_21_scope() -> None:
+def _row_top_corridors(path: Path) -> int:
+    """Check every ROW_TOP approach of *path*'s record; return how many."""
+    graph = _laid_out(path).graph
+    if graph is None or graph._lane_plan is None:
+        return 0
+    seen = 0
+    for (entry_id, _), approach in graph._lane_plan.port_orders.approaches.items():
+        if approach.rule is SideRule.ROW_TOP:
+            port = graph.ports[entry_id]
+            assert port.side is PortSide.LEFT
+            assert graph.section_for_port(port).direction == "LR"
+            assert approach.side == -1
+            seen += 1
+    return seen
+
+
+def _the_row_top_corridor_is_dispatch_rule_21_scope(path: Path) -> None:
     """Only a LEFT entry of an LR section takes the row-top corridor: it is the
     packed-cell same-row bypass handler's own scope."""
-    seen = 0
-    for path in CURATED:
-        graph = _laid_out(path).graph
-        if graph is None or graph._lane_plan is None:
-            continue
-        for (entry_id, _), approach in graph._lane_plan.port_orders.approaches.items():
-            if approach.rule is SideRule.ROW_TOP:
-                port = graph.ports[entry_id]
-                assert port.side is PortSide.LEFT
-                assert graph.section_for_port(port).direction == "LR"
-                assert approach.side == -1
-                seen += 1
-    assert seen > 0
+    _row_top_corridors(path)
+
+
+def test_the_row_top_corridor_is_dispatch_rule_21_scope() -> None:
+    assert (
+        _row_top_corridors(TOPOLOGIES / "samerow_bypass_over_top_flat_bundle.mmd") > 0
+    )
 
 
 def test_a_turned_peel_ranks_a_packed_cell_member_in_its_own_cell() -> None:
@@ -2240,36 +2259,104 @@ def test_screen_below_convention_by_travel() -> None:
     assert _convention_side(Direction.L) == -1
 
 
-# ---- every corpus property, one layout per map
-
-
-def _lays_out_or_is_listed(rel: str, error: str | None, aborts: Mapping[str, str]):
-    """A check that the map at *rel* lays out, or aborts as *aborts* lists."""
-
-    def check(_path: Path) -> None:
-        listed = aborts.get(rel)
-        if listed is None:
-            assert error is None, f"aborts, unlisted: {error}"
-        else:
-            assert error is not None and error.startswith(listed), (
-                f"listed as aborting with {listed!r}, got {error!r}"
+def _loop_sources(graph: MetroGraph, helper: str, line_id: str) -> set[str]:
+    """Every node *line_id* reaches back from *helper* through helpers."""
+    section_id = graph.stations[helper].section_id
+    found: set[str] = set()
+    seen: set[str] = set()
+    stack = [helper]
+    while stack:
+        node = stack.pop()
+        if not is_bypass_v(node):
+            found.add(node)
+        elif node not in seen:
+            seen.add(node)
+            stack.extend(
+                e.source
+                for e in graph.edges_to(node)
+                if e.line_id == line_id
+                and graph.stations[e.source].section_id == section_id
             )
+    return found
 
-    return check
+
+def _loop_keys(graph: MetroGraph) -> dict[tuple[str, str], set[str]]:
+    """Each loop-borne ``(node, line)``, helper or loop-only flow-side
+    single-line exit port, with its loop sources."""
+    keys: dict[tuple[str, str], set[str]] = {}
+    for helper in graph.stations:
+        if not is_bypass_v(helper):
+            continue
+        for line_id in graph.station_lines(helper):
+            sources = _loop_sources(graph, helper, line_id)
+            keys[(helper, line_id)] = sources
+            for edge in graph.edges_from(helper):
+                port = graph.ports.get(edge.target)
+                if (
+                    edge.line_id == line_id
+                    and port is not None
+                    and not port.is_entry
+                    and not _perpendicular(graph, edge.target)
+                    and graph.station_lines(edge.target) == [line_id]
+                    and all(e.source == helper for e in graph.edges_to(edge.target))
+                ):
+                    keys[(edge.target, line_id)] = sources
+    return keys
+
+
+def _off_source_lane(graph: MetroGraph) -> list[tuple[str, str, int, dict[str, int]]]:
+    lanes = graph._lane_plan.tracks.lanes
+    return [
+        (node, line_id, lanes[(node, line_id)], at_sources)
+        for (node, line_id), sources in sorted(_loop_keys(graph).items())
+        if (
+            at_sources := {
+                source: lanes[(source, line_id)]
+                for source in sorted(sources)
+                if (source, line_id) in lanes
+            }
+        )
+        and set(at_sources.values()) != {lanes[(node, line_id)]}
+    ]
+
+
+# ---- every corpus property, one layout per map
 
 
 def _hold_every_property(
     path: Path,
-    checks: list[tuple[str, Callable[[Path], None]]],
-    expected_failures: Mapping[str, Mapping[str, str]],
+    error: Abort | None,
+    aborts: Mapping[str, Abort],
+    properties: list[Callable[[Path], None]],
+    *,
+    extras: Mapping[Callable[[Path], None], list[Path]] | None = None,
+    expected_failures: Mapping[Callable[[Path], None], Mapping[str, str]] | None = None,
 ) -> None:
-    """Run every named check on *path*, then fail naming each that failed.
+    """Check that the map at *path* lays out, or raises *error* as *aborts*
+    lists it, run every property on it, then fail naming each check that
+    failed.
 
-    ``expected_failures[name][rel]`` lists a check known to fail on the map
-    at *rel*, with why: it must fail there, and holding is reported."""
+    A map ``extras`` lists under some properties is outside the corpus and
+    runs those properties only.  ``expected_failures[property][rel]`` lists a
+    property known to fail on the map at *rel*, with why: it must fail there,
+    and holding is reported."""
+    rel = _rel(path)
     failed = []
-    for name, check in checks:
-        reason = expected_failures.get(name, {}).get(_rel(path))
+    listed = aborts.get(rel)
+    if listed is None and error is not None:
+        failed.append(f"lays out: aborts, unlisted: {error[0].__name__}: {error[1]}")
+    elif listed is not None and (
+        error is None or error[0] is not listed[0] or not error[1].startswith(listed[1])
+    ):
+        got = None if error is None else f"{error[0].__name__}: {error[1]}"
+        failed.append(
+            f"lays out: listed as aborting with {listed[0].__name__}: "
+            f"{listed[1]!r}, got {got!r}"
+        )
+    owners = [p for p, maps in (extras or {}).items() if path in maps]
+    for check in owners or properties:
+        name = check.__name__.lstrip("_")
+        reason = (expected_failures or {}).get(check, {}).get(rel)
         try:
             check(path)
         except Exception as exc:
@@ -2282,9 +2369,11 @@ def _hold_every_property(
         pytest.fail("\n\n".join(failed), pytrace=False)
 
 
-def _every_loop_rides_its_source_lane(path: Path) -> None:
-    from test_lane_plan_loop_riders import _off_source_lane
+def _corpus(extras: Mapping[Callable[[Path], None], list[Path]]) -> list[Path]:
+    return [*CURATED, *sorted({p for maps in extras.values() for p in maps})]
 
+
+def _every_loop_rides_its_source_lane(path: Path) -> None:
     graph = _laid_out(path).graph
     if graph is None or graph._lane_plan is None:
         return
@@ -2293,6 +2382,7 @@ def _every_loop_rides_its_source_lane(path: Path) -> None:
 
 RECORD_PROPERTIES: list[Callable[[Path], None]] = [
     _every_sealed_record_is_total,
+    _the_record_matches_its_pinned_digest,
     _no_two_coexisting_lines_share_a_lane,
     _no_seam_changes_a_bundle_order,
     _a_straight_seam_keeps_its_lines_level,
@@ -2301,53 +2391,37 @@ RECORD_PROPERTIES: list[Callable[[Path], None]] = [
     _a_perpendicular_port_carries_its_column,
     _a_multi_consumer_perpendicular_entry_keeps_each_turn_side,
     _a_bypass_parting_at_its_entry_lies_outermost,
+    _a_corridor_side_is_a_same_axis_u_turn,
     _linked_bypass_u_turns_take_opposite_screen_sides,
     _a_fan_carrier_keeps_its_slot,
     _the_record_and_dispatch_agree_on_every_fan_out_junction,
+    _the_row_top_corridor_is_dispatch_rule_21_scope,
     _every_loop_rides_its_source_lane,
 ]
-LINKED_BYPASS_EXTRA = ROOT / "tests" / "data" / "canvas_placement" / "f8401678.mmd"
-"""A map outside the corpus that only the linked-bypass property reads."""
-
-_RAW_NEXTFLOW = (
-    "ValueError: This looks like raw Nextflow DAG output (flowchart syntax "
-    "without %%metro directives)."
-)
-# Per map whose layout aborts, the start of the abort it raises.
-LAYOUT_ABORTS: dict[str, str] = {
-    f"tests/fixtures/nextflow/{stem}.mmd": _RAW_NEXTFLOW
-    for stem in (
-        "duplicate_processes",
-        "feedback_loop",
-        "feedback_self_loop",
-        "flat_pipeline",
-        "unquoted_labels",
-        "variant_calling",
-        "with_subworkflows",
-    )
+# Per property, maps outside the corpus it alone reads.
+RECORD_EXTRAS: dict[Callable[[Path], None], list[Path]] = {
+    _linked_bypass_u_turns_take_opposite_screen_sides: [
+        ROOT / "tests" / "data" / "canvas_placement" / "f8401678.mmd"
+    ],
 }
 
-# Per property, the maps it is known to fail on, with why.
-RECORD_PROPERTY_FAILURES: dict[str, dict[str, str]] = {}
+# Per map whose layout aborts, its exception type and message start.
+LAYOUT_ABORTS: dict[str, Abort] = {
+    _rel(p): (ValueError, "This looks like raw Nextflow DAG output")
+    for p in sorted((FIXTURES / "nextflow").glob("*.mmd"))
+}
 
 
-@pytest.mark.parametrize("path", [*CURATED, LINKED_BYPASS_EXTRA], ids=_rel)
+@pytest.mark.parametrize("path", _corpus(RECORD_EXTRAS), ids=_rel)
 def test_every_record_property_holds(path: Path) -> None:
     """The map lays out, or aborts as ``LAYOUT_ABORTS`` lists, and every
-    record property in ``RECORD_PROPERTIES`` holds of its one layout."""
-    run = _laid_out(path)
-    properties = (
-        [_linked_bypass_u_turns_take_opposite_screen_sides]
-        if path == LINKED_BYPASS_EXTRA
-        else RECORD_PROPERTIES
-    )
+    property in ``RECORD_PROPERTIES`` holds of its one layout."""
     _hold_every_property(
         path,
-        [
-            ("lays out", _lays_out_or_is_listed(_rel(path), run.error, LAYOUT_ABORTS)),
-            *((check.__name__.lstrip("_"), check) for check in properties),
-        ],
-        RECORD_PROPERTY_FAILURES,
+        _laid_out(path).error,
+        LAYOUT_ABORTS,
+        RECORD_PROPERTIES,
+        extras=RECORD_EXTRAS,
     )
 
 

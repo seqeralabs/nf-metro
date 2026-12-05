@@ -32,10 +32,13 @@ from pathlib import Path
 
 import pytest
 from test_lane_plan import (
+    CURATED,
     LAYOUT_ABORTS,
+    ROOT,
+    Abort,
     _abort,
     _hold_every_property,
-    _lays_out_or_is_listed,
+    _rel,
 )
 
 import nf_metro.layout.lane_plan as lane_plan_module
@@ -46,15 +49,6 @@ from nf_metro.layout.phases._common import _section_lr_port_anchor_y
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
 
-ROOT = Path(__file__).resolve().parents[1]
-CURATED = sorted(
-    p
-    for p in [
-        *(ROOT / "examples").rglob("*.mmd"),
-        *(ROOT / "tests" / "fixtures").rglob("*.mmd"),
-    ]
-    if "invalid" not in p.parts
-)
 WITNESSES = sorted((ROOT / "tests" / "data" / "lane_plan_witnesses").glob("*.mmd"))
 STALE_ROWS_PATH = ROOT / "tests" / "data" / "lane_plan_stale_rows.json"
 RIGID_ROWS_PATH = ROOT / "tests" / "data" / "post_seal_rigidity_rows.json"
@@ -73,12 +67,8 @@ class _Probe:
     sizers: frozenset[str]
     stale: frozenset[str]
     nonrigid: frozenset[str]
-    error: str | None
+    error: Abort | None
     """Why the map did not lay out, when it did not."""
-
-
-def _rel(path: Path) -> str:
-    return str(path.relative_to(ROOT))
 
 
 def _section_frames(graph: MetroGraph) -> Frame:
@@ -119,7 +109,7 @@ def _probe(path: Path) -> _Probe:
     stages of the settled pass after which a section's stations moved relative
     to one another, all read from one layout."""
     sizers: set[str] = set()
-    error: str | None = None
+    error: Abort | None = None
     first: dict[int, str] = {}
     nonrigid: list[set[str]] = []
     previous: Frame | None = None
@@ -218,17 +208,7 @@ STALENESS_PROPERTIES = [
 def test_every_staleness_property_holds(path: Path) -> None:
     """The map lays out, or aborts as ``LAYOUT_ABORTS`` lists, and every
     property in ``STALENESS_PROPERTIES`` holds of its one probed layout."""
-    _hold_every_property(
-        path,
-        [
-            (
-                "lays out",
-                _lays_out_or_is_listed(_rel(path), _probe(path).error, LAYOUT_ABORTS),
-            ),
-            *((check.__name__.lstrip("_"), check) for check in STALENESS_PROPERTIES),
-        ],
-        {},
-    )
+    _hold_every_property(path, _probe(path).error, LAYOUT_ABORTS, STALENESS_PROPERTIES)
 
 
 def test_the_listed_rigidity_rows_are_planned_fan_reapplies() -> None:
