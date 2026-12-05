@@ -12,7 +12,7 @@ from __future__ import annotations
 __all__ = ["infer_section_layout", "infer_interchanges", "detect_serpentine_runs"]
 
 from collections import defaultdict, deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Sequence
 from collections.abc import Set as AbstractSet
 from typing import NamedTuple, NoReturn
 
@@ -530,10 +530,9 @@ def _write_grid(graph: MetroGraph, placed: dict[str, tuple[int, int]]) -> None:
 
 
 def _free_col(
-    col: int, *, rows: Iterable[int], step: int, taken: AbstractSet[tuple[int, int]]
+    col: int, *, rows: Sequence[int], step: int, taken: AbstractSet[tuple[int, int]]
 ) -> int:
     """First column from ``col``, moving by ``step``, with no ``rows`` cell taken."""
-    rows = tuple(rows)
     while any((col, row) in taken for row in rows):
         col += step
     return col
@@ -587,7 +586,7 @@ def _plan_bands(
     topo_col_width: dict[int, int],
     successors: dict[str, set[str]],
     max_station_columns: int,
-    pinned_rows: AbstractSet[int],
+    taken: AbstractSet[tuple[int, int]],
 ) -> tuple[list[_Band], set[str], set[str]]:
     """Greedily pack topo columns into serpentine row bands.
 
@@ -647,9 +646,10 @@ def _plan_bands(
                 successors,
                 sorted_cols,
                 topo_idx,
+                sids,
                 band_start_row,
                 band_height,
-                pinned_rows,
+                taken,
             )
             if drops:
                 bands[-1].drops.extend(
@@ -657,8 +657,6 @@ def _plan_bands(
                 )
                 below_fold_sections.update(drops)
                 skip_topo_cols.add(sorted_cols[topo_idx + 1])
-            # Post-fold sections flow in the opposite direction, starting one
-            # column past the fold (serpentine/zigzag layout).
             bands.append(_Band(-bands[-1].step, [], []))
             cumulative_width = 0
             max_stack_in_band = 0
@@ -678,18 +676,18 @@ def _serpentine_origin(bands: list[_Band], taken: AbstractSet[tuple[int, int]]) 
     each band's requirement into one on its predecessor's last column.
     """
     need: int | None = None  # least start column of the band after this one
-    after_step = 0
     for band in reversed(bands):
-        floor = None if need is None else need - after_step
+        if not band.stacks:
+            continue
+        # The band after this one steps the other way.
+        floor = None if need is None else need + band.step
         if band.step < 0:
             floor = 0 if floor is None else max(floor, 0)
-        stack_rows = [rows for _, rows in band.stacks]
         need = (
             None
-            if floor is None or not stack_rows
-            else _min_start(stack_rows, band.step, floor, taken)
+            if floor is None
+            else _min_start([rows for _, rows in band.stacks], band.step, floor, taken)
         )
-        after_step = band.step
     return max(0, need or 0)
 
 
@@ -747,9 +745,10 @@ def _below_fold_drops(
     successors: dict[str, set[str]],
     sorted_cols: list[int],
     topo_idx: int,
+    sids: list[str],
     drop_row: int,
     band_height: int,
-    pinned_rows: AbstractSet[int],
+    taken: AbstractSet[tuple[int, int]],
 ) -> list[str]:
     """A fold's single successors to seat directly below it, or ``[]``.
 
@@ -762,11 +761,10 @@ def _below_fold_drops(
     """
     if band_height <= 1 or topo_idx + 1 >= len(sorted_cols):
         return []
-    sids = col_groups[sorted_cols[topo_idx]]
     next_sids = _next_col_sids(col_groups, sorted_cols, topo_idx)
     drop_rows = range(drop_row, drop_row + len(next_sids))
     if not _below_fold_drop_applies(sids, successors, next_sids) or any(
-        row in pinned_rows for row in drop_rows
+        row in drop_rows for _, row in taken
     ):
         return []
     return next_sids
@@ -810,7 +808,7 @@ def _assign_grid_positions(
 
     if not col_groups:
         return set(), set(), set()
-    taken = set(_grid_occupants(graph))
+    taken = _grid_occupants(graph).keys()
 
     # Estimate station-layer width per topo column (max across stacked sections)
     topo_col_width: dict[int, int] = {}
@@ -853,7 +851,7 @@ def _assign_grid_positions(
         topo_col_width,
         successors,
         max_station_columns,
-        pinned_rows={row for _, row in taken},
+        taken,
     )
     folded = _seat_bands(bands, _serpentine_origin(bands, taken), taken)
 
@@ -978,8 +976,7 @@ def _place_with_convergence(
         for topo_col in sorted_cols
         if (stack := [s for s in col_groups[topo_col] if s not in return_set])
     ]
-    # The return row sits on the first row clear of the tallest row-0 stack
-    # (spine sections in one topo column stack downward from row 0).
+    # The return row sits on the first row clear of the tallest row-0 stack.
     return_row = max((len(stack) for stack in row0_stacks), default=1)
     # Sort by topo col ascending: lowest topo col = rightmost on return row
     section_rank = {sid: index for index, sid in enumerate(graph.sections)}
@@ -1279,7 +1276,9 @@ def _optimize_colspans(
                 if left_col not in col_max_layers:
                     break
                 # Check for row conflicts in the target column
-                if any(occupied.get((left_col, r), set()) - {sid} for r in sec_rows):
+                if any(
+                    s != sid for r in sec_rows for s in occupied.get((left_col, r), ())
+                ):
                     break
                 accumulated += col_max_layers[left_col]
                 start_col = left_col
