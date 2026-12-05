@@ -13,14 +13,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from nf_metro.edits.geometry import engine_values
+from nf_metro.edits.geometry import engine_values, logo_move_refusal
 from nf_metro.edits.model import (
+    SCALE_TOLERANCE,
     Box,
     BundleOrderEdit,
     Edit,
     EditsDocument,
     FitCanvasEdit,
     LabelSideEdit,
+    LegendSizeEdit,
+    LogoScaleEdit,
+    MoveLogoEdit,
     Point,
     RouteShapeEdit,
     SectionBboxEdit,
@@ -41,15 +45,20 @@ class EditCheck:
     """One edit measured against the engine's current layout.
 
     ``distance`` is how far the engine's target is from the user's ``after``
-    (in px, or for a bundle the number of lanes out of place);
+    (in px, for a bundle the number of lanes out of place, for a logo scale
+    the difference in scale, for a legend size the larger difference of the
+    sides it sets);
     ``baseline_distance`` is how far it was when the user made the edit (from
-    ``before``).  ``None`` distance means the target is missing from the map.
+    ``before``).  ``None`` distance means the target is missing from the map,
+    or, with ``skipped`` set, that the map cannot take the edit, for that
+    reason.
     """
 
     edit: Edit
     distance: float | None
     baseline_distance: float
     satisfied: bool
+    skipped: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -57,6 +66,7 @@ class EditCheck:
             "distance": None if self.distance is None else round(self.distance, 2),
             "baseline_distance": round(self.baseline_distance, 2),
             "satisfied": self.satisfied,
+            "skipped": self.skipped,
         }
 
 
@@ -97,6 +107,14 @@ def _distance(edit: Edit, current: Any, wanted: Any) -> float:
         )
     if isinstance(edit, RouteShapeEdit):
         return polyline_distance(current, wanted)
+    if isinstance(edit, LogoScaleEdit):
+        return abs(current - wanted)
+    if isinstance(edit, LegendSizeEdit):
+        pairs = zip(current, wanted)
+        return max(
+            (abs(c - w) for c, w in pairs if c is not None and w is not None),
+            default=0.0,
+        )
     return math.dist(current, wanted)
 
 
@@ -118,9 +136,17 @@ def check_edits(
         baseline = _distance(edit, edit.before, edit.after)
         current = values.get((edit.op, edit.target))
         if current is None:
-            checks.append(EditCheck(edit, None, baseline, False))
+            skipped = (
+                logo_move_refusal(plan) if isinstance(edit, MoveLogoEdit) else None
+            )
+            checks.append(EditCheck(edit, None, baseline, False, skipped))
             continue
         distance = _distance(edit, current, edit.after)
-        limit = 0.0 if isinstance(edit, (BundleOrderEdit, LabelSideEdit)) else tolerance
+        if isinstance(edit, (BundleOrderEdit, LabelSideEdit)):
+            limit = 0.0
+        elif isinstance(edit, LogoScaleEdit):
+            limit = SCALE_TOLERANCE
+        else:
+            limit = tolerance
         checks.append(EditCheck(edit, distance, baseline, distance <= limit))
     return tuple(checks)

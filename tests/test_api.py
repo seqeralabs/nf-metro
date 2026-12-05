@@ -18,7 +18,7 @@ from nf_metro import NfMetroError
 from nf_metro.api import RenderConfig, prepare_graph, render_string
 from nf_metro.cli import cli
 from nf_metro.layout import PhaseInvariantError
-from nf_metro.options import LAYOUT_OPTIONS
+from nf_metro.options import LAYOUT_OPTIONS, Placement
 from nf_metro.parser import CyclicGraphError
 from nf_metro.parser.model import PermissiveGuardWarning
 
@@ -171,6 +171,7 @@ def _out_of_range_options() -> list[tuple[str, object]]:
         ("diamond_style", "curly"),
         ("animate", "yes"),
         ("caption", 3),
+        ("logo_position", "sideways"),
     ],
 )
 @pytest.mark.parametrize(
@@ -194,6 +195,11 @@ def test_api_rejects_a_layout_option_outside_its_declared_range(
 def test_api_accepts_a_layout_option_at_its_declared_bound() -> None:
     graph = prepare_graph(_SMALL_MAP, layout_options={"track_gap": 3, "animate": None})
     assert graph.track_gap == 3
+
+
+def test_api_parses_a_layout_option_with_a_grammar() -> None:
+    graph = prepare_graph(_SMALL_MAP, layout_options={"logo_position": "br | 4,5"})
+    assert graph.logo_position == Placement("br", offset=(4.0, 5.0))
 
 
 def test_render_string_propagates_layout_error() -> None:

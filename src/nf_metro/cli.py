@@ -43,6 +43,7 @@ from nf_metro.edits import (
     EditsDocument,
     EditsFormatError,
     LabelSideEdit,
+    LogoScaleEdit,
 )
 from nf_metro.edits.check import DEFAULT_TOLERANCE as DEFAULT_EDIT_TOLERANCE
 from nf_metro.edits.check import check_edits
@@ -80,8 +81,10 @@ from nf_metro.layout.constants import (
 from nf_metro.live.server import DEFAULT_OVERLAY, OVERLAY_STYLES
 from nf_metro.options import (
     DEFAULT_FOLD_THRESHOLD,
+    INVALID,
     LAYOUT_OPTIONS,
     LayoutOption,
+    coerce,
 )
 from nf_metro.parser import (
     ERROR,
@@ -489,6 +492,10 @@ _LAYOUT_DEFAULT_TEXT: dict[str, str] = {
     "label_angle": "from theme",
     "curve_radius_ratio": "from theme",
     "legend_logo_gap": _trim_number(LOGO_GAP),
+    "legend_align": "left (centred under a top or bottom logo)",
+    "legend_width": "auto from entries",
+    "legend_height": "auto from entries",
+    "logo_position": "legend",
     "width": "auto from content",
     "height": "auto from content",
 }
@@ -555,7 +562,18 @@ def _layout_cli_option(opt: LayoutOption) -> Callable[..., Any]:
         help=opt.help,
         metavar=metavar,
         hidden=opt.hidden,
+        callback=_validated_str if opt.parse is not None else None,
     )
+
+
+def _validated_str(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> str | None:
+    """Reject a ``str`` flag value its option's grammar refuses."""
+    opt = next(o for o in LAYOUT_OPTIONS if o.name == param.name)
+    if value is not None and coerce(opt, value)[0] is INVALID:
+        raise click.BadParameter(f"expected {opt.expected}, got {value!r}")
+    return value
 
 
 def layout_cli_options(f: _F) -> _F:
@@ -713,7 +731,18 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
 )
 @click.option_panel(
     "Legend and logo",
-    options=["--legend", "--logo-scale", "--legend-min-height", "--legend-logo-gap"],
+    options=[
+        "--legend",
+        "--legend-layout",
+        "--legend-align",
+        "--legend-width",
+        "--legend-height",
+        "--legend-logo",
+        "--logo-position",
+        "--logo-scale",
+        "--legend-min-height",
+        "--legend-logo-gap",
+    ],
 )
 @click.option_panel(
     "Layout",
@@ -2198,7 +2227,9 @@ def check_edits_cmd(
         )
         return
     for c in checks:
-        if c.distance is None:
+        if c.skipped is not None:
+            state, detail = "[dim]skipped[/]", c.skipped
+        elif c.distance is None:
             state, detail = "[red]missing[/]", "target not in this map"
         elif isinstance(c.edit, BundleOrderEdit):
             state = "[green]match[/]" if c.satisfied else "[yellow]differs[/]"
@@ -2210,6 +2241,9 @@ def check_edits_cmd(
             detail = (
                 f"label {c.edit.after}" if c.satisfied else "label on the other side"
             )
+        elif isinstance(c.edit, LogoScaleEdit):
+            state = "[green]match[/]" if c.satisfied else "[yellow]differs[/]"
+            detail = f"scale {c.distance:.2f} off (was {c.baseline_distance:.2f})"
         elif c.satisfied:
             state, detail = "[green]match[/]", f"{c.distance:.1f}px off"
         else:

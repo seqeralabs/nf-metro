@@ -56,6 +56,8 @@ THEMEABLE_LAYOUT_OPTIONS: dict[str, LayoutOption] = {
         "logo_scale",
         "legend_min_height",
         "legend_logo_gap",
+        "legend_logo",
+        "legend_layout",
     }
 }
 

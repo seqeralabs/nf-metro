@@ -26,6 +26,7 @@ VERSION = 1
 NO_OP_TOLERANCE = 0.01
 
 Point: TypeAlias = tuple[float, float]
+Size: TypeAlias = tuple[float | None, float | None]
 
 
 class EditsFormatError(ValueError):
@@ -258,6 +259,96 @@ class MoveLegendEdit(_Targeted):
         return points_close(self.before, self.after)
 
 
+@dataclass(frozen=True)
+class MoveLogoEdit(_Targeted):
+    """Move the standalone logo so its top-left lands here."""
+
+    OP: ClassVar[str] = "move_logo"
+    TARGET_KEY: ClassVar[str] = "logo"
+
+    logo: str
+    before: Point
+    after: Point
+
+    value_json = staticmethod(point_json)
+    parse_value = staticmethod(_point)
+
+    def is_no_op(self) -> bool:
+        return points_close(self.before, self.after)
+
+
+def _size(value: Any) -> Size:
+    if (
+        not isinstance(value, (list, tuple))
+        or len(value) != 2
+        or not all(v is None or (_coordinate(v) and v > 0) for v in value)
+    ):
+        raise EditsFormatError(
+            f"expected a [width, height] of positive numbers or nulls, got {value!r}"
+        )
+    w, h = value
+    return (None if w is None else float(w), None if h is None else float(h))
+
+
+def size_json(size: Size) -> list[float | None]:
+    return [None if v is None else round_coord(v) for v in size]
+
+
+def sizes_close(a: Size, b: Size, tol: float = NO_OP_TOLERANCE) -> bool:
+    """Whether every side *a* sets is *b*'s within *tol*."""
+    return all(p is None or (q is not None and abs(p - q) <= tol) for p, q in zip(a, b))
+
+
+@dataclass(frozen=True)
+class LegendSizeEdit(_Targeted):
+    """Resize the legend box, its entries flowing to fit; a null side fits them."""
+
+    OP: ClassVar[str] = "legend_size"
+    TARGET_KEY: ClassVar[str] = "legend"
+
+    legend: str
+    before: Size
+    after: Size
+
+    value_json = staticmethod(size_json)
+    parse_value = staticmethod(_size)
+
+    def is_no_op(self) -> bool:
+        return sizes_close(self.after, self.before)
+
+
+SCALE_TOLERANCE = 0.001
+
+
+def round_scale(value: float) -> float:
+    """Round a scale factor to the precision edits files store."""
+    return round(float(value), 3)
+
+
+def _scale(value: Any) -> float:
+    if not _coordinate(value) or value <= 0:
+        raise EditsFormatError(f"expected a positive scale, got {value!r}")
+    return float(value)
+
+
+@dataclass(frozen=True)
+class LogoScaleEdit(_Targeted):
+    """Resize the logo (its ``logo_scale``), in the legend or standalone."""
+
+    OP: ClassVar[str] = "logo_scale"
+    TARGET_KEY: ClassVar[str] = "logo"
+
+    logo: str
+    before: float
+    after: float
+
+    value_json = staticmethod(round_scale)
+    parse_value = staticmethod(_scale)
+
+    def is_no_op(self) -> bool:
+        return abs(self.before - self.after) <= SCALE_TOLERANCE
+
+
 LABEL_SIDES = ("above", "below")
 
 
@@ -372,6 +463,9 @@ Edit: TypeAlias = (
     | MovePortEdit
     | MoveJunctionEdit
     | MoveLegendEdit
+    | LegendSizeEdit
+    | MoveLogoEdit
+    | LogoScaleEdit
     | LabelSideEdit
     | BundleOrderEdit
     | RouteShapeEdit
@@ -390,6 +484,9 @@ EDIT_TYPES: dict[str, type[Edit]] = {
         MovePortEdit,
         MoveJunctionEdit,
         MoveLegendEdit,
+        LegendSizeEdit,
+        MoveLogoEdit,
+        LogoScaleEdit,
         LabelSideEdit,
         BundleOrderEdit,
         RouteShapeEdit,

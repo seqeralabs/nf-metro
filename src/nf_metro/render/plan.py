@@ -11,6 +11,7 @@ from functools import cached_property
 from types import MappingProxyType
 from typing import Any
 
+from nf_metro.options import LogoSite
 from nf_metro.parser.model import LineSpread, MetroGraph
 from nf_metro.text_metrics import MetricsFace
 
@@ -211,7 +212,7 @@ class RenderPlan:
     legend_h: float
     show_legend: bool
     show_logo: bool
-    logo_in_legend: bool
+    logo_site: LogoSite
     adaptive_logo: bool
     effective_logo: str
     resolved_logo_light: str
@@ -235,6 +236,8 @@ class RenderPlan:
     # One entry per route, in ``routes`` order; empty unless the map is
     # directional.
     directional_chevrons: tuple[tuple[ChevronVertices, ...], ...] = ()
+    # Width a horizontal legend's rows wrap at; None for a vertical legend.
+    legend_wrap: float | None = None
 
     @cached_property
     def route_index(self) -> Mapping[str, int]:

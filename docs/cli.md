@@ -122,12 +122,18 @@ Because it has one palette, `--mode` does not apply to it.
 
 ### Legend and logo
 
-| Option                      | Default | Description                                                                                                                                               |
-| --------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--legend TEXT`             | auto    | Position the legend and logo block: keyword (`bl`/`br`/`tl`/`tr`/`bottom`/`right`/`none`), `<keyword> \| canvas`, `<keyword> \| dx,dy`, or absolute `x,y` |
-| `--logo-scale FLOAT`        | 1.0     | Scale the logo, in the legend block or standalone (1.0 = default auto-size)                                                                               |
-| `--legend-min-height FLOAT` | 0       | Minimum legend content height in pixels (useful for single-line maps where the logo would otherwise be tiny)                                              |
-| `--legend-logo-gap FLOAT`   | auto    | Horizontal gap in pixels between the logo and the legend entries                                                                                          |
+| Option                                                  | Default    | Description                                                                                                                                                                                                        |
+| ------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--legend TEXT`                                         | auto       | Position the legend and logo block: keyword (`bl`/`br`/`tl`/`tr`/`bottom`/`right`/`none`), `<keyword> \| canvas`, `<keyword> \| dx,dy`, or absolute `x,y`                                                          |
+| `--legend-layout [vertical\|horizontal]`                | `vertical` | Stack the legend entries, or lay them out in rows that wrap at the map's width                                                                                                                                     |
+| `--legend-align [left\|right\|center\|between\|evenly]` | left       | Where the legend entries sit in the box: left, right, center, or with the spare room shared between them or evenly round them                                                                                      |
+| `--legend-width FLOAT`                                  | auto       | Legend box width in pixels; the entries flow to fit it                                                                                                                                                             |
+| `--legend-height FLOAT`                                 | auto       | Legend box height in pixels; the entries flow to fit it                                                                                                                                                            |
+| `--legend-logo [left\|top\|right\|bottom]`              | `left`     | Side of the legend entries the logo sits on                                                                                                                                                                        |
+| `--logo-position TEXT`                                  | `legend`   | Where the logo goes: `legend`, `title` (top-left, beside the title), or its own block placed like `--legend` (`tl`/`tr`/`bl`/`br`/`bottom`/`right`, with an optional `\| canvas` or `\| dx,dy`, or absolute `x,y`) |
+| `--logo-scale FLOAT`                                    | 1.0        | Scale the logo, in the legend block or standalone (1.0 = default auto-size)                                                                                                                                        |
+| `--legend-min-height FLOAT`                             | 0          | Minimum legend content height in pixels (useful for single-line maps where the logo would otherwise be tiny)                                                                                                       |
+| `--legend-logo-gap FLOAT`                               | auto       | Gap in pixels between the logo and the legend entries                                                                                                                                                              |
 
 ### Layout
 

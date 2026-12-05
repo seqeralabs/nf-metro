@@ -139,7 +139,7 @@ def test_title_drawn_when_logo_folds_into_legend() -> None:
     plan, root = _render(
         FLAT_TITLED_MMD, source_dir=str(EXAMPLES), logo=PLACEHOLDER_LOGO
     )
-    assert plan.logo_in_legend
+    assert plan.logo_site == "legend"
     titles = _title_elements(root)
     assert [t.text for t in titles] == ["Testy McTestface"]
 
@@ -152,7 +152,7 @@ def test_title_band_reserved_when_logo_folds_into_legend(name: str) -> None:
     plan, root = _render(
         text, source_dir=source_dir, logo=PLACEHOLDER_LOGO, legend="bl"
     )
-    assert plan.logo_in_legend
+    assert plan.logo_site == "legend"
     assert len(_title_elements(root)) == 1
     top = min_drawn_section_bbox_top(plan.graph)  # type: ignore[arg-type]
     assert top is not None
@@ -177,7 +177,7 @@ def test_title_beside_standalone_logo_and_band_reserved(
         logo_scale=scale,
     )
     label = f"{name} [{output_format}, logo_scale={scale}]"
-    assert plan.show_logo and not plan.logo_in_legend, label
+    assert plan.logo_site == "title", label
     assert plan.graph.logo_scale == scale
 
     titles = _title_elements(root)
@@ -209,7 +209,7 @@ def test_standalone_logo_band_reserved_without_title(
         legend="none" if output_format == "svg" else None,
     )
     label = f"{name} [{output_format}, untitled]"
-    assert plan.show_logo and not plan.logo_in_legend, label
+    assert plan.logo_site == "title", label
     assert _title_elements(root) == [], label
     _assert_band_clear(plan, label)
 
@@ -232,7 +232,7 @@ def test_flat_map_content_clears_standalone_logo(
         logo_scale=scale,
     )
     label = f"flat [{output_format}, title={title!r}, logo_scale={scale}]"
-    assert plan.show_logo and not plan.logo_in_legend, label
+    assert plan.logo_site == "title", label
     assert len(_title_elements(root)) == (0 if title == "" else 1), label
     holder_top = min(s.bbox_y for s in plan.graph.sections.values())
     logo_bottom = plan.logo_y + plan.logo_h

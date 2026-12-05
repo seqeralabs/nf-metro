@@ -18,7 +18,7 @@ layout engine and renderer read it. Precedence is uniform: CLI flag (when set)
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, TypeGuard
 
@@ -44,6 +44,64 @@ def is_line_order(value: object) -> TypeGuard[LineOrder]:
     return isinstance(value, str) and value in LINE_ORDER_CHOICES
 
 
+def parse_xy(text: str) -> tuple[float, float] | None:
+    """Parse a ``x,y`` pair into floats, or None if it is not a number pair."""
+    if "," not in text:
+        return None
+    x_str, _, y_str = text.partition(",")
+    try:
+        return (float(x_str.strip()), float(y_str.strip()))
+    except ValueError:
+        return None
+
+
+#: Where the legend can go: a corner or edge keyword, or ``none``.
+LEGEND_POSITIONS = ("bl", "br", "tl", "tr", "bottom", "right", "none")
+#: Where a standalone logo can go: in the legend, by the title, or a block
+#: keyword shared with ``%%metro legend:``.
+LOGO_POSITIONS = ("legend", "title", "tl", "tr", "bl", "br", "bottom", "right")
+#: Where a render draws its logo: in the legend, in the canvas-top title
+#: band, placed on the map, or nowhere.
+LogoSite = Literal["legend", "title", "placed", "none"]
+
+
+@dataclass(frozen=True)
+class Placement:
+    """A block position: a keyword refined by an anchor or offset, or ``at``."""
+
+    position: str
+    anchor: str = "content"
+    offset: tuple[float, float] | None = None
+    at: tuple[float, float] | None = None
+
+
+def parse_placement(text: str, keywords: tuple[str, ...]) -> Placement | None:
+    """Parse a block position, or None when it is malformed.
+
+    ``<keyword>``, ``<keyword> | canvas``, ``<keyword> | <dx>,<dy>`` or
+    ``<x>,<y>``, with *keywords* the keywords allowed.
+    """
+    head, _, qualifier = text.partition("|")
+    head = head.strip().lower()
+    qualifier = qualifier.strip().lower()
+    at = parse_xy(head)
+    if at is not None:
+        return None if qualifier else Placement("free", at=at)
+    if head not in keywords:
+        return None
+    if not qualifier:
+        return Placement(head)
+    if qualifier == "canvas":
+        return Placement(head, anchor="canvas")
+    offset = parse_xy(qualifier)
+    return Placement(head, offset=offset) if offset is not None else None
+
+
+def parse_logo_position(text: str) -> Placement | None:
+    """Parse a ``%%metro logo_position:`` value, or None when it is malformed."""
+    return parse_placement(text, LOGO_POSITIONS)
+
+
 @dataclass(frozen=True)
 class LayoutOption:
     """One tunable settable via ``%%metro`` and the equivalent CLI flag.
@@ -62,6 +120,10 @@ class LayoutOption:
     max_val: float | None = None  # inclusive upper bound for numeric options
     parse_time: bool = False  # consumed during parsing, not after
     hidden: bool = False  # omit the generated CLI flag from --help
+    # A ``str`` option's grammar: returns the value to store, or None for a
+    # malformed one, which ``expected`` then describes.
+    parse: Callable[[str], object] | None = None
+    expected: str = ""
 
     @property
     def target_attr(self) -> str:
@@ -119,6 +181,9 @@ def coerce(opt: LayoutOption, raw: str) -> tuple[Any, str]:
             return INVALID, "a number"
         expected = _number_violation(opt, num)
         return (INVALID, expected) if expected else (num, "")
+    if opt.parse is not None:
+        parsed = opt.parse(text)
+        return (INVALID, opt.expected) if parsed is None else (parsed, "")
     return text, ""
 
 
@@ -148,7 +213,10 @@ def value_violation(opt: LayoutOption, value: object) -> str:
         valid = isinstance(value, str) and value in opt.choices
         return "" if valid else " or ".join(repr(c) for c in opt.choices)
     if opt.kind == "str":
-        return "" if isinstance(value, str) else "a string"
+        if not isinstance(value, str):
+            return "a string"
+        malformed = opt.parse is not None and opt.parse(value.strip()) is None
+        return opt.expected if malformed else ""
     expected = "an integer" if opt.kind == "int" else "a number"
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return expected
@@ -307,6 +375,48 @@ LAYOUT_OPTIONS: tuple[LayoutOption, ...] = (
         kind="float",
         sign="nonneg",
         help="Gap in px between the logo and the legend entries.",
+    ),
+    LayoutOption(
+        name="legend_logo",
+        kind="choice",
+        choices=("left", "top", "right", "bottom"),
+        help="Side of the legend entries the logo sits on.",
+    ),
+    LayoutOption(
+        name="legend_layout",
+        kind="choice",
+        choices=("vertical", "horizontal"),
+        help="Stack the legend entries, or lay them out in rows.",
+    ),
+    LayoutOption(
+        name="legend_align",
+        kind="choice",
+        choices=("left", "right", "center", "between", "evenly"),
+        help="Where the legend entries sit in the box: left, right, center, "
+        "or with the spare room shared between them or evenly around them.",
+    ),
+    LayoutOption(
+        name="legend_width",
+        kind="float",
+        sign="positive",
+        help="Legend box width in px; the entries flow to fit it.",
+    ),
+    LayoutOption(
+        name="legend_height",
+        kind="float",
+        sign="positive",
+        help="Legend box height in px; the entries flow to fit it.",
+    ),
+    LayoutOption(
+        name="logo_position",
+        kind="str",
+        parse=parse_logo_position,
+        expected=(
+            "legend, title, a legend keyword (tl/tr/bl/br/bottom/right) with an "
+            "optional '| canvas' or '| dx,dy', or 'x,y'"
+        ),
+        help="Where the logo goes: in the legend, by the title, or its own "
+        "position, as for --legend.",
     ),
     LayoutOption(
         name="width",

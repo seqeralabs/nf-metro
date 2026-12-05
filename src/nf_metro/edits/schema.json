@@ -81,6 +81,27 @@
       "minItems": 2,
       "maxItems": 2
     },
+    "size": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    },
     "polyline": {
       "type": "array",
       "items": {
@@ -261,6 +282,80 @@
             },
             "after": {
               "$ref": "#/$defs/point"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "legend",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "legend_size"
+            },
+            "legend": {
+              "const": "legend"
+            },
+            "before": {
+              "$ref": "#/$defs/size"
+            },
+            "after": {
+              "$ref": "#/$defs/size"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "logo",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "move_logo"
+            },
+            "logo": {
+              "const": "logo"
+            },
+            "before": {
+              "$ref": "#/$defs/point"
+            },
+            "after": {
+              "$ref": "#/$defs/point"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "logo",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "op": {
+              "const": "logo_scale"
+            },
+            "logo": {
+              "const": "logo"
+            },
+            "before": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "after": {
+              "type": "number",
+              "exclusiveMinimum": 0
             }
           },
           "additionalProperties": false

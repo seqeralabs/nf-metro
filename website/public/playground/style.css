@@ -1828,7 +1828,8 @@ html:has(#split) li.CodeMirror-hint-active {
 #preview .nfm-h-edge[data-edge="sw"] {
   cursor: nesw-resize;
 }
-#preview .nfm-section-outline {
+#preview .nfm-section-outline,
+#preview .nfm-logo-outline {
   fill: none;
   stroke: #ffcb6b;
   stroke-dasharray: 6 4;

@@ -54,7 +54,7 @@ def _title_right_edge(plan: RenderPlan) -> float:
 def test_title_fits_within_canvas_width(name: str) -> None:
     plan = _plan(ROOT / name)
     assert plan.graph.title, f"{name} carries no title to test"
-    assert not plan.show_logo and not plan.logo_in_legend and not plan.bare, (
+    assert plan.logo_site == "none" and not plan.bare, (
         f"{name} does not draw a standalone title"
     )
     assert _title_right_edge(plan) <= plan.svg_width, (
