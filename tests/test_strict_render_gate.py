@@ -15,11 +15,11 @@ reported by the render as a ``LayoutGeometryWarning``, not raised.
 
 from __future__ import annotations
 
-import inspect
+from pathlib import Path
 
 import jsonschema
 import pytest
-from conftest import _EXAMPLES, compute_corpus_layout, strict_render_corpus
+from conftest import compute_corpus_layout, strict_render_corpus
 from layout_validator import Severity, check_station_as_elbow
 
 from nf_metro.layout.phases.guards import (
@@ -34,6 +34,7 @@ from nf_metro.render.svg import render_svg
 from nf_metro.themes import DEFAULT_DARK_THEME
 
 CORPUS = strict_render_corpus()
+MANIFEST_VALIDATOR = jsonschema.Draft202012Validator(manifest_schema())
 
 
 def _rail_mode_tier_b_violations(graph: MetroGraph) -> list[str]:
@@ -44,10 +45,7 @@ def _rail_mode_tier_b_violations(graph: MetroGraph) -> list[str]:
     for spec in CHECK_REGISTRY:
         if spec.tier != "B":
             continue
-        params = inspect.signature(spec.fn).parameters
-        violations = spec.fn(
-            **{name: inputs[name] for name in params if name in inputs}
-        )
+        violations = spec.fn(**{name: inputs[name] for name in spec.needs})
         found.extend(f"{spec.name}: {v.message()}" for v in violations)
     _guard_interchange_bar_clears_non_members(graph, "rail mode")
     _guard_interchange_label_clears_connector(graph, "rail mode")
@@ -71,7 +69,7 @@ def test_every_corpus_map_renders_strictly(fixture_id, path, is_nextflow) -> Non
 
     manifest = read_manifest(svg)
     assert manifest is not None
-    jsonschema.validate(manifest, manifest_schema())
+    MANIFEST_VALIDATOR.validate(manifest)
     for node in manifest["nodes"]:
         assert f'data-node-id="{node["id"]}"' in svg
         assert node["patterns"] == graph.process_mapping.get(node["id"], [])
@@ -80,7 +78,8 @@ def test_every_corpus_map_renders_strictly(fixture_id, path, is_nextflow) -> Non
 def test_station_as_elbow_check_fires_on_a_planted_violation() -> None:
     """Sliding a TOP entry port onto an internal station's X is flagged."""
     graph = compute_corpus_layout(
-        _EXAMPLES / "topologies" / "cross_col_top_entry.mmd", False
+        Path(__file__).parent.parent / "examples/topologies/cross_col_top_entry.mmd",
+        False,
     )
     assert check_station_as_elbow(graph) == []
 

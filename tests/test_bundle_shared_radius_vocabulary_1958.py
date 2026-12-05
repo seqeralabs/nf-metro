@@ -11,8 +11,8 @@ draw genuinely different radius sets rather than one set permuted between them.
 
 The repro is a 3-line bundle (riboseq/rnaseq/tiseq) descending into MultiQC's
 LEFT entry port.  The targeted tests pin both properties on that bundle;
-``check_bundle_corner_radius_floor`` enforces the floor corollary corpus-wide
-against every concentric fan's innermost lane.
+``test_bundle_shared_radius_vocabulary_1961.py`` sweeps
+``check_bundle_corner_radius_floor``, the floor corollary, over the whole corpus.
 """
 
 from __future__ import annotations

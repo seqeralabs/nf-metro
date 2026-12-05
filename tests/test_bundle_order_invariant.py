@@ -4,6 +4,8 @@ Covers:
 
 * Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
   check on the drawn routes.
+* Corpus: ``test_no_shared_run_turn_flips_in_gallery`` holds every fixture and
+  example to :func:`check_shared_run_turn_preserves_bundle_order`.
 * Route-level negative: a synthetic ``RoutedPath`` pair with a
   hand-crafted flipped corner correctly surfaces as a violation.
 """
@@ -44,7 +46,7 @@ EXAMPLES = REPO_ROOT / "examples"
 
 
 # ---------------------------------------------------------------------------
-# Happy-path: every fixture and example must pass the invariant
+# Corpus fixtures for the shared-run turn sweep
 # ---------------------------------------------------------------------------
 
 

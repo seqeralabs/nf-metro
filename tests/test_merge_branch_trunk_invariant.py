@@ -15,8 +15,9 @@ before the trunk's own corner.
 
 Covers:
 
-* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
-  check on the drawn routes.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to
+  :func:`check_merge_branches_meet_trunk` on the drawn routes, and
+  ``test_merge_feeders_land_on_trunk_in_gallery`` sweeps the exact-landing check.
 * Targeted: ``genomeassembly_organellar`` (the reported defect) routes its
   ``assemblies`` line as connected strokes reaching ``asmstats``.
 * Targeted: ``merge_feeders_three_columns`` converges three ``report`` feeders

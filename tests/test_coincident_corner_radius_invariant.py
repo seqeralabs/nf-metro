@@ -38,7 +38,6 @@ from nf_metro.layout.routing.normalize import _unify_coincident_corner_radii
 from nf_metro.parser.mermaid import parse_metro_mermaid_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-FIXTURES = REPO_ROOT / "tests" / "fixtures"
 
 # Fixtures that route a same-line turn shared by two legs, so they genuinely
 # exercise the coincident-corner unification rather than passing vacuously.
@@ -92,7 +91,7 @@ def _make_route(source: str, target: str, radius: float):
 def test_check_reports_unequal_radii_at_shared_turn() -> None:
     """Two same-line routes turning at one vertex with unequal radii are caught.
 
-    Proves the corpus sweep is not vacuous: the check fires on a hand-built
+    Proves the corpus check is not vacuous: the check fires on a hand-built
     doubled corner and stays silent once the radii match.
     """
     from nf_metro.parser.model import MetroGraph

@@ -10,10 +10,9 @@ the junction sideways, drops, then jogs back onto the port marker, reversing
 lateral direction at the section boundary (#1058). The drop must instead stay
 in the column.
 
-Encoded two ways: the strict ``compute_layout(validate=True)`` guard
-(``_guard_perp_entry_boundary_consistent``) must accept the targeted fixture,
-and across every topology fixture each TOP/BOTTOM entry port a single line both
-approaches and departs must be crossed at one consistent X.
+The strict ``compute_layout(validate=True)`` guard
+(``_guard_perp_entry_boundary_consistent``) must accept the targeted fixture;
+``test_strict_render_gate.py`` holds every shipped map to the same guard.
 """
 
 from __future__ import annotations

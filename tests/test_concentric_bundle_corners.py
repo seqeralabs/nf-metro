@@ -2,8 +2,8 @@
 
 Covers:
 
-* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
-  check on the drawn routes.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to these
+  checks on the drawn routes.
 * Route-level positive/negative: hand-built bundles exercise the
   wholesale-vs-transition discriminator and the arc-centre test, so the
   invariant is shown to catch a real pinch rather than passing by accident.
