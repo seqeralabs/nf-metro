@@ -1079,17 +1079,20 @@ def _span_left_stack(
     """
     section = graph.sections[sid]
     col, row = section.grid_col, section.grid_row
+    if col - 1 not in col_groups:
+        return
     downstream = _transitive_successors(sid, successors)
     bottom = max(
         [row]
         + [
             graph.sections[s].grid_row
-            for s in col_groups.get(col - 1, ())
+            for s in col_groups[col - 1]
             if s not in downstream
         ]
     )
     for below in range(row + 1, bottom + 1):
-        if any(s != sid for s in occupied.get((col, below), ())):
+        below_cells = _covered_cells(col, below, 1, section.grid_col_span)
+        if any(s != sid for cell in below_cells for s in occupied.get(cell, ())):
             bottom = below - 1
             break
 
