@@ -276,8 +276,9 @@ def _route_perp_exit(
 
     The line runs along the trunk to the exit X, then turns once and leaves
     vertically.  The corner sits past the trailing station so the line bends
-    after the marker rather than through it.  A single line is a plain 3-point
-    L; co-travelling lines fan the bend through the bundle builder.
+    after the marker rather than through it.  A lone line goes through the
+    bundle builder too: its riser seats on its planned lane, reflected at a
+    BOTTOM exit, which the port's centreline X is not.
     """
     tgt_port = ctx.graph.ports.get(tgt.id)
     src_section = ctx.graph.sections.get(src.section_id) if src.section_id else None
@@ -290,17 +291,6 @@ def _route_perp_exit(
         and src_section.direction in ("LR", "RL")
     ):
         return None
-    sibling_count = sum(
-        1 for e in ctx.graph.edges_from(edge.source) if e.target == edge.target
-    )
-    if sibling_count <= 1:
-        return RoutedPath(
-            edge=edge,
-            line_id=edge.line_id,
-            points=single_corner_centreline(
-                src_section.direction, (src.x, src.y), (tgt.x, tgt.y), flow_first=True
-            ),
-        )
     return _route_perp_exit_bundle(
         edge, src, tgt, tgt_port.side, ctx, src_section.direction
     )
