@@ -228,7 +228,8 @@ class TestExitRunThreeDropColumnsMergeFeeder:
 #    DeepVariant share column x=772 but sit 80px apart with one empty grid
 #    row between them.  A live defect, held below as a strict xfail.
 # 3. Section 1 -> Section 2/4 inter-section crossings - Main and QC
-#    Reporting both fan out from junction __junction_6, and the straight
+#    Reporting both fan out from junction __junction_preprocess__exit_right,
+#    and the straight
 #    Alignment trunk keeps them from crossing en route to their targets.
 
 VARIANT_CALLING_FILE = EXAMPLES_DIR / "variant_calling.mmd"
@@ -1455,7 +1456,7 @@ class TestSymmetricFanEntryOnCentroid:
         graph.center_ports = center_ports
         compute_layout(graph)
 
-        pid = "genome_align__entry_left_2"
+        pid = "genome_align__entry_left"
         port = graph.stations[pid]
         arm_ys = {
             e.target: graph.station_for_edge_target(e).y

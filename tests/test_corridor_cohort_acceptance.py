@@ -40,7 +40,10 @@ ROOT = Path(__file__).parents[1]
 
 MERGE_RIGHT_ENTRY = "examples/topologies/merge_right_entry.mmd"
 
-MOVED_GRANT = "tests/data/corridor_cohort_witnesses/moved_trunk_grant.mmd"
+MOVED_GRANT = "tests/data/corridor_cohort_witnesses/moved_trunk_grant_entry_feed.mmd"
+# The compile grants MOVED_GRANT's one convergence trunk this move off its
+# source coordinate.
+MOVED_GRANT_DELTA = 4.0
 
 GRANTED_FIXTURES = (
     MERGE_RIGHT_ENTRY,
@@ -155,10 +158,38 @@ def test_accepted_cohort_plan_is_persisted_once(
     (accepting,) = trace.calls[-1].accepting
     assert accepting.accepted_corridor_cohort_plan == record
     trunk = corridor_cohort_integration.AcceptedCorridorOwnerKind.CONVERGENCE_TRUNK
-    assert any(
-        owner.kind is trunk and abs(owner.coordinate_delta) > 0
-        for owner in record.owners
-    )
+    assert [
+        owner.coordinate_delta for owner in record.owners if owner.kind is trunk
+    ] == [pytest.approx(MOVED_GRANT_DELTA)]
+
+
+class _Compiled(Exception):
+    """Ends a render at its corridor-cohort compile."""
+
+
+def test_the_moved_grant_witness_compiles_a_trunk_move(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read at the compile, before settlement checks the grant against the
+    trunk it seats, so a grant that does not move fails here."""
+    real_compile = member_geometry._compile_corridor_cohorts
+    trunk = corridor_cohort_integration.CorridorScalarOwnerKind.CONVERGENCE_TRUNK
+    deltas: list[float] = []
+
+    def compile_and_stop(*args, **kwargs):
+        cohorts = real_compile(*args, **kwargs)[0]
+        assert cohorts is not None
+        deltas.extend(
+            grant.coordinate_delta
+            for grant in cohorts.scalar_grants
+            if grant.owner_kind is trunk
+        )
+        raise _Compiled
+
+    monkeypatch.setattr(member_geometry, "_compile_corridor_cohorts", compile_and_stop)
+    with pytest.raises(_Compiled):
+        _render(MOVED_GRANT)
+    assert deltas == [pytest.approx(MOVED_GRANT_DELTA)]
 
 
 def test_serialized_published_plan_carries_the_accepted_plan(

@@ -69,7 +69,8 @@ Animation uses the same offset paths.
 `emit_render_plan` draws in layers:
 
 1. **Section boxes.** Rounded rectangles with optional section labels and tick marks for group labels.
-2. **Edges.** Polylines from `RoutedPath.points`, with rounded corners drawn as circular arcs (cubic Bézier circle approximations, `corner_arc_controls` in `routing/corners.py`) between the tangent points that file computes. Concentric lanes stay one lane step apart, within a fraction of a percent, at every turn angle.
+2. **Edges.** Polylines from `RoutedPath.points`, with rounded corners drawn as circular arcs (cubic Bézier circle approximations, `corner_arc_controls` in `routing/corners.py`) between the tangent points that file computes.
+   Concentric lanes stay one lane step apart, within a fraction of a percent, at every turn angle.
    Where `compute_bridges` identifies a non-merging crossing, `_render_bridged_edge` draws the under-route with a gap (see [Bridges](#bridges-bridgespy)).
 3. **Station markers.** Pill-shaped rectangles, or circles and squares for alternative marker styles.
    Rail-mode interchange stations span several rails and are drawn by `_render_rail_pill`.
@@ -138,7 +139,7 @@ The embed snippet scopes CSS under a per-render hash (`.nfmm-<sha1[:8]>`) so mul
 
 ## Manifest (`manifest.py`)
 
-Plan construction maps the final render geometry onto the [embedded-manifest standard](/nf-metro/manifest/): stations become nodes, sections become groups, and visual regions (section bboxes) become regions.
+Plan construction maps the final render geometry onto the [embedded-manifest standard](/nf-metro/manifest/): stations become nodes, lines become groups, and sections become regions (by id and label; the manifest carries no section boxes).
 The manifest is serialized to JSON and injected as a `<metadata>` element inside the SVG, keyed by `MANIFEST_ELEMENT_ID`.
 
 The tool-neutral serialization and deserialization logic lives in `nf_metro.manifest`, a dependency-free package built to be lifted into its own distribution.
@@ -162,7 +163,7 @@ It then runs four checks:
   A station that carries the line is exempt, as are rail interchanges, where lines are meant to pass through the markers.
 - **offset-collapse** flags two distinct lines drawn flush where the offset plan placed them at least one `OFFSET_STEP` apart.
   Lines assigned to the same slot may share a track by design.
-- **chevron-off-stroke** flags a `--directional` chevron whose centre is off its own line's painted centreline, or whose heading departs from that stroke's downstream tangent, or whose ink reaches into one of its line's bridge gaps.
+- **chevron-off-stroke** flags a `--directional` chevron whose center is off its own line's painted centreline, or whose heading departs from that stroke's downstream tangent, or whose ink reaches into one of its line's bridge gaps.
   The stroke is read back with its rounded corners, so a chevron inside a rounded corner is measured against the curve.
 
 The label, marker and chevron checks need only the SVG, and they run in `validate-svg --geometry` and `render --validate`.
@@ -222,7 +223,7 @@ The sequence covers `[0, 1)` of one loop, stopping a frame short of repeating fr
 
 All four containers are muxed by PyAV, which ships FFmpeg in its own wheels, so no encoder has to be found on `PATH`.
 Frames reach the encoder one at a time, which is why a long loop never exists all at once.
-GIF frames are palette-indexed (`pal8`) with a shared palette Pillow quantises from the first frame, so the encoder writes the adaptive palette rather than picking a fixed one; the other three take RGB frames.
+GIF frames are palette-indexed (`pal8`) with a shared palette Pillow quantizes from the first frame, so the encoder writes the adaptive palette rather than picking a fixed one; the other three take RGB frames.
 The per-frame delay for GIF and WebP comes from the presentation timestamps in `_frame_ticks`, which round the running total rather than each frame, keeping the loop the length that was asked for.
 That tick time base has to be set on the stream's codec context: set on the stream instead, the muxer rescales from the nominal frame rate and an 8-second loop plays for 66.
 
@@ -243,7 +244,7 @@ Every resolved theme carries `mode_colors`, the light and dark value of every co
 A station color reaches the stylesheet only when its two values differ; otherwise the baked attribute is right in both modes.
 `--no-chrome-css` bakes one concrete palette for consumers that cannot parse `light-dark()`.
 
-`themes.bound_stack(graph, theme)` resolves the stack a graph lays out and renders with and binds it on the graph (`MetroGraph.resolved_theme`): the caller's `--theme` (or a per-output `theme=`), else the map's `%%metro style:`.
+`themes.bound_stack(graph, theme)` resolves the stack a graph lays out and renders with and binds it on the graph (`MetroGraph.resolved_theme`): the caller's `--theme` (or a per-output `theme=`), else the map's `%%metro theme:`.
 `resolve_theme(graph, mode)` bakes it in one mode.
 `api.apply_theme_layout` writes the stack's `layout:` options the map's directives left unset (`MetroGraph.directive_options`); explicit caller options are applied after it.
 

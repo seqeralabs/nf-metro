@@ -44,13 +44,13 @@ EXAMPLES = ROOT / "examples"
 TOPOLOGIES = EXAMPLES / "topologies"
 
 CASES = [
-    ("samerow_bypass_joins_flat_bundle", "report__entry_left_3"),
-    ("samerow_bypass_joins_flat_bundle_rl", "report__entry_right_3"),
-    ("samerow_bypass_over_top_flat_bundle", "report__entry_left_4"),
-    ("junction_entry_lane_step", "orf_calling__entry_left_3"),
-    ("disjoint_sameline_trunks", "secC__entry_left_5"),
-    ("disjoint_sameline_trunks", "secE__entry_left_7"),
-    ("folded_corridor_distinct_lanes", "realignment__entry_right_9"),
+    ("samerow_bypass_joins_flat_bundle", "report__entry_left"),
+    ("samerow_bypass_joins_flat_bundle_rl", "report__entry_right"),
+    ("samerow_bypass_over_top_flat_bundle", "report__entry_left"),
+    ("junction_entry_lane_step", "orf_calling__entry_left"),
+    ("disjoint_sameline_trunks", "secC__entry_left"),
+    ("disjoint_sameline_trunks", "secE__entry_left"),
+    ("folded_corridor_distinct_lanes", "realignment__entry_right"),
 ]
 CASE_IDS = [f"{fixture}:{port}" for fixture, port in CASES]
 
@@ -161,13 +161,13 @@ def test_flat_feeders_run_level_into_the_port(fixture: str, port_id: str) -> Non
 
 
 SOLO_RISER_ENTRIES = [
-    ("topologies/disjoint_sameline_trunks", "secD", "secD__entry_left_6"),
-    ("topologies/junction_entry_align", "dst_b", "dst_b__entry_left_7"),
-    ("topologies/junction_entry_reversed_fold", "dst_b", "dst_b__entry_left_4"),
+    ("topologies/disjoint_sameline_trunks", "secD", "secD__entry_left"),
+    ("topologies/junction_entry_align", "dst_b", "dst_b__entry_left"),
+    ("topologies/junction_entry_reversed_fold", "dst_b", "dst_b__entry_left"),
     (
         "topologies/seed72_cross_family_fan",
         "normal_target",
-        "normal_target__entry_left_2",
+        "normal_target__entry_left",
     ),
 ]
 
@@ -230,13 +230,13 @@ def test_solo_entry_with_a_flat_and_a_riser_feeder_is_neither_scope() -> None:
     to re-base, since one feeder climbs in.
     """
     corridor, flat = _solo_scopes(_laid_out("variant_calling_tuned"))
-    entry = ("reporting", "reporting__entry_left_5")
+    entry = ("reporting", "reporting__entry_left")
     assert entry not in corridor
     assert entry not in flat
 
 
 OVER_TOP_FIXTURE = "samerow_bypass_over_top_flat_bundle"
-OVER_TOP_PORT = "report__entry_left_4"
+OVER_TOP_PORT = "report__entry_left"
 
 
 @pytest.mark.parametrize(("fixture", "port_id"), CASES, ids=CASE_IDS)

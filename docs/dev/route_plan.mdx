@@ -308,6 +308,14 @@ No line takes a lane beside a line that runs from the run's entry port past one 
 Two lines coexist when the flow spans of their connected pieces on the run overlap; touching at one station is a hand-over when one ends there and the other starts there.
 A cycle among the bundle orders a section or part must keep is recorded as a forced crossing, broken by the merge's tie-break.
 A fan plan's carrier keeps its slot even where bundles entering a pinned part drop a pin on its line.
+A bypass helper holds no lane of its own.
+One whose run holds a station, or a port it does not alone feed, lies on that straight and takes the run's lanes, so its line changes lane on the leg from its source and never along the level.
+A run of helpers alone is a loop's leg: each line on it holds the lane it holds at the loop's sources, the stations and ports it runs level into along the leg, else the nodes it reaches back through leg helpers.
+A leg rides its sources' run instead of its own, and so does a flow-side exit port carrying one line that the helper alone feeds.
+A leg on a straight whose sources lie on two runs is where a loop joins the straight, and its own part orders them.
+A leg off every straight whose sources lie on two runs, a line's sources on two lanes, two lines riding one lane of a node, and a riding line stepping lanes along a level edge all raise.
+A run feeding a perpendicular exit beside a loop riding another run orders its lines by one merge of two partial orders: the loop's order on the lines they share, taken where the loop left its sources, and each entry's order on the lines the run takes from it, since a bundle keeps its order across a section boundary.
+Where the two cycle, the plan raises.
 
 A line on no entry of its section is born there.
 A born line leaving an exit on whose level run it is born, beside lines that entered the section, moves in the section order past each of them whose nearest consumer lies beyond its own across the exit's travel; where no consumer separates them, by the side it joins its consumer entries from.

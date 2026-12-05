@@ -758,7 +758,7 @@ def test_perpendicular_entry_convergences_plan_one_trunk_per_crossing_column() -
         ConvergenceTrunkReason.SHARED_TERMINAL_APPROACH
     }
 
-    port = graph.stations["reporting__entry_top_7"]
+    port = graph.stations["reporting__entry_top"]
     axis_by_line = {}
     for plan in plans:
         assert plan.owns_geometry

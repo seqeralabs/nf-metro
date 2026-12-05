@@ -220,7 +220,7 @@ def test_shared_source_convergences_fuse_one_opening_carrier() -> None:
         for rank, plan in enumerate(observation.plan.convergence_plans)
         for channel in convergences._plan_gap_channels(plan, graph, lookup)
         if channel.gap == (1, 0)
-        and channel.source_junction_ids == frozenset({"__junction_4"})
+        and channel.source_junction_ids == frozenset({"__junction_src1__exit_right"})
     )
 
     assert {rank for rank, _channel in channels} == {0, 1}
@@ -374,7 +374,8 @@ def test_fan_in_coupled_convergence_flanks_move_as_one_allocation() -> None:
     member = next(
         plan
         for plan in observation.plan.member_geometry_plans
-        if plan.edge == ResolvedEdge("__junction_6", "sink__entry_left_5", "aux")
+        if plan.edge
+        == ResolvedEdge("__junction_source__exit_right", "sink__entry_left", "aux")
     )
     member_channel = next(
         channel
@@ -444,7 +445,9 @@ def test_organellar_joint_allocation_freezes_member_before_emission() -> None:
         plan
         for plan in observation.plan.member_geometry_plans
         if plan.edge
-        == ResolvedEdge("__junction_9", "scaffolding__entry_left_5", "hic_reads")
+        == ResolvedEdge(
+            "__junction_raw_asm__exit_right", "scaffolding__entry_left", "hic_reads"
+        )
     )
     (member_channel,) = tuple(
         channel for channel in member.gap_channels if channel.gap_lo_col == 0

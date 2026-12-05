@@ -3,7 +3,18 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Collection, Iterable
 
+from nf_metro.layout.bypass_requests import (
+    beside_label_side,
+    lane_changing_helpers,
+    loop_departures,
+    margin_loop_view,
+    record_beside_label_sides,
+    resolve_section_bypass_requests,
+    seat_position,
+    unseated_margin_loops,
+)
 from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
     ENTRY_SHIFT_LR,
@@ -17,23 +28,29 @@ from nf_metro.layout.constants import (
     LABEL_MARGIN,
     LABEL_PAD,
     LINE_GAP,
+    MIN_STRAIGHT_PORT,
     SAME_COORD_TOLERANCE,
     TB_LINE_Y_OFFSET,
+    TB_PILL_EDGE_OFFSET,
     TERMINUS_ICON_GAP,
     TERMINUS_ICON_ROOM,
     TERMINUS_ICON_ROOM_V,
     TERMINUS_WIDTH,
+    graph_offset_step,
 )
 from nf_metro.layout.geometry import (
     Axis,
     AxisFrame,
+    flow_entry_side,
     lanes_run_along_x,
     lanes_run_along_y,
+    section_bbox_span,
     section_lane_sign,
     section_lanes_follow_line_priority,
 )
 from nf_metro.layout.labels import (
     _label_text_height,
+    beside_label_gap,
     label_text_width,
 )
 from nf_metro.layout.layers import assign_layers
@@ -360,6 +377,32 @@ def _layout_single_section(
         flow_horizontal=lanes_run_along_y(section.direction),
         priority_lane_sign=priority_lane_sign,
         contenders=(G, contenders),
+        request_legs=tuple(
+            (r.source, r.skipped)
+            for r in graph.bypass_requests
+            if r.section_id == section.id
+        ),
+    )
+    # Snap phantom pass-throughs' successors to the pass-through track
+    # so the trunk line stays horizontal past bypassed stations.  The bypass
+    # resolver below seats request lanes on these tracks, so no track mover
+    # may run after it.
+    _align_phantom_pass_throughs(sub, tracks)
+    if graph.diamond_style == "straight":
+        _align_straight_diamond_trunks(sub, tracks)
+    # Widen track spacing when multi-line labels need more vertical room
+    effective_y_spacing = _multiline_track_spacing(sub, y_spacing)
+
+    # Assign local coordinates along the section's layer (primary) and
+    # track (secondary) axes; TB transposes which screen axis each maps to.
+    frame = AxisFrame.for_direction(section.direction, x_spacing, y_spacing)
+    # Track ranks widen for multi-line labels only when the track axis is Y
+    # (the LR/RL regime); a TB section stacks lines along X at the base step.
+    rank_step = (
+        effective_y_spacing if frame.secondary.name == "y" else frame.secondary.step
+    )
+    requested = resolve_section_bypass_requests(
+        graph, section, sub, layers, tracks, _lane_sign(section, graph), rank_step
     )
     section.lane_ends, section.lane_end_seeds = peel_lane_ends(
         sub, G, contenders, tracks, _lane_sign(section, graph)
@@ -367,7 +410,11 @@ def _layout_single_section(
 
     if not layers:
         return None
-    seated_helpers = seated_contender_helpers(G, contenders, tracks)
+    seated_helpers = (
+        seated_contender_helpers(G, contenders, tracks)
+        | requested.helper_ids
+        | requested.chain_ids
+    )
 
     lead_extra = {
         pid: cols * x_spacing for pid, cols in section.off_track_lead_extra.items()
@@ -382,12 +429,6 @@ def _layout_single_section(
         section=section,
         exit_reaching=exit_reaching,
     )
-
-    # Snap phantom pass-throughs' successors to the pass-through track
-    # so the trunk line stays horizontal past bypassed stations.
-    _align_phantom_pass_throughs(sub, tracks)
-    if graph.diamond_style == "straight":
-        _align_straight_diamond_trunks(sub, tracks)
 
     # Compact tracks so widely-spaced line priorities don't inflate
     # the vertical spread.  Gaps larger than LINE_GAP get capped so
@@ -409,16 +450,22 @@ def _layout_single_section(
 
     # Detect fork/join layers and add extra spacing so stations
     # aren't too close to divergence/convergence points.
-    section_sids = set(section.station_ids)
+    # A MARGIN loop is no station here, but its line leaves the trunk
+    # onto the loop's lane and back, so its diagonals need the same room.  A
+    # helper seated on its lane anchor's own lane (no offset) holds the row
+    # its leg already runs on, so its line leaves no lane there.
+    loops = margin_loop_view(graph, section.id, sub)
     flow_spacing = x_spacing if section.direction in ("LR", "RL") else y_spacing
     layer_extra = _compute_fork_join_gaps(
-        sub,
-        layers,
-        tracks,
+        loops.sub,
+        {**layers, **loops.layers},
+        {**tracks, **loops.tracks},
         flow_spacing,
         graph,
-        section_sids,
+        set(section.station_ids) | set(loops.layers),
         direction=section.direction,
+        edges=loops.edges,
+        request_helpers=lane_changing_helpers(graph, section.id),
     )
 
     # Label-strike clearance: a gap declared before layer ``L`` pushes ``L`` and
@@ -434,17 +481,6 @@ def _layout_single_section(
                 if layer >= gap_layer:
                     layer_extra[layer] = layer_extra.get(layer, 0.0) + extra
 
-    # Widen track spacing when multi-line labels need more vertical room
-    effective_y_spacing = _multiline_track_spacing(sub, y_spacing)
-
-    # Assign local coordinates along the section's layer (primary) and
-    # track (secondary) axes; TB transposes which screen axis each maps to.
-    frame = AxisFrame.for_direction(section.direction, x_spacing, y_spacing)
-    # Track ranks widen for multi-line labels only when the track axis is Y
-    # (the LR/RL regime); a TB section stacks lines along X at the base step.
-    rank_step = (
-        effective_y_spacing if frame.secondary.name == "y" else frame.secondary.step
-    )
     for sid, station in sub.stations.items():
         station.layer = layers.get(sid, 0)
         station.track = tracks.get(sid, 0)
@@ -471,7 +507,13 @@ def _layout_single_section(
     # Resolve same-cell station collisions: two stations on the same line
     # priority can land on identical (x,y) when the track allocator collapses
     # distinct line tracks at a layer with only one occupant per line.
-    _resolve_station_collisions(sub, section, x_spacing, effective_y_spacing)
+    _resolve_station_collisions(
+        sub,
+        section,
+        x_spacing,
+        effective_y_spacing,
+        lanes=requested.lanes,
+    )
 
     _seat_fan_in_branches_on_lane_side(sub, graph, frame, priority_lane_sign)
 
@@ -584,7 +626,16 @@ def _layout_single_section(
     section.bbox_h = bbox_bot - bbox_top
 
     # Apply direction-specific bbox adjustments
-    _adjust_tb_labels(sub, section)
+    _adjust_tb_labels(
+        sub,
+        section,
+        [
+            seat_position(graph, seat, sub.stations)[0]
+            for seat in unseated_margin_loops(graph, section.id)
+        ],
+    )
+    record_beside_label_sides(graph, section.id, sub.stations)
+    _reserve_beside_label_room(sub, section, graph)
     _adjust_tb_entry_shifts(section, sub, graph, y_spacing)
     _adjust_lr_entry_inset(sub, section, graph, x_spacing)
     _adjust_lr_exit_gap(sub, section, graph, layers, x_spacing)
@@ -763,6 +814,7 @@ def _resolve_station_collisions(
     section: Section,
     x_spacing: float,
     y_spacing: float,
+    lanes: Collection[str] = (),
 ) -> None:
     """Push stations apart when track compaction collides them in the same cell.
 
@@ -772,6 +824,12 @@ def _resolve_station_collisions(
     they end up at the same (x, y), causing visual overlap. This pass detects
     such collisions and shifts the later-defined station along the section's
     secondary axis by one spacing unit, repeating until the cell is unique.
+
+    The stations in *lanes* (ROW request helpers and their lane anchors) hold
+    a bypass request's lane, whose slot was planned on the tracks.  One
+    between two other stations of its column spreads with them; one beyond
+    them keeps its slot, so a later station that collides with it moves
+    instead.
     """
     frame = AxisFrame.for_direction(section.direction, x_spacing, y_spacing)
     primary, secondary = frame.primary, frame.secondary
@@ -810,11 +868,18 @@ def _resolve_station_collisions(
         # bypass-V helpers carrying one tight exit-bound bundle may stack on a
         # single track (the offset engine spreads their lines by track_gap),
         # but a bypass-V and a real marker, or two real markers, may not.
+        others = [secondary.get(s) for s in stations if s.id not in lanes]
+        held = {
+            s.id
+            for s in stations
+            if s.id in lanes
+            and not (others and min(others) < secondary.get(s) < max(others))
+        }
         used: list[tuple[float, bool]] = []
         for s in stations:
             pos = secondary.get(s)
             s_is_v = is_bypass_v(s.id)
-            while any(
+            while s.id not in held and any(
                 abs(pos - u) < secondary.step - EPS and not (s_is_v and u_is_v)
                 for u, u_is_v in used
             ):
@@ -970,19 +1035,22 @@ def _enforce_min_extent(
             axis.set(station, axis.get(station) + shift)
 
 
-def _adjust_tb_labels(sub: MetroGraph, section: Section) -> None:
+def _adjust_tb_labels(
+    sub: MetroGraph, section: Section, loop_xs: Iterable[float] = ()
+) -> None:
     """Vertical-flow sections: expand bbox and shift stations along the lane
     axis so side-placed labels fit.
 
     A vertical flow (TB/BT) stacks its lines along X and places labels beside
     the pill (extending leftward, ``text_anchor=end``), so the lane-axis (X)
     extent must be reserved.  Horizontal flows place labels above/below and
-    reserve no extra X here.
+    reserve no extra X here.  *loop_xs* are the lanes of bypass loops that
+    are no stations yet; labels clear them like any lane.
     """
     if lanes_run_along_y(section.direction):
         return
 
-    xs = [s.x for s in sub.stations.values()]
+    xs = [s.x for s in sub.stations.values()] + list(loop_xs)
     max_label_extent = 0.0
     for sid, s in sub.stations.items():
         if s.label.strip():
@@ -993,10 +1061,89 @@ def _adjust_tb_labels(sub: MetroGraph, section: Section) -> None:
     need_left = max_label_extent + LABEL_PAD
     have_left = min(xs) - section.bbox_x
     if need_left > have_left:
-        extra = need_left - have_left
-        for s in sub.stations.values():
-            s.x += extra
-        section.bbox_w += extra
+        _widen_section_at(sub, section, -math.inf, need_left - have_left)
+
+
+def _reserve_beside_label_room(
+    sub: MetroGraph, section: Section, graph: MetroGraph
+) -> None:
+    """Room beside the pill for each label whose side Stage 1.1 recorded.
+
+    The label pass hangs such a label off the pill edge on the side away from
+    the request helper, and the pill may span every lane the section holds on
+    the lane-sign side.  From there the label needs clear X up to the nearest
+    obstacle on that side: a column whose lines run through the label's
+    height, else the box edge.  A column in the way moves outward, with
+    everything beyond it, by the shortfall; a box edge in the way moves out by
+    the shortfall.
+    """
+    section_lines = {lid for sid in sub.stations for lid in sub.station_lines(sid)}
+    full_reach = max(len(section_lines) - 1, 0) * graph_offset_step(graph)
+    reach_hi = full_reach if _lane_sign(section, graph) > 0 else 0.0
+    reach = {1.0: reach_hi, -1.0: full_reach - reach_hi}
+    clearance = TB_PILL_EDGE_OFFSET + beside_label_gap() + LABEL_BBOX_MARGIN
+    sent = sorted(
+        (s.x, sid, -helper_side)
+        for sid, s in sub.stations.items()
+        if s.label.strip()
+        and not s.is_port
+        and (helper_side := beside_label_side(graph, sid)) is not None
+    )
+    for _x, sid, out in sent:
+        s = sub.stations[sid]
+        room = reach[out] + clearance + label_text_width(s.label)
+        half_height = _label_text_height(s.label) / 2
+        nearest = [
+            out * x - reach[-out]
+            for x, (lo, hi) in _column_runs(sub, section, graph)
+            if out * (x - s.x) > SAME_COORD_TOLERANCE
+            and lo < s.y + half_height
+            and hi > s.y - half_height
+        ]
+        if nearest and (shortfall := out * s.x + room - min(nearest)) > 0:
+            _widen_section_at(sub, section, s.x + out * SAME_COORD_TOLERANCE, shortfall)
+        low, high = section_bbox_span(section, "x")
+        edge = high if out > 0 else low
+        if (overflow := out * (s.x - edge) + room) > 0:
+            _widen_section_at(sub, section, out * math.inf, overflow)
+
+
+def _widen_section_at(
+    sub: MetroGraph, section: Section, x: float, width: float
+) -> None:
+    """Open *width* of room at *x*: every station right of it moves right."""
+    for station in sub.stations.values():
+        if station.x > x:
+            station.x += width
+    section.bbox_w += width
+
+
+def _column_runs(
+    sub: MetroGraph, section: Section, graph: MetroGraph
+) -> list[tuple[float, tuple[float, float]]]:
+    """Each drawn station's X and the Y span its lines run along that column.
+
+    The span reaches every in-section neighbour and the station's ports.  Port
+    Ys are not settled at Stage 1.1, so an entry's run is taken to reach the
+    flow's start edge and an exit's its end edge, as far as either can go.
+    """
+    top, bottom = section_bbox_span(section, "y")
+    start, end = (
+        (top, bottom) if AxisFrame.flow_sign(section.direction) > 0 else (bottom, top)
+    )
+    runs = []
+    for sid, s in sub.stations.items():
+        if s.is_port or s.is_hidden:
+            continue
+        ys = [s.y]
+        ys += [sub.stations[e.target].y for e in sub.edges_from(sid)]
+        ys += [sub.stations[e.source].y for e in sub.edges_to(sid)]
+        if any(e.source in section.entry_ports for e in graph.edges_to(sid)):
+            ys.append(start)
+        if any(e.target in section.exit_ports for e in graph.edges_from(sid)):
+            ys.append(end)
+        runs.append((s.x, (min(ys), max(ys))))
+    return runs
 
 
 def _adjust_tb_entry_shifts(
@@ -1005,7 +1152,11 @@ def _adjust_tb_entry_shifts(
     graph: MetroGraph,
     y_spacing: float,
 ) -> None:
-    """Shift TB section stations down to clear a perpendicular entry port.
+    """Room on a vertical-flow section's entry side for what enters there.
+
+    A TB section's stations shift down to clear a perpendicular entry port,
+    and either direction leaves room for a request loop leaving its flow-side
+    entry (:func:`_reserve_loop_entry_runway`).
 
     A TB TOP/BOTTOM entry port is flow-aligned, so :func:`position_ports`
     (Stage 3.1) seats it on its connected station's X -- the section trunk X --
@@ -1018,7 +1169,7 @@ def _adjust_tb_entry_shifts(
     port on a station's X the same way, but there the station-as-elbow
     constraint forbids the coincidence surviving and Stage 3.2's entry-port
     alignment moves it clear."""
-    if section.direction != "TB":
+    if not lanes_run_along_x(section.direction):
         return
 
     has_perp_entry = any(
@@ -1026,11 +1177,12 @@ def _adjust_tb_entry_shifts(
         for pid in section.entry_ports
         if pid in graph.ports
     )
-    if has_perp_entry:
+    if section.direction == "TB" and has_perp_entry:
         entry_shift = y_spacing * ENTRY_SHIFT_TB
         for s in sub.stations.values():
             s.y += entry_shift
         section.bbox_h += entry_shift
+    _reserve_loop_entry_runway(sub, section, graph)
 
 
 def _adjust_lr_entry_inset(
@@ -1039,7 +1191,13 @@ def _adjust_lr_entry_inset(
     graph: MetroGraph,
     x_spacing: float,
 ) -> None:
-    """LR/RL sections: add extra bbox width when entry has curves."""
+    """Room on a horizontal-flow section's entry side for what enters there.
+
+    A perpendicular entry, a flow-side entry fanning out to several stations,
+    and a request loop leaving the flow-side entry
+    (:func:`_reserve_loop_entry_runway`) each need width before the first
+    column.
+    """
     if lanes_run_along_x(section.direction):
         return
 
@@ -1054,30 +1212,77 @@ def _adjust_lr_entry_inset(
         # This ensures the grid column is sized correctly before the shift.
         entry_inset = x_spacing * ENTRY_SHIFT_LR
         section.bbox_w += entry_inset
-        return
+    else:
+        # Flow-side entry that fans out to multiple internal stations at
+        # different Y positions needs extra room for the diagonal transitions.
+        for pid in section.entry_ports:
+            if pid not in graph.ports:
+                continue
+            flow_side = PortSide.LEFT if section.direction == "LR" else PortSide.RIGHT
+            if graph.ports[pid].side != flow_side:
+                continue
+            targets = {
+                e.target
+                for e in graph.edges_from(pid)
+                if e.target in section.station_ids
+            }
+            if len(targets) > 1:
+                entry_inset = x_spacing * EXIT_GAP_MULTIPLIER
+                # For single-layer sections the asymmetry is very visible,
+                # so split the inset between both sides to keep stations
+                # visually centered (same logic as _adjust_lr_exit_gap).
+                n_layers = len({s.layer for s in sub.stations.values()})
+                shift = entry_inset / 2 if n_layers <= 1 else entry_inset
+                for s in sub.stations.values():
+                    s.x += shift
+                section.bbox_w += entry_inset
+                break
+    _reserve_loop_entry_runway(sub, section, graph)
 
-    # Flow-side entry that fans out to multiple internal stations at
-    # different Y positions needs extra room for the diagonal transitions.
-    for pid in section.entry_ports:
-        if pid not in graph.ports:
-            continue
-        flow_side = PortSide.LEFT if section.direction == "LR" else PortSide.RIGHT
-        if graph.ports[pid].side != flow_side:
-            continue
-        targets = {
-            e.target for e in graph.edges_from(pid) if e.target in section.station_ids
-        }
-        if len(targets) > 1:
-            entry_inset = x_spacing * EXIT_GAP_MULTIPLIER
-            # For single-layer sections the asymmetry is very visible,
-            # so split the inset between both sides to keep stations
-            # visually centered (same logic as _adjust_lr_exit_gap).
-            n_layers = len({s.layer for s in sub.stations.values()})
-            shift = entry_inset / 2 if n_layers <= 1 else entry_inset
-            for s in sub.stations.values():
-                s.x += shift
-            section.bbox_w += entry_inset
-            return
+
+def _reserve_loop_entry_runway(
+    sub: MetroGraph, section: Section, graph: MetroGraph
+) -> None:
+    """Room before the column a request loop leaving the flow-side entry turns round.
+
+    Such a loop changes lane between the entry port and the station it passes,
+    so the port's straight, the diagonal and a station's flat on the loop's
+    lane must fit between the box edge the port sits on and that station's
+    column, as they would between two columns.
+    """
+    entry_side = flow_entry_side(section.direction)
+    anchors = [
+        anchor
+        for feeder, column_anchors in loop_departures(graph, section.id).items()
+        if feeder in section.entry_ports
+        and feeder in graph.ports
+        and graph.ports[feeder].side is entry_side
+        for anchor in column_anchors
+        if anchor in sub.stations
+    ]
+    if not anchors:
+        return
+    need = (
+        active_curve_radius()
+        + MIN_STRAIGHT_PORT
+        + active_metrics().diagonal_run
+        + min_station_flat_length()
+    )
+    flow = AxisFrame.axes_for_direction(section.direction)[0]
+    low, high = section_bbox_span(section, flow)
+    entry_low = AxisFrame.flow_sign(section.direction) > 0
+    edge = low if entry_low else high
+    runway = min(abs(getattr(sub.stations[a], flow) - edge) for a in anchors)
+    deficit = need - runway
+    if deficit <= COORD_TOLERANCE_FINE:
+        return
+    if entry_low:
+        for station in sub.stations.values():
+            setattr(station, flow, getattr(station, flow) + deficit)
+    if flow == "x":
+        section.bbox_w += deficit
+    else:
+        section.bbox_h += deficit
 
 
 def _adjust_lr_exit_gap(
@@ -1109,29 +1314,33 @@ def _adjust_lr_exit_gap(
     # Collect Y positions of internal stations that feed into flow-side
     # exit ports.  If they all share the same Y, no diagonal convergence
     # is needed and the gap can be skipped.  When the feeder is a bypass
-    # V helper (``__bypass_`` id), trace back to its visible predecessor
-    # so the diagonal at the V is collapsed back onto the predecessor's
-    # Y - the V exists only because the line couldn't cross a consumer
-    # marker, but the diagonal still terminates at a visible station.
-    feeder_ys: set[float] = set()
+    # V helper (``__bypass_`` id), trace back through the helper chain to
+    # its visible predecessor so the diagonal at the V is collapsed back
+    # onto the predecessor's Y - the V exists only because the line
+    # couldn't cross a consumer marker, and the diagonal terminates
+    # at a visible station.
     real_ids = set(sub.stations)
+
+    def visible_feeder(station_id: str) -> str | None:
+        while is_bypass_v(station_id):
+            preds = [
+                e.source for e in graph.edges_to(station_id) if e.source in real_ids
+            ]
+            visible = [p for p in preds if not is_bypass_v(p)]
+            if visible:
+                return visible[0]
+            if not preds:
+                return None
+            station_id = preds[0]
+        return station_id
+
+    feeder_ys: set[float] = set()
     for pid in flow_exit_port_ids:
         for edge in graph.edges_to(pid):
             if edge.source not in real_ids:
                 continue
-            src_id = edge.source
-            if is_bypass_v(src_id):
-                pred_y = None
-                for pe in graph.edges_to(src_id):
-                    if pe.source in real_ids and not is_bypass_v(pe.source):
-                        ps = sub.stations.get(pe.source)
-                        if ps is not None:
-                            pred_y = ps.y
-                            break
-                if pred_y is None:
-                    continue
-                feeder_ys.add(pred_y)
-            else:
+            src_id = visible_feeder(edge.source)
+            if src_id is not None:
                 feeder_ys.add(sub.stations[src_id].y)
 
     if len(feeder_ys) <= 1:

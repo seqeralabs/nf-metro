@@ -8,7 +8,6 @@ import warnings
 from pathlib import Path
 
 import pytest
-from test_co_row_diagonal_group import ENTRY_RUNWAY_SIBLING
 from test_entry_frame_through_junction import STRANDED_BRANCH_MMD, _polylines
 
 import nf_metro.layout.routing.exit_turns as exit_turns_module
@@ -17,6 +16,30 @@ from nf_metro.layout import engine as engine_module
 from nf_metro.layout.lane_plan import GapLeg, gap_counter_runners
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
+
+ENTRY_RUNWAY_SIBLING = """\
+%%metro title: Co-row feeders beside an entry runway
+%%metro line: l0 | Red | #e6194b
+%%metro line: l1 | Green | #3cb44b
+%%metro line: l2 | Blue | #4363d8
+graph LR
+    subgraph sec0 [Trim]
+        s0n0 -->|l2| s0n2
+    end
+    subgraph sec1 [Bin]
+        s1n0[summarise]
+    end
+    subgraph sec2 [Quant]
+        s2n0 -->|l0| s2n2
+        s2n0 -->|l1| s2n1
+        s2n1 -->|l1| s2n2
+    end
+    s1n2 -->|l0| s2n0
+    s0n4 -->|l1| s2n0
+    s0n0 -->|l1| s2n2
+    s0n4 -->|l2| s1n0
+    s0n4 -->|l2| s2n2
+"""
 
 MULTI_SOURCE = (
     Path(__file__).resolve().parent / "data" / "landing_deal" / "multi_source.mmd"
@@ -47,25 +70,25 @@ def _legs(graph: MetroGraph) -> dict[int, set[tuple[str, str, tuple[str, ...], b
             ENTRY_RUNWAY_SIBLING,
             0,
             {
-                ("sec2__entry_left_2", "sec0__exit_right_1", ("l1",), True),
-                ("sec1__entry_left_3", "__implicit____exit_right_0", ("l2",), False),
+                ("sec2__entry_left", "sec0__exit_right", ("l1",), True),
+                ("sec1__entry_left", "__implicit____exit_right", ("l2",), False),
             },
         ),
         (
             STRANDED_BRANCH_MMD,
             1,
             {
-                ("sec2__entry_left_2", "sec0__exit_right_0", ("l0", "l2"), False),
-                ("sec3__entry_left_3", "sec1__exit_right_1", ("l1",), True),
+                ("sec2__entry_left", "sec0__exit_right", ("l0", "l2"), False),
+                ("sec3__entry_left", "sec1__exit_right", ("l1",), True),
             },
         ),
         (
             MULTI_SOURCE,
             2,
             {
-                ("sec3__entry_right_5", "sec2__exit_right_1", ("l1", "l3"), True),
-                ("sec3__entry_right_5", "sec1__exit_right_2", ("l2",), True),
-                ("sec4__entry_left_6", "sec3__exit_right_3", ("l2",), False),
+                ("sec3__entry_right", "sec2__exit_right", ("l1", "l3"), True),
+                ("sec3__entry_right", "sec1__exit_right", ("l2",), True),
+                ("sec4__entry_left", "sec3__exit_right", ("l2",), False),
             },
         ),
     ],
@@ -91,10 +114,8 @@ def test_a_connector_from_beyond_the_gaps_other_column_lands_no_leg() -> None:
         for legs in _legs(_laid_out(RL_RETURN)).values()
         for entry, source, _lines, _down in legs
     }
-    assert ("cnv_calling__entry_right_10", "small_variants__exit_right_2") not in (
-        recorded
-    )
-    assert ("annotation__entry_right_14", "structural_variants__exit_right_5") not in (
+    assert ("cnv_calling__entry_right", "small_variants__exit_right") not in (recorded)
+    assert ("annotation__entry_right", "structural_variants__exit_right") not in (
         recorded
     )
 
@@ -106,22 +127,22 @@ def test_a_level_or_off_column_connector_lands_no_leg() -> None:
         for entry, source, _lines, _down in legs
     }
     # sec1's level feeder and sec1's level branch into sec2 run straight in.
-    assert ("sec1__entry_left_4", "sec0__exit_right_0") not in recorded
-    assert ("sec2__entry_left_2", "sec1__exit_right_1") not in recorded
+    assert ("sec1__entry_left", "sec0__exit_right") not in recorded
+    assert ("sec2__entry_left", "sec1__exit_right") not in recorded
 
 
 def test_counter_runners_share_a_row_and_run_the_other_way() -> None:
     graph = _laid_out(MULTI_SOURCE)
-    found = gap_counter_runners(graph, "sec4__entry_left_6", "l2")
+    found = gap_counter_runners(graph, "sec4__entry_left", "l2")
     assert found is not None
     gap, against = found
     assert gap == 2
     assert {(g.entry_id, g.lines) for g in against} == {
-        ("sec3__entry_right_5", ("l1", "l3")),
-        ("sec3__entry_right_5", ("l2",)),
+        ("sec3__entry_right", ("l1", "l3")),
+        ("sec3__entry_right", ("l2",)),
     }
     assert all(isinstance(g, GapLeg) and g.down for g in against)
-    assert gap_counter_runners(graph, "sec1__entry_left_4", "l0") is None
+    assert gap_counter_runners(graph, "sec1__entry_left", "l0") is None
 
 
 def test_a_column_beside_a_counter_runner_waits_for_the_joint_allocation(
@@ -135,7 +156,7 @@ def test_a_column_beside_a_counter_runner_waits_for_the_joint_allocation(
         built.extend(
             (p.source_id, p.legacy_reason, tuple(a.coordinate for a in p.axes))
             for p in execution.plans
-            if p.source_id == "__junction_4"
+            if p.source_id == "__junction___implicit____exit_right"
         )
         return execution
 
@@ -158,15 +179,17 @@ def _vertical_x(points: list[tuple[float, float]], lo: float, hi: float) -> floa
 
 
 def test_a_leg_from_a_junction_inside_the_gap_turns_away_from_it() -> None:
-    # junction_6 stands at x=410 in the 400..450 gap's left half: its descent
-    # takes the right side, past the bundle climbing into sec2, so its turn
-    # has the runway.
+    # __junction_sec1__exit_right stands at x=410 in the 400..450 gap's left
+    # half: its descent takes the right side, past the bundle climbing into
+    # sec2, so its turn has the runway.
     polylines = _polylines(STRANDED_BRANCH_MMD)
     descent = _vertical_x(
-        polylines["__junction_6", "sec3__entry_left_3", "l1"], 400, 450
+        polylines["__junction_sec1__exit_right", "sec3__entry_left", "l1"], 400, 450
     )
     climb = [
-        _vertical_x(polylines["__junction_5", "sec2__entry_left_2", line], 400, 450)
+        _vertical_x(
+            polylines["__junction_sec0__exit_right", "sec2__entry_left", line], 400, 450
+        )
         for line in ("l0", "l2")
     ]
     assert descent >= max(climb) + 12.0
@@ -183,11 +206,10 @@ def test_a_lines_counter_running_leg_rides_its_loop_lane() -> None:
     def column(source: str, target: str, line: str) -> float:
         return _vertical_x(polylines[source, target, line], 1150, 1200)
 
-    loop = column("sec1__exit_right_2", "sec3__entry_right_5", "l2")
-    riser = column("sec3__exit_right_3", "sec4__entry_left_6", "l2")
+    loop = column("sec1__exit_right", "sec3__entry_right", "l2")
+    riser = column("sec3__exit_right", "sec4__entry_left", "l2")
     nest = sorted(
-        column("sec2__exit_right_1", "sec3__entry_right_5", line)
-        for line in ("l1", "l3")
+        column("sec2__exit_right", "sec3__entry_right", line) for line in ("l1", "l3")
     )
     assert riser == loop
     assert nest[0] - loop == 12.0

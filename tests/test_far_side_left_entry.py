@@ -93,12 +93,12 @@ def test_far_side_wrap_delivers_each_line_to_its_entry_offset() -> None:
     """Each wrapped line lands on its entry-port offset, so it flows into the
     (reversed) trunk without a kink at the port."""
     graph, offsets, routes = _route(FIXTURE)
-    port = graph.stations["tgt_sec__entry_left_1"]
+    port = graph.stations["tgt_sec__entry_left"]
     wraps = [
         r
         for r in routes
-        if r.edge.source == "src_sec__exit_left_0"
-        and r.edge.target == "tgt_sec__entry_left_1"
+        if r.edge.source == "src_sec__exit_left"
+        and r.edge.target == "tgt_sec__entry_left"
     ]
     assert len(wraps) == 7
     for r in wraps:
@@ -112,13 +112,13 @@ def test_far_side_wrap_arrival_order_is_monotonic() -> None:
     """Lines arrive at the port stacked monotonically by entry offset: the wrap
     transposes the bundle as a whole rather than letting any pair cross."""
     graph, offsets, routes = _route(FIXTURE)
-    port = graph.stations["tgt_sec__entry_left_1"]
+    port = graph.stations["tgt_sec__entry_left"]
     wraps = sorted(
         (
             r
             for r in routes
-            if r.edge.source == "src_sec__exit_left_0"
-            and r.edge.target == "tgt_sec__entry_left_1"
+            if r.edge.source == "src_sec__exit_left"
+            and r.edge.target == "tgt_sec__entry_left"
         ),
         key=lambda r: offsets[(port.id, r.line_id)],
     )
@@ -134,7 +134,7 @@ def test_far_side_wrap_stays_clear_of_target_interior() -> None:
     left, right = sec.bbox_x, sec.bbox_x + sec.bbox_w
     top, bottom = sec.bbox_y, sec.bbox_y + sec.bbox_h
     for r in routes:
-        if r.edge.target != "tgt_sec__entry_left_1":
+        if r.edge.target != "tgt_sec__entry_left":
             continue
         for (x0, y0), (x1, y1) in zip(r.points, r.points[1:]):
             if abs(y0 - y1) >= 0.01:  # only horizontal segments

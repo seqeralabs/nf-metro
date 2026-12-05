@@ -27,7 +27,7 @@ from nf_metro.parser.mermaid import parse_metro_mermaid
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
-PORT = "orf_calling__entry_left_7"
+PORT = "orf_calling__entry_left"
 
 
 def _route(text: str, source_dir: str = ""):

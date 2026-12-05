@@ -27,7 +27,7 @@ REGRESSIONS = Path(__file__).parent / "fixtures" / "regressions"
 _APPROACH_ORDERED = [
     pytest.param(
         "approach_order_coincident_corners.mmd",
-        "z3__entry_left_5",
+        "z3__entry_left",
         ("m0", "m2", "m1"),
         id="coincident-corner-cohort",
     ),
@@ -76,25 +76,25 @@ def _render_offsets(
 _KEPT_ORDER = [
     pytest.param(
         "approach_order_tied_risers.mmd",
-        "sec5__entry_right_8",
+        "sec5__entry_right",
         ("l1", "l2", "l0", "l3"),
         id="tied-risers-keep-their-order",
     ),
     pytest.param(
         "approach_order_feeders_not_interleaved.mmd",
-        "sec3__entry_bottom_7",
+        "sec3__entry_bottom",
         ("l3", "l2"),
         id="feeders-do-not-interleave",
     ),
     pytest.param(
         "approach_order_multi_line_feeder.mmd",
-        "z2__entry_left_2",
+        "z2__entry_left",
         ("m1", "m2"),
         id="multi-line-feeder-keeps-its-order",
     ),
     pytest.param(
         "approach_order_carry_sandwich.mmd",
-        "sec2__entry_left_3",
+        "sec2__entry_left",
         ("l0", "l2", "l1"),
         id="carry-would-sandwich-a-skipping-line",
     ),

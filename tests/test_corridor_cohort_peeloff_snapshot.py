@@ -155,29 +155,37 @@ def _render(path: Path) -> None:
         (
             "examples/topologies/fan_over_top_reach_order.mmd",
             {
-                ("__junction_4", "c__entry_right_3", "l1"): 690.0,
-                ("b__exit_right_1", "c__entry_right_3", "l2"): 686.0,
+                ("__junction_a__exit_right", "c__entry_right", "l1"): 690.0,
+                ("b__exit_right", "c__entry_right", "l2"): 686.0,
             },
         ),
         (
             "tests/fixtures/curve_invariant_repros/fan_over_top_flow_feeder.mmd",
             {
-                ("__junction_6", "sec3__entry_right_5", "l1"): 1390.0,
-                ("sec2__exit_right_2", "sec3__entry_right_5", "l2"): 1386.0,
+                ("__junction_sec1__exit_right", "sec3__entry_right", "l1"): 1390.0,
+                ("sec2__exit_right", "sec3__entry_right", "l2"): 1386.0,
             },
         ),
         (
             "tests/fixtures/curve_invariant_repros/inter_row_corridor_overflow.mmd",
             {
-                ("__junction_12", "calling__entry_left_8", "la"): 34.0,
-                ("__junction_12", "calling__entry_left_8", "lc"): 30.0,
+                ("__junction_primary__exit_right", "calling__entry_left", "la"): 34.0,
+                ("__junction_primary__exit_right", "calling__entry_left", "lc"): 30.0,
             },
         ),
         (
             "tests/fixtures/regressions/riboseq_row_trunk_subrun.mmd",
             {
-                ("__junction_12", "orf_calling__entry_left_8", "riboseq"): 34.0,
-                ("__junction_12", "orf_calling__entry_left_8", "tiseq"): 30.0,
+                (
+                    "__junction_alignment__exit_right",
+                    "orf_calling__entry_left",
+                    "riboseq",
+                ): 34.0,
+                (
+                    "__junction_alignment__exit_right",
+                    "orf_calling__entry_left",
+                    "tiseq",
+                ): 30.0,
             },
         ),
     ],
@@ -239,15 +247,15 @@ def test_compiled_peeloff_riser_agrees_with_the_drawn_riser(
         (
             "examples/topologies/inter_row_exempt_band_order.mmd",
             {
-                ("lvl__exit_right_0", "report__entry_left_2", "riboseq"): 207.0,
-                ("src__exit_right_1", "model__entry_left_3", "rnaseq"): 203.0,
+                ("lvl__exit_right", "report__entry_left", "riboseq"): 207.0,
+                ("src__exit_right", "model__entry_left", "rnaseq"): 203.0,
             },
         ),
         (
             "examples/topologies/reversed_section_junction_reseat.mmd",
             {
-                ("__junction_9", "report_a__entry_bottom_6", "a"): 200.0,
-                ("__junction_9", "report_b__entry_top_7", "b"): 196.0,
+                ("__junction_collate__exit_left", "report_a__entry_bottom", "a"): 200.0,
+                ("__junction_collate__exit_left", "report_b__entry_top", "b"): 196.0,
             },
         ),
     ],
@@ -434,9 +442,9 @@ def test_feeds_of_one_line_into_a_perpendicular_entry_share_its_lane(
     legs = {
         route.edge.source: route.points[-2][1]
         for route in plan.routes
-        if (route.edge.target, route.line_id) == ("sec3__entry_bottom_3", "l1")
+        if (route.edge.target, route.line_id) == ("sec3__entry_bottom", "l1")
     }
-    assert set(legs) == {"sec2__exit_right_0", "__junction_6"}
+    assert set(legs) == {"sec2__exit_right", "__junction_sec1__exit_right"}
     assert max(legs.values()) - min(legs.values()) <= COORD_TOLERANCE, legs
 
 
@@ -449,7 +457,7 @@ def test_compile_holds_a_trunk_slot_restacked_bundle_where_it_is_drawn(
     cancel, so the plan accepts l0 to l2 where they are drawn.
     """
     bundle = {
-        ("sec1__exit_right_1", "sec2__entry_top_3", line) for line in ("l0", "l1", "l2")
+        ("sec1__exit_right", "sec2__entry_top", line) for line in ("l0", "l1", "l2")
     }
     mismatches: list[str] = []
     owned: set[EdgeKey] = set()
@@ -584,7 +592,7 @@ def test_free_confluence_descent_reads_the_freeze_ownership(
     lane plan gives it, which the freeze will own, so the merge-fed confluence
     alignment the snapshot replays leaves it there, as it does on the live
     (drawn) route."""
-    edge_key = ("__junction_5", "sec2__entry_left_3", "l2")
+    edge_key = ("__junction___implicit____exit_right", "sec2__entry_left", "l2")
     descents: list[tuple[float, float]] = []
     compile_plan = member_geometry.compile_corridor_cohort_plan
 

@@ -51,7 +51,7 @@ def test_two_line_vert_seam_enters_level_then_drops() -> None:
     graph = parse_metro_mermaid(text)
     compute_layout(graph)
 
-    port = graph.stations["down_sec__entry_left_1"]
+    port = graph.stations["down_sec__entry_left"]
     head = graph.stations["d1"]
     assert port.y < head.y - _AXIS_TOL, (
         f"entry port y={port.y:.1f} must sit above the trunk head d1 "
@@ -63,7 +63,7 @@ def test_two_line_vert_seam_enters_level_then_drops() -> None:
     entry_routes = [
         r
         for r in routes
-        if r.edge.source == "down_sec__entry_left_1" and r.edge.target == "d1"
+        if r.edge.source == "down_sec__entry_left" and r.edge.target == "d1"
     ]
     assert entry_routes, "no entry lead-in routes found"
     for route in entry_routes:

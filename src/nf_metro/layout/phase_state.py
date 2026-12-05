@@ -181,6 +181,31 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "rather than rounding it onto its own section's grid"
         ),
     ),
+    "_bypass_request_state": PhaseFieldSpec(
+        name="_bypass_request_state",
+        writer_stage="1.1",
+        reader_stages=(
+            "1.2",
+            "3.1",
+            "4.4",
+            "4.7",
+            "4.8",
+            "5.3",
+            "5.5",
+            "6.7",
+            "6.12",
+            "6.13",
+            "6.15a",
+        ),
+        enforcement=FieldEnforcement.REQUIRE_WRITER,
+        why=(
+            "the request-helper seat record Stage 1.1 decides per section; the "
+            "stages that need a MARGIN loop before it is a station read its seat, "
+            "and the close of Stage 6.12 seats it before the lane plan is sealed "
+            "(bypass_requests.section_seats raises for a section with requests "
+            "before its Stage 1.1)"
+        ),
+    ),
     "_consumers_grid_snapped": PhaseFieldSpec(
         name="_consumers_grid_snapped",
         writer_stage="6.4",

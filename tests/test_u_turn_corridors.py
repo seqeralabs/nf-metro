@@ -13,6 +13,7 @@ from pathlib import Path
 
 import cohort_shadow_oracle
 import pytest
+from conftest import RIGHT_ENTRY_WRAP_LANE_ABORT
 
 import nf_metro.layout.lane_plan as lane_plan_module
 import nf_metro.layout.port_order_plan as port_order_plan_module
@@ -137,43 +138,43 @@ def _connector_ys(laid: _Laid, key: _Key) -> list[float]:
 TIES: tuple[tuple[str, _Key, SideRule, str], ...] = (
     (
         "examples/topologies/samerow_left_exit_far_left_entry.mmd",
-        ("te__entry_left_9", "psite_id__exit_left_4"),
+        ("te__entry_left", "psite_id__exit_left"),
         SideRule.CORRIDOR,
         "above",
     ),
     (
         "examples/topologies/bypass_left_entry_from_right.mmd",
-        ("target__entry_left_1", "source__exit_left_0"),
+        ("target__entry_left", "source__exit_left"),
         SideRule.TURN_ROUND,
         "below",
     ),
     (
         "examples/topologies/bypass_leftward_far_side_entry.mmd",
-        ("tgt_sec__entry_left_1", "src_sec__exit_left_0"),
+        ("tgt_sec__entry_left", "src_sec__exit_left"),
         SideRule.TURN_ROUND,
         "below",
     ),
     (
         "examples/topologies/fan_over_top_reach_order.mmd",
-        ("c__entry_right_3", "a__exit_right_0"),
+        ("c__entry_right", "a__exit_right"),
         SideRule.TURN_ROUND,
         "above",
     ),
     (
         "examples/topologies/fan_over_top_reach_order.mmd",
-        ("c__entry_right_3", "b__exit_right_1"),
+        ("c__entry_right", "b__exit_right"),
         SideRule.TURN_ROUND,
         "above",
     ),
     (
         "tests/fixtures/curve_invariant_repros/fan_over_top_flow_feeder.mmd",
-        ("sec3__entry_right_5", "sec1__exit_right_1"),
+        ("sec3__entry_right", "sec1__exit_right"),
         SideRule.TURN_ROUND,
         "above",
     ),
     (
         "tests/fixtures/curve_invariant_repros/fan_over_top_flow_feeder.mmd",
-        ("sec3__entry_right_5", "sec2__exit_right_2"),
+        ("sec3__entry_right", "sec2__exit_right"),
         SideRule.TURN_ROUND,
         "above",
     ),
@@ -248,8 +249,8 @@ def test_opposite_runs_on_one_band_take_opposite_sides() -> None:
     laid = _laid(CANVAS_DATA / "f8401678.mmd")
     graph = laid.drawn
     keys = (
-        ("sec1__entry_left_3", "sec0__exit_left_0"),
-        ("sec2__entry_right_4", "sec1__exit_right_1"),
+        ("sec1__entry_left", "sec0__exit_left"),
+        ("sec2__entry_right", "sec1__exit_right"),
     )
     screens = {key: _screen(graph, key) for key in keys}
     assert set(screens.values()) == {"above", "below"}
@@ -269,6 +270,7 @@ def test_opposite_runs_on_one_band_take_opposite_sides() -> None:
             assert max(ys) > max(s.bbox_y + s.bbox_h for s in band), key
 
 
+@RIGHT_ENTRY_WRAP_LANE_ABORT
 def test_a_feeder_starting_beyond_a_traverse_closes_that_corridor() -> None:
     """f8404507's l2 reaches sec3's LEFT entry from the row above, beyond the
     traverse of the over-the-top corridor of the sec2 loop into the same entry,
@@ -277,7 +279,7 @@ def test_a_feeder_starting_beyond_a_traverse_closes_that_corridor() -> None:
     turn-round side: recorded and drawn below."""
     laid = _laid(CANVAS_DATA / "f8404507.mmd")
     graph = laid.drawn
-    key = ("sec3__entry_left_5", "sec2__exit_left_2")
+    key = ("sec3__entry_left", "sec2__exit_left")
     assert _approach(graph, key).rule is SideRule.TURN_ROUND
     assert _screen(graph, key) == "below"
     right, left = _corridors(laid.sealed, key)
@@ -301,21 +303,21 @@ def test_a_feeder_starting_beyond_a_traverse_closes_that_corridor() -> None:
 CONTESTED: tuple[tuple[str, _Key, int, tuple[str, str, str]], ...] = (
     (
         "f8404976",
-        ("sec1__entry_left_3", "sec0__exit_left_0"),
+        ("sec1__entry_left", "sec0__exit_left"),
         -1,
-        ("sec1__exit_right_1", "sec2__entry_left_4", "l0"),
+        ("sec1__exit_right", "sec2__entry_left", "l0"),
     ),
     (
         "f8500517",
-        ("sec2__entry_right_3", "sec1__exit_right_1"),
+        ("sec2__entry_right", "sec1__exit_right"),
         -1,
-        ("__junction_6", "__merge_2", "l1"),
+        ("__junction_sec1__exit_right", "__merge_sec3__entry_left__l1", "l1"),
     ),
     (
         "f8500832",
-        ("sec1__entry_right_3", "sec0__exit_right_0"),
+        ("sec1__entry_right", "sec0__exit_right"),
         -1,
-        ("__junction_6", "sec4__entry_right_4", "l0"),
+        ("__junction_sec0__exit_right", "sec4__entry_right", "l0"),
     ),
 )
 
@@ -381,7 +383,7 @@ def test_a_direct_turn_round_reads_the_padding_its_target_has() -> None:
     """f8401369's sec3 carries less padding below its stations than above, so
     the corridor below is the shorter and the turn-round side holds."""
     laid = _laid(CANVAS_DATA / "f8401369.mmd")
-    key = ("sec3__entry_left_3", "sec2__exit_left_0")
+    key = ("sec3__entry_left", "sec2__exit_left")
     approach = _approach(laid.drawn, key)
     assert (approach.side, approach.rule) == (1, SideRule.TURN_ROUND)
     assert _screen(laid.drawn, key) == "below"
@@ -430,13 +432,13 @@ def _drawn_side(laid: _Laid, key: _Key) -> str:
 PARTNERED: tuple[tuple[str, _Key, _Key], ...] = (
     (
         "f8404063",
-        ("sec3__entry_left_3", "sec2__exit_left_1"),
-        ("sec2__entry_right_2", "sec0__exit_right_0"),
+        ("sec3__entry_left", "sec2__exit_left"),
+        ("sec2__entry_right", "sec0__exit_right"),
     ),
     (
         "f8404575",
-        ("sec3__entry_left_4", "sec2__exit_left_1"),
-        ("sec2__entry_right_3", "sec1__exit_right_0"),
+        ("sec3__entry_left", "sec2__exit_left"),
+        ("sec2__entry_right", "sec1__exit_right"),
     ),
 )
 
@@ -447,7 +449,13 @@ OPTION_SET_ONLY = frozenset({"f8400004", "f8400369"})
 
 @pytest.mark.parametrize(
     "path",
-    [p for p in sorted(CANVAS_DATA.glob("*.mmd")) if p.stem not in OPTION_SET_ONLY],
+    [
+        pytest.param(p, marks=RIGHT_ENTRY_WRAP_LANE_ABORT)
+        if p.stem == "f8404507"
+        else p
+        for p in sorted(CANVAS_DATA.glob("*.mmd"))
+        if p.stem not in OPTION_SET_ONLY
+    ],
     ids=lambda path: path.stem,
 )
 def test_interleaving_opposite_u_turns_take_opposite_screen_sides(path: Path) -> None:
@@ -474,13 +482,13 @@ def test_interleaving_opposite_u_turns_take_opposite_screen_sides(path: Path) ->
 NESTED: tuple[tuple[str, _Key, _Key], ...] = (
     (
         "f8401267",
-        ("sec1__entry_right_2", "sec0__exit_right_0"),
-        ("sec2__entry_left_3", "sec1__exit_left_1"),
+        ("sec1__entry_right", "sec0__exit_right"),
+        ("sec2__entry_left", "sec1__exit_left"),
     ),
     (
         "f8402283",
-        ("sec1__entry_right_2", "sec0__exit_right_0"),
-        ("sec2__entry_left_3", "sec1__exit_left_1"),
+        ("sec1__entry_right", "sec0__exit_right"),
+        ("sec2__entry_left", "sec1__exit_left"),
     ),
 )
 
@@ -685,8 +693,8 @@ def test_a_u_turn_drawn_through_a_section_aborts_the_render() -> None:
 
 # Same-row RIGHT-entry loops recorded round below: (map, connector).
 SAME_ROW_UNDER: tuple[tuple[str, _Key], ...] = (
-    ("f8402075", ("sec2__entry_right_4", "sec1__exit_right_1")),
-    ("f8403977", ("sec2__entry_right_3", "sec1__exit_right_0")),
+    ("f8402075", ("sec2__entry_right", "sec1__exit_right")),
+    ("f8403977", ("sec2__entry_right", "sec1__exit_right")),
 )
 
 

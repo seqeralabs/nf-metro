@@ -6,6 +6,10 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
+from nf_metro.layout.bypass_requests import (
+    request_lane_helpers,
+    request_seat_anchors,
+)
 from nf_metro.layout.constants import (
     COORD_GROUP_DIGITS_FINE,
     COORD_TOLERANCE,
@@ -897,10 +901,17 @@ def _apply_station_moves(
     diagonal can both be candidates, and each alone may leave the room that
     both together would take.
 
+    A request helper's seat is the column of the station it skips, so neither
+    the helper nor that station is moved; nor is a parser chain helper Stage
+    1.1 re-seated on a request's lane or spliced another line onto, whose seat
+    the lane's other helpers share.  A chain helper left where it was assigned
+    centres like any bypass V.
+
     The X-target is recorded in ``moves`` (a request the render path applies);
     the routes bounding the station are adjusted here, since those are routing
     output.  ``graph.stations`` is left untouched so routing is placement-pure.
     """
+    request_helpers = request_lane_helpers(graph) | request_seat_anchors(graph)
     for sid, (
         new_x,
         in_routes,
@@ -908,6 +919,8 @@ def _apply_station_moves(
         out_routes,
         flat_out,
     ) in candidates.items():
+        if sid in request_helpers:
+            continue
         station = graph.stations[sid]
         seated = fan_room.seat(graph, sid, new_x, moves)
         if seated is None:
@@ -1125,11 +1138,11 @@ def _clear_bypass_v_label_strikes(routes: list[RoutedPath], ctx: _RoutingCtx) ->
             v_idx, far_idx = (1, 2) if r.edge.source == vid else (2, 1)
             far_node = r.edge.target if v_idx == 1 else r.edge.source
             far_min = _far_stub_floor(ctx.graph, far_node)
-            # Push the corner toward whichever label edge it overruns: the V
-            # corner sits on the overrun side, so the half of the box it lies in
-            # picks the direction.
+            # Seat the diagonal clear of the box on the leg's far-end side.  The
+            # V corner can lie in either half of the box, so only the far end
+            # tells the side.
             far_end_x = opts[3][0] if v_idx == 1 else opts[0][0]
-            if opts[v_idx][0] >= box_cx:
+            if far_end_x >= box_cx:
                 v_target = bx1 + LABEL_BBOX_MARGIN
                 far_target = min(
                     v_target + active_metrics().diagonal_run, far_end_x - far_min

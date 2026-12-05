@@ -8,6 +8,7 @@ need extra context and are handled by :func:`_apply_directive`.
 
 from __future__ import annotations
 
+import difflib
 import re
 import warnings
 from collections.abc import Callable, Collection, Iterator
@@ -70,29 +71,34 @@ def _dir_title(value: str, graph: MetroGraph) -> None:
     graph.title = value
 
 
-def _dir_style(value: str, graph: MetroGraph) -> None:
-    # Imported here because the theme registry reaches the render package,
-    # which imports the parser back.
-    from nf_metro.themes import (
-        STYLE_NAMES,
-        ThemeError,
-        check_stack,
-        renamed_style_hint,
-    )
+def _make_theme_handler(key: str) -> Callable[[str, MetroGraph], None]:
+    """The handler of the theme directive spelled *key* (``theme`` or ``style``)."""
 
-    try:
-        check_stack(value)
-    except ThemeError:
-        hint = renamed_style_hint(value)
-        _warn_malformed(
-            "style",
-            value,
-            "/".join(sorted(STYLE_NAMES))
-            + ", .yaml theme files, or a comma list"
-            + (f" ({hint})" if hint else ""),
+    def handler(value: str, graph: MetroGraph) -> None:
+        # Imported here because the theme registry reaches the render package,
+        # which imports the parser back.
+        from nf_metro.themes import (
+            STYLE_NAMES,
+            ThemeError,
+            check_stack,
+            renamed_style_hint,
         )
-        return
-    graph.style = value
+
+        try:
+            check_stack(value)
+        except ThemeError:
+            hint = renamed_style_hint(value)
+            _warn_malformed(
+                key,
+                value,
+                "/".join(sorted(STYLE_NAMES))
+                + ", .yaml theme files, or a comma list"
+                + (f" ({hint})" if hint else ""),
+            )
+            return
+        graph.style = value
+
+    return handler
 
 
 def _dir_mode(value: str, graph: MetroGraph) -> None:
@@ -101,6 +107,17 @@ def _dir_mode(value: str, graph: MetroGraph) -> None:
         _warn_malformed("mode", value, "light/dark")
         return
     graph.mode = mode
+
+
+def _dir_edits(value: str, graph: MetroGraph) -> None:
+    from nf_metro.edits.embed import DIRECTIVE, decode_edits
+    from nf_metro.edits.model import EditsFormatError
+
+    try:
+        graph.hand_edits = decode_edits(value).edits
+    except EditsFormatError as e:
+        _warn_directive(DIRECTIVE, f"ignoring the hand edits: {e}")
+        graph.hand_edits = ()
 
 
 def _dir_logo(value: str, graph: MetroGraph) -> None:
@@ -284,8 +301,8 @@ def _is_color(value: str) -> bool:
     Any functional notation and the three CSS keywords are accepted on shape
     alone, so a colour syntax this check does not model (``var()``,
     ``light-dark()``, ``oklch()``) is never called wrong; hex forms and named
-    colours are resolved by Pillow. A caller warns on a False and keeps the
-    value, since being unmodelled is not the same as being invalid.
+    colours are resolved by Pillow. The line directive warns on a False and
+    leaves that line to its theme.
     """
     text = value.strip()
     if text.lower() in _COLOR_KEYWORDS or _COLOR_FUNCTION.match(text):
@@ -301,14 +318,102 @@ def _is_color(value: str) -> bool:
     return True
 
 
+_LIGHT_DARK = re.compile(r"light-dark\((.*)\)\Z", re.IGNORECASE | re.DOTALL)
+
+
+def _split_color_pair(text: str) -> list[str]:
+    """Split *text* on the commas outside parentheses."""
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i].strip())
+            start = i + 1
+    parts.append(text[start:].strip())
+    return parts
+
+
+_LINE_FIELD_EXPECTED = (
+    f"a colour, {'/'.join(VALID_LINE_STYLES)}, or {LINE_INACTIVE_KEYWORD}"
+)
+
+
+_BARE_HEX = re.compile(r"(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\Z")
+_LINE_KEYWORDS = (*VALID_LINE_STYLES, LINE_INACTIVE_KEYWORD)
+
+
+def _is_near_miss(text: str) -> bool:
+    """Whether *text* looks like a mistyped keyword or a hex value missing its
+    ``#``, which the line directive reports with a suggestion."""
+    return bool(
+        _BARE_HEX.match(text)
+        or difflib.get_close_matches(text.lower(), _LINE_KEYWORDS, n=1, cutoff=0.7)
+    )
+
+
+def _unreadable_hint(text: str) -> str:
+    """Why a line-directive field is not usable, and what it may have meant."""
+    if _BARE_HEX.match(text):
+        return f"is not a recognised colour; did you mean '#{text}'?"
+    close = difflib.get_close_matches(text.lower(), _LINE_KEYWORDS, n=1, cutoff=0.7)
+    if close:
+        return (
+            "is not a colour and looks like a misspelt keyword; "
+            f"did you mean {close[0]!r}?"
+        )
+    return f"is not a recognised colour; expected {_LINE_FIELD_EXPECTED}"
+
+
+def _parse_line_color(line_id: str, text: str) -> tuple[str | None, str | None] | None:
+    """The ``(light, dark)`` a ``%%metro line:`` colour field pins.
+
+    An empty field leaves the line to its theme: ``(None, None)``. One colour
+    is the light value, its dark value derived from it at render time
+    (``(color, None)``); ``light, dark`` and ``light-dark(light, dark)`` give
+    both. ``None`` means the field is unusable.
+    """
+    if not text:
+        return None, None
+    alias = _LIGHT_DARK.match(text)
+    pair = _split_color_pair(alias.group(1) if alias else text)
+    if alias and len(pair) != 2:
+        _warn_directive(
+            "line",
+            f"{line_id!r} colour {text!r} is not 'light-dark(light, dark)'; "
+            "using the theme colour",
+        )
+        return None
+    if len(pair) > 2 or not all(pair) or any(_LIGHT_DARK.match(c) for c in pair):
+        _warn_directive(
+            "line",
+            f"{line_id!r} colour {text!r} is not a colour or a 'light, dark' "
+            "pair; using the theme colour",
+        )
+        return None
+    unreadable = [c for c in pair if not _is_color(c)]
+    for color in unreadable:
+        _warn_directive(
+            "line", f"{line_id!r} field {color!r} {_unreadable_hint(color)}"
+        )
+    if unreadable:
+        return None
+    return pair[0], pair[1] if len(pair) == 2 else None
+
+
 def _dir_line(value: str, graph: MetroGraph) -> None:
     parts = _split_fields(value)
     line_id = parts[0]
-    if len(parts) < 3 or not all(parts[:3]):
+    if len(parts) < 2 or not all(parts[:2]):
         _warn_malformed(
             "line",
             value,
-            f"'id | name | #color' [| style [| {LINE_INACTIVE_KEYWORD}]]",
+            "'id | name' followed by any of a color, "
+            f"{'/'.join(VALID_LINE_STYLES)}, {LINE_INACTIVE_KEYWORD}",
         )
         return
     if not _LINE_ID_PATTERN.fullmatch(line_id):
@@ -326,31 +431,46 @@ def _dir_line(value: str, graph: MetroGraph) -> None:
             f"{line_id!r} is already declared; ignoring the redeclaration",
         )
         return
-    if not _is_color(parts[2]):
+    style = "solid"
+    default_inactive = False
+    style_seen = False
+    color_field = ""
+    for raw in parts[2:]:
+        keyword = raw.lower()
+        if not raw:
+            continue
+        if keyword in VALID_LINE_STYLES:
+            if style_seen:
+                _warn_directive(
+                    "line",
+                    f"{line_id!r} gives more than one style; using {keyword!r}",
+                )
+            style, style_seen = keyword, True
+        elif keyword == LINE_INACTIVE_KEYWORD:
+            default_inactive = True
+        elif not color_field:
+            color_field = raw
+        else:
+            _warn_malformed("line", raw, _LINE_FIELD_EXPECTED)
+    pieces = _split_color_pair(color_field) if color_field else []
+    if (
+        pieces
+        and _is_color(parts[1])
+        and not any(_is_color(c) or _is_near_miss(c) for c in pieces)
+    ):
         _warn_directive(
             "line",
-            f"{line_id!r} colour {parts[2]!r} is not a recognised colour; "
-            "expected a hex value like '#4caf50'",
+            f"{line_id!r} name {parts[1]!r} is a colour and {color_field!r} is not; "
+            "the display name comes second: 'id | name | color'",
         )
-    style = "solid"
-    if len(parts) >= 4 and parts[3]:
-        raw_style = parts[3].lower()
-        if raw_style in VALID_LINE_STYLES:
-            style = raw_style
-        else:
-            _warn_malformed("line style", parts[3], "/".join(VALID_LINE_STYLES))
-    default_inactive = False
-    if len(parts) >= 5 and parts[4]:
-        raw_state = parts[4].lower()
-        if raw_state == LINE_INACTIVE_KEYWORD:
-            default_inactive = True
-        else:
-            _warn_malformed("line state", parts[4], LINE_INACTIVE_KEYWORD)
+        color_field = ""
+    color, dark_color = _parse_line_color(line_id, color_field) or (None, None)
     graph.add_line(
         MetroLine(
             id=line_id,
             display_name=parts[1],
-            color=parts[2],
+            color=color,
+            dark_color=dark_color,
             style=style,
             default_inactive=default_inactive,
         )
@@ -734,9 +854,11 @@ _GLOBAL_DIRECTIVE_HANDLERS: dict[str, Callable[[str, MetroGraph], None]] = {
 _GLOBAL_DIRECTIVE_HANDLERS.update(
     {
         "title": _dir_title,
-        "style": _dir_style,
+        "theme": _make_theme_handler("theme"),
+        "style": _make_theme_handler("style"),
         "mode": _dir_mode,
         "logo": _dir_logo,
+        "edits": _dir_edits,
         "output": _dir_output,
         "line": _dir_line,
         "off_track": _dir_off_track,

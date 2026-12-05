@@ -1,5 +1,6 @@
 // @ts-check
-import { readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, fontProviders } from "astro/config";
 import starlight from "@astrojs/starlight";
@@ -15,6 +16,7 @@ import { starlightGitFix } from "./src/lib/starlight-git-fix.mjs";
 import { remarkRebaseLinks } from "./src/lib/rebase-links.mjs";
 import { ogImageMetaTags } from "./src/lib/og-meta-tags.mjs";
 import { GITHUB_URL, PAGES_ORIGIN } from "./src/repo";
+import { contentSecurityPolicy } from "./src/lib/playground-assets.mjs";
 
 // Expressive Code options (custom grammars + the codeblocks EC plugin) live in
 // ec.config.mjs - the <Code> component requires them to be loadable separately.
@@ -46,6 +48,9 @@ const NEXTFLOW_ICON =
 // given entirely as data: URIs renders, so it is kept.
 const LOGO_LINE = /^[ \t]*%%metro[ \t]+logo[ \t]*:(.*)(?:\r?\n|$)/gim;
 
+// A map with hand edits (`%%metro edits:`) opens in Free edit, where they show.
+const EDITS_LINE = /^[ \t]*%%metro[ \t]+edits:/m;
+
 /** @param {string} code */
 function playgroundUrl(code) {
   const source = code.replace(LOGO_LINE, (line, value) =>
@@ -56,7 +61,54 @@ function playgroundUrl(code) {
       ? line
       : "",
   );
-  return `${base}playground/#mmd=${Buffer.from(source).toString("base64url")}`;
+  const mode = EDITS_LINE.test(source) ? "?mode=free-edit" : "";
+  return `${base}playground/${mode}#mmd=${Buffer.from(source).toString("base64url")}`;
+}
+
+// The playground's scripts and stylesheet are plain files in public/, served
+// with a few minutes' HTTP caching. The page requests them with a hash of
+// their contents (app.js passes it on to worker.js), so a deploy never mixes
+// a fresh page with a cached script, or the reverse.
+const playgroundDir = new URL("./public/playground/", import.meta.url);
+const playgroundBuild = ["app.js", "worker.js", "style.css"]
+  .reduce(
+    (hash, file) => hash.update(readFileSync(new URL(file, playgroundDir))),
+    createHash("sha256"),
+  )
+  .digest("hex")
+  .slice(0, 12);
+
+// Writes the playground page's Content Security Policy once the page is
+// built, hashing whatever inline scripts Astro and Starlight put on it.
+function playgroundCsp() {
+  return {
+    name: "playground-csp",
+    hooks: {
+      /** @param {{ dir: URL }} options */
+      "astro:build:done": ({ dir }) => {
+        const page = new URL("playground/index.html", dir);
+        const html = readFileSync(page, "utf8");
+        const hashes = new Set(
+          [
+            ...html.matchAll(
+              /<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g,
+            ),
+          ].map(
+            ([, body]) =>
+              `sha256-${createHash("sha256").update(body).digest("base64")}`,
+          ),
+        );
+        const meta = `<meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy([...hashes])}">`;
+        const charset = /<meta charset="[^"]*"\s*\/?>/i;
+        if (!charset.test(html))
+          throw new Error("playground/index.html has no <meta charset>");
+        writeFileSync(
+          page,
+          html.replace(charset, (tag) => tag + meta),
+        );
+      },
+    },
+  };
 }
 
 // Compare two dotted version strings (e.g. "0.7.2", "0.1") so the larger sorts
@@ -121,6 +173,9 @@ export default defineConfig({
   vite: {
     // Renders `<path>.mmd?metro` imports to inline SVG via the nf-metro CLI.
     plugins: [starlightGitFix(), metroVitePlugin()],
+    define: {
+      "import.meta.env.PLAYGROUND_BUILD": JSON.stringify(playgroundBuild),
+    },
     resolve: {
       alias: {
         "@examples": examplesDir,
@@ -209,9 +264,9 @@ export default defineConfig({
           // before this validator runs, so cross-references validate against
           // real pages on every base. Only links the validator structurally
           // cannot resolve are excluded:
-          // - gallery/ and pipelines/ are custom Astro routes, not Starlight
-          //   content entries, so the validator can only see them as opaque
-          //   custom pages.
+          // - gallery/, pipelines/ and playground/ are custom Astro routes, not
+          //   Starlight content entries, so the validator can only see them as
+          //   opaque custom pages.
           // - ../assets/*.mp4 are public/ static media, not navigable pages.
           // - _generated/metro/ holds <Metro>'s build-time raster/video
           //   exports (docs/formats.mdx), also static media rather than pages.
@@ -219,6 +274,7 @@ export default defineConfig({
             linksValidatorExclude({ link }) ||
             link.startsWith(`${base}gallery`) ||
             link.startsWith(`${base}pipelines`) ||
+            link.startsWith(`${base}playground`) ||
             link.includes("_generated/metro/") ||
             /^\.\.\/assets\/.+\.mp4$/.test(link),
         }),
@@ -311,5 +367,6 @@ export default defineConfig({
       ],
     }),
     metroGeneratedAssetsIntegration(),
+    playgroundCsp(),
   ],
 });

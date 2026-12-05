@@ -532,9 +532,10 @@ def test_render_sections_no_port_labels():
     )
     compute_layout(graph)
     svg = render_svg(graph, DEFAULT_DARK_THEME)
-    # Port IDs should not appear in the SVG text
+    # A route's data-route-id names the routed edge, whose end may be a port.
+    visible = re.sub(r'data-route-id="[^"]*"', "", svg)
     for port_id in graph.ports:
-        assert port_id not in svg, f"Port {port_id} should not appear in SVG"
+        assert port_id not in visible, f"Port {port_id} should not appear in SVG"
 
 
 def test_render_multiline_labels():

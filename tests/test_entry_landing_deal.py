@@ -41,7 +41,7 @@ FIXTURE = (
     / "cohort_top_exit_landing_order.mmd"
 )
 SHAPES = Path(__file__).parent / "data" / "landing_deal"
-FIXTURE_PORT = "sec1__entry_left_1"
+FIXTURE_PORT = "sec1__entry_left"
 
 
 @dataclass
@@ -182,9 +182,9 @@ def test_a_multi_source_port_keeps_a_lone_sources_slot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for call in _deal_calls(monkeypatch, SHAPES / "multi_source.mmd"):
-        own = _own_slots(call, "sec3__entry_right_5")
+        own = _own_slots(call, "sec3__entry_right")
 
-        assert call.decided["sec3__entry_right_5"]["l2"] == own["l2"]
+        assert call.decided["sec3__entry_right"]["l2"] == own["l2"]
 
 
 @pytest.fixture
@@ -195,7 +195,7 @@ def fixture_call(monkeypatch: pytest.MonkeyPatch) -> Iterator[_DealCall]:
 def test_lines_tied_at_the_exit_are_refused(fixture_call: _DealCall) -> None:
     offsets = dict(fixture_call.ctx.station_offsets or {})
     for line in ("l0", "l1", "l2"):
-        offsets[("sec0__exit_top_0", line)] = 0.0
+        offsets[("sec0__exit_top", line)] = 0.0
     ctx = replace(fixture_call.ctx, station_offsets=offsets)
 
     _decided, refused = bundle_landing_deals(ctx, fixture_call.targets)
@@ -216,7 +216,7 @@ def _routed(
     """The fixture's bundle leaving *exit_side* and entering *entry_side*, with
     every member running the compass *legs* in turn."""
     ports = call.ctx.graph.ports
-    monkeypatch.setattr(ports["sec0__exit_top_0"], "side", exit_side)
+    monkeypatch.setattr(ports["sec0__exit_top"], "side", exit_side)
     monkeypatch.setattr(ports[FIXTURE_PORT], "side", entry_side)
     points = [(0.0, 0.0)]
     for leg in legs:
@@ -331,7 +331,7 @@ def test_a_port_whose_sources_interleave_is_refused(
 ) -> None:
     """The deal orders lines within each source; the order between sources
     is the port's own, which a source straddling another does not give."""
-    port_id = "sec3__entry_right_5"
+    port_id = "sec3__entry_right"
     call = _deal_calls(monkeypatch, SHAPES / "multi_source.mmd")[0]
     targets = _with_source_slots(call, port_id, interleave)
 

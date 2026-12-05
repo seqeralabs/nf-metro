@@ -14,6 +14,7 @@ import pytest
 
 from nf_metro.convert import convert_nextflow_dag
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
 
@@ -165,10 +166,8 @@ def content_corpus() -> list[tuple[str, Path, bool]]:
 # gallery render.
 KNOWN_FINAL_GUARD_ABORTS: dict[str, str] = {
     "tests/co_column_feeders_shared_diagonal_bt": (
-        "#1792: _guard_no_line_crosses_non_consumer (l0 on the s0n1->s0n0 bypass "
-        "crosses s0n2's marker) and _guard_fan_merge_no_partition_crossing "
-        "(l2/l0 cross at s0n0) fire; the defects are intrinsic to the test-only "
-        "BT co-column witness"
+        "#1792: _guard_fan_merge_no_partition_crossing (l2/l0 cross at s0n0) "
+        "fires; the defect is intrinsic to the test-only BT co-column witness"
     ),
 }
 
@@ -305,6 +304,16 @@ def known_curve_abort(*issues: str, reason: str) -> pytest.MarkDecorator:
     )
 
 
+# tests/data/canvas_placement/f8404507.mmd's render abort.
+RIGHT_ENTRY_WRAP_LANE_ABORT = known_curve_abort(
+    "#2094",
+    reason="the right-entry wraps into sec2__entry_right pick their descent "
+    "channels from each source bundle's fan rank, not the entry's planned "
+    "lane, so l3's wrap from sec0's junction lands on l1's channel and fuses "
+    "with it",
+)
+
+
 # Fixtures whose render aborts on a tracked curve defect, keyed by path from the
 # repo root; test_known_curve_aborts.py pins each abort.
 CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
@@ -314,12 +323,11 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
             "#2149",
             "#2131",
             "#2130",
-            "#2146",
             reason="sec3's TOP entry crosses l0, l1 and l2 over l3 in its own "
-            "turn; __junction_7's LEFT-entry corner into sec2 crosses its lines "
+            "turn; __junction_sec1__exit_right's LEFT-entry corner into sec2 "
+            "crosses its lines "
             "and draws radius 21.5 for 22.0; l1 and l3 fuse on one approach "
-            "channel into sec3; bypass helpers overlay sec0's and sec2's runs; "
-            "__bypass_s2n4_s2n3_6 applies its offset along a vertical",
+            "channel into sec3; bypass helpers overlay sec0's and sec2's runs",
         )
     ),
     "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
@@ -330,7 +338,7 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
             "#2127",
             reason="sec0's RL TOP exit seats its lines in LR order; sec2's "
             "BOTTOM entry crosses l1 and l4 in its own turn and overlays l0 and "
-            "l4 on its drop; __junction_4's fan corners into sec1 are "
+            "l4 on its drop; __junction_sec0__exit_top's fan corners into sec1 are "
             "non-concentric; s1n2->s1n3 lays l1 on l2's lane",
         )
     ),
@@ -344,35 +352,14 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
             "TOP exit, ahead of the tracked curve defects #2121, #2151",
         )
     ),
-    "tests/fixtures/regressions/perp_exit_single_feeder_landing.mmd": (
-        known_curve_abort(
-            "#2124",
-            "#2152",
-            "#2146",
-            reason="Assemble 3's RL BOTTOM exit crosses l0 and l1; l1's two legs "
-            "into that exit turn at radii 10 and 14 and double over; "
-            "_route_perp_exit leaves s3n0's single-line L into the exit DEFERRED, "
-            "so its offset applies along the vertical leg",
-        )
-    ),
     "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": (
         known_curve_abort(
             "#2149",
             "#2155",
-            reason="__junction_6's LEFT-entry corner into sec3 pinches l0 and l1 "
-            "through non-concentric arc centres; l0 and l4 overlay on one "
-            "descent channel; l3's turn into __merge_2 rounds to radius 1 of the "
-            "10 requested",
-        )
-    ),
-    "tests/fixtures/regressions/cohort_line_split_branches.mmd": (
-        known_curve_abort(
-            "#2086",
-            "#1550",
-            reason="__junction_6's RIGHT-entry corner into sec1 crosses l3 over "
-            "l2 and pinches l0 and l3 through non-concentric arc centres; l2's "
-            "two legs from __junction_6 turn at one vertex with radii 2.6 and "
-            "18 and double over",
+            reason="__junction_sec2__exit_bottom's LEFT-entry corner into sec3 "
+            "pinches l0 and l1 through non-concentric arc centres; l0 and l4 "
+            "overlay on one descent channel; l3's turn into "
+            "__merge_sec3__entry_left__l3 rounds to radius 1 of the 10 requested",
         )
     ),
 }
@@ -436,6 +423,12 @@ def parse_and_layout(text: str, source_dir: str = "", **kwargs) -> MetroGraph:
     graph.source_dir = source_dir
     compute_layout(graph, **kwargs)
     return graph
+
+
+def route_graph(graph: MetroGraph) -> tuple[list[Any], dict[tuple[str, str], float]]:
+    """The centred routes and station offsets of an already laid-out *graph*."""
+    offsets = compute_station_offsets(graph)
+    return route_edges_centred(graph, station_offsets=offsets), offsets
 
 
 # --- Pytest fixtures ---

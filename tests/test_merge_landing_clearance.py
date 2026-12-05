@@ -113,13 +113,17 @@ def test_staggered_assemblies_landing_stays_straight(
     graph, routes = _render_settled(
         EXAMPLES / "genomeassembly_staggered.mmd", radius, monkeypatch
     )
-    entry = graph.stations["genome_statistics__entry_left_7"]
+    entry = graph.stations["genome_statistics__entry_left"]
     scaffolding = graph.sections["scaffolding"]
     with graph_radius_context(graph):
         required = inter_row_edge_clearance()
     clearance = entry.y - (scaffolding.bbox_y + scaffolding.bbox_h)
     assert required <= clearance < required + SETTLEMENT_QUANTUM
-    feeders = [route for route in routes if route.edge.target == "__merge_5"]
+    feeders = [
+        route
+        for route in routes
+        if route.edge.target == "__merge_genome_statistics__entry_left__assemblies"
+    ]
     assert len(feeders) == 3
     for route in feeders:
         assert len(route.points) == 4

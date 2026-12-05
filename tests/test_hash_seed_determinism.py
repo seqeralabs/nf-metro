@@ -85,7 +85,7 @@ def test_regressions_and_representative_corpus_are_hash_seed_deterministic() -> 
 
 
 EXPECTED_DEFECT_CLASSES = {
-    # seed_15 (#2041): l0 and l2 share one channel, and __junction_27's l2
+    # seed_15 (#2041): l0 and l2 share one channel, and __junction_s7__exit_left's l2
     # branch pivots off the fork corner its siblings share (#2094).
     "seed_15.mmd": (
         "collinear distinct lines",
@@ -105,9 +105,9 @@ EXPECTED_DEFECT_CLASSES = {
 }
 
 EXPECTED_EXCEPTION_SHA256 = {
-    "seed_15.mmd": "184210bf97abfb486072249146942bd426411efbe5c5d466a4ac31495d82e528",
-    "seed_41.mmd": "3b5ca922585bb3e53e1bf999325c741eed1d4d605516069cc968e35cf865b46c",
-    "seed_77.mmd": "d791ac2ea403a143c1f2b8eb87d283d18fe3b965952099e08193bb93e69c4a04",
+    "seed_15.mmd": "e9fc7616c106d558cb3820c769cdf81c337935f6845e3d6e48370211708e0b47",
+    "seed_41.mmd": "a1a1f25858060fbdcbcd3f5fdd048370b3adb4a64641daeaf38a5dd7ad62cf9b",
+    "seed_77.mmd": "df659b86f2f22b4b6810193f949beef130d6f5eb1868ae76dec6eea7c687e9cd",
 }
 
 
@@ -195,7 +195,7 @@ def test_seed_72_png_is_frozen(monkeypatch: pytest.MonkeyPatch) -> None:
     png = svg_to_png(svg, scale=2.0)
 
     assert hashlib.sha256(png).hexdigest() == (
-        "dd2a85cd16fb44fa4567ae8d918817888550e594832b8df8624af12e544de150"
+        "b70bb74d1235c7a559d8122ffff675cf21929dea0b0e8172c7d31fd2ea2e2f6a"
     )
 
 

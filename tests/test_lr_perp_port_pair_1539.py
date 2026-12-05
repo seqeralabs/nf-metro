@@ -182,8 +182,7 @@ def test_bundle_map_renders_its_straight_drop_without_a_lateral_step(
     (drop,) = (
         apply_route_offsets(rp, settled[-1].station_offsets)
         for rp in settled[-1].routes
-        if (rp.edge.source, rp.edge.target)
-        == ("qc__exit_bottom_0", "align__entry_top_3")
+        if (rp.edge.source, rp.edge.target) == ("qc__exit_bottom", "align__entry_top")
     )
     assert len({round(x, 3) for x, _y in drop}) == 1, drop
 

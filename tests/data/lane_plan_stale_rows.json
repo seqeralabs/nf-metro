@@ -10,9 +10,6 @@
   ],
   "tests/fixtures/hash_seed_determinism/seed_77.mmd": [
    "6.13"
-  ],
-  "tests/fixtures/regressions/departure_order_fork_two_feeders.mmd": [
-   "6.16"
   ]
  }
 }

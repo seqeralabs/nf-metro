@@ -131,8 +131,8 @@ def test_fan_in_merge_target_corners_share_arc_centres() -> None:
     target_routes = {
         route.line_id: route
         for route in _bypass_routes(routes)
-        if route.edge.source == "__junction_6"
-        and route.edge.target in {"sink__entry_left_5", "__merge_3"}
+        if route.edge.source == "__junction_source__exit_right"
+        and route.edge.target in {"sink__entry_left", "__merge_sink__entry_left__main"}
     }
 
     assert set(target_routes) == {"main", "aux"}

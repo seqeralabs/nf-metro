@@ -20,6 +20,7 @@ import nf_metro.layout.routing.inter_section_handlers as ish
 from nf_metro.api import prepare_graph
 from nf_metro.layout.constants import EDGE_TO_BUNDLE_CLEARANCE
 from nf_metro.layout.routing.common import apply_route_offsets
+from nf_metro.parser.model import fork_junction_id
 from nf_metro.render import build_render_plan
 from nf_metro.render.plan import RenderPlan
 from nf_metro.themes import resolve_theme
@@ -64,7 +65,7 @@ SPLITS = [
             TOPOLOGIES / f"{stem}.mmd",
             options,
             "rna",
-            "reporting__entry_right_11",
+            "reporting__entry_right",
             "realign",
             id=f"{stem}-{set_id}",
         )
@@ -74,13 +75,13 @@ SPLITS = [
     *(
         pytest.param(CANVAS_DATA / f"{stem}.mmd", {}, "rna", target, "realign", id=stem)
         for stem, target in (
-            ("bypass_split_lr_fan", "reporting__entry_left_11"),
-            ("bypass_split_lr_single", "reporting__entry_left_10"),
-            ("bypass_split_lr_fan_beyond", "reporting__entry_left_10"),
-            ("bypass_split_rl_fan_beyond", "reporting__entry_right_10"),
-            ("bypass_split_lr_fan_top_beyond", "reporting__entry_left_10"),
-            ("bypass_split_lr_fan_top_under", "reporting__entry_left_10"),
-            ("bypass_split_rl_fan_top_under", "reporting__entry_right_10"),
+            ("bypass_split_lr_fan", "reporting__entry_left"),
+            ("bypass_split_lr_single", "reporting__entry_left"),
+            ("bypass_split_lr_fan_beyond", "reporting__entry_left"),
+            ("bypass_split_rl_fan_beyond", "reporting__entry_right"),
+            ("bypass_split_lr_fan_top_beyond", "reporting__entry_left"),
+            ("bypass_split_lr_fan_top_under", "reporting__entry_left"),
+            ("bypass_split_rl_fan_top_under", "reporting__entry_right"),
         )
     ),
 ]
@@ -95,9 +96,9 @@ FANS = [
     CANVAS_DATA / "bypass_split_rl_fan_top_under.mmd",
 ]
 
-# The fan every fan witness turns, and the section of its branch whose
-# cross-row target lies before the obstacle.
-JUNCTION = "__junction_12"
+# The section whose exit fan every fan witness turns, and the section of its
+# branch whose cross-row target lies before the obstacle.
+FAN_SECTION = "consensus"
 EARLY_TARGET = "far"
 TARGET_BEFORE_OBSTACLE = [
     CANVAS_DATA / "bypass_split_lr_fan_target_before.mmd",
@@ -138,6 +139,11 @@ def _bundle_width(plan: RenderPlan, source: str) -> float:
     return max(lanes) - min(lanes)
 
 
+def _fan_junction(plan: RenderPlan) -> str:
+    (port,) = plan.graph.sections[FAN_SECTION].exit_ports
+    return fork_junction_id(port)
+
+
 def _id(value: object) -> str:
     return value.stem if isinstance(value, Path) else ""
 
@@ -165,15 +171,16 @@ def test_the_bypass_splits_beside_the_section_it_goes_round(
 @pytest.mark.parametrize("path", FANS, ids=_id)
 def test_every_turning_branch_of_a_fan_turns_through_one_column(path: Path) -> None:
     plan = _plan(path, {})
+    junction = _fan_junction(plan)
     risers = [
         riser
         for r in plan.routes
-        if r.edge.source == JUNCTION
+        if r.edge.source == junction
         for riser in [_first_riser(_drawn(plan, r))]
         if riser is not None
     ]
     assert len(risers) >= 2
-    assert max(risers) - min(risers) <= _bundle_width(plan, JUNCTION) + TOL, risers
+    assert max(risers) - min(risers) <= _bundle_width(plan, junction) + TOL, risers
 
 
 @pytest.mark.parametrize("path", TARGET_BEFORE_OBSTACLE, ids=_id)
@@ -182,8 +189,9 @@ def test_a_fan_turns_before_a_branch_target_that_lies_before_the_obstacle(
 ) -> None:
     plan = _plan(path, {})
     box = plan.graph.sections[EARLY_TARGET]
+    junction = _fan_junction(plan)
     for r in plan.routes:
-        if r.edge.source != JUNCTION:
+        if r.edge.source != junction:
             continue
         points = _drawn(plan, r)
         riser = _first_riser(points)

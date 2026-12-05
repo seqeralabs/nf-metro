@@ -23,6 +23,7 @@ no helpers and is laid out exactly once.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
@@ -30,12 +31,14 @@ from nf_metro.layout.geometry import BBoxXIndex, segment_intersects_bbox
 from nf_metro.layout.phases._common import _station_marker_bbox, marker_cross_exempt
 from nf_metro.parser.model import (
     BYPASS_V_PREFIX,
+    BypassRequestState,
     Edge,
     MetroGraph,
     Station,
     is_bypass_v,
+    unique_node_id,
 )
-from nf_metro.parser.route_topology import ResolvedEdge
+from nf_metro.parser.route_topology import ResolvedEdge, RouteResolutionTrace
 
 
 @dataclass(frozen=True)
@@ -201,26 +204,25 @@ def _is_improvement(before: _LayoutEval, after: _LayoutEval) -> bool:
 
 def _insert_helpers(
     graph: MetroGraph, crossings: list[_Crossing]
-) -> tuple[
-    list[str],
-    dict[ResolvedEdge, list[tuple[ResolvedEdge, ...]]],
-]:
+) -> dict[ResolvedEdge, list[tuple[ResolvedEdge, ...]]]:
     """Rewrite each crossed edge ``pred -> V1 -> ... -> Vn -> target``.
 
-    One hidden ``__bypass_`` helper is inserted per skipped station, ordered
-    along the edge.  Returns the helper ids and the corresponding physical-edge
-    replacements for the canonical authored-route trace.
+    One hidden ``__bypass_`` helper serves each skipped station, ordered along
+    the edge: the line's existing helper round that station from the same
+    predecessor when there is one, else a new helper.  Returns the
+    physical-edge replacements for the canonical authored-route trace.
     """
     by_edge: dict[int, list[_Crossing]] = {}
     for c in crossings:
         by_edge.setdefault(c.edge_index, []).append(c)
 
-    count = sum(1 for sid in graph.stations if is_bypass_v(sid))
     new_stations: list[Station] = []
     new_edges: list[Edge] = []
     edges_to_remove: set[int] = set()
     replacements: dict[ResolvedEdge, list[tuple[ResolvedEdge, ...]]] = {}
 
+    existing = {(e.source, e.target, e.line_id) for e in graph.edges}
+    taken = set(graph.stations)
     for ei, edge_crossings in by_edge.items():
         edge = graph.edges[ei]
         seen: dict[str, _Crossing] = {}
@@ -236,32 +238,34 @@ def _insert_helpers(
         prev = edge.source
         replacement_path: list[ResolvedEdge] = []
         for c in ordered:
-            count += 1
-            v_id = f"{BYPASS_V_PREFIX}{c.crossed_id}_{c.pred_id}_{count}"
-            new_stations.append(
-                Station(
-                    id=v_id,
-                    label="",
-                    section_id=c.section_id,
-                    is_hidden=True,
-                    bypasses_station_id=c.crossed_id,
+            v_id = _shared_helper(graph, prev, c.crossed_id, edge.line_id)
+            if v_id is None:
+                v_id = unique_node_id(
+                    f"{BYPASS_V_PREFIX}{c.crossed_id}__{c.pred_id}", taken
                 )
-            )
-            replacement = Edge(source=prev, target=v_id, line_id=edge.line_id)
-            new_edges.append(replacement)
-            replacement_path.append(
-                ResolvedEdge(
-                    replacement.source,
-                    replacement.target,
-                    replacement.line_id,
+                taken.add(v_id)
+                new_stations.append(
+                    Station(
+                        id=v_id,
+                        label="",
+                        section_id=c.section_id,
+                        is_hidden=True,
+                        bypasses_station_id=c.crossed_id,
+                    )
                 )
-            )
+            hop = ResolvedEdge(prev, v_id, edge.line_id)
+            if hop not in existing:
+                existing.add(hop)
+                new_edges.append(Edge(source=prev, target=v_id, line_id=edge.line_id))
+            replacement_path.append(hop)
             prev = v_id
-        replacement = Edge(source=prev, target=edge.target, line_id=edge.line_id)
-        new_edges.append(replacement)
-        replacement_path.append(
-            ResolvedEdge(replacement.source, replacement.target, replacement.line_id)
-        )
+        hop = ResolvedEdge(prev, edge.target, edge.line_id)
+        if hop not in existing:
+            existing.add(hop)
+            new_edges.append(
+                Edge(source=prev, target=edge.target, line_id=edge.line_id)
+            )
+        replacement_path.append(hop)
         replaced = ResolvedEdge(edge.source, edge.target, edge.line_id)
         replacements.setdefault(replaced, []).append(tuple(replacement_path))
 
@@ -272,7 +276,27 @@ def _insert_helpers(
     )
     for edge in new_edges:
         graph.add_edge(edge)
-    return [st.id for st in new_stations], replacements
+    return replacements
+
+
+def _shared_helper(
+    graph: MetroGraph, pred_id: str, crossed_id: str, line_id: str
+) -> str | None:
+    """A helper *line_id* already takes from *pred_id* round *crossed_id*.
+
+    Two edges of one line that skip the same station share one loop, so a
+    crossing reuses that helper instead of stacking a second one on it.
+    """
+    for edge in graph.edges_from(pred_id):
+        helper = graph.stations.get(edge.target)
+        if (
+            edge.line_id == line_id
+            and helper is not None
+            and is_bypass_v(edge.target)
+            and helper.bypasses_station_id == crossed_id
+        ):
+            return edge.target
+    return None
 
 
 def _record_route_replacements(
@@ -294,18 +318,44 @@ def _record_route_replacements(
     )
 
 
-def _remove_helpers(
-    graph: MetroGraph, helper_ids: list[str], saved_edges: list[Edge]
-) -> None:
-    """Undo :func:`_insert_helpers`: drop the helpers and restore the edges."""
-    for v_id in helper_ids:
-        station = graph.stations.pop(v_id, None)
-        if station is None or station.section_id is None:
-            continue
-        section = graph.sections.get(station.section_id)
-        if section is not None and v_id in section.station_ids:
-            section.station_ids.remove(v_id)
-    graph.replace_edges(list(saved_edges))
+@dataclass(frozen=True)
+class _GraphSnapshot:
+    """The graph state a trial pass rewrites and the pass after a revert reads.
+
+    Every pass withdraws the request helpers the previous one seated, so the
+    request record and its helper stations are restored with the edges and
+    trace that run through them.
+    """
+
+    edges: list[Edge]
+    route_resolution: RouteResolutionTrace | None
+    stations: dict[str, Station]
+    section_station_ids: dict[str, list[str]]
+    request_state: BypassRequestState
+
+    @classmethod
+    def of(cls, graph: MetroGraph) -> _GraphSnapshot:
+        return cls(
+            edges=list(graph.edges),
+            route_resolution=graph.route_resolution,
+            stations=dict(graph.stations),
+            section_station_ids={
+                sid: list(section.station_ids)
+                for sid, section in graph.sections.items()
+            },
+            # The next pass's record takes over this one's id sets and grows
+            # them, so a shared reference would not hold the snapshot.
+            request_state=copy.deepcopy(graph._bypass_request_state),
+        )
+
+    def restore(self, graph: MetroGraph) -> None:
+        graph.stations.clear()
+        graph.stations.update(self.stations)
+        for sid, station_ids in self.section_station_ids.items():
+            graph.sections[sid].station_ids[:] = station_ids
+        graph.replace_edges(list(self.edges))
+        graph.route_resolution = self.route_resolution
+        graph._bypass_request_state = self.request_state
 
 
 def apply_geometric_bypass(
@@ -323,16 +373,14 @@ def apply_geometric_bypass(
         return False
 
     before = _evaluate(graph)
-    saved_edges = list(graph.edges)
-    saved_resolution = graph.route_resolution
-    helper_ids, replacements = _insert_helpers(graph, before.crossings)
+    snapshot = _GraphSnapshot.of(graph)
+    replacements = _insert_helpers(graph, before.crossings)
     _record_route_replacements(graph, replacements)
     layout_pass(False)
     after = _evaluate(graph)
     if _is_improvement(before, after):
         return True
 
-    _remove_helpers(graph, helper_ids, saved_edges)
-    graph.route_resolution = saved_resolution
+    snapshot.restore(graph)
     layout_pass(False)
     return False

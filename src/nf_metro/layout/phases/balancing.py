@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from nf_metro.layout.bypass_requests import feed_y
 from nf_metro.layout.constants import (
     COORD_GROUP_DIGITS_COARSE,
     COORD_GROUP_DIGITS_FINE,
@@ -95,16 +96,24 @@ def _snap_inter_section_port_pairs(graph: MetroGraph) -> None:
         for edge in graph.edges_to(port_id):
             src = graph.station_for_edge_source(edge)
             if not src.is_port and edge.source not in port_set:
-                src_ys.add(quantize_coord(src.y, COORD_GROUP_DIGITS_COARSE))
+                src_y = feed_y(graph, edge, port_id, src)
+                src_ys.add(quantize_coord(src_y, COORD_GROUP_DIGITS_COARSE))
 
         # Fan-in exits (multiple distinct internal source Ys) want to
         # keep their centred-midpoint convergence Y, so don't move the
         # exit port itself.  Instead, snap the downstream entry port
-        # to the exit port's Y so the inter-section trunk stays flat.
+        # to the exit port's Y so the inter-section trunk stays flat.  Only an
+        # entry that faces the exit across the gap can take a flat trunk; one
+        # the route has to wrap round to reach keeps its consumers' row.
         if len(src_ys) >= 2:
             for eid in entry_ids:
                 ep_st = graph.stations.get(eid)
                 if ep_st is None or abs(ep_st.y - port_st.y) < SAME_COORD_TOLERANCE:
+                    continue
+                ahead = ep_st.x - port_st.x
+                if graph.ports[eid].side == port.side or (
+                    ahead < 0 if port.side == PortSide.RIGHT else ahead > 0
+                ):
                     continue
                 _set_port_y(graph, eid, port_st.y)
             continue

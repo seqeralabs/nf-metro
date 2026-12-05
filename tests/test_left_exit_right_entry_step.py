@@ -35,8 +35,8 @@ FIXTURE = (
     Path(__file__).parent.parent / "examples" / "topologies" / "tb_left_exit_step.mmd"
 )
 
-EXIT_PORT = "align__exit_left_1"
-ENTRY_PORT = "post__entry_right_4"
+EXIT_PORT = "align__exit_left"
+ENTRY_PORT = "post__entry_right"
 
 
 def _laid_out():

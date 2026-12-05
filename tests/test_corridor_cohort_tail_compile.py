@@ -383,12 +383,12 @@ def test_same_line_edges_into_one_port_share_one_endpoint_slot(
             claim.edge_key: claim.endpoint_network_rank
             for claim in ledger.claims
             if claim.edge_key is not None
-            and claim.edge_key[1] == "orf_calling__entry_left_3"
+            and claim.edge_key[1] == "orf_calling__entry_left"
             and claim.endpoint_network_rank is not None
         }
         assert {edge_key[0] for edge_key in ranks} == {
-            "preprocessing__exit_right_0",
-            "__junction_6",
+            "preprocessing__exit_right",
+            "__junction_alignment__exit_right",
         }
         assert len(set(ranks.values())) == 1
 
@@ -405,8 +405,8 @@ def test_flow_start_entry_orders_feeders_by_descent_corridor(
     )
     offsets = compute_station_offsets(graph)
     lanes = sorted(
-        graph.station_lines("s7__entry_right_9"),
-        key=lambda line_id: offsets[("s7__entry_right_9", line_id)],
+        graph.station_lines("s7__entry_right"),
+        key=lambda line_id: offsets[("s7__entry_right", line_id)],
     )
     assert lanes == ["lower", "upper", "feeder"]
 
@@ -469,15 +469,19 @@ def test_trunk_slot_materialisation_leaves_convergence_context_in_place(
     assert materialised
     assert any(
         (route.edge.source, route.edge.target, route.line_id)
-        == ("__junction_12", "__merge_2", "riboseq")
+        == (
+            "__junction_preprocessing__exit_right",
+            "__merge_orf_calling__entry_left__riboseq",
+            "riboseq",
+        )
         for route in context_routes
     )
 
 
 RIBOSEQ_TOP_CORRIDOR_EDGES = (
-    ("__junction_13", "te__entry_left_10", "rnaseq"),
-    ("__junction_13", "psite_id__entry_left_9", "riboseq"),
-    ("novel_transcripts__exit_right_5", "orf_calling__entry_left_7", "annotation"),
+    ("__junction_alignment__exit_right", "te__entry_left", "rnaseq"),
+    ("__junction_alignment__exit_right", "psite_id__entry_left", "riboseq"),
+    ("novel_transcripts__exit_right", "orf_calling__entry_left", "annotation"),
 )
 
 
@@ -598,7 +602,7 @@ def test_endpoint_section_lead_is_not_filed_in_a_neighbouring_gap(
             member.source.station_id,
             member.target.station_id,
             member.line_id,
-        ) == ("__junction_9", "annotation__entry_left_6", "germline"):
+        ) == ("__junction_post_vc__exit_right", "annotation__entry_left", "germline"):
             filed.append(corridor)
         return corridor
 
@@ -699,9 +703,10 @@ def test_exit_turn_gap_allocation_pass_compiles_no_corridor_cohorts(
     "#2108",
     "#2154",
     reason="at section_x_gap 30 and y_spacing 90, germline, tumor_only and "
-    "somatic each descend from __junction_8 and __junction_9 into their merge as "
-    "two parallel strokes 10px apart, and germline and somatic run 2px apart "
-    "under the 4px nesting step over about 1416px",
+    "somatic each descend from __junction_preprocessing__exit_right and "
+    "__junction_post_vc__exit_right into their merge as two parallel strokes "
+    "10px apart, and germline and somatic run 2px apart under the 4px nesting "
+    "step over about 1416px",
 )
 def test_cross_column_overflow_at_narrow_spacing_renders_without_a_curve_abort() -> (
     None
@@ -761,7 +766,7 @@ def test_granted_short_destination_cohort_is_seated_on_the_tail_observation(
     drawn = {
         (route.edge.source, route.edge.target, route.line_id): _flat(route.points)
         for route in observed.plan.routes
-        if route.edge.target == "target__entry_left_3"
+        if route.edge.target == "target__entry_left"
     }
     assert len(drawn) >= 2
     (observed_routes,) = tail_routes

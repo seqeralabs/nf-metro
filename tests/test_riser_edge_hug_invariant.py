@@ -74,7 +74,7 @@ def _riboseq_back_connection(
     graph: MetroGraph, routes: list[RoutedPath]
 ) -> tuple[RoutedPath, float, float]:
     """The ``orf_calling -> psite_id`` route and the corridor walls it rises in."""
-    (route,) = [r for r in routes if r.edge.source == "orf_calling__exit_left_3"]
+    (route,) = [r for r in routes if r.edge.source == "orf_calling__exit_left"]
     psite = graph.sections["psite_id"]
     return route, psite.bbox_x + psite.bbox_w, graph.sections["orf_calling"].bbox_x
 

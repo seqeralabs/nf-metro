@@ -28,8 +28,8 @@ from nf_metro.layout.routing.corridor_cohorts import CorridorDirectedSeparation
 
 PACKED_CELL = "examples/topologies/packed_cell_right_exit_left_entry_wrap.mmd"
 
-_ASSEMBLED_RUN = (("assemble__exit_right_2", "polish__entry_left_7", "assembled"), 1)
-_REFERENCE_RUN = (("__junction_10", "annot__entry_left_9", "reference"), 3)
+_ASSEMBLED_RUN = (("assemble__exit_right", "polish__entry_left", "assembled"), 1)
+_REFERENCE_RUN = (("__junction_input__exit_right", "annot__entry_left", "reference"), 3)
 
 #: The requirement the directed order leaves: the 54.0px ``assemble``|``qc``
 #: gap plus the 2.0px the ``qc`` cohort is short.

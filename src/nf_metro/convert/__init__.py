@@ -14,7 +14,6 @@ from collections.abc import Callable
 from typing import Literal, get_args
 
 from nf_metro.convert._core import (
-    LINE_COLORS,
     LINE_MODES,
     ExperimentalInputWarning,
     FeedbackEdgesDroppedWarning,
@@ -77,7 +76,6 @@ __all__ = [
     "LINE_MODES",
     "InputFormat",
     "LineMode",
-    "LINE_COLORS",
     "ExperimentalInputWarning",
     "FeedbackEdgesDroppedWarning",
     "convert_dag",

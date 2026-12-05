@@ -2089,7 +2089,7 @@ def test_opposing_bypass_lines_hold_separated_direction_qualified_lanes() -> Non
     pitch apart, in the order its travel direction earns.
     """
     graph, observed = _render("examples/topologies/opposing_bypass_corridor.mmd")
-    drops = _top_entry_drops(observed.plan.routes, "orf_calling__entry_top_9")
+    drops = _top_entry_drops(observed.plan.routes, "orf_calling__entry_top")
 
     assert drops == {"ribo": (688.0, 1), "rnaseq": (692.0, -1)}
     assert drops["rnaseq"][0] - drops["ribo"][0] == graph_offset_step(graph)

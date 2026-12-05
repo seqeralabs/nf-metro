@@ -282,6 +282,79 @@ def test_every_route_ends_on_its_planned_lane(path: Path) -> None:
     assert _drawn_mismatches(drawn) == []
 
 
+LONE_PERP_EXIT_MAP = """\
+%%metro line: l0 | L0 | #e6194b
+%%metro line: l1 | L1 | #3cb44b
+%%metro grid: a | {a_cell}
+%%metro grid: b | {b_cell}
+
+graph LR
+    subgraph a [A]
+        %%metro direction: {direction}
+        %%metro exit: {exit_side} | l0, l1
+        a0[a0]
+        a1[a1]
+        a2[a2]
+        a0 -->|l0,l1| a1
+        a1 -->|l0| a2
+    end
+    subgraph b [B]
+        %%metro entry: {entry_side} | l0, l1
+        b0[b0]
+        b1[b1]
+        b0 -->|l0,l1| b1
+    end
+    a2 -->|l0| b0
+    a1 -->|l1| b0
+"""
+
+
+@pytest.mark.parametrize(
+    ("direction", "exit_side", "a_cell", "b_cell", "entry_side"),
+    [
+        ("LR", "bottom", "0,0", "1,1", "left"),
+        ("LR", "top", "0,1", "1,0", "left"),
+        ("RL", "bottom", "1,0", "0,1", "top"),
+        ("RL", "top", "0,1", "1,0", "left"),
+    ],
+)
+def test_a_lone_line_into_a_perpendicular_exit_rides_its_planned_lane(
+    tmp_path: Path,
+    direction: str,
+    exit_side: str,
+    a_cell: str,
+    b_cell: str,
+    entry_side: str,
+) -> None:
+    """Each line reaches A's TOP/BOTTOM exit alone from its own station (l0
+    from a2, l1 past a2 from a1), and each rises on its own planned lane at
+    the port, reflected at a BOTTOM exit like a bundled riser, not on the
+    port's centreline where the two would overlay."""
+    path = tmp_path / "lone_perp_exit.mmd"
+    path.write_text(
+        LONE_PERP_EXIT_MAP.format(
+            direction=direction,
+            exit_side=exit_side,
+            a_cell=a_cell,
+            b_cell=b_cell,
+            entry_side=entry_side,
+        )
+    )
+    drawn = _drawn(path)
+    assert drawn.graph is not None and drawn.plan is not None
+    port = f"a__exit_{exit_side}"
+    risers = {}
+    for route, polyline in zip(drawn.routes, drawn.polylines, strict=True):
+        edge = route.edge  # type: ignore[attr-defined]
+        if edge.target == port:
+            got = _end_lateral(drawn.graph, polyline, False, port)
+            assert got is not None and got[0] == "x"
+            risers[edge.line_id] = got[1]
+    assert set(risers) == {"l0", "l1"}
+    assert abs(risers["l0"] - risers["l1"]) == pytest.approx(drawn.step)
+    assert _drawn_mismatches(drawn) == []
+
+
 @pytest.mark.parametrize("path", CURATED, ids=_rel)
 def test_every_station_draws_its_lines_in_planned_order(path: Path) -> None:
     """Across every flow-side station the drawn route ends lie in the order of
@@ -737,8 +810,8 @@ def test_the_validated_layout_passes(stem: str) -> None:
 
 
 STRADDLED_FAN_PORTS = [
-    ("side_branch_ascent_label_strike", "sec__entry_left_2"),
-    ("symmetric_deadend_fanout", "s1__entry_left_1"),
+    ("side_branch_ascent_label_strike", "sec__entry_left"),
+    ("symmetric_deadend_fanout", "s1__entry_left"),
 ]
 
 
@@ -784,7 +857,7 @@ def test_the_far_left_entry_u_turn_runs_over_the_top() -> None:
     drawn = _drawn(_curated("samerow_left_exit_far_left_entry"))
     graph, plan = drawn.graph, drawn.plan
     assert graph is not None and plan is not None
-    key = ("te__entry_left_9", "psite_id__exit_left_4")
+    key = ("te__entry_left", "psite_id__exit_left")
     approach = plan.port_orders.approaches[key]
     assert approach.rule is SideRule.CORRIDOR
     assert _screen_side(graph, key[0], approach.side) == -1

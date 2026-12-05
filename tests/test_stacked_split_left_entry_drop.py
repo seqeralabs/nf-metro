@@ -21,7 +21,7 @@ def test_stacked_split_entry_does_not_cross_and_recross() -> None:
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
 
-    entry = graph.stations["target__entry_left_1"]
+    entry = graph.stations["target__entry_left"]
     final_a = graph.stations["final_a"]
     final_b = graph.stations["final_b"]
     assert entry.y + offsets[(entry.id, "a")] > entry.y + offsets[(entry.id, "b")]

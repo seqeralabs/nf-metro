@@ -76,13 +76,13 @@ def test_branch_a_leadout_clears_feeder_descents() -> None:
     # The Branch A / Branch B column gap the three lines descend through.
     gap_lo, gap_hi = 1408.0, 1472.0
     branch_a_leadout = _descent_x_in_band(
-        routes, "branch_a__exit_right_3", "branch_b__entry_right", gap_lo, gap_hi
+        routes, "branch_a__exit_right", "branch_b__entry_right", gap_lo, gap_hi
     )
     feeder_l1_descent = _descent_x_in_band(
-        routes, "__junction_13", "feeder_l1__entry_right", gap_lo, gap_hi
+        routes, "__junction_align__exit_right", "feeder_l1__entry_right", gap_lo, gap_hi
     )
     feeder_l2_turn = _descent_x_in_band(
-        routes, "__junction_14", "target__entry_left", gap_lo, gap_hi
+        routes, "__junction_feeder_l2__exit_right", "target__entry_left", gap_lo, gap_hi
     )
 
     assert abs(branch_a_leadout - feeder_l1_descent) > CURVE_RADIUS, (
@@ -192,15 +192,19 @@ def test_a_wrap_descent_bundles_past_the_fan_branch_it_crosses() -> None:
 
     drawn = _drawn(FIXTURES / "target_entry_runway_bypass.mmd")
     graph = drawn["graph"]
-    junction_x = graph.stations["__junction_14"].x
-    descent = _column(drawn, "__junction_13", "feeder_l1__entry_right_6", junction_x)
-    branch = _column(drawn, "__junction_14", "target__entry_left_11", junction_x)
+    junction_x = graph.stations["__junction_feeder_l2__exit_right"].x
+    descent = _column(
+        drawn, "__junction_align__exit_right", "feeder_l1__entry_right", junction_x
+    )
+    branch = _column(
+        drawn, "__junction_feeder_l2__exit_right", "target__entry_left", junction_x
+    )
     assert descent - branch == pytest.approx(graph_offset_step(graph))
     assert descent - junction_x >= BRIDGE_NODE_TOLERANCE
     bridged = [
         brk
         for route in drawn["routes"]
-        if route.edge.source == "__junction_14"
+        if route.edge.source == "__junction_feeder_l2__exit_right"
         for brk in drawn["breaks"].get(id(route), [])
         if brk.cut_a[0] < descent < brk.cut_b[0]
         or brk.cut_b[0] < descent < brk.cut_a[0]
@@ -212,7 +216,9 @@ def test_a_same_line_riser_holds_its_side_of_the_seated_descent() -> None:
     """branch_b's l1 riser lands on the port lane the l1 descent lands on: it
     stays on the side of the descent it rises on, a turn's clearance away."""
     drawn = _drawn(FIXTURES / "target_entry_runway_bypass.mmd")
-    port_x = drawn["graph"].stations["feeder_l1__entry_right_6"].x
-    descent = _column(drawn, "__junction_13", "feeder_l1__entry_right_6", port_x)
-    riser = _column(drawn, "branch_b__exit_left_0", "feeder_l1__entry_right_6", port_x)
+    port_x = drawn["graph"].stations["feeder_l1__entry_right"].x
+    descent = _column(
+        drawn, "__junction_align__exit_right", "feeder_l1__entry_right", port_x
+    )
+    riser = _column(drawn, "branch_b__exit_left", "feeder_l1__entry_right", port_x)
     assert riser - descent >= CURVE_RADIUS

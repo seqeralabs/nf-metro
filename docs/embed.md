@@ -8,7 +8,7 @@ For a task-oriented introduction that covers which output to produce and how to 
 
 :::note[Stable as of nf-metro 1.0]
 The embed contract is a public, versioned surface.
-The `data-*` attribute names, the driver API, and the manifest schema are governed by the driver contract version (`DRIVER_CONTRACT_VERSION`) and manifest schema version (`MANIFEST_SCHEMA_VERSION`), both `1.0`.
+The `data-*` attribute names, the driver API, and the manifest schema are governed by the driver contract version (`DRIVER_CONTRACT_VERSION`, `1.1`) and manifest schema version (`MANIFEST_SCHEMA_VERSION`, `1.0`).
 Changes follow `major.minor` semantics (see [Versioning](#versioning)).
 Additive changes bump the minor version, and breaking changes bump the major.
 Consumers must tolerate unknown fields.
@@ -34,15 +34,16 @@ Every rendered SVG carries two sets of attributes.
 
 The driver consumes these attributes, and they are the stable addresses for CSS-level interaction:
 
-| Attribute            | Element                                                            | Value                                                          |
-| -------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------- |
-| `data-station-id`    | Station marker `<rect>`/`<circle>` and associated label/icon `<g>` | The station's stable id (matches `node.id` in the manifest).   |
-| `data-station-lines` | Station marker element only                                        | Comma-separated list of line ids passing through the station.  |
-| `data-station-label` | Station marker element only                                        | Human-readable label (HTML-escaped).                           |
-| `data-section-id`    | Section box and associated label `<g>`                             | The section's stable id (matches `region.id` in the manifest). |
-| `data-section-name`  | Station marker elements within a section                           | Human-readable section name (HTML-escaped).                    |
-| `data-section-lines` | Section box element only                                           | Comma-separated list of line ids present in the section.       |
-| `data-line-id`       | Edge path elements                                                 | The id of the line this edge belongs to.                       |
+| Attribute            | Element                                                            | Value                                                                                                                                   |
+| -------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `data-station-id`    | Station marker `<rect>`/`<circle>` and associated label/icon `<g>` | The station's stable id (matches `node.id` in the manifest).                                                                            |
+| `data-station-lines` | Station marker element only                                        | Comma-separated list of line ids passing through the station.                                                                           |
+| `data-station-label` | Station marker element only                                        | Human-readable label (HTML-escaped).                                                                                                    |
+| `data-section-id`    | Section box and associated label `<g>`                             | The section's stable id (matches `region.id` in the manifest).                                                                          |
+| `data-section-name`  | Station marker elements within a section                           | Human-readable section name (HTML-escaped).                                                                                             |
+| `data-section-lines` | Section box element only                                           | Comma-separated list of line ids present in the section.                                                                                |
+| `data-line-id`       | Edge path elements                                                 | The id of the line this edge belongs to.                                                                                                |
+| `data-route-id`      | Edge path elements                                                 | The drawn route's stable id, `<source>-><target>:<line>`, where source or target may be a port or junction id. Added in contract `1.1`. |
 
 **Query examples:**
 
@@ -299,7 +300,7 @@ The Python constants are:
 
 ```python
 from nf_metro.manifest import MANIFEST_SCHEMA_VERSION   # e.g. "1.0"
-from nf_metro.render.driver import DRIVER_CONTRACT_VERSION  # e.g. "1.0"
+from nf_metro.render.driver import DRIVER_CONTRACT_VERSION  # e.g. "1.1"
 ```
 
 The minor part increments for additive, backward-compatible changes, and the major part increments for breaking changes.

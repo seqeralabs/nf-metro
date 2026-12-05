@@ -197,6 +197,7 @@ ROUTING_MODULES = frozenset(
         "fan_ordering.py",
         "fan_plans.py",
         "lane_plan.py",
+        "level_runs.py",
         "port_order_plan.py",
         "route_plan.py",
         "route_reservations.py",
@@ -209,6 +210,7 @@ PLACEMENT_MODULES = frozenset(
     {
         "__init__.py",
         "auto_layout.py",
+        "bypass_requests.py",
         "constants.py",
         "engine.py",
         "geometric_bypass.py",

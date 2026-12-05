@@ -10,9 +10,13 @@ exactly as its members would alone.
 green and orange leave ``stats`` on two bypass helpers round ``BAM_ALIGN`` and
 climb into the exit port that BAM_ALIGN's own lines reach on the row above.
 They climb as one bundle, so the map plans no group.
-``co_column_feeders_shared_diagonal_bt.mmd`` is the witness of the group
-planner: its feeders reach one top exit from distinct sources, and only the
-planned group keeps them on one diagonal.
+``co_column_feeders_shared_diagonal_bt.mmd`` is the vertical-flow witness of
+the drawn result: its feeders reach one top exit from distinct sources, one
+starting past the other's dive, so the map plans no group.
+``gate_witnesses/w2_00504.mmd`` is the witness of the group planner: ``m0``
+from ``Q0X0`` and ``m1`` on its loop round ``Q0X2`` climb into Zone 0's right
+exit from one row.  Drawn alone, ``m1`` dives first and the two cross twice;
+the planned group draws them on one diagonal at their lanes' spacing.
 """
 
 from __future__ import annotations
@@ -47,6 +51,9 @@ SHARED_DIAGONAL_BT = (
     Path(__file__).resolve().parent
     / "fixtures"
     / "co_column_feeders_shared_diagonal_bt.mmd"
+)
+SHARED_DIAGONAL_GROUP = (
+    Path(__file__).resolve().parent / "data" / "gate_witnesses" / "w2_00504.mmd"
 )
 
 # Co-row feeders whose own windows never cross twice, while a shared window would
@@ -156,32 +163,10 @@ def test_feeders_that_never_cross_twice_render_unchanged(
     )
 
 
-# A same-row feeder of ``s2n2`` enters through the section's left port, which
-# ``_route_entry_runway`` draws; its two diagonal siblings would share a window
-# on their own.
-ENTRY_RUNWAY_SIBLING = """\
-%%metro title: Co-row feeders beside an entry runway
-%%metro line: l0 | Red | #e6194b
-%%metro line: l1 | Green | #3cb44b
-%%metro line: l2 | Blue | #4363d8
-graph LR
-    subgraph sec0 [Trim]
-        s0n0 -->|l2| s0n2
-    end
-    subgraph sec1 [Bin]
-        s1n0[summarise]
-    end
-    subgraph sec2 [Quant]
-        s2n0 -->|l0| s2n2
-        s2n0 -->|l1| s2n1
-        s2n1 -->|l1| s2n2
-    end
-    s1n2 -->|l0| s2n0
-    s0n4 -->|l1| s2n0
-    s0n0 -->|l1| s2n2
-    s0n4 -->|l2| s1n0
-    s0n4 -->|l2| s2n2
-"""
+# ``p1``'s feeders share the row of Process's left entry: line a's diagonal from
+# the hidden pass-through and line b's lead in from the port, which
+# ``_route_entry_runway`` draws.
+ENTRY_RUNWAY_SIBLING = TOPOLOGIES / "compact_hidden_passthrough.mmd"
 
 # Both feeders of ``s2n4`` would be diagonals if routed alone, but
 # ``_route_tb_section`` draws the entry-port one.
@@ -245,7 +230,7 @@ def _drawn_as_planned(edge: Edge, ctx: _RoutingCtx) -> bool:
 
 @pytest.mark.parametrize(
     "text",
-    [ENTRY_RUNWAY_SIBLING, TB_SECTION_SIBLING],
+    [ENTRY_RUNWAY_SIBLING.read_text(), TB_SECTION_SIBLING],
     ids=["entry_runway_sibling", "tb_section_sibling"],
 )
 def test_group_is_its_whole_row_and_each_member_is_drawn_as_planned(
@@ -334,7 +319,7 @@ def test_shared_diagonal_keeps_the_end_spacing_of_its_lanes(
 ) -> None:
     """A planned group's lanes keep the spacing they have at either end of the
     diagonal they share."""
-    plan, groups = _render_with_groups(monkeypatch, SHARED_DIAGONAL_BT)
+    plan, groups = _render_with_groups(monkeypatch, SHARED_DIAGONAL_GROUP)
     assert groups
     drawn = {
         (route.edge.source, route.edge.target, route.line_id): points

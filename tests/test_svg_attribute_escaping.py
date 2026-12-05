@@ -15,6 +15,8 @@ from nf_metro.render.svg import render_svg
 from nf_metro.themes import DEFAULT_DARK_THEME
 
 _BREAKOUT = 'red" onload="alert(1)'
+# Accepted as a colour on shape alone, so the line stays pinned to it.
+_FUNCTIONAL_BREAKOUT = 'var(--x" onload="alert(1))'
 
 
 def _no_injected_attribute(svg: str) -> None:
@@ -23,10 +25,10 @@ def _no_injected_attribute(svg: str) -> None:
         assert "onload" not in el.attrib, f"{el.tag} attrib={el.attrib}"
 
 
-def test_line_color_breakout_is_escaped_in_edge_and_legend_swatch():
+def _render_line_color(color: str) -> str:
     src = (
         "%%metro title: Test\n"
-        f"%%metro line: evil | Evil | {_BREAKOUT}\n"
+        f"%%metro line: evil | Evil | {color}\n"
         "graph LR\n"
         "    a[Input]\n"
         "    b[Output]\n"
@@ -34,11 +36,22 @@ def test_line_color_breakout_is_escaped_in_edge_and_legend_swatch():
     )
     graph = parse_metro_mermaid(src)
     compute_layout(graph)
-    svg = render_svg(graph, DEFAULT_DARK_THEME)
+    return render_svg(graph, DEFAULT_DARK_THEME)
+
+
+def test_line_color_breakout_is_escaped_in_edge_and_legend_swatch():
+    svg = _render_line_color(_FUNCTIONAL_BREAKOUT)
 
     _no_injected_attribute(svg)
     assert "alert(1)" in svg
     assert 'onload="alert(1)"' not in svg
+
+
+def test_an_unreadable_line_color_never_reaches_the_svg():
+    svg = _render_line_color(_BREAKOUT)
+
+    _no_injected_attribute(svg)
+    assert "alert(1)" not in svg
 
 
 def test_marker_fill_breakout_is_escaped_in_station_and_marker_legend():
@@ -63,7 +76,7 @@ def test_marker_fill_breakout_is_escaped_in_station_and_marker_legend():
 
 @pytest.mark.parametrize(
     "color",
-    ["#4caf50", "red", "rgb(1,2,3)", "var(--x)", "light-dark(#fff,#000)"],
+    ["#4caf50", "red", "rgb(1,2,3)", "var(--x)"],
 )
 def test_legitimate_colors_render_unescaped(color):
     """html.escape must be a no-op on every legitimate CSS colour form."""

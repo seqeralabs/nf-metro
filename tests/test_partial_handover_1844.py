@@ -39,7 +39,7 @@ REPO = Path(__file__).resolve().parent.parent
 FIXTURE = REPO / "examples" / "variantbenchmarking_auto.mmd"
 
 PARTIAL = "ensembl_truth"
-PARTIAL_EXIT = "ensembl_truth__exit_left_4"
+PARTIAL_EXIT = "ensembl_truth__exit_left"
 
 # A carrier whose exit port hands its side-branch lines to a partial one column
 # away: the partial stays on the carrier's trunk.
@@ -58,10 +58,10 @@ WITNESS_DIRECTIVE = "%%metro diamond_style: symmetric\n"
 CALL, REPORT, ALIGN = "secD", "secE", "secC"
 CALL_STATION, CALL_ENTRY, CALL_EXIT = (
     "d_node",
-    "secD__entry_left_6",
-    "secD__exit_right_3",
+    "secD__entry_left",
+    "secD__exit_right",
 )
-REPORT_ENTRY, ALIGN_EXIT = "secE__entry_left_7", "secC__exit_right_2"
+REPORT_ENTRY, ALIGN_EXIT = "secE__entry_left", "secC__exit_right"
 SLOT = 2
 
 

@@ -22,19 +22,19 @@ gallery:
     source_dir: examples
     category: Feature Showcase
     description:
-      "The rnaseq map under the built-in `london-tube` theme (`%%metro style: london-tube`):
+      "The rnaseq map under the built-in `london-tube` theme (`%%metro theme: london-tube`):
       track-weight tabs for stations on one line, a buffer-stop bar at every line end, bold capsules at
       interchanges (or the standard's rings, with `interchange_glyph: ring`), bundled lines edge to
       edge, unboxed sections and the TfL line colours, after TfL's Line Diagram and Colour Standards.
       The [Themes page](/nf-metro/themes/#the-built-in-themes) shows every built-in theme, including
       `nyc-subway`, `paris-metro`, `tokyo-metro` and `washington-metro`. Themes stack left to right
-      (`%%metro style: seqera, london-tube`) and can be
-      [user-defined YAML files](/nf-metro/themes/#writing-your-own-theme)."
+      (`%%metro theme: seqera, london-tube`) and can be
+      [user-defined YAML files](/nf-metro/themes/#write-your-own-theme)."
   - id: rnaseq_seqera
     source_dir: examples
     category: Feature Showcase
     description:
-      "The rnaseq map under the built-in `seqera` theme (`%%metro style: seqera`): the brand
+      "The rnaseq map under the built-in `seqera` theme (`%%metro theme: seqera`): the brand
       palette of Dark Brand text, Soft Green sections, Brand Green section badges and a
       brand-led line colour order, in Inter. The same map follows the viewer's light or dark
       mode."
@@ -92,7 +92,7 @@ gallery:
     source_dir: examples
     category: Feature Showcase
     description:
-      "Wide lines from a [user-defined theme file](/nf-metro/themes/#writing-your-own-theme)
+      "Wide lines from a [user-defined theme file](/nf-metro/themes/#write-your-own-theme)
       (`line_width: 9`, `curve_radius_ratio: 2.0`, `track_gap: 0`): a deep six-line fan and a hub
       fanning bundles of different drop keep every lane edge to edge, each corner turning about
       its bundle's shared centre."
@@ -102,6 +102,15 @@ gallery:
     description:
       "Terminus icon variants with multiline captions: single-sheet `%%metro file:`, stacked `%%metro files:`
       for multiplicity, the `%%metro dir:` folder, and the optional `| banner` format strip."
+  - id: hand_edits
+    source_dir: examples
+    category: Feature Showcase
+    description:
+      "Hand edits saved in the map: in the playground's Free edit mode, Reporting was dragged half a
+      row down to tuck in beside Alignment (a grid directive only moves whole rows), the legend
+      moved into the freed corner and the canvas fitted, and **Save → Map (.mmd)** wrote them as the last line
+      (`%%metro edits:`). `nf-metro render` and the docs site apply them with no extra options.
+      See [Hand edits](/nf-metro/dev/free_edit/)."
   - id: file_node_with_outgoing_edge
     source_dir: examples/topologies
     category: Feature Showcase

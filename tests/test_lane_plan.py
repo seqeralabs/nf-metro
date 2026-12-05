@@ -99,6 +99,7 @@ ROTATION_FIXTURES = [
     ROOT / "examples" / "live" / "pipeline.mmd",
     TOPOLOGIES / "bypass_fan_in_outer_slot.mmd",
     TOPOLOGIES / "merge_right_entry.mmd",
+    ROOT / "tests" / "data" / "canvas_placement" / "f8401577.mmd",
     FIXTURES / "regressions" / "departure_order_carry_replay.mmd",
     TOPOLOGIES / "terminated_exit_lane_compaction.mmd",
     FIXTURES / "regressions" / "departure_order_level_exit_feeder.mmd",
@@ -432,10 +433,10 @@ def test_no_seam_changes_a_bundle_order(path: Path) -> None:
 @pytest.mark.parametrize(
     ("rel", "entry_id"),
     [
-        ("tests/fixtures/hash_seed_determinism/seed_15.mmd", "s10__entry_right_19"),
+        ("tests/fixtures/hash_seed_determinism/seed_15.mmd", "s10__entry_right"),
         (
             "tests/fixtures/regressions/approach_order_carry_sandwich.mmd",
-            "sec3__entry_left_4",
+            "sec3__entry_left",
         ),
     ],
     ids=str,
@@ -496,7 +497,7 @@ def test_an_undecided_seam_entry_fills_in_declaration_order() -> None:
         FIXTURES / "regressions" / "approach_order_multi_line_feeder.mmd"
     ).graph
     assert graph is not None and graph._lane_plan is not None
-    entry_id = "z2__entry_left_2"
+    entry_id = "z2__entry_left"
     tracks = lane_plan_module._Tracks(graph, lane_plan_module._Frames(graph))
     for section_id in sorted(graph.sections):
         tracks.section(section_id)
@@ -605,7 +606,7 @@ def test_a_seam_line_riding_only_the_entry_port_keeps_its_lane() -> None:
     graph = _laid_out(path).graph
     assert graph is not None and graph._lane_plan is not None
     lanes = graph._lane_plan.tracks.lanes
-    assert lanes[("sec2__entry_left_4", "l2")] == lanes[("sec1__exit_right_0", "l2")]
+    assert lanes[("sec2__entry_left", "l2")] == lanes[("sec1__exit_right", "l2")]
 
 
 def test_a_later_part_keeps_the_lanes_its_lines_carry_level_into_it() -> None:
@@ -1853,7 +1854,7 @@ def test_a_multi_consumer_perpendicular_entry_keeps_each_turn_over_its_order() -
     assert graph is not None and graph._lane_plan is not None
     assert run.planner is not None
     plan = graph._lane_plan
-    entry_id = "reporting__entry_top_7"
+    entry_id = "reporting__entry_top"
     order = plan.port_orders.orders[entry_id]
     assert order.lines is not None
     reversed_order = replace(order, lines=order.lines[::-1])
@@ -2042,6 +2043,68 @@ def test_a_corridor_linked_to_a_turn_round_follows_it(turn: _Turn | None) -> Non
     assert port_order_plan_module._runs_opposite(hop, builder.turn_rounds()[partner])
     if turn is None:
         assert hop.left.detour < hop.right.detour
+
+
+@pytest.mark.parametrize(
+    "turn", [None, *TURNS], ids=lambda t: "r0" if t is None else t.name
+)
+def test_a_corridor_group_beats_its_mirror(turn: _Turn | None) -> None:
+    """A group of linked bypass U-turns, none held and none linked to a
+    turn-round partner, is recorded CORRIDOR only where its total detour or
+    its corridors in free room beat the mirror assignment, every hop on its
+    other side.  A group tying its mirror on both was decided by the
+    turn-round convention, which no turn flips, so it is recorded TURN_ROUND;
+    f8401678's two linked U-turns tie their mirror in every frame."""
+    path = ROOT / "tests" / "data" / "canvas_placement" / "f8401678.mmd"
+    graph = _laid_out(path).graph
+    assert graph is not None
+    if turn is not None:
+        graph = _turned(graph, turn)
+    plan, planner = _planned(graph)
+    approaches = plan.port_orders.approaches
+    builder = planner.builder
+    partners = [t for t in builder.turn_rounds().values() if t.held is not None]
+
+    def score(
+        group: list[port_order_plan_module._CorridorHop], sides: list[int]
+    ) -> tuple[float, int]:
+        pairs = list(zip(group, sides))
+        return (
+            sum(hop.corridor(side).detour for hop, side in pairs),
+            sum(not hop.corridor(side).room for hop, side in pairs),
+        )
+
+    tied = []
+    for key in sorted(builder.ranked_hops or {}):
+        group = builder.opposite_group(key)
+        if (
+            group[0].key != key
+            or key in builder.turn_round_fallbacks
+            or any(hop.held is not None or hop.key not in approaches for hop in group)
+            or any(
+                port_order_plan_module._runs_opposite(t, h)
+                for t in partners
+                for h in group
+            )
+        ):
+            continue
+        sides = [approaches[hop.key].side for hop in group]
+        (won, won_room), (mirror, mirror_room) = (
+            score(group, sides),
+            score(group, [-side for side in sides]),
+        )
+        tie = abs(won - mirror) <= SAME_Y_TOLERANCE and won_room == mirror_room
+        rule = SideRule.TURN_ROUND if tie else SideRule.CORRIDOR
+        assert {approaches[hop.key].rule for hop in group} == {rule}, key
+        if tie:
+            assert sides == [1] * len(group), key
+            tied.append(tuple(hop.key for hop in group))
+    assert tied == [
+        (
+            ("sec1__entry_left", "sec0__exit_left"),
+            ("sec2__entry_right", "sec1__exit_right"),
+        )
+    ]
 
 
 @pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
