@@ -882,7 +882,8 @@ class _Working:
         lane the route now occupies), so a route whose end has come apart
         from its node, by an edit that moved one but not the other, has that
         end moved back onto the node.  Where several routes of the line meet,
-        :meth:`reconnect_lines` joins them instead.
+        :meth:`reconnect_lines` joins them instead.  A station whose lines
+        already take its lanes one each, in whatever order, is left alone.
         """
         graph: Any = self.plan.graph
         meeting: dict[tuple[str, str], int] = {}
@@ -890,6 +891,7 @@ class _Working:
             for node in {route.edge.source, route.edge.target}:
                 key = (node, route.line_id)
                 meeting[key] = meeting.get(key, 0) + 1
+        holding: dict[str, bool] = {}
         for i, route in enumerate(self.plan.routes):
             if len(self.polylines[i]) < 2:
                 continue
@@ -900,6 +902,10 @@ class _Working:
             ):
                 if meeting[(node, route.line_id)] > 1:
                     continue
+                if node not in holding:
+                    holding[node] = self._holds_its_lanes(node)
+                if holding[node]:
+                    continue
                 was, now = graph.stations[node], self.stations[node]
                 lane_end = engine[0] if at_start else engine[-1]
                 want = (now.x + lane_end[0] - was.x, now.y + lane_end[1] - was.y)
@@ -908,6 +914,25 @@ class _Working:
                 if math.hypot(dx, dy) < DRIFT_TOLERANCE:
                     continue
                 self.move_end(i, at_start, dx, dy)
+
+    def _holds_its_lanes(self, node_id: str) -> bool:
+        """Whether station *node_id*'s lines each end on a different one of
+        the lanes the engine gives it, wherever the station sits."""
+        station = self.stations[node_id]
+        if node_op(station) != MoveStationEdit.OP:
+            return False
+        indices = self.routes_at.get(node_id, ())
+        lanes = _lanes_at(self.plan, node_id, indices)
+        held: dict[str, set[Point]] = {}
+        for i, _, end in self._ends_at(node_id):
+            held.setdefault(self.plan.routes[i].line_id, set()).add(
+                (round(end[0] - station.x, 2), round(end[1] - station.y, 2))
+            )
+        if held.keys() != lanes.keys() or any(len(v) != 1 for v in held.values()):
+            return False
+        ends = sorted(next(iter(v)) for v in held.values())
+        places = sorted((round(x, 2), round(y, 2)) for x, y in lanes.values())
+        return all(points_close(a, b, _EPS) for a, b in zip(ends, places, strict=True))
 
     def seat_port_lanes(self) -> None:
         """Give every port its lines side by side across its edge.
@@ -3022,12 +3047,14 @@ def _turned_tracks(plan: RenderPlan, turn: _Turn) -> Any:
 def _seat_on_turned_lanes(
     plan: RenderPlan, turn: _Turn, turned_point: Any, nodes: dict[str, Point]
 ) -> None:
-    """Seat each turned station of *nodes* so its lines' offsets meet its lanes.
+    """Seat each turned station of *nodes* where its lanes meet its lines.
 
-    The new direction measures a station's lane offsets from a different
-    edge of its lanes than the turned layout does, so a turned station
-    whose lanes all sit one step off their offsets takes that step.  Lanes
-    in another order than the offsets are left as turned.
+    A station's marker spans the lanes the engine gives its lines, measured
+    from a different edge of them than the turned layout uses, and possibly
+    in another order: the turned layout keeps each line on its side of the
+    traveller.  So a turned station takes the place where the engine's lanes
+    fall on its turned lines, whichever line holds which lane.  A station
+    whose lines do not meet it at one place each is left as turned.
     """
     across = 1 if turn.new_flow[0] else 0
     ends: dict[str, set[tuple[str, float]]] = {}
@@ -3041,14 +3068,39 @@ def _seat_on_turned_lanes(
         ):
             if node in nodes and node in turn.stations:
                 v = turned_point((float(q[0]), float(q[1])))[across]
-                ends.setdefault(node, set()).add((str(route.get("line")), v))
-    for nid, lanes in ends.items():
+                ends.setdefault(node, set()).add((str(route.get("line")), round(v, 2)))
+    every = range(len(plan.routes))
+    for nid, held in ends.items():
+        lanes = _lanes_at(plan, nid, every)
+        if {line for line, _ in held} != lanes.keys() or len(held) != len(lanes):
+            continue
+        offsets = sorted(q[across] for q in lanes.values())
         seats = {
-            round(v - plan.station_offsets.get((nid, line), 0.0), 2)
-            for line, v in lanes
+            round(v - off, 2)
+            for v, off in zip(sorted(v for _, v in held), offsets, strict=True)
         }
         if len(seats) == 1:
             nodes[nid] = with_coord(nodes[nid], across, seats.pop())
+
+
+def _lanes_at(
+    plan: RenderPlan, node_id: str, indices: Iterable[int]
+) -> dict[str, Point]:
+    """Where each line meets node *node_id* in the engine's drawing, from the
+    node, over the routes *indices*."""
+    node: Any = plan.graph.stations[node_id]
+    lanes: dict[str, Point] = {}
+    for i in indices:
+        route, points = plan.routes[i], plan.route_polylines[i]
+        if len(points) < 2:
+            continue
+        for end_id, end in (
+            (route.edge.source, points[0]),
+            (route.edge.target, points[-1]),
+        ):
+            if end_id == node_id:
+                lanes.setdefault(route.line_id, (end[0] - node.x, end[1] - node.y))
+    return lanes
 
 
 def _turned_along(plan: RenderPlan, turn: _Turn, scale: float) -> Any:

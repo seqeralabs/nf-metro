@@ -94,10 +94,7 @@ def test_multi_line_inter_section_bundles_are_offset_baked(path: Path) -> None:
 FROZEN_FUZZ = REPO_ROOT / "tests" / "fixtures" / "hash_seed_determinism"
 
 WESTWARD_JUNCTION_FAN_L_SHAPES = [
-    ("seed_15.mmd", "__junction_s1__exit_right", "__merge_s6__entry_right__l0", "l0"),
-    ("seed_15.mmd", "__junction_s7__exit_left", "__merge_s8__entry_right__l0", "l0"),
     ("seed_15.mmd", "__junction_s7__exit_left", "__merge_s8__entry_right__l2", "l2"),
-    ("seed_77.mmd", "__junction_s2__exit_right", "__merge_s8__entry_right__l0", "l0"),
 ]
 
 

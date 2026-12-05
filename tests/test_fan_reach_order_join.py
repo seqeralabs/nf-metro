@@ -275,12 +275,9 @@ def test_rl_bypass_v_leg_clears_its_label_without_turning_back() -> None:
     "#2149",
     "#2125",
     "#2126",
-    reason="sec3's TOP entry crosses l0 over l2 and l3 in its own turn and "
-    "overlays l2 and l3 on its drop; the junction-fed side entries into sec1 and "
-    "sec2 cross their bundles through non-concentric corners; l2's turn at "
-    "__junction_sec0__exit_left into sec1's RIGHT entry rounds to radius 1 "
-    "of the 10 requested "
-    "and draws its corner at both radii",
+    reason="the junction-fed LEFT entry into sec2 bends l0 and l1 through a "
+    "non-concentric corner; l0's turn at __junction_sec0__exit_left into sec1's "
+    "RIGHT entry rounds to radius 1.5 of the 10 requested",
 )
 def test_peeloff_fan_map_renders_without_a_curve_abort() -> None:
     with warnings.catch_warnings():
