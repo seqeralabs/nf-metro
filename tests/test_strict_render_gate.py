@@ -19,7 +19,7 @@ from pathlib import Path
 
 import jsonschema
 import pytest
-from conftest import compute_corpus_layout, strict_render_corpus
+from conftest import compute_corpus_layout, corpus_params, strict_render_corpus
 from layout_validator import Severity, check_station_as_elbow
 
 from nf_metro.layout.phases.guards import (
@@ -53,7 +53,9 @@ def _rail_mode_tier_b_violations(graph: MetroGraph) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    "fixture_id,path,is_nextflow", CORPUS, ids=[fid for fid, _, _ in CORPUS]
+    "fixture_id,path,is_nextflow",
+    corpus_params(CORPUS),
+    ids=[fid for fid, _, _ in CORPUS],
 )
 def test_every_corpus_map_renders_strictly(fixture_id, path, is_nextflow) -> None:
     graph = compute_corpus_layout(path, is_nextflow)

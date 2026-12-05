@@ -48,6 +48,7 @@ def assign_tracks(
     flow_horizontal: bool = True,
     priority_lane_sign: float | None = None,
     contenders: tuple[nx.DiGraph[str], dict[str, list[tuple[str, str]]]] | None = None,
+    request_legs: tuple[tuple[str, frozenset[str]], ...] = (),
 ) -> dict[str, float]:
     """Assign each station a track using the track-per-line strategy.
 
@@ -219,7 +220,10 @@ def assign_tracks(
             orphan_track += 1
 
         # Equalize cross-line fork groups at this layer so downstream
-        # placement sees corrected positions.
+        # placement sees corrected positions.  Request legs seat fan members
+        # only where lanes run along y: the grid snap rounds a half track there
+        # to a side picked from cross-section geometry, while a vertical
+        # section's lanes are never snapped and keep the half track as drawn.
         _equalize_fork_groups(
             layer_idx,
             layers,
@@ -229,6 +233,7 @@ def assign_tracks(
             node_primary,
             line_gap,
             line_base,
+            request_legs if flow_horizontal else (),
         )
         if flow_horizontal:
             _step_off_exit_rows(
@@ -668,9 +673,15 @@ def _claimed_peel_lane(
     graph: MetroGraph,
     line_base: dict[str, float],
 ) -> float | None:
-    """Lane a placed source-fork predecessor claimed for peel branch *node*."""
+    """Lane a placed source-fork predecessor claimed for peel branch *node*.
+
+    The claim only keeps a sibling source off the lane, so a fork that is the
+    only predecessor-less station of *G* claims nothing.
+    """
     for pred in G.predecessors(node):
-        if pred in tracks:
+        if pred in tracks and any(
+            other != pred and not G.in_degree(other) for other in G.nodes
+        ):
             lane = _source_peel_lanes(
                 pred, tracks[pred], G, graph, line_base, line_gap
             ).get(node)
@@ -1799,6 +1810,7 @@ def _equalize_fork_groups(
     node_primary: dict[str, str | None],
     line_gap: float,
     line_base: dict[str, float],
+    request_legs: tuple[tuple[str, frozenset[str]], ...] = (),
 ) -> None:
     """Redistribute cross-line fork siblings to equidistant spacing.
 
@@ -1961,7 +1973,9 @@ def _equalize_fork_groups(
             # at the group midpoint so the source stays on the midline.
             if v_helpers and len({len(graph.station_lines(s)) for s in group}) == 1:
                 anchor_track = pred_mean
-                anchor_slot = slot_of[-1] / 2
+                anchor_slot = _request_member_slot(
+                    group, slot_of, slot_of[-1] / 2, G, request_legs
+                )
             else:
 
                 def _anchor_key(sid: str) -> tuple[int, float, float]:
@@ -1981,6 +1995,34 @@ def _equalize_fork_groups(
 
         for i, sid in enumerate(group):
             tracks[sid] = anchor_track + (slot_of[i] - anchor_slot) * line_gap
+
+
+def _request_member_slot(
+    group: list[str],
+    slot_of: list[int],
+    midpoint: float,
+    G: nx.DiGraph[str],
+    request_legs: tuple[tuple[str, frozenset[str]], ...],
+) -> float:
+    """The slot a no-trunk bypass-V fan centres on its feeder.
+
+    *midpoint* falls between two lanes when the fan has an even slot count.  A
+    real member next to it that a bypass request leaving the feeder skips takes
+    the feeder's lane instead, so the resolver judges that request's loop on
+    whole lanes rather than half a track off them.  *request_legs* holds each
+    request's source and skipped stations.
+    """
+    feeders = {p for sid in group for p in G.predecessors(sid)}
+    for sid, slot in zip(group, slot_of):
+        if (
+            not is_bypass_v(sid)
+            and abs(abs(slot - midpoint) - 0.5) < COORD_TOLERANCE_FINE
+            and any(
+                source in feeders and sid in skipped for source, skipped in request_legs
+            )
+        ):
+            return slot
+    return midpoint
 
 
 def _source_slots_clear_of_peel_lanes(
