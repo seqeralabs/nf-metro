@@ -1202,7 +1202,12 @@ def _optimize_colspans(
     section shares with narrower LR sections. Spanning the wider section
     leftward lets the column width be determined by the narrower sections.
     """
-    col_groups = _auto_col_groups(graph)
+    # Group sections by column
+    col_groups: dict[int, list[str]] = defaultdict(list)
+    for sid, section in graph.sections.items():
+        if section.grid_col >= 0:
+            col_groups[section.grid_col].append(sid)
+
     if not any(len(sids) >= 2 for sids in col_groups.values()):
         return
 
