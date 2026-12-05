@@ -14,6 +14,7 @@ __all__ = ["infer_section_layout", "infer_interchanges", "detect_serpentine_runs
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterable
 from collections.abc import Set as AbstractSet
+from typing import NamedTuple, NoReturn
 
 import networkx as nx
 
@@ -513,6 +514,21 @@ def _grid_occupants(graph: MetroGraph) -> dict[tuple[int, int], set[str]]:
     return occupants
 
 
+def _fail_closed(message: str) -> NoReturn:
+    # Resolved at raise time: importing guards loads this module partway through.
+    from nf_metro.layout.phases.guards import PhaseInvariantError
+
+    raise PhaseInvariantError(message)
+
+
+def _write_grid(graph: MetroGraph, placed: dict[str, tuple[int, int]]) -> None:
+    """Record single-cell ``(col, row)`` placements on the graph and its sections."""
+    for sid, (col, row) in placed.items():
+        graph.grid_overrides[sid] = (col, row, 1, 1)
+        graph.sections[sid].grid_col = col
+        graph.sections[sid].grid_row = row
+
+
 def _free_col(
     col: int, *, rows: Iterable[int], step: int, taken: AbstractSet[tuple[int, int]]
 ) -> int:
@@ -523,12 +539,26 @@ def _free_col(
     return col
 
 
-def _leftward_floor(stacks: list[range], taken: AbstractSet[tuple[int, int]]) -> int:
-    """Lowest start column from which ``stacks`` seat leftward at column >= 0."""
-    col = -1
+def _min_start(
+    stacks: list[range], step: int, floor: int, taken: AbstractSet[tuple[int, int]]
+) -> int:
+    """Least start column from which seating ``stacks`` ``step``-ward with
+    :func:`_free_col` puts the last stack at column ``floor`` or right of it.
+
+    Greedy seating is monotone in its start, so the bound is exact: seat the
+    stacks in reverse from ``floor`` (rightward for a leftward band, whose last
+    stack is its leftmost) or as late as possible before ``floor`` (leftward
+    for a rightward band) and read the first stack's column.
+    """
+    if step < 0:
+        col = floor - 1
+        for rows in reversed(stacks):
+            col = _free_col(col + 1, rows=rows, step=1, taken=taken)
+        return col
+    col = floor
     for rows in reversed(stacks):
-        col = _free_col(col + 1, rows=rows, step=1, taken=taken)
-    return col
+        col = _free_col(col - 1, rows=rows, step=-1, taken=taken)
+    return col + 1
 
 
 def _check_grid_cells_unshared(graph: MetroGraph) -> None:
@@ -536,46 +566,46 @@ def _check_grid_cells_unshared(graph: MetroGraph) -> None:
     packs = [set(members) for members in graph.cell_packs.values()]
     for cell, sids in sorted(_grid_occupants(graph).items()):
         if len(sids) > 1 and not any(sids <= pack for pack in packs):
-            from nf_metro.layout.phases.guards import PhaseInvariantError
-
-            raise PhaseInvariantError(
+            _fail_closed(
                 f"grid cell {cell} holds sections {sorted(sids)} outside a "
                 "declared '%%metro grid: a, b | col,row' pack"
             )
 
 
-def _pack_topo_columns(
+class _Band(NamedTuple):
+    """One serpentine row band: its flow step, ordered stacks (sections and
+    rows; the fold stack last), and the below-fold drops seated in the
+    band's last column."""
+
+    step: int
+    stacks: list[tuple[list[str], range]]
+    drops: list[tuple[str, int]]
+
+
+def _plan_bands(
     col_groups: dict[int, list[str]],
     topo_col_width: dict[int, int],
     successors: dict[str, set[str]],
     max_station_columns: int,
-    taken: AbstractSet[tuple[int, int]] = frozenset(),
-    origin: int = 0,
-) -> tuple[
-    dict[str, tuple[int, int]], set[str], set[str], list[tuple[int, list[range]]]
-]:
-    """Greedily pack topo columns into serpentine row bands from column ``origin``.
+    pinned_rows: AbstractSet[int],
+) -> tuple[list[_Band], set[str], set[str]]:
+    """Greedily pack topo columns into serpentine row bands.
 
     When a column would overflow the current row it becomes a fold section
     (TB bridge) at the right edge, and subsequent columns start a new row band
-    below flowing in the opposite direction.  A column whose cells meet a
-    ``taken`` (pinned) cell seats at the next free column of its band, and a
-    below-fold drop onto a taken cell is declined.  Returns ``(folded,
-    fold_sections, below_fold_sections, leftward_bands)``; each leftward band
-    is its start column and the row range of every stack it seats, in order.
+    below flowing in the opposite direction.  The plan holds rows and order
+    only; :func:`_seat_bands` assigns columns.  Returns ``(bands,
+    fold_sections, below_fold_sections)``.
     """
     sorted_cols = sorted(col_groups.keys())
     fold_sections: set[str] = set()
     below_fold_sections: set[str] = set()
-    folded: dict[str, tuple[int, int]] = {}
     skip_topo_cols: set[int] = set()
+    bands = [_Band(1, [], [])]
 
-    current_grid_col = origin
-    col_step = 1  # +1 in first row (LR), -1 after a fold (RL)
     band_start_row = 0
     max_stack_in_band = 0  # tallest topo column (stacking) in this band
     cumulative_width = 0
-    leftward_bands: list[tuple[int, list[range]]] = []
 
     for topo_idx, topo_col in enumerate(sorted_cols):
         if topo_col in skip_topo_cols:
@@ -604,54 +634,82 @@ def _pack_topo_columns(
             if not _below_fold_drop_applies(sids, successors, next_sids):
                 need_fold = False
 
-        stack_rows = range(band_start_row, band_start_row + stack_size)
-        if col_step < 0:
-            leftward_bands[-1][1].append(stack_rows)
-        current_grid_col = _free_col(
-            current_grid_col, rows=stack_rows, step=col_step, taken=taken
+        bands[-1].stacks.append(
+            (sids, range(band_start_row, band_start_row + stack_size))
         )
         if need_fold:
-            fold_col = current_grid_col
-            # This column is the fold point: place at right edge as TB bridge
-            for i, sid in enumerate(sids):
-                folded[sid] = (fold_col, band_start_row + i)
-                fold_sections.add(sid)
+            fold_sections.update(sids)
             band_height = max(max_stack_in_band, stack_size)
             # Start new row band below all stacked rows in the current band
             band_start_row += max(band_height, 1)
-            # Post-fold sections flow in the opposite direction, starting
-            # one column past the fold (i.e. to its left on a return row).
-            # Toggle: +1 -> -1 -> +1 (serpentine/zigzag layout).
-            col_step = -col_step
-            current_grid_col = fold_col + col_step
-            if col_step < 0:
-                leftward_bands.append((current_grid_col, []))
-            cumulative_width = 0
-            max_stack_in_band = 0
-
-            _maybe_place_below_fold(
+            drops = _below_fold_drops(
                 col_groups,
                 successors,
                 sorted_cols,
                 topo_idx,
-                sids,
-                fold_col,
                 band_start_row,
                 band_height,
-                folded,
-                below_fold_sections,
-                skip_topo_cols,
-                taken,
+                pinned_rows,
             )
+            if drops:
+                bands[-1].drops.extend(
+                    (sid, band_start_row + j) for j, sid in enumerate(drops)
+                )
+                below_fold_sections.update(drops)
+                skip_topo_cols.add(sorted_cols[topo_idx + 1])
+            # Post-fold sections flow in the opposite direction, starting one
+            # column past the fold (serpentine/zigzag layout).
+            bands.append(_Band(-bands[-1].step, [], []))
+            cumulative_width = 0
+            max_stack_in_band = 0
         else:
-            # Normal placement in current band
-            for i, sid in enumerate(sids):
-                folded[sid] = (current_grid_col, band_start_row + i)
             max_stack_in_band = max(max_stack_in_band, stack_size)
-            current_grid_col += col_step
             cumulative_width += w
 
-    return folded, fold_sections, below_fold_sections, leftward_bands
+    return bands, fold_sections, below_fold_sections
+
+
+def _serpentine_origin(bands: list[_Band], taken: AbstractSet[tuple[int, int]]) -> int:
+    """Least first-band start column keeping every band at column 0 or right.
+
+    Pins sit at absolute cells, so the origin must be fixed before seating.
+    A leftward band must end at column 0 or right; each band starts one step
+    past the previous band's last column, so walking the bands backwards turns
+    each band's requirement into one on its predecessor's last column.
+    """
+    need: int | None = None  # least start column of the band after this one
+    after_step = 0
+    for band in reversed(bands):
+        floor = None if need is None else need - after_step
+        if band.step < 0:
+            floor = 0 if floor is None else max(floor, 0)
+        stack_rows = [rows for _, rows in band.stacks]
+        need = (
+            None
+            if floor is None or not stack_rows
+            else _min_start(stack_rows, band.step, floor, taken)
+        )
+        after_step = band.step
+    return max(0, need or 0)
+
+
+def _seat_bands(
+    bands: list[_Band], origin: int, taken: AbstractSet[tuple[int, int]]
+) -> dict[str, tuple[int, int]]:
+    """Seat planned bands from column ``origin``; each stack takes the next free
+    column of its band and each band starts one step past the previous band's
+    last column."""
+    placed: dict[str, tuple[int, int]] = {}
+    last = origin - 1
+    for band in bands:
+        col = last + band.step
+        for sids, rows in band.stacks:
+            col = _free_col(col, rows=rows, step=band.step, taken=taken)
+            placed.update((sid, (col, row)) for sid, row in zip(sids, rows))
+            last = col
+            col += band.step
+        placed.update((sid, (last, row)) for sid, row in band.drops)
+    return placed
 
 
 def _next_col_sids(
@@ -684,40 +742,34 @@ def _below_fold_drop_applies(
     return bool(next_sids) and fold_succs == set(next_sids)
 
 
-def _maybe_place_below_fold(
+def _below_fold_drops(
     col_groups: dict[int, list[str]],
     successors: dict[str, set[str]],
     sorted_cols: list[int],
     topo_idx: int,
-    sids: list[str],
-    fold_col: int,
-    band_start_row: int,
+    drop_row: int,
     band_height: int,
-    folded: dict[str, tuple[int, int]],
-    below_fold_sections: set[str],
-    skip_topo_cols: set[int],
-    taken: AbstractSet[tuple[int, int]],
-) -> None:
-    """Place a fold's single successors directly below it instead of on a return row.
+    pinned_rows: AbstractSet[int],
+) -> list[str]:
+    """A fold's single successors to seat directly below it, or ``[]``.
 
     When the band has stacked sections (``band_height > 1``) a return row would
     route backward over that content.  If every fold section has exactly one
     successor and those successors are the only sections in the next topo
-    column, seat them in the fold column below the bridge.
+    column, they seat in the fold column below the bridge, sharing rows with
+    the return row.  A pin anywhere on those rows declines the drop: the fold
+    column is unknown until seating, and the band plan must not depend on it.
     """
     if band_height <= 1 or topo_idx + 1 >= len(sorted_cols):
-        return
+        return []
+    sids = col_groups[sorted_cols[topo_idx]]
     next_sids = _next_col_sids(col_groups, sorted_cols, topo_idx)
-    drop_cells = [(fold_col, band_start_row + j) for j in range(len(next_sids))]
-    if _below_fold_drop_applies(sids, successors, next_sids) and taken.isdisjoint(
-        drop_cells
+    drop_rows = range(drop_row, drop_row + len(next_sids))
+    if not _below_fold_drop_applies(sids, successors, next_sids) or any(
+        row in pinned_rows for row in drop_rows
     ):
-        for j, ns in enumerate(next_sids):
-            folded[ns] = (fold_col, band_start_row + j)
-            below_fold_sections.add(ns)
-        skip_topo_cols.add(sorted_cols[topo_idx + 1])
-        # Don't increment band_start_row: below-fold sections are in the fold
-        # column, so return-row sections (in adjacent columns) share the rows.
+        return []
+    return next_sids
 
 
 def _assign_grid_positions(
@@ -796,51 +848,26 @@ def _assign_grid_positions(
                 graph, col_groups, col_assign, convergence_result, taken
             )
 
-    # Boustrophedon origin: a return row stepping left from a fold bridge can
-    # run off the left edge. Pins sit at absolute cells, so the origin is fixed
-    # before seating: far enough right that each leftward band of the pin-free
-    # plan fits its stacks between column 0 and its start around the pins.
-    *_, leftward_bands = _pack_topo_columns(
-        col_groups, topo_col_width, successors, max_station_columns
+    bands, fold_sections, below_fold_sections = _plan_bands(
+        col_groups,
+        topo_col_width,
+        successors,
+        max_station_columns,
+        pinned_rows={row for _, row in taken},
     )
-    origin = max(
-        [0]
-        + [
-            _leftward_floor(stacks, taken) - start
-            for start, stacks in leftward_bands
-            if stacks
-        ]
-    )
-    folded, fold_sections, below_fold_sections, _ = _pack_topo_columns(
-        col_groups, topo_col_width, successors, max_station_columns, taken, origin
-    )
-    # Bands after the first leftward one can lose room to earlier skips.
-    if any(col < 0 for col, _ in folded.values()):
-        from nf_metro.layout.phases.guards import PhaseInvariantError
-
-        raise PhaseInvariantError(
-            "pinned grid cells push an auto-placed serpentine return row past "
-            "column 0; pin the return-row sections or move the pins right"
-        )
+    folded = _seat_bands(bands, _serpentine_origin(bands, taken), taken)
 
     # A chain judged to fit one row must not have folded: the packer's
     # overflow test uses the same threshold, so a multi-row result means the
     # fit decision and the packer disagree.
     if chain_fits_one_row and any(row != 0 for _, row in folded.values()):
-        from nf_metro.layout.phases.guards import PhaseInvariantError
-
         rows = sorted({row for _, row in folded.values()})
-        raise PhaseInvariantError(
+        _fail_closed(
             f"linear section spine fits one row (width {single_row_width} "
             f"<= {max_station_columns}) but packed across rows {rows}"
         )
 
-    # Write results to grid_overrides and section fields
-    for sid, (col, row) in folded.items():
-        graph.grid_overrides[sid] = (col, row, 1, 1)
-        graph.sections[sid].grid_col = col
-        graph.sections[sid].grid_row = row
-
+    _write_grid(graph, folded)
     return fold_sections, below_fold_sections, set()
 
 
@@ -961,13 +988,20 @@ def _place_with_convergence(
         key=lambda sid: (col_assign[sid], section_rank[sid]),
     )
 
-    # The return row runs right to left from the last spine column, so the
-    # spine starts far enough right that the row's free cells left of that
-    # column hold every return section without passing column 0.
+    # Pins sit at absolute cells, so the origin must be fixed before seating:
+    # the return row runs right to left from the last spine column and must end
+    # at column 0 or right of it.
     return_stacks = [range(return_row, return_row + 1)] * len(return_sids)
-    origin = max(
-        0, _leftward_floor(return_stacks, taken) - max(len(row0_stacks) - 1, 0)
-    )
+    origin = 0
+    if return_stacks:
+        least_last_spine_col = _min_start(return_stacks, -1, 0, taken)
+        spine_rows = [range(len(stack)) for stack in row0_stacks]
+        origin = max(
+            0,
+            _min_start(spine_rows, 1, least_last_spine_col, taken)
+            if spine_rows
+            else least_last_spine_col,
+        )
 
     grid_col = origin
     max_row0_col = origin
@@ -984,11 +1018,7 @@ def _place_with_convergence(
         folded[sid] = (grid_col, return_row)
         grid_col -= 1
 
-    # Write results
-    for sid, (col, row) in folded.items():
-        graph.grid_overrides[sid] = (col, row, 1, 1)
-        graph.sections[sid].grid_col = col
-        graph.sections[sid].grid_row = row
+    _write_grid(graph, folded)
 
     # Only the entry-point section of the return row (rightmost) needs
     # TOP entry override. Other RL sections use normal port inference
@@ -1203,8 +1233,7 @@ def _optimize_colspans(
     for col, sids in col_groups.items():
         col_max_layers[col] = max(section_layers[sid] for sid in sids)
 
-    # Pinned sections carry grid_col == -1 until section placement, so
-    # occupancy comes from grid_overrides, which holds pins and inferred cells.
+    # Pinned sections carry grid_col == -1 until section placement.
     occupied = _grid_occupants(graph)
 
     for col, sids in sorted(col_groups.items()):

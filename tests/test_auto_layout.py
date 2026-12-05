@@ -251,8 +251,7 @@ def _sections_mmd(
     links: list[tuple[str, str]],
     long_section: str = "",
 ) -> str:
-    """LR sections of two stations (eight for ``long_section``); each link
-    joins one section's last station to the next section's first."""
+    """Mermaid for two-station sections (eight in ``long_section``) joined by links."""
     size = {sid: 8 if sid == long_section else 2 for sid in section_ids}
     lines = ["%%metro line: l0 | L0 | #e6194b"]
     lines += [f"%%metro grid: {pin}" for pin in pins]
@@ -330,27 +329,36 @@ def test_convergence_return_row_keeps_pinned_member():
     _assert_cells_unshared(graph)
 
 
-@pytest.mark.parametrize("pin", [(0, 1), (1, 1), (2, 1), (1, 2)])
-def test_serpentine_return_row_seats_around_pins(pin):
-    """Pins on a folded chain's return rows keep their cells.
-
-    The chain folds at two station columns, so its return row runs left past
-    column 0 and the serpentine starts right of the origin to fit it.
-    """
-    ids = [f"s{i}" for i in range(7)]
+@pytest.mark.parametrize(
+    ("length", "pins"),
+    [
+        pytest.param(7, [(0, 1)], id="return-row-left-end"),
+        pytest.param(7, [(1, 1)], id="return-row-middle"),
+        pytest.param(7, [(2, 1)], id="return-row-right-end"),
+        pytest.param(7, [(1, 2)], id="third-band"),
+        pytest.param(11, [(0, 3), (1, 1), (1, 3)], id="second-return-row"),
+    ],
+)
+def test_serpentine_return_row_seats_around_pins(length, pins):
+    """Pins on a folded chain's return rows keep their cells."""
+    # Folds at two station columns.
+    ids = [f"s{i}" for i in range(length)]
     links = [(f"{a}_s1", a, f"{b}_s1", b, "main") for a, b in zip(ids, ids[1:])]
-    graph = _make_graph_with_sections([*ids, "pin"], links)
-    graph.grid_overrides["pin"] = (*pin, 1, 1)
+    pin_ids = [f"pin{i}" for i in range(len(pins))]
+    graph = _make_graph_with_sections([*ids, *pin_ids], links)
+    for pin_id, (col, row) in zip(pin_ids, pins):
+        graph.grid_overrides[pin_id] = (col, row, 1, 1)
     successors, predecessors, _ = _build_section_dag(graph)
     _assign_grid_positions(graph, successors, predecessors, max_station_columns=2)
 
-    assert graph.grid_overrides["pin"] == (*pin, 1, 1)
+    for pin_id, (col, row) in zip(pin_ids, pins):
+        assert graph.grid_overrides[pin_id] == (col, row, 1, 1)
     _assert_cells_unshared(graph)
 
 
-def test_below_fold_drop_declines_pinned_cell():
-    """A fold's successor seats on the return row when a pin holds the cell
-    below the fold bridge."""
+@pytest.mark.parametrize("pin_col", [2, 0])
+def test_below_fold_drop_declines_pinned_cell(pin_col):
+    """A pin on the below-fold drop row sends the fold's successor to the return row."""
     graph = _make_graph_with_sections(
         ["sec1", "sec2a", "sec2b", "sec3", "sec4", "sec5", "pin"],
         [
@@ -362,7 +370,7 @@ def test_below_fold_drop_declines_pinned_cell():
             ("sec4_s1", "sec4", "sec5_s1", "sec5", "main"),
         ],
     )
-    graph.grid_overrides["pin"] = (2, 2, 1, 1)
+    graph.grid_overrides["pin"] = (pin_col, 2, 1, 1)
     successors, predecessors, _ = _build_section_dag(graph)
     fold_sections, below_fold, _ = _assign_grid_positions(
         graph, successors, predecessors, max_station_columns=2
