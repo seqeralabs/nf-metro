@@ -120,6 +120,8 @@ class _Run:
     failures: list[str] = field(default_factory=list)
     planner: lane_plan_module._Tracks | None = None
     """The planner behind the last record built."""
+    error: str | None = None
+    """Why the map did not lay out, when it did not."""
 
 
 @contextmanager
@@ -161,21 +163,30 @@ def _recording_builds(run: _Run) -> Iterator[None]:
         yield
 
 
+def _abort(exc: BaseException) -> str:
+    """*exc* as an abort list names it: its type and its message's first
+    line."""
+    first = str(exc).splitlines()[0] if str(exc) else ""
+    return f"{type(exc).__name__}: {first}"
+
+
 @lru_cache(maxsize=None)
 def _laid_out(path: Path) -> _Run:
-    """Lay *path* out, keeping every record built; ``graph`` is ``None`` when
-    the map does not parse or its layout aborts."""
+    """Lay *path* out, keeping every record built; ``graph`` is ``None`` and
+    ``error`` names why when the map does not parse or its layout aborts."""
     run = _Run(None)
     with warnings.catch_warnings(), _recording_builds(run):
         warnings.simplefilter("ignore")
         try:
             graph = parse_metro_mermaid(path.read_text())
-        except Exception:
+        except Exception as exc:
+            run.error = _abort(exc)
             return run
         graph.source_dir = str(path.parent)
         try:
             engine_module.compute_layout(graph)
-        except Exception:
+        except Exception as exc:
+            run.error = _abort(exc)
             return run
     run.graph = graph
     return run
@@ -216,8 +227,7 @@ def _no_seams(_port_id: str, _order: tuple[str, ...] | None) -> None:
 # ---- totality, lifetime and determinism
 
 
-@pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
-def test_every_sealed_record_is_total(path: Path) -> None:
+def _every_sealed_record_is_total(path: Path) -> None:
     run = _laid_out(path)
 
     assert run.failures == []
@@ -315,8 +325,7 @@ def _level_edges(
     return out
 
 
-@pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
-def test_no_two_coexisting_lines_share_a_lane(path: Path) -> None:
+def _no_two_coexisting_lines_share_a_lane(path: Path) -> None:
     """Two lines running side by side along one level stretch of a section
     hold different lanes there."""
     graph = _laid_out(path).graph
@@ -411,8 +420,7 @@ def _recorded_conflicts(graph: MetroGraph) -> dict[str, set[str]]:
     return out
 
 
-@pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
-def test_no_seam_changes_a_bundle_order(path: Path) -> None:
+def _no_seam_changes_a_bundle_order(path: Path) -> None:
     """Every line an exit carries into an entry crosses that seam in the
     order it leaves the exit: travel-frame orders keep each line's side
     through every turn, so the entry's order of a bundle is its exit's,
@@ -572,8 +580,7 @@ def _straight_seams(graph: MetroGraph) -> list[tuple[str, str, str]]:
     return out
 
 
-@pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
-def test_a_straight_seam_keeps_its_lines_level(path: Path) -> None:
+def _a_straight_seam_keeps_its_lines_level(path: Path) -> None:
     """A line crossing a straight seam leaves its exit and reaches the entry
     on one coordinate, unless the exit's lane falls between the entry's lanes
     or another exit also feeds the line straight in: no out-and-back step."""
@@ -647,8 +654,7 @@ def _seam_lane_disagreements(run: _Run) -> list[str]:
 SEAM_LANE_EXCEPTIONS: frozenset[tuple[str, str]] = frozenset()
 
 
-@pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
-def test_the_seam_lanes_are_the_track_lanes(path: Path) -> None:
+def _the_seam_lanes_are_the_track_lanes(path: Path) -> None:
     """Every seam lane the planner fixes at an entry is the track plan's lane
     there, and an entry its seam lanes order reads that order across its
     track lanes."""
@@ -755,8 +761,7 @@ def _born_on(graph: MetroGraph, run: set[str], line_id: str) -> bool:
     )
 
 
-@pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
-def test_a_born_line_leaves_on_its_consumers_side(path: Path) -> None:
+def _a_born_line_leaves_on_its_consumers_side(path: Path) -> None:
     """A line born on an exit's level run, beside lines that entered the
     section, leaves the exit on the side, across its travel, where every one
     of its consumers lies from every one of theirs: off the exit's band by
@@ -1776,8 +1781,7 @@ def _column(graph: MetroGraph, port_id: str) -> tuple[str, dict[str, int]] | Non
     return node, {lid: plan.tracks.lanes[(node, lid)] for lid in lines}
 
 
-@pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
-def test_a_perpendicular_port_carries_its_column(path: Path) -> None:
+def _a_perpendicular_port_carries_its_column(path: Path) -> None:
     """A perpendicular port whose lines all turn into, or out of, one column
     holds that column's lanes across its travel, gaps kept, so the turn is
     concentric; an entry's innermost line lies on the port's coordinate, or
@@ -1811,8 +1815,7 @@ def test_a_perpendicular_port_carries_its_column(path: Path) -> None:
     assert bad == []
 
 
-@pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
-def test_a_multi_consumer_perpendicular_entry_keeps_each_turn_side(path: Path) -> None:
+def _a_multi_consumer_perpendicular_entry_keeps_each_turn_side(path: Path) -> None:
     """A perpendicular entry feeding several in-section consumers lays its
     lines side by side, each consumer's lines in the order they hold after
     turning into it, read across that turn."""
@@ -1907,8 +1910,7 @@ def _parting_side(graph: MetroGraph, entry_id: str, line_id: str) -> int | None:
     return sides.pop() if len(sides) == 1 else None
 
 
-@pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
-def test_a_bypass_parting_at_its_entry_lies_outermost(path: Path) -> None:
+def _a_bypass_parting_at_its_entry_lies_outermost(path: Path) -> None:
     """Where an entry's lines part at the port, some running on level and
     others leaving at once, a line arriving by a same-band bypass on the side
     it leaves to, in no feeding bundle with another of the entry's lines,
@@ -1986,12 +1988,7 @@ def test_a_corridor_side_is_a_same_axis_u_turn() -> None:
     assert seen > 0
 
 
-@pytest.mark.parametrize(
-    "path",
-    [*CURATED, ROOT / "tests" / "data" / "canvas_placement" / "f8401678.mmd"],
-    ids=lambda p: str(p.relative_to(ROOT)),
-)
-def test_linked_bypass_u_turns_take_opposite_screen_sides(path: Path) -> None:
+def _linked_bypass_u_turns_take_opposite_screen_sides(path: Path) -> None:
     """Bypass U-turns sharing a line and travelling opposite ways over
     overlapping spans of one band are recorded on opposite screen sides."""
     run = _laid_out(path)
@@ -2107,8 +2104,7 @@ def test_a_corridor_group_beats_its_mirror(turn: _Turn | None) -> None:
     ]
 
 
-@pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
-def test_a_fan_carrier_keeps_its_slot(path: Path) -> None:
+def _a_fan_carrier_keeps_its_slot(path: Path) -> None:
     """Every section station a fan plan carries holds the carrier's slot."""
     graph = _laid_out(path).graph
     if graph is None or graph._lane_plan is None:
@@ -2166,8 +2162,7 @@ def test_the_record_and_dispatch_share_the_same_row_bypass_predicate() -> None:
     } <= callers
 
 
-@pytest.mark.parametrize("path", CURATED, ids=lambda p: str(p.relative_to(ROOT)))
-def test_the_record_and_dispatch_agree_on_every_fan_out_junction(path: Path) -> None:
+def _the_record_and_dispatch_agree_on_every_fan_out_junction(path: Path) -> None:
     """The record's fan-out test of a hop and dispatch's fan-out junction set
     name the same junctions."""
     graph = _laid_out(path).graph
@@ -2243,6 +2238,117 @@ def test_screen_below_convention_by_travel() -> None:
     assert _convention_side(Direction.D) == 1
     assert _convention_side(Direction.U) == 1
     assert _convention_side(Direction.L) == -1
+
+
+# ---- every corpus property, one layout per map
+
+
+def _lays_out_or_is_listed(rel: str, error: str | None, aborts: Mapping[str, str]):
+    """A check that the map at *rel* lays out, or aborts as *aborts* lists."""
+
+    def check(_path: Path) -> None:
+        listed = aborts.get(rel)
+        if listed is None:
+            assert error is None, f"aborts, unlisted: {error}"
+        else:
+            assert error is not None and error.startswith(listed), (
+                f"listed as aborting with {listed!r}, got {error!r}"
+            )
+
+    return check
+
+
+def _hold_every_property(
+    path: Path,
+    checks: list[tuple[str, Callable[[Path], None]]],
+    expected_failures: Mapping[str, Mapping[str, str]],
+) -> None:
+    """Run every named check on *path*, then fail naming each that failed.
+
+    ``expected_failures[name][rel]`` lists a check known to fail on the map
+    at *rel*, with why: it must fail there, and holding is reported."""
+    failed = []
+    for name, check in checks:
+        reason = expected_failures.get(name, {}).get(_rel(path))
+        try:
+            check(path)
+        except Exception as exc:
+            if reason is None:
+                failed.append(f"{name}: {type(exc).__name__}: {exc}")
+        else:
+            if reason is not None:
+                failed.append(f"{name}: listed as failing ({reason}), but holds")
+    if failed:
+        pytest.fail("\n\n".join(failed), pytrace=False)
+
+
+def _every_loop_rides_its_source_lane(path: Path) -> None:
+    from test_lane_plan_loop_riders import _off_source_lane
+
+    graph = _laid_out(path).graph
+    if graph is None or graph._lane_plan is None:
+        return
+    assert _off_source_lane(graph) == []
+
+
+RECORD_PROPERTIES: list[Callable[[Path], None]] = [
+    _every_sealed_record_is_total,
+    _no_two_coexisting_lines_share_a_lane,
+    _no_seam_changes_a_bundle_order,
+    _a_straight_seam_keeps_its_lines_level,
+    _the_seam_lanes_are_the_track_lanes,
+    _a_born_line_leaves_on_its_consumers_side,
+    _a_perpendicular_port_carries_its_column,
+    _a_multi_consumer_perpendicular_entry_keeps_each_turn_side,
+    _a_bypass_parting_at_its_entry_lies_outermost,
+    _linked_bypass_u_turns_take_opposite_screen_sides,
+    _a_fan_carrier_keeps_its_slot,
+    _the_record_and_dispatch_agree_on_every_fan_out_junction,
+    _every_loop_rides_its_source_lane,
+]
+LINKED_BYPASS_EXTRA = ROOT / "tests" / "data" / "canvas_placement" / "f8401678.mmd"
+"""A map outside the corpus that only the linked-bypass property reads."""
+
+_RAW_NEXTFLOW = (
+    "ValueError: This looks like raw Nextflow DAG output (flowchart syntax "
+    "without %%metro directives)."
+)
+# Per map whose layout aborts, the start of the abort it raises.
+LAYOUT_ABORTS: dict[str, str] = {
+    f"tests/fixtures/nextflow/{stem}.mmd": _RAW_NEXTFLOW
+    for stem in (
+        "duplicate_processes",
+        "feedback_loop",
+        "feedback_self_loop",
+        "flat_pipeline",
+        "unquoted_labels",
+        "variant_calling",
+        "with_subworkflows",
+    )
+}
+
+# Per property, the maps it is known to fail on, with why.
+RECORD_PROPERTY_FAILURES: dict[str, dict[str, str]] = {}
+
+
+@pytest.mark.parametrize("path", [*CURATED, LINKED_BYPASS_EXTRA], ids=_rel)
+def test_every_record_property_holds(path: Path) -> None:
+    """The map lays out, or aborts as ``LAYOUT_ABORTS`` lists, and every
+    record property in ``RECORD_PROPERTIES`` holds of its one layout."""
+    run = _laid_out(path)
+    properties = (
+        [_linked_bypass_u_turns_take_opposite_screen_sides]
+        if path == LINKED_BYPASS_EXTRA
+        else RECORD_PROPERTIES
+    )
+    _hold_every_property(
+        path,
+        [
+            ("lays out", _lays_out_or_is_listed(_rel(path), run.error, LAYOUT_ABORTS)),
+            *((check.__name__.lstrip("_"), check) for check in properties),
+        ],
+        RECORD_PROPERTY_FAILURES,
+    )
 
 
 if __name__ == "__main__":

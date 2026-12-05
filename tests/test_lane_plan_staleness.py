@@ -31,6 +31,12 @@ from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from test_lane_plan import (
+    LAYOUT_ABORTS,
+    _abort,
+    _hold_every_property,
+    _lays_out_or_is_listed,
+)
 
 import nf_metro.layout.lane_plan as lane_plan_module
 from nf_metro.layout import engine as engine_module
@@ -67,6 +73,8 @@ class _Probe:
     sizers: frozenset[str]
     stale: frozenset[str]
     nonrigid: frozenset[str]
+    error: str | None
+    """Why the map did not lay out, when it did not."""
 
 
 def _rel(path: Path) -> str:
@@ -109,8 +117,9 @@ def _probe(path: Path) -> _Probe:
     """The box-sizer stages after which a rebuilt record differs from the
     decided one, per layout the first later stage after which it does, and the
     stages of the settled pass after which a section's stations moved relative
-    to one another."""
+    to one another, all read from one layout."""
     sizers: set[str] = set()
+    error: str | None = None
     first: dict[int, str] = {}
     nonrigid: list[set[str]] = []
     previous: Frame | None = None
@@ -144,13 +153,15 @@ def _probe(path: Path) -> _Probe:
         mp.setattr(engine_module, "_snap", snap)
         try:
             graph = parse_metro_mermaid(path.read_text())
+            graph.source_dir = str(path.parent)
             engine_module.compute_layout(graph)
-        except Exception:
-            pass
+        except Exception as exc:
+            error = _abort(exc)
     return _Probe(
         frozenset(sizers),
         frozenset(first.values()),
         frozenset(nonrigid[-1] if nonrigid else ()),
+        error,
     )
 
 
@@ -179,13 +190,11 @@ def _write_rows() -> None:
     )
 
 
-@pytest.mark.parametrize("path", CURATED + WITNESSES, ids=_rel)
-def test_the_box_sizers_move_no_record_input(path: Path) -> None:
+def _the_box_sizers_move_no_record_input(path: Path) -> None:
     assert _probe(path).sizers == frozenset()
 
 
-@pytest.mark.parametrize("path", CURATED + WITNESSES, ids=_rel)
-def test_the_decided_record_holds_outside_the_listed_rows(path: Path) -> None:
+def _the_decided_record_holds_outside_the_listed_rows(path: Path) -> None:
     assert sorted(_probe(path).stale) == _rows(STALE_ROWS_PATH).get(_rel(path), [])
 
 
@@ -194,9 +203,32 @@ def test_the_listed_rows_are_row_stacking_repairs() -> None:
     assert all(set(stages) <= set(ROW_STACKING) for stages in rows)
 
 
-@pytest.mark.parametrize("path", CURATED + WITNESSES, ids=_rel)
-def test_no_station_moves_within_its_section_after_the_seal(path: Path) -> None:
+def _no_station_moves_within_its_section_after_the_seal(path: Path) -> None:
     assert sorted(_probe(path).nonrigid) == _rows(RIGID_ROWS_PATH).get(_rel(path), [])
+
+
+STALENESS_PROPERTIES = [
+    _the_box_sizers_move_no_record_input,
+    _the_decided_record_holds_outside_the_listed_rows,
+    _no_station_moves_within_its_section_after_the_seal,
+]
+
+
+@pytest.mark.parametrize("path", CURATED + WITNESSES, ids=_rel)
+def test_every_staleness_property_holds(path: Path) -> None:
+    """The map lays out, or aborts as ``LAYOUT_ABORTS`` lists, and every
+    property in ``STALENESS_PROPERTIES`` holds of its one probed layout."""
+    _hold_every_property(
+        path,
+        [
+            (
+                "lays out",
+                _lays_out_or_is_listed(_rel(path), _probe(path).error, LAYOUT_ABORTS),
+            ),
+            *((check.__name__.lstrip("_"), check) for check in STALENESS_PROPERTIES),
+        ],
+        {},
+    )
 
 
 def test_the_listed_rigidity_rows_are_planned_fan_reapplies() -> None:

@@ -26,6 +26,12 @@ from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from test_lane_plan import (
+    LAYOUT_ABORTS,
+    _abort,
+    _hold_every_property,
+    _lays_out_or_is_listed,
+)
 
 import nf_metro.layout.lane_plan as lane_plan_module
 import nf_metro.render.svg as svg
@@ -95,13 +101,15 @@ class _Drawn:
     seam_pins: Mapping[tuple[str, str], str] = field(default_factory=dict)
     """Keyed ``(entry, line)``: the exit the sealed record's planner pins a
     line across a straight seam from."""
+    error: str | None = None
+    """Why the map did not draw, when it did not."""
 
 
 @lru_cache(maxsize=None)
 def _drawn(path: Path) -> _Drawn:
     """Lay out and render *path*, keeping the geometry the render draws and
     the graph copy it draws it on, both placed on the canvas; ``graph`` is
-    ``None`` when the map aborts."""
+    ``None`` and ``error`` names why when the map aborts."""
     settled: list[tuple[MetroGraph, svg._SettledRenderGeometry]] = []
     real = svg._settle_once_on_the_canvas
     planners: list[lane_plan_module._Tracks] = []
@@ -126,10 +134,10 @@ def _drawn(path: Path) -> _Drawn:
             source = prepare_graph(path.read_text(), source_dir=str(path.parent))
             seam_pins = dict(planners[-1].seam_sources) if planners else {}
             observed = svg.build_observed_render_plan(source, resolve_theme(source))
-        except Exception:
-            return _Drawn(None)
+        except Exception as exc:
+            return _Drawn(None, error=_abort(exc))
     if not settled:
-        return _Drawn(None)
+        return _Drawn(None, error="no settled render")
     graph, last = settled[-1]
     with graph_layout_context(graph):
         step = graph_offset_step(graph)
@@ -261,8 +269,7 @@ def _drawn_mismatches(drawn: _Drawn) -> list[tuple[str, str, float, float]]:
 # ---- 1. planned == drawn
 
 
-@pytest.mark.parametrize("path", CURATED, ids=_rel)
-def test_the_offsets_are_the_planned_offsets(path: Path) -> None:
+def _the_offsets_are_the_planned_offsets(path: Path) -> None:
     drawn = _drawn(path)
     graph = drawn.graph
     if graph is None or graph.line_spread is LineSpread.RAILS:
@@ -272,8 +279,7 @@ def test_the_offsets_are_the_planned_offsets(path: Path) -> None:
     assert drawn.offsets == planned
 
 
-@pytest.mark.parametrize("path", CURATED, ids=_rel)
-def test_every_route_ends_on_its_planned_lane(path: Path) -> None:
+def _every_route_ends_on_its_planned_lane(path: Path) -> None:
     """At both ends of every drawn route the line sits on the lane the record
     plans for it there, read across the route's end segment."""
     drawn = _drawn(path)
@@ -355,8 +361,7 @@ def test_a_lone_line_into_a_perpendicular_exit_rides_its_planned_lane(
     assert _drawn_mismatches(drawn) == []
 
 
-@pytest.mark.parametrize("path", CURATED, ids=_rel)
-def test_every_station_draws_its_lines_in_planned_order(path: Path) -> None:
+def _every_station_draws_its_lines_in_planned_order(path: Path) -> None:
     """Across every flow-side station the drawn route ends lie in the order of
     the record's lanes."""
     drawn = _drawn(path)
@@ -401,8 +406,7 @@ def test_every_station_draws_its_lines_in_planned_order(path: Path) -> None:
 # ---- 2. seams
 
 
-@pytest.mark.parametrize("path", CURATED, ids=_rel)
-def test_a_seam_draws_the_order_it_joins(path: Path) -> None:
+def _a_seam_draws_the_order_it_joins(path: Path) -> None:
     """Lines pinned across one straight seam leave its exit and reach its
     entry in one order, unless the record names their crossing there."""
     drawn = _drawn(path)
@@ -453,44 +457,7 @@ def _screen_side(graph: MetroGraph, entry_id: str, side: int) -> int:
     return side * right_normal_axis_sign(port_travel(graph.ports[entry_id]))
 
 
-# Main's TOP/BOTTOM-entry L-shape drops straight in on the port column past a
-# section on the band, where the turned LR hop bypasses it (#1058, #1521); the
-# record states the turned side.
-L_SHAPE_DROPS_PAST_A_BAND_SECTION = frozenset(
-    {"peeloff_straight_drop_near_wall", "tb_bottom_exit_fork_diamond"}
-)
-APPROACH_CASES = [
-    pytest.param(
-        path,
-        marks=pytest.mark.xfail(
-            strict=True,
-            reason="main's orientation-asymmetric TOP/BOTTOM-entry L-shape dispatch "
-            "(#1058/#1521); renders == main; rotating it is a #2094 item",
-        ),
-    )
-    if path.stem in L_SHAPE_DROPS_PAST_A_BAND_SECTION
-    else path
-    for path in [
-        *CURATED,
-        *(
-            ROOT / "tests" / "data" / "canvas_placement" / f"{stem}.mmd"
-            for stem in (
-                "f8401267",
-                "f8401678",
-                "f8402283",
-                "f8402603",
-                "f8403686",
-                "f8404063",
-                "f8404575",
-                "w2_01522",
-            )
-        ),
-    ]
-]
-
-
-@pytest.mark.parametrize("path", APPROACH_CASES, ids=_rel)
-def test_every_approach_arrives_on_its_planned_side(path: Path) -> None:
+def _every_approach_arrives_on_its_planned_side(path: Path) -> None:
     """A connector the approach record sends round one side of its entry's
     band reaches the entry from that side in the drawn route."""
     drawn = _drawn(path)
@@ -529,29 +496,6 @@ def test_every_approach_arrives_on_its_planned_side(path: Path) -> None:
 
 
 @contextmanager
-def _seal_points(
-    seen: list[tuple[LanePlan, frozenset[str], str, MetroGraph]],
-) -> Iterator[None]:
-    real = lane_plan_module.build_lane_plan
-
-    def build(graph: MetroGraph) -> LanePlan:
-        plan = real(graph)
-        caller = next(
-            frame.function
-            for frame in inspect.stack()[1:]
-            if not frame.filename.endswith(
-                ("lane_plan.py", "routing/offsets.py", "routing/__init__.py")
-            )
-        )
-        seen.append((plan, frozenset(graph._stages_completed), caller, graph))
-        return plan
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(lane_plan_module, "build_lane_plan", build)
-        yield
-
-
-@contextmanager
 def _validating(validate: bool) -> Iterator[None]:
     import nf_metro.api as api_module
 
@@ -565,32 +509,6 @@ def _validating(validate: bool) -> Iterator[None]:
         warnings.simplefilter("ignore")
         mp.setattr(api_module, "compute_layout", layout)
         yield
-
-
-def _seal_point(path: Path, validate: bool) -> tuple[frozenset[str], str] | None:
-    """The stages done and the caller where the layout's record was built,
-    read even when the layout aborts after sealing it."""
-    seen: list[tuple[LanePlan, frozenset[str], str, MetroGraph]] = []
-    with _validating(validate), _seal_points(seen), contextlib.suppress(Exception):
-        prepare_graph(path.read_text(), source_dir=str(path.parent))
-    return next(
-        (
-            (stages, caller)
-            for plan, stages, caller, graph in seen
-            if plan is graph._lane_plan
-        ),
-        None,
-    )
-
-
-@pytest.mark.parametrize("path", CURATED, ids=_rel)
-def test_validation_seals_where_production_does(path: Path) -> None:
-    """A validated layout that reaches the seal seals where production does;
-    one a guard aborts before the seal has no seal to compare."""
-    production = _seal_point(path, validate=False)
-    validated = _seal_point(path, validate=True)
-    if production is not None and validated is not None:
-        assert validated == production
 
 
 VALIDATE_DIVERGED = [
@@ -711,8 +629,7 @@ def test_exit_turn_execution_never_writes_the_offsets() -> None:
     assert not hasattr(exit_turns_module, "_fan_stated_offsets")
 
 
-@pytest.mark.parametrize("path", CURATED, ids=_rel)
-def test_every_planned_exit_turn_lane_is_the_record(path: Path) -> None:
+def _every_planned_exit_turn_lane_is_the_record(path: Path) -> None:
     """Every station a PLANNED exit-turn plan claims for a line holds the
     line on the plan's lane in the drawn offsets."""
     drawn = _drawn(path)
@@ -911,3 +828,96 @@ def test_a_rail_section_port_straddles_its_bundle(stem: str) -> None:
 
 def test_no_overlaid_endpoint_slot_compatibility() -> None:
     assert not hasattr(corridor_cohort_integration, "CorridorCompatibilityReason")
+
+
+# ---- every drawn property, one render per map
+
+
+DRAWN_PROPERTIES = [
+    _the_offsets_are_the_planned_offsets,
+    _every_route_ends_on_its_planned_lane,
+    _every_station_draws_its_lines_in_planned_order,
+    _a_seam_draws_the_order_it_joins,
+    _every_approach_arrives_on_its_planned_side,
+    _every_planned_exit_turn_lane_is_the_record,
+]
+APPROACH_EXTRAS = [
+    ROOT / "tests" / "data" / "canvas_placement" / f"{stem}.mmd"
+    for stem in (
+        "f8401267",
+        "f8401678",
+        "f8402283",
+        "f8402603",
+        "f8403686",
+        "f8404063",
+        "f8404575",
+        "w2_01522",
+    )
+]
+"""Maps outside the corpus that only the approach-side property reads."""
+
+_DEFECTIVE_CURVES = (
+    "CurveInvariantError: render aborted: a routing handler produced defective "
+    "bundle curves."
+)
+# Per map whose render aborts, the start of the abort it raises.
+DRAW_ABORTS: dict[str, str] = {
+    **LAYOUT_ABORTS,
+    "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd": (
+        "RuntimeError: member geometry plan route-member-geometry|685:route-system|"
+    ),
+    "tests/fixtures/hash_seed_determinism/seed_15.mmd": _DEFECTIVE_CURVES,
+    "tests/fixtures/hash_seed_determinism/seed_41.mmd": (
+        "ConvergenceInvariantError: convergence system route-system|"
+    ),
+    "tests/fixtures/hash_seed_determinism/seed_77.mmd": _DEFECTIVE_CURVES,
+    "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": (
+        _DEFECTIVE_CURVES
+    ),
+    "tests/fixtures/regressions/departure_order_fork_port_stop_tb.mmd": (
+        _DEFECTIVE_CURVES
+    ),
+    "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd": (
+        _DEFECTIVE_CURVES
+    ),
+    "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
+        _DEFECTIVE_CURVES
+    ),
+    "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
+        "ExitTurnInvariantError: exit-turn plan exit-turn-plan|"
+    ),
+}
+
+_L_SHAPE_DROP = (
+    "main's orientation-asymmetric TOP/BOTTOM-entry L-shape dispatch drops "
+    "straight in on the port column past a section on the band, where the "
+    "turned LR hop the record states bypasses it (#1058/#1521); renders == "
+    "main; rotating it is a #2094 item"
+)
+# Per property, the maps it is known to fail on, with why.
+DRAWN_PROPERTY_FAILURES: dict[str, dict[str, str]] = {
+    "every_approach_arrives_on_its_planned_side": {
+        "examples/topologies/peeloff_straight_drop_near_wall.mmd": _L_SHAPE_DROP,
+        "examples/topologies/tb_bottom_exit_fork_diamond.mmd": _L_SHAPE_DROP,
+    },
+}
+
+
+@pytest.mark.parametrize("path", [*CURATED, *APPROACH_EXTRAS], ids=_rel)
+def test_every_drawn_property_holds(path: Path) -> None:
+    """The map draws, or aborts as ``DRAW_ABORTS`` lists, and every property
+    in ``DRAWN_PROPERTIES`` holds of its one render."""
+    drawn = _drawn(path)
+    properties = (
+        [_every_approach_arrives_on_its_planned_side]
+        if path in APPROACH_EXTRAS
+        else DRAWN_PROPERTIES
+    )
+    _hold_every_property(
+        path,
+        [
+            ("draws", _lays_out_or_is_listed(_rel(path), drawn.error, DRAW_ABORTS)),
+            *((check.__name__.lstrip("_"), check) for check in properties),
+        ],
+        DRAWN_PROPERTY_FAILURES,
+    )

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from test_lane_plan import CURATED, ROOT, _laid_out, _map_digest, _pinned_digests, _rel
+from test_lane_plan import ROOT, _laid_out, _map_digest, _pinned_digests, _rel
 
 import nf_metro.layout.lane_plan as lane_plan_module
 from nf_metro.api import prepare_graph, render_string
@@ -119,14 +119,6 @@ def _off_source_lane(graph: MetroGraph) -> list[tuple[str, str, int, dict[str, i
         )
         and set(at_sources.values()) != {lanes[(node, line_id)]}
     ]
-
-
-@pytest.mark.parametrize("path", CURATED, ids=_rel)
-def test_every_loop_rides_its_source_lane(path: Path) -> None:
-    graph = _laid_out(path).graph
-    if graph is None or graph._lane_plan is None:
-        return
-    assert _off_source_lane(graph) == []
 
 
 @pytest.mark.parametrize("path", RIDING_WITNESSES, ids=_rel)
