@@ -1,10 +1,13 @@
-"""Every corpus map lays out under ``validate=True`` and renders strictly.
+"""Every corpus map lays out under ``validate=True`` and renders without abort.
 
-The validated layout runs every Tier-A and Tier-B ``_guard_*`` (and the Tier-B
-routing checks they wrap); the render runs the Tier-A routing checks through
-``assert_render_curve_invariants`` and the Tier-A guards through
-``assert_render_layout_invariants``, which ``graph.strict`` makes raise. So one
-render per map fails on any runtime invariant, and the error names the check.
+The validated layout raises on any Tier-A or Tier-B ``_guard_*``, including the
+Tier-B routing checks they wrap. The render raises on any Tier-A routing check,
+through ``assert_render_curve_invariants`` on the drawn routes. So one render
+per map fails on any runtime invariant, and the error names the check.
+
+A graph-wide ``line_spread: rails`` map returns from ``compute_layout`` before
+the guard runner, so the gate runs the Tier-B routing checks and the interchange
+guards on it directly.
 
 Violations confined to a cross-column bridged perpendicular lead-in are
 reported by the render as a ``LayoutGeometryWarning``, not raised.
@@ -12,21 +15,53 @@ reported by the render as a ``LayoutGeometryWarning``, not raised.
 
 from __future__ import annotations
 
+import inspect
+
 import jsonschema
 import pytest
 from conftest import _EXAMPLES, compute_corpus_layout, strict_render_corpus
 from layout_validator import Severity, check_station_as_elbow
 
+from nf_metro.layout.phases.guards import (
+    _guard_interchange_bar_clears_non_members,
+    _guard_interchange_label_clears_connector,
+)
+from nf_metro.layout.routing import compute_station_offsets, route_edges
+from nf_metro.layout.routing.invariants import CHECK_REGISTRY
 from nf_metro.manifest import manifest_schema, read_manifest
-from nf_metro.parser.model import PortSide
+from nf_metro.parser.model import LineSpread, MetroGraph, PortSide
 from nf_metro.render.svg import render_svg
 from nf_metro.themes import DEFAULT_DARK_THEME
 
+CORPUS = strict_render_corpus()
 
-@pytest.mark.parametrize("fixture_id,path,is_nextflow", strict_render_corpus())
+
+def _rail_mode_tier_b_violations(graph: MetroGraph) -> list[str]:
+    offsets = compute_station_offsets(graph)
+    routes = route_edges(graph, station_offsets=offsets)
+    inputs = {"graph": graph, "routes": routes, "offsets": offsets}
+    found: list[str] = []
+    for spec in CHECK_REGISTRY:
+        if spec.tier != "B":
+            continue
+        params = inspect.signature(spec.fn).parameters
+        violations = spec.fn(
+            **{name: inputs[name] for name in params if name in inputs}
+        )
+        found.extend(f"{spec.name}: {v.message()}" for v in violations)
+    _guard_interchange_bar_clears_non_members(graph, "rail mode")
+    _guard_interchange_label_clears_connector(graph, "rail mode")
+    return found
+
+
+@pytest.mark.parametrize(
+    "fixture_id,path,is_nextflow", CORPUS, ids=[fid for fid, _, _ in CORPUS]
+)
 def test_every_corpus_map_renders_strictly(fixture_id, path, is_nextflow) -> None:
     graph = compute_corpus_layout(path, is_nextflow)
-    graph.strict = True
+    if graph.line_spread is LineSpread.RAILS:
+        violations = _rail_mode_tier_b_violations(graph)
+        assert not violations, "\n".join(violations)
     svg = render_svg(graph, DEFAULT_DARK_THEME)
 
     elbows = [
