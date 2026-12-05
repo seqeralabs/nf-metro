@@ -256,6 +256,7 @@ def infer_section_layout(graph: MetroGraph, max_station_columns: int = 15) -> No
         graph, successors, predecessors, fold_sections, below_fold_sections
     )
     _optimize_colspans(graph, fold_sections, below_fold_sections, successors)
+    _check_grid_cells_unshared(graph)
     _infer_port_sides(
         graph,
         successors,
@@ -498,18 +499,50 @@ def _topological_section_columns(
     return longest_path_layers(section_graph, section_ids)
 
 
+def _covered_cells(col: int, row: int, rspan: int, cspan: int) -> list[tuple[int, int]]:
+    return [(c, r) for c in range(col, col + cspan) for r in range(row, row + rspan)]
+
+
+def _free_col(
+    col: int, rows: range, step: int, taken: AbstractSet[tuple[int, int]]
+) -> int:
+    """First column from ``col``, moving by ``step``, with no ``rows`` cell taken."""
+    while any((col, row) in taken for row in rows):
+        col += step
+    return col
+
+
+def _check_grid_cells_unshared(graph: MetroGraph) -> None:
+    """Fail closed when two sections share a grid cell outside a declared pack."""
+    occupants: dict[tuple[int, int], set[str]] = defaultdict(set)
+    for sid, grid in graph.grid_overrides.items():
+        for cell in _covered_cells(*grid):
+            occupants[cell].add(sid)
+    packs = [set(members) for members in graph.cell_packs.values()]
+    for cell, sids in sorted(occupants.items()):
+        if len(sids) > 1 and not any(sids <= pack for pack in packs):
+            from nf_metro.layout.phases.guards import PhaseInvariantError
+
+            raise PhaseInvariantError(
+                f"grid cell {cell} holds sections {sorted(sids)} outside a "
+                "declared '%%metro grid: a, b | col,row' pack"
+            )
+
+
 def _pack_topo_columns(
     col_groups: dict[int, list[str]],
     topo_col_width: dict[int, int],
     successors: dict[str, set[str]],
     max_station_columns: int,
+    taken: AbstractSet[tuple[int, int]],
 ) -> tuple[dict[str, tuple[int, int]], set[str], set[str]]:
     """Greedily pack topo columns into serpentine row bands.
 
     When a column would overflow the current row it becomes a fold section
     (TB bridge) at the right edge, and subsequent columns start a new row band
-    below flowing in the opposite direction.  Returns ``(folded, fold_sections,
-    below_fold_sections)``.
+    below flowing in the opposite direction.  A column whose cells meet a
+    ``taken`` (pinned) cell seats at the next free column of its band.
+    Returns ``(folded, fold_sections, below_fold_sections)``.
     """
     sorted_cols = sorted(col_groups.keys())
     fold_sections: set[str] = set()
@@ -550,6 +583,8 @@ def _pack_topo_columns(
             if not _below_fold_drop_applies(sids, successors, next_sids):
                 need_fold = False
 
+        stack_rows = range(band_start_row, band_start_row + stack_size)
+        current_grid_col = _free_col(current_grid_col, stack_rows, col_step, taken)
         if need_fold:
             fold_col = current_grid_col
             # This column is the fold point: place at right edge as TB bridge
@@ -691,6 +726,9 @@ def _assign_grid_positions(
 
     if not col_groups:
         return set(), set(), set()
+    taken = {
+        cell for pin in graph.grid_overrides.values() for cell in _covered_cells(*pin)
+    }
 
     # Estimate station-layer width per topo column (max across stacked sections)
     topo_col_width: dict[int, int] = {}
@@ -725,11 +763,11 @@ def _assign_grid_positions(
         )
         if convergence_result is not None:
             return _place_with_convergence(
-                graph, col_groups, col_assign, convergence_result
+                graph, col_groups, col_assign, convergence_result, taken
             )
 
     folded, fold_sections, below_fold_sections = _pack_topo_columns(
-        col_groups, topo_col_width, successors, max_station_columns
+        col_groups, topo_col_width, successors, max_station_columns, taken
     )
 
     # Boustrophedon normalization: a return row built by stepping left from
@@ -853,6 +891,7 @@ def _place_with_convergence(
     col_groups: dict[int, list[str]],
     col_assign: dict[str, int],
     return_set: set[str],
+    taken: AbstractSet[tuple[int, int]],
 ) -> tuple[set[str], set[str], set[str]]:
     """Place sections using convergence-based row split.
 
@@ -873,6 +912,7 @@ def _place_with_convergence(
         row0_sids = [s for s in col_groups[topo_col] if s not in return_set]
         if not row0_sids:
             continue
+        grid_col = _free_col(grid_col, range(len(row0_sids)), 1, taken)
         for i, sid in enumerate(row0_sids):
             folded[sid] = (grid_col, i)
         row0_height = max(row0_height, len(row0_sids))
@@ -886,10 +926,12 @@ def _place_with_convergence(
     # Sort by topo col ascending: lowest topo col = rightmost on return row
     section_rank = {sid: index for index, sid in enumerate(graph.sections)}
     return_sids = sorted(
-        return_set, key=lambda sid: (col_assign[sid], section_rank[sid])
+        (sid for sid in return_set if sid not in graph.grid_overrides),
+        key=lambda sid: (col_assign[sid], section_rank[sid]),
     )
     grid_col = max_row0_col
     for sid in return_sids:
+        grid_col = _free_col(grid_col, range(return_row, return_row + 1), -1, taken)
         folded[sid] = (grid_col, return_row)
         grid_col -= 1
 

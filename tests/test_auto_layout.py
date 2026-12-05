@@ -242,6 +242,93 @@ def test_grid_preserves_explicit_overrides():
     assert graph.sections["sec1"].grid_row == 0
 
 
+def _sections_mmd(
+    pins: list[str], section_ids: str, links: list[tuple[str, str]]
+) -> str:
+    """Two-station LR sections; ``links`` joins section ``a``'s tail to ``b``'s head."""
+    lines = ["%%metro line: l0 | L0 | #e6194b"]
+    lines += [f"%%metro grid: {pin}" for pin in pins]
+    lines.append("graph LR")
+    for sid in section_ids:
+        lines += [
+            f"    subgraph {sid} [{sid.upper()}]",
+            f"        {sid}1[{sid}1]",
+            f"        {sid}2[{sid}2]",
+            f"        {sid}1 -->|l0| {sid}2",
+            "    end",
+        ]
+    lines += [f"    {src}2 -->|l0| {tgt}1" for src, tgt in links]
+    return "\n".join(lines) + "\n"
+
+
+def _cell_occupants(graph: MetroGraph) -> dict[tuple[int, int], set[str]]:
+    occupants: dict[tuple[int, int], set[str]] = {}
+    for sid, (col, row, rspan, cspan) in graph.grid_overrides.items():
+        for c in range(col, col + cspan):
+            for r in range(row, row + rspan):
+                occupants.setdefault((c, r), set()).add(sid)
+    return occupants
+
+
+_CONVERGENCE_LINKS = [
+    ("a", "b"),
+    ("a", "f"),
+    ("b", "c"),
+    ("c", "d"),
+    ("a", "d"),
+    ("d", "e"),
+]
+
+
+@pytest.mark.parametrize(
+    ("pins", "section_ids", "links"),
+    [
+        pytest.param(["b | 1,0"], "abc", [("a", "c")], id="packed-band"),
+        pytest.param(
+            ["x | 1,0"], "abcdefx", _CONVERGENCE_LINKS, id="convergence-spine"
+        ),
+        pytest.param(
+            ["x | 1,1"], "abcdefx", _CONVERGENCE_LINKS, id="convergence-stack"
+        ),
+    ],
+)
+def test_auto_sections_avoid_pinned_cells(pins, section_ids, links):
+    """An auto-placed section never lands on a cell an explicit grid pin holds."""
+    graph = parse_metro_mermaid(_sections_mmd(pins, section_ids, links))
+
+    for pin in pins:
+        sid, coords = (part.strip() for part in pin.split("|"))
+        col, row = (int(v) for v in coords.split(","))
+        assert graph.grid_overrides[sid][:2] == (col, row)
+    shared = {cell: s for cell, s in _cell_occupants(graph).items() if len(s) > 1}
+    assert not shared
+
+
+def test_convergence_return_row_keeps_pinned_member():
+    """A pinned section downstream of a convergence keeps its authored cell."""
+    mmd = _sections_mmd(["e | 0,3"], "abcdef", _CONVERGENCE_LINKS)
+    graph = parse_metro_mermaid(mmd)
+
+    assert graph.grid_overrides["e"] == (0, 3, 1, 1)
+    assert all(len(s) == 1 for s in _cell_occupants(graph).values())
+
+
+def test_shared_grid_cell_outside_pack_fails_closed():
+    from nf_metro.layout.auto_layout import _check_grid_cells_unshared
+    from nf_metro.layout.phases.guards import PhaseInvariantError
+
+    graph = _make_graph_with_sections(["a", "b", "c"], [])
+    graph.grid_overrides.update(
+        {"a": (0, 0, 1, 1), "b": (1, 0, 1, 1), "c": (0, 0, 1, 2)}
+    )
+    graph.cell_packs[0, 0] = ["a", "c"]
+    with pytest.raises(PhaseInvariantError, match=r"\(1, 0\).*\['b', 'c'\]"):
+        _check_grid_cells_unshared(graph)
+
+    graph.grid_overrides["c"] = (0, 0, 1, 1)
+    _check_grid_cells_unshared(graph)
+
+
 # --- Phase 3: Direction inference ---
 
 
