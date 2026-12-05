@@ -540,7 +540,10 @@ def _free_col(
 
 
 def _min_start(
-    stacks: list[range], step: int, floor: int, taken: AbstractSet[tuple[int, int]]
+    stacks: Sequence[Sequence[int]],
+    step: int,
+    floor: int,
+    taken: AbstractSet[tuple[int, int]],
 ) -> int:
     """Least start column from which seating ``stacks`` ``step``-ward with
     :func:`_free_col` puts the last stack at column ``floor`` or right of it.
@@ -559,6 +562,28 @@ def _min_start(
     for rows in reversed(stacks):
         col = _free_col(col - 1, rows=rows, step=-1, taken=taken)
     return col + 1
+
+
+def _seat_packed_right(
+    stacks: Sequence[Sequence[int]], start: int, taken: AbstractSet[tuple[int, int]]
+) -> list[int]:
+    """Columns for ``stacks`` seated rightward with :func:`_free_col` from
+    ``start``, then packed right against the last stack's column.
+
+    The last column is the greedy one, so later seating is unaffected; a stack
+    that skips a pinned cell leaves its gap before the first stack instead of
+    between stacks.  Each column is at or right of its greedy one, so none is
+    left of ``start``.
+    """
+    last = start - 1
+    for rows in stacks:
+        last = _free_col(last + 1, rows=rows, step=1, taken=taken)
+    cols: list[int] = []
+    col = last + 1
+    for rows in reversed(stacks):
+        col = _free_col(col - 1, rows=rows, step=-1, taken=taken)
+        cols.append(col)
+    return cols[::-1]
 
 
 def _check_grid_cells_unshared(graph: MetroGraph, pinned: AbstractSet[str]) -> None:
@@ -584,13 +609,11 @@ def _check_grid_cells_unshared(graph: MetroGraph, pinned: AbstractSet[str]) -> N
 
 
 class _Band(NamedTuple):
-    """One serpentine row band: its flow step, ordered stacks (sections and
-    rows; the fold stack last), and the below-fold drops seated in the
-    band's last column."""
+    """One serpentine row band: its flow step and ordered stacks (sections and
+    their rows; the fold stack last, carrying any below-fold drops)."""
 
     step: int
-    stacks: list[tuple[list[str], range]]
-    drops: list[tuple[str, int]]
+    stacks: list[tuple[list[str], Sequence[int]]]
 
 
 def _plan_bands(
@@ -598,7 +621,6 @@ def _plan_bands(
     topo_col_width: dict[int, int],
     successors: dict[str, set[str]],
     max_station_columns: int,
-    taken: AbstractSet[tuple[int, int]],
 ) -> tuple[list[_Band], set[str], set[str]]:
     """Greedily pack topo columns into serpentine row bands.
 
@@ -612,9 +634,12 @@ def _plan_bands(
     fold_sections: set[str] = set()
     below_fold_sections: set[str] = set()
     skip_topo_cols: set[int] = set()
-    bands = [_Band(1, [], [])]
+    bands = [_Band(1, [])]
 
     band_start_row = 0
+    # Drops share rows with the return band but can run below it, into the rows
+    # of the band after, which flows back toward the drops' column.
+    drop_end_row = 0
     max_stack_in_band = 0  # tallest topo column (stacking) in this band
     cumulative_width = 0
 
@@ -652,24 +677,20 @@ def _plan_bands(
             fold_sections.update(sids)
             band_height = max(max_stack_in_band, stack_size)
             # Start new row band below all stacked rows in the current band
-            band_start_row += max(band_height, 1)
+            band_start_row = max(band_start_row + max(band_height, 1), drop_end_row)
             drops = _below_fold_drops(
-                col_groups,
-                successors,
-                sorted_cols,
-                topo_idx,
-                sids,
-                band_start_row,
-                band_height,
-                taken,
+                col_groups, successors, sorted_cols, topo_idx, sids, band_height
             )
             if drops:
-                bands[-1].drops.extend(
-                    (sid, band_start_row + j) for j, sid in enumerate(drops)
-                )
+                # Drops share the fold's column, so the fold stack holds them:
+                # it then seats only where its rows and the drop rows are free.
+                fold_rows = bands[-1].stacks[-1][1]
+                drop_rows = range(band_start_row, band_start_row + len(drops))
+                drop_end_row = drop_rows.stop
+                bands[-1].stacks[-1] = ([*sids, *drops], [*fold_rows, *drop_rows])
                 below_fold_sections.update(drops)
                 skip_topo_cols.add(sorted_cols[topo_idx + 1])
-            bands.append(_Band(-bands[-1].step, [], []))
+            bands.append(_Band(-bands[-1].step, []))
             cumulative_width = 0
             max_stack_in_band = 0
         else:
@@ -706,19 +727,25 @@ def _serpentine_origin(bands: list[_Band], taken: AbstractSet[tuple[int, int]]) 
 def _seat_bands(
     bands: list[_Band], origin: int, taken: AbstractSet[tuple[int, int]]
 ) -> dict[str, tuple[int, int]]:
-    """Seat planned bands from column ``origin``; each stack takes the next free
-    column of its band and each band starts one step past the previous band's
-    last column."""
+    """Seat planned bands from column ``origin``.
+
+    The first band is packed right against its last column (see
+    :func:`_seat_packed_right`).  Each later band starts one step past the
+    previous band's last column and each stack takes the next free column.
+    """
+    first, *rest = bands
     placed: dict[str, tuple[int, int]] = {}
-    last = origin - 1
-    for band in bands:
+    cols = _seat_packed_right([rows for _, rows in first.stacks], origin, taken)
+    for (sids, rows), col in zip(first.stacks, cols):
+        placed.update((sid, (col, row)) for sid, row in zip(sids, rows))
+    last = cols[-1]
+    for band in rest:
         col = last + band.step
         for sids, rows in band.stacks:
             col = _free_col(col, rows=rows, step=band.step, taken=taken)
             placed.update((sid, (col, row)) for sid, row in zip(sids, rows))
             last = col
             col += band.step
-        placed.update((sid, (last, row)) for sid, row in band.drops)
     return placed
 
 
@@ -758,9 +785,7 @@ def _below_fold_drops(
     sorted_cols: list[int],
     topo_idx: int,
     sids: list[str],
-    drop_row: int,
     band_height: int,
-    taken: AbstractSet[tuple[int, int]],
 ) -> list[str]:
     """A fold's single successors to seat directly below it, or ``[]``.
 
@@ -768,16 +793,12 @@ def _below_fold_drops(
     route backward over that content.  If every fold section has exactly one
     successor and those successors are the only sections in the next topo
     column, they seat in the fold column below the bridge, sharing rows with
-    the return row.  A pin anywhere on those rows declines the drop: the fold
-    column is unknown until seating, and the band plan must not depend on it.
+    the return row.
     """
     if band_height <= 1 or topo_idx + 1 >= len(sorted_cols):
         return []
     next_sids = _next_col_sids(col_groups, sorted_cols, topo_idx)
-    drop_rows = range(drop_row, drop_row + len(next_sids))
-    if not _below_fold_drop_applies(sids, successors, next_sids) or any(
-        row in drop_rows for _, row in taken
-    ):
+    if not _below_fold_drop_applies(sids, successors, next_sids):
         return []
     return next_sids
 
@@ -863,7 +884,6 @@ def _assign_grid_positions(
         topo_col_width,
         successors,
         max_station_columns,
-        taken,
     )
     folded = _seat_bands(bands, _serpentine_origin(bands, taken), taken)
 
@@ -1001,25 +1021,20 @@ def _place_with_convergence(
     # the return row runs right to left from the last spine column and must end
     # at column 0 or right of it.
     return_stacks = [range(return_row, return_row + 1)] * len(return_sids)
+    spine_rows = [range(len(stack)) for stack in row0_stacks]
     origin = 0
     if return_stacks:
         least_last_spine_col = _min_start(return_stacks, -1, 0, taken)
-        spine_rows = [range(len(stack)) for stack in row0_stacks]
         origin = max(
             0,
             _min_start(spine_rows, 1, least_last_spine_col, taken)
             if spine_rows
             else least_last_spine_col,
         )
-
-    grid_col = origin
-    max_row0_col = origin
-    for stack in row0_stacks:
-        grid_col = _free_col(grid_col, rows=range(len(stack)), step=1, taken=taken)
-        for i, sid in enumerate(stack):
-            folded[sid] = (grid_col, i)
-        max_row0_col = grid_col
-        grid_col += 1
+    spine_cols = _seat_packed_right(spine_rows, origin, taken)
+    for stack, col in zip(row0_stacks, spine_cols):
+        folded.update((sid, (col, i)) for i, sid in enumerate(stack))
+    max_row0_col = spine_cols[-1] if spine_cols else origin
 
     grid_col = max_row0_col
     for sid in return_sids:

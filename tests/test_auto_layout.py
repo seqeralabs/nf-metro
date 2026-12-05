@@ -360,9 +360,16 @@ def test_serpentine_return_row_seats_around_pins(length, pins):
     _assert_cells_unshared(graph)
 
 
-@pytest.mark.parametrize("pin_col", [2, 0])
-def test_below_fold_drop_declines_pinned_cell(pin_col):
-    """A pin on the below-fold drop row sends the fold's successor to the return row."""
+@pytest.mark.parametrize(
+    ("pin_col", "fold_col"),
+    [
+        pytest.param(0, 2, id="pin-on-drop-row-off-fold-column"),
+        pytest.param(2, 3, id="pin-in-drop-cell"),
+    ],
+)
+def test_below_fold_drop_seats_clear_of_pins(pin_col, fold_col):
+    """A fold's below-fold drop survives a pin on its row; the fold column is
+    the first one whose fold and drop cells are both free."""
     graph = _make_graph_with_sections(
         ["sec1", "sec2a", "sec2b", "sec3", "sec4", "sec5", "pin"],
         [
@@ -381,7 +388,56 @@ def test_below_fold_drop_declines_pinned_cell(pin_col):
     )
 
     assert fold_sections == {"sec3"}
-    assert "sec4" not in below_fold
+    assert below_fold == {"sec4"}
+    assert graph.grid_overrides["sec3"] == (fold_col, 0, 1, 1)
+    assert graph.grid_overrides["sec4"] == (fold_col, 2, 1, 1)
+    _assert_cells_unshared(graph)
+
+
+def test_first_band_packs_against_pin_skip():
+    """A stack that skips a pinned cell pulls the stacks before it along, so
+    the first band has no gap between its stacks."""
+    links = [("a", "b"), ("a", "c"), ("b", "d"), ("c", "d"), ("d", "e")]
+    links += [("e", "f"), ("f", "g")]
+    graph = _make_graph_with_sections(
+        [*"abcdefg", "pin"],
+        [(f"{src}_s1", src, f"{tgt}_s1", tgt, "main") for src, tgt in links],
+    )
+    graph.grid_overrides["pin"] = (1, 1, 1, 1)
+    successors, predecessors, _ = _build_section_dag(graph)
+    _assign_grid_positions(graph, successors, predecessors, max_station_columns=3)
+
+    assert [graph.sections[sid].grid_col for sid in "abde"] == [1, 2, 3, 4]
+    assert graph.grid_overrides["c"] == (2, 1, 1, 1)
+    _assert_cells_unshared(graph)
+
+
+def test_band_after_return_starts_below_below_fold_drops():
+    """Drops taller than the return band push the next band below them, so a
+    band flowing back toward the fold column cannot land on a drop."""
+    chain = ["e", "f", "g", "h", "i", "j"]
+    links = [
+        ("a", "b"),
+        ("b", "c1"),
+        ("b", "c2"),
+        ("c1", "d1"),
+        ("c2", "d2"),
+        ("d1", "e"),
+        ("d2", "e"),
+        *zip(chain, chain[1:]),
+    ]
+    graph = _make_graph_with_sections(
+        ["a", "b", "c1", "c2", "d1", "d2", *chain],
+        [(f"{src}_s1", src, f"{tgt}_s1", tgt, "main") for src, tgt in links],
+    )
+    successors, predecessors, _ = _build_section_dag(graph)
+    _, below_fold, _ = _assign_grid_positions(
+        graph, successors, predecessors, max_station_columns=2
+    )
+
+    assert below_fold == {"d1", "d2"}
+    assert graph.grid_overrides["d2"] == (3, 3, 1, 1)
+    assert {graph.sections[sid].grid_row for sid in "hij"} == {4}
     _assert_cells_unshared(graph)
 
 
