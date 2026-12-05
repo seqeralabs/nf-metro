@@ -1,18 +1,21 @@
 """A bypass loop rides its source's lane, and leads a perpendicular exit's order.
 
-A bypass helper is no station its line stops at, so it has no lane of its own:
-each line on it holds the lane it holds at the loop's source (every node it
-reaches back through helpers), and so does a flow-side exit port carrying one
-line that the loop alone feeds.  The lane plan builds this into its runs: a
-helper whose sources lie on another run rides that run.  Sources on two runs
-or two lanes, two lines riding a node onto one lane, and a riding line stepping
-lanes along a level edge all fail closed.  A run feeding a perpendicular exit
-beside a riding loop takes, on the lines they share, the order the loop left
-its source in.
+A bypass helper is no station its line stops at.  One level with a station or
+port that holds a lane of its own lies on that run and takes the run's lanes,
+so its line changes lane on the leg from its source, never along the level.
+On a run of helpers alone (a loop's own leg), each line holds the lane it holds
+at the loop's source (every node it reaches back through such helpers), and so
+does a flow-side exit port carrying one line that the loop alone feeds.  The
+lane plan builds this into its runs: such a helper rides its sources' run.
+Sources on two runs or two lanes, two lines riding a node onto one lane, and a
+riding line stepping lanes along a level edge all fail closed.  A run feeding
+a perpendicular exit beside a loop riding another run takes, on the lines they
+share, the order the loop left its source in.
 """
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 from typing import NamedTuple
 
@@ -20,7 +23,7 @@ import pytest
 from test_lane_plan import CURATED, ROOT, _laid_out, _map_digest, _pinned_digests, _rel
 
 import nf_metro.layout.lane_plan as lane_plan_module
-from nf_metro.api import render_string
+from nf_metro.api import prepare_graph, render_string
 from nf_metro.layout.constants import SAME_Y_TOLERANCE
 from nf_metro.layout.geometry import perpendicular_port_sides
 from nf_metro.layout.routing.context import _section_lane_frame
@@ -149,9 +152,9 @@ def _built_sections(path: Path) -> dict[str, _Built]:
     built: dict[str, _Built] = {}
     real = lane_plan_module._Tracks._loop_riders
 
-    def spy(self, section_id, node_set, ins, runs, run_of):  # type: ignore[no-untyped-def]
+    def spy(self, section_id, node_set, ins, runs, run_of, level_run_of):  # type: ignore[no-untyped-def]
         before = dict(run_of)
-        riders = real(self, section_id, node_set, ins, runs, run_of)
+        riders = real(self, section_id, node_set, ins, runs, run_of, level_run_of)
         built[section_id] = _Built(ins, before, runs, riders)
         return riders
 
@@ -244,12 +247,10 @@ def test_a_perpendicular_exit_feeder_follows_the_loop_order() -> None:
 
 
 def _planner(graph: MetroGraph) -> lane_plan_module._Tracks:
-    """A planner over *graph* with every node on one lane coordinate and no
-    perpendicular port."""
+    """A planner over *graph* with no perpendicular port."""
     tracks = lane_plan_module._Tracks.__new__(lane_plan_module._Tracks)
     tracks.graph = graph
     tracks.lanes = {}
-    tracks.lateral = lambda node, section_id: 0.0  # type: ignore[method-assign]
     tracks.perpendicular = lambda port_id: False  # type: ignore[method-assign]
     return tracks
 
@@ -267,9 +268,16 @@ def _section(
     graph: MetroGraph,
     runs: dict[str, list[str]],
     tracks: lane_plan_module._Tracks | None = None,
+    level: dict[str, float] | None = None,
 ) -> tuple[lane_plan_module._Section, lane_plan_module._Tracks]:
-    """*graph*'s one section ``s`` with *runs*, its riders taken off them."""
+    """*graph*'s one section ``s`` with *runs*, its riders taken off them.
+    Each run lies on its own lane coordinate unless *level* places the nodes;
+    nodes on one coordinate form one level run."""
     tracks = tracks or _planner(graph)
+    lateral = level or {
+        n: float(i) for i, members in enumerate(runs.values()) for n in members
+    }
+    tracks.lateral = lambda node, section_id: lateral[node]  # type: ignore[method-assign]
     ins: dict[tuple[str, str], list[str]] = {}
     outs: dict[tuple[str, str], list[str]] = {}
     for e in graph.edges:
@@ -277,8 +285,10 @@ def _section(
         outs.setdefault((e.source, e.line_id), []).append(e.target)
     runs = {key: list(members) for key, members in runs.items()}
     run_of = {n: key for key, members in runs.items() for n in members}
-    level_run_of = dict(run_of)
-    riders = tracks._loop_riders("s", set(graph.stations), ins, runs, run_of)
+    level_run_of = {n: f"y{lateral[n]}" for n in run_of}
+    riders = tracks._loop_riders(
+        "s", set(graph.stations), ins, runs, run_of, level_run_of
+    )
     sec = lane_plan_module._Section(
         "s",
         sorted(graph.stations),
@@ -327,6 +337,35 @@ def test_a_loop_only_perpendicular_exit_keeps_its_own_run() -> None:
     assert sec.run_of[exit_id] == "low"
 
 
+def test_a_leg_running_level_into_a_landing_rides_the_landing() -> None:
+    """The leg lies on the landing's straight, on a part of its own: it takes
+    the landing's lane, so the line changes lane on the leg from ``a``."""
+    graph = _graph(("a", LOOP, "l0"), (LOOP, "c", "l0"))
+    sec, _ = _section(
+        graph,
+        {"top": ["a"], "leg": [LOOP], "low": ["c"]},
+        level={"a": 0.0, LOOP: 1.0, "c": 1.0},
+    )
+    assert sec.run_of[LOOP] == "low"
+    assert sec.riders == {"low": [lane_plan_module._Rider(LOOP, "l0", ("c",))]}
+
+
+def test_a_leg_where_a_loop_joins_a_straight_stays_on_its_part() -> None:
+    """l1 runs level along the straight from ``a`` into the leg and l0 drops
+    onto it from ``b``: the leg is where the loop joins the straight, so its
+    own part orders the two, as at any re-entry of a straight."""
+    graph = _graph(
+        ("a", LOOP, "l1"), ("b", LOOP, "l0"), (LOOP, "c", "l0"), (LOOP, "c", "l1")
+    )
+    sec, _ = _section(
+        graph,
+        {"top": ["a"], "leg": [LOOP], "up": ["b"], "low": ["c"]},
+        level={"a": 0.0, LOOP: 0.0, "b": -1.0, "c": 2.0},
+    )
+    assert sec.riders == {}
+    assert sec.run_of[LOOP] == "leg"
+
+
 def test_two_lines_riding_one_lane_of_a_helper_raise() -> None:
     graph = _graph(
         ("a", LOOP, "l0"), ("b", LOOP, "l1"), (LOOP, "c", "l0"), (LOOP, "c", "l1")
@@ -349,12 +388,20 @@ def test_a_line_whose_sources_lie_on_two_runs_raises() -> None:
         _section(graph, {"top": ["a", "c"], "mid": ["b"], "low": [LOOP]})
 
 
-def test_a_helper_on_its_run_for_one_line_and_off_it_for_another_raises() -> None:
+def test_a_helper_sharing_its_run_with_a_station_stays_on_it() -> None:
     graph = _graph(
         ("a", LOOP, "l0"), ("b", LOOP, "l1"), (LOOP, "c", "l0"), (LOOP, "c", "l1")
     )
-    with pytest.raises(RuntimeError, match="from runs"):
-        _section(graph, {"top": ["a", "c"], "low": ["b", LOOP]})
+    sec, _ = _section(graph, {"top": ["a", "c"], "low": ["b", LOOP]})
+    assert sec.riders == {}
+    assert sec.runs["low"] == ["b", LOOP]
+
+
+def test_a_helper_level_into_its_landing_takes_the_landing_run() -> None:
+    graph = _graph(("a", LOOP, "l0"), (LOOP, "c", "l0"))
+    sec, _ = _section(graph, {"top": ["a"], "low": [LOOP, "c"]})
+    assert sec.riders == {}
+    assert sec.run_of[LOOP] == "low"
 
 
 def test_a_helper_whose_lines_leave_two_other_runs_raises() -> None:
@@ -367,11 +414,13 @@ def test_a_helper_whose_lines_leave_two_other_runs_raises() -> None:
 
 def test_a_riding_line_stepping_lanes_along_a_level_edge_raises() -> None:
     graph = _graph(("a", LOOP, "l0"), (LOOP, "c", "l0"))
-    tracks = _planner(graph)
-    tracks.lateral = lambda node, section_id: 0.0 if node == "a" else 1.0  # type: ignore[method-assign]
-    sec, _ = _section(graph, {"top": ["a"], "low": [LOOP, "c"]}, tracks)
-    tracks.lanes[("a", "l0")] = 0
-    tracks._seat_riders(sec, "top", lambda node, lid: 0)
+    sec, tracks = _section(
+        graph,
+        {"top": ["a"], "leg": [LOOP], "low": ["c"]},
+        level={"a": 0.0, LOOP: 1.0, "c": 1.0},
+    )
+    tracks.lanes[("c", "l0")] = 0
+    tracks._seat_riders(sec, "low", lambda node, lid: 0)
     tracks.lanes[("c", "l0")] = 1
     with pytest.raises(RuntimeError, match="steps"):
         tracks._check_rider_steps(sec)
@@ -383,11 +432,13 @@ LED = "__bypass_n__a"
 
 
 def _led_section(
-    loop_lanes: dict[str, int], fed_by_loop: tuple[str, ...]
+    loop_lanes: dict[str, int],
+    fed_by_loop: tuple[str, ...],
+    source_on_mid: bool = False,
 ) -> tuple[lane_plan_module._Section, lane_plan_module._Tracks]:
     """Run ``mid`` holds ``n``, fed l0 and l1 by the left entry and l2 by
-    ``b``; a loop from ``a`` on run ``top`` feeds *fed_by_loop* beside it
-    into the bottom exit, perpendicular to the flow."""
+    ``b``; a loop from ``a`` on run ``top`` (or on ``mid`` itself) feeds
+    *fed_by_loop* beside it into the bottom exit, perpendicular to the flow."""
     entry, exit_id = "s__entry_left", "s__exit_bottom"
     graph = _graph(
         (entry, "n", "l0"),
@@ -401,11 +452,11 @@ def _led_section(
     graph.ports[exit_id] = Port(exit_id, "s", PortSide.BOTTOM, is_entry=False)
     tracks = _planner(graph)
     tracks.perpendicular = lambda port_id: port_id == exit_id  # type: ignore[method-assign]
-    sec, _ = _section(
-        graph,
-        {"top": ["a"], "low": [LED], "mid": [entry, "b", "n", exit_id]},
-        tracks,
+    mid = (
+        [entry, "a", "b", "n", exit_id] if source_on_mid else [entry, "b", "n", exit_id]
     )
+    runs = {"low": [LED], "mid": mid} | ({} if source_on_mid else {"top": ["a"]})
+    sec, _ = _section(graph, runs, tracks)
     for lid, lane in loop_lanes.items():
         tracks.lanes[(LED, lid)] = lane
     return sec, tracks
@@ -427,3 +478,71 @@ def test_a_loop_and_an_entry_ordering_lines_both_ways_raise() -> None:
         tracks._loop_led_order(
             sec, sec.runs["mid"], ["l0", "l1", "l2"], {"s__entry_left": ["l0", "l1"]}
         )
+
+
+def test_a_loop_riding_the_run_being_placed_adds_no_order() -> None:
+    """The loop's lanes are its sources' lanes in the run being placed, so it
+    orders the shared lines as the run does, before it is seated."""
+    sec, tracks = _led_section({}, ("l0", "l2"), source_on_mid=True)
+    assert sec.run_of[LED] == "mid"
+    assert tracks._loop_led_chains(sec, sec.runs["mid"]) == []
+
+
+def test_a_loop_riding_a_run_not_yet_placed_raises() -> None:
+    sec, tracks = _led_section({}, ("l0", "l2"))
+    with pytest.raises(RuntimeError, match="undecided"):
+        tracks._loop_led_chains(sec, sec.runs["mid"])
+
+
+# ---- corpus witnesses
+
+WITNESSES = ROOT / "tests" / "data" / "loop_rider_witnesses"
+WITNESS_OPTIONS: dict[str, dict[str, object]] = {
+    "f8400507.mmd": {"section_y_gap": 80.0, "center_ports": True},
+}
+
+
+def _level_steps(graph: MetroGraph) -> list[tuple[str, str, str, int, int]]:
+    """Each level, flow-side in-section edge from or to a helper along which
+    its line changes lane."""
+    lanes = graph._lane_plan.tracks.lanes
+    steps = []
+    for edge in graph.edges:
+        if not (is_bypass_v(edge.source) or is_bypass_v(edge.target)):
+            continue
+        ends = (graph.stations[edge.source], graph.stations[edge.target])
+        if ends[0].section_id != ends[1].section_id or ends[0].section_id is None:
+            continue
+        if any(
+            n in graph.ports and _perpendicular(graph, n)
+            for n in (edge.source, edge.target)
+        ):
+            continue
+        lateral = _section_lane_frame(
+            graph, graph.sections[ends[0].section_id]
+        ).secondary.get
+        if abs(lateral(ends[0]) - lateral(ends[1])) > SAME_Y_TOLERANCE:
+            continue
+        here = lanes[(edge.source, edge.line_id)]
+        there = lanes[(edge.target, edge.line_id)]
+        if here != there:
+            steps.append((edge.source, edge.target, edge.line_id, here, there))
+    return steps
+
+
+@pytest.mark.parametrize("path", sorted(WITNESSES.glob("*.mmd")), ids=lambda p: p.name)
+def test_a_corpus_loop_lays_out_with_no_lane_step_along_a_level(path: Path) -> None:
+    """Loops level with a landing station or exit port (f8402567, f8500957,
+    w2_00186), a helper carrying one line level from its source and another
+    as a loop (f8400507), and a loop riding the run that orders a
+    perpendicular exit beside it (f8500609) all lay out, and no line steps
+    lanes along a level edge of a helper."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(
+            path.read_text(),
+            layout_options=WITNESS_OPTIONS.get(path.name),
+            source_dir=str(path.parent),
+            output_format="svg",
+        )
+    assert _level_steps(graph) == []

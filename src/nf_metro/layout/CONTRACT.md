@@ -504,18 +504,22 @@ ends there rises from the loop into it.  An edge riding no loop leaves its dead
 ends alone.
 
 **One slot round a loop.**  A helper is no station its line stops at, so it has
-no slot of its own.  Each line on a helper, of either kind, holds the lane it
-holds at the loop's sources (the nodes the line reaches back from the helper
-through helpers), and so does a flow-side exit port carrying one line that the
-helper alone feeds.  The lane plan builds this into its runs
-(`_Tracks._loop_riders`): a helper on its sources' run holds their lanes as one
-of its members; one whose sources lie on another run leaves its own and rides
-theirs, seated on the sources' lanes as that run is placed.  A helper's sources
-lie on one run and each line's on one lane, two lines riding a node take two
-lanes, and a riding line steps no lane along a level edge: anything else raises,
-with no fallback.  A perpendicular exit port's offsets run across the turn and
-stay with the perpendicular-port rule.  A run feeding such an exit beside a
-riding loop orders its lines by one merge of the loop's order on the lines
+no slot of its own.  The lane plan builds its lane into its runs
+(`_Tracks._loop_riders`).  A helper, of either kind, whose run holds a station
+or a port it does not alone feed lies on that straight and holds the run's
+lanes as one of its members.  A run of helpers alone is a loop's leg: each
+line on it holds the lane it holds at the loop's sources (the stations and
+ports it runs level into along the leg, else the nodes the line reaches back
+through leg helpers), and so does a flow-side exit port carrying one line that
+the helper alone feeds.  A leg leaves its own run and rides its sources',
+seated on the sources' lanes as that run is placed.  A leg on a straight whose
+sources lie on two runs is where a loop joins the straight, and its own part
+orders them.  A line's sources give it one lane, two lines riding a node take
+two lanes, a riding line steps no lane along a level edge, and a leg off every
+straight takes its sources from one run: anything else raises, with no
+fallback.  A perpendicular exit port's offsets run across the turn and stay
+with the perpendicular-port rule.  A run feeding such an exit beside a loop
+riding another run orders its lines by one merge of the loop's order on the lines
 they share and each entry's order on the lines it takes from that entry, and
 raises where the two cycle.
 

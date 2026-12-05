@@ -47,16 +47,23 @@ part is the number of re-entry nodes it is, or lies downstream of.  Runs
 are decided in the order of the section's run graph, the nearest the flow
 start first among runs ready together or on a cycle.
 
-**Loops.**  A bypass helper is no station its line stops at, so it holds no
-lane of its own.  Per line, its *loop sources* are the nodes the line reaches
-back from it through helpers.  A helper whose loop sources lie on another run
-than its own *rides* their run instead: each of its lines takes the lane the
-line holds at its sources there, once that run is placed, and the run
-graph counts it as theirs.  So does a flow-side exit port carrying one line
-that the helper alone feeds.  A
-helper's loop sources lie on one run, every line's on one lane; two lines
-riding a node take two lanes; and a riding line steps no lane along a level
-edge.  Anything else fails closed.
+**Loops.**  A bypass helper is no station its line stops at.  One whose run
+holds a station, or a port other than the exit described below, lies on a
+straight with it and takes that run's lanes as a member, so its line keeps one
+lane along the straight and changes lane on the leg from its source.  A run of
+helpers alone is a loop's *leg*.  Per line, a leg helper's *loop sources* are
+the stations and ports the line runs level into along the leg, where there are
+any (the leg lies on their straight, on a part of its own), else the nodes the
+line reaches back from it through leg helpers.  A leg helper whose lines' loop
+sources all lie on one run *rides* that run instead of its own: each of its
+lines takes the lane the line holds at its sources there, once that run is
+placed, and the run graph counts it as theirs.  So does a flow-side exit port
+carrying one line that the helper alone feeds.  A leg helper on a straight
+whose loop sources lie on two runs is where a loop joins that straight, and
+its own part orders them, as at any re-entry of a straight.  Two lines riding a
+node take two lanes, a line's sources give it one lane, and a riding line
+steps no lane along a level edge.  Anything else, and a leg off every straight
+whose loop sources lie on two runs, fails closed.
 
 **Seams.**  A line reaching a flow-side entry through junctions only from a
 facing flow-side exit, the two ports on one lane coordinate with their grid
@@ -155,14 +162,15 @@ for, into the band next to it at or behind the exit: both then run back along
 the one gap as one trunk.
 
 **Perpendicular exits.**  Where a run node other than a helper feeds a
-perpendicular exit a riding loop also feeds, the run orders its lines by one
-merge of two partial orders: the lines the node shares with that loop, two
-or more, as the loop holds them (the loop took that order where it left its
-sources, so the merging run follows the fork), and the lines the node takes
-from an entry as the entry holds them (a bundle keeps its order across a
-section boundary).  The merged lines keep the places they held in the run's
-order, which also breaks ties.  Orders that cycle, or a loop not yet laned
-when the run is placed, fail closed.
+perpendicular exit a loop riding another run also feeds, the run orders its
+lines by one merge of two partial orders: the lines the node shares with that
+loop, two or more, as the loop holds them (the loop took that order where it
+left its sources, so the merging run follows the fork), and the lines the node
+takes from an entry as the entry holds them (a bundle keeps its order across a
+section boundary).  A loop riding the run itself holds its sources' lanes
+there, so it already follows the run's order and adds none.  The merged lines
+keep the places they held in the run's order, which also breaks ties.  Orders
+that cycle, or a loop riding a run not yet placed, fail closed.
 
 **Lanes.**  A fan plan's carriers keep their slot, one per line on a run
 (carriers disagreeing on a line's slot along one run fail closed); a line
@@ -1622,7 +1630,9 @@ class _Tracks:
             partial(self.lateral, section_id=section_id),
             SAME_Y_TOLERANCE,
         )
-        riders = self._loop_riders(section_id, node_set, ins, runs, run_of)
+        riders = self._loop_riders(
+            section_id, node_set, ins, runs, run_of, level_run_of
+        )
         return _Section(
             section_id,
             nodes,
@@ -1642,51 +1652,52 @@ class _Tracks:
         ins: Mapping[tuple[str, str], list[str]],
         runs: dict[str, list[str]],
         run_of: dict[str, str],
+        level_run_of: Mapping[str, str],
     ) -> dict[str, list[_Rider]]:
         """Move each loop rider off its own run onto its sources' run, and
         return the riders each run seats."""
         graph = self.graph
-
-        def sources_of(node: str, lid: str) -> tuple[str, ...]:
-            found: set[str] = set()
-            seen: set[str] = set()
-            stack = [node]
-            while stack:
-                at = stack.pop()
-                if not is_bypass_v(at):
-                    found.add(at)
-                elif at not in seen:
-                    seen.add(at)
-                    stack.extend(ins.get((at, lid), []))
-            if len({run_of[n] for n in found}) != 1:
-                raise RuntimeError(
-                    f"bypass helper {node!r} of {section_id!r} takes {lid!r} "
-                    f"from {sorted(found)}, not from one run"
-                )
-            return tuple(sorted(found))
-
-        borne: dict[str, list[_Rider]] = {}
-        for node in sorted(node_set):
-            if not is_bypass_v(node):
-                continue
-            for lid in graph.station_lines(node):
-                sources = sources_of(node, lid)
-                borne.setdefault(node, []).append(_Rider(node, lid, sources))
-                port_id = self._loop_only_exit(section_id, node, lid)
-                if port_id is not None:
-                    borne.setdefault(port_id, []).append(_Rider(port_id, lid, sources))
+        exits = {
+            (node, lid): self._loop_only_exit(section_id, node, lid)
+            for node in sorted(node_set)
+            if is_bypass_v(node)
+            for lid in graph.station_lines(node)
+        }
+        borne = {node for node, _ in exits} | {
+            port_id for port_id in exits.values() if port_id is not None
+        }
+        legs = {key for key, members in runs.items() if set(members) <= borne}
+        straights = {level_run_of[n] for n in node_set if n not in borne}
+        keys_of: dict[str, list[_Rider]] = {}
+        for node, lid in exits:
+            if run_of[node] in legs:
+                sources = self._loop_sources(section_id, node, lid, ins, run_of, legs)
+                keys_of.setdefault(node, []).append(_Rider(node, lid, sources))
         riders: dict[str, list[_Rider]] = {}
         moved: dict[str, str] = {}
-        for node, keys in sorted(borne.items()):
-            source_runs = sorted({run_of[key.sources[0]] for key in keys})
+        for node, keys in sorted(keys_of.items()):
+            source_runs = sorted({run_of[s] for key in keys for s in key.sources})
             if len(source_runs) != 1:
+                if level_run_of[node] in straights:
+                    continue
+                for key in keys:
+                    if len({run_of[s] for s in key.sources}) != 1:
+                        raise RuntimeError(
+                            f"bypass helper {node!r} of {section_id!r} takes "
+                            f"{key.line!r} from {list(key.sources)}, not from one run"
+                        )
                 raise RuntimeError(
                     f"loop rider {node!r} of {section_id!r} carries loops "
                     f"from runs {source_runs}"
                 )
-            if source_runs[0] != run_of[node]:
-                riders.setdefault(source_runs[0], []).extend(keys)
+            seated = riders.setdefault(source_runs[0], [])
+            for key in keys:
+                seated.append(key)
                 moved[node] = source_runs[0]
+                port_id = exits[(node, key.line)]
+                if port_id is not None:
+                    seated.append(_Rider(port_id, key.line, key.sources))
+                    moved[port_id] = source_runs[0]
         for node, source_run in moved.items():
             own = runs[run_of[node]]
             own.remove(node)
@@ -1694,6 +1705,54 @@ class _Tracks:
                 del runs[run_of[node]]
             run_of[node] = source_run
         return riders
+
+    def _loop_sources(
+        self,
+        section_id: str,
+        node: str,
+        lid: str,
+        ins: Mapping[tuple[str, str], list[str]],
+        run_of: Mapping[str, str],
+        legs: set[str],
+    ) -> tuple[str, ...]:
+        """The module docstring's loop sources of leg helper *node* on
+        *lid*."""
+        graph = self.graph
+        found: set[str] = set()
+        seen = {node}
+        stack = [node]
+        while stack:
+            at = stack.pop()
+            lateral = self.lateral(at, section_id)
+            for m in (
+                *(e.source for e in graph.edges_to(at) if e.line_id == lid),
+                *(e.target for e in graph.edges_from(at) if e.line_id == lid),
+            ):
+                if (
+                    m in seen
+                    or m not in run_of
+                    or m in graph.ports
+                    and self.perpendicular(m)
+                    or abs(self.lateral(m, section_id) - lateral) > SAME_Y_TOLERANCE
+                ):
+                    continue
+                seen.add(m)
+                if run_of[m] in legs:
+                    stack.append(m)
+                else:
+                    found.add(m)
+        if found:
+            return tuple(sorted(found))
+        seen = set()
+        stack = [node]
+        while stack:
+            at = stack.pop()
+            if not is_bypass_v(at) or run_of[at] not in legs:
+                found.add(at)
+            elif at not in seen:
+                seen.add(at)
+                stack.extend(ins.get((at, lid), []))
+        return tuple(sorted(found))
 
     def _loop_only_exit(self, section_id: str, node: str, lid: str) -> str | None:
         """The flow-side exit port of *section_id* carrying *lid* alone that
@@ -2077,8 +2136,9 @@ class _Tracks:
     def _loop_led_chains(
         self, sec: _Section, members: Sequence[str]
     ) -> list[tuple[str, list[str]]]:
-        """Per non-helper member feeding a perpendicular exit beside a riding
-        loop, the two or more lines they share in the loop's lane order."""
+        """Per non-helper member feeding a perpendicular exit beside a loop
+        riding another run, the two or more lines they share in the loop's
+        lane order."""
         graph = self.graph
         riding = {rider.node for riders in sec.riders.values() for rider in riders}
         chains: list[tuple[str, list[str]]] = []
@@ -2101,7 +2161,7 @@ class _Tracks:
                     feeds.setdefault(e.source, set()).add(e.line_id)
                 for loop in sorted(riding & (feeds.keys() - {n})):
                     shared = sorted(lines & feeds[loop])
-                    if len(shared) < 2:
+                    if len(shared) < 2 or sec.run_of[loop] == sec.run_of[n]:
                         continue
                     if any((loop, lid) not in self.lanes for lid in shared):
                         raise RuntimeError(
