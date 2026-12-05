@@ -128,7 +128,7 @@ _EXAMPLES = _ROOT / "examples"
 _NEXTFLOW = _ROOT / "tests" / "fixtures" / "nextflow"
 
 
-def content_corpus() -> list[tuple[str, Path, bool]]:
+def content_corpus(*, include_rails: bool = False) -> list[tuple[str, Path, bool]]:
     """``(fixture_id, path, is_nextflow)`` for every ``.mmd`` in the render
     corpus -- the gallery examples, topology/guide fixtures, test fixtures and
     the Nextflow-DAG fixtures (which need ``convert_nextflow_dag`` first).
@@ -136,10 +136,11 @@ def content_corpus() -> list[tuple[str, Path, bool]]:
     Shared by the declarative-property tests (idempotence and purity) so they
     exercise the same fixtures.
 
-    Fixtures with a ``rails`` line-spread section are excluded: a rail section's
-    internal geometry is laid by the rail owner, which the content-placement
-    phases leave alone, so the per-phase idempotence/purity contract those
-    tests assert does not describe it.
+    Fixtures with a ``rails`` line-spread section are excluded unless
+    *include_rails*: a rail section's internal geometry is produced by the
+    self-contained rail pipeline (which overwrites the normal content-placement
+    phases), so the per-phase idempotence/purity contract those tests assert
+    does not apply to it.
     """
 
     def _uses_rails(path: Path) -> bool:
@@ -153,7 +154,7 @@ def content_corpus() -> list[tuple[str, Path, bool]]:
         (_ROOT / "tests" / "fixtures", "tests"),
     ]:
         for p in sorted(d.glob("*.mmd")):
-            if _uses_rails(p):
+            if not include_rails and _uses_rails(p):
                 continue
             items.append((f"{tag}/{p.stem}", p, False))
     for p in sorted(_NEXTFLOW.glob("*.mmd")):
@@ -201,6 +202,31 @@ def corpus_params(
             else pytest.param(entry, marks=marks)
         )
     return params
+
+
+def strict_render_corpus() -> list[tuple[str, Path, bool]]:
+    """The :func:`content_corpus` with its rails maps, plus every other map a
+    routing invariant is held to: the showcase, theme and live examples, the
+    topology test fixtures and two named regression maps.
+
+    This is the corpus ``test_every_corpus_map_renders_strictly`` holds to every
+    Tier-A and Tier-B runtime check, so a map dropped from it loses those checks.
+    """
+    items = content_corpus(include_rails=True)
+    for d, tag in [
+        (_EXAMPLES / "showcase", "showcase"),
+        (_EXAMPLES / "themes", "themes"),
+        (_EXAMPLES / "live", "live"),
+        (_ROOT / "tests" / "fixtures" / "topologies", "tests/topologies"),
+    ]:
+        items.extend((f"{tag}/{p.stem}", p, False) for p in sorted(d.glob("*.mmd")))
+    for rel in (
+        "regressions/stacked_collector_fanin.mmd",
+        "hash_seed_determinism/seed_72.mmd",
+    ):
+        p = _ROOT / "tests" / "fixtures" / rel
+        items.append((f"tests/{rel.removesuffix('.mmd')}", p, False))
+    return items
 
 
 def compute_corpus_layout(path: Path, is_nextflow: bool) -> MetroGraph:

@@ -14,20 +14,13 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 
-import jsonschema
 import pytest
-from conftest import (
-    compute_corpus_layout,
-    content_corpus,
-    corpus_params,
-    parse_and_layout,
-)
+from conftest import parse_and_layout
 
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.live.mapping import stations_for_process
 from nf_metro.manifest import (
     MANIFEST_SCHEMA_VERSION,
-    manifest_schema,
     match_node_ids,
     read_manifest,
 )
@@ -256,17 +249,3 @@ def test_cdata_survives_bracket_sequence() -> None:
     parsed = read_manifest(svg)
     a = next(n for n in parsed["nodes"] if n["id"] == "a")
     assert a["patterns"] == ["FOO]]>BAR"]
-
-
-@pytest.mark.parametrize("fixture_id,path,is_nextflow", corpus_params(content_corpus()))
-def test_corpus_manifest_roundtrips(fixture_id, path, is_nextflow) -> None:
-    """Every gallery/topology fixture renders an SVG whose manifest reads back
-    and whose node ids all appear as data-node-id handles."""
-    graph = compute_corpus_layout(path, is_nextflow)
-    svg = render_svg(graph, DEFAULT_DARK_THEME)
-    manifest = read_manifest(svg)
-    assert manifest is not None
-    jsonschema.validate(manifest, manifest_schema())
-    for node in manifest["nodes"]:
-        assert f'data-node-id="{node["id"]}"' in svg
-        assert node["patterns"] == graph.process_mapping.get(node["id"], [])

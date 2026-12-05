@@ -15,8 +15,9 @@ before the trunk's own corner.
 
 Covers:
 
-* Happy-path: every shipped example and topology fixture routes with every
-  merge feeder connected to its trunk, and terminating on it exactly.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to
+  :func:`check_merge_branches_meet_trunk` on the drawn routes, and
+  ``test_merge_feeders_land_on_trunk_in_gallery`` sweeps the exact-landing check.
 * Targeted: ``genomeassembly_organellar`` (the reported defect) routes its
   ``assemblies`` line as connected strokes reaching ``asmstats``.
 * Targeted: ``merge_feeders_three_columns`` converges three ``report`` feeders
@@ -60,16 +61,6 @@ def _route(path: Path):
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
     return graph, routes, offsets
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_merge_branches_meet_trunk_in_gallery(path: Path) -> None:
-    """Every shipped fixture routes with no merge feeder hanging in open space."""
-    graph, routes, offsets = _route(path)
-    violations = check_merge_branches_meet_trunk(graph, routes, offsets)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 @pytest.mark.parametrize(

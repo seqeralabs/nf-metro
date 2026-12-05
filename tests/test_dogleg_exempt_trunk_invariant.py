@@ -8,9 +8,8 @@ of running as a tight parallel bundle (issue #702).
 
 Covers:
 
-* Happy-path: every gallery example and topology fixture (including
-  ``dogleg_exempt_distinct``, the reported defect) routes without a doglegged
-  trunk crossing the exempt run it bundles with.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
 * Meaningfulness: the checker flags the reported crossing geometry and clears
   the parallel one, so the invariant genuinely encodes the bug.
 """
@@ -34,24 +33,7 @@ from nf_metro.parser.model import Edge
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 EXAMPLE_TOPOLOGIES = EXAMPLES / "topologies"
-FIXTURE_TOPOLOGIES = REPO_ROOT / "tests" / "fixtures" / "topologies"
 CURVE_REPROS = REPO_ROOT / "tests" / "fixtures" / "curve_invariant_repros"
-
-# Named one by one rather than swept: the hash-seed corpus is a hundred fuzz
-# renders, several of which fail unrelated guards, so only the seeds whose
-# dogleg geometry is locked belong here.
-EXTRA_FIXTURES = (
-    REPO_ROOT / "tests" / "fixtures" / "hash_seed_determinism" / "seed_72.mmd",
-)
-
-
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    paths.extend(sorted(EXAMPLES.glob("*.mmd")))
-    paths.extend(sorted(EXAMPLE_TOPOLOGIES.glob("*.mmd")))
-    paths.extend(sorted(FIXTURE_TOPOLOGIES.glob("*.mmd")))
-    paths.extend(EXTRA_FIXTURES)
-    return paths
 
 
 def _route(path: Path):
@@ -60,17 +42,6 @@ def _route(path: Path):
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
     return graph, routes, offsets
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_dogleg_crosses_exempt_trunk_in_gallery(path: Path) -> None:
-    """Every shipped example and topology clears a doglegged trunk to the side
-    that keeps it parallel to the exempt run, never the side that crosses it."""
-    graph, routes, offsets = _route(path)
-    violations = check_no_dogleg_crosses_exempt_trunk(graph, routes, offsets)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 # Geometry lifted from the reported ``dogleg_exempt_distinct`` render: a blue

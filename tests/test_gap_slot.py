@@ -212,19 +212,6 @@ def _route_corpus(fixture):
     return graph, route_edges(graph, station_offsets=offsets)
 
 
-@pytest.mark.parametrize("fixture", CORPUS, ids=[fid for fid, _, _ in CORPUS])
-def test_every_gap_channel_is_declared(fixture):
-    """No non-exempt inter-section leg sits in a gap without a GapSlot.
-
-    The materialization only re-stacks declared legs, so an undeclared in-gap
-    leg would escape concentric placement -- the regression the migration must
-    not allow.
-    """
-    graph, routes = _route_corpus(fixture)
-    violations = check_gap_channels_materialized(graph, routes)
-    assert not violations, "; ".join(v.message() for v in violations[:3])
-
-
 @pytest.mark.parametrize(
     "fixture",
     [f for f in CORPUS if f[0] in {"differentialabundance", "genomeassembly"}],

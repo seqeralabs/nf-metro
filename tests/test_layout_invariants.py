@@ -2481,47 +2481,6 @@ def test_grid_snap_keeps_columns_distinct(fixture):
         assert "position clash" not in str(exc), str(exc)
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION)
-def test_no_collinear_distinct_lines(fixture):
-    """Two different lines must never render exactly on top of each other.
-
-    A bundling/offset defect that collapses co-travelling lines onto one
-    channel draws one stroke over the other.  Uses the final,
-    offset-applied geometry.
-    """
-    from nf_metro.layout.routing.invariants import check_collinear_distinct_lines
-
-    graph = _layout(fixture)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_collinear_distinct_lines(
-        graph, routes, offsets, scopes=("inter",)
-    )
-    assert not violations, "; ".join(v.message() for v in violations)
-
-
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
-def test_no_intra_section_collinear_distinct_lines(fixture):
-    """Two different lines must never render on top of each other *within*
-    a section either.
-
-    The intra-section counterpart to ``test_no_collinear_distinct_lines``:
-    the ``"inter"`` scope only scans inter-section routes, so a defect that
-    collapsed two co-travelling lines onto one channel inside a section body
-    would slip through the ``"intra"`` scope tested here.  Uses the final,
-    offset-applied geometry.
-    """
-    from nf_metro.layout.routing.invariants import check_collinear_distinct_lines
-
-    graph = _layout(fixture)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_collinear_distinct_lines(
-        graph, routes, offsets, scopes=("intra",)
-    )
-    assert not violations, "; ".join(v.message() for v in violations)
-
-
 def test_intra_section_collinear_check_detects_overlay():
     """Meaningfulness guard: the intra-section check fires when two distinct
     lines genuinely coincide on one channel.
@@ -2552,28 +2511,6 @@ def test_intra_section_collinear_check_detects_overlay():
     violations = check_collinear_distinct_lines(graph, routes, {}, scopes=("intra",))
     assert violations, "expected a collinear overlay to be detected"
     assert {violations[0].line_a, violations[0].line_b} == {"red", "blue"}
-
-
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
-def test_no_collinear_distinct_diagonals(fixture):
-    """Two different lines must keep a true perpendicular gap on a diagonal.
-
-    The axis-aligned collinear checks only inspect horizontal/vertical
-    segments, so a fixed-axis per-line offset whose perpendicular component
-    degrades on a diagonal (collapsing a co-travelling bundle into one stroke)
-    slips past them.  This scans the final, offset-applied geometry for
-    distinct-line diagonals that run near-parallel, overlap meaningfully, and
-    stay closer than half an ``OFFSET_STEP`` apart.
-    """
-    from nf_metro.layout.routing.invariants import check_collinear_distinct_lines
-
-    graph = _layout(fixture)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_collinear_distinct_lines(
-        graph, routes, offsets, scopes=("diagonal",)
-    )
-    assert not violations, "; ".join(v.message() for v in violations)
 
 
 def test_diagonal_overlay_check_detects_collapse():
@@ -2769,26 +2706,6 @@ def test_tb_top_entry_clean_drop_hugs_top(fixture):
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
-def test_no_stacked_elbow_graze(fixture):
-    """Two stacked, non-parallel inter-section risers must not graze.
-
-    Two different lines descending one inter-section gap as risers that merely
-    meet at a shared elbow band - a deep descent landing on a port lane that a
-    shallow descent then leaves - are separate corridors, not a parallel
-    bundle.  Packed within ``BUNDLE_TO_BUNDLE_CLEARANCE`` of each other their
-    opposing elbows overlap and the lines graze.  The gap layout must
-    distribute them across the gap width instead.
-    """
-    from nf_metro.layout.routing.invariants import check_stacked_elbow_clearance
-
-    graph = _layout(fixture)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_stacked_elbow_clearance(graph, routes, offsets)
-    assert not violations, "; ".join(v.message() for v in violations)
-
-
 def test_stacked_elbow_check_detects_graze():
     """Meaningfulness guard: the stacked-elbow check fires on a genuine graze.
 
@@ -2906,22 +2823,6 @@ def test_flow_side_junction_reserves_only_the_clearance_its_column_needs(fixture
         f"{jid}: {margin:.0f}px from the wall, own column carries a drop: {own}"
         for jid, margin, own in offenders
     )
-
-
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION)
-def test_perp_entry_feed_not_collinear(fixture):
-    """A TOP/BOTTOM entry port never sits at the Y of the station feeding it.
-
-    The station-as-elbow constraint and the boundary snap hold a perpendicular
-    entry port off the consumer's internal rows, while its feeders are exit
-    ports seated in a vertically-distinct section, so a feed can never be
-    collinear with the port; ``_guard_perp_entry_feed_not_collinear`` locks
-    that out.
-    """
-    from nf_metro.layout.phases.guards import _guard_perp_entry_feed_not_collinear
-
-    graph = _layout(fixture)
-    _guard_perp_entry_feed_not_collinear(graph, "test")
 
 
 def test_perp_entry_feed_collinear_guard_detects():
@@ -6063,28 +5964,6 @@ def test_fold_lr_exit_sections_share_bbox_bottom(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION)
-def test_perp_entry_boundary_no_lateral_reversal(fixture):
-    """A line through a shared TOP/BOTTOM entry port must not reverse its
-    lateral direction at the boundary.
-
-    The inter-section approach and the intra-section drop for the same line
-    must cross the section boundary at one consistent per-line X.  When they
-    disagree the line lands on the port marker, then re-fans off it - a visible
-    S-cusp on the boundary (the ``cross_row_gap_wrap`` feed line entering Merge
-    through ``merge_pt__entry_top``).
-    """
-    from nf_metro.layout.routing.invariants import (
-        check_perp_entry_boundary_consistent,
-    )
-
-    graph = _layout(fixture)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_perp_entry_boundary_consistent(graph, routes)
-    assert not violations, "; ".join(v.message() for v in violations)
-
-
 def test_perp_entry_boundary_check_detects_cusp():
     """Meaningfulness guard: the boundary-consistency check fires when a line's
     approach and drop cross a perp entry port at different X.
@@ -6694,36 +6573,6 @@ def test_no_line_folds_back_over_its_track(fixture):
         f"({ov.src_a}->{ov.tgt_a} vs {ov.src_b}->{ov.tgt_b})"
         for ov in overlaps[:5]
     )
-
-
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION_PLUS_STACK)
-def test_no_artefactual_counter_flow(fixture):
-    """A feed from a row above its target must not dive below the target row
-    and run its long horizontal counter to that row's flow when a clear
-    inter-row gap above the target was free (#484).
-
-    Serpentine rows alternate flow (even LR, odd RL).  A route into a RIGHT
-    entry port from a higher row can run its rightward traverse in the clear
-    band just above the target row, then drop straight into the port from the
-    right.  Diving under the whole target row instead runs that traverse
-    against the row's flow -- artefactual counter-flow caused by the routing
-    picking the wrong channel.  Topological counter-flow (LEFT/TOP/BOTTOM
-    entry wraps, or a dive whose gap-above band is blocked) is exempt; the
-    guard fires only when the with-flow gap above the target was genuinely
-    available yet unused.
-    """
-    from nf_metro.layout.phases.guards import (
-        PhaseInvariantError,
-        _guard_no_artefactual_counter_flow,
-    )
-    from nf_metro.layout.routing import route_edges
-
-    graph = _layout(fixture)
-    routes = route_edges(graph)
-    try:
-        _guard_no_artefactual_counter_flow(graph, fixture, routes=routes)
-    except PhaseInvariantError as exc:
-        pytest.fail(str(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -10172,43 +10021,6 @@ def test_routes_dont_loop_backwards(fixture):
 # Ports must sit on a section bbox edge, and Port/Station registries must
 # agree on the port's coordinates
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
-def test_ports_on_section_boundary(fixture):
-    """Every port station must sit on its section's bbox edge.
-
-    Mirrors the runtime ``_guard_ports_on_boundaries`` check but exercises
-    the full fixture corpus so a regression on any single pipeline trips
-    the test rather than only ``validate=True`` runs.
-    """
-    from nf_metro.layout.constants import GUARD_TOLERANCE
-
-    graph = _layout(fixture)
-    tol = GUARD_TOLERANCE
-
-    offenders: list[str] = []
-    for pid, port in graph.ports.items():
-        st = graph.stations.get(pid)
-        if st is None:
-            continue
-        sec = graph.sections.get(st.section_id or "")
-        if sec is None or sec.bbox_w == 0 or sec.bbox_h == 0:
-            continue
-        on_left = abs(st.x - sec.bbox_x) <= tol
-        on_right = abs(st.x - (sec.bbox_x + sec.bbox_w)) <= tol
-        on_top = abs(st.y - sec.bbox_y) <= tol
-        on_bottom = abs(st.y - (sec.bbox_y + sec.bbox_h)) <= tol
-        if not (on_left or on_right or on_top or on_bottom):
-            offenders.append(
-                f"port {pid!r} (side={port.side.name}) at "
-                f"({st.x:.1f}, {st.y:.1f}) not on any edge of section "
-                f"{st.section_id!r} bbox "
-                f"({sec.bbox_x:.1f}, {sec.bbox_y:.1f}, "
-                f"w={sec.bbox_w:.1f}, h={sec.bbox_h:.1f})"
-            )
-
-    assert not offenders, f"{fixture}: " + "; ".join(offenders[:3])
 
 
 @pytest.mark.parametrize("fixture", ALL_FIXTURES)

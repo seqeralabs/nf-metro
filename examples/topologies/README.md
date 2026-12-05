@@ -311,7 +311,7 @@ A main spine (Prep, Align, Dedup) converges at Merge, which is fed both by the s
 
 ### Cross-Row Gap Wrap
 
-A convergence layout (Ingest, Align, Dedup on row 0; Merge, Report on the return row) where the `feed` line runs from Ingest down to the rightmost return-row section. Tests that the feed wraps via the clear inter-row gap above the return row (then drops straight into the port) rather than diving under the whole return row counter to its flow. Backs `test_no_artefactual_counter_flow`, `test_entry_approach_arrives_from_port_side`, and their guards.
+A convergence layout (Ingest, Align, Dedup on row 0; Merge, Report on the return row) where the `feed` line runs from Ingest down to the rightmost return-row section. Tests that the feed wraps via the clear inter-row gap above the return row (then drops straight into the port) rather than diving under the whole return row counter to its flow. Backs `test_entry_approach_arrives_from_port_side` and `_guard_no_artefactual_counter_flow`.
 
 ### Stacked LR Serpentine
 
