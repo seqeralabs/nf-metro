@@ -9,11 +9,14 @@ from nf_metro.layout.auto_layout import (
     _adjust_explicit_tb_sections,
     _assign_grid_positions,
     _build_section_dag,
+    _check_grid_cells_unshared,
     _compute_fold_exit_side,
+    _grid_occupants,
     _infer_directions,
     _infer_port_sides,
     infer_section_layout,
 )
+from nf_metro.layout.phases.guards import PhaseInvariantError
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import (
     Edge,
@@ -243,31 +246,30 @@ def test_grid_preserves_explicit_overrides():
 
 
 def _sections_mmd(
-    pins: list[str], section_ids: str, links: list[tuple[str, str]]
+    pins: list[str],
+    section_ids: str,
+    links: list[tuple[str, str]],
+    long_section: str = "",
 ) -> str:
-    """Two-station LR sections; ``links`` joins section ``a``'s tail to ``b``'s head."""
+    """LR sections of two stations (eight for ``long_section``); each link
+    joins one section's last station to the next section's first."""
+    size = {sid: 8 if sid == long_section else 2 for sid in section_ids}
     lines = ["%%metro line: l0 | L0 | #e6194b"]
     lines += [f"%%metro grid: {pin}" for pin in pins]
     lines.append("graph LR")
     for sid in section_ids:
-        lines += [
-            f"    subgraph {sid} [{sid.upper()}]",
-            f"        {sid}1[{sid}1]",
-            f"        {sid}2[{sid}2]",
-            f"        {sid}1 -->|l0| {sid}2",
-            "    end",
-        ]
-    lines += [f"    {src}2 -->|l0| {tgt}1" for src, tgt in links]
+        lines.append(f"    subgraph {sid} [{sid.upper()}]")
+        lines += [f"        {sid}{i}[{sid}{i}]" for i in range(1, size[sid] + 1)]
+        lines += [f"        {sid}{i} -->|l0| {sid}{i + 1}" for i in range(1, size[sid])]
+        lines.append("    end")
+    lines += [f"    {src}{size[src]} -->|l0| {tgt}1" for src, tgt in links]
     return "\n".join(lines) + "\n"
 
 
-def _cell_occupants(graph: MetroGraph) -> dict[tuple[int, int], set[str]]:
-    occupants: dict[tuple[int, int], set[str]] = {}
-    for sid, (col, row, rspan, cspan) in graph.grid_overrides.items():
-        for c in range(col, col + cspan):
-            for r in range(row, row + rspan):
-                occupants.setdefault((c, r), set()).add(sid)
-    return occupants
+def _assert_cells_unshared(graph: MetroGraph) -> None:
+    shared = {cell: s for cell, s in _grid_occupants(graph).items() if len(s) > 1}
+    assert not shared
+    assert all(col >= 0 for col, *_ in graph.grid_overrides.values())
 
 
 _CONVERGENCE_LINKS = [
@@ -281,27 +283,42 @@ _CONVERGENCE_LINKS = [
 
 
 @pytest.mark.parametrize(
-    ("pins", "section_ids", "links"),
+    ("pins", "section_ids", "links", "long_section"),
     [
-        pytest.param(["b | 1,0"], "abc", [("a", "c")], id="packed-band"),
+        pytest.param(["b | 1,0"], "abc", [("a", "c")], "", id="packed-band"),
         pytest.param(
-            ["x | 1,0"], "abcdefx", _CONVERGENCE_LINKS, id="convergence-spine"
+            ["x | 1,0"], "abcdefx", _CONVERGENCE_LINKS, "", id="convergence-spine"
         ),
         pytest.param(
-            ["x | 1,1"], "abcdefx", _CONVERGENCE_LINKS, id="convergence-stack"
+            ["x | 1,1"], "abcdefx", _CONVERGENCE_LINKS, "", id="convergence-stack"
+        ),
+        pytest.param(
+            ["x | 0,2", "y | 1,2"],
+            "abcdefxy",
+            _CONVERGENCE_LINKS,
+            "",
+            id="convergence-return-row-left-pins",
+        ),
+        pytest.param(
+            ["x | 2,2", "y | 1,2"],
+            "abcdefxy",
+            _CONVERGENCE_LINKS,
+            "",
+            id="convergence-return-row-straddled-pins",
+        ),
+        pytest.param(
+            ["x | 0,2"],
+            "abcdefx",
+            _CONVERGENCE_LINKS,
+            "e",
+            id="convergence-colspan-toward-pin",
         ),
     ],
 )
-def test_auto_sections_avoid_pinned_cells(pins, section_ids, links):
+def test_auto_sections_avoid_pinned_cells(pins, section_ids, links, long_section):
     """An auto-placed section never lands on a cell an explicit grid pin holds."""
-    graph = parse_metro_mermaid(_sections_mmd(pins, section_ids, links))
-
-    for pin in pins:
-        sid, coords = (part.strip() for part in pin.split("|"))
-        col, row = (int(v) for v in coords.split(","))
-        assert graph.grid_overrides[sid][:2] == (col, row)
-    shared = {cell: s for cell, s in _cell_occupants(graph).items() if len(s) > 1}
-    assert not shared
+    mmd = _sections_mmd(pins, section_ids, links, long_section)
+    _assert_cells_unshared(parse_metro_mermaid(mmd))
 
 
 def test_convergence_return_row_keeps_pinned_member():
@@ -310,13 +327,53 @@ def test_convergence_return_row_keeps_pinned_member():
     graph = parse_metro_mermaid(mmd)
 
     assert graph.grid_overrides["e"] == (0, 3, 1, 1)
-    assert all(len(s) == 1 for s in _cell_occupants(graph).values())
+    _assert_cells_unshared(graph)
+
+
+@pytest.mark.parametrize("pin", [(0, 1), (1, 1), (2, 1), (1, 2)])
+def test_serpentine_return_row_seats_around_pins(pin):
+    """Pins on a folded chain's return rows keep their cells.
+
+    The chain folds at two station columns, so its return row runs left past
+    column 0 and the serpentine starts right of the origin to fit it.
+    """
+    ids = [f"s{i}" for i in range(7)]
+    links = [(f"{a}_s1", a, f"{b}_s1", b, "main") for a, b in zip(ids, ids[1:])]
+    graph = _make_graph_with_sections([*ids, "pin"], links)
+    graph.grid_overrides["pin"] = (*pin, 1, 1)
+    successors, predecessors, _ = _build_section_dag(graph)
+    _assign_grid_positions(graph, successors, predecessors, max_station_columns=2)
+
+    assert graph.grid_overrides["pin"] == (*pin, 1, 1)
+    _assert_cells_unshared(graph)
+
+
+def test_below_fold_drop_declines_pinned_cell():
+    """A fold's successor seats on the return row when a pin holds the cell
+    below the fold bridge."""
+    graph = _make_graph_with_sections(
+        ["sec1", "sec2a", "sec2b", "sec3", "sec4", "sec5", "pin"],
+        [
+            ("sec1_s1", "sec1", "sec2a_s1", "sec2a", "main"),
+            ("sec1_s1", "sec1", "sec2b_s1", "sec2b", "main"),
+            ("sec2a_s1", "sec2a", "sec3_s1", "sec3", "main"),
+            ("sec2b_s1", "sec2b", "sec3_s1", "sec3", "main"),
+            ("sec3_s1", "sec3", "sec4_s1", "sec4", "main"),
+            ("sec4_s1", "sec4", "sec5_s1", "sec5", "main"),
+        ],
+    )
+    graph.grid_overrides["pin"] = (2, 2, 1, 1)
+    successors, predecessors, _ = _build_section_dag(graph)
+    fold_sections, below_fold, _ = _assign_grid_positions(
+        graph, successors, predecessors, max_station_columns=2
+    )
+
+    assert fold_sections == {"sec3"}
+    assert "sec4" not in below_fold
+    _assert_cells_unshared(graph)
 
 
 def test_shared_grid_cell_outside_pack_fails_closed():
-    from nf_metro.layout.auto_layout import _check_grid_cells_unshared
-    from nf_metro.layout.phases.guards import PhaseInvariantError
-
     graph = _make_graph_with_sections(["a", "b", "c"], [])
     graph.grid_overrides.update(
         {"a": (0, 0, 1, 1), "b": (1, 0, 1, 1), "c": (0, 0, 1, 2)}

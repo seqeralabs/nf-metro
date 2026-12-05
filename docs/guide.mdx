@@ -66,7 +66,8 @@ It also creates port connections at section boundaries, and junction stations wh
 ### Pack sections into a shared column
 
 When you place sections by hand with `%%metro grid: <section> | <col>,<row>`, each cell normally holds one section.
-Sections you leave unpinned take the free cells around your pins, and two sections in one cell outside a pack is an error.
+Unpinned sections take the free cells around your pins.
+Two sections in one cell outside a pack is an error.
 Every cell in a column is as wide as the column's widest section.
 To pack two short sections into the horizontal space a single wide section would take, name several comma-separated sections in one cell:
 
