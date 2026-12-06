@@ -344,8 +344,8 @@ A single-row long-read variant-calling map. The annotation section carries only 
 The 243 fixtures below are targeted regression guards: each was added to pin a
 specific routing or layout fix and is not individually gallery-illustrated.
 They participate in the full topology validation suite (`pytest
-tests/test_topology_validation.py`) alongside the illustrated fixtures
-above.
+tests/test_corpus_sweep.py --corpus-check test_topology_validation`) alongside
+the illustrated fixtures above.
 
 Entries are grouped by the theme each guard belongs to; a fixture that carries
 an issue number in its own header or in the commit that added it cites that

@@ -102,7 +102,7 @@ You need no wiring, because the suite picks up every file in the directory autom
 
 1. Write a minimal `.mmd` that exercises the topology.
 2. Save it in `examples/topologies/`.
-3. Run `pytest tests/test_topology_validation.py` to confirm it passes (or fails, if you are pinning a known issue).
+3. Run `pytest tests/test_corpus_sweep.py -k <name>` to run every corpus check on it and confirm it passes (or fails, if you are pinning a known issue).
 
 </Steps>
 
