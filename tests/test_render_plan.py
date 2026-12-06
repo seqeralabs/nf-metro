@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, fields
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -13,8 +14,9 @@ from nf_metro.manifest import read_manifest
 from nf_metro.parser.model import MetroGraph
 from nf_metro.render.html import emit_render_plan_html
 from nf_metro.render.plan import (
+    FrozenMap,
+    FrozenRecord,
     RenderPlan,
-    contains_mutable_model_reference,
     thaw_render_value,
 )
 from nf_metro.render.svg import (
@@ -25,6 +27,32 @@ from nf_metro.render.svg import (
 )
 
 ROOT = Path(__file__).parents[1]
+
+
+def contains_mutable_model_reference(value: Any) -> bool:
+    """Return whether a value contains a mutable parser or layout object."""
+    from nf_metro.layout.routing.common import RoutedPath
+    from nf_metro.parser.model import Edge, Port, Section, Station
+
+    model_types = (MetroGraph, Station, Section, Edge, Port, RoutedPath)
+    if isinstance(value, model_types):
+        return True
+    if isinstance(value, FrozenMap):
+        return any(
+            contains_mutable_model_reference(key)
+            or contains_mutable_model_reference(item)
+            for key, item in value.entries
+        )
+    if isinstance(value, FrozenRecord):
+        return contains_mutable_model_reference(value.values)
+    if isinstance(value, RenderPlan):
+        return any(
+            contains_mutable_model_reference(getattr(value, field.name))
+            for field in fields(value)
+        )
+    if isinstance(value, tuple | frozenset):
+        return any(contains_mutable_model_reference(item) for item in value)
+    return False
 
 
 def _plan(path: str) -> tuple[MetroGraph, RenderPlan]:
