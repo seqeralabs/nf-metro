@@ -16,8 +16,7 @@ from pathlib import Path
 import networkx as nx
 import pytest
 from conftest import ROUTE_EMISSION_ABORT_FIXTURES
-from corpus_observed import corpus_observed
-from corpus_sweep import corpus_check
+from corpus_sweep import corpus_check, corpus_observed
 from layout_metrics import compute_metrics
 
 import nf_metro.layout.routing.inter_section_handlers as inter_section_handlers

@@ -7,8 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from corpus_observed import corpus_observed
-from corpus_sweep import corpus_check
+from corpus_sweep import corpus_check, corpus_observed
 
 import nf_metro.layout.routing.convergences as convergence_routing
 from nf_metro.api import prepare_graph, render_string

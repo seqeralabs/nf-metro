@@ -27,10 +27,13 @@ from typing import Any, TypeVar
 import pytest
 from conftest import compute_corpus_layout
 
+from nf_metro.api import prepare_graph
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.route_plan import RouteObservation
 from nf_metro.layout.routing import (
     RoutedPath,
     compute_station_offsets,
+    observe_route_edges,
     route_edges,
     route_edges_centred,
 )
@@ -337,3 +340,14 @@ def corpus_routed_columns(path: Path, max_station_columns: int) -> Routed:
     graph = corpus_layout_columns(path, max_station_columns)
     offsets = compute_station_offsets(graph)
     return graph, route_edges(graph, station_offsets=offsets), offsets
+
+
+@per_map_cache
+def corpus_observed(
+    path: Path,
+) -> tuple[MetroGraph, dict[tuple[str, str], float], RouteObservation]:
+    """``(graph, offsets, observation)`` of the map at *path*, prepared as the
+    public API prepares it and routed once by :func:`observe_route_edges`."""
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    offsets = compute_station_offsets(graph)
+    return graph, offsets, observe_route_edges(graph, station_offsets=offsets)
