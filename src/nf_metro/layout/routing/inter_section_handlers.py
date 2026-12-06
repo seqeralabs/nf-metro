@@ -149,6 +149,8 @@ from nf_metro.layout.routing.normalize import (
     _h_segment_crosses_other_section,
     _restack_channel,
     _VChannel,
+    restacked_corner_radius,
+    restacked_lead_start,
 )
 from nf_metro.layout.routing.offsets import _recorded_approach as _recorded_side
 from nf_metro.layout.routing.perp import (
@@ -613,6 +615,17 @@ class _InterFacts:
         )
 
     @property
+    def is_left_fed_junction(self) -> bool:
+        """A fan-out junction whose branches leave on its feeding LEFT exit's
+        side.
+
+        Every LEFT-entry-family leaf but the LEFT-exit drop leads out
+        rightward, so such a branch reaching a LEFT entry to its west would run
+        back through the section its exit leaves.
+        """
+        return self.is_left_fed and not self.is_left_exit
+
+    @property
     def is_serpentine_left_exit_left_entry(self) -> bool:
         """LEFT exit dropping into a LEFT entry stacked in the same column."""
         return (
@@ -809,7 +822,7 @@ def _bypass_route_kind(f: _InterFacts) -> _BypassRoute:
             f.sx, f.tx, f.ty, exclude
         ):
             return _BypassRoute.L_SHAPE
-        if f.left_entry_from_right:
+        if f.left_entry_from_right and not f.is_left_fed_junction:
             # Entry-Y blocked: return through the clear inter-row gap as a
             # concentric serpentine wrap.  The below-row U dive cannot fan a
             # bundle leaving a shared exit port (collinear lead-out) and
@@ -1511,7 +1524,12 @@ def _route_left_entry_corridor(f: _InterFacts) -> RoutedPath | None:
 
 def _takes_left_entry_corridor(f: _InterFacts) -> bool:
     """Whether the route reaches the corridor leaf of the LEFT-entry family."""
-    direct = f.entry_side is PortSide.LEFT and f.dx < 0 and f.cross_row
+    direct = (
+        f.entry_side is PortSide.LEFT
+        and f.dx < 0
+        and f.cross_row
+        and not f.is_left_fed_junction
+    )
     bypass = f.needs_bypass and f.bypass_route is _BypassRoute.LEFT_ENTRY_FAMILY
     return (direct or bypass) and _left_entry_route_kind(f) is _LeftEntryRoute.CORRIDOR
 
@@ -2228,6 +2246,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
             and f.dx < 0
             and f.cross_row
             and not f.is_serpentine_left_exit_left_entry
+            and not f.is_left_fed_junction
         ),
         _route_left_entry_family,
     ),
@@ -4260,6 +4279,36 @@ def seated_left_exit_under_target_descent(
     assert geometry.seam.axis_coordinate is not None
     return geometry.seam.axis_coordinate + seat_bundle_in_claimed_bands(
         ctx.reserved_bands, list(geometry.lane_columns), rank=BYPASS_DESCENT_RANK
+    )
+
+
+def seated_left_exit_under_target_seam(
+    geometry: _LeftExitUnderTargetLoop, ctx: _RoutingCtx
+) -> _SourceSeam:
+    """The seam this loop opens on once the reservation seats its descent.
+
+    Seating re-stacks the descent, whose first corner then takes its concentric
+    radius, and stretches a lead-in too short for that corner back from the
+    port; the run launches from wherever that leaves its start.
+    """
+    seam = geometry.seam
+    assert seam.axis_coordinate is not None and seam.launch_coordinate is not None
+    axis = seated_left_exit_under_target_descent(geometry, ctx)
+    columns = sorted({column for _key, column in geometry.lane_columns})
+    lead_y = geometry.centreline[0][1]
+    _dx, radius = restacked_corner_radius(
+        (seam.launch_coordinate, lead_y),
+        (axis, lead_y),
+        (axis, geometry.channel_y),
+        columns.index(seam.axis_coordinate),
+        len(columns),
+        ctx.offset_step,
+        ctx.curve_radius,
+    )
+    return replace(
+        seam,
+        axis_coordinate=axis,
+        launch_coordinate=restacked_lead_start(seam.launch_coordinate, axis, radius),
     )
 
 

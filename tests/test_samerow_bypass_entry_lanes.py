@@ -23,14 +23,17 @@ from pathlib import Path
 
 import pytest
 
+import nf_metro.layout.routing.inter_section_handlers as inter_handlers
 from nf_metro.api import prepare_graph
-from nf_metro.layout.constants import SAME_Y_TOLERANCE
+from nf_metro.layout.constants import CURVE_RADIUS, DIAGONAL_RUN, SAME_Y_TOLERANCE
 from nf_metro.layout.geometry import segment_intersects_bbox
 from nf_metro.layout.phases._common import (
     iter_corridor_fed_solo_entries,
     iter_flat_seam_solo_entries,
 )
+from nf_metro.layout.route_plan import ExitTurnDisposition, RouteFamilyId
 from nf_metro.layout.routing import compute_station_offsets
+from nf_metro.layout.routing.context import _build_routing_context
 from nf_metro.layout.routing.invariants import (
     check_convergence_shallow_feeder_concentric,
 )
@@ -349,12 +352,20 @@ LEVEL_RETURN_HOP_MMD = LEVEL_RETURN_MMD.replace(
 )
 
 
+LEVEL_RETURN_BELOW_MMD = LEVEL_RETURN_MMD.replace(
+    "%%metro grid: sec1 | 0,1", "%%metro grid: sec1 | 1,1"
+)
+
+
 @pytest.mark.parametrize(
-    "text", (LEVEL_RETURN_MMD, LEVEL_RETURN_HOP_MMD), ids=("adjacent", "hop")
+    "text",
+    (LEVEL_RETURN_MMD, LEVEL_RETURN_HOP_MMD, LEVEL_RETURN_BELOW_MMD),
+    ids=("adjacent", "hop", "below"),
 )
 def test_a_feeder_past_the_far_side_port_loops_round_its_section(text: str) -> None:
     """A junction east of ``sec2``, fed by ``sec0``'s LEFT exit, feeds
-    ``sec2``'s far-side LEFT entry, with or without a section between them.
+    ``sec2``'s far-side LEFT entry, with or without a section between them,
+    and ``sec1``'s LEFT entry a row down, west of ``sec2`` or under it.
 
     The junction's branches leave westward like the exit feeding them, so
     ``l0`` loops round below ``sec2``, rises outside its left edge and turns
@@ -390,6 +401,118 @@ def test_a_feeder_past_the_far_side_port_loops_round_its_section(text: str) -> N
     assert not crossing, crossing
     (*_, (rise_x, _rise_y), (port_x, _port_y)) = branches[(port_id, "l0")]
     assert rise_x < port_x - _TOL
+
+
+SINK_BELOW_MMD = (TOPOLOGIES / "left_exit_sink_below.mmd").read_text()
+SINK_BELOW_HOP_MMD = SINK_BELOW_MMD.replace(
+    "%%metro grid: sink | 1,1", "%%metro grid: sink | 0,1"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "target", "family"),
+    (
+        (
+            LEVEL_RETURN_MMD,
+            "sec1__entry_left",
+            RouteFamilyId.BYPASS_LEFT_EXIT_AROUND_BELOW,
+        ),
+        (
+            LEVEL_RETURN_HOP_MMD,
+            "sec1__entry_left",
+            RouteFamilyId.BYPASS_LEFT_EXIT_AROUND_BELOW,
+        ),
+        (
+            LEVEL_RETURN_BELOW_MMD,
+            "sec1__entry_left",
+            RouteFamilyId.LEFT_EXIT_FAR_SIDE_WRAP,
+        ),
+        (SINK_BELOW_MMD, "sink__entry_left", RouteFamilyId.LEFT_ENTRY_WRAP),
+        (SINK_BELOW_HOP_MMD, "sink__entry_left", RouteFamilyId.BYPASS_LEFT_ENTRY),
+    ),
+    ids=("junction", "junction-hop", "junction-below", "exit", "exit-hop"),
+)
+def test_a_left_fed_feed_to_a_lower_left_entry_leads_out_westward(
+    text: str, target: str, family: RouteFamilyId
+) -> None:
+    """A feed leaving westward into a LEFT entry a row down and to the west
+    opens westward.
+
+    A fan-out junction's branch leaves on the side of the LEFT exit feeding it,
+    so it takes the loop round below the target: the LEFT-entry family's other
+    leaves lead out eastward, back through the section that exit leaves.  A
+    LEFT exit keeps the family, whose drop leads out westward.
+    """
+    graph = prepare_graph(text)
+    ctx = _build_routing_context(
+        graph, DIAGONAL_RUN, CURVE_RADIUS, compute_station_offsets(graph)
+    )
+    (edge,) = [edge for edge in graph.edges if edge.target == target]
+    assert (
+        inter_handlers.classify_inter_section_family(
+            edge, *graph.edge_endpoints(edge), ctx
+        )
+        is family
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        LEVEL_RETURN_MMD,
+        LEVEL_RETURN_HOP_MMD,
+        LEVEL_RETURN_BELOW_MMD,
+        (TOPOLOGIES / "bypass_leftward_far_side_entry.mmd").read_text(),
+        (TOPOLOGIES / "bypass_left_entry_from_right.mmd").read_text(),
+        (TOPOLOGIES / "samerow_left_exit_far_left_entry.mmd").read_text(),
+    ),
+    ids=("adjacent", "hop", "below", "leftward-far-side", "from-right", "same-row"),
+)
+def test_a_planned_loop_round_below_opens_where_its_plan_launches_it(
+    text: str,
+) -> None:
+    """Every planned loop round below a far-side LEFT entry leaves its source
+    at the launch its plan states, with room for the corner it turns.
+
+    Seating the descent in its reserved band stretches the lead-in so the first
+    corner keeps its concentric radius, which moves where the run starts.
+    """
+    seated: list[tuple[tuple[str, str, str], float, float, float, float]] = []
+    original = inter_handlers._seat_left_exit_under_target_descent
+
+    def record(route, edge, geometry, ctx):  # noqa: ANN001, ANN202
+        original(route, edge, geometry, ctx)
+        membership = ctx.exit_turns and ctx.exit_turns.membership_for_edge(edge)
+        if (
+            membership
+            and membership.plan.disposition is ExitTurnDisposition.PLANNED
+            and membership.assignment is not None
+            and route.curve_radii
+        ):
+            seated.append(
+                (
+                    (edge.source, edge.target, edge.line_id),
+                    route.points[0][0],
+                    membership.assignment.launch_coordinate,
+                    membership.assignment.minimum_runway,
+                    route.curve_radii[0],
+                )
+            )
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(inter_handlers, "_seat_left_exit_under_target_descent", record)
+        graph = prepare_graph(text)
+        build_render_plan(graph, resolve_theme(graph, "light"))
+
+    mismatched = [
+        entry
+        for entry in seated
+        if entry[2] is None
+        or abs(entry[1] - entry[2]) > _TOL
+        or entry[3] is None
+        or entry[3] < entry[4] - _TOL
+    ]
+    assert not mismatched, mismatched
 
 
 def test_partial_section_is_not_levelled_against_a_u_turn_hand_over() -> None:

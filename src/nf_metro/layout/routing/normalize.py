@@ -6337,16 +6337,9 @@ def _restack_channel(
         if not 0 <= radius_idx < len(rp.curve_radii):
             continue
         prev, corner, nxt = pts[radius_idx : radius_idx + 3]
-        if abs(corner[0] - prev[0]) > COORD_TOLERANCE:
-            ux = -1.0 if corner[0] > prev[0] else 1.0
-        else:
-            ux = 1.0 if nxt[0] > corner[0] else -1.0
-        inner_rank = n - 1 if ux > 0 else 0
-        dx = (i - inner_rank) * step
+        dx, radius = restacked_corner_radius(prev, corner, nxt, i, n, step, base_radius)
         rp.record_concentric_corner(radius_idx, dx, base_radius)
-        rp.curve_radii[radius_idx] = concentric_corner_radius_at(
-            prev, corner, nxt, dx, base_radius
-        )
+        rp.curve_radii[radius_idx] = radius
     r_first = rp.curve_radii[k - 1] if 0 <= k - 1 < len(rp.curve_radii) else base_radius
 
     # Unclamp the source-side fan lead-in.  When this channel's lead-in is the
@@ -6359,10 +6352,35 @@ def _restack_channel(
     if k == 1:
         lx, ly = pts[0]
         if abs(ly - pts[1][1]) < COORD_TOLERANCE:
-            if lx <= new_x:  # lead approaches from the left (R-going fan)
-                pts[0] = (min(lx, new_x - r_first), ly)
-            else:  # lead approaches from the right (L-going fan)
-                pts[0] = (max(lx, new_x + r_first), ly)
+            pts[0] = (restacked_lead_start(lx, new_x, r_first), ly)
+
+
+def restacked_corner_radius(
+    prev: tuple[float, float],
+    corner: tuple[float, float],
+    nxt: tuple[float, float],
+    i: int,
+    n: int,
+    step: float,
+    base_radius: float,
+) -> tuple[float, float]:
+    """Signed displacement and concentric radius of line *i* of an *n*-line
+    bundle, ordered left-to-right, turning at a re-stacked channel's *corner*."""
+    if abs(corner[0] - prev[0]) > COORD_TOLERANCE:
+        ux = -1.0 if corner[0] > prev[0] else 1.0
+    else:
+        ux = 1.0 if nxt[0] > corner[0] else -1.0
+    inner_rank = n - 1 if ux > 0 else 0
+    dx = (i - inner_rank) * step
+    return dx, concentric_corner_radius_at(prev, corner, nxt, dx, base_radius)
+
+
+def restacked_lead_start(lead_x: float, channel_x: float, radius: float) -> float:
+    """Where a lead-in onto a re-stacked channel starts so its first corner
+    fits *radius*: the lead keeps its own start unless that is too close."""
+    if lead_x <= channel_x:
+        return min(lead_x, channel_x - radius)
+    return max(lead_x, channel_x + radius)
 
 
 def _gap_channel_base(

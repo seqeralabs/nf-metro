@@ -122,7 +122,7 @@ from nf_metro.layout.routing.inter_section_handlers import (
     packed_cell_handoff_carrier,
     perp_exit_farside_entry_wrap_geometry,
     seated_bypass_descent,
-    seated_left_exit_under_target_descent,
+    seated_left_exit_under_target_seam,
     u_bypass_descent_geometry,
 )
 from nf_metro.layout.routing.normalize import (
@@ -1403,11 +1403,9 @@ def _left_exit_around_below_turn_requirement(
     facts: _InterFacts,
 ) -> _SourceTurnRequirement:
     """The turn a LEFT exit looping under a far-side LEFT entry opens with."""
-    geometry = left_exit_around_below_geometry(facts)
     return _SourceTurnRequirement.from_seam(
-        replace(
-            geometry.seam,
-            axis_coordinate=seated_left_exit_under_target_descent(geometry, facts.ctx),
+        seated_left_exit_under_target_seam(
+            left_exit_around_below_geometry(facts), facts.ctx
         )
     )
 
