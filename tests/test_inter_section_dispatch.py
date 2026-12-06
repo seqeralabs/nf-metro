@@ -35,7 +35,12 @@ _INTER_HANDLER_RAW_QUERY_LIMIT = 29
 _ROUTING_RAW_QUERY_LIMIT = 62
 
 
-def _route_corpus(before_fixture: Callable[[str], None] | None = None) -> None:
+def _route_corpus(
+    before_fixture: Callable[[str], None] | None = None,
+    until: Callable[[], bool] | None = None,
+) -> None:
+    """Lay out and route each corpus fixture in order, stopping early once
+    *until* holds."""
     fixtures = sorted(
         glob.glob(str(_ROOT / "examples/topologies/*.mmd"))
         + glob.glob(str(_ROOT / "examples/*.mmd"))
@@ -47,6 +52,8 @@ def _route_corpus(before_fixture: Callable[[str], None] | None = None) -> None:
         graph = parse_metro_mermaid_file(Path(path))
         compute_layout(graph)
         route_edges(graph, station_offsets=compute_station_offsets(graph))
+        if until is not None and until():
+            return
 
 
 def test_inter_facts_owns_raw_section_queries() -> None:
@@ -528,7 +535,8 @@ def test_corpus_keeps_rules_reachable(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every rule the corpus exercises stays reachable through the table.
 
     Catches a claim edit that makes a live rule unreachable across the corpus,
-    the gap a synthetic case cannot see.
+    the gap a synthetic case cannot see.  Routing stops once every covered rule
+    has matched, so a failure has walked the whole corpus.
     """
     counts: Counter[str] = Counter()
     original = H._match_inter_section_rule
@@ -540,7 +548,7 @@ def test_corpus_keeps_rules_reachable(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(H, "_match_inter_section_rule", recording)
 
-    _route_corpus()
+    _route_corpus(until=lambda: all(counts[name] for name in _CORPUS_COVERED))
 
     missing = sorted(name for name in _CORPUS_COVERED if counts[name] == 0)
     assert not missing, f"rules no longer reachable via the corpus: {missing}"
