@@ -205,10 +205,7 @@ def test_lanes_turning_together_seat_in_their_corner_order(
             "cohort_region_floor_lift.mmd",
             marks=pytest.mark.xfail(
                 strict=True,
-                reason=(
-                    "#2094 Part A follow-up step: "
-                    "bottom-entry channel side and channel lane order (B)"
-                ),
+                reason="bottom-entry channel side and channel lane order",
             ),
         ),
         "cohort_region_exit_riser.mmd",

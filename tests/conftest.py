@@ -167,7 +167,7 @@ def content_corpus(*, include_rails: bool = False) -> list[tuple[str, Path, bool
 # gallery render.
 KNOWN_FINAL_GUARD_ABORTS: dict[str, str] = {
     "tests/co_column_feeders_shared_diagonal_bt": (
-        "#1792: _guard_fan_merge_no_partition_crossing (l2/l0 cross at s0n0) "
+        "_guard_fan_merge_no_partition_crossing (l2/l0 cross at s0n0) "
         "fires; the defect is intrinsic to the test-only BT co-column witness"
     ),
 }
@@ -372,10 +372,9 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
         pytest.mark.xfail(
             raises=_exit_turn_error(),
             strict=True,
-            reason="ruling P (aborts on main too): #2094 line 7et (exit-turn "
-            "planner reads the record; planned != drawn at the straight "
-            "continuation): straight continuation changed source lane at sec0's "
-            "TOP exit, ahead of the tracked curve defects #2121, #2151",
+            reason="the exit-turn planner reads the record, and planned differs "
+            "from drawn at the straight continuation: straight continuation "
+            "changed source lane at sec0's TOP exit, ahead of two curve defects",
         )
     ),
     "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": (
@@ -394,7 +393,7 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
 # Fixtures whose routing aborts before any render, keyed by path from the repo
 # root: bypass nesting lifts a leg its member geometry plan owns, so
 # validate_member_geometry_emission rejects the second owner of that coordinate
-# (#1756). test_route_plan.py pins each abort.
+# test_route_plan.py pins each abort.
 ROUTE_EMISSION_ABORT_FIXTURES = frozenset(
     {
         "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd",

@@ -39,7 +39,7 @@ SHARED_TRUNKS = (
         marks=pytest.mark.xfail(
             strict=True,
             reason=(
-                "#2094: l1's feed from sec2's top exit to sec4 descends through sec3 "
+                "l1's feed from sec2's top exit to sec4 descends through sec3 "
                 "after its trunk is laid, which stretches that trunk over sec3's "
                 "own l1 trunk to sec5 on another lane"
             ),

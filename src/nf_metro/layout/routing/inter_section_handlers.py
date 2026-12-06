@@ -5551,7 +5551,7 @@ def _entry_wrap_riser_x(
     grid row on the other side of the target (lower for TOP, higher for
     BOTTOM), the inter-row channel lies on the wrong side of the target, and a
     straight run into the port would plough through the box interior, striking
-    the interior station and its label (#1522).  The leg instead carries past
+    the interior station and its label.  The leg instead carries past
     one vertical side of the box, crosses to the channel at *channel_y* beyond
     the port's own edge, then comes back into the port.
 

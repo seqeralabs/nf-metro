@@ -1728,8 +1728,8 @@ def test_a_left_exit_drop_is_built_on_the_column_it_is_drawn_on() -> None:
 def test_a_seated_u_bypass_descent_opens_where_its_plan_launches_it(
     closer: float,
 ) -> None:
-    """Every planned U-bypass descent leaves its source at the launch its plan
-    states, however close to the source its seat lands.
+    """A U-bypass descent seat moved toward its junction opens where its plan
+    launches it.
 
     ``riboseq_metro`` seats one junction's descent exactly a corner radius
     from the junction; *closer* moves that seat toward the junction so its

@@ -300,7 +300,7 @@ def _cross_offsets_at(points: list[Point], y: float) -> list[float]:
 _HALF_TRACK_FORK = pytest.mark.xfail(
     strict=True,
     reason=(
-        "#2140: BT half-track fork. A vertical section's no-trunk bypass fan "
+        "BT half-track fork. A vertical section's no-trunk bypass fan "
         "seats its real member half a lane off the feeder, and the request "
         "whose leg starts at the entry port, aligned later, is drawn through "
         "the skipped station with no loop"

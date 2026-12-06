@@ -1,4 +1,4 @@
-"""A carrier station's marker spans every line it serves (#1833).
+"""A carrier station's marker spans every line it serves.
 
 A pill covers each line that stops at the station, so a carrier whose lead-in
 is a separately-originating bundle member keeps that member under its marker.

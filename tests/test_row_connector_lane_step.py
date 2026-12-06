@@ -148,9 +148,8 @@ def test_row_connector_keeps_a_runway_either_side_of_the_diagonal(
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "#2094 Part A follow-up step: sec0's TOP-exit fork stands outside its "
-        "section and both branches loop over the top into sec1 instead of handing "
-        "over on the row (U2)"
+        "sec0's TOP-exit fork stands outside its section and both branches "
+        "loop over the top into sec1 instead of handing over on the row"
     ),
 )
 def test_over_constrained_hand_over_steps_at_the_port() -> None:

@@ -5799,7 +5799,7 @@ def test_flow_entry_run_into_trunk_consumer_holds_one_lane(fixture):
 # carries on out through a flow exit: the slot exchange follows the pair out
 # through the junction and into the section they arrive at, so the lane they
 # leave on is the lane the bundle outside holds. seed_15's render aborts later,
-# in the curve guard (#2041).
+# in the curve guard.
 @pytest.mark.parametrize(
     "fixture",
     (

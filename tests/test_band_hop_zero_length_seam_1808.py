@@ -37,13 +37,13 @@ RIBOSEQ_BAND_HOP = (
 def test_band_hop_drop_at_junction_column_no_bare_assert() -> None:
     """A zero-length band-hop seam leg resolves to a turn-less seam, no bare assert.
 
-    #1808 is scoped to seam construction only. The member geometry emission
-    check and the curve invariant that guard the routes are both downstream of
-    it, so reaching either proves the seam was built without the assert: bypass
+    This fixture pins seam construction. The member geometry emission check
+    and the curve invariant that guard the routes are both downstream of it, so
+    reaching either proves the seam was built without the assert: bypass
     nesting lifting a member-plan-owned leg (or, past it, an unrelated
-    fan-overlay curve defect, #1806/#1809) aborts this fixture there, and that
-    abort is an accepted pass for #1808. What must never recur is the bare
-    ``AssertionError`` from reading a heading off the zero-length run leg.
+    fan-overlay curve defect) aborts this fixture there, and that abort is
+    accepted. What must never recur is the bare ``AssertionError`` from reading
+    a heading off the zero-length run leg.
     """
     try:
         svg = render_string(RIBOSEQ_BAND_HOP)

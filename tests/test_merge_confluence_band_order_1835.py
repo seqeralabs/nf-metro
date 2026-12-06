@@ -61,7 +61,7 @@ def test_the_outer_line_stays_outer_from_band_through_port_fan() -> None:
     way: upper on the shared approach band, the farther descent column, the
     lower lane at the port, and the larger internal offset once inside.  An
     internal lane order that seats it inner while its band and descent stay
-    outer crosses the two lines in the port throat (#1835).
+    outer crosses the two lines in the port throat.
     """
     graph, routes = _route(RIBOSEQ_MMD)
     offsets = compute_station_offsets(graph)

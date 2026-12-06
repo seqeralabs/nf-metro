@@ -30,7 +30,7 @@ SEMANTIC_VALID_LAYOUT_BROKEN = [
 ]
 
 DEFERRED_ROUTE_GUARD_FAILURES = [
-    # seed_15's render aborts on two lines sharing one channel (#2041).
+    # seed_15's render aborts on two lines sharing one channel.
     (
         "hash_seed_determinism/seed_15.mmd",
         "collinear overlay",

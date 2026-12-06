@@ -397,7 +397,7 @@ def test_frozen_recovery_seeds_have_complete_planned_convergences(name: str) -> 
     graph, offsets, observed = _observe(FROZEN / name)
     if name == "seed_15.mmd":
         # seed_15's convergences plan; its render aborts on two lines sharing
-        # one channel (#2041).
+        # one channel.
         with pytest.raises(CurveInvariantError, match=SEED_15_ABORT):
             render_string((FROZEN / name).read_text(), source_dir=str(FROZEN))
 
@@ -447,10 +447,7 @@ def test_fan_in_merge_settles_the_complete_system_before_emission() -> None:
             PortSide.TOP,
             marks=pytest.mark.xfail(
                 strict=True,
-                reason=(
-                    "#2094 Part A follow-up step: "
-                    "merge trunk_by into a TOP entry's staircase channel (F)"
-                ),
+                reason="merge trunk_by into a TOP entry's staircase channel",
             ),
         ),
         ("BT", PortSide.BOTTOM),

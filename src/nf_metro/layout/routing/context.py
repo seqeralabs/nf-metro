@@ -1340,8 +1340,7 @@ def _compute_junction_fan_info(
         if not outgoing or not needs_unified:
             continue
 
-        # Assign one position per unique line_id.
-        # All edges of the same line share that position, including
+        # All edges of the same line share one position, including
         # edges previously SKIPPED for the bundle.  This makes a merge
         # branch route share the same source-side fan position as a
         # sibling wrap/L-shape route, so all of them pivot through the

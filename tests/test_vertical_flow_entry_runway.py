@@ -166,7 +166,7 @@ def _close(a: Point, b: Point) -> bool:
 
 _ZONE_BT_STUBS = pytest.mark.xfail(
     strict=True,
-    reason=("#2094 Part A follow-up step: exit stubs end short of the junction (U3)"),
+    reason="exit stubs end short of the junction",
 )
 _FLOW_MAPS = [
     pytest.param(name, marks=_ZONE_BT_STUBS) if name == "zone_bt" else name

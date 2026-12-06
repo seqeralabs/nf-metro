@@ -381,10 +381,7 @@ def test_an_unsettled_render_draws_its_compiling_observation(
             "convergence_grant",
             marks=pytest.mark.xfail(
                 strict=True,
-                reason=(
-                    "#2094 Part A follow-up step: "
-                    "TOP-exit fork branches go over the top and braid (U2)"
-                ),
+                reason="TOP-exit fork branches go over the top and braid",
             ),
         ),
         "settled_fan_out",

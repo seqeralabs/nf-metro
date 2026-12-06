@@ -57,19 +57,19 @@ _CORPUS = _corpus()
 # Fixtures that never reach a route plan at all, so none of them can be held to
 # a claim-consumption bound. Their failure to render is not itself a finding
 # here, but only the first three groups are meant to stay that way: an entry
-# that is a defect rather than a category carries the issue tracking it, so the
-# allow-list cannot quietly absorb a new one.
-# Maps that abort on main as well (ruling P), each pinned to the abort it raises
-# here so a change of failure is a named one.
+# that is a defect rather than a category names the defect, so the allow-list
+# cannot quietly absorb a new one.
+# Maps pinned to the abort each raises here, so a change of failure is a named
+# one.
 PINNED_ABORTS: dict[str, tuple[type[Exception], str]] = {
-    # #2094 line 7et (exit-turn planner reads the record; planned != drawn at
-    # the straight continuation).
+    # The exit-turn planner reads the record, and planned differs from drawn
+    # at the straight continuation.
     "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
         ExitTurnInvariantError,
         "straight continuation changed source lane",
     ),
-    # #2094 Part A follow-up (loop round and enter from outside): l4 crosses a
-    # section to reach sec2's BOTTOM entry, which the guard refuses loudly.
+    # l4 crosses a section to reach sec2's BOTTOM entry instead of looping
+    # round to enter from outside, which the guard refuses loudly.
     "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
         LayoutInvariantError,
         r"_guard_no_route_through_section\] render: line 'l4'",
@@ -100,10 +100,10 @@ KNOWN_NOT_RENDERING = frozenset(
         "tests/fixtures/nextflow/variant_calling.mmd",
         "tests/fixtures/nextflow/with_subworkflows.mmd",
         # Defects, not a category: each aborts in routing on a second owner of a
-        # member-plan-owned coordinate (#1756).
+        # member-plan-owned coordinate.
         *ROUTE_EMISSION_ABORT_FIXTURES,
         # The TB twin of the port-stop fork trips the curve invariant, held by
-        # a strict xfail in tests/test_departure_lane_order.py (#1792).
+        # a strict xfail in tests/test_departure_lane_order.py.
         "tests/fixtures/regressions/departure_order_fork_port_stop_tb.mmd",
         # Bridges a crossing gap onto a station.
         "tests/fixtures/regressions/cohort_line_split_branches.mmd",

@@ -731,8 +731,7 @@ def test_invalid_caller_line_order_is_not_recorded_as_typed_provenance() -> None
 def test_frozen_sources_have_canonical_plan_serialisation(name: str) -> None:
     _graph, _routes, plan = _observe(FROZEN / name)
     if name == "seed_15.mmd":
-        # seed_15 plans; its render aborts on two lines sharing one channel
-        # (#2041).
+        # seed_15 plans; its render aborts on two lines sharing one channel.
         with pytest.raises(CurveInvariantError, match=SEED_15_ABORT):
             render_string((FROZEN / name).read_text(), source_dir=str(FROZEN))
 
@@ -742,7 +741,7 @@ def test_frozen_sources_have_canonical_plan_serialisation(name: str) -> None:
 
 
 def test_frozen_source_plans_are_identical_across_supported_hash_seeds() -> None:
-    # seed_15's render aborts (#2041), held to that abort by
+    # seed_15's render aborts, held to that abort by
     # test_frozen_sources_have_canonical_plan_serialisation; genomeassembly
     # carries three convergence plans through the same serialisation.
     paths = (
@@ -809,8 +808,8 @@ def test_every_routable_corpus_connector_and_leg_has_exact_plan_coverage() -> No
             path
             == ROOT / "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd"
         ):
-            # Aborts in production (on main too, ruling P) in its exit-turn plan;
-            # test_known_curve_aborts.py pins that abort (#2094 line 7et).
+            # Aborts in production in its exit-turn plan;
+            # test_known_curve_aborts.py pins that abort.
             continue
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")

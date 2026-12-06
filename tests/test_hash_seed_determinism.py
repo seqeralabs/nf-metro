@@ -85,8 +85,8 @@ def test_regressions_and_representative_corpus_are_hash_seed_deterministic() -> 
 
 
 EXPECTED_DEFECT_CLASSES = {
-    # seed_15 (#2041): l0 and l2 share one channel, and __junction_s7__exit_left's l2
-    # branch pivots off the fork corner its siblings share (#2094).
+    # seed_15: l0 and l2 share one channel, and __junction_s7__exit_left's l2
+    # branch pivots off the fork corner its siblings share.
     "seed_15.mmd": (
         "collinear distinct lines",
         "merge fan-out branches split off one fork corner",
@@ -94,10 +94,9 @@ EXPECTED_DEFECT_CLASSES = {
     # seed_41 aborts in the convergence plan (a merge approach emitted with the
     # opposite handedness to the one planned), before any routing guard runs.
     "seed_41.mmd": (),
-    # seed_77 aborts on main too. Two distinct lines run collinear on one
-    # shared track and a peel-off bundle braids into its port. Both come from
-    # the lane allocation per shared track versus packing, and the gap-slot
-    # order, tracked on #2094.
+    # seed_77: two distinct lines run collinear on one shared track and a
+    # peel-off bundle braids into its port. Both come from the lane allocation
+    # per shared track versus packing, and the gap-slot order.
     "seed_77.mmd": (
         "collinear distinct lines",
         "peel-off bundle braids into port",

@@ -170,8 +170,7 @@ ROOT = Path(__file__).resolve().parent.parent
 _COLUMN_THROUGH_LABELS = pytest.mark.xfail(
     strict=True,
     reason=(
-        "a column's lines run through labels the render places beside other "
-        "stations; #2094 7rp-3"
+        "a column's lines run through labels the render places beside other stations"
     ),
 )
 

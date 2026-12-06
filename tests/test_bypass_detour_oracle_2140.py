@@ -140,7 +140,7 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         "tests/fixtures/regressions/departure_order_perpendicular_seam.mmd",
         "marker_strike",
     ): (
-        "#2094 7rp-2: m4's leg runs through q0x3, which it skips: the exit port "
+        "#2094: m4's leg runs through q0x3, which it skips: the exit port "
         "takes its track after Stage 1.1, where the resolver judged the leg on the "
         "port's earlier track and seated no loop; #2140: m1 runs through q3x0, which "
         "the parser's loops leave unseated"
@@ -258,13 +258,13 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         "tests/fixtures/regressions/departure_order_fork_port_stop.mmd",
         "loop_off_centre",
     ): (
-        "#2094 S2 (loop riders): l2's loop round s0n3 rides its source's lane and "
+        "#2094: l2's loop round s0n3 rides its source's lane and "
         "sits 6.6 px off the centre of the stations it skips"
     ),
     (
         "tests/fixtures/regressions/departure_order_fork_two_feeders.mmd",
         "marker_strike",
-    ): ("#2094 S2 (loop riders): l2 runs through s1n1's marker on its vertical leg"),
+    ): ("#2094: l2 runs through s1n1's marker on its vertical leg"),
 }
 
 

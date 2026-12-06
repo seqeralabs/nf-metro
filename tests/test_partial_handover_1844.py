@@ -1,4 +1,4 @@
-"""A partial row-mate hands its line to an adjacent carrier flat (#1844).
+"""A partial row-mate hands its line to an adjacent carrier flat.
 
 When a section carries only part of a row's through-bundle and hands one of
 those lines straight to an adjacent carrier -- port to port, no junction and no
