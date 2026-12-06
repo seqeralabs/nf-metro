@@ -459,6 +459,17 @@ def route_graph(graph: MetroGraph) -> tuple[list[Any], dict[tuple[str, str], flo
 # --- Pytest fixtures ---
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--corpus-check",
+        action="append",
+        default=[],
+        metavar="SUBSTRING",
+        help="run only the corpus checks whose <module>::<function> contains "
+        "SUBSTRING in test_corpus_sweep.py (repeatable)",
+    )
+
+
 @pytest.fixture
 def simple_linear_graph() -> MetroGraph:
     """A 3-node linear chain: a -> b -> c on one line."""

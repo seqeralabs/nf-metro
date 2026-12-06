@@ -10,7 +10,7 @@ from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.labels import label_text_width
 from nf_metro.layout.layers import assign_layers
 from nf_metro.layout.ordering import assign_tracks
-from nf_metro.parser.mermaid import parse_metro_mermaid, parse_metro_mermaid_file
+from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import is_bypass_v
 
 
@@ -1820,42 +1820,17 @@ def test_port_terminus_spacing_multi_terminus():
 # Stage-boundary guard tests
 # ---------------------------------------------------------------------------
 
-EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
-TOPOLOGIES_DIR = EXAMPLES_DIR / "topologies"
-
 
 class TestPhaseGuards:
-    """Verify that phase-boundary invariants hold across all fixtures."""
+    """Phase-boundary invariants hold on small inline graphs.
+
+    The corpus is held to them by ``test_strict_render_gate.py``, which lays
+    every map out under ``validate=True``.
+    """
 
     def _layout_validated(self, mmd_text: str) -> None:
         graph = parse_metro_mermaid(mmd_text)
         compute_layout(graph, validate=True)
-
-    def _layout_validated_file(self, path: Path) -> None:
-        graph = parse_metro_mermaid_file(path)
-        compute_layout(graph, validate=True)
-
-    @pytest.mark.parametrize(
-        "fixture",
-        sorted(TOPOLOGIES_DIR.glob("*.mmd")),
-        ids=lambda p: p.stem,
-    )
-    def test_topology_fixtures(self, fixture):
-        self._layout_validated_file(fixture)
-
-    def test_rnaseq_sections(self):
-        self._layout_validated_file(EXAMPLES_DIR / "rnaseq_sections.mmd")
-
-    def test_rnaseq_auto(self):
-        self._layout_validated_file(EXAMPLES_DIR / "rnaseq_auto.mmd")
-
-    def test_differentialabundance(self):
-        """``differentialabundance.mmd`` is the only gallery fixture that
-        combines ``center_ports: true`` with off-track terminus inputs
-        and a sparse loop-side station; exercises the bisection guard
-        phase-gating policy.
-        """
-        self._layout_validated_file(EXAMPLES_DIR / "differentialabundance.mmd")
 
     def test_simple_two_sections(self):
         self._layout_validated(

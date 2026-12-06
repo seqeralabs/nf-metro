@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
+from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
@@ -63,12 +63,10 @@ def _route(path: Path):
     return graph, routes, offsets
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_merge_feeders_land_on_trunk_in_gallery(path: Path) -> None:
     """Every shipped fixture terminates each merge feeder exactly on its trunk."""
-    graph, routes, offsets = _route(path)
+    graph, routes, offsets = corpus_routed(path)
     violations = check_merge_feeders_land_on_trunk(graph, routes, offsets)
     assert not violations, "\n".join(v.message() for v in violations)
 
