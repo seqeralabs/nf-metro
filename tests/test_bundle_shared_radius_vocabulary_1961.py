@@ -20,8 +20,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from corpus_pipelines import corpus_routed_columns
-from corpus_sweep import corpus_check
+from corpus_sweep import corpus_check, corpus_routed_columns
 
 from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.engine import compute_layout

@@ -11,8 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from corpus_pipelines import corpus_layout_columns
-from corpus_sweep import corpus_check
+from corpus_sweep import corpus_check, corpus_layout_columns
 from layout_validator import (
     Severity,
     check_almost_horizontal_edges,

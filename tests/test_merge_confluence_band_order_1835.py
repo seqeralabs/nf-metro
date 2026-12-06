@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from corpus_sweep import corpus_check, corpus_layout
+from corpus_sweep import corpus_check, corpus_routed_centred
 from riboseq_map import RIBOSEQ_MMD
 
 from nf_metro.layout.engine import compute_layout
@@ -127,7 +127,5 @@ def _corpus_fixtures() -> list[Path]:
 
 @corpus_check(_corpus_fixtures())
 def test_no_shipped_fixture_trips_the_confluence_oracle(fixture: Path) -> None:
-    graph = corpus_layout(fixture)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges_centred(graph, station_offsets=offsets)
+    graph, routes, offsets = corpus_routed_centred(fixture)
     assert check_merge_confluence_band_order(routes, graph) == []

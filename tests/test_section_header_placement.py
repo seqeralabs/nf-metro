@@ -25,8 +25,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from corpus_pipelines import corpus_routed_centred
-from corpus_sweep import corpus_check, per_map_cache
+from corpus_sweep import corpus_check, corpus_routed_centred, per_map_cache
 
 import nf_metro.render.section_header as section_header
 from nf_metro.api import resolve_theme

@@ -13,9 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from corpus_sweep import corpus_check, corpus_layout
+from corpus_sweep import corpus_check, corpus_routed_centred
 
-from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.render.svg import station_marker_box
 from nf_metro.themes import THEMES
 
@@ -41,9 +40,7 @@ def _line_lane_at(route, station_id: str) -> float | None:
 
 @corpus_check(_gather_fixtures())
 def test_tb_marker_centred_on_drawn_lines(path: Path) -> None:
-    graph = corpus_layout(path)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges_centred(graph, station_offsets=offsets)
+    graph, routes, offsets = corpus_routed_centred(path)
 
     for sid, station in graph.stations.items():
         if station.is_port or station.is_hidden:

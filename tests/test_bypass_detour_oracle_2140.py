@@ -22,8 +22,7 @@ from typing import NamedTuple
 
 import pytest
 from conftest import ROUTE_EMISSION_ABORT_FIXTURES, route_graph
-from corpus_pipelines import corpus_routed_centred
-from corpus_sweep import corpus_check, per_map_cache
+from corpus_sweep import corpus_check, corpus_routed_centred, per_map_cache
 
 from nf_metro.convert.nextflow import convert_nextflow_dag
 from nf_metro.convert.snakemake import convert_snakemake_dag
