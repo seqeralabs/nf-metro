@@ -23,13 +23,14 @@ lists, each checked on its own:
 * ``placement`` covers the modules of ``guard.PLACEMENT_MODULES``.  Its owner
   is ``PLACEMENT_OWNER``, the placement programme.
 
-Each list may only shrink, which the tests enforce three ways: a hit with no
-entry fails, an entry that matches no hit fails (so a removal must delete its
-entry), and the entry count must equal the list's ceiling, so the commit that
-removes entries lowers the ceiling and a later addition has to raise it.  A commit
-that deletes one entry and adds another leaves the count unchanged; only the
-allowlist diff shows it.  Every layout and render module has a role, so a new
-module forces a decision about which list its hits belong to.
+Each list holds only existing hits, which the tests enforce three ways: a hit
+with no entry fails, an entry that matches no hit fails, and the entry count must
+equal the list's ceiling.  Deleting the code behind an entry deletes the entry and
+lowers the ceiling; an entry is added only for existing iterating code the guard
+did not yet count, and raises the ceiling.  An entry swapped for another leaves
+the count unchanged, so only the allowlist diff shows it.  Every layout and
+render module has a role, so a new module forces a decision about which list its
+hits belong to.
 """
 
 from __future__ import annotations
@@ -233,7 +234,7 @@ def test_pinned_passes_are_called_somewhere(live, funcs):
             problems.append(f"{name} has no callers; delete its pin")
         elif name in _pins("later") and not in_table:
             problems.append(
-                f"{name} no longer runs in the routing table but is called at "
+                f"{name} is not run by the routing table but is called at "
                 f"{', '.join(sites)}; remove those calls, then its pin"
             )
     assert not problems, "\n".join(problems)

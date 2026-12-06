@@ -1,40 +1,40 @@
 {
   "routing": {
-    "gate": "Shrink-only list of the routing passes that re-run, repair or replay a decision.  It covers route planning and emission: everything under layout/routing/, the planning modules guard.ROUTING_MODULES names, and every render/ module guard.RENDER_MODULES names, which route the finished layout and settle its geometry.  Each row is legacy machinery: removed_by names the #2094 planning step that deletes it, and replacement states the plan-time rule that takes its place.  A step that deletes a row removes it and lowers the ceiling in the same PR.  'entries' are detected by the guard; 'manual' are cases the AST cannot see, checked only by asserting that the named function exists, so deleting the function makes the entry stale.  'pinned_later_passes' and 'pinned_nested_passes' keep a route pass registered while anything calls it, whether or not the routing table runs it; a pin is valid to delete only when its pass has no callers left, and review checks that.",
+    "gate": "Every row is iterating, repairing or replaying code in route planning, route emission or the render's settle, and names in removed_by the #2094 step that deletes it. It covers everything under layout/routing/, the planning modules guard.ROUTING_MODULES names, and every render/ module guard.RENDER_MODULES names. replacement states the plan-time rule that takes the row's place. A row is removed by the step that deletes its code, and that removal lowers the ceiling. A row is added only for existing iterating code the guard did not yet count, with its owner step and a matching ceiling change. 'entries' are detected by the guard; 'manual' are cases the AST cannot see, checked only by asserting that the named function exists, so deleting the function makes the entry stale. 'pinned_later_passes' and 'pinned_nested_passes' keep a route pass registered while anything calls it, whether or not the routing table runs it; a pin is valid to delete only when its pass has no callers left, and review checks that.",
     "entries": [
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_reconcile_carried_ports#1",
-        "removed_by": "7rp-3 (#2141: render-side router re-runs)",
+        "removed_by": "7rp-3 (render-side router re-runs, #2141)",
         "replacement": "label growth is decided before routing, so no label pass carries a port that a routing pass has not seen and nothing re-routes after it"
       },
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_reconcile_carried_ports#2",
-        "removed_by": "7rp-3 (#2141: render-side router re-runs)",
+        "removed_by": "7rp-3 (render-side router re-runs, #2141)",
         "replacement": "label growth is decided before routing, so no label pass carries a port that a routing pass has not seen and nothing re-routes after it"
       },
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_resettle#1",
-        "removed_by": "7rp-3 (#2141: render-side router re-runs)",
+        "removed_by": "7rp-3 (render-side router re-runs, #2141)",
         "replacement": "header clearance is reserved when the rows are placed, so a label wrap cannot push a header into the box above and no re-route follows it"
       },
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_resettle#2",
-        "removed_by": "7rp-8 (#2141: render-side router re-runs)",
+        "removed_by": "7rp-8 (render-side router re-runs, #2141)",
         "replacement": "one settle per render: route once, settle the envelopes against that one ledger and draw the result; no re-route after a label pass, a header collision or a settlement"
       },
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_resettle#3",
-        "removed_by": "7rp-8 (#2141: render-side router re-runs)",
+        "removed_by": "7rp-8 (render-side router re-runs, #2141)",
         "replacement": "one settle per render: route once, settle the envelopes against that one ledger and draw the result; no re-route after a label pass, a header collision or a settlement"
       },
       {
@@ -97,35 +97,35 @@
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_coincide_fanout_opening_descents",
-        "removed_by": "7go-2 (K10)",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_coincide_merge_fanout_pivots",
-        "removed_by": "7go-2 (K10)",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_coincide_same_line_fanout_traverses",
-        "removed_by": "A4 (K10)",
+        "removed_by": "A4",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_coincide_same_line_tracks",
-        "removed_by": "7go-2 (K10)",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_hold_runs_in_corridor_clearance",
-        "removed_by": "7go-2 (K14)",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
@@ -139,7 +139,7 @@
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_materialize_trunk_slots",
-        "removed_by": "7go-2 (K4r)",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
@@ -153,14 +153,14 @@
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_reconcile_port_peeloff_risers",
-        "removed_by": "7go-2 (K2x)",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_size_concentric_cohorts",
-        "removed_by": "A4 (K1r)",
+        "removed_by": "A4",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
@@ -181,14 +181,14 @@
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_separate_opposing_inter_row_trunks",
-        "removed_by": "7go-2 (K7)",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_settle_same_destination_approach_bundles",
-        "removed_by": "7go-2 (K6)",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
@@ -202,14 +202,14 @@
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_stagger_convergent_distinct_lines",
-        "removed_by": "7go-2 (K11)",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_unify_coincident_corner_radii",
-        "removed_by": "A4 (K1r)",
+        "removed_by": "A4",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
@@ -508,7 +508,7 @@
     ]
   },
   "placement": {
-    "gate": "Shrink-only list owned by #2171 (the placement programme): engine.py, geometric_bypass.py, phases/ and the other placement modules guard.PLACEMENT_MODULES names.  A new hit fails the test, and an entry that matches no hit must be deleted.",
+    "gate": "List owned by #2171 (the placement programme): engine.py, geometric_bypass.py, phases/ and the other placement modules guard.PLACEMENT_MODULES names.  A new hit fails the test, and an entry that matches no hit must be deleted.",
     "entries": [
       {
         "rule": "retry-loop",
