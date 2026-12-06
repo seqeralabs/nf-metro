@@ -25,6 +25,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from corpus_pipelines import corpus_routed_centred
+from corpus_sweep import corpus_check, per_map_cache
 
 import nf_metro.render.section_header as section_header
 from nf_metro.api import resolve_theme
@@ -76,15 +78,22 @@ def _polylines_and_font(path: Path):
     return graph, polylines, theme.section_label_font_size, theme.title_font_size
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@per_map_cache
+def _placed_headers(path: Path):
+    """``(graph, polylines, placements)`` of the map at *path*, drawn centred."""
+    graph, routes, offsets = corpus_routed_centred(path)
+    polylines = [apply_route_offsets(route, offsets) for route in routes]
+    theme = resolve_theme(graph)
+    placements = resolve_all_section_headers(
+        graph, theme.section_label_font_size, polylines, theme.title_font_size
+    )
+    return graph, polylines, placements
+
+
+@corpus_check(_gather_fixtures())
 def test_no_section_header_route_clashes_in_gallery(path: Path) -> None:
     """Every section header clears every route across the shipped corpus."""
-    graph, polylines, font_size, title_font_size = _polylines_and_font(path)
-    placements = resolve_all_section_headers(
-        graph, font_size, polylines, title_font_size
-    )
+    graph, polylines, placements = _placed_headers(path)
     clashes = check_section_headers_clear_routes(placements, polylines)
     assert not clashes, "\n".join(c.message() for c in clashes)
 
@@ -135,32 +144,22 @@ def test_nudge_clears_a_route_to_the_right_of_the_box() -> None:
     assert not clashes, "\n".join(c.message() for c in clashes)
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_section_header_fits_box_width_in_gallery(path: Path) -> None:
     """Every horizontal section header stays within its box width.
 
     A title wider than its box must wrap onto extra lines rather than
     overhang the box's right edge."""
-    graph, polylines, font_size, title_font_size = _polylines_and_font(path)
-    placements = resolve_all_section_headers(
-        graph, font_size, polylines, title_font_size
-    )
+    graph, polylines, placements = _placed_headers(path)
     overflowing = check_section_headers_fit_box_width(graph, placements)
     assert not overflowing, f"headers overhanging their box: {overflowing}"
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_section_header_never_crosses_box_border_in_gallery(path: Path) -> None:
     """A horizontal header's extra wrapped lines never draw across its own
     section box's border - they grow away from the box, not into it."""
-    graph, polylines, font_size, title_font_size = _polylines_and_font(path)
-    placements = resolve_all_section_headers(
-        graph, font_size, polylines, title_font_size
-    )
+    graph, polylines, placements = _placed_headers(path)
     crossings = []
     for section_id, placement in placements.items():
         section = graph.sections.get(section_id)
@@ -241,9 +240,7 @@ def _protrusion(section: Section, placement) -> float:
     return x1 - (section.bbox_x + section.bbox_w)
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_every_caption_fits_the_band_its_own_side_leaves(path: Path) -> None:
     """Whichever side a caption takes, the room on that side holds it.
 
@@ -252,10 +249,7 @@ def test_every_caption_fits_the_band_its_own_side_leaves(path: Path) -> None:
     the gap is deep enough - no other box, and no badge protrusion another box
     reserves for its own header, standing in the caption's ink.
     """
-    graph, polylines, font_size, title_font_size = _polylines_and_font(path)
-    placements = resolve_all_section_headers(
-        graph, font_size, polylines, title_font_size
-    )
+    graph, polylines, placements = _placed_headers(path)
     for section_id, placement in placements.items():
         section = graph.sections[section_id]
         room = _side_room(graph, section, placement.mode)
@@ -266,9 +260,7 @@ def test_every_caption_fits_the_band_its_own_side_leaves(path: Path) -> None:
         )
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_a_band_caption_is_never_tighter_than_the_edge_it_declined(path: Path) -> None:
     """A caption kept in the band above its box keeps a full header band of room
     from route ink, or at least as much as the bottom edge it passed over would
@@ -278,10 +270,7 @@ def test_a_band_caption_is_never_tighter_than_the_edge_it_declined(path: Path) -
     contested band beside a descending stroke fails it whenever the bottom edge
     stands clear, which is the whole of the top-entry family.
     """
-    graph, polylines, font_size, title_font_size = _polylines_and_font(path)
-    placements = resolve_all_section_headers(
-        graph, font_size, polylines, title_font_size
-    )
+    graph, polylines, placements = _placed_headers(path)
     for section_id, placement in placements.items():
         if placement.mode != "nudge":
             continue
