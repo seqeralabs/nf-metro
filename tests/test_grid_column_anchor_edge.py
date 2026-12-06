@@ -38,6 +38,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
 from nf_metro.layout.constants import SAME_COORD_TOLERANCE
 from nf_metro.layout.engine import compute_layout
@@ -95,12 +96,9 @@ def _unexplained_short_edges(graph: MetroGraph) -> list[tuple[str, float]]:
     ]
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_shared_runway_runs_share_an_anchored_edge(path: Path) -> None:
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
+    graph = corpus_layout(path)
     unexplained = _unexplained_short_edges(graph)
     assert not unexplained, (
         f"{path.name}: sections sit short of the anchored edge of the run they "

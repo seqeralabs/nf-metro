@@ -18,6 +18,7 @@ from unittest import mock
 
 import cohort_shadow_oracle
 import pytest
+from corpus_sweep import corpus_check
 
 from nf_metro.api import render_string
 from nf_metro.layout.constants import COORD_TOLERANCE, CURVE_RADIUS, OFFSET_STEP
@@ -220,7 +221,7 @@ def _ordinary_render_fails(relative_path: str) -> bool:
     return False
 
 
-@pytest.mark.parametrize("relative_path", cohort_shadow_oracle.repository_maps())
+@corpus_check(cohort_shadow_oracle.repository_maps(), path_of=lambda rel: ROOT / rel)
 def test_non_nested_corner_maps_match_the_ratchet(relative_path: str) -> None:
     """Every repository map with a non-nested corner pair is listed, and no other.
 

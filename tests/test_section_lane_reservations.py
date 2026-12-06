@@ -27,6 +27,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check
 
 from nf_metro.api import render_string
 from nf_metro.layout import lane_plan as lane_plan_module
@@ -72,7 +73,6 @@ def _corpus() -> list[tuple[str, Path]]:
 
 
 CORPUS = _corpus()
-CORPUS_IDS = [fixture_id for fixture_id, _ in CORPUS]
 
 
 def _lane_graph(path: Path):
@@ -186,7 +186,7 @@ def held_across_a_straight_seam(graph, offsets, pins, sec_id, sid, lane) -> bool
     return False
 
 
-@pytest.mark.parametrize(("fixture_id", "path"), CORPUS, ids=CORPUS_IDS)
+@corpus_check(CORPUS, path_of=lambda case: case[1])
 def test_no_section_reserves_an_unridden_lane(fixture_id, path):
     """No station stretches its drawn marker over a lane no section-mate rides,
     unless a line turning off before a straight seam left it."""
