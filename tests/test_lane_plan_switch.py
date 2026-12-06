@@ -22,11 +22,11 @@ import warnings
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
 
 import pytest
 from conftest import CURVE_ABORT_FIXTURES, ROUTE_EMISSION_ABORT_FIXTURES
+from corpus_sweep import corpus_check, register_cache
 from test_lane_plan import (
     CURATED,
     LAYOUT_ABORTS,
@@ -35,7 +35,6 @@ from test_lane_plan import (
     _abort,
     _corpus,
     _hold_every_property,
-    _rel,
 )
 
 import nf_metro.layout.lane_plan as lane_plan_module
@@ -103,8 +102,17 @@ UNSETTLED: Abort = (RuntimeError, "the render settled no geometry")
 nothing."""
 
 
-@lru_cache(maxsize=8)
+_DRAWINGS: dict[Path, _Drawn] = register_cache({})
+
+
 def _drawn(path: Path) -> _Drawn:
+    """:func:`_draw` of *path*, shared by every reader of the map."""
+    if path not in _DRAWINGS:
+        _DRAWINGS[path] = _draw(path)
+    return _DRAWINGS[path]
+
+
+def _draw(path: Path) -> _Drawn:
     """Lay out and render *path*, keeping the geometry the render draws and
     the graph copy it draws it on, both placed on the canvas; ``graph`` is
     ``None`` and ``error`` names why when the map aborts."""
@@ -880,7 +888,7 @@ DRAWN_PROPERTY_FAILURES = {
 }
 
 
-@pytest.mark.parametrize("path", _corpus(DRAWN_EXTRAS), ids=_rel)
+@corpus_check(_corpus(DRAWN_EXTRAS))
 def test_every_drawn_property_holds(path: Path) -> None:
     """The map draws, or aborts as ``DRAW_ABORTS`` lists, and every property
     in ``DRAWN_PROPERTIES`` holds of its one render."""
