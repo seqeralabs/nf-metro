@@ -140,6 +140,7 @@ from nf_metro.layout.routing.context import (
 )
 from nf_metro.layout.routing.corners import (
     bypass_stagger,
+    concentric_corner_radius_at,
     l_shape_stagger,
     outer_lane_radius,
 )
@@ -149,7 +150,7 @@ from nf_metro.layout.routing.normalize import (
     _h_segment_crosses_other_section,
     _restack_channel,
     _VChannel,
-    restacked_corner_radius,
+    restacked_corner_offset,
     restacked_lead_start,
 )
 from nf_metro.layout.routing.offsets import _recorded_approach as _recorded_side
@@ -624,6 +625,17 @@ class _InterFacts:
         back through the section its exit leaves.
         """
         return self.is_left_fed and not self.is_left_exit
+
+    @property
+    def is_left_entry_family_feed(self) -> bool:
+        """A cross-row feed into a LEFT entry to its west that the LEFT-entry
+        family can draw."""
+        return (
+            self.entry_side is PortSide.LEFT
+            and self.dx < 0
+            and self.cross_row
+            and not self.is_left_fed_junction
+        )
 
     @property
     def is_serpentine_left_exit_left_entry(self) -> bool:
@@ -1524,12 +1536,7 @@ def _route_left_entry_corridor(f: _InterFacts) -> RoutedPath | None:
 
 def _takes_left_entry_corridor(f: _InterFacts) -> bool:
     """Whether the route reaches the corridor leaf of the LEFT-entry family."""
-    direct = (
-        f.entry_side is PortSide.LEFT
-        and f.dx < 0
-        and f.cross_row
-        and not f.is_left_fed_junction
-    )
+    direct = f.is_left_entry_family_feed
     bypass = f.needs_bypass and f.bypass_route is _BypassRoute.LEFT_ENTRY_FAMILY
     return (direct or bypass) and _left_entry_route_kind(f) is _LeftEntryRoute.CORRIDOR
 
@@ -2242,11 +2249,7 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         RouteFamilyId.LEFT_ENTRY_WRAP,
         "LEFT entry wrap family",
         lambda f: (
-            f.entry_side is PortSide.LEFT
-            and f.dx < 0
-            and f.cross_row
-            and not f.is_serpentine_left_exit_left_entry
-            and not f.is_left_fed_junction
+            f.is_left_entry_family_feed and not f.is_serpentine_left_exit_left_entry
         ),
         _route_left_entry_family,
     ),
@@ -2257,12 +2260,11 @@ _INTER_SECTION_CLAIMS: tuple[_Rule, ...] = (
         lambda f: _route_left_exit_left_entry_drop(f.edge, f.src, f.tgt, f.ctx),
     ),
     # A LEFT exit (or a junction one feeds) reaching a far-side LEFT entry to
-    # its left with no intervening
-    # section to hop (adjacent or same-row columns, so ``needs_bypass`` is False
-    # and the bypass family never claims it): a straight L-shape ploughs the
-    # target box to reach its far-edge port.  Wrap around below into the port's
-    # own outward side, the same shape the bypass family uses for the multi-hop
-    # case.
+    # its left with no intervening section to hop (adjacent or same-row
+    # columns, so ``needs_bypass`` is False and the bypass family never claims
+    # it): a straight L-shape ploughs the target box to reach its far-edge port.
+    # Wrap around below into the port's own outward side, the same shape the
+    # bypass family uses for the multi-hop case.
     _Rule(
         RouteFamilyId.LEFT_EXIT_FAR_SIDE_WRAP,
         "LEFT exit -> far-side LEFT entry wrap",
@@ -4285,11 +4287,9 @@ def seated_left_exit_under_target_descent(
 def restacked_seam(
     seam: _SourceSeam, column: float, rank: int, width: int, ctx: _RoutingCtx
 ) -> _SourceSeam:
-    """The seam a descent re-stacked onto *column* at *rank* of *width* opens on.
-
-    The re-stack gives the descent's first corner its concentric radius, and a
-    lead-in too short for that radius starts far enough back to fit it.
-    """
+    """Seam with its descent re-stacked onto *column* at *rank* of *width*: the
+    first corner takes its concentric radius and the lead-in starts far enough
+    back to fit it."""
     turn = seam.turn_direction
     if seam.launch_coordinate is None or turn not in (Direction.U, Direction.D):
         # Only a vertical descent is re-stacked.
@@ -4298,8 +4298,12 @@ def restacked_seam(
     lead = (seam.launch_coordinate, 0.0)
     corner = (column, 0.0)
     after = (column, turn.sign)
-    _dx, radius = restacked_corner_radius(
-        lead, corner, after, rank, width, ctx.offset_step, ctx.curve_radius
+    radius = concentric_corner_radius_at(
+        lead,
+        corner,
+        after,
+        restacked_corner_offset(lead, corner, after, rank, width, ctx.offset_step),
+        ctx.curve_radius,
     )
     return replace(
         seam,
@@ -4312,15 +4316,19 @@ def seated_left_exit_under_target_seam(
     geometry: _LeftExitUnderTargetLoop, ctx: _RoutingCtx
 ) -> _SourceSeam:
     """The seam this loop opens on once the reservation seats its descent."""
-    assert geometry.seam.axis_coordinate is not None
-    columns = sorted({column for _key, column in geometry.lane_columns})
     return restacked_seam(
         geometry.seam,
         seated_left_exit_under_target_descent(geometry, ctx),
-        columns.index(geometry.seam.axis_coordinate),
-        len(columns),
+        *_descent_rank(geometry),
         ctx,
     )
+
+
+def _descent_rank(geometry: _LeftExitUnderTargetLoop) -> tuple[int, int]:
+    """This member's rank among the loop's descent columns, and their count."""
+    assert geometry.seam.axis_coordinate is not None
+    columns = sorted({column for _key, column in geometry.lane_columns})
+    return columns.index(geometry.seam.axis_coordinate), len(columns)
 
 
 def _seat_left_exit_under_target_descent(
@@ -4347,9 +4355,6 @@ def _seat_left_exit_under_target_descent(
     start, end = route.points[BYPASS_DESCENT_RANK : BYPASS_DESCENT_RANK + 2]
     if abs(start[0] - end[0]) > COORD_TOLERANCE:
         return
-    drawn_column = geometry.seam.axis_coordinate
-    assert drawn_column is not None  # the loop always turns onto its descent
-    columns = sorted({column for _key, column in geometry.lane_columns})
     _restack_channel(
         _VChannel(
             route,
@@ -4360,8 +4365,7 @@ def _seat_left_exit_under_target_descent(
             end[1] > start[1],
         ),
         seated_left_exit_under_target_descent(geometry, ctx),
-        columns.index(drawn_column),
-        len(columns),
+        *_descent_rank(geometry),
         ctx.offset_step,
         ctx.curve_radius,
     )

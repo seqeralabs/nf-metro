@@ -6337,47 +6337,45 @@ def _restack_channel(
         if not 0 <= radius_idx < len(rp.curve_radii):
             continue
         prev, corner, nxt = pts[radius_idx : radius_idx + 3]
-        dx, radius = restacked_corner_radius(prev, corner, nxt, i, n, step, base_radius)
+        dx = restacked_corner_offset(prev, corner, nxt, i, n, step)
         rp.record_concentric_corner(radius_idx, dx, base_radius)
-        rp.curve_radii[radius_idx] = radius
+        rp.curve_radii[radius_idx] = concentric_corner_radius_at(
+            prev, corner, nxt, dx, base_radius
+        )
     r_first = rp.curve_radii[k - 1] if 0 <= k - 1 < len(rp.curve_radii) else base_radius
 
-    # Unclamp the source-side fan lead-in.  When this channel's lead-in is the
-    # route's first segment (a concentric fan corner hugging the junction), it
-    # is usually shorter than the outer members' r_first, so resolve_curve_radii
-    # clamps the radius down to the lead length and the bundle loses its
-    # concentric (shared-centre) spacing.  Extend the lead start back along its
-    # own axis so the full r_first fits; the extra length overlaps the upstream
-    # same-line tail (re-joined by _join_fanout_upstream_tails), so it is free.
+    # A first-segment lead-in hugging its junction is usually shorter than the
+    # outer members' r_first, and resolve_curve_radii would clamp the radius to
+    # the lead length, losing the bundle's shared centre.  The extra length
+    # overlaps the upstream same-line tail (re-joined by
+    # _join_fanout_upstream_tails), so it is free.
     if k == 1:
         lx, ly = pts[0]
         if abs(ly - pts[1][1]) < COORD_TOLERANCE:
             pts[0] = (restacked_lead_start(lx, new_x, r_first), ly)
 
 
-def restacked_corner_radius(
+def restacked_corner_offset(
     prev: tuple[float, float],
     corner: tuple[float, float],
     nxt: tuple[float, float],
     i: int,
     n: int,
     step: float,
-    base_radius: float,
-) -> tuple[float, float]:
-    """Signed displacement and concentric radius of line *i* of an *n*-line
-    bundle, ordered left-to-right, turning at a re-stacked channel's *corner*."""
+) -> float:
+    """Signed displacement of line *i* of an *n*-line bundle, ordered
+    left-to-right, from the line its re-stacked channel's *corner* turns about."""
     if abs(corner[0] - prev[0]) > COORD_TOLERANCE:
         ux = -1.0 if corner[0] > prev[0] else 1.0
     else:
         ux = 1.0 if nxt[0] > corner[0] else -1.0
     inner_rank = n - 1 if ux > 0 else 0
-    dx = (i - inner_rank) * step
-    return dx, concentric_corner_radius_at(prev, corner, nxt, dx, base_radius)
+    return (i - inner_rank) * step
 
 
 def restacked_lead_start(lead_x: float, channel_x: float, radius: float) -> float:
-    """Where a lead-in onto a re-stacked channel starts so its first corner
-    fits *radius*: the lead keeps its own start unless that is too close."""
+    """Start of a lead-in onto a channel at *channel_x* long enough for a
+    *radius* corner."""
     if lead_x <= channel_x:
         return min(lead_x, channel_x - radius)
     return max(lead_x, channel_x + radius)

@@ -105,8 +105,7 @@ KNOWN_NOT_RENDERING = frozenset(
         # The TB twin of the port-stop fork trips the curve invariant, held by
         # a strict xfail in tests/test_departure_lane_order.py (#1792).
         "tests/fixtures/regressions/departure_order_fork_port_stop_tb.mmd",
-        # Bridges a crossing gap onto a station, held to that abort by
-        # DRAW_ABORTS in tests/test_lane_plan_switch.py.
+        # Bridges a crossing gap onto a station.
         "tests/fixtures/regressions/cohort_line_split_branches.mmd",
     }
 )

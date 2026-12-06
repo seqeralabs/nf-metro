@@ -472,11 +472,7 @@ def test_a_planned_loop_round_below_opens_where_its_plan_launches_it(
     text: str,
 ) -> None:
     """Every planned loop round below a far-side LEFT entry leaves its source
-    at the launch its plan states, with room for the corner it turns.
-
-    Seating the descent in its reserved band stretches the lead-in so the first
-    corner keeps its concentric radius, which moves where the run starts.
-    """
+    at the launch its plan states, with room for the corner it turns."""
     seated: list[tuple[tuple[str, str, str], float, float, float, float]] = []
     original = inter_handlers._seat_left_exit_under_target_descent
 
