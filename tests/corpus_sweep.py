@@ -25,11 +25,15 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
+from conftest import compute_corpus_layout
 
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import RoutedPath, compute_station_offsets, route_edges
 from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import MetroGraph
+from nf_metro.render.style import Theme
+from nf_metro.render.svg import render_svg
+from nf_metro.themes import DEFAULT_DARK_THEME
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TESTS_DIR = REPO_ROOT / "tests"
@@ -72,9 +76,7 @@ def _unpack_param(item: Any) -> tuple[Any, list[pytest.MarkDecorator | Any]]:
     values = getattr(item, "values", None)
     marks = getattr(item, "marks", None)
     if values is not None and marks is not None and hasattr(item, "id"):
-        if len(values) != 1:
-            raise ValueError(f"corpus_check items take one value, got {values!r}")
-        return values[0], list(marks)
+        return (values[0] if len(values) == 1 else tuple(values)), list(marks)
     return item, []
 
 
@@ -87,8 +89,10 @@ def corpus_check(
     """Register the decorated ``fn(item)`` to run on each map in *items*.
 
     *items* is what the check would have been parametrised over: paths, names,
-    tuples or ``pytest.param`` values. A param's strict ``xfail`` mark becomes a
-    known failure and its ``skip`` mark a skip. *path_of* maps an item to its
+    tuples or ``pytest.param`` values. A tuple, or a param of several values, is
+    passed to the check as positional arguments. A param's strict ``xfail`` mark
+    becomes a known failure and its ``skip`` mark a skip. *path_of* maps an item
+    to its
     ``.mmd`` file, which identifies the map across checks. *known_failures*
     lists further items, keyed like *items*, that must fail.
 
@@ -189,11 +193,12 @@ def map_id(path: Path) -> str:
 
 
 def _call(fn: Callable[..., None], item: Any) -> None:
+    args = item if isinstance(item, tuple) else (item,)
     if "monkeypatch" in inspect.signature(fn).parameters:
         with pytest.MonkeyPatch.context() as mp:
-            fn(item, monkeypatch=mp)
+            fn(*args, monkeypatch=mp)
     else:
-        fn(item)
+        fn(*args)
 
 
 def _outcome(check: CorpusCheck, item: Any) -> BaseException | None:
@@ -277,3 +282,19 @@ def corpus_routed(
     graph = corpus_layout(path, **kwargs)
     offsets = compute_station_offsets(graph)
     return graph, route_edges(graph, station_offsets=offsets), offsets
+
+
+@per_map_cache
+def corpus_validated(path: Path, is_nextflow: bool = False) -> MetroGraph:
+    """The map at *path* laid out under ``validate=True``, as the strict render
+    gate lays it out."""
+    return compute_corpus_layout(path, is_nextflow)
+
+
+@per_map_cache
+def corpus_rendered(
+    path: Path, is_nextflow: bool = False, theme: Theme = DEFAULT_DARK_THEME
+) -> tuple[MetroGraph, str]:
+    """``(graph, svg)`` after rendering :func:`corpus_validated` in *theme*."""
+    graph = corpus_validated(path, is_nextflow)
+    return graph, render_svg(graph, theme)
