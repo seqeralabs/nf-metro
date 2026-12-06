@@ -5,7 +5,7 @@ Named ``engine.py`` call sites exist purely to correct a side effect an
 *earlier* stage introduced (a bbox push, a bbox grow, a consumer move) --
 see ``COMPENSATION_PASSES`` in ``conftest.py`` for the stage/disturber table.
 The property that matters for a compensation pass is not the back-to-back
-``P(P(x)) == P(x))`` of ``tests/test_content_placement_idempotent.py``: because
+``P(P(x)) == P(x))`` of ``tests/test_content_placement_pure.py``: because
 a compensation pass exists to correct the disturber stage that ran before it,
 the meaningful question is whether it remains a no-op once every later stage
 has also run and the whole layout has settled. Finding movement
