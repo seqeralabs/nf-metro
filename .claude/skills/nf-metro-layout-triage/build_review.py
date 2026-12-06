@@ -19,10 +19,12 @@ CLI:
         --output-dir /path/to/triage-output \\
         [--fail-list /path/to/pytest-output.log]
 
-If ``--fail-list`` is omitted, the script runs pytest in
-``--collect-only`` / ``-rfX`` mode against
-``tests/test_layout_invariants.py`` inside ``--worktree`` and parses
-the FAILED / XFAIL lines itself.
+If ``--fail-list`` is omitted, the script runs the corpus sweep focused on
+``test_layout_invariants`` (``tests/test_corpus_sweep.py --corpus-check
+test_layout_invariants``) plus the file's own tests inside ``--worktree``,
+parses each ``test_corpus_map[<map>]`` failure message and the FAILED / XFAIL
+lines, and adds the corpus checks' listed known failures from the sweep
+registry.
 
 Two escape hatches let the tool triage *ad-hoc* checks that aren't
 committed invariants yet, without touching the test suite or this file:
@@ -52,6 +54,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import traceback
@@ -93,9 +96,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     p.add_argument(
         "--pytest-target",
-        default="tests/test_layout_invariants.py",
-        help="Pytest target (relative to worktree) used when --fail-list "
-        "is not given. Default: tests/test_layout_invariants.py.",
+        default=None,
+        help="Pytest arguments (relative to worktree, shell-split) used when "
+        "--fail-list is not given. Default: the corpus sweep focused on "
+        "test_layout_invariants plus the file's own tests.",
     )
     p.add_argument(
         "--violations",
@@ -1022,39 +1026,107 @@ def annotate_svg(svg_text: str, violators: list[dict]) -> tuple[str, int]:
 _FAIL_RE = re.compile(
     r"^(?:FAILED|XFAIL)\s+tests/test_layout_invariants\.py::([A-Za-z_0-9]+)\[(.+?)\](?:\s+-\s+(.*))?$"
 )
+# A corpus-sweep failure names its map once, then each failing check on its own
+# line followed by an indented message; pytest may prefix any of them with "E".
+_CORPUS_MAP_RE = re.compile(r"corpus check\(s\) failed on (\S+):\s*$")
+_CORPUS_CHECK_RE = re.compile(r"^(?:E\s+)?test_layout_invariants::([A-Za-z_0-9]+)$")
+_PYTEST_E_PREFIX = re.compile(r"^E\s+")
+
+DEFAULT_PYTEST_TARGET = (
+    "tests/test_corpus_sweep.py --corpus-check test_layout_invariants "
+    "tests/test_layout_invariants.py"
+)
 
 
 def parse_fail_list(text: str) -> list[dict]:
-    """Parse pytest output (FAILED + XFAIL lines) into entries."""
+    """Parse pytest output into ``{invariant, fixture, reason}`` entries.
+
+    Reads per-test ``FAILED`` / ``XFAIL`` lines for ordinary tests in
+    ``test_layout_invariants.py`` and the failure messages of
+    ``test_corpus_sweep.py::test_corpus_map[<map>]``, which need a ``--tb``
+    mode other than ``no`` to be printed.  A corpus map's fixture is its
+    repo-relative path.
+    """
     entries: list[dict] = []
     seen = set()
-    for line in text.splitlines():
-        line = line.strip()
-        m = _FAIL_RE.match(line)
-        if not m:
-            continue
-        inv, fixture, reason = m.group(1), m.group(2), m.group(3) or ""
-        key = (inv, fixture)
-        if key in seen:
-            continue
-        seen.add(key)
+
+    def add(inv: str, fixture: str, reason: str) -> None:
+        if (inv, fixture) in seen:
+            return
+        seen.add((inv, fixture))
         entries.append({"invariant": inv, "fixture": fixture, "reason": reason})
+
+    lines = [line.strip() for line in text.splitlines()]
+    corpus_map: str | None = None
+    for i, line in enumerate(lines):
+        m = _FAIL_RE.match(line)
+        if m:
+            add(m.group(1), m.group(2), m.group(3) or "")
+            continue
+        m = _CORPUS_MAP_RE.search(line)
+        if m:
+            corpus_map = m.group(1)
+            continue
+        m = _CORPUS_CHECK_RE.match(line)
+        if m and corpus_map is not None:
+            following = lines[i + 1] if i + 1 < len(lines) else ""
+            add(m.group(1), corpus_map, _PYTEST_E_PREFIX.sub("", following))
     return entries
 
 
+_KNOWN_FAILURES_SCRIPT = """
+import json, sys
+sys.path[:0] = [sys.argv[1] + "/tests", sys.argv[1] + "/src"]
+import corpus_sweep
+import test_layout_invariants  # noqa: F401
+out = []
+for name, check in corpus_sweep.REGISTRY.items():
+    module, _, inv = name.partition("::")
+    if module != "test_layout_invariants":
+        continue
+    for path, known in check.known_failures.items():
+        out.append({"invariant": inv, "fixture": corpus_sweep.map_id(path),
+                    "reason": known.reason})
+print(json.dumps(out))
+"""
+
+
+def collect_known_failures(worktree: Path) -> list[dict]:
+    """The listed known failures of the corpus checks in
+    ``test_layout_invariants.py``.
+
+    The corpus sweep passes a known failure silently instead of reporting it
+    as ``XFAIL``, so these come from its registry rather than pytest output.
+    """
+    proc = subprocess.run(
+        [sys.executable, "-c", _KNOWN_FAILURES_SCRIPT, str(worktree)],
+        cwd=str(worktree),
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    if proc.returncode != 0:
+        print(
+            f"Could not read corpus known failures: {proc.stderr.strip()[-500:]}",
+            file=sys.stderr,
+        )
+        return []
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
 def collect_failures_via_pytest(worktree: Path, target: str) -> str:
-    """Run pytest -rfX --tb=no -q against ``target`` inside ``worktree``
+    """Run pytest -rfX --tb=short -q against ``target`` inside ``worktree``
     and return its stdout. Failures don't abort us - the report is the goal."""
     env = os.environ.copy()
     env["PYTHONPATH"] = f"{worktree / 'src'}{os.pathsep}{env.get('PYTHONPATH', '')}"
-    cmd = ["pytest", target, "-rfX", "--tb=no", "-q", "--no-header"]
+    cmd = ["pytest", *shlex.split(target), "-rfX", "--tb=short", "-q", "--no-header"]
     proc = subprocess.run(
         cmd,
         cwd=str(worktree),
         env=env,
         capture_output=True,
         text=True,
-        timeout=600,
+        timeout=3600,
     )
     return (proc.stdout or "") + "\n" + (proc.stderr or "")
 
@@ -1169,16 +1241,23 @@ def main() -> int:
         fail_text = args.fail_list.read_text()
         print(f"Reading fail list from {args.fail_list}", file=sys.stderr)
     else:
+        target = args.pytest_target or DEFAULT_PYTEST_TARGET
         print(
-            f"Running pytest {args.pytest_target} in {worktree} to collect "
-            "FAILED/XFAIL entries...",
+            f"Running pytest {target} in {worktree} to collect failures...",
             file=sys.stderr,
         )
-        fail_text = collect_failures_via_pytest(worktree, args.pytest_target)
+        fail_text = collect_failures_via_pytest(worktree, target)
         # Persist so future runs can be re-driven without re-running pytest.
         (output_dir / "fail-list.txt").write_text(fail_text)
 
     entries = parse_fail_list(fail_text)
+    if args.fail_list is None:
+        seen = {(e["invariant"], e["fixture"]) for e in entries}
+        entries += [
+            e
+            for e in collect_known_failures(worktree)
+            if (e["invariant"], e["fixture"]) not in seen
+        ]
     print(f"Loaded {len(entries)} fail/xfail entries", file=sys.stderr)
 
     render_cache: dict[str, tuple[str | None, str | None]] = {}
