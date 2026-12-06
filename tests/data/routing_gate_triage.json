@@ -967,10 +967,6 @@
     "note": "Early-return in _suboptimal_trunk_bands, called only from the _guard_* validator (phases/guards.py) and a unit test, never on the production render path. The coverage sweep renders with validate=False, so neither arm registers. Defensive (exercised via the validate=True guard / test surface; cf. #728 validate-only precedent).",
     "status": "defensive"
   },
-  "normalize.py::if len(turns) != 1:::#1": {
-    "note": "In _bundle_divergent_distinct_traverses: every fan in the gate corpus turns its traverses the same way, so no gate-corpus map takes the mixed-direction skip. The generated map f8403881 (8k sample, aborts later) takes it. needs-review because the arm is reachable, not because it is unreachable.",
-    "status": "needs-review"
-  },
   "normalize.py::if len({id(t.route) for t in grp}) < 2:::#2": {
     "note": "Single-route-group skip in _suboptimal_trunk_bands, validate-only: called from the _guard_* validator and a unit test, not the production render path the validate=False sweep exercises. Defensive.",
     "status": "defensive"
@@ -1036,7 +1032,7 @@
     "status": "defensive"
   },
   "perp.py::if needs_perp_approach_fan(graph, entry_port.id):::#1": {
-    "note": "_aligned_horizontal_drop_entry exempts a distinct-line approach fan, whose intra drop fans onto per-line channels (_perp_approach_fan_x) rather than the entry's single per-line offset.  Reaching it needs a horizontal-flow perp exit dropping straight into a single approach-fan entry; corpus instrumentation finds none, so the arm is never taken and the riser keeps the perp reflection.",
+    "note": "_aligned_horizontal_drop_entry exempts a distinct-line approach fan, whose feeders each cross where the lane plan puts them (_planned_entry_crossing) rather than at the entry's single per-line offset.  Reaching it needs a horizontal-flow perp exit dropping straight into a single approach-fan entry; corpus instrumentation finds none, so the arm is never taken and the riser keeps the perp reflection.",
     "status": "defensive"
   },
   "planning.py::if not pending_plan_ids and member_geometry.settled_exit_turns:::#1": {

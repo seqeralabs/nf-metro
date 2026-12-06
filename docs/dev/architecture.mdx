@@ -36,8 +36,13 @@ See [Parser](/nf-metro/dev/parser/) for the directive model and the parse-then-r
 It chains a numbered sequence of phases, split into a structural anchor-setting layer and a content-placement layer.
 The phase implementations live in `layout/phases/`, and the per-phase preconditions, postconditions, and invariants are documented in [`src/nf_metro/layout/CONTRACT.md`](https://github.com/seqeralabs/nf-metro/blob/main/src/nf_metro/layout/CONTRACT.md).
 
+Lanes are decided once.
+The lane plan (`layout/lane_plan.py`), sealed at the close of Stage 6.12, holds every in-section lane, and through the port-order plan (`layout/port_order_plan.py`) every port's line order; later stages and routing read it rather than rebuilding it.
+
 Edge routing lives in `layout/routing/`.
 It uses horizontal runs plus 45-degree diagonal transitions, with L-shaped inter-section routing.
+Before it emits a path, routing plans exit turns, fans, convergences and member geometry as immutable records, and the render's observation compiles corridor cohorts (`routing/corridor_cohorts.py`, `routing/corridor_cohort_integration.py`) that seat the lines sharing a corridor.
+See [route planning and observation](/nf-metro/dev/route_plan/) for who owns which decision.
 
 See [Layout pipeline](/nf-metro/dev/layout_pipeline/) for the full phase-by-phase walkthrough and [Routing](/nf-metro/dev/routing/) for the route families.
 

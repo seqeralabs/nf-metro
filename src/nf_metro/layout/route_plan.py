@@ -381,7 +381,7 @@ class EmissionRole(str, Enum):
 
 
 class ExitTurnDisposition(str, Enum):
-    """Whether one complete exit group uses planned or legacy geometry."""
+    """Whether the exit-turn planner owns one complete exit group, or declined it."""
 
     PLANNED = "planned"
     LEGACY = "legacy"

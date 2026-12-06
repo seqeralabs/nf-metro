@@ -60,7 +60,7 @@ COVERAGE_FIXTURES = [
     TOPOLOGIES / "bypass_fan_in_outer_slot.mmd",
 ]
 
-# Names whose values a later offset phase, routing or emission writes.
+# Names whose values routing or emission writes.
 LATER_PHASE_NAMES = frozenset(
     {
         "offsets",

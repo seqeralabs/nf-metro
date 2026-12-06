@@ -12,19 +12,16 @@ The allowlist in ``tests/data/layout_iteration_allowlist.json`` names every
 existing hit, who removes it and the plan-time rule that replaces it.  It has two
 lists, each checked on its own:
 
-* ``routing`` (route planning and emission: ``layout/routing/``, the planning
-  modules named by ``guard.ROUTING_MODULES``, and every render module named by
-  ``guard.RENDER_MODULES``) is the PR #2015 merge gate (ruling R2, stated in
-  the list's ``gate`` text): when #2015 merges to ``main`` it holds only rows
-  whose ``removed_by`` starts with ``59``, each for a mechanism inherited
-  unchanged from ``main`` and not mirrored in the compile.  Its ``manual``
+* ``routing`` covers route planning and emission: ``layout/routing/``, the
+  planning modules of ``guard.ROUTING_MODULES`` and the render modules of
+  ``guard.RENDER_MODULES``.  Each row is legacy machinery whose ``removed_by``
+  names the planning step that deletes it, or ``unassigned``.  Its ``manual``
   section holds cases the AST cannot see; each is checked only by asserting
   that the named function exists, so removing the function makes the entry
   stale.  Its pins (``pinned_later_passes``, ``pinned_nested_passes``) keep
   route passes registered while anything calls them.
-* ``placement`` (``engine.py``, ``phases/``, ``geometric_bypass.py`` and the other
-  modules of ``guard.PLACEMENT_MODULES``) is not a #2015 gate.  It is shrink-only
-  and owned by #2171, the placement programme (#323/#1745).
+* ``placement`` covers the modules of ``guard.PLACEMENT_MODULES``.  Its owner
+  is ``PLACEMENT_OWNER``, the placement programme.
 
 Each list may only shrink, which the tests enforce three ways: a hit with no
 entry fails, an entry that matches no hit fails (so a removal must delete its

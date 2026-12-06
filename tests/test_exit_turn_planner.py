@@ -94,7 +94,7 @@ STRICT_RENDER_REGRESSIONS = (
 def _observe(path: Path, stale: Mapping[tuple[str, str], float] | None = None):
     """Observe *path*'s routes, first overwriting the offsets *stale* names.
 
-    *stale* hands the planner a lane the offset phase would have settled, so a
+    *stale* hands the planner a lane other than the lane plan's, so a
     test can drive the planner's own repair of it.
     """
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))

@@ -63,7 +63,7 @@ def _planned_and_routed(stem: str):
 
     ``route_edges`` rewrites the mapping it is handed, so the frame
     :func:`compute_station_offsets` decided survives only as a copy taken
-    before that call.  A caller asking what the offset phases planned needs
+    before that call.  A caller asking what the lane plan decided needs
     that copy; a caller asking what the renderer draws with needs the
     rewritten one.
     """

@@ -1653,7 +1653,7 @@ def check_station_bundle_contiguous_at_fan_port(
     For every multi-line station bordering a strictly-wider port at the same
     base Y (the trunk-row station of a fan-in convergence or fan-out hub), the
     station's distinct offset lanes must form one contiguous ``OFFSET_STEP``
-    run.  The port's slot spread is owned by the port-offset phases and
+    run.  The port's slot spread is owned by the lane plan and
     resolved into the station via a routing riser, so it must not leak into the
     station's own marker bundle.
     """

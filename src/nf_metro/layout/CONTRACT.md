@@ -1489,7 +1489,8 @@ in pipeline order.
   which re-derives the marks from scratch.
 - **Closes with**: the lane plan decision (`seal_lane_plan`, see "Lane plan
   record"): no stage after it moves a station within its section except the
-  Stage 6.17 planned-fan re-apply.
+  Stage 6.17 planned-fan re-apply, and routing's bubble centring
+  (`route_edges_centred`), which moves non-port stations along x after layout.
 
 ### Stage 6.12a: reserve the perpendicular-port edge inset on X
 - **Purpose**: Grow a horizontal-flow (LR/RL) section's left and right
@@ -1874,8 +1875,9 @@ through the record's draw accessors (`planned_offsets` in
   called at the top of `_layout_once`, clears the previous layout's record.
 - **Precondition**: Station coordinates, section boxes, grid cells and cell
   packs as they stand at the close of Stage 6.12, after which only the Stage
-  6.17 planned-fan re-apply moves a station within its section, and the fan plans (`graph.fan_plans`) installed at
-  the top of `_layout_once`.  No stage before it reads a lane: the box sizers
+  6.17 planned-fan re-apply and routing's bubble centring (non-port x, after
+  layout) move a station within its section, and the fan plans
+  (`graph.fan_plans`) installed at the top of `_layout_once`.  No stage before it reads a lane: the box sizers
   that need lanes (Stages 6.12a to 6.12c) run after it, and validation's
   checkpoint guards that read offsets or routes are first due at
   `after Stage 6.12` (their `first_valid_stage`).
@@ -1919,9 +1921,13 @@ through the record's draw accessors (`planned_offsets` in
   the far-left U-turn wrap, the RIGHT entry loop, the row-level bottom-row
   climb), the perpendicular-entry crossing
   (`_planned_entry_crossing` in `routing/perp.py`), the seam turn facts of
-  `_InterFacts`, and the invariants `check_exit_inherits_entry_bundle_order`,
-  `check_merge_port_approach_side` and
-  `check_convergence_shallow_feeder_concentric` (which exempts the pairs a
+  `_InterFacts`, the gap counter-runners (`gap_counter_runners`) that
+  `routing/inter_section_handlers.py` and `routing/exit_turns.py` read, the
+  draw sign and run port `routing/normalize.py` reads, the record
+  `routing/member_geometry.py` reads, the recorded crossing pairs
+  `routing/corridor_cohort_integration.py` reads, and the invariants
+  `check_exit_inherits_entry_bundle_order`, `check_merge_port_approach_side`
+  and `check_convergence_shallow_feeder_concentric` (which exempts the pairs a
   recorded crossing exchanges at the entry), the
   `_guard_corridor_fed_solo_rides_trunk` guard (a fan seam's lane), and the
   render chokepoint's U-turn pass-through check (`_u_turn_pass_through`).

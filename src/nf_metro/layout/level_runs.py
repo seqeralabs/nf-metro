@@ -5,6 +5,11 @@ line leaves and re-enters from off it splits at each re-entry: the stations
 downstream of more re-entries form a later part, keyed ``root#n``.  The lane
 plan places its lanes run by run; the bypass request resolver keeps loops from
 two runs off one helper, since the lane plan seats a loop on its source's run.
+
+The two callers measure the lateral differently.  The bypass request resolver
+passes Stage 1.1 planned tracks (lane indices) with ``TRACK_TOLERANCE``; the
+lane plan passes placed laterals at the close of Stage 6.12 with
+``SAME_Y_TOLERANCE``.
 """
 
 from __future__ import annotations

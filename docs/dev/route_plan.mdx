@@ -30,16 +30,18 @@ flowchart TD
     T["RouteTopology, RouteResolution<br/>authored identity, resolved membership"]
     C["layout commitments<br/>grid, direction, span, fold, port sides"]
     L["local section layout<br/>station geometry, symbolic demands"]
+    LP["lane plan, sealed at Stage 6.12<br/>PortOrderPlan: port line orders and approaches<br/>TrackPlan: lanes; gap legs"]
     P["source and layout plans<br/>ExitTurnPlan, FanPlan"]
     V["convergence candidates and preliminary lanes<br/>trunks, joins, fixed claims"]
-    M["member geometry plans<br/>canonical family, seed, owned channels"]
+    K["corridor-cohort compile<br/>observation only, against a prior settled ledger"]
+    M["member geometry plans<br/>canonical family, seed, owned channels,<br/>landing deal at entry ports"]
     A["final convergence allocation<br/>against immutable member channels"]
     R["RouteReservation<br/>corridor claims"]
     S["envelope settlement<br/>realized bands, row and column offsets"]
     E["plan-driven emission<br/>points and radii from shared primitives"]
     D["RenderPlan"]
 
-    G --> T --> C --> L --> P --> V --> M --> A --> R --> S --> E --> D
+    G --> T --> C --> L --> LP --> P --> V --> K --> M --> A --> R --> S --> E --> D
 ```
 
 Names change, but the boundaries do not.
@@ -50,6 +52,7 @@ Emission does not choose a band, settlement does not choose route membership, an
 
 On the normal routing path, the routing context and semantic scaffold are built before the first production path is emitted.
 Ordinary routing and `observe_route_edges` run the same exit-turn, fan, convergence-classification, route-system, member-geometry and final convergence-settlement stages.
+An observation handed a prior plan also builds the corridor-cohort ledger, and one allowed to publish clearance requirements compiles corridor cohorts against it; no other pass compiles them.
 Each inter-section member is classified once, and each `RouteSystem` receives one emission disposition before any of its members are emitted.
 Ordinary routing returns only the routes.
 It constructs no `RoutePlanObserver`, no emission bindings, no corridor reservations and no final `RoutePlan`.
@@ -77,8 +80,10 @@ The final publication guard derives the same exact set from the published `Route
 The observation pass therefore cannot leave a path referring to a provisional or sibling-only ledger entry.
 
 The plan is not stored on `MetroGraph`, and no global planning state exists.
-Observation is read-only.
-Enabling it cannot select a different plan or route.
+Observation is not read-only.
+A compiling observation accepts a corridor-cohort plan that seats its routes, so it can route differently from an ordinary pass over the same geometry.
+Routing also writes station geometry: the drawn variants move non-port stations along x to centre them.
+The render therefore captures station x before a routing pass and writes it back when it needs the uncentred placement (`_RouteObservationInputs.restore_station_x` in `render/svg.py`).
 
 ## Exit-turn plans
 
@@ -473,9 +478,17 @@ Settlement sits between two routing passes, and only coordinates move between th
 Coordinate-bearing member seeds may follow the settled layout.
 Their fingerprint therefore records structural ownership rather than absolute points.
 
-Settling twice is not an option.
+The target is one settlement and one routing pass after it.
 Re-routing publishes a different ledger, with corridors that appear, vanish and change width.
 Settling against successive ledgers would therefore be a fixpoint search over a moving constraint set with no convergence argument.
+
+The render settles up to three times, each against a ledger frozen before it, and none repeats (`_settle_render_geometry` in `render/svg.py`):
+
+1. the ordinary settlement of the frozen ledger;
+2. when that ledger carries a convergence-clearance requirement, a second settlement of the strict plan observed after it, for drawn corridor containment;
+3. when the compiling observation publishes a corridor-cohort aperture requirement, one settlement of that requirement.
+
+Collapsing these into the target's single settlement is #2094 step 7rp-8.
 Where the re-routed ledger disagrees with the frozen one, `attach_reroute_ledger_delta` records the difference as a non-blocking diagnostic.
 
 The frozen reservation ledger remains the published authority.
@@ -627,14 +640,19 @@ The query layer rejects records whose claims disagree with final emission bindin
 
 ## Planner and emission ownership
 
-Pre-routing planners and post-routing corridor observation publish into the same reference and demand ledger:
+Each owner below decides one thing.
+The lane plan and port-order plan are sealed on the graph before routing; the routing planners and post-routing corridor observation publish into the same reference and demand ledger:
 
 | Owner                   | Status      | Decision it owns                                                                                                        |
 | ----------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Lane plan               | Implemented | Every in-section lane, perpendicular port offsets, and the legs landing in each inter-column gap                        |
+| Port-order plan         | Implemented | Every port's line order and each entry's same-band approach                                                             |
 | Exit-turn planner       | Implemented | Shared exit-bundle turn axes, curve runways, fixed perpendicular axes, and transitions                                  |
 | Fan planner             | Implemented | Fan and diamond centerlines, established straight tracks, branch slots, and hand-offs                                   |
 | Convergence planner     | Implemented | Convergence trunk extent, feeder landing sequence, approach space, and terminal owner                                   |
 | Member geometry planner | Implemented | Immutable per-member production templates, family identity, materialized slots, and frozen non-convergence gap channels |
+| Landing deal            | Implemented | Which line takes which landing slot at an entry port, from the bundle's order where it leaves its source                |
+| Corridor-cohort compile | Implemented | Corridor lane seating and aperture demands per cohort, compiled by the observation against a settled ledger             |
 | Route-system executor   | Implemented | One atomic disposition, canonical member order, exact planned template reuse, and attribution                           |
 | Envelope settlement     | Implemented | Final row and column allocation through monotone reservation settlement                                                 |
 
@@ -643,6 +661,11 @@ The route-system executor then chooses one decisive owner for the whole connecte
 A planned convergence owns its complete system even when a lower-level exit or fan record describes geometry displaced by that convergence decision.
 Without a convergence, a completely planned fan owns the system, and failing that, the exit-turn and fan dispositions decide it.
 No planner may publish a partial demand and ask a later normalization pass to recover missing ownership.
+
+Two kinds of legacy component sit beside these owners.
+An exit-turn, fan or convergence group its planner declines carries a `LEGACY` verdict, which names the reason and selects no emitter: another owner takes the system, or it fails closed.
+A corridor-cohort component whose problem the compile cannot own carries `COMPATIBILITY` allocation status: it stays on the geometry routing drew, and its scalar variables go ungranted.
+Each is legacy machinery with a removing step in #2094.
 
 Declined child-planner verdicts remain explicit diagnostics on the final system decision.
 They neither select an emitter nor permit a normalization pass to reconstruct plan-owned geometry.
