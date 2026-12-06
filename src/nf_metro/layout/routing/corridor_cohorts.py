@@ -38,7 +38,7 @@ class CorridorAllocationStatus(Enum):
     # A production result carrying this status must attach typed, evidenced
     # provenance naming why the component is unowned. Never a silent
     # incompleteness fallback.
-    COMPATIBILITY = "compatibility"
+    LEGACY = "legacy"
     FAILURE = "failure"
 
 
@@ -1061,7 +1061,7 @@ def _solve_in_frame(  # noqa: C901, PLR0915
     problem: CorridorAllocationProblem,
 ) -> CorridorAllocationResult:
     if not problem.witnesses_complete:
-        return CorridorAllocationResult(CorridorAllocationStatus.COMPATIBILITY)
+        return CorridorAllocationResult(CorridorAllocationStatus.LEGACY)
     invalid = _invalid_problem(problem)
     if invalid is not None:
         return invalid

@@ -338,7 +338,7 @@
   "corridor_cohort_integration.py::elif isclose(::#1",
   "corridor_cohort_integration.py::elif maximum_deficit is not None and (::#1",
   "corridor_cohort_integration.py::elif order.lower.variable_id is None and order.upper.variable_id is None:::#1",
-  "corridor_cohort_integration.py::elif status is CorridorAllocationStatus.COMPATIBILITY:::#1",
+  "corridor_cohort_integration.py::elif status is CorridorAllocationStatus.LEGACY:::#1",
   "corridor_cohort_integration.py::for contact in footprint_model.contacts:::#1",
   "corridor_cohort_integration.py::for interval in footprint_model.forbidden_intervals:::#1",
   "corridor_cohort_integration.py::for interval in intervals_by_member.get(domain.member_id, ()):::#1",

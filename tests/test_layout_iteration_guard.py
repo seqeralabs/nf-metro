@@ -187,7 +187,6 @@ def test_registry_is_derived_from_the_source(live):
     assert "_compute_section_layout" in reg.tables
     assert "_route_edges_in_context" in reg.routing_tables
     assert len(reg.table_phases) > 50
-    assert reg.offset_writers == set()
     assert "compute_layout" in reg.runners
     assert {
         "route_edges",
@@ -336,20 +335,6 @@ def phase_b(graph):
     graph.y = 1
 """
 
-OFFSETS = """
-def _run_offset_phases(graph, resolved):
-    ctx = _build_offset_ctx(graph, resolved)
-    write_offsets(ctx)
-    _hold_decided_orders(ctx, "x")
-    return ctx
-
-def write_offsets(ctx):
-    ctx.offsets[("a", "b")] = 1.0
-
-def compute_station_offsets(graph):
-    return _run_offset_phases(graph, 1.0).offsets
-"""
-
 
 def _hits(
     rule: str,
@@ -359,7 +344,6 @@ def _hits(
 ) -> list[guard.Hit]:
     sources = {name.replace("__", "/") + ".py": text for name, text in modules.items()}
     sources.setdefault("engine.py", ENGINE)
-    sources.setdefault("routing/offsets.py", OFFSETS)
     _, hits = guard.scan(guard.parse_sources(sources), pinned, nested)
     return [h for h in hits if h.rule == rule]
 
@@ -383,13 +367,11 @@ def plan(copies, graph):
 
 
 def test_registry_of_synthetic_sources():
-    sources = {"engine.py": ENGINE, "routing/offsets.py": OFFSETS}
-    funcs = guard.collect_functions(guard.parse_sources(sources))
+    funcs = guard.collect_functions(guard.parse_sources({"engine.py": ENGINE}))
     reg = guard.build_registry(funcs)
-    assert reg.tables == {"_compute_section_layout", "_run_offset_phases"}
-    assert reg.table_phases == {"phase_a", "phase_b", "write_offsets"}
+    assert reg.tables == {"_compute_section_layout"}
+    assert reg.table_phases == {"phase_a", "phase_b"}
     assert "_layout_once" in reg.runners
-    assert "compute_station_offsets" in reg.later_passes
 
 
 ROUTER = CORE_TABLE + "\ndef route_edges(graph):\n    return _route_edges(graph)\n"
@@ -496,55 +478,50 @@ class TestLookaheadCopy:
         assert ("decide", "phase_a") in _callees("lookahead-copy", engine=src)
 
     def test_writer_run_on_a_replaced_context_is_flagged(self):
-        src = OFFSETS + (
-            "\ndef judge(ctx):\n"
-            "    flat = replace(ctx, offsets=dict(ctx.offsets))\n"
-            "    write_offsets(flat)\n"
+        src = ENGINE + (
+            "\ndef judge(graph):\n"
+            "    flat = replace(graph, offsets=dict(graph.offsets))\n"
+            "    phase_a(flat)\n"
             "    return flat.offsets\n"
         )
-        got = _callees("lookahead-copy", routing__offsets=src)
-        assert ("judge", "write_offsets") in got
+        assert ("judge", "phase_a") in _callees("lookahead-copy", engine=src)
 
     def test_inline_scratch_copy_is_flagged(self):
-        src = OFFSETS + (
-            "\ndef judge(ctx):\n"
-            "    return write_offsets(replace(ctx, offsets=dict(ctx.offsets)))\n"
+        src = ENGINE + (
+            "\ndef judge(graph):\n"
+            "    return phase_a(replace(graph, offsets=dict(graph.offsets)))\n"
         )
-        assert ("judge", "write_offsets") in _callees(
-            "lookahead-copy", routing__offsets=src
-        )
+        assert ("judge", "phase_a") in _callees("lookahead-copy", engine=src)
 
     def test_delegate_called_on_a_scratch_context_is_flagged(self):
-        src = OFFSETS + (
-            "\ndef commit(ctx, write):\n"
-            "    trial = replace(ctx, offsets=dict(ctx.offsets))\n"
+        src = ENGINE + (
+            "\ndef commit(graph, write):\n"
+            "    trial = replace(graph, offsets=dict(graph.offsets))\n"
             "    write(trial)\n"
-            "\ndef caller(ctx):\n"
-            "    commit(ctx, write_offsets)\n"
+            "\ndef caller(graph):\n"
+            "    commit(graph, phase_a)\n"
         )
-        assert ("commit", "write") in _callees("lookahead-copy", routing__offsets=src)
+        assert ("commit", "write") in _callees("lookahead-copy", engine=src)
 
     def test_callers_of_a_lookahead_function_are_flagged(self):
-        src = OFFSETS + (
-            "\ndef judge(ctx):\n"
-            "    flat = replace(ctx, offsets=dict(ctx.offsets))\n"
-            "    write_offsets(flat)\n"
-            "\ndef decide(ctx):\n"
-            "    if judge(ctx):\n"
+        src = ENGINE + (
+            "\ndef judge(graph):\n"
+            "    flat = replace(graph, offsets=dict(graph.offsets))\n"
+            "    phase_a(flat)\n"
+            "\ndef decide(graph):\n"
+            "    if judge(graph):\n"
             "        return None\n"
         )
-        assert ("decide", "judge") in _callees("calls-lookahead", routing__offsets=src)
+        assert ("decide", "judge") in _callees("calls-lookahead", engine=src)
 
     def test_before_snapshot_passed_as_a_later_argument_is_not_flagged(self):
-        src = OFFSETS + (
-            "\ndef claim(ctx, before):\n"
-            "    ctx.offsets[('a', 'b')] = len(before)\n"
-            "\ndef run(ctx):\n"
-            "    before = dict(ctx.offsets)\n"
-            "    write_offsets(ctx)\n"
-            "    claim(ctx, before)\n"
+        src = ENGINE + (
+            "\ndef run(graph):\n"
+            "    before = dict(graph.offsets)\n"
+            "    phase_a(graph)\n"
+            "    phase_b(graph, before)\n"
         )
-        assert not _hits("lookahead-copy", routing__offsets=src)
+        assert not _hits("lookahead-copy", engine=src)
 
     def test_live_state_is_not_flagged(self):
         src = ENGINE + "\ndef plain(graph):\n    phase_a(graph)\n"
@@ -567,14 +544,12 @@ class TestLookaheadCopy:
         assert ("decide", "phase_a") in _callees("lookahead-copy", engine=src)
 
     def test_method_copy_of_offsets_is_flagged(self):
-        src = OFFSETS + (
-            "\ndef judge(ctx):\n"
-            "    scratch = ctx.offsets.copy()\n"
-            "    write_offsets(scratch)\n"
+        src = ENGINE + (
+            "\ndef judge(graph):\n"
+            "    scratch = graph.offsets.copy()\n"
+            "    phase_a(scratch)\n"
         )
-        assert ("judge", "write_offsets") in _callees(
-            "lookahead-copy", routing__offsets=src
-        )
+        assert ("judge", "phase_a") in _callees("lookahead-copy", engine=src)
 
 
 class TestRetryLoop:
@@ -629,16 +604,14 @@ class TestRetryLoop:
         assert not _hits("retry-loop", engine=src)
 
     def test_worklist_walk_is_not_flagged(self):
-        src = OFFSETS + (
-            "\ndef walk(ctx, start):\n"
+        src = ENGINE + (
+            "\ndef walk(graph, start):\n"
             "    frontier = [start]\n"
             "    while frontier:\n"
             "        node = frontier.pop()\n"
-            "        write_offsets_at(ctx, node)\n"
-            "\ndef write_offsets_at(ctx, node):\n"
-            "    ctx.offsets[(node, 'a')] = 0.0\n"
+            "        phase_a(graph, node)\n"
         )
-        assert not _hits("retry-loop", routing__offsets=src)
+        assert not _hits("retry-loop", engine=src)
 
     def test_lazy_cache_in_a_loop_is_not_a_retry(self):
         src = ENGINE + (
@@ -789,11 +762,9 @@ class TestRerun:
 
 class TestLaterPassAndRepair:
     def test_phase_reading_a_later_pass_is_flagged(self):
-        src = ENGINE + (
-            "\ndef size(graph):\n    return compute_station_offsets(graph)\n"
-        )
-        assert ("size", "compute_station_offsets") in _callees(
-            "later-pass-read", engine=src
+        src = ENGINE + "\ndef size(graph):\n    return route_edges(graph)\n"
+        assert ("size", "route_edges") in _callees(
+            "later-pass-read", engine=src, routing__core=ROUTER
         )
 
     def test_postpass_run_by_a_planner_is_flagged(self):
@@ -893,7 +864,7 @@ class TestLaterPassAndRepair:
         }
 
     def test_scratch_context_given_to_a_planner_is_flagged(self):
-        src = OFFSETS + (
+        src = (
             "\ndef plan(ctx, tentative):\n"
             "    return classify(replace(ctx, station_offsets=tentative))\n"
         )
@@ -906,7 +877,6 @@ class TestLaterPassAndRepair:
             "def _guard_check(graph):\n"
             "    trial = deepcopy(graph)\n"
             "    phase_a(trial)\n"
-            "    return compute_station_offsets(graph)\n"
+            "    return route_edges(graph)\n"
         )
-        for rule in guard.RULES:
-            assert not _hits(rule, phases__guards=guards)
+        assert not _hits_outside_router(phases__guards=guards, routing__core=ROUTER)

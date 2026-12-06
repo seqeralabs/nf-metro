@@ -1673,7 +1673,7 @@ def test_zero_pair_separation_allows_same_track_coordinates() -> None:
     ) == {"first": 10.0, "second": 10.0}
 
 
-def test_incomplete_witnesses_return_whole_problem_to_compatibility() -> None:
+def test_incomplete_witnesses_return_whole_problem_to_legacy() -> None:
     problem = CorridorAllocationProblem(
         lanes=(
             _lane(
@@ -1691,7 +1691,7 @@ def test_incomplete_witnesses_return_whole_problem_to_compatibility() -> None:
 
     result = solve_corridor_cohorts(problem)
 
-    assert result.status is CorridorAllocationStatus.COMPATIBILITY
+    assert result.status is CorridorAllocationStatus.LEGACY
     assert result.reason is None
     assert result.allocations == ()
 

@@ -307,9 +307,7 @@ def _accepted_inputs(monkeypatch: pytest.MonkeyPatch, path: str = MERGE_RIGHT_EN
         published = _render(path)
     (execution,) = trace.calls[-1].accepting
     cohorts = execution.member_geometry.corridor_cohorts
-    owned = planning._owned_scalar_grants(
-        cohorts, planning._compatibility_scalar_ids(cohorts)
-    )
+    owned = planning._owned_scalar_grants(cohorts, planning._legacy_scalar_ids(cohorts))
     return published.accepted_corridor_cohort_plan, cohorts, owned
 
 

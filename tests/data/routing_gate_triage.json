@@ -1643,7 +1643,7 @@
     "note": "Downgrades a PLANNED result to FAILURE when the post-solve proof fails. The proof holds for every solver output, so the downgrade is never taken.",
     "status": "defensive"
   },
-  "corridor_cohort_integration.py::elif status is CorridorAllocationStatus.COMPATIBILITY:::#1": {
+  "corridor_cohort_integration.py::elif status is CorridorAllocationStatus.LEGACY:::#1": {
     "note": "A FAILURE result flows through the status chain to the compile error. No gate-corpus map fails a compile; the generated map f8400148 (8k sample) does, and its render turns the failure's shortfall into an aperture requirement. Exercised by tests/test_corridor_cohort_integration.py::test_shortfall_without_a_directed_shift_sign_raises and tests/test_corridor_cohort_integration.py::test_unwitnessed_blocking_obstacle_raises_instead_of_losing_its_shortfall. needs-review because the arm is reachable, not because it is unreachable.",
     "status": "needs-review"
   },
@@ -1736,7 +1736,7 @@
     "status": "needs-review"
   },
   "corridor_cohort_integration.py::if len(granted_ids) != len(scalar_grants) or ungranted:::#1": {
-    "note": "Scalar publication proof: every request is granted exactly once or belongs to a compatibility component, which the allocator guarantees.",
+    "note": "Scalar publication proof: every request is granted exactly once or belongs to a LEGACY component, which the allocator guarantees.",
     "status": "defensive"
   },
   "corridor_cohort_integration.py::if patches is None:::#1": {

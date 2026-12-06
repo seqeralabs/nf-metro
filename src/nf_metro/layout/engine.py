@@ -478,6 +478,9 @@ def compute_layout(
         if validate and graph._final_route_guards_deferred:
             from nf_metro.layout.fan_plans import FanRouteInvariantError
             from nf_metro.layout.routing.convergences import ConvergenceInvariantError
+            from nf_metro.layout.routing.corridor_cohort_integration import (
+                CorridorCohortCompilationError,
+            )
             from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
             from nf_metro.layout.routing.invariants import CurveInvariantError
             from nf_metro.render.section_header import SectionHeaderClashError
@@ -489,6 +492,7 @@ def compute_layout(
                 CurveInvariantError,
                 FanRouteInvariantError,
                 ConvergenceInvariantError,
+                CorridorCohortCompilationError,
                 ExitTurnInvariantError,
                 SectionHeaderClashError,
             ) as exc:

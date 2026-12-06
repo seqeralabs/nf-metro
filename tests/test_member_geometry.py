@@ -1727,9 +1727,7 @@ def _corridor_cohort_population(path: Path):
     extra_targets, scalar_requests = convergence_corridor_requests(
         convergence_plans, graph, ctx
     )
-    ledger = cci.build_corridor_cohort_ledger(
-        graph, scaffold, observation.plan, station_offsets=ctx.station_offsets or {}
-    )
+    ledger = cci.build_corridor_cohort_ledger(graph, scaffold, observation.plan)
     candidate_route_ids = {id(candidate.route) for candidate in candidates}
     context_candidates = []
     for route in captured_population[-1] if captured_population else ():

@@ -515,11 +515,9 @@ def build_corridor_cohort_ledger(
     scaffold: RouteSemanticScaffold,
     prior_plan: RoutePlan,
     *,
-    station_offsets: Mapping[tuple[str, str], float],
     curve_radius: float | None = None,
 ) -> CorridorCohortLedger:
     """Freeze coordinate-free cohort intent from one prior semantic ledger."""
-    del station_offsets
     endpoint_by_member, expected, ambiguous = _endpoint_members(
         graph, scaffold, prior_plan
     )
@@ -969,8 +967,8 @@ class CorridorCohortComponentPlan:
     status: CorridorAllocationStatus
     allocations: tuple[CorridorCohortAllocation, ...] = ()
     protected_segments: tuple[tuple[str, int], ...] = ()
-    compatibility_scalar_ids: tuple[str, ...] = ()
-    """The scalar variables a COMPATIBILITY component leaves ungranted."""
+    legacy_scalar_ids: tuple[str, ...] = ()
+    """The scalar variables a LEGACY component leaves ungranted."""
 
 
 CornerInputs = tuple[tuple[int, tuple[float | None, float | None]], ...]
@@ -4101,7 +4099,7 @@ def _component_plan(
             and all(item.status is CorridorAllocationStatus.PLANNED for item in results)
             else CorridorAllocationStatus.FAILURE
             if any(item.status is CorridorAllocationStatus.FAILURE for item in results)
-            else CorridorAllocationStatus.COMPATIBILITY
+            else CorridorAllocationStatus.LEGACY
         )
         if status is CorridorAllocationStatus.PLANNED and not (
             _planned_allocations_are_atomic_and_clear(
@@ -4116,7 +4114,7 @@ def _component_plan(
             status = CorridorAllocationStatus.FAILURE
     allocations: tuple[CorridorCohortAllocation, ...] = ()
     protected: tuple[tuple[str, int], ...] = ()
-    compatibility_scalar_ids: tuple[str, ...] = ()
+    legacy_scalar_ids: tuple[str, ...] = ()
     if status is CorridorAllocationStatus.PLANNED:
         by_claim = {item.claim_id: item for item in component_claims}
         allocations = tuple(
@@ -4128,8 +4126,8 @@ def _component_plan(
         protected = tuple(
             sorted({(item.member_id, item.segment_rank) for item in allocations})
         )
-    elif status is CorridorAllocationStatus.COMPATIBILITY:
-        compatibility_scalar_ids = spec.scalar_variable_ids
+    elif status is CorridorAllocationStatus.LEGACY:
+        legacy_scalar_ids = spec.scalar_variable_ids
     return CorridorCohortComponentPlan(
         f"corridor-component|{rank}",
         endpoint_ids,
@@ -4139,7 +4137,7 @@ def _component_plan(
         status,
         allocations,
         protected,
-        compatibility_scalar_ids,
+        legacy_scalar_ids,
     )
 
 
@@ -4599,12 +4597,12 @@ def compile_corridor_cohort_plan(
         if variable_id in scalar_requests_by_id
     )
     granted_ids = {grant.variable_id for grant in scalar_grants}
-    compatibility_scalar_ids = {
+    legacy_scalar_ids = {
         variable_id
         for component in components
-        for variable_id in component.compatibility_scalar_ids
+        for variable_id in component.legacy_scalar_ids
     }
-    ungranted = (set(scalar_requests_by_id) - granted_ids) - compatibility_scalar_ids
+    ungranted = (set(scalar_requests_by_id) - granted_ids) - legacy_scalar_ids
     if len(granted_ids) != len(scalar_grants) or ungranted:
         raise CorridorCohortCompilationError(
             "corridor scalar publication does not realize its complete grant"

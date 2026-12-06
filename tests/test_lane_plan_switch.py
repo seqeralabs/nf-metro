@@ -58,7 +58,6 @@ from nf_metro.layout.route_plan import (
     ExitTurnDisposition,
     ExitTurnPlan,
 )
-from nf_metro.layout.routing import corridor_cohort_integration
 from nf_metro.layout.routing import exit_turns as exit_turns_module
 from nf_metro.layout.routing import offsets as offsets_module
 from nf_metro.layout.routing.common import right_normal_axis_sign
@@ -625,7 +624,6 @@ def test_exit_turn_execution_never_writes_the_offsets() -> None:
         if isinstance(target, ast.Attribute) and target.attr == "station_offsets":
             writes.append(ast.unparse(node))
     assert writes == []
-    assert not hasattr(exit_turns_module, "_fan_stated_offsets")
 
 
 def _every_planned_exit_turn_lane_is_the_record(path: Path) -> None:
@@ -749,22 +747,7 @@ def test_a_port_branches_land_on_from_both_sides_continues_the_centreline(
     assert all(port_id in plan.centreline_port_ids for plan in plans)
 
 
-def test_the_shallow_feeder_check_reads_the_approach_record() -> None:
-    from nf_metro.layout.routing.offsets import same_row_bypass_entry
-
-    source = inspect.getsource(same_row_bypass_entry)
-    assert "_same_row_bypass_approaches" not in source
-    assert not hasattr(offsets_module, "_same_row_bypass_approaches")
-
-
 # ---- 11. consumers
-
-
-def test_no_dealt_perpendicular_entry_columns() -> None:
-    from nf_metro.layout.routing import context, perp
-
-    assert not hasattr(perp, "PerpEntryColumn")
-    assert "perp_entry_columns" not in context._RoutingCtx.__dataclass_fields__
 
 
 def test_the_far_left_entry_u_turn_runs_over_the_top() -> None:
@@ -820,13 +803,6 @@ def test_a_rail_section_port_straddles_its_bundle(stem: str) -> None:
         ]
         if values:
             assert abs(min(values) + max(values)) <= 1e-6, pid
-
-
-# ---- 12. overlaid endpoint slots
-
-
-def test_no_overlaid_endpoint_slot_compatibility() -> None:
-    assert not hasattr(corridor_cohort_integration, "CorridorCompatibilityReason")
 
 
 # ---- every drawn property, one render per map

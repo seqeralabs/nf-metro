@@ -1609,15 +1609,6 @@ def test_member_and_scalar_relation_occupy_one_problem(
     assert grant.owner_kind is CorridorScalarOwnerKind.CONVERGENCE_TRUNK
 
 
-def test_no_separate_scalar_solve_path_exists() -> None:
-    """The convergence sweep is deleted, not merely bypassed.
-
-    A second solve path is the anti-pattern this issue removes; a test that reds
-    if it reappears keeps the compiler down to its one integration call site.
-    """
-    assert not hasattr(cci, "_scalar_component_plan")
-
-
 def test_compiler_counts_every_solve_call(monkeypatch: pytest.MonkeyPatch) -> None:
     """One relation-joined component solves once, and the count is published."""
     ledger, targets, scalar_requests, footprint_model = (
@@ -1648,12 +1639,12 @@ def test_compiler_counts_every_solve_call(monkeypatch: pytest.MonkeyPatch) -> No
     assert calls == solve_call_count
 
 
-def _assert_no_silent_compatibility(plan: cci.CorridorCohortPlan) -> None:
-    """Every compatibility disposition migrates nothing; only a compatibility
+def _assert_no_silent_legacy(plan: cci.CorridorCohortPlan) -> None:
+    """Every LEGACY disposition migrates nothing; only a LEGACY
     component leaves scalar variables ungranted."""
     for component in plan.components:
-        if component.status is not cci.CorridorAllocationStatus.COMPATIBILITY:
-            assert component.compatibility_scalar_ids == ()
+        if component.status is not cci.CorridorAllocationStatus.LEGACY:
+            assert component.legacy_scalar_ids == ()
             continue
         assert component.allocations == ()
 
@@ -1730,7 +1721,7 @@ def test_component_on_segments_another_plan_owns_is_planned_without_a_solve() ->
 
     (component,) = plan.components
     assert component.status is cci.CorridorAllocationStatus.PLANNED
-    assert component.compatibility_scalar_ids == ()
+    assert component.legacy_scalar_ids == ()
     assert component.problems == ()
     assert component.results == ()
     assert component.allocations == ()
@@ -1879,9 +1870,9 @@ def test_overlaid_endpoint_cohort_fails_the_compile() -> None:
         )
 
 
-def test_endpoint_cohort_split_across_components_is_typed_compatibility() -> None:
+def test_endpoint_cohort_split_across_components_is_typed_legacy() -> None:
     """A cohort whose members sit in different lanes splits across solver
-    components: each component keeps its drawn geometry as typed compatibility.
+    components: each component keeps its drawn geometry as typed LEGACY.
     """
     first = _cohort_member("a", "cohort:x")
     second = _cohort_member("b", "cohort:x", region=RowGapRegion(1, 2))
@@ -1891,10 +1882,10 @@ def test_endpoint_cohort_split_across_components_is_typed_compatibility() -> Non
 
     assert len(plan.components) == 2
     for component in plan.components:
-        assert component.status is cci.CorridorAllocationStatus.COMPATIBILITY
+        assert component.status is cci.CorridorAllocationStatus.LEGACY
         assert component.allocations == ()
     assert plan.allocations == ()
-    _assert_no_silent_compatibility(plan)
+    _assert_no_silent_legacy(plan)
 
 
 def test_endpoint_cohort_without_claims_adds_no_component() -> None:
@@ -1915,7 +1906,7 @@ def test_endpoint_cohort_without_claims_adds_no_component() -> None:
     (component,) = plan.components
     assert component.status is cci.CorridorAllocationStatus.PLANNED
     assert component.endpoint_cohort_ids == ()
-    assert component.compatibility_scalar_ids == ()
+    assert component.legacy_scalar_ids == ()
 
 
 def test_member_geometry_corridor_handoff_returns_heterogeneous_grants(

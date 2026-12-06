@@ -15,9 +15,8 @@ Every rule keys on a registry of phase and writer entry points that is computed
 from the source on each run:
 
 * **phase tables**: an ``engine.py`` function that calls ``_snap`` (the stage
-  snapshot call) at least three times is a table of layout stages, and so is
-  the ``routing/offsets.py`` function that calls both ``_build_offset_ctx`` and
-  ``_hold_decided_orders``.  Tables are registered themselves.
+  snapshot call) at least three times is a table of layout stages.  Tables are
+  registered themselves.
 * **table phases**: inside a table, every statement-level call (its result is
   discarded, so it acts by side effect) whose first positional argument is
   ``graph`` or ``ctx``, and every function name passed as an argument
@@ -25,12 +24,8 @@ from the source on each run:
   ``_snap``, snapshot recorders, guards, ``_assert*``/``_hold*``/``_validate*``/
   ``_cache*`` checkers and ``_build*`` constructors are not writers and are
   skipped.
-* **offset writers**: in ``routing/offsets.py`` a function whose first parameter
-  is ``ctx`` and that stores into or mutates ``ctx.offsets``
-  (``ctx.offsets[k] = v``, ``ctx.offsets.update(...)``) is a writer, and so is
-  any such function that passes its ``ctx`` to a writer.
-* **pass runners**: an ``engine.py`` or ``routing/offsets.py`` function that
-  calls a table or runner of its own module is a runner, to a fixed point.
+* **pass runners**: an ``engine.py`` function that calls a table or runner of
+  its own module is a runner, to a fixed point.
   Nested functions count, so a ``_layout_pass`` closure over ``_compute_layout_scaled``
   is a runner.
 * **solver entry points**: every function in ``routing/corridor_cohorts.py``,
@@ -46,11 +41,9 @@ from the source on each run:
   run on emitted routes.
 * **later passes**: the routing table, the ``routing/core.py`` functions that
   call it, directly or through one another (``route_edges`` and its
-  variants), the public runners of ``routing/offsets.py``
-  (``compute_station_offsets``), and every pass the
-  routing table runs on the emitted routes.  They run after placement, so a call
-  from outside the table, such as a planner running a pass on a copy of the
-  routes, reads a later stage.
+  variants), and every pass the routing table runs on the emitted routes.
+  They run after placement, so a call from outside the table, such as a
+  planner running a pass on a copy of the routes, reads a later stage.
 * **pinned passes**: the allowlist's ``pinned_later_passes`` names the passes
   the routing table runs; they stay registered after a call leaves the table,
   so a planner that runs one is reported whether or not the table runs it.
@@ -257,7 +250,6 @@ RENDER_MODULES = frozenset(
 )
 
 ENGINE = "engine.py"
-OFFSETS = "routing/offsets.py"
 SOLVER = "routing/corridor_cohorts.py"
 
 CHECKER_MODULES = frozenset({"phases/guards.py", "routing/invariants.py"})
@@ -281,7 +273,6 @@ OFFSET_STATE_KWARGS = frozenset({"offsets", "station_offsets"})
 COPY_CALLS = frozenset({"deepcopy", "copy"})
 COPY_WRAPPERS = frozenset({"dict", "ChainMap"})
 COPY_RECEIVER_TERMS = ("offsets", "graph", "ctx")
-MUTATORS = frozenset({"update", "pop", "setdefault", "clear", "popitem"})
 BUILTIN_CALLS = frozenset(
     {"tuple", "list", "set", "dict", "len", "sorted", "min", "max", "sum", "any", "all"}
 )
@@ -354,7 +345,6 @@ class Registry:
     tables: set[str] = field(default_factory=set)
     table_phases: set[str] = field(default_factory=set)
     wrappers: set[str] = field(default_factory=set)
-    offset_writers: set[str] = field(default_factory=set)
     runners: set[str] = field(default_factory=set)
     solver: set[str] = field(default_factory=set)
     solver_local: set[str] = field(default_factory=set)
@@ -372,7 +362,6 @@ class Registry:
         return (
             self.tables
             | self.table_phases
-            | self.offset_writers
             | self.runners
             | self.solver
             | self.solver_local
@@ -532,27 +521,6 @@ def _local_names(func: Func) -> set[str]:
     return {*func.params, *_stored_names(func.node)}
 
 
-def _writes_ctx_offsets(func: Func) -> bool:
-    if not func.params or func.params[0] != "ctx":
-        return False
-    for node in _own_nodes(func.node):
-        if isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            if any(
-                isinstance(t, ast.Subscript) and ast.unparse(t.value) == "ctx.offsets"
-                for t in targets
-            ):
-                return True
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in MUTATORS
-            and ast.unparse(node.func.value) == "ctx.offsets"
-        ):
-            return True
-    return False
-
-
 def _table_statement_calls(func: Func) -> Iterator[ast.Call]:
     for stmt in _own_nodes(func.node):
         if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
@@ -605,12 +573,6 @@ def build_registry(
         callees = [_call_name(c) for c in _calls(func)]
         if func.module == ENGINE and callees.count("_snap") >= MIN_SNAPS_FOR_TABLE:
             reg.tables.add(func.name)
-        if (
-            func.module == OFFSETS
-            and "_build_offset_ctx" in callees
-            and "_hold_decided_orders" in callees
-        ):
-            reg.tables.add(func.name)
 
     for func in funcs:
         if func.name not in reg.tables:
@@ -636,38 +598,19 @@ def build_registry(
         if func.module == SOLVER and func.name.startswith(SOLVER_PREFIXES):
             (reg.solver_local if "." in func.qualname else reg.solver).add(func.name)
 
-    ctx_funcs = [f for f in funcs if f.module == OFFSETS and not is_checker(f)]
-    reg.offset_writers = {f.name for f in ctx_funcs if _writes_ctx_offsets(f)}
+    scope = [f for f in funcs if f.module == ENGINE]
+    local_tables = {f.name for f in scope if f.name in reg.tables}
+    local_runners: set[str] = set()
     changed = True
     while changed:
         changed = False
-        for func in ctx_funcs:
-            if func.name in reg.offset_writers or func.params[:1] != ["ctx"]:
+        for func in scope:
+            if func.name in local_runners or func.name in local_tables:
                 continue
-            if any(
-                _call_name(c) in reg.offset_writers and _first_arg_name(c) == "ctx"
-                for c in _calls(func)
-            ):
-                reg.offset_writers.add(func.name)
+            if any(_call_name(c) in local_tables | local_runners for c in _calls(func)):
+                local_runners.add(func.name)
                 changed = True
-    reg.offset_writers -= reg.tables
-
-    for module in (ENGINE, OFFSETS):
-        scope = [f for f in funcs if f.module == module]
-        local_tables = {f.name for f in scope if f.name in reg.tables}
-        local_runners: set[str] = set()
-        changed = True
-        while changed:
-            changed = False
-            for func in scope:
-                if func.name in local_runners or func.name in local_tables:
-                    continue
-                if any(
-                    _call_name(c) in local_tables | local_runners for c in _calls(func)
-                ):
-                    local_runners.add(func.name)
-                    changed = True
-        reg.runners |= local_runners
+    reg.runners |= local_runners
 
     for func in funcs:
         snapshot_checks = [
@@ -687,11 +630,7 @@ def build_registry(
         and any(_call_name(c) in table_callers for c in _calls(f))
     }:
         table_callers |= added
-    reg.later_passes = {
-        f.name
-        for f in funcs
-        if f.name in table_callers or (f.module == OFFSETS and f.name in reg.runners)
-    }
+    reg.later_passes = {f.name for f in funcs if f.name in table_callers}
     reg.table_postpasses = {
         _call_name(call) or ""
         for f in funcs
@@ -1124,7 +1063,7 @@ class _Scanner:
                         sites_by_name.setdefault(arg.id, []).append(call)
                 continue
             sites_by_name.setdefault(name, []).append(call)
-        table_kinds = reg.table_phases | reg.offset_writers
+        table_kinds = reg.table_phases
         runner_kinds = reg.runners | reg.solver | reg.solver_local | reg.later_passes
         delegate_params = reg.delegates.get(func.site, set())
         paths = _paths(func)
@@ -1197,13 +1136,7 @@ class _Scanner:
         reg = self.reg
         runs_copy = {h.site for h in self.hits.values() if h.rule == "lookahead-copy"}
         tainted = {site.split(":", 1)[1].rsplit(".", 1)[-1] for site in runs_copy}
-        stops = (
-            reg.table_phases
-            | reg.offset_writers
-            | reg.tables
-            | reg.runners
-            | reg.later_passes
-        )
+        stops = reg.table_phases | reg.tables | reg.runners | reg.later_passes
         changed = True
         while changed:
             changed = False

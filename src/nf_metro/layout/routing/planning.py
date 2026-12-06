@@ -105,8 +105,8 @@ def _apply_corridor_grants(
     requests on any other pass are exposed without being solved.  On a
     *compiled* pass a request goes ungranted only when the compile published an
     aperture requirement instead of a plan; any other omission is a wiring
-    defect.  A component the compile kept on legacy geometry as a compatibility
-    outcome owns none of its coordinates, so neither its requests nor any grant
+    defect.  A component the compile kept on legacy geometry (``LEGACY`` status)
+    owns none of its coordinates, so neither its requests nor any grant
     for them reach the applier.
     """
     if not requests:
@@ -123,34 +123,32 @@ def _apply_corridor_grants(
                 "corridor-cohort compile omitted convergence corridor requests"
             )
         return convergences
-    compatibility_ids = _compatibility_scalar_ids(cohorts)
+    legacy_ids = _legacy_scalar_ids(cohorts)
     return apply_convergence_corridor_grants(
         convergences,
         tuple(
             request
             for request in requests
-            if request.variable.variable_id not in compatibility_ids
+            if request.variable.variable_id not in legacy_ids
         ),
-        _owned_scalar_grants(cohorts, compatibility_ids),
+        _owned_scalar_grants(cohorts, legacy_ids),
     )
 
 
-def _compatibility_scalar_ids(cohorts: CorridorCohortPlan) -> frozenset[str]:
+def _legacy_scalar_ids(cohorts: CorridorCohortPlan) -> frozenset[str]:
     return frozenset(
         variable_id
         for component in cohorts.components
-        for variable_id in component.compatibility_scalar_ids
+        for variable_id in component.legacy_scalar_ids
     )
 
 
 def _owned_scalar_grants(
-    cohorts: CorridorCohortPlan, compatibility_ids: frozenset[str]
+    cohorts: CorridorCohortPlan, legacy_ids: frozenset[str]
 ) -> tuple[CorridorScalarGrant, ...]:
     """The grants outside every component kept on legacy geometry."""
     return tuple(
-        grant
-        for grant in cohorts.scalar_grants
-        if grant.variable_id not in compatibility_ids
+        grant for grant in cohorts.scalar_grants if grant.variable_id not in legacy_ids
     )
 
 
@@ -163,7 +161,7 @@ def _accepted_corridor_cohort_plan(
         return None
     return accept_corridor_cohort_plan(
         cohorts,
-        _owned_scalar_grants(cohorts, _compatibility_scalar_ids(cohorts)),
+        _owned_scalar_grants(cohorts, _legacy_scalar_ids(cohorts)),
         coordinate_translations,
     )
 
@@ -181,7 +179,7 @@ def _granted_trunk_coordinates(
         return {}
     return {
         ConvergencePlanId(grant.owner_id): grant.coordinate
-        for grant in _owned_scalar_grants(cohorts, _compatibility_scalar_ids(cohorts))
+        for grant in _owned_scalar_grants(cohorts, _legacy_scalar_ids(cohorts))
         if grant.owner_kind is CorridorScalarOwnerKind.CONVERGENCE_TRUNK
     }
 
@@ -398,7 +396,6 @@ def prepare_route_system_planning(
             graph,
             scaffold,
             prior_plan,
-            station_offsets=station_offsets or {},
             curve_radius=ctx.curve_radius,
         )
     compiles = (

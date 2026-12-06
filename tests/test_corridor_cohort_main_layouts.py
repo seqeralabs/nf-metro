@@ -55,7 +55,7 @@ class _Captured:
         return [
             component
             for component in self.components
-            if component.status is CorridorAllocationStatus.COMPATIBILITY
+            if component.status is CorridorAllocationStatus.LEGACY
         ]
 
 
