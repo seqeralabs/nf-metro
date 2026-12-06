@@ -46,12 +46,17 @@ yes.
 - **Playground and `edits/`** (if touched). Run `tests/test_playground_dom_contract.py` and
   the Playwright spec. Compare `check-edits` with `render --edits`, and an edit
   with the equivalent directive: each pair must agree.
-- **The #2015 question** (only when the user asks about the planning
-  strategy; delete this item when #2015 merges). Render the PR's new fixtures on the #2015 head with
-  `--validate`, and diff the touched files against that branch. Expect textual
-  conflicts and main-lag errors (features #2015 predates); neither is a
-  finding. The finding to look for is a new iteration shape or a second
-  decider ([blockers.md](blockers.md)).
+- **Planned and legacy code** (any diff under `layout/` or `render/`). Apply
+  [coordinator.md, "Planned and legacy layout code"](../../fix-issue/references/coordinator.md).
+  For each function the PR changes, grep its name in
+  `tests/data/layout_iteration_allowlist.json` and look for `LEGACY` or
+  `COMPATIBILITY` beside it, then look for the same rule in mirrored passes
+  and under `layout/inactive/`. Findings: a rule fixed in one copy with no
+  reason in the PR body; a heuristic added to code with a `removed_by` owner;
+  a planned piece left complete but not activated, with no #2094 record of
+  the activation as the next planning PR; an allowlist row added or a ceiling
+  raised (`tests/test_layout_iteration_guard.py`); live code importing from
+  `layout/inactive/`.
 
 ## Tools to reuse
 
