@@ -14,6 +14,7 @@ from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import pytest
+from corpus_sweep import corpus_check
 
 import nf_metro.layout.routing.core as routing_core
 import nf_metro.layout.routing.exit_turns as exit_turns
@@ -3208,41 +3209,52 @@ def test_existing_exit_bundle_regressions_render_through_the_public_api(
 # pins how often the corpus actually exercises that override (as opposed to
 # the frozen and fresh verdicts simply agreeing) so a change that makes it
 # common trips an assertion instead of passing unnoticed.  Fixture path ->
-# override count; regenerate by running ``_corpus_disposition_overrides``.
+# override count, as ``_disposition_overrides`` reports it; unlisted maps have
+# none.
 EXPECTED_ADOPTED_DISPOSITION_OVERRIDES: dict[str, int] = {}
 
+_DISPOSITION_OVERRIDE_CORPUS = (
+    *sorted((ROOT / "examples").rglob("*.mmd")),
+    *sorted((ROOT / "tests" / "fixtures").rglob("*.mmd")),
+    *sorted((ROOT / "tests" / "fixtures").rglob("*.metro")),
+)
 
-def _corpus_disposition_overrides() -> dict[str, int]:
-    """{fixture path: count} of ``exit-turn-disposition-adopted`` diagnostics."""
+
+def _disposition_overrides(path: Path) -> int | None:
+    """Count of ``exit-turn-disposition-adopted`` diagnostics on *path*'s
+    observed render plan, or ``None`` when it does not render to a route plan."""
     from nf_metro.render.svg import build_observed_render_plan
 
-    paths = sorted((ROOT / "examples").rglob("*.mmd"))
-    paths += sorted((ROOT / "tests" / "fixtures").rglob("*.mmd"))
-    paths += sorted((ROOT / "tests" / "fixtures").rglob("*.metro"))
-    counts: dict[str, int] = {}
-    for path in paths:
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-                observed = build_observed_render_plan(graph, resolve_theme(graph))
-        except Exception:  # noqa: BLE001 - erroring fixtures have their own tests
-            continue
-        plan = observed.route_plan
-        if plan is None:
-            continue
-        n = sum(
-            1
-            for item in plan.diagnostics
-            if item.code == "exit-turn-disposition-adopted"
-        )
-        if n:
-            counts[str(path.relative_to(ROOT))] = n
-    return counts
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+            observed = build_observed_render_plan(graph, resolve_theme(graph))
+    except Exception:  # noqa: BLE001 - erroring fixtures have their own tests
+        return None
+    plan = observed.route_plan
+    if plan is None:
+        return None
+    return sum(
+        1 for item in plan.diagnostics if item.code == "exit-turn-disposition-adopted"
+    )
 
 
-def test_settlement_rarely_overrides_a_fresh_exit_turn_disposition() -> None:
-    assert _corpus_disposition_overrides() == EXPECTED_ADOPTED_DISPOSITION_OVERRIDES
+@corpus_check(_DISPOSITION_OVERRIDE_CORPUS)
+def test_settlement_rarely_overrides_a_fresh_exit_turn_disposition(path: Path) -> None:
+    key = str(path.relative_to(ROOT))
+    expected = EXPECTED_ADOPTED_DISPOSITION_OVERRIDES.get(key)
+    count = _disposition_overrides(path)
+    if count is None:
+        assert expected is None, f"{key} is listed but no longer renders a plan"
+        pytest.skip("no route plan to inspect")
+    assert count == (expected or 0)
+
+
+def test_every_listed_disposition_override_is_a_corpus_map() -> None:
+    corpus = {str(path.relative_to(ROOT)) for path in _DISPOSITION_OVERRIDE_CORPUS}
+    assert set(EXPECTED_ADOPTED_DISPOSITION_OVERRIDES) <= corpus
+    assert all(count > 0 for count in EXPECTED_ADOPTED_DISPOSITION_OVERRIDES.values())
 
 
 def test_a_handover_station_seats_its_two_names_on_adjacent_lanes() -> None:
