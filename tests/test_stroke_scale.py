@@ -7,6 +7,7 @@ from dataclasses import fields
 from pathlib import Path
 
 import pytest
+from route_plan_records import realised_reservation
 
 from nf_metro.api import RenderConfig, prepare_graph, render_graph, resolve_theme
 from nf_metro.layout.constants import (
@@ -210,7 +211,7 @@ def test_a_coarsened_canvas_margin_reads_back_outside_its_pass() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         plan = build_observed_render_plan(graph, resolve_theme(graph)).route_plan
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
 
     canvas = [
         item for item in plan.reservations if isinstance(item.region, CanvasRegion)
@@ -223,7 +224,7 @@ def test_a_coarsened_canvas_margin_reads_back_outside_its_pass() -> None:
         else item.positive_side_clearance
         for item in canvas
     } == {scaled}
-    assert all(query.realised_reservation(item.id) is not None for item in canvas)
+    assert all(realised_reservation(plan, item.id) is not None for item in canvas)
 
     # The map's left channel is placed for the unscaled stroke, so the room the
     # canvas is grown by has to answer the scaled demand, not the constant.
@@ -231,7 +232,7 @@ def test_a_coarsened_canvas_margin_reads_back_outside_its_pass() -> None:
     assert left.minimum_width == pytest.approx(
         scaled + left.bundle_width + EDGE_TO_BUNDLE_CLEARANCE
     )
-    realised = query.realised_reservation(left.id)
+    realised = realised_reservation(plan, left.id)
     assert realised is not None
     assert canvas_edge_slack(left.region, realised) >= 0.0
 

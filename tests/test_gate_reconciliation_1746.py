@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from layout_validator import check_route_segment_crossings, check_station_as_elbow
+from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout import engine as layout_engine
@@ -29,7 +30,7 @@ from nf_metro.layout.phases.guards import (
     SettledRouteValidationError,
     _guard_no_diagonal_strikes_horizontal_label,
 )
-from nf_metro.layout.route_plan import RouteSystemId, build_route_plan_query
+from nf_metro.layout.route_plan import RouteSystemId
 from nf_metro.layout.routing import common as routing_common
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing import core as routing_core
@@ -1004,9 +1005,7 @@ def test_settled_destination_axis_lands_in_realised_reservation_band() -> None:
             for claim in reservation.claims
         )
     )
-    realised = build_route_plan_query(observed.route_plan).realised_reservation(
-        reservation.id
-    )
+    realised = realised_reservation(observed.route_plan, reservation.id)
 
     assert realised is not None
     coordinate = observed.plan.route_polylines[route_rank][segment_rank][0]

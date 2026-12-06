@@ -147,8 +147,9 @@ def test_exit_turn_execution_is_recursively_immutable() -> None:
 
 
 def _plan_for_source(observation, source_id: str):
-    query = build_route_plan_query(observation.plan)
-    (plan,) = query.exit_turn_plans_for_source(source_id)
+    (plan,) = (
+        item for item in observation.plan.exit_turn_plans if item.source_id == source_id
+    )
     return plan
 
 
@@ -235,10 +236,8 @@ def test_three_family_exit_bundle_has_one_complete_turn_plan() -> None:
     assert axes["main"].coordinate > axes["report"].coordinate
     plan_query = build_route_plan_query(observation.plan)
     assert plan.reference_id is not None
-    assert (
-        plan_query.shared_reference(plan.reference_id).kind
-        is SharedReferenceKind.ORDERED_TURNS
-    )
+    references = {item.id: item for item in observation.plan.shared_references}
+    assert references[plan.reference_id].kind is SharedReferenceKind.ORDERED_TURNS
     assert tuple(plan_query.demand(item).kind for item in plan.demand_ids) == (
         DemandKind.ORDERED_TURNS,
         DemandKind.RUNWAY,

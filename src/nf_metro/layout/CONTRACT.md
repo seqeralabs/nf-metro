@@ -102,11 +102,10 @@ this sign at the *draw accessor*, never to a stored offset, which stays positive
   offset from a station.
 - `geometry.lane_delta(frame, offset)` -> `secondary_sign * offset`: the signed
   secondary-axis displacement for a positive offset, station-free.
-- `geometry.lane_delta_to_normal_offset(lane_delta, travel)` bridges a lane delta
-  to the bundle builder's right-normal offset (`routing.bundle._right_normal`),
-  the sole point where the lane-sign and builder-normal conventions meet. The
-  builder itself fans purely geometrically along `_right_normal` of travel and is
-  not per-axis; rotation lives *above* it, in this offset->coordinate mapping.
+
+The bundle builder fans purely geometrically along `routing.bundle._right_normal`
+of travel and is not per-axis; rotation lives *above* it, in this
+offset->coordinate mapping.
 
 `secondary_sign` governs the offsets of lines inside a station or bundle. Fan
 station tracks use a separate plan-owned appearance sign: tracks progress along
