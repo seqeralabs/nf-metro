@@ -101,6 +101,16 @@ It asserts that:
 - no validate-only guard duplicates an always-on check
 - every issue-pinned guard records its issue and a `narrow_reason`
 
+### Guard call path and the golden trace
+
+Every `_guard_*` call in `src/` goes through `call_guard` (`layout/phase_state.py`).
+That covers the registry dispatch in `run_validate_guards` and `assert_render_layout_invariants`, the inline calls in `engine.py`, and the render-time guards in `render/`.
+`call_guard` reports each call to the recorder that `recording_guard_calls` installs, and with no recorder installed it adds one `None` test per guard call.
+
+`tests/test_guard_registry_golden.py` uses that recorder to pin, for every corpus fixture, the ordered guard calls of a `validate=True` layout (each guard's name and its `phase` argument) and the terminal raise, under `tests/data/guard_golden/`.
+A dropped, reordered or added guard call, or a change to which guard raises or what it says, therefore fails that fixture's golden test.
+`test_every_guard_call_goes_through_call_guard` scans `src/` with `ast` and fails on any `_guard_*` function or `GuardSpec.fn` that is called or aliased other than through `call_guard`, so no guard can run outside the recorded trace.
+
 ## Cost audit
 
 `scripts/guard_cost_audit.py` lays out every fixture under `examples/` and `examples/topologies/` once, then times each registered guard and check against the final geometry.

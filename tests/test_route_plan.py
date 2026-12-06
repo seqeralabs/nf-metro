@@ -16,6 +16,8 @@ from pathlib import Path
 import networkx as nx
 import pytest
 from conftest import ROUTE_EMISSION_ABORT_FIXTURES
+from corpus_observed import corpus_observed
+from corpus_sweep import corpus_check
 from layout_metrics import compute_metrics
 
 import nf_metro.layout.routing.inter_section_handlers as inter_section_handlers
@@ -798,262 +800,255 @@ def test_route_emission_abort_fixture_aborts_on_its_owned_segment(
         _observe(ROOT / relative_path)
 
 
-def test_every_routable_corpus_connector_and_leg_has_exact_plan_coverage() -> None:
-    for path in ROUTABLE_CORPUS:
-        if path == FROZEN / "seed_41.mmd":
-            # seed_41 aborts in its convergence plan; test_hash_seed_determinism.py
-            # pins that abort with its defect classes.
-            continue
-        if (
-            path
-            == ROOT / "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd"
-        ):
-            # Aborts in production in its exit-turn plan;
-            # test_known_curve_aborts.py pins that abort.
-            continue
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            graph, routes, plan = _observe(path)
-        assert graph.route_topology is not None, path
-        topology = graph.route_topology
-        assert not [item for item in plan.diagnostics if item.blocking], path
-        legacy_diagnostics = [
-            item for item in plan.diagnostics if item.code == "exit-turn-legacy"
-        ]
-        assert len(legacy_diagnostics) == sum(
-            item.disposition is ExitTurnDisposition.LEGACY
-            for item in plan.exit_turn_plans
-        ), path
-        connector_ids = tuple(connector.id for connector in topology.connectors)
-        observed_connectors = Counter(
-            connector_id
-            for system in plan.systems
-            for connector_id in system.connector_ids
+_PLAN_COVERAGE_ABORTS = {
+    # seed_41 aborts in its convergence plan; test_hash_seed_determinism.py
+    # pins that abort with its defect classes.
+    FROZEN / "seed_41.mmd",
+    # Aborts in production in its exit-turn plan; test_known_curve_aborts.py
+    # pins that abort.
+    ROOT / "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd",
+}
+
+
+@corpus_check(path for path in ROUTABLE_CORPUS if path not in _PLAN_COVERAGE_ABORTS)
+def test_every_routable_corpus_connector_and_leg_has_exact_plan_coverage(
+    path: Path,
+) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph, _offsets, observation = corpus_observed(path)
+    routes, plan = observation.routes, observation.plan
+    assert graph.route_topology is not None, path
+    topology = graph.route_topology
+    assert not [item for item in plan.diagnostics if item.blocking], path
+    legacy_diagnostics = [
+        item for item in plan.diagnostics if item.code == "exit-turn-legacy"
+    ]
+    assert len(legacy_diagnostics) == sum(
+        item.disposition is ExitTurnDisposition.LEGACY for item in plan.exit_turn_plans
+    ), path
+    connector_ids = tuple(connector.id for connector in topology.connectors)
+    observed_connectors = Counter(
+        connector_id for system in plan.systems for connector_id in system.connector_ids
+    )
+    assert observed_connectors == Counter(connector_ids), path
+    assert all(count == 1 for count in observed_connectors.values()), path
+    assert len(set(connector_ids)) == len(connector_ids), path
+    connector_rank = {
+        connector_id: rank for rank, connector_id in enumerate(connector_ids)
+    }
+    assert tuple(
+        connector_rank[system.connector_ids[0]] for system in plan.systems
+    ) == tuple(
+        sorted(connector_rank[system.connector_ids[0]] for system in plan.systems)
+    ), path
+    assert all(
+        tuple(connector_rank[item] for item in system.connector_ids)
+        == tuple(sorted(connector_rank[item] for item in system.connector_ids))
+        for system in plan.systems
+    ), path
+
+    connector_system = {
+        connector_id: system.id
+        for system in plan.systems
+        for connector_id in system.connector_ids
+    }
+    for records, field in (
+        (topology.bundles, "bundle_ids"),
+        (topology.exit_groups, "exit_group_ids"),
+        (topology.entry_groups, "entry_group_ids"),
+        (topology.divergences, "divergence_ids"),
+        (topology.convergences, "convergence_ids"),
+    ):
+        expected_ids = tuple(record.id for record in records)
+        observed = Counter(
+            record_id for system in plan.systems for record_id in getattr(system, field)
         )
-        assert observed_connectors == Counter(connector_ids), path
-        assert all(count == 1 for count in observed_connectors.values()), path
-        assert len(set(connector_ids)) == len(connector_ids), path
-        connector_rank = {
-            connector_id: rank for rank, connector_id in enumerate(connector_ids)
-        }
-        assert tuple(
-            connector_rank[system.connector_ids[0]] for system in plan.systems
-        ) == tuple(
-            sorted(connector_rank[system.connector_ids[0]] for system in plan.systems)
-        ), path
-        assert all(
-            tuple(connector_rank[item] for item in system.connector_ids)
-            == tuple(sorted(connector_rank[item] for item in system.connector_ids))
-            for system in plan.systems
-        ), path
+        assert observed == Counter(expected_ids), (path, field)
+        assert all(count == 1 for count in observed.values()), (path, field)
 
-        connector_system = {
-            connector_id: system.id
-            for system in plan.systems
-            for connector_id in system.connector_ids
-        }
-        for records, field in (
-            (topology.bundles, "bundle_ids"),
-            (topology.exit_groups, "exit_group_ids"),
-            (topology.entry_groups, "entry_group_ids"),
-            (topology.divergences, "divergence_ids"),
-            (topology.convergences, "convergence_ids"),
-        ):
-            expected_ids = tuple(record.id for record in records)
-            observed = Counter(
-                record_id
-                for system in plan.systems
-                for record_id in getattr(system, field)
-            )
-            assert observed == Counter(expected_ids), (path, field)
-            assert all(count == 1 for count in observed.values()), (path, field)
+    topology_query, expected_members = _expected_inter_section_members(graph)
+    observed_members = tuple(
+        (
+            member.edge,
+            tuple(
+                (ref.connector_id, ref.path_rank, ref.leg_rank)
+                for ref in member.leg_refs
+            ),
+        )
+        for member in plan.members
+    )
+    assert observed_members == expected_members, path
 
-        topology_query, expected_members = _expected_inter_section_members(graph)
-        observed_members = tuple(
+    expected_endpoints = tuple(
+        (
+            group.id,
+            role,
+            group.section_id,
+            group.side,
             (
-                member.edge,
-                tuple(
-                    (ref.connector_id, ref.path_rank, ref.leg_rank)
-                    for ref in member.leg_refs
-                ),
-            )
-            for member in plan.members
+                topology_query.exit_port(group.id)
+                if role is ConnectorEndpointRole.EXIT
+                else topology_query.entry_port(group.id)
+            ),
+            group.connector_ids,
         )
-        assert observed_members == expected_members, path
-
-        expected_endpoints = tuple(
+        for role, groups in (
+            (ConnectorEndpointRole.EXIT, topology.exit_groups),
+            (ConnectorEndpointRole.ENTRY, topology.entry_groups),
+        )
+        for group in groups
+    )
+    assert (
+        tuple(
             (
                 group.id,
-                role,
+                group.role,
                 group.section_id,
                 group.side,
-                (
-                    topology_query.exit_port(group.id)
-                    if role is ConnectorEndpointRole.EXIT
-                    else topology_query.entry_port(group.id)
-                ),
+                group.port_id,
                 group.connector_ids,
             )
-            for role, groups in (
-                (ConnectorEndpointRole.EXIT, topology.exit_groups),
-                (ConnectorEndpointRole.ENTRY, topology.entry_groups),
-            )
-            for group in groups
+            for group in plan.endpoint_groups
         )
-        assert (
-            tuple(
-                (
-                    group.id,
-                    group.role,
-                    group.section_id,
-                    group.side,
-                    group.port_id,
-                    group.connector_ids,
-                )
-                for group in plan.endpoint_groups
-            )
-            == expected_endpoints
-        ), path
+        == expected_endpoints
+    ), path
 
-        assert tuple(
-            (
-                item.id,
-                item.junction_id,
-                item.exit_group_id,
-                item.entry_group_ids,
-                item.connector_ids,
-            )
-            for item in plan.divergences
-        ) == tuple(
-            (
-                view.group.id,
-                view.junction_id,
-                view.group.exit_group_id,
-                view.group.entry_group_ids,
-                view.group.connector_ids,
-            )
-            for view in topology_query.divergences
-        ), path
-        assert tuple(
-            (
-                item.id,
-                item.junction_id,
-                item.entry_group_id,
-                item.source_junction_ids,
-                item.divergence_ids,
-                item.connector_ids,
-                item.line_id,
-            )
-            for item in plan.convergences
-        ) == tuple(
-            (
-                view.group.id,
-                view.junction_id,
-                view.group.entry_group_id,
-                view.source_junction_ids,
-                view.group.divergence_ids,
-                view.group.connector_ids,
-                view.group.line_id,
-            )
-            for view in topology_query.convergences
-        ), path
-
-        for record in (
-            *plan.endpoint_groups,
-            *plan.divergences,
-            *plan.convergences,
-        ):
-            expected_system = connector_system[record.connector_ids[0]]
-            assert record.system_id == expected_system, path
-            assert all(
-                connector_system[connector_id] == expected_system
-                for connector_id in record.connector_ids
-            ), path
-
-        expected_branches = tuple(
-            (
-                divergence.id,
-                entry_group_id,
-                tuple(
-                    connector_id
-                    for connector_id in divergence.connector_ids
-                    if topology_query.connector(connector_id).entry_group_id
-                    == entry_group_id
-                ),
-            )
-            for divergence in topology.divergences
-            for entry_group_id in divergence.entry_group_ids
+    assert tuple(
+        (
+            item.id,
+            item.junction_id,
+            item.exit_group_id,
+            item.entry_group_ids,
+            item.connector_ids,
         )
-        assert (
-            tuple(
-                (branch.divergence_id, branch.entry_group_id, branch.connector_ids)
-                for branch in plan.branches
-            )
-            == expected_branches
-        ), path
-        expected_feeders = tuple(
-            (
-                convergence.id,
-                divergence_id,
-                tuple(
-                    connector_id
-                    for connector_id in convergence.connector_ids
-                    if connector_id
-                    in topology_query.divergence_by_id(
-                        divergence_id
-                    ).group.connector_ids
-                ),
-            )
-            for convergence in topology.convergences
-            for divergence_id in convergence.divergence_ids
+        for item in plan.divergences
+    ) == tuple(
+        (
+            view.group.id,
+            view.junction_id,
+            view.group.exit_group_id,
+            view.group.entry_group_ids,
+            view.group.connector_ids,
         )
-        assert (
-            tuple(
-                (feeder.convergence_id, feeder.divergence_id, feeder.connector_ids)
-                for feeder in plan.feeders
-            )
-            == expected_feeders
-        ), path
+        for view in topology_query.divergences
+    ), path
+    assert tuple(
+        (
+            item.id,
+            item.junction_id,
+            item.entry_group_id,
+            item.source_junction_ids,
+            item.divergence_ids,
+            item.connector_ids,
+            item.line_id,
+        )
+        for item in plan.convergences
+    ) == tuple(
+        (
+            view.group.id,
+            view.junction_id,
+            view.group.entry_group_id,
+            view.source_junction_ids,
+            view.group.divergence_ids,
+            view.group.connector_ids,
+            view.group.line_id,
+        )
+        for view in topology_query.convergences
+    ), path
 
-        for records, field in (
-            (plan.members, "member_ids"),
-            (plan.branches, "branch_ids"),
-            (plan.feeders, "feeder_ids"),
-        ):
-            observed = Counter(
-                record_id
-                for system in plan.systems
-                for record_id in getattr(system, field)
-            )
-            assert observed == Counter(record.id for record in records), (path, field)
-            assert all(count == 1 for count in observed.values()), (path, field)
-
-        assert len(plan.bindings) == len(plan.members), path
-        plan_query = build_route_plan_query(plan)
-        member_ids = {member.id for member in plan.members}
+    for record in (
+        *plan.endpoint_groups,
+        *plan.divergences,
+        *plan.convergences,
+    ):
+        expected_system = connector_system[record.connector_ids[0]]
+        assert record.system_id == expected_system, path
         assert all(
-            binding.kind is not BindingKind.UNROUTED for binding in plan.bindings
+            connector_system[connector_id] == expected_system
+            for connector_id in record.connector_ids
         ), path
-        for member in plan.members:
-            (binding,) = plan_query.bindings_for(member.id)
-            if binding.kind is BindingKind.EMITTED:
-                assert binding.path_rank is not None, path
-                assert binding.path_rank < len(routes), path
-                emitted = routes[binding.path_rank]
-                assert (
-                    emitted.edge.source,
-                    emitted.edge.target,
-                    emitted.line_id,
-                ) == member.edge, path
-                assert member.family_id is not None, path
-            else:
-                assert binding.covering_member_id is not None, path
-                assert binding.covering_member_id in member_ids, path
-                assert binding.covering_member_id != member.id, path
-                carrier = plan_query.member(binding.covering_member_id)
-                assert carrier.system_id == member.system_id, path
-                (carrier_binding,) = plan_query.bindings_for(carrier.id)
-                assert carrier_binding.kind is BindingKind.EMITTED, path
+
+    expected_branches = tuple(
+        (
+            divergence.id,
+            entry_group_id,
+            tuple(
+                connector_id
+                for connector_id in divergence.connector_ids
+                if topology_query.connector(connector_id).entry_group_id
+                == entry_group_id
+            ),
+        )
+        for divergence in topology.divergences
+        for entry_group_id in divergence.entry_group_ids
+    )
+    assert (
+        tuple(
+            (branch.divergence_id, branch.entry_group_id, branch.connector_ids)
+            for branch in plan.branches
+        )
+        == expected_branches
+    ), path
+    expected_feeders = tuple(
+        (
+            convergence.id,
+            divergence_id,
+            tuple(
+                connector_id
+                for connector_id in convergence.connector_ids
+                if connector_id
+                in topology_query.divergence_by_id(divergence_id).group.connector_ids
+            ),
+        )
+        for convergence in topology.convergences
+        for divergence_id in convergence.divergence_ids
+    )
+    assert (
+        tuple(
+            (feeder.convergence_id, feeder.divergence_id, feeder.connector_ids)
+            for feeder in plan.feeders
+        )
+        == expected_feeders
+    ), path
+
+    for records, field in (
+        (plan.members, "member_ids"),
+        (plan.branches, "branch_ids"),
+        (plan.feeders, "feeder_ids"),
+    ):
+        observed = Counter(
+            record_id for system in plan.systems for record_id in getattr(system, field)
+        )
+        assert observed == Counter(record.id for record in records), (path, field)
+        assert all(count == 1 for count in observed.values()), (path, field)
+
+    assert len(plan.bindings) == len(plan.members), path
+    plan_query = build_route_plan_query(plan)
+    member_ids = {member.id for member in plan.members}
+    assert all(binding.kind is not BindingKind.UNROUTED for binding in plan.bindings), (
+        path
+    )
+    for member in plan.members:
+        (binding,) = plan_query.bindings_for(member.id)
+        if binding.kind is BindingKind.EMITTED:
+            assert binding.path_rank is not None, path
+            assert binding.path_rank < len(routes), path
+            emitted = routes[binding.path_rank]
+            assert (
+                emitted.edge.source,
+                emitted.edge.target,
+                emitted.line_id,
+            ) == member.edge, path
+            assert member.family_id is not None, path
+        else:
+            assert binding.covering_member_id is not None, path
+            assert binding.covering_member_id in member_ids, path
+            assert binding.covering_member_id != member.id, path
+            carrier = plan_query.member(binding.covering_member_id)
+            assert carrier.system_id == member.system_id, path
+            (carrier_binding,) = plan_query.bindings_for(carrier.id)
+            assert carrier_binding.kind is BindingKind.EMITTED, path
 
 
 def test_observer_toggle_is_exactly_render_neutral() -> None:

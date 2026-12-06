@@ -67,7 +67,7 @@ from nf_metro.layout.pass_metrics import (
     row_band_slack,
     station_radius_approx,
 )
-from nf_metro.layout.phase_state import GuardSpec
+from nf_metro.layout.phase_state import GuardSpec, call_guard
 from nf_metro.layout.phases._common import (
     _bbox_cols_overlap,
     _canvas_width,
@@ -6257,7 +6257,9 @@ def run_validate_guards(
     for spec in due:
         if "routes" in spec.needs and routes is None:
             continue
-        spec.fn(graph, phase, **{name: available[name] for name in spec.needs})
+        call_guard(
+            spec.fn, graph, phase, **{name: available[name] for name in spec.needs}
+        )
     return offsets, routes
 
 
@@ -6364,7 +6366,12 @@ def assert_render_layout_invariants(
         include_deferred_final=include_deferred_final
     ):
         try:
-            spec.fn(graph, "render", **{name: available[name] for name in spec.needs})
+            call_guard(
+                spec.fn,
+                graph,
+                "render",
+                **{name: available[name] for name in spec.needs},
+            )
         except PhaseInvariantError as exc:
             messages.append(f"[{spec.name}] {exc}")
             aborting = aborting or spec.name == _RENDER_ABORTING_GUARD

@@ -27,15 +27,18 @@ The guard registries that use it (``phases/guards.py`` and
 ``routing/invariants.py``) sit on opposite sides of the layout/routing boundary,
 so their shared schema belongs in a module with no module-level ``nf_metro``
 imports of its own; that also puts it beside the stage vocabulary its
-``first_valid_stage`` draws on.
+``first_valid_stage`` draws on.  :func:`call_guard`, the one call path for every
+``_guard_*`` function, sits here for the same reason: ``render/`` calls guards
+too.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 if TYPE_CHECKING:
     from nf_metro.parser.model import MetroGraph
@@ -470,3 +473,43 @@ class GuardSpec:
     @property
     def name(self) -> str:
         return self.fn.__name__
+
+
+GuardRecorder = Callable[
+    [Callable[..., object], tuple[object, ...], dict[str, object]], None
+]
+_GuardParams = ParamSpec("_GuardParams")
+_GuardResult = TypeVar("_GuardResult")
+
+_active_guard_recorder: GuardRecorder | None = None
+
+
+def call_guard(
+    fn: Callable[_GuardParams, _GuardResult],
+    /,
+    *args: _GuardParams.args,
+    **kwargs: _GuardParams.kwargs,
+) -> _GuardResult:
+    """Call the guard *fn* with *args* and *kwargs*, first reporting the call
+    to the recorder installed by :func:`recording_guard_calls`, if any.
+
+    Every ``_guard_*`` call in ``src/`` goes through here, which
+    ``tests/test_guard_registry_golden.py`` pins, so the recorder sees the
+    complete guard call sequence.  With no recorder installed the only extra
+    work is one ``None`` test.
+    """
+    if _active_guard_recorder is not None:
+        _active_guard_recorder(fn, args, kwargs)
+    return fn(*args, **kwargs)
+
+
+@contextmanager
+def recording_guard_calls(recorder: GuardRecorder) -> Iterator[None]:
+    """Report every :func:`call_guard` call inside the block to *recorder*."""
+    global _active_guard_recorder
+    previous = _active_guard_recorder
+    _active_guard_recorder = recorder
+    try:
+        yield
+    finally:
+        _active_guard_recorder = previous

@@ -56,7 +56,7 @@ Once the structural phases have frozen the anchors, every content-placement phas
 Its output depends only on the anchors and the section's tracks, edges and columns, never on the mutable intermediate Y or bbox state an earlier phase happened to leave behind.
 That is stronger than idempotence.
 Re-running, re-ordering or perturbing the non-anchor state cannot change a content phase's result.
-Both properties are machine-checked, by `_guard_anchors_frozen_during_placement` at runtime through the `_run_placement` wrapper under `validate=True`, plus `test_placement_phase_is_idempotent` (#488) and `test_content_placement_pure.py` (#491).
+Both properties are machine-checked, by `_guard_anchors_frozen_during_placement` at runtime through the `_run_placement` wrapper under `validate=True`, plus `test_placement_phase_is_pure_and_idempotent` in `test_content_placement_pure.py` (#488, #491).
 
 When reading the stage walkthrough, keep the two kinds apart.
 A structural phase that looks as though it moved content is really moving an anchor and letting content follow, and a content phase that looks order-dependent is, by construction, not.

@@ -154,7 +154,11 @@ def test_levelling_never_spreads_a_column_runway(
 
 
 def test_corpus_levels_shared_runways_and_leaves_the_rest() -> None:
-    """The property, the restriction and both anchor sides are all exercised."""
+    """The property, the restriction and both anchor sides are all exercised.
+
+    The corpus is laid out in order only until all three are seen, so a pass
+    stops at the first maps that show them and a failure has walked it all.
+    """
     levelled = 0
     declined = 0
     signs: set[float] = set()
@@ -176,6 +180,8 @@ def test_corpus_levels_shared_runways_and_leaves_the_rest() -> None:
                     == 1
                 )
                 declined += len(group) - sum(len(run) for run in runs)
+        if levelled and declined and signs == {1.0, -1.0}:
+            break
     assert levelled > 0, "no shipped fixture has a levelled grid column"
     assert declined > 0, "no shipped column mate is held out of the levelling"
     assert signs == {1.0, -1.0}, (

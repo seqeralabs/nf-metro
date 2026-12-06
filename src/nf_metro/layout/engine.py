@@ -44,7 +44,7 @@ from nf_metro.layout.pass_metrics import (
     inter_row_edge_clearance,
     label_height_approx,
 )
-from nf_metro.layout.phase_state import CANONICAL_STAGE_ORDER
+from nf_metro.layout.phase_state import CANONICAL_STAGE_ORDER, call_guard
 
 if TYPE_CHECKING:
     from nf_metro.render.style import Theme
@@ -471,7 +471,7 @@ def compute_layout(
         # rail, flat) are exempt from it.
         apply_title_band_lift(graph)
         if graph.has_rail_sections:
-            _guard_rail_interior_as_laid(graph, "at layout end")
+            call_guard(_guard_rail_interior_as_laid, graph, "at layout end")
         if validate and graph._after_final_deferred:
             _run_after_final_checkpoint(graph, section_y_gap, section_y_padding)
 
@@ -707,29 +707,29 @@ def _compute_layout_scaled(
     _snap(graph, "final")
 
     if validate:
-        _guard_no_label_overlap(graph, "final")
-        _guard_no_diagonal_strikes_horizontal_label(graph, "final")
-        _guard_no_line_strikes_label(graph, "final")
-        _guard_bypass_v_flat_visible(graph, "final")
-        _guard_no_wrapped_label_trunk_strike(graph, "final")
-        _guard_file_icon_no_name_label(graph, "final")
-        _guard_no_line_crosses_file_icon(graph, "final")
-        _guard_centered_line_spread_balanced(graph, "final")
-        _guard_rail_above_label_band(graph, "final")
-        _guard_rail_stations_seat_on_rails(graph, "final")
-        _guard_rail_one_station_per_column(graph, "final")
-        _guard_single_trunk_off_track_step(graph, "final")
-        _guard_off_track_consumer_on_trunk(graph, "final")
-        _guard_symfan_entry_port_on_feeder_trunk(graph, "final")
-        _guard_off_track_input_column_stack(graph, "final")
-        _guard_off_track_not_hub(graph, "final")
-        _guard_interchange_bar_clears_non_members(graph, "final")
-        _guard_interchange_label_clears_connector(graph, "final")
-        _guard_tb_top_entry_drop_hugs_top(graph, "final")
-        _guard_side_entered_vertical_top_not_below_feeder(graph, "final")
-        _guard_symmetric_diamond_branches_straddle_trunk(graph, "final")
-        _guard_symmetric_diamond_branches_half_pitch(graph, "final")
-        _guard_converge_siblings_merge_locally(graph, "final")
+        call_guard(_guard_no_label_overlap, graph, "final")
+        call_guard(_guard_no_diagonal_strikes_horizontal_label, graph, "final")
+        call_guard(_guard_no_line_strikes_label, graph, "final")
+        call_guard(_guard_bypass_v_flat_visible, graph, "final")
+        call_guard(_guard_no_wrapped_label_trunk_strike, graph, "final")
+        call_guard(_guard_file_icon_no_name_label, graph, "final")
+        call_guard(_guard_no_line_crosses_file_icon, graph, "final")
+        call_guard(_guard_centered_line_spread_balanced, graph, "final")
+        call_guard(_guard_rail_above_label_band, graph, "final")
+        call_guard(_guard_rail_stations_seat_on_rails, graph, "final")
+        call_guard(_guard_rail_one_station_per_column, graph, "final")
+        call_guard(_guard_single_trunk_off_track_step, graph, "final")
+        call_guard(_guard_off_track_consumer_on_trunk, graph, "final")
+        call_guard(_guard_symfan_entry_port_on_feeder_trunk, graph, "final")
+        call_guard(_guard_off_track_input_column_stack, graph, "final")
+        call_guard(_guard_off_track_not_hub, graph, "final")
+        call_guard(_guard_interchange_bar_clears_non_members, graph, "final")
+        call_guard(_guard_interchange_label_clears_connector, graph, "final")
+        call_guard(_guard_tb_top_entry_drop_hugs_top, graph, "final")
+        call_guard(_guard_side_entered_vertical_top_not_below_feeder, graph, "final")
+        call_guard(_guard_symmetric_diamond_branches_straddle_trunk, graph, "final")
+        call_guard(_guard_symmetric_diamond_branches_half_pitch, graph, "final")
+        call_guard(_guard_converge_siblings_merge_locally, graph, "final")
 
 
 def _has_bypass_v(graph: MetroGraph) -> bool:
@@ -1268,7 +1268,7 @@ def _snap(graph: MetroGraph, phase_id: str) -> None:
         and graph.has_rail_sections
         and phase_id in _RAIL_LAY_HELD_STAGES
     ):
-        _guard_rail_interior_as_laid(graph, f"after Stage {phase_id}")
+        call_guard(_guard_rail_interior_as_laid, graph, f"after Stage {phase_id}")
 
 
 def _layout_once(
@@ -1416,8 +1416,11 @@ def _run_placement(
     before = _port_anchor_snapshot(graph) if validate else None
     fn(graph, *args)
     if validate and before is not None:
-        _guard_anchors_frozen_during_placement(
-            graph, before, f"Stage {stage} {fn.__name__}"
+        call_guard(
+            _guard_anchors_frozen_during_placement,
+            graph,
+            before,
+            f"Stage {stage} {fn.__name__}",
         )
 
 
@@ -1562,14 +1565,16 @@ def _compute_section_layout(
             section_subgraphs[sec_id] = sub
 
     _snap(graph, "1.1")
-    _guard_no_same_row_backward_feed(graph)
-    _guard_no_mixed_entry_directions(graph)
+    call_guard(_guard_no_same_row_backward_feed, graph)
+    call_guard(_guard_no_mixed_entry_directions, graph)
     if validate:
-        _guard_section_bboxes_positive(graph, "after Stage 1.1")
-        _guard_no_negative_grid_columns(graph, "after Stage 1.1")
-        _guard_explicit_grid_directions(graph, "after Stage 1.1")
-        _guard_fold_relocated_flow_ports_face_connections(graph, "after Stage 1.1")
-        _guard_tall_anchor_stack_well_formed(graph, "after Stage 1.1")
+        call_guard(_guard_section_bboxes_positive, graph, "after Stage 1.1")
+        call_guard(_guard_no_negative_grid_columns, graph, "after Stage 1.1")
+        call_guard(_guard_explicit_grid_directions, graph, "after Stage 1.1")
+        call_guard(
+            _guard_fold_relocated_flow_ports_face_connections, graph, "after Stage 1.1"
+        )
+        call_guard(_guard_tall_anchor_stack_well_formed, graph, "after Stage 1.1")
 
     # Stage 1.2: Align Y grids across same-row, same-direction sections
     _align_row_y_grids(graph, section_subgraphs, y_spacing, section_y_padding)
@@ -1589,8 +1594,8 @@ def _compute_section_layout(
     _reflect_stacked_split_consumer_tracks(graph, section_subgraphs)
     _snap(graph, "1.3")
     if validate:
-        _guard_independent_components_disjoint(graph, "after Stage 1.3")
-        _guard_multi_section_cell_packed(graph, "after Stage 1.3")
+        call_guard(_guard_independent_components_disjoint, graph, "after Stage 1.3")
+        call_guard(_guard_multi_section_cell_packed, graph, "after Stage 1.3")
 
     # Stage 1.4: Renumber sections along connected visual routes
     _renumber_sections_by_route(graph)
@@ -1657,9 +1662,9 @@ def _compute_section_layout(
 
     _snap(graph, "2.1")
     if validate:
-        _guard_coordinates_finite(graph, "after Stage 2.1")
-        _guard_stations_in_sections(graph, "after Stage 2.1")
-        _guard_section_bboxes_positive(graph, "after Stage 2.1")
+        call_guard(_guard_coordinates_finite, graph, "after Stage 2.1")
+        call_guard(_guard_stations_in_sections, graph, "after Stage 2.1")
+        call_guard(_guard_section_bboxes_positive, graph, "after Stage 2.1")
 
     # ---- Stage 3 - Pass A: Port initialisation & section geometry --------
     # Position ports on bbox edges, align entry ports, shift internal
@@ -1676,7 +1681,7 @@ def _compute_section_layout(
 
     _snap(graph, "3.1")
     if validate:
-        _guard_ports_on_boundaries(graph, "after Stage 3.1")
+        call_guard(_guard_ports_on_boundaries, graph, "after Stage 3.1")
 
     # Stage 3.2: Align LEFT/RIGHT entry ports with their incoming
     # connection's Y so inter-section horizontal runs are straight.
@@ -1707,7 +1712,7 @@ def _compute_section_layout(
     _snap(graph, "3.4")
 
     if validate:
-        _guard_ports_on_boundaries(graph, "after top-align")
+        call_guard(_guard_ports_on_boundaries, graph, "after top-align")
 
     # ---- Stage 4 - Pass B: Downstream alignment & trunk-Y consolidation -
     # Stage 4.5's port-terminus spacing can expand bboxes via
@@ -2115,7 +2120,7 @@ def _place_pass_c_content(
     _snap(graph, "6.12")
     seal_lane_plan(graph)
     if graph.has_rail_sections:
-        _guard_rail_interior_as_laid(graph, "at the Stage 6.12 seal")
+        call_guard(_guard_rail_interior_as_laid, graph, "at the Stage 6.12 seal")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.12")
 
