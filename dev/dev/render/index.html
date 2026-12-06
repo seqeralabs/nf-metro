@@ -155,13 +155,13 @@ Override its position with <code dir="auto">%%metro legend:</code>, or set it to
 Its <code dir="auto">viewBox</code> always starts at <code dir="auto">0 0</code> so overlays can share it without an outer transform (see <a href="https://github.com/seqeralabs/nf-metro/blob/main/src/nf_metro/manifest/__init__.py"><code dir="auto">manifest/__init__.py</code></a>).
 Width and height come from <code dir="auto">_compute_canvas_bounds</code> plus a margin: <code dir="auto">CANVAS_PADDING</code> on the right and the watermark band at the bottom.
 The far edges therefore grow to hold whatever the render draws.</p>
-<p>The near edges cannot grow.
-The map moves instead.
-<code dir="auto">_settle_clear_of_the_canvas_margins</code> measures the ink that lands outside the section-box envelope on the left or top.
+<p>The near edges cannot grow, so the map moves instead.
+<code dir="auto">_settle_once_on_the_canvas</code> settles the laid-out graph once, then <code dir="auto">_canvas_placement</code> measures the ink that lands outside the section-box envelope on the left or top.
 That ink is typically an inter-row return band wrapping around the first box of a row, or a bundle rising over the top of one.
-It then moves the whole laid-out graph away from the edge by the shortfall, using <code dir="auto">translate_graph</code> in <code dir="auto">layout/phases/canvas.py</code>.
-That function owns the full set of absolute coordinates a graph carries.
-Routing is re-derived on the moved copy, because where a run lands is only known once it is routed.
+The canvas grows on that side by the shortfall, and <code dir="auto">_move_onto_the_canvas</code> moves the settled geometry so the grown corner is the origin: one uniform translation of the graph (<code dir="auto">translate_graph</code> in <code dir="auto">layout/phases/canvas.py</code>, which owns the full set of absolute coordinates a graph carries), the routes and labels, the published plan (<code dir="auto">RoutePlan.translated</code>) and the settlement (<code dir="auto">EnvelopeSettlement.translated</code>).
+Each record that names a canvas coordinate moves it by the same amount, so the published records are the ones a layout at the moved position publishes.
+Nothing is routed after the move, because no routing decision reads where the canvas edge is: a margin with no section beyond it is headroom the canvas grows to fit (<code dir="auto">section_lies_before</code>).
+A run takes the headroom above the topmost row only where the lane plan’s approach record sends it round above (<code dir="auto">draws_over_top_loop</code>, <code dir="auto">_takes_gap_above</code>), or, with no recorded side of its own, to join a run into its entry that the record sends round above.
 A map that draws nothing outside its box envelope never moves.</p>
 <p>The room such a run is owed is <code dir="auto">CANVAS_ORIGIN_MARGIN</code> rather than <code dir="auto">CANVAS_PADDING</code>.
 The near sides already have something placed against them, namely the first section’s box edge and the header badge above its top.
