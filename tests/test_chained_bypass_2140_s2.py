@@ -443,13 +443,14 @@ def test_helper_seats_are_undecided_before_stage_1_1() -> None:
 def test_a_margin_helper_is_no_station_until_its_seat_is_taken(
     path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A ROW helper is a station from Stage 1.1; a MARGIN one from Stage 6.18a.
+    """A ROW helper is a station from Stage 1.1; a MARGIN one from Stage 6.12.
 
     Until then a MARGIN helper is in no station list, section or edge, and
     it sits at its column anchor's flow coordinate and its lane anchor's
     cross coordinate plus its decided offset.
     """
     import nf_metro.layout.engine as engine
+    from nf_metro.layout.phase_state import CANONICAL_STAGE_ORDER
 
     seen: list[tuple[str, SeatKind, bool, bool]] = []
     snap = engine._snap
@@ -471,10 +472,10 @@ def test_a_margin_helper_is_no_station_until_its_seat_is_taken(
     monkeypatch.setattr(engine, "_snap", recording)
     graph = _laid_out(path.read_text())
     assert seen
+    unseated = set(CANONICAL_STAGE_ORDER[: CANONICAL_STAGE_ORDER.index("6.12")])
     for phase_id, kind, placed, seated in seen:
         assert placed == (kind is SeatKind.ROW or seated), (phase_id, kind)
-        if phase_id == "6.18a":
-            assert seated
+        assert seated == (phase_id not in unseated), phase_id
     for record in graph._bypass_request_state.seats.values():
         for helper_id, seat in record.seats.items():
             if seat.kind is SeatKind.ROW:

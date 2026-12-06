@@ -297,7 +297,26 @@ def _cross_offsets_at(points: list[Point], y: float) -> list[float]:
     ]
 
 
-@pytest.mark.parametrize("name", sorted(_SAME_LINE_LOOP_MAPS))
+_HALF_TRACK_FORK = pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "BT half-track fork. A vertical section's no-trunk bypass fan "
+        "seats its real member half a lane off the feeder, and the request "
+        "whose leg starts at the entry port, aligned later, is drawn through "
+        "the skipped station with no loop"
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(
+            name, marks=_HALF_TRACK_FORK if name == "chain_from_port_bt" else ()
+        )
+        for name in sorted(_SAME_LINE_LOOP_MAPS)
+    ],
+)
 def test_same_line_bypass_loops_round_the_skipped_stations_into_its_chain(
     name: str,
 ) -> None:

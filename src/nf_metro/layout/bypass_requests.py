@@ -12,7 +12,7 @@ A helper's seat is an immutable :class:`HelperSeat` of kind ROW (its lane lies
 between the section's real stations, so it is an ordinary station from Stage
 1.1 on) or MARGIN (its lane lies beyond them, so it is no station during
 layout: the stages that need the loop read its seat, and
-:func:`seat_margin_helpers` adds it at Stage 6.18a).
+:func:`seat_margin_helpers` adds it at the close of Stage 6.12).
 
 Seats and helpers are per-pass state; :func:`withdraw_bypass_requests` clears
 them before every pass, so no reader before track assignment sees a helper.
@@ -29,6 +29,7 @@ from enum import Enum
 
 from nf_metro.layout.constants import LINE_GAP, SAME_COORD_TOLERANCE
 from nf_metro.layout.geometry import flow_port_sides, lanes_run_along_y
+from nf_metro.layout.level_runs import level_runs
 from nf_metro.parser.model import (
     BYPASS_V_PREFIX,
     BypassRequest,
@@ -42,6 +43,7 @@ from nf_metro.parser.route_topology import (
     ResolvedEdge,
     RouteResolutionTrace,
     fold_request_helpers,
+    resolved_edge_of,
 )
 
 TRACK_TOLERANCE = 1e-6
@@ -56,18 +58,26 @@ class _Chain:
     helpers: list[str]
     side: float
     span: tuple[float, float]
+    run: str
+
+
+# A request loop's column, side and source run: requests share a lane and a
+# helper only under one key, since the lane plan seats each loop on the run its
+# source lies on.
+_LaneKey = tuple[int, float, str]
 
 
 @dataclass(frozen=True)
 class _Plan:
     """Where one request detours: its skipped columns in flow order, each
-    column's anchor, the first column whose anchor its leg would strike, and
-    the flow span between its ends."""
+    column's anchor, the first column whose anchor its leg would strike, the
+    flow span between its ends, and the columns its lane must be free in."""
 
     columns: list[int]
     anchors: dict[int, str]
     first: int
     span: tuple[float, float]
+    crossed: frozenset[int]
 
 
 @dataclass(frozen=True)
@@ -75,11 +85,13 @@ class SectionBypassHelpers:
     """The ROW helpers one section's requests resolved to.
 
     ``lanes`` holds those helpers and the stations whose track each helper's
-    lane is offset from.
+    lane is offset from; ``chain_ids`` the parser chain helpers a request
+    rides, whose seats Stage 1.1 decided with its lane.
     """
 
     helper_ids: frozenset[str]
     lanes: frozenset[str]
+    chain_ids: frozenset[str] = frozenset()
 
 
 class SeatKind(Enum):
@@ -119,12 +131,15 @@ class SectionSeats:
     ``loop_hops`` maps each edge of the layout graph that stands for a run
     through MARGIN helpers to the hops through them, and ``detours`` each
     authored hop such a run belongs to its hops once they are seated.
+    ``chain_ids`` are the parser chain helpers the resolver moved off their
+    assigned seat or spliced another line onto.
     """
 
     section_id: str
     seats: Mapping[str, HelperSeat]
     loop_hops: Mapping[ResolvedEdge, tuple[ResolvedEdge, ...]]
     detours: Mapping[ResolvedEdge, tuple[ResolvedEdge, ...]]
+    chain_ids: frozenset[str] = frozenset()
 
 
 class HelperSeatsUndecided(RuntimeError):
@@ -133,6 +148,15 @@ class HelperSeatsUndecided(RuntimeError):
 
 class HelperSeatTaken(RuntimeError):
     """A MARGIN helper's seat holds another station of its section."""
+
+
+class ChainColumnSkipped(RuntimeError):
+    """A request skips a station in a column its own parser chain passes.
+
+    The parser leaves every column the chain serves out of the request's
+    skipped stations, so such a station on the section's layers means the
+    layers do not match the columns the chain was built on.
+    """
 
 
 def section_seats(graph: MetroGraph, section_id: str) -> Mapping[str, HelperSeat]:
@@ -152,11 +176,29 @@ def section_seats(graph: MetroGraph, section_id: str) -> Mapping[str, HelperSeat
 
 
 def request_helper_ids(graph: MetroGraph) -> AbstractSet[str]:
-    """The request helpers in *graph*: ROW, and MARGIN once Stage 6.18a seats them.
+    """The request helpers in *graph*: ROW, and MARGIN once Stage 6.12 seats them.
 
     Read it live; it grows at that stage.
     """
     return graph._bypass_request_state.helper_ids
+
+
+def request_seat_anchors(graph: MetroGraph) -> set[str]:
+    """Every station whose flow coordinate places a request helper's seat."""
+    return {
+        seat.column_anchor
+        for record in graph._bypass_request_state.seats.values()
+        for seat in record.seats.values()
+    }
+
+
+def request_lane_helpers(graph: MetroGraph) -> set[str]:
+    """Every request helper, with each parser chain helper Stage 1.1 re-seated
+    or spliced another line onto."""
+    state = graph._bypass_request_state
+    return set(state.helper_ids).union(
+        *(record.chain_ids for record in state.seats.values())
+    )
 
 
 def row_helpers(graph: MetroGraph) -> set[str]:
@@ -212,6 +254,37 @@ def unseated_margin_loops(graph: MetroGraph, section_id: str) -> list[HelperSeat
     return list(margin_seats(section_seats(graph, section_id)).values())
 
 
+def record_beside_label_sides(
+    graph: MetroGraph, section_id: str, stations: Mapping[str, Station]
+) -> None:
+    """Record the side along X each vertical-flow request helper skirts on.
+
+    Read from the positions *stations* hold at the end of *section_id*'s
+    Stage 1.1, replacing any earlier run's record for those stations.  Where
+    several helpers skirt one station, the first by helper id that sits off
+    its X decides.  The skipped station's beside-pill label takes the other
+    side: Stage 1.1 reserves its room there and the label pass draws it there.
+    """
+    sides = graph._bypass_request_state.beside_label_sides
+    for sid in stations:
+        sides.pop(sid, None)
+    for _helper_id, seat in sorted(section_seats(graph, section_id).items()):
+        if (
+            seat.flow_on_x
+            or seat.column_anchor in sides
+            or not {seat.column_anchor, seat.lane_anchor} <= stations.keys()
+        ):
+            continue
+        delta = seat_position(graph, seat, stations)[0] - stations[seat.column_anchor].x
+        if abs(delta) > SAME_COORD_TOLERANCE:
+            sides[seat.column_anchor] = 1.0 if delta > 0 else -1.0
+
+
+def beside_label_side(graph: MetroGraph, station_id: str) -> float | None:
+    """The side along X a request helper skirts vertical-flow *station_id* on."""
+    return graph._bypass_request_state.beside_label_sides.get(station_id)
+
+
 def seat_position(
     graph: MetroGraph, seat: HelperSeat, stations: Mapping[str, Station] | None = None
 ) -> tuple[float, float]:
@@ -244,7 +317,7 @@ def margin_loop_at(graph: MetroGraph, edge: Edge, end: str) -> HelperSeat | None
     state = graph._bypass_request_state
     if state.margin_seated or not state.seats:
         return None
-    hop = ResolvedEdge(edge.source, edge.target, edge.line_id)
+    hop = resolved_edge_of(edge)
     for record in state.seats.values():
         hops = record.loop_hops.get(hop)
         if hops is None:
@@ -318,46 +391,15 @@ def margin_loop_view(
     )
 
 
-def margin_seated_view(graph: MetroGraph) -> MetroGraph:
-    """*graph* as drawn with its MARGIN loops in their seats.
-
-    Slots read before Stage 6.18a miss the MARGIN loops, which are no stations
-    until then; this copy seats them beside their anchors as they stand.
-    *graph* itself once they are seated.
-    """
-    state = graph._bypass_request_state
-    if state.margin_seated or not any(
-        margin_seats(record.seats) for record in state.seats.values()
-    ):
-        return graph
-    view = copy.copy(graph)
-    view.stations = dict(graph.stations)
-    view.sections = {
-        sid: replace(section, station_ids=list(section.station_ids))
-        for sid, section in graph.sections.items()
-    }
-    view._bypass_request_state = replace(
-        state,
-        helper_ids=set(state.helper_ids),
-        replacements=dict(state.replacements),
-    )
-    _seat(view, taken_raises=False)
-    return view
-
-
 def seat_margin_helpers(graph: MetroGraph) -> None:
     """Add every MARGIN helper to the graph at its seat, with its hops.
 
     Runs once per layout pass, after the last stage that moves stations within
     a row, so the anchors a seat reads are settled.
     """
-    if graph._bypass_request_state.margin_seated:
-        raise RuntimeError("MARGIN request helpers are already seated this pass")
-    _seat(graph, taken_raises=True)
-
-
-def _seat(graph: MetroGraph, *, taken_raises: bool) -> None:
     state = graph._bypass_request_state
+    if state.margin_seated:
+        raise RuntimeError("MARGIN request helpers are already seated this pass")
     state.margin_seated = True
     was_resolved = (
         state.resolved_edges is not None and graph.edges == state.resolved_edges
@@ -369,20 +411,19 @@ def _seat(graph: MetroGraph, *, taken_raises: bool) -> None:
         section = graph.sections[record.section_id]
         for seat in margin.values():
             x, y = seat_position(graph, seat)
-            if taken_raises:
-                taken = [
-                    sid
-                    for sid in section.station_ids
-                    if sid in graph.stations
-                    and abs(graph.stations[sid].x - x) < SAME_COORD_TOLERANCE
-                    and abs(graph.stations[sid].y - y) < SAME_COORD_TOLERANCE
-                ]
-                if taken:
-                    raise HelperSeatTaken(
-                        f"request helper {seat.helper_id!r} seats at "
-                        f"({x:.1f}, {y:.1f}) in section {record.section_id!r}, "
-                        f"on {taken[0]!r}"
-                    )
+            taken = [
+                sid
+                for sid in section.station_ids
+                if sid in graph.stations
+                and abs(graph.stations[sid].x - x) < SAME_COORD_TOLERANCE
+                and abs(graph.stations[sid].y - y) < SAME_COORD_TOLERANCE
+            ]
+            if taken:
+                raise HelperSeatTaken(
+                    f"request helper {seat.helper_id!r} seats at "
+                    f"({x:.1f}, {y:.1f}) in section {record.section_id!r}, "
+                    f"on {taken[0]!r}"
+                )
             station = _helper_station(seat)
             station.layer, station.track = seat.layer, seat.track
             station.x, station.y = x, y
@@ -399,12 +440,13 @@ def withdraw_bypass_requests(graph: MetroGraph) -> None:
 
     A path through a request helper is contracted round it, in the canonical
     trace and in the edge list, so a helper another pass inserted on a
-    request's leg stays on the contracted leg.
+    request's leg stays on the contracted leg.  A parser chain helper a request
+    spliced onto another line is contracted on that line only.
     """
     state = graph._bypass_request_state
-    helpers = state.known_ids
-    graph._bypass_request_state = BypassRequestState(known_ids=helpers)
-    if not state.helper_ids:
+    helpers, spliced = state.known_ids, state.spliced
+    graph._bypass_request_state = BypassRequestState(known_ids=helpers, spliced=spliced)
+    if not state.helper_ids and not spliced:
         return
     trace = graph.route_resolution
     if state.resolved_edges is not None and graph.edges == state.resolved_edges:
@@ -412,12 +454,12 @@ def withdraw_bypass_requests(graph: MetroGraph) -> None:
         graph.replace_edges(list(state.authored_edges))
         graph.route_resolution = state.authored_trace
     else:
-        graph.replace_edges(_contracted_edges(graph.edges, trace, helpers))
+        graph.replace_edges(_contracted_edges(graph.edges, trace, helpers, spliced))
         if trace is not None:
             graph.route_resolution = replace(
                 trace,
                 authored_edges=tuple(
-                    fold_request_helpers(record, helpers)
+                    fold_request_helpers(record, helpers, spliced)
                     for record in trace.authored_edges
                 ),
                 request_helper_ids=tuple(
@@ -434,13 +476,21 @@ def withdraw_bypass_requests(graph: MetroGraph) -> None:
 
 
 def _contracted_edges(
-    edges: list[Edge], trace: RouteResolutionTrace | None, helpers: set[str]
+    edges: list[Edge],
+    trace: RouteResolutionTrace | None,
+    helpers: set[str],
+    spliced: AbstractSet[tuple[str, str]],
 ) -> list[Edge]:
-    """*edges* with every hop through a helper in *helpers* contracted.
+    """*edges* with every hop through a helper in *helpers*, or through a
+    ``(helper, line)`` of *spliced* on that line, contracted.
 
     Each contracted hop takes the place of the first edge that entered the
     helper chain it replaces.
     """
+
+    def gone(node: str, line_id: str) -> bool:
+        return node in helpers or (node, line_id) in spliced
+
     bridged: dict[tuple[str, str, str], list[ResolvedEdge]] = defaultdict(list)
     if trace is not None:
         for record in trace.authored_edges:
@@ -449,11 +499,11 @@ def _contracted_edges(
                 line_id = path[0].line_id
                 i = 0
                 while i < len(nodes) - 1:
-                    if nodes[i + 1] not in helpers:
+                    if not gone(nodes[i + 1], line_id):
                         i += 1
                         continue
                     j = i + 1
-                    while nodes[j] in helpers:
+                    while gone(nodes[j], line_id):
                         j += 1
                     hop = ResolvedEdge(nodes[i], nodes[j], line_id)
                     entry = (nodes[i], nodes[i + 1], line_id)
@@ -464,7 +514,7 @@ def _contracted_edges(
     seen: set[tuple[str, str, str]] = set()
     for edge in edges:
         key = (edge.source, edge.target, edge.line_id)
-        if edge.source not in helpers and edge.target not in helpers:
+        if not gone(edge.source, edge.line_id) and not gone(edge.target, edge.line_id):
             out.append(edge)
             continue
         for hop in bridged.get(key, []):
@@ -657,7 +707,11 @@ def _plan_request(
     """Where *request* detours on the section's current tracks, if anywhere.
 
     A dead end the edge passes is a column of the detour only once the edge
-    rides a loop: its parser chain, or a skipped column its leg strikes.
+    rides a loop: its parser chain, or a skipped column its leg strikes.  A
+    request with a chain crosses every column from the first to the last its
+    loop holds, so its lane must be free in each of them.  Raises
+    :class:`ChainColumnSkipped` when a station it passes sits in a column one of
+    its own chain helpers passes round.
     """
 
     def flow(sid: str) -> float | None:
@@ -668,10 +722,24 @@ def _plan_request(
         return None
     low, high = sorted((p_flow, t_flow))
     passed = request.skipped | request.dead_ends
+    chain = [sid for sid in request.chain if sid in layers]
+    served = {
+        layers[bypassed]
+        for sid in chain
+        if (bypassed := graph.stations[sid].bypasses_station_id) is not None
+        and bypassed in layers
+    }
     by_column: dict[int, list[str]] = defaultdict(list)
     for sid in section.station_ids:
         if sid in passed and sid in layers and low < layers[sid] < high:
             by_column[layers[sid]].append(sid)
+    if doubled := sorted(set(by_column) & served):
+        raise ChainColumnSkipped(
+            f"request {request.source!r} -> {request.target!r} on "
+            f"{request.line_id!r} in section {section.id!r} passes "
+            f"{sorted(sid for c in doubled for sid in by_column[c])} in "
+            f"column(s) {doubled}, which its parser chain already passes"
+        )
     if not any(
         request.line_id in graph.station_lines(sid)
         for members in by_column.values()
@@ -709,7 +777,11 @@ def _plan_request(
     ]
     if not struck:
         return None
-    return _Plan(columns, anchors, struck[0], (low, high))
+    held = {*columns, *served}
+    crossed = (
+        frozenset(range(min(held), max(held) + 1)) if chain else frozenset(columns)
+    )
+    return _Plan(columns, anchors, struck[0], (low, high), crossed)
 
 
 def _crosses_loop(
@@ -734,6 +806,77 @@ def _crosses_loop(
     )
 
 
+def _source_run(
+    graph: MetroGraph, section: Section, source: str, run_of: Mapping[str, str]
+) -> str:
+    """The level run *source* lies on, or *source* alone off every run.
+
+    A port has no track until after the resolver.  One on a flow side lies
+    level with the stations it feeds once they share one run; a perpendicular
+    port sits on the section's edge, level with none.
+    """
+    if source in run_of:
+        return run_of[source]
+    port = graph.ports.get(source)
+    if port is not None and port.side in flow_port_sides(section.direction):
+        fed = {run_of[e.target] for e in graph.edges_from(source) if e.target in run_of}
+        if len(fed) == 1:
+            return fed.pop()
+    return source
+
+
+def _fresh_lane(
+    sub: MetroGraph,
+    planned: _Plan,
+    side: float,
+    own_chain: list[str],
+    layers: Mapping[str, int],
+    tracks: dict[str, float],
+    lane_of: dict[_LaneKey, tuple[float, str]],
+    run: str,
+) -> float:
+    """A lane on *side* of the anchor of *planned*'s first column.
+
+    The lane step is that column's fan pitch, leaving out the request's own
+    chain helpers.  A request with a chain steps outward to the first lane
+    that no station but its own chain helpers holds in any column it crosses.
+    One without, when its lane is held, opens it instead: every station and
+    decided lane from it outward moves one step further out.  A lane another
+    source *run* decided in a crossed column holds it like a station: its
+    helper has no track until every lane is decided.
+    """
+    anchor = planned.anchors[planned.first]
+    members = [
+        sid
+        for sid, layer in layers.items()
+        if layer == planned.first and sid not in own_chain
+    ]
+    pitch = _column_pitch(sub, anchor, members, tracks)
+    lane = tracks[anchor] + side * pitch
+
+    def taken(slot: float, exclude: set[str]) -> bool:
+        return _slot_occupied(
+            sub, slot, pitch, planned.crossed, layers, tracks, exclude
+        ) or any(
+            column in planned.crossed
+            and other != run
+            and abs(track - slot) < pitch - TRACK_TOLERANCE
+            for (column, _side, other), (track, _anchor) in lane_of.items()
+        )
+
+    if own_chain:
+        while taken(lane, set(own_chain)):
+            lane += side * pitch
+    elif taken(lane, set()):
+        for sid in tracks:
+            if side * (tracks[sid] - lane) >= -TRACK_TOLERANCE:
+                tracks[sid] += side * pitch
+        for key, (held, held_anchor) in lane_of.items():
+            if side * (held - lane) >= -TRACK_TOLERANCE:
+                lane_of[key] = (held + side * pitch, held_anchor)
+    return lane
+
+
 def resolve_section_bypass_requests(
     graph: MetroGraph,
     section: Section,
@@ -748,11 +891,22 @@ def resolve_section_bypass_requests(
     A request needs a detour when the direct leg would run along the track of
     a station it skips: its seated ends share the track of the nearest
     station of a skipped column.  The chain holds one helper per skipped
-    column, all on one lane beside the first such column's nearest station; a
-    slot is opened first when a station or run holds that lane in any column
-    the chain crosses.  Every request is judged on the tracks as they stand
-    before any slot is opened.
-    Requests of any line crossing a column on the same side share its helper.
+    column, all on one lane, decided once per request on the tracks every
+    Stage 1.1 track mover has settled:
+
+    - the lane its own parser chain rides, once an earlier request seated it;
+    - else the lane a request on the same side from the same source run holds
+      at its first column;
+    - else a fresh lane beside that column's nearest station
+      (:func:`_fresh_lane`).
+
+    A request with a parser chain pins its chain on its lane, each helper in
+    the column of the station it passes.
+
+    Every request is judged on the tracks as they stand before any slot is
+    opened.  A column a parser chain helper passes on one side takes no other
+    helper there for the chain's source run; requests of any line from one
+    source run crossing a column on the same side share its helper.
 
     Each helper's seat is decided here, once, as the section's
     :class:`SectionSeats`; *lane_step* is the section's lane pitch along its
@@ -771,11 +925,25 @@ def resolve_section_bypass_requests(
     if not requests or not tracks:
         return _seat_nothing(state, section)
 
-    helper_of: dict[tuple[int, float], str] = {}
+    helper_of: dict[_LaneKey, str] = {}
     helper_anchor: dict[str, str] = {}
     helper_lane_anchor: dict[str, str] = {}
     helper_lines: dict[str, list[str]] = defaultdict(list)
     chains: list[_Chain] = []
+    decided: list[tuple[_Chain, _Plan]] = []
+    # Each (column, side, source run)'s lane and the station that lane is
+    # offset from.
+    lane_of: dict[_LaneKey, tuple[float, str]] = {}
+    chain_at: dict[_LaneKey, str] = {}
+    chain_lane_anchor: dict[str, str] = {}
+    spliced_chain: set[str] = set()
+    assigned = {sid: (layers.get(sid), tracks[sid]) for sid in tracks}
+    run_of = level_runs(
+        [sid for sid in sub.stations if sid in tracks],
+        sub.edges,
+        tracks.__getitem__,
+        TRACK_TOLERANCE,
+    ).run_of
 
     def flow(sid: str) -> float | None:
         return _flow_position(graph, section, sid, layers)
@@ -808,29 +976,38 @@ def resolve_section_bypass_requests(
             for chain in chains
         ):
             side = -side
-        seated_chain = [sid for sid in request.chain if sid in tracks]
-        if seated_chain:
-            lane_anchor = seated_chain[0]
-            lane = tracks[lane_anchor]
+        own_chain = [sid for sid in request.chain if sid in tracks]
+        ridden = [sid for sid in own_chain if sid in chain_lane_anchor]
+        run = _source_run(graph, section, request.source, run_of)
+        if ridden:
+            lane_anchor = chain_lane_anchor[ridden[0]]
+            lane = tracks[ridden[0]]
             side = 1.0 if lane >= tracks[anchor] else -1.0
-        elif (shared := helper_of.get((first, side))) is not None:
-            lane_anchor = helper_lane_anchor[shared]
-            lane = tracks[shared]
+        elif (first, side, run) in lane_of:
+            lane, lane_anchor = lane_of[(first, side, run)]
         else:
-            lane_anchor = anchor
-            members = [sid for sid, layer in layers.items() if layer == first]
-            pitch = _column_pitch(sub, anchor, members, tracks)
-            lane = tracks[anchor] + side * pitch
-            if _slot_occupied(
-                sub, lane, pitch, columns, layers, tracks, set(helper_anchor)
-            ):
-                for sid in tracks:
-                    if side * (tracks[sid] - lane) >= -TRACK_TOLERANCE:
-                        tracks[sid] += side * pitch
-        helpers: list[str] = []
-        for column in columns:
-            key = (column, side)
-            helper_id = helper_of.get(key)
+            lane = _fresh_lane(
+                sub, planned, side, own_chain, layers, tracks, lane_of, run
+            )
+            lane_anchor = own_chain[0] if own_chain else anchor
+        for sid in own_chain:
+            tracks[sid] = lane
+            bypassed = graph.stations[sid].bypasses_station_id
+            if bypassed is not None and bypassed in layers:
+                layers[sid] = layers[bypassed]
+            chain_lane_anchor.setdefault(sid, lane_anchor)
+            chain_at.setdefault((layers[sid], side, run), sid)
+        for column in {*columns, *(layers[sid] for sid in own_chain)}:
+            lane_of.setdefault((column, side, run), (lane, lane_anchor))
+        chain = _Chain(request, columns, [], side, span, run)
+        chains.append(chain)
+        decided.append((chain, planned))
+
+    for chain, planned in decided:
+        request, side = chain.request, chain.side
+        for column in chain.columns:
+            key = (column, side, chain.run)
+            helper_id = chain_at.get(key) or helper_of.get(key)
             if helper_id is None:
                 column_anchor = planned.anchors[column]
                 helper_id = (
@@ -838,14 +1015,18 @@ def resolve_section_bypass_requests(
                     f"{'a' if side < 0 else 'b'}{column}"
                 )
                 helper_of[key] = helper_id
-                tracks[helper_id] = lane
+                tracks[helper_id], helper_lane_anchor[helper_id] = lane_of[key]
                 layers[helper_id] = column
                 helper_anchor[helper_id] = column_anchor
-                helper_lane_anchor[helper_id] = lane_anchor
+            if helper_id in chain_lane_anchor:
+                if helper_id not in request.chain:
+                    chain.helpers.append(helper_id)
+                    spliced_chain.add(helper_id)
+                    state.spliced.add((helper_id, request.line_id))
+                continue
             if request.line_id not in helper_lines[helper_id]:
                 helper_lines[helper_id].append(request.line_id)
-            helpers.append(helper_id)
-        chains.append(_Chain(request, columns, helpers, side, span))
+            chain.helpers.append(helper_id)
 
     if not chains:
         return _seat_nothing(state, section)
@@ -855,6 +1036,7 @@ def resolve_section_bypass_requests(
         for sid, station in sub.stations.items()
         if sid in tracks
         and sid not in helper_anchor
+        and sid not in chain_lane_anchor
         and not station.is_port
         and not station.off_track
     ]
@@ -907,10 +1089,20 @@ def resolve_section_bypass_requests(
     row_hops, loop_hops, detours = _split_at_margin(replacements, margin)
     _apply_replacements(graph, row_hops, set(row), sub)
     state.replacements.update(row_hops)
-    state.seats[section.id] = SectionSeats(section.id, seats, loop_hops, detours)
+    moved = {
+        sid
+        for sid in chain_lane_anchor
+        if assigned[sid][0] != layers[sid]
+        or abs(assigned[sid][1] - tracks[sid]) > TRACK_TOLERANCE
+    }
+    state.seats[section.id] = SectionSeats(
+        section.id, seats, loop_hops, detours, frozenset(moved | spliced_chain)
+    )
     state.resolved_edges = list(graph.edges)
     return SectionBypassHelpers(
-        frozenset(row), frozenset(row) | {seat.lane_anchor for seat in row.values()}
+        frozenset(row),
+        frozenset(row) | {seat.lane_anchor for seat in row.values()},
+        frozenset(chain_lane_anchor),
     )
 
 
@@ -1007,7 +1199,7 @@ def _replaced_edges(
     out: list[Edge] = []
     seen: set[ResolvedEdge] = set()
     for edge in edges:
-        hops = replacements.get(ResolvedEdge(edge.source, edge.target, edge.line_id))
+        hops = replacements.get(resolved_edge_of(edge))
         if hops is None:
             out.append(edge)
             continue

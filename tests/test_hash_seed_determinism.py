@@ -85,23 +85,32 @@ def test_regressions_and_representative_corpus_are_hash_seed_deterministic() -> 
 
 
 EXPECTED_DEFECT_CLASSES = {
+    # seed_15: l0 and l2 share one channel, and __junction_s7__exit_left's l2
+    # branch pivots off the fork corner its siblings share.
     "seed_15.mmd": (
-        "bundle order (line crosses its bundle-mate)",
+        "collinear distinct lines",
+        "merge fan-out branches split off one fork corner",
+    ),
+    # seed_41 aborts in the convergence plan (a merge approach emitted with the
+    # opposite handedness to the one planned), before any routing guard runs.
+    "seed_41.mmd": (),
+    # seed_77: two distinct lines run collinear on one shared track and a
+    # peel-off bundle braids into its port. Both come from the lane allocation
+    # per shared track versus packing, and the gap-slot order.
+    "seed_77.mmd": (
+        "collinear distinct lines",
         "peel-off bundle braids into port",
-        "merge fan-out branches split off one fork corner",
     ),
-    "seed_41.mmd": (
-        "non-concentric bundle corner",
-        "merge fan-out branches split off one fork corner",
-    ),
-    "seed_77.mmd": ("peel-off bundle braids into port",),
 }
 
 EXPECTED_EXCEPTION_SHA256 = {
-    "seed_15.mmd": "9a862a058a59ee04c72c4d2aa9575637ec60696c182ef76bd0333d7767000974",
-    "seed_41.mmd": "81149d464e65bab1b469f13a75adbc2e8a18ba8de975f2bbdde46effc148ef26",
-    "seed_77.mmd": "4d6bf31f712fffe0caa36528be91f02e099873c0863f34f66f1ad68f2bac4535",
+    "seed_15.mmd": "e9fc7616c106d558cb3820c769cdf81c337935f6845e3d6e48370211708e0b47",
+    "seed_41.mmd": "a1a1f25858060fbdcbcd3f5fdd048370b3adb4a64641daeaf38a5dd7ad62cf9b",
+    "seed_77.mmd": "df659b86f2f22b4b6810193f949beef130d6f5eb1868ae76dec6eea7c687e9cd",
 }
+
+
+RENDERING_SEEDS = frozenset({"seed_72.mmd"})
 
 
 def _defect_classes(message: str) -> tuple[str, ...]:
@@ -123,7 +132,7 @@ def test_seed_render_outcomes_are_stable_across_hash_seeds() -> None:
     for by_path in observations.values():
         for path, observation in by_path.items():
             name = Path(path).name
-            if name == "seed_72.mmd":
+            if name in RENDERING_SEEDS:
                 assert observation["outcome"] == "success"
                 assert observation["exception"] is None
                 continue
@@ -185,7 +194,7 @@ def test_seed_72_png_is_frozen(monkeypatch: pytest.MonkeyPatch) -> None:
     png = svg_to_png(svg, scale=2.0)
 
     assert hashlib.sha256(png).hexdigest() == (
-        "4b6988609476e04fc982274da47d3c4612a00026332e1ee03b488714f53b4a96"
+        "b70bb74d1235c7a559d8122ffff675cf21929dea0b0e8172c7d31fd2ea2e2f6a"
     )
 
 

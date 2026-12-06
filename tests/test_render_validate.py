@@ -8,9 +8,10 @@ offsets and the wrapped-label lift.
 
 These tests pin that the clean gallery corpus has zero label strikes, marker
 crossings, and offset-collapses; that an injected defect of each kind is caught
-while its accepted idiom (a carried-line overlap, a rail interchange, a
-same-slot bundle) is not; and that the SVG parser recovers smoothing corners
-exactly and breaks at bridge-hop gaps rather than spanning them.
+while its accepted idiom (a station's own line leaving its marker, a rail
+interchange, a same-slot bundle) is not; and that the SVG parser recovers
+smoothing corners exactly and breaks at bridge-hop gaps rather than spanning
+them.
 """
 
 from __future__ import annotations
@@ -20,7 +21,9 @@ from pathlib import Path
 
 import pytest
 
+from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.labels import LabelPlacement
 from nf_metro.manifest import read_manifest
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
@@ -126,22 +129,92 @@ def test_validate_render_flags_injected_strike() -> None:
     assert strikes[0].station_id == station_id
 
 
-def test_carried_line_overlap_is_exempt() -> None:
-    """A line the labelled station carries is not a strike (it owns that name)."""
-    svg = _render("rnaseq_sections.mmd")
+def _a_carried_label(svg: str) -> tuple[LabelPlacement, dict, str]:
     manifest = read_manifest(svg)
     nodes = {n["id"]: n for n in manifest["nodes"]}
     placement = next(
         pl for pl, _ in parse_station_labels(svg) if nodes[pl.station_id].get("groups")
     )
-    carried = nodes[placement.station_id]["groups"][0]
+    node = nodes[placement.station_id]
+    return placement, node, node["groups"][0]
+
+
+def test_a_carried_line_leaving_its_station_through_the_label_is_exempt() -> None:
+    """The station's own line, drawn from its marker, may cross its name."""
+    svg = _render("rnaseq_sections.mmd")
+    placement, node, carried = _a_carried_label(svg)
+    over = _inject_segment(
+        svg, carried, (node["x"], node["y"]), (placement.x, placement.y)
+    )
+    assert not validate_render(over)
+
+
+def test_a_carried_line_elsewhere_through_the_label_is_a_strike() -> None:
+    """The same line on another path, clear of the station, strikes the name."""
+    svg = _render("rnaseq_sections.mmd")
+    placement, node, carried = _a_carried_label(svg)
     over = _inject_segment(
         svg,
         carried,
         (placement.x - 40, placement.y),
         (placement.x + 40, placement.y),
     )
-    assert not validate_render(over)
+    strikes = [f for f in validate_render(over) if f.kind == LABEL_STRIKE]
+    assert [(f.line_id, f.station_id) for f in strikes] == [
+        (carried, placement.station_id)
+    ]
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+_COLUMN_THROUGH_LABELS = pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "a column's lines run through labels the render places beside other stations"
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/fixtures/regressions/departure_order_rejoining_rotation.mmd",
+        "tests/data/hash_seed_determinism/label_strike_lever_state.mmd",
+        pytest.param(
+            "tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd",
+            marks=_COLUMN_THROUGH_LABELS,
+        ),
+        pytest.param(
+            "tests/fixtures/regressions/departure_order_fork_port_stop.mmd",
+            marks=_COLUMN_THROUGH_LABELS,
+        ),
+        pytest.param(
+            "tests/data/canvas_placement/f8400369.mmd", marks=_COLUMN_THROUGH_LABELS
+        ),
+        pytest.param(
+            "tests/data/canvas_placement/f8404589.mmd", marks=_COLUMN_THROUGH_LABELS
+        ),
+        pytest.param(
+            "tests/data/gate_witnesses/f8404544.mmd", marks=_COLUMN_THROUGH_LABELS
+        ),
+    ],
+    ids=lambda path: Path(path).stem,
+)
+def test_a_station_s_own_line_crosses_its_label_only_from_its_marker(
+    path: str,
+) -> None:
+    source = ROOT / path
+    graph = prepare_graph(source.read_text(), source_dir=str(source.parent))
+    plan = build_render_plan(graph, resolve_theme(graph))
+    svg = emit_render_plan(plan)
+    nodes = {n["id"]: n for n in read_manifest(svg)["nodes"]}
+    struck = sorted(
+        (f.station_id, f.line_id)
+        for f in validate_render(svg, plan=plan)
+        if f.kind == LABEL_STRIKE
+        and f.line_id in nodes.get(f.station_id, {}).get("groups", ())
+    )
+    assert not struck
 
 
 # Line ``a`` runs right, rounds a quarter-circle corner down through its

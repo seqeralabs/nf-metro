@@ -162,6 +162,48 @@ def content_corpus(*, include_rails: bool = False) -> list[tuple[str, Path, bool
     return items
 
 
+# Corpus ids whose validated layout aborts on the final render guards, keyed by
+# ``content_corpus`` id. The co-column BT witness is a test-only fixture, not a
+# gallery render.
+KNOWN_FINAL_GUARD_ABORTS: dict[str, str] = {
+    "tests/co_column_feeders_shared_diagonal_bt": (
+        "_guard_fan_merge_no_partition_crossing (l2/l0 cross at s0n0) "
+        "fires; the defect is intrinsic to the test-only BT co-column witness"
+    ),
+}
+
+
+def corpus_params(
+    corpus: list[tuple[str, Path, bool]], *, unpacked: bool = True
+) -> list:
+    """Parametrize list for a ``content_corpus`` sweep that validates the layout.
+
+    Corpus entries in :data:`KNOWN_FINAL_GUARD_ABORTS` are strict xfails on
+    ``LayoutInvariantError``. *unpacked* spreads each entry across three
+    arguments; otherwise the whole tuple is one argument.
+    """
+    from nf_metro.layout.phases.guards import LayoutInvariantError
+
+    params = []
+    for entry in corpus:
+        reason = KNOWN_FINAL_GUARD_ABORTS.get(entry[0])
+        marks = (
+            []
+            if reason is None
+            else [
+                pytest.mark.xfail(
+                    raises=LayoutInvariantError, strict=True, reason=reason
+                )
+            ]
+        )
+        params.append(
+            pytest.param(*entry, marks=marks)
+            if unpacked
+            else pytest.param(entry, marks=marks)
+        )
+    return params
+
+
 def strict_render_corpus() -> list[tuple[str, Path, bool]]:
     """The :func:`content_corpus` with its rails maps, plus every other map a
     routing invariant is held to: the showcase, theme and live examples, the
@@ -271,6 +313,12 @@ def diff_station_coords(before: Coords, after: Coords, tol: float = 1e-6) -> lis
 # --- Parse/layout helpers ---
 
 
+def _exit_turn_error() -> type[Exception]:
+    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
+
+    return ExitTurnInvariantError
+
+
 def known_curve_abort(*issues: str, reason: str) -> pytest.MarkDecorator:
     """Strict xfail for a map whose render aborts on a tracked curve defect."""
     from nf_metro.layout.routing.invariants import CurveInvariantError
@@ -282,6 +330,16 @@ def known_curve_abort(*issues: str, reason: str) -> pytest.MarkDecorator:
     )
 
 
+# tests/data/canvas_placement/f8404507.mmd's render abort.
+RIGHT_ENTRY_WRAP_LANE_ABORT = known_curve_abort(
+    "#2094",
+    reason="the right-entry wraps into sec2__entry_right pick their descent "
+    "channels from each source bundle's fan rank, not the entry's planned "
+    "lane, so l3's wrap from sec0's junction lands on l1's channel and fuses "
+    "with it",
+)
+
+
 # Fixtures whose render aborts on a tracked curve defect, keyed by path from the
 # repo root; test_known_curve_aborts.py pins each abort.
 CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
@@ -291,13 +349,11 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
             "#2149",
             "#2131",
             "#2130",
-            "#2146",
             reason="sec3's TOP entry crosses l0, l1 and l2 over l3 in its own "
             "turn; __junction_sec1__exit_right's LEFT-entry corner into sec2 "
             "crosses its lines "
             "and draws radius 21.5 for 22.0; l1 and l3 fuse on one approach "
-            "channel into sec3; bypass helpers overlay sec0's and sec2's runs; "
-            "__bypass_s2n4__s2n3 applies its offset along a vertical",
+            "channel into sec3; bypass helpers overlay sec0's and sec2's runs",
         )
     ),
     "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
@@ -313,26 +369,36 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
         )
     ),
     "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
-        known_curve_abort(
-            "#2121",
-            "#2151",
-            reason="the BT TOP exit into sec1's TOP entry crosses l0 and l1 at "
-            "both of its turns; sec4's RIGHT exit into sec5's LEFT entry "
-            "reverses l1 and l2 at the corner",
+        pytest.mark.xfail(
+            raises=_exit_turn_error(),
+            strict=True,
+            reason="the exit-turn planner reads the record, and planned differs "
+            "from drawn at the straight continuation: straight continuation "
+            "changed source lane at sec0's TOP exit, ahead of two curve defects",
         )
     ),
-    "tests/fixtures/regressions/perp_exit_single_feeder_landing.mmd": (
+    "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": (
         known_curve_abort(
-            "#2124",
-            "#2152",
-            "#2146",
-            reason="Assemble 3's RL BOTTOM exit crosses l0 and l1; l1's two legs "
-            "into that exit turn at radii 10 and 14 and double over; "
-            "_route_perp_exit leaves s3n0's single-line L into the exit DEFERRED, "
-            "so its offset applies along the vertical leg",
+            "#2149",
+            "#2155",
+            reason="__junction_sec2__exit_bottom's LEFT-entry corner into sec3 "
+            "pinches l0 and l1 through non-concentric arc centres; l0 and l4 "
+            "overlay on one descent channel; l3's turn into "
+            "__merge_sec3__entry_left__l3 rounds to radius 1 of the 10 requested",
         )
     ),
 }
+
+
+# Fixtures whose routing aborts before any render, keyed by path from the repo
+# root: bypass nesting lifts a leg its member geometry plan owns, so
+# validate_member_geometry_emission rejects the second owner of that coordinate
+# test_route_plan.py pins each abort.
+ROUTE_EMISSION_ABORT_FIXTURES = frozenset(
+    {
+        "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd",
+    }
+)
 
 
 def is_curve_abort_fixture(path: Path) -> bool:

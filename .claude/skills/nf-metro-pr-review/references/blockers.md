@@ -8,7 +8,7 @@ someone else's diff.
 
 | Rule | Home | Reviewer's addition |
 |---|---|---|
-| Plan-time from stated inputs, no iteration or repair in any form, one owner per decision, no heuristic the #2015 compiler would replace | [coordinator.md, "#2015 planner"](../../fix-issue/references/coordinator.md) | See "Applying the planning rules" below. |
+| Plan-time from stated inputs, no iteration or repair in any form, one owner per decision, both copies of a rule fixed, no heuristic on code with a `removed_by` owner | [coordinator.md, "Planned and legacy layout code"](../../fix-issue/references/coordinator.md) | See "Applying the planning rules" below. |
 | Render-time patch where a plan-time fix exists needs a concrete blocker | [diagnosis.md, Classify](../../fix-issue/references/diagnosis.md) | "Simpler" or "it renders clean" in the PR description is not a blocker. |
 | Station-as-elbow | [CLAUDE.md](../../../../CLAUDE.md) | Check every new or moved perpendicular port. |
 | Reproducer edited to dodge an engine bug | [diagnosis.md, frozen evidence](../../fix-issue/references/diagnosis.md) | This covers a PR that "fixes" a fixture by changing its `.mmd`. |
@@ -55,11 +55,10 @@ same shapes in code someone else wrote, often under friendlier names:
 - **Watch the fixes you ask for.** A review comment asking for a bug fix can
   invite a render-time re-layout. Point the author at the existing plan-time
   rule the directive path already uses.
-- **The guard test.** If `tests/test_layout_iteration_guard.py` exists, its
-  allowlist may only shrink, and an added row is a blocker. While #2015 is
-  open, the guard lives on that branch, so apply the shapes by reading. When
-  #2015 merges, the coordinator block moves or goes, so update this line and
-  the table row above to point at the guard.
+- **The guard test.** `tests/test_layout_iteration_guard.py` catches the
+  shapes its AST can see. Its allowlist may only shrink: an added row or a
+  raised ceiling is a blocker, and a PR that deletes legacy code lowers the
+  ceiling in the same PR. Shapes the AST cannot see need reading.
 
 ## Changed renders
 

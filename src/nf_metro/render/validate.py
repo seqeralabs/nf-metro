@@ -45,6 +45,9 @@ _FLUSH_TOL = 1.5
 # A pair the offset regime spread by a full step (allowing diagonal foreshorten
 # and rounding) is meant to read as two lines; drawn flush, it has collapsed.
 _PITCH_MIN = OFFSET_STEP - 0.5
+# A segment this close to a station's drawn marker meets it: the station's own
+# line arriving or leaving, which may cross that station's label.
+_TOUCH_TOL = 1.0
 
 # A chevron is placed on its line's drawn centreline exactly, so these bound
 # only this parser's flattening of the rounded corners (a chord of
@@ -275,11 +278,12 @@ def check_label_strikes(
 
     A line painting over a label reads as a strike-through, and a pixel oracle
     false-negatives on it because the line covers the text.  A segment is exempt
-    when its line is one the labelled station carries (the
-    manifest ``groups``, which subsumes the case of the station being that
-    edge's own endpoint).  Uses the authoritative glyph-ink footprint at the
-    label's drawn font scale, so it fires only on the inked glyphs, not the
-    reserved margin around them.
+    when it touches the labelled station's marker on a line the station carries
+    (the manifest ``groups``): the station's own line arriving or leaving.  The
+    same line elsewhere, on another path or in another column, strikes like any
+    other.  Uses the authoritative glyph-ink footprint at the label's drawn font
+    scale, so it fires only on the inked glyphs, not the reserved margin around
+    them.
     """
     nodes = _nodes_by_id(manifest)
     findings: list[RenderFinding] = []
@@ -288,13 +292,13 @@ def check_label_strikes(
         if node is None:
             continue
         carried = set(node.get("groups", ()))
+        marker = _marker_bbox(node)
         scale = font_size / LABEL_FONT_SIZE
         with metrics_context(font_scale=scale):
             for line_id, subpaths in routes:
-                if line_id in carried:
-                    continue
+                own = marker if line_id in carried else None
                 for subpath in subpaths:
-                    hit = _first_striking_segment(subpath, placement)
+                    hit = _first_striking_segment(subpath, placement, own)
                     if hit is not None:
                         findings.append(
                             RenderFinding(
@@ -311,13 +315,31 @@ def check_label_strikes(
 
 
 def _first_striking_segment(
-    subpath: list[tuple[float, float]], placement: LabelPlacement
+    subpath: list[tuple[float, float]],
+    placement: LabelPlacement,
+    own_marker: tuple[float, float, float, float] | None = None,
 ) -> tuple[tuple[float, float], tuple[float, float]] | None:
     for i in range(len(subpath) - 1):
         (x1, y1), (x2, y2) = subpath[i], subpath[i + 1]
+        if own_marker is not None and segment_intersects_bbox(
+            x1, y1, x2, y2, own_marker
+        ):
+            continue
         if segment_strikes_label(x1, y1, x2, y2, placement):
             return ((x1, y1), (x2, y2))
     return None
+
+
+def _marker_bbox(node: dict[str, Any]) -> tuple[float, float, float, float]:
+    """The drawn marker's box, its pill where it spans a bundle."""
+    half_w = max(node.get("w", 0.0), 2 * node.get("r", 0.0)) / 2 + _TOUCH_TOL
+    half_h = max(node.get("h", 0.0), 2 * node.get("r", 0.0)) / 2 + _TOUCH_TOL
+    return (
+        node["x"] - half_w,
+        node["y"] - half_h,
+        node["x"] + half_w,
+        node["y"] + half_h,
+    )
 
 
 def check_marker_crossings(

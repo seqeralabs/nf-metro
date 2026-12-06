@@ -30,13 +30,14 @@ SEMANTIC_VALID_LAYOUT_BROKEN = [
 ]
 
 DEFERRED_ROUTE_GUARD_FAILURES = [
+    # seed_15's render aborts on two lines sharing one channel.
     (
         "hash_seed_determinism/seed_15.mmd",
-        "bundle 's8__exit_left'->'s10__entry_right' corner (623.0,616.0)",
+        "collinear overlay",
     ),
     (
         "hash_seed_determinism/seed_77.mmd",
-        "destination-tail bundle into port 's16__entry_right'",
+        "[peel-off bundle braids into port] peel-off bundle into port",
     ),
 ]
 

@@ -1,0 +1,40 @@
+%%metro title: Fuzz 8402567
+%%metro line: l0 | Vcf | #e6194b
+%%metro line: l1 | Annotate | #3cb44b
+%%metro line: l2 | Classify_Polish | #4363d8
+%%metro line: l3 | Merge | #f58231
+
+graph LR
+    subgraph sec1 [Bin_Quant 1]
+        %%metro direction: TB
+        s1n0[report_trim_assemble]
+        s1n1[summarise_cluster]
+        s1n0 -->|l2| s1n1
+    end
+    subgraph sec2 [Polish 2]
+        s2n0[bin]
+        s2n1[sort]
+        s2n2[SORT_CALL]
+        s2n3[summarise]
+        s2n2 -->|l0| s2n3
+        s2n0 -->|l1| s2n1
+        s2n1 -->|l1,l3| s2n3
+        s2n1 -->|l1| s2n2
+    end
+    subgraph sec3 [Normalize_Trim 3]
+        s3n0[quant_dedup]
+        s3n1[qc_polish]
+        s3n2[count_bin_dedup]
+        s3n3[quant]
+        s3n4[trim_trim]
+        s3n1 -->|l0,l1| s3n2
+        s3n2 -->|l0,l1| s3n4
+        s3n0 -->|l1| s3n1
+        s3n0 -->|l3| s3n2
+        s3n2 -->|l3| s3n3
+        s3n3 -->|l3| s3n4
+    end
+    s2n3 -->|l0,l1| s3n1
+    s2n3 -->|l1,l3| s3n0
+    s2n2 -->|l1| s3n0
+    s1n1 -->|l2| s2n0

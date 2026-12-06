@@ -1,0 +1,26 @@
+%%metro title: Geometric bypass revert over a request helper
+%%metro line: l0 | Sort | #e6194b
+%%metro line: l1 | Markdup_Pca_Report | #3cb44b
+%%metro line: l2 | Count | #4363d8
+%%metro line: l3 | Filter_Call | #f58231
+
+graph LR
+    subgraph sec0 [Cluster 0]
+        s0n0[vcf]
+        s0n1[qc]
+        s0n0 -->|l0,l1,l2,l3| s0n1
+    end
+    subgraph sec1 [Cluster_Filter 1]
+        %%metro direction: BT
+        s1n0[count_align]
+        s1n1[gather]
+        s1n2[quant_fastqc]
+        s1n3[bin_dedup]
+        s1n0 -->|l0,l3| s1n2
+        s1n0 -->|l1,l2| s1n1
+        s1n1 -->|l1,l3| s1n2
+        s1n2 -->|l1,l3| s1n3
+        s1n1 -->|l2| s1n3
+    end
+    s0n1 -->|l0,l1,l2,l3| s1n0
+    s0n1 -->|l3| s1n1

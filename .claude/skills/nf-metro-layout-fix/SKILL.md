@@ -111,6 +111,13 @@ For each layout issue:
    `_guard_<name>` function called from `compute_layout`'s `validate` block
    that raises `PhaseInvariantError` with the offending coordinates.
 
+7. **Fix both copies of the rule.** Layout holds legacy and planned
+   machinery side by side. Follow "Planned and legacy layout code" in
+   [fix-issue's coordinator.md](../fix-issue/references/coordinator.md):
+   fix any second copy of the rule or say why not, add no heuristic to code
+   with a `removed_by` owner, and activate a planned piece your fix
+   completes. A conditional gate from step 5 is a heuristic too.
+
 ## Step 3: The "improvement ratchet"
 
 Every regression we identify adds an invariant before its fix lands. The
