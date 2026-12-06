@@ -20,7 +20,11 @@ from pathlib import Path
 import pytest
 
 import nf_metro.layout.routing.context as routing_context
-from nf_metro.layout.constants import COORD_TOLERANCE, resolve_offset_step
+from nf_metro.layout.constants import (
+    COORD_TOLERANCE,
+    DEFAULT_LINE_WIDTH,
+    graph_offset_step,
+)
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.common import iter_horizontal_trunks
@@ -74,7 +78,7 @@ def _same_line_traverse_spreads(path: Path) -> list[tuple[str, str, float]]:
 def test_same_line_bypass_fans_share_one_band(fixture: str) -> None:
     """Same-line bypass fan branches sharing an x-span read as one trunk."""
     graph = parse_metro_mermaid((EXAMPLES / fixture).read_text())
-    step = resolve_offset_step(graph.track_gap)
+    step = graph_offset_step(graph, DEFAULT_LINE_WIDTH)
     for source, line, spread in _same_line_traverse_spreads(EXAMPLES / fixture):
         assert spread <= step + COORD_TOLERANCE, (
             f"{fixture}: line '{line}' from '{source}' traverses a shared span on "
@@ -90,7 +94,7 @@ def test_checker_fires_without_bypass_band(
     traverses, proving the invariant is not vacuous."""
     monkeypatch.setattr(routing_context, "_fan_bypass_band", lambda *a, **k: None)
     graph = parse_metro_mermaid((EXAMPLES / fixture).read_text())
-    step = resolve_offset_step(graph.track_gap)
+    step = graph_offset_step(graph, DEFAULT_LINE_WIDTH)
     spreads = _same_line_traverse_spreads(EXAMPLES / fixture)
     assert any(spread > step + COORD_TOLERANCE for _s, _l, spread in spreads), (
         f"{fixture}: expected a doubled same-line bypass traverse with the "

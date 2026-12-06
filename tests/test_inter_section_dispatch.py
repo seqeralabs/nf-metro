@@ -52,7 +52,6 @@ def _route_corpus(before_fixture: Callable[[str], None] | None = None) -> None:
 def test_inter_facts_owns_raw_section_queries() -> None:
     raw_queries = {
         "_resolve_section_col",
-        "_resolve_section_row",
         "_resolve_section_colrow",
         "_h_segment_crosses_other_section",
         "_v_segment_crosses_other_section",

@@ -18,7 +18,6 @@ from nf_metro.layout.constants import (
     RAIL_KNOB_RADIUS_RATIO,
     STATION_RADIUS_APPROX,
     graph_offset_step,
-    resolve_offset_step,
 )
 from nf_metro.layout.pass_metrics import metrics_context, station_radius_approx
 from nf_metro.layout.route_plan import build_route_plan_query
@@ -52,20 +51,32 @@ def _graph(**opts: object):
     return prepare_graph(_SRC, layout_options=opts)
 
 
-@pytest.mark.parametrize("track_gap", [None, 0.0, 1.0, 2.5])
-def test_offset_step_unchanged_at_unit_scale(track_gap: float | None) -> None:
-    """Unit scale must reproduce the unscaled pitch on both resolution paths.
+@pytest.mark.parametrize(
+    ("track_gap", "layout_step", "drawn_step"),
+    [
+        (None, OFFSET_STEP, OFFSET_STEP),
+        (0.0, 3.0, 4.0),
+        (1.0, 4.0, 5.0),
+        (2.5, 5.5, 6.5),
+    ],
+)
+def test_offset_step_unchanged_at_unit_scale(
+    track_gap: float | None, layout_step: float, drawn_step: float
+) -> None:
+    """Unit scale yields the visual gap plus the stroke width, unscaled.
 
     The whole corpus rendering byte-identically by default rests on this: a
-    graph that never sets ``stroke_scale`` has to land on exactly the pitch
-    ``resolve_offset_step`` yields for the same inputs.
+    graph that never sets ``stroke_scale`` lands on ``track_gap + line_width``,
+    or ``OFFSET_STEP`` when no gap is set.
     """
     graph = parse_metro_mermaid("graph LR\n")
     graph.track_gap = track_gap
 
-    assert graph_offset_step(graph) == resolve_offset_step(track_gap)
+    assert graph_offset_step(graph) == layout_step
     # The render path passes its theme's drawn width; unit scale leaves it be.
-    assert graph_offset_step(graph, 4.0) == resolve_offset_step(track_gap, 4.0)
+    assert graph_offset_step(graph, 4.0) == (
+        OFFSET_STEP if track_gap is None else drawn_step
+    )
 
 
 @pytest.mark.parametrize("scale", [1.3, 1.6, 2.0])

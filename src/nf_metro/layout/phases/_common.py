@@ -493,29 +493,11 @@ def iter_corridor_fed_solo_entries(
     bypass riser.  Such a section has no bundle to keep ordered, so its lone
     consumer must ride offset 0 rather than the lane the line held in the
     upstream multi-line section: the vertical leg absorbs the lane step with no
-    sloped segment.  A flat seam is excluded here; see
-    :func:`iter_flat_seam_solo_entries` for that case.  An entry fed both ways
-    is in neither set: its level feeder pins the lane the port can take.
+    sloped segment.  A flat seam is excluded here, and so is an entry fed both
+    ways: its level feeder pins the lane the port can take.
     """
     for sec_id, pid, line_id, corridor in _iter_solo_lr_entries(graph, tol):
         if all(corridor):
-            yield sec_id, pid, line_id
-
-
-def iter_flat_seam_solo_entries(
-    graph: MetroGraph, tol: float
-) -> Iterator[tuple[str, str, str]]:
-    """Yield ``(section_id, entry_port_id, line_id)`` for flat-seam solos.
-
-    The complement of :func:`iter_corridor_fed_solo_entries`: a solo LEFT/RIGHT
-    entry whose every feeder runs level into the port (within ``tol``, and not
-    on a same-row bypass), so the junction-to-port run is horizontal.
-    Such a run carries the lane step as a slope rather than absorbing it in a
-    vertical leg; the caller re-bases it to the trunk only when the feeder
-    already rides the trunk, so the seam lands flat instead of tilting.
-    """
-    for sec_id, pid, line_id, corridor in _iter_solo_lr_entries(graph, tol):
-        if not any(corridor):
             yield sec_id, pid, line_id
 
 

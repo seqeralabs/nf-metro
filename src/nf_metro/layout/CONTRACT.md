@@ -1131,10 +1131,9 @@ in pipeline order.
   fork is a balanced Y-split rather than collinear with one branch.
   Gated on `center_ports`.
 - **Helper**: `_apply_half_grid_2branch_symfan`
-  (classification via `_symfan_branches_hub` /
-  `_section_symfan_uses_half_grid`).
+  (classification via `_symfan_branches_hub`).
 - **Precondition**: Stages 6.1 / 6.2 done; symfan classification stable
-  (`_section_symfan_uses_half_grid`).
+  (`_symfan_branches_hub`).
 - **Postcondition**: Eligible symfan pairs share half-pitch offsets
   from the trunk Y; an in-section equal-sibling source hub sits on the
   trunk Y, centred between them. `graph.half_grid_station_ids` contains

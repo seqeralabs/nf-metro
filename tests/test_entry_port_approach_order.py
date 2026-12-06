@@ -10,7 +10,6 @@ The rest pin the cases where re-dealing a port's lanes would do harm.
 from __future__ import annotations
 
 import warnings
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +17,6 @@ import cohort_shadow_oracle
 import pytest
 
 from nf_metro.api import render_string
-from nf_metro.layout.geometry import AxisFrame
-from nf_metro.layout.routing.inter_section_handlers import ArrivalLeg, arrival_leg_of
 from nf_metro.render import svg
 
 REGRESSIONS = Path(__file__).parent / "fixtures" / "regressions"
@@ -131,42 +128,3 @@ def test_coincident_corner_cohort_is_drawn_as_planned() -> None:
     path = REGRESSIONS / "approach_order_coincident_corners.mmd"
 
     assert cohort_shadow_oracle.shadow_failure(path) is None
-
-
-_DRAFT = [
-    (0.0, 0.0),
-    (40.0, 0.0),
-    (50.0, 10.0),
-    (50.0, 60.0),
-    (60.0, 70.0),
-    (100.0, 70.0),
-]
-
-
-@pytest.mark.parametrize("transpose", [False, True], ids=["x-flow", "y-flow"])
-@pytest.mark.parametrize("flow_sign", [1.0, -1.0], ids=["flow+", "flow-"])
-@pytest.mark.parametrize("lane_sign", [1.0, -1.0], ids=["lane+", "lane-"])
-def test_arrival_leg_is_read_the_same_in_every_rotated_frame(
-    transpose: bool, flow_sign: float, lane_sign: float
-) -> None:
-    """A draft and each of its seven dihedral images, read in the matching
-    section frame, give one leg; flipping the flow axis flips only the
-    flow-axis steps, which the port side's inward sign flips with them."""
-    radius = 10.0
-    base = arrival_leg_of(_DRAFT, AxisFrame.for_direction("LR", 1.0, 1.0), radius)
-    assert base == ArrivalLeg(70.0, 40.0, 10.0, 10.0)
-
-    image = [(flow_sign * along, lane_sign * lane) for along, lane in _DRAFT]
-    if transpose:
-        image = [(lane, along) for along, lane in image]
-    frame = replace(
-        AxisFrame.for_direction("TB" if transpose else "LR", 1.0, 1.0),
-        secondary_sign=lane_sign,
-    )
-
-    assert arrival_leg_of(image, frame, radius) == ArrivalLeg(
-        base.end_lane,
-        flow_sign * base.first_along,
-        base.riser_lane,
-        flow_sign * base.lead_along,
-    )
