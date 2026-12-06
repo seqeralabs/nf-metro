@@ -2659,7 +2659,7 @@ class RouteObservation:
     plan: RoutePlan
 
 
-def _ordered_unique(values: Iterable[_T]) -> tuple[_T, ...]:
+def ordered_unique(values: Iterable[_T]) -> tuple[_T, ...]:
     return tuple(dict.fromkeys(values))
 
 
@@ -2730,7 +2730,7 @@ def _semantic_components(
             join(record.connector_ids)
 
     for refs in refs_by_edge.values():
-        join(_ordered_unique(ref.connector_id for ref in refs))
+        join(ordered_unique(ref.connector_id for ref in refs))
 
     for connector_ids in coupled_connector_groups:
         if any(connector_id not in parent for connector_id in connector_ids):
@@ -3092,7 +3092,7 @@ def _build_resolution_records(
             convergence_ids_by_connector[connector_id].append(convergence_group.id)
 
     connector_ids = tuple(item.id for item in topology.connectors)
-    system_ids = _ordered_unique(system_for((item,)) for item in connector_ids)
+    system_ids = ordered_unique(system_for((item,)) for item in connector_ids)
 
     return _ResolutionRecords(
         tuple(endpoint_groups),
@@ -3147,7 +3147,7 @@ class RouteSemanticScaffold:
 
     def connector_ids_for_edge(self, edge: ResolvedEdge) -> tuple[ConnectorId, ...]:
         """Return the edge's connectors in canonical topology order."""
-        return _ordered_unique(ref.connector_id for ref in self.refs_by_edge[edge])
+        return ordered_unique(ref.connector_id for ref in self.refs_by_edge[edge])
 
     def system_for(self, connector_ids: tuple[ConnectorId, ...]) -> RouteSystemId:
         return _system_of(self.system_by_connector, connector_ids)
@@ -3204,7 +3204,7 @@ def build_route_semantic_scaffold(
     resolution = _build_resolution_records(topology, query, system_for)
     member_id_by_edge: dict[ResolvedEdge, EmissionMemberId] = {}
     for edge in edge_order:
-        connector_ids = _ordered_unique(ref.connector_id for ref in refs_by_edge[edge])
+        connector_ids = ordered_unique(ref.connector_id for ref in refs_by_edge[edge])
         system_id = system_for(connector_ids)
         member_id_by_edge[edge] = EmissionMemberId(
             semantic_route_id(
@@ -3291,7 +3291,7 @@ def _bind_member(
 
 
 def _fan_plan_span(graph: MetroGraph, fan_plan: FanPlan) -> GridSpan:
-    section_ids = _ordered_unique(
+    section_ids = ordered_unique(
         station.section_id
         for station_id in fan_plan.owned_station_ids
         if (station := graph.stations.get(station_id)) is not None
@@ -3341,7 +3341,7 @@ def _build_fan_plan_resources(
             )
         )
 
-        all_line_ids = _ordered_unique(
+        all_line_ids = ordered_unique(
             line_id for branch in fan_plan.branches for line_id in branch.line_ids
         )
         demand_specs: list[
@@ -3508,19 +3508,19 @@ def _build_route_plan(
                 line_rank=line_rank.get(edge.line_id, len(line_rank)),
                 connector_ids=connector_ids,
                 leg_refs=leg_refs,
-                bundle_ids=_ordered_unique(item.bundle_id for item in connectors),
-                exit_group_ids=_ordered_unique(
+                bundle_ids=ordered_unique(item.bundle_id for item in connectors),
+                exit_group_ids=ordered_unique(
                     item.exit_group_id for item in connectors
                 ),
-                entry_group_ids=_ordered_unique(
+                entry_group_ids=ordered_unique(
                     item.entry_group_id for item in connectors
                 ),
-                divergence_ids=_ordered_unique(
+                divergence_ids=ordered_unique(
                     item
                     for connector_id in connector_ids
                     for item in resolution.divergence_ids_by_connector[connector_id]
                 ),
-                convergence_ids=_ordered_unique(
+                convergence_ids=ordered_unique(
                     item
                     for connector_id in connector_ids
                     for item in resolution.convergence_ids_by_connector[connector_id]
@@ -3565,7 +3565,7 @@ def _build_route_plan(
                     divergence.id,
                     entry_group_id,
                     connector_ids,
-                    _ordered_unique(
+                    ordered_unique(
                         query.connector(item).line_id for item in connector_ids
                     ),
                 )
@@ -3600,7 +3600,7 @@ def _build_route_plan(
                     convergence.id,
                     divergence_id,
                     connector_ids,
-                    _ordered_unique(
+                    ordered_unique(
                         query.connector(item).line_id for item in connector_ids
                     ),
                 )
@@ -3690,7 +3690,7 @@ def _build_route_plan(
             RouteSystem(
                 system_id,
                 connector_ids,
-                _ordered_unique(
+                ordered_unique(
                     query.connector(connector_id).line_id
                     for connector_id in connector_ids
                 ),
@@ -4827,21 +4827,21 @@ def _validate_convergence_records(
         semantic_records = tuple(
             convergences[convergence_id] for convergence_id in item.convergence_ids
         )
-        expected_entry_groups = _ordered_unique(
+        expected_entry_groups = ordered_unique(
             record.entry_group_id for record in semantic_records
         )
-        expected_merge_junctions = _ordered_unique(
+        expected_merge_junctions = ordered_unique(
             record.junction_id for record in semantic_records
         )
         expected_target_ports = tuple(
             endpoint_groups[group_id].port_id for group_id in expected_entry_groups
         )
-        expected_connectors = _ordered_unique(
+        expected_connectors = ordered_unique(
             connector_id
             for record in semantic_records
             for connector_id in record.connector_ids
         )
-        expected_lines = _ordered_unique(record.line_id for record in semantic_records)
+        expected_lines = ordered_unique(record.line_id for record in semantic_records)
         if (
             item.entry_group_ids != expected_entry_groups
             or item.merge_junction_ids != expected_merge_junctions
@@ -5042,7 +5042,7 @@ def _validate_route_system_indexes(
     )
     if set(provenance_connector_ids) != set(connector_owner):
         raise ValueError("route-system connector index disagrees with provenance")
-    expected_system_order = _ordered_unique(
+    expected_system_order = ordered_unique(
         connector_owner[connector_id] for connector_id in provenance_connector_ids
     )
     if tuple(system.id for system in plan.systems) != expected_system_order:
@@ -5070,11 +5070,11 @@ def _validate_route_system_indexes(
             connector.connector_id for connector in connector_facts
         ):
             raise ValueError("route-system connector index is not canonical")
-        if system.line_ids != _ordered_unique(
+        if system.line_ids != ordered_unique(
             connector.line_id for connector in connector_facts
         ):
             raise ValueError("route-system line index disagrees with records")
-        if system.bundle_ids != _ordered_unique(
+        if system.bundle_ids != ordered_unique(
             connector.bundle_id for connector in connector_facts
         ):
             raise ValueError("route-system bundle index disagrees with records")

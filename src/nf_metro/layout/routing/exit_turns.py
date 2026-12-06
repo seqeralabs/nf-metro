@@ -42,12 +42,12 @@ from nf_metro.layout.route_plan import (
     SharedReferenceKind,
     SymbolicDemand,
     _member_roles,
-    _ordered_unique,
     _plan_provenance,
     build_route_semantic_scaffold,
     exit_turn_coordinate_cohorts,
     grid_span_for_sections,
     ordered_turn_coordinate_span,
+    ordered_unique,
     reservation_decision_refs,
     turn_handedness,
 )
@@ -680,13 +680,13 @@ def _build_planner_indexes(scaffold: RouteSemanticScaffold) -> _PlannerIndexes:
         defaultdict(list)
     )
     for edge in scaffold.edge_order:
-        connector_ids = _ordered_unique(
+        connector_ids = ordered_unique(
             ref.connector_id for ref in scaffold.refs_by_edge[edge]
         )
         member_ids_by_system[scaffold.system_for(connector_ids)].append(
             scaffold.member_id_by_edge[edge]
         )
-        for exit_group_id in _ordered_unique(
+        for exit_group_id in ordered_unique(
             scaffold.query.connector(connector_id).exit_group_id
             for connector_id in connector_ids
         ):
@@ -1858,12 +1858,12 @@ def _classify_assignment_seeds(
     straight_edges: list[ResolvedEdge] = []
     reason: str | None = None
     for edge in outbound_edges:
-        connector_ids = _ordered_unique(
+        connector_ids = ordered_unique(
             ref.connector_id
             for ref in scaffold.refs_by_edge[edge]
             if ref.connector_id in exit_group.connector_ids
         )
-        entry_group_ids = _ordered_unique(
+        entry_group_ids = ordered_unique(
             scaffold.query.connector(item).entry_group_id for item in connector_ids
         )
         if len(entry_group_ids) != 1:
@@ -2388,7 +2388,7 @@ def _plan_lane_ownership(
     return _LaneOwnership(
         MappingProxyType(
             {
-                line_id: tuple(_ordered_unique(station_ids))
+                line_id: tuple(ordered_unique(station_ids))
                 for line_id, station_ids in station_ids_by_line.items()
             }
         ),
@@ -2450,9 +2450,7 @@ def _build_group_plan(
 
     run_direction = EXIT_SIDE_DIRECTION[exit_group.side]
     source_axis = direction_axis(run_direction)
-    line_ids = _ordered_unique(
-        edge.line_id for edge in (outbound_edges or member_edges)
-    )
+    line_ids = ordered_unique(edge.line_id for edge in (outbound_edges or member_edges))
     if len(line_ids) == 1 and len(outbound_edges) == 1 and reason is None:
         reason = "single-member-group"
     ordered_lanes = _source_lane_order(

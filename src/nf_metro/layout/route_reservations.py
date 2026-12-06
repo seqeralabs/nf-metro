@@ -22,7 +22,6 @@ from nf_metro.layout.constants import (
 from nf_metro.layout.geometry import (
     cotravelling_lane_clearance,
     grid_spans_overlap,
-    interval_overlap,
     measured_distance,
     section_column_span,
     section_row_span,
@@ -813,7 +812,7 @@ def _maximal_axis_segments(
 def _overlaps(
     first_lo: float, first_hi: float, second_lo: float, second_hi: float
 ) -> bool:
-    return interval_overlap(first_lo, first_hi, second_lo, second_hi) > COORD_TOLERANCE
+    return min(first_hi, second_hi) > max(first_lo, second_lo) + COORD_TOLERANCE
 
 
 def _section_x_overlaps(section: Section, lo: float, hi: float) -> bool:

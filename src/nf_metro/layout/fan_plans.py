@@ -50,10 +50,10 @@ from nf_metro.layout.route_plan import (
     RouteSemanticScaffold,
     RouteSystemId,
     SharedReferenceId,
-    _ordered_unique,
     build_route_semantic_scaffold,
     fan_has_vacant_trunk,
     fan_lane_seat_keys,
+    ordered_unique,
 )
 from nf_metro.parser.commitments import FlowDirection, is_flow_direction
 from nf_metro.parser.model import LineSpread, MetroGraph, PortSide, Section
@@ -513,7 +513,7 @@ def _fan_branch_solo_station_ids(
         return ()
     return cast(
         tuple[str, ...],
-        _ordered_unique(
+        ordered_unique(
             station_id
             for path in branch.resolved_paths
             for edge in path
@@ -942,7 +942,7 @@ def _leg_ordered_line_ids(
             leg.append(fact.key.line_id)
     if leg:
         flush()
-    return cast(tuple[str, ...], _ordered_unique(result))
+    return cast(tuple[str, ...], ordered_unique(result))
 
 
 def _inherited_branch_order(
@@ -2691,7 +2691,7 @@ def _build_candidate(
             reason = reason or "empty-resolved-member-path"
         lines = cast(
             tuple[str, ...],
-            _ordered_unique(fact.key.line_id for fact in (*facts, *outputs)),
+            ordered_unique(fact.key.line_id for fact in (*facts, *outputs)),
         )
         branch_id = FanBranchPlanId(
             semantic_route_id("fan-branch", source_id, *(fact.id for fact in facts))
@@ -2943,7 +2943,7 @@ def _build_candidate(
     offset_line_order = (
         cast(
             tuple[str, ...],
-            _ordered_unique(
+            ordered_unique(
                 line_id
                 for branch in sorted(
                     branch_plans,
@@ -2972,7 +2972,7 @@ def _build_candidate(
     entry_seam_paths = (
         cast(
             tuple[tuple[ResolvedEdge, ...], ...],
-            _ordered_unique(tuple(path[: len(prefix) - 1]) for path in all_lead_paths),
+            ordered_unique(tuple(path[: len(prefix) - 1]) for path in all_lead_paths),
         )
         if len(prefix) > 1
         else ()
@@ -2980,21 +2980,21 @@ def _build_candidate(
     exit_seam_paths = (
         cast(
             tuple[tuple[ResolvedEdge, ...], ...],
-            _ordered_unique(tuple(path[-(len(suffix) - 1) :]) for path in final_paths),
+            ordered_unique(tuple(path[-(len(suffix) - 1) :]) for path in final_paths),
         )
         if len(suffix) > 1
         else ()
     )
     seam_edges = cast(
         tuple[ResolvedEdge, ...],
-        _ordered_unique(
+        ordered_unique(
             edge for path in (*entry_seam_paths, *exit_seam_paths) for edge in path
         ),
     )
     member_paths = (*entry_seam_paths, *branch_member_paths, *exit_seam_paths)
     member_edges = cast(
         tuple[ResolvedEdge, ...],
-        _ordered_unique(edge for path in member_paths for edge in path),
+        ordered_unique(edge for path in member_paths for edge in path),
     )
     member_id_set = set(member_ids)
     incoming_facts = tuple(
@@ -3028,7 +3028,7 @@ def _build_candidate(
     entry_ports, exit_ports = _port_ids(graph, (*all_raw_paths, *handoff_paths))
     owned_stations = cast(
         tuple[str, ...],
-        _ordered_unique(
+        ordered_unique(
             station_id
             for edge in member_edges
             for station_id in (edge.source, edge.target)
@@ -3077,7 +3077,7 @@ def _build_candidate(
     )
     owned_stations = cast(
         tuple[str, ...],
-        _ordered_unique(
+        ordered_unique(
             (
                 *owned_stations,
                 *trunk_follower_ids,
@@ -3088,7 +3088,7 @@ def _build_candidate(
     centreline_station_ids = (
         cast(
             tuple[str, ...],
-            _ordered_unique(
+            ordered_unique(
                 station_id
                 for station_id in (fork_id, join_id, *trunk_follower_ids)
                 if station_id is not None
@@ -3251,7 +3251,7 @@ def _build_candidate(
     centreline_port_ids = candidate_centreline_port_ids if planned else ()
     owned_stations = cast(
         tuple[str, ...],
-        _ordered_unique((*owned_stations, *centreline_port_ids)),
+        ordered_unique((*owned_stations, *centreline_port_ids)),
     )
     plan = FanPlan(
         id=plan_id,
@@ -3631,7 +3631,7 @@ def _bind_semantic_ownership(
     ) -> tuple[EmissionMemberId, ...]:
         return cast(
             tuple[EmissionMemberId, ...],
-            _ordered_unique(
+            ordered_unique(
                 member_id
                 for edge in edges
                 if (member_id := scaffold.member_id_by_edge.get(edge)) is not None
@@ -3778,7 +3778,7 @@ def _fan_runtime_edges(graph: MetroGraph, plan: FanPlan) -> tuple[ResolvedEdge, 
     """
     from nf_metro.layout.bypass_requests import authored_hops
 
-    return _ordered_unique(
+    return ordered_unique(
         hop
         for edge in (
             *(expectation.edge for expectation in plan.route_expectations),

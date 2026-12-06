@@ -54,10 +54,10 @@ from nf_metro.layout.route_plan import (
     SharedReferenceKind,
     SymbolicDemand,
     TurnHandedness,
-    _ordered_unique,
     _plan_provenance,
     convergence_resource_ids,
     grid_span_for_sections,
+    ordered_unique,
     reservation_decision_refs,
     turn_handedness,
 )
@@ -876,7 +876,7 @@ def _plan_membership(
     view: ResolvedConvergenceView,
 ) -> _PlanMembership:
     paths = _owned_paths(scaffold, view)
-    edges = _ordered_unique(edge for path in paths for edge in path)
+    edges = ordered_unique(edge for path in paths for edge in path)
     edge_order = set(scaffold.edge_order)
     if any(edge not in edge_order for edge in edges):
         raise ConvergencePlanningError(
@@ -905,7 +905,7 @@ def _build_planned_convergence(
     paths, edges, member_ids = membership
     member_by_edge = dict(zip(edges, member_ids, strict=True))
     connector_ids_by_edge = {
-        edge: _ordered_unique(
+        edge: ordered_unique(
             reference.connector_id for reference in scaffold.refs_by_edge[edge]
         )
         for edge in edges
@@ -1286,9 +1286,7 @@ def _build_planned_convergence(
             if trunk_axis is None
             else replace(
                 trunk_axis,
-                claimant_member_ids=_ordered_unique(
-                    item.member_id for item in landings
-                ),
+                claimant_member_ids=ordered_unique(item.member_id for item in landings),
             )
         ),
         landings=tuple(landings),
@@ -1348,7 +1346,7 @@ def _plan_span(graph: MetroGraph, plan: ConvergencePlan) -> GridSpan:
     if topology is None:
         raise ValueError("convergence planning requires resolved route topology")
     connector_by_id = {item.id: item for item in topology.connectors}
-    section_ids = _ordered_unique(
+    section_ids = ordered_unique(
         section_id
         for connector_id in plan.connector_ids
         for section_id in (
@@ -3755,7 +3753,7 @@ def _conflict(
         axis,
         (first, second),
         abs(first[0][index] - second[0][index]),
-        _ordered_unique(line_ids),
+        ordered_unique(line_ids),
     )
 
 
@@ -6320,7 +6318,7 @@ def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
             ctx.graph,
             lane_offset,
         )
-        route.convergence_owned_segment_ranks = _ordered_unique(
+        route.convergence_owned_segment_ranks = ordered_unique(
             _trunk_segment_ranks(route, plan.trunk_axis)
             + (() if opening_rank is None else (opening_rank,))
         )
@@ -6337,7 +6335,7 @@ def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
             _land_feeder_on_run(route, run, ctx)
     _bake_route(route, ctx)
     _connect_route_endpoint(route, landing.join_point)
-    route.convergence_owned_segment_ranks = _ordered_unique(
+    route.convergence_owned_segment_ranks = ordered_unique(
         (len(route.points) - 2,) + (() if opening_rank is None else (opening_rank,))
     )
     endpoint = route.points[-1]
