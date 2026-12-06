@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from conftest import RIGHT_ENTRY_WRAP_LANE_ABORT, content_corpus
+from corpus_sweep import corpus_check
 
 import nf_metro.render.svg as svg
 from nf_metro.api import prepare_graph
@@ -352,9 +353,8 @@ def _parsed(path: Path, is_nextflow: bool) -> MetroGraph:
     return parse_metro_mermaid(convert_nextflow_dag(text) if is_nextflow else text)
 
 
-@pytest.mark.parametrize(
-    ("path", "is_nextflow"),
-    [pytest.param(path, nf, id=fid) for fid, path, nf in content_corpus()],
+@corpus_check(
+    [(path, nf) for _fid, path, nf in content_corpus()], path_of=lambda item: item[0]
 )
 def test_the_band_above_the_topmost_row_is_never_a_gap(
     path: Path, is_nextflow: bool
