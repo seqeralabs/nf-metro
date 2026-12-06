@@ -1724,6 +1724,59 @@ def test_a_left_exit_drop_is_built_on_the_column_it_is_drawn_on() -> None:
     )
 
 
+@pytest.mark.parametrize("closer", [0.0, 4.0])
+def test_a_seated_u_bypass_descent_opens_where_its_plan_launches_it(
+    closer: float,
+) -> None:
+    """Every planned U-bypass descent leaves its source at the launch its plan
+    states, however close to the source its seat lands.
+
+    ``riboseq_metro`` seats one junction's descent exactly a corner radius
+    from the junction; *closer* moves that seat toward the junction so its
+    lead-in is too short for the corner.
+    """
+    junction = "__junction_alignment__exit_right"
+    seated_descent = inter_handlers.seated_bypass_descent
+
+    def seat(edge, geometry, ctx):  # noqa: ANN001, ANN202
+        seated = seated_descent(edge, geometry, ctx)
+        if seated is None or edge.source != junction:
+            return seated
+        toward_source = -geometry.seam.run_direction.sign * closer
+        return seated._replace(column=seated.column + toward_source)
+
+    drawn: list[tuple[tuple[str, str, str], float, float | None]] = []
+    seat_descent = inter_handlers._seat_bypass_descent
+
+    def record(route, edge, geometry, ctx):  # noqa: ANN001, ANN202
+        seat_descent(route, edge, geometry, ctx)
+        membership = ctx.exit_turns and ctx.exit_turns.membership_for_edge(edge)
+        if (
+            membership
+            and membership.plan.disposition is ExitTurnDisposition.PLANNED
+            and membership.assignment is not None
+        ):
+            drawn.append(
+                (
+                    (edge.source, edge.target, edge.line_id),
+                    route.points[0][0],
+                    membership.assignment.launch_coordinate,
+                )
+            )
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(inter_handlers, "seated_bypass_descent", seat)
+        patch.setattr(exit_turns, "seated_bypass_descent", seat)
+        patch.setattr(inter_handlers, "_seat_bypass_descent", record)
+        _observe(ROOT / "examples" / "riboseq_metro.mmd")
+
+    assert any(key[0] == junction for key, _start, _launch in drawn)
+    mismatched = [
+        entry for entry in drawn if entry[2] is None or abs(entry[1] - entry[2]) > 0.5
+    ]
+    assert not mismatched, mismatched
+
+
 def test_a_chained_trunk_descent_is_seated_off_the_column_it_is_built_on() -> None:
     """The chained trunk is planned on the column the gap allocator chooses.
 

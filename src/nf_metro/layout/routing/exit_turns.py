@@ -121,6 +121,7 @@ from nf_metro.layout.routing.inter_section_handlers import (
     loops_round_right_entry,
     packed_cell_handoff_carrier,
     perp_exit_farside_entry_wrap_geometry,
+    restacked_seam,
     seated_bypass_descent,
     seated_left_exit_under_target_seam,
     u_bypass_descent_geometry,
@@ -1316,7 +1317,7 @@ def _u_bypass_source_turn(
         # the entry, which is not the shape the member goes on to draw.
         return _SourceTurnRequirement.declined("invalid-source-turn-requirement")
     return _SourceTurnRequirement.from_seam(
-        replace(geometry.seam, axis_coordinate=seated.column)
+        restacked_seam(geometry.seam, seated.column, seated.rank, seated.width, ctx)
     )
 
 

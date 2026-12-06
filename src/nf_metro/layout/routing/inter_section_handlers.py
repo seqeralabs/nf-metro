@@ -4282,33 +4282,44 @@ def seated_left_exit_under_target_descent(
     )
 
 
-def seated_left_exit_under_target_seam(
-    geometry: _LeftExitUnderTargetLoop, ctx: _RoutingCtx
+def restacked_seam(
+    seam: _SourceSeam, column: float, rank: int, width: int, ctx: _RoutingCtx
 ) -> _SourceSeam:
-    """The seam this loop opens on once the reservation seats its descent.
+    """The seam a descent re-stacked onto *column* at *rank* of *width* opens on.
 
-    Seating re-stacks the descent, whose first corner then takes its concentric
-    radius, and stretches a lead-in too short for that corner back from the
-    port; the run launches from wherever that leaves its start.
+    The re-stack gives the descent's first corner its concentric radius, and a
+    lead-in too short for that radius starts far enough back to fit it.
     """
-    seam = geometry.seam
-    assert seam.axis_coordinate is not None and seam.launch_coordinate is not None
-    axis = seated_left_exit_under_target_descent(geometry, ctx)
-    columns = sorted({column for _key, column in geometry.lane_columns})
-    lead_y = geometry.centreline[0][1]
+    turn = seam.turn_direction
+    if seam.launch_coordinate is None or turn not in (Direction.U, Direction.D):
+        # Only a vertical descent is re-stacked.
+        return replace(seam, axis_coordinate=column)
+    assert turn is not None
+    lead = (seam.launch_coordinate, 0.0)
+    corner = (column, 0.0)
+    after = (column, turn.sign)
     _dx, radius = restacked_corner_radius(
-        (seam.launch_coordinate, lead_y),
-        (axis, lead_y),
-        (axis, geometry.channel_y),
-        columns.index(seam.axis_coordinate),
-        len(columns),
-        ctx.offset_step,
-        ctx.curve_radius,
+        lead, corner, after, rank, width, ctx.offset_step, ctx.curve_radius
     )
     return replace(
         seam,
-        axis_coordinate=axis,
-        launch_coordinate=restacked_lead_start(seam.launch_coordinate, axis, radius),
+        axis_coordinate=column,
+        launch_coordinate=restacked_lead_start(seam.launch_coordinate, column, radius),
+    )
+
+
+def seated_left_exit_under_target_seam(
+    geometry: _LeftExitUnderTargetLoop, ctx: _RoutingCtx
+) -> _SourceSeam:
+    """The seam this loop opens on once the reservation seats its descent."""
+    assert geometry.seam.axis_coordinate is not None
+    columns = sorted({column for _key, column in geometry.lane_columns})
+    return restacked_seam(
+        geometry.seam,
+        seated_left_exit_under_target_descent(geometry, ctx),
+        columns.index(geometry.seam.axis_coordinate),
+        len(columns),
+        ctx,
     )
 
 
