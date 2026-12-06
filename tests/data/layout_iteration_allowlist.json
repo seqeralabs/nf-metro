@@ -1,229 +1,229 @@
 {
   "routing": {
-    "gate": "Shrink-only list of the routing passes that re-run, repair or replay a decision.  It covers route planning and emission: everything under layout/routing/, the planning modules guard.ROUTING_MODULES names, and every render/ module guard.RENDER_MODULES names, which route the finished layout and settle its geometry.  Each row is legacy machinery: removed_by names the #2094 planning step that deletes it, or 'unassigned' until one is chosen, and replacement states the plan-time rule that takes its place.  A step that deletes a row removes it and lowers the ceiling in the same PR.  'entries' are detected by the guard; 'manual' are cases the AST cannot see, checked only by asserting that the named function exists, so deleting the function makes the entry stale.  'pinned_later_passes' and 'pinned_nested_passes' keep a route pass registered while anything calls it, whether or not the routing table runs it; a pin is valid to delete only when its pass has no callers left, and review checks that.",
+    "gate": "Shrink-only list of the routing passes that re-run, repair or replay a decision.  It covers route planning and emission: everything under layout/routing/, the planning modules guard.ROUTING_MODULES names, and every render/ module guard.RENDER_MODULES names, which route the finished layout and settle its geometry.  Each row is legacy machinery: removed_by names the #2094 planning step that deletes it, and replacement states the plan-time rule that takes its place.  A step that deletes a row removes it and lowers the ceiling in the same PR.  'entries' are detected by the guard; 'manual' are cases the AST cannot see, checked only by asserting that the named function exists, so deleting the function makes the entry stale.  'pinned_later_passes' and 'pinned_nested_passes' keep a route pass registered while anything calls it, whether or not the routing table runs it; a pin is valid to delete only when its pass has no callers left, and review checks that.",
     "entries": [
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_reconcile_carried_ports#1",
-        "removed_by": "59 (#2141: render-side router re-runs)",
+        "removed_by": "7rp-3 (#2141: render-side router re-runs)",
         "replacement": "label growth is decided before routing, so no label pass carries a port that a routing pass has not seen and nothing re-routes after it"
       },
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_reconcile_carried_ports#2",
-        "removed_by": "59 (#2141: render-side router re-runs)",
+        "removed_by": "7rp-3 (#2141: render-side router re-runs)",
         "replacement": "label growth is decided before routing, so no label pass carries a port that a routing pass has not seen and nothing re-routes after it"
       },
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_resettle#1",
-        "removed_by": "59 (#2141: render-side router re-runs)",
+        "removed_by": "7rp-3 (#2141: render-side router re-runs)",
         "replacement": "header clearance is reserved when the rows are placed, so a label wrap cannot push a header into the box above and no re-route follows it"
       },
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_resettle#2",
-        "removed_by": "59 (#2141: render-side router re-runs)",
+        "removed_by": "7rp-8 (#2141: render-side router re-runs)",
         "replacement": "one settle per render: route once, settle the envelopes against that one ledger and draw the result; no re-route after a label pass, a header collision or a settlement"
       },
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_resettle#3",
-        "removed_by": "59 (#2141: render-side router re-runs)",
+        "removed_by": "7rp-8 (#2141: render-side router re-runs)",
         "replacement": "one settle per render: route once, settle the envelopes against that one ledger and draw the result; no re-route after a label pass, a header collision or a settlement"
       },
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_resettle#4",
-        "removed_by": "7j (no aperture re-route after the compile)",
+        "removed_by": "7rp-8 (no aperture re-route after the compile)",
         "replacement": "the final compile runs inside the one settle's own routing pass; no aperture grant re-routes after the compile"
       },
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_route#2",
-        "removed_by": "7j (the compiling observation becomes the drawn pass)",
+        "removed_by": "7rp-8 (the compiling observation becomes the drawn pass)",
         "replacement": "draw the compiling observation: the pass that compiles the corridor cohorts is the drawn pass, so no second observation replays the drawn pass's inputs"
       },
       {
         "rule": "rerun",
         "site": "render/svg.py:_settle_render_geometry",
         "callee": "_route#3",
-        "removed_by": "7j (the compiling observation becomes the drawn pass)",
+        "removed_by": "7rp-8 (the compiling observation becomes the drawn pass)",
         "replacement": "a convergence grant is a plan decision the compiling pass draws; no ungranted replay routes the same inputs again to prove what the grant moved"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_align_merge_fed_confluence_to_band",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_bundle_divergent_distinct_traverses",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_center_bubble_stations",
-        "removed_by": "unassigned",
+        "removed_by": "7rp-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_clear_bypass_v_label_strikes",
-        "removed_by": "unassigned",
+        "removed_by": "B3",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_clear_merge_trunk_opposite_arm",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_coincide_fanout_opening_descents",
-        "removed_by": "7q (K10)",
+        "removed_by": "7go-2 (K10)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_coincide_merge_fanout_pivots",
-        "removed_by": "7q (K10)",
+        "removed_by": "7go-2 (K10)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_coincide_same_line_fanout_traverses",
-        "removed_by": "7q (K10)",
+        "removed_by": "A4 (K10)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_coincide_same_line_tracks",
-        "removed_by": "7q (K10)",
+        "removed_by": "7go-2 (K10)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_hold_runs_in_corridor_clearance",
-        "removed_by": "7u (K14)",
+        "removed_by": "7go-2 (K14)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_materialize_gap_slots",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_materialize_trunk_slots",
-        "removed_by": "7q (K4r)",
+        "removed_by": "7go-2 (K4r)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_nest_bypass_above_over_top_wrap",
-        "removed_by": "unassigned",
+        "removed_by": "B2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_reconcile_port_peeloff_risers",
-        "removed_by": "7q (K2x)",
+        "removed_by": "7go-2 (K2x)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_size_concentric_cohorts",
-        "removed_by": "7s (K1r)",
+        "removed_by": "A4 (K1r)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_separate_declared_opposing_gap_bundles",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_separate_fused_cotravelling_runs",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_separate_opposing_inter_row_trunks",
-        "removed_by": "7r (K7)",
+        "removed_by": "7go-2 (K7)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_settle_same_destination_approach_bundles",
-        "removed_by": "7q (K6)",
+        "removed_by": "7go-2 (K6)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_spread_diagonal_bundles",
-        "removed_by": "unassigned",
+        "removed_by": "B2",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_stagger_convergent_distinct_lines",
-        "removed_by": "7q (K11)",
+        "removed_by": "7go-2 (K11)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_unify_coincident_corner_radii",
-        "removed_by": "7s (K1r)",
+        "removed_by": "A4 (K1r)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
         "rule": "retry-loop",
         "site": "routing/corridor_cohorts.py:_solve_in_frame",
         "callee": "seat",
-        "removed_by": "unassigned (pair_orders ladder)",
+        "removed_by": "7go-3 (pair_orders ladder)",
         "replacement": "state which seated-clear and fixed-lane orders hold as one decision from the problem's inputs; no ladder of compositions tried in turn"
       },
       {
         "rule": "scratch-offsets",
         "site": "routing/exit_turns.py:_build_group_plan",
         "callee": "<scratch context>",
-        "removed_by": "unassigned",
+        "removed_by": "B2",
         "replacement": "state the exit-turn lanes from plan inputs; no tentative-offset context to classify or plan against",
         "note": "per-site ruling needed: plan-time evaluation vs look-ahead"
       },
@@ -231,7 +231,7 @@
         "rule": "scratch-offsets",
         "site": "routing/exit_turns.py:_continuation_lane_ownership",
         "callee": "<scratch context>",
-        "removed_by": "unassigned",
+        "removed_by": "B2",
         "replacement": "state continuation lane ownership from plan inputs; no tentative-offset context",
         "note": "per-site ruling needed: plan-time evaluation vs look-ahead"
       },
@@ -239,7 +239,7 @@
         "rule": "scratch-offsets",
         "site": "routing/exit_turns.py:_planned_axis_cross_range",
         "callee": "<scratch context>",
-        "removed_by": "unassigned",
+        "removed_by": "B2",
         "replacement": "state the cross range from the planned lanes; no tentative-offset context",
         "note": "per-site ruling needed: plan-time evaluation vs look-ahead"
       },
@@ -247,7 +247,7 @@
         "rule": "scratch-offsets",
         "site": "routing/exit_turns.py:_source_lane_ownership",
         "callee": "<scratch context>",
-        "removed_by": "unassigned",
+        "removed_by": "B2",
         "replacement": "state source lane ownership from plan inputs; no tentative-offset context",
         "note": "per-site ruling needed: plan-time evaluation vs look-ahead"
       },
@@ -255,189 +255,189 @@
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
         "callee": "_align_merge_fed_confluence_to_band",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
         "callee": "_bundle_divergent_distinct_traverses",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
         "callee": "_coincide_same_line_fanout_traverses",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
         "callee": "_hold_runs_in_corridor_clearance",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
         "callee": "_materialize_trunk_slots",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
         "callee": "_reconcile_port_peeloff_risers",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
         "callee": "_separate_fused_cotravelling_runs",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "rerun",
         "site": "routing/member_geometry.py:_post_emission_seated_snapshot",
         "callee": "_materialize_trunk_slots",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:_size_patched_corners",
         "callee": "_size_concentric_cohorts",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:_size_patched_corners",
         "callee": "_unify_coincident_corner_radii",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_bundle_divergent_distinct_traverses",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_bundle_same_destination_tails",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_coincide_fanout_opening_descents",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_coincide_same_line_fanout_traverses",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_coincide_same_line_tracks",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_hold_runs_in_corridor_clearance",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_materialize_gap_slots",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_materialize_trunk_slots",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_reconcile_port_peeloff_risers",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_size_concentric_cohorts",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_separate_fused_cotravelling_runs",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_separate_opposing_inter_row_trunks",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_settle_same_destination_approach_bundles",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_stagger_convergent_distinct_lines",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "rerun",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_coincide_same_line_tracks",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:settle_member_geometry_corner_cohorts",
         "callee": "_unify_coincident_corner_radii",
-        "removed_by": "unassigned",
+        "removed_by": "A4",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
         "rule": "later-pass-read",
         "site": "routing/normalize.py:_materialize_trunk_slots",
         "callee": "_separate_declared_opposing_gap_bundles",
-        "removed_by": "unassigned",
+        "removed_by": "7go-2",
         "replacement": "run the gap-bundle separation once, from the routing table or inside the trunk-slot pass, not both"
       }
     ],
@@ -445,32 +445,38 @@
       {
         "site": "routing/corridor_cohorts.py:_corner_order_tier",
         "shape": "fallback ladder",
-        "removed_by": "unassigned (corner-order tier ladder)",
+        "removed_by": "7go-3 (corner-order tier ladder)",
         "replacement": "state which corner orders hold as one decision from the problem's inputs; no tier that gives orders way in turn"
       },
       {
         "site": "routing/core.py:_settle_station_moves",
         "shape": "routing moves placement after emission",
-        "removed_by": "unassigned",
+        "removed_by": "7rp-2",
         "replacement": "seat bubble-centred markers at placement from the plan; routing returns routes and moves no station"
       },
       {
         "site": "render/svg.py:_RouteObservationInputs.restore",
         "shape": "replay: writes a routing pass's captured station, box and offset inputs back onto the graph so another observation routes them again",
-        "removed_by": "7j (the compiling observation becomes the drawn pass)",
+        "removed_by": "7rp-8 (the compiling observation becomes the drawn pass)",
         "replacement": "the drawn pass is the compiling pass, so no routing pass's inputs are captured to be routed again"
       },
       {
         "site": "render/svg.py:_RouteObservationInputs.restore_station_x",
         "shape": "rollback: undoes routing's station centring so the aperture grant re-routes from the x the drawn pass read",
-        "removed_by": "7j (no aperture re-route after the compile)",
+        "removed_by": "7rp-8 (no aperture re-route after the compile)",
         "replacement": "station x is placed once from the plan; no rollback of a routing pass's centring before a later re-route"
       },
       {
         "site": "render/svg.py:_restoring_route_observation_geometry",
         "shape": "trial on the live graph followed by a rollback: an observation routes in place and its geometry is restored on exit",
-        "removed_by": "7j (the compiling observation becomes the drawn pass)",
+        "removed_by": "7rp-8 (the compiling observation becomes the drawn pass)",
         "replacement": "the compiling observation is the drawn pass; nothing routes on the live graph to be undone"
+      },
+      {
+        "site": "routing/exit_turns.py:_adopt_prior_dispositions",
+        "shape": "replay: overwrites a re-planned exit-turn verdict with the previous pass's, so a later pass's decision is replaced by an earlier pass's",
+        "removed_by": "7rp-8",
+        "replacement": "state each exit-turn disposition once at plan time from plan inputs; no later pass re-plans a verdict and has it replaced by the frozen one"
       }
     ],
     "pinned_later_passes": [

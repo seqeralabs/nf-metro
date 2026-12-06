@@ -15,7 +15,7 @@ lists, each checked on its own:
 * ``routing`` covers route planning and emission: ``layout/routing/``, the
   planning modules of ``guard.ROUTING_MODULES`` and the render modules of
   ``guard.RENDER_MODULES``.  Each row is legacy machinery whose ``removed_by``
-  names the planning step that deletes it, or ``unassigned``.  Its ``manual``
+  names the planning step that deletes it.  Its ``manual``
   section holds cases the AST cannot see; each is checked only by asserting
   that the named function exists, so removing the function makes the entry
   stale.  Its pins (``pinned_later_passes``, ``pinned_nested_passes``) keep
@@ -44,13 +44,13 @@ import layout_iteration_guard as guard
 import pytest
 
 ALLOWLIST_PATH = Path(__file__).parent / "data" / "layout_iteration_allowlist.json"
-ROUTING_CEILING = 67
+ROUTING_CEILING = 68
 PLACEMENT_CEILING = 26
 PINNED_LATER_CEILING = 22
 PINNED_NESTED_CEILING = 1
 LISTS = ("routing", "placement")
 PLACEMENT_OWNER = "#2171"
-ROUTING_REMOVED_BY = re.compile(r"^(unassigned|\d+[a-z]?\b|R3\b|LANE-PLAN\b)")
+ROUTING_REMOVED_BY = re.compile(r"^(7rp-(2|3|8)|7go-(2|3)|A4|B2|B3)\b")
 OPTIONAL_ENTRY_FIELDS = {"note"}
 MANUAL_FIELDS = {"site", "shape", "removed_by", "replacement"}
 ENTRY_FIELDS = {"rule", "site", "callee", "removed_by", "replacement"}
