@@ -132,6 +132,7 @@ def _facts(**overrides: object) -> H._InterFacts:
     if not hasattr(fake_ctx, "graph"):
         fake_ctx.graph = _fake_graph(sections={})
     fake_ctx.graph.is_fanout_junction = fake_ctx.fanout_junctions.__contains__
+    fake_ctx.graph.junction_ids = fake_ctx.junction_ids
     return H._InterFacts(**defaults)  # type: ignore[arg-type]
 
 
