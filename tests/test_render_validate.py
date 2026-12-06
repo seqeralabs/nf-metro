@@ -20,6 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.engine import compute_layout
@@ -28,6 +29,7 @@ from nf_metro.manifest import read_manifest
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
 from nf_metro.render import build_render_plan, emit_render_plan, validate_render
+from nf_metro.render.plan import RenderPlan
 from nf_metro.render.validate import (
     CHEVRON_OFF_STROKE,
     LABEL_STRIKE,
@@ -71,11 +73,20 @@ def _render(rel_name: str) -> str:
     return emit_render_plan(plan)
 
 
-@pytest.mark.parametrize("name", CORPUS)
+def _corpus_render(path: Path) -> tuple[str, RenderPlan]:
+    """``(svg, plan)`` of the map at *path* in its own style, as :func:`_render`
+    draws it."""
+    graph = corpus_layout(path)
+    theme_name = graph.style if graph.style in THEMES else "default"
+    plan = build_render_plan(graph, THEMES[theme_name])
+    return emit_render_plan(plan), plan
+
+
+@corpus_check(CORPUS, path_of=lambda name: EXAMPLES / name)
 def test_clean_corpus_has_no_render_geometry_findings(name: str) -> None:
     """Gallery renders have no label, marker, or offset geometry defects."""
-    svg = _render(name)
-    findings = validate_render(svg, plan=_PLANS[name])
+    svg, plan = _corpus_render(EXAMPLES / name)
+    findings = validate_render(svg, plan=plan)
     strikes = [f for f in findings if f.kind == LABEL_STRIKE]
     assert not strikes, f"{name}: {[f.message for f in strikes]}"
     crossings = [f for f in findings if f.kind == MARKER_CROSS]
@@ -365,8 +376,8 @@ def test_real_render_routes_split_on_bridge_gaps(name: str) -> None:
 
 
 def test_corpus_is_nonempty() -> None:
-    """The corpus parametrization actually collected fixtures (guards a silent
-    empty-glob that would make the regression lock vacuous)."""
+    """The corpus sweep actually collected fixtures (guards a silent empty-glob
+    that would make the regression lock vacuous)."""
     assert len(CORPUS) > 30
 
 
