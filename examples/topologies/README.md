@@ -12,8 +12,9 @@ nf-metro render examples/topologies/wide_fan_out.mmd -o /tmp/wide_fan_out.svg
 
 The sweep tests glob this whole directory, so a fixture is exercised whether or
 not it is catalogued here: `tests/test_topology_validation.py` runs every
-validator check against every `.mmd`, and `tests/test_layout_invariants.py`
-sweeps the same set. `python scripts/list_topology_fixtures.py` prints the
+validator check against every `.mmd`, and the corpus checks in
+`tests/test_layout_invariants.py` sweep the same set inside
+`tests/test_corpus_sweep.py`. `python scripts/list_topology_fixtures.py` prints the
 fixtures on disk with their `%%metro title:` and names any that this file has
 missed.
 

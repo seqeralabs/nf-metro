@@ -22,7 +22,7 @@ yes.
 
 | Change touches | Gates | Home |
 |---|---|---|
-| Anything | ruff check, ruff format --check, full `mypy` (not a file subset), `test_layout_invariants.py` | [`verify_candidate.sh`](../../fix-issue/scripts/verify_candidate.sh), [environment.md, "Verifier environment"](../../fix-issue/references/environment.md) |
+| Anything | ruff check, ruff format --check, full `mypy` (not a file subset), `test_layout_invariants.py` and its corpus checks (`test_corpus_sweep.py --corpus-check test_layout_invariants`) | [`verify_candidate.sh`](../../fix-issue/scripts/verify_candidate.sh), [environment.md, "Verifier environment"](../../fix-issue/references/environment.md) |
 | Layout or routing geometry | An invariant test that fails at `$BASE` (check the test file out onto the base worktree and run it), a runtime validator, guard golden, topology validation, determinism | [tests-and-validators.md, Steps 4 and 5](../../fix-issue/references/tests-and-validators.md), [gate-ratchet.md](../../fix-issue/references/gate-ratchet.md) |
 | `layout/routing/` | Gate-coverage ratchet on Python 3.11 | [gate-ratchet.md](../../fix-issue/references/gate-ratchet.md) |
 | A new fixture or example | Guard golden, corpus digest, `gallery.yaml` row, glob-swept modules with `-k` | [gate-ratchet.md](../../fix-issue/references/gate-ratchet.md), [writer-steps.md, "Generated-artifact gates"](../../fix-issue/references/writer-steps.md) |

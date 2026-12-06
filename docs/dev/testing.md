@@ -42,9 +42,11 @@ The topology suite gates on `ERROR`s only.
 To add a check, write a new `check_<thing>` returning `Violation`s, then call it from a test, either the topology suite or a dedicated one.
 
 `tests/test_layout_invariants.py` holds the cross-section bundle-alignment invariants, such as `test_row_trunk_marker_cy_consistent`, symmetric-fan column-mates, and off-track inputs above their consumer.
-These parametrize over discovered fixtures and use the helpers in the file, including `_layout` and `_section_trunk_info`.
+The checks that cover the discovered fixtures, or a feature subset of them, are registered with `@corpus_check` and use the helpers in the file, including `_layout` and `_section_trunk_info`.
+They run inside `tests/test_corpus_sweep.py::test_corpus_map[<map>]`, which runs every check that applies to a map and names each failing check in its message.
+Focus on them with `pytest tests/test_corpus_sweep.py --corpus-check test_layout_invariants`, or on one check with `--corpus-check <check name>`.
 Known defects are pinned with strict `xfail` markers.
-A fix flips them to `XPASS` and reds CI, which is the signal to remove the marker.
+A fix makes the listed map pass, which fails its `test_corpus_map` and is the signal to remove the marker.
 
 The per-phase preconditions, postconditions, and invariants the layout engine must preserve are documented in [`src/nf_metro/layout/CONTRACT.md`](https://github.com/seqeralabs/nf-metro/blob/main/src/nf_metro/layout/CONTRACT.md).
 See also [Layout pipeline](/nf-metro/dev/layout_pipeline/).

@@ -22,8 +22,10 @@ silently violate a downstream pass's expectations.
 - **Invariants preserved** = state the stage does NOT touch. Useful when
   asking "can I move this stage earlier?"
 - **Related tests** = invariants in `tests/test_layout_invariants.py`
-  that exercise the postcondition. Many tests are full-pipeline
-  end-to-end checks (no single stage owns them outright); the mapping is
+  that exercise the postcondition. Most run over the corpus inside
+  `tests/test_corpus_sweep.py`; `--corpus-check <name>` runs one. Many
+  tests are full-pipeline end-to-end checks (no single stage owns them
+  outright); the mapping is
   "this stage is the one that establishes the property the test
   asserts," not "this test fails iff this stage regresses."
 - **Lifecycle** classifies the stage by one objective question: does the
