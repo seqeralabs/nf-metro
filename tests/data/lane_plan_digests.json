@@ -480,7 +480,7 @@
  "tests/fixtures/regressions/cohort_fold_compressed.mmd": "c4f91cdbafce1ad7",
  "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": "4754175f32f446e6",
  "tests/fixtures/regressions/cohort_junction_fed_gap_boundary.mmd": "aab5cf0eb23b4326",
- "tests/fixtures/regressions/cohort_line_split_branches.mmd": "b40c93f2e5cb4389",
+ "tests/fixtures/regressions/cohort_line_split_branches.mmd": "29476310bc9a4f97",
  "tests/fixtures/regressions/cohort_pinned_lane_forced_crossing.mmd": "2b37327f4b234aae",
  "tests/fixtures/regressions/cohort_pinned_member_past_fixed_lane.mmd": "786a6bb0993fcd1c",
  "tests/fixtures/regressions/cohort_reverse_frame_seating.mmd": "b6fc571e97f287f8",

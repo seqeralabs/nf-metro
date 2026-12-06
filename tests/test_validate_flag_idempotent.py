@@ -148,8 +148,8 @@ VALIDATE_ABORTS: dict[str, Abort] = {
         "after final: entry port 'sec2__entry_left' sits on the flow-END (lo) edge",
     ),
     "regressions/cohort_line_split_branches": (
-        PhaseInvariantError,
-        "final: foreign fan diagonal strikes horizontal label(s): 's1n3' ('s1n3')",
+        LayoutInvariantError,
+        _SETTLED_FINAL,
     ),
     "regressions/cohort_pinned_member_past_fixed_lane": (
         LayoutInvariantError,

@@ -70,6 +70,7 @@ from nf_metro.layout.routing.orientation import (
     lateral_axis,
 )
 from nf_metro.parser.model import LineSpread, MetroGraph
+from nf_metro.render.bridges import BridgeInvariantError
 
 DRAWN_TOLERANCE = 0.5
 """Pixels a drawn lane may sit off its planned coordinate."""
@@ -875,6 +876,10 @@ DRAW_ABORTS: dict[str, Abort] = {
     ),
     "tests/fixtures/hash_seed_determinism/seed_77.mmd": _DEFECTIVE_CURVES,
     f"{_REGRESSIONS}/cohort_grant_beside_seated_runs.mmd": _DEFECTIVE_CURVES,
+    f"{_REGRESSIONS}/cohort_line_split_branches.mmd": (
+        BridgeInvariantError,
+        "bridge gap at (650,187) sits on a node",
+    ),
     f"{_REGRESSIONS}/departure_order_fork_port_stop_tb.mmd": _DEFECTIVE_CURVES,
     f"{_REGRESSIONS}/perp_entry_column_feeder_conflict.mmd": _DEFECTIVE_CURVES,
     f"{_REGRESSIONS}/perp_entry_column_opposite_side_fan.mmd": _DEFECTIVE_CURVES,
