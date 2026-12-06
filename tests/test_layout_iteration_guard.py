@@ -15,7 +15,7 @@ lists, each checked on its own:
 * ``routing`` covers route planning and emission: ``layout/routing/``, the
   planning modules of ``guard.ROUTING_MODULES`` and the render modules of
   ``guard.RENDER_MODULES``.  Each row is legacy machinery whose ``removed_by``
-  names the planning step that deletes it, or ``unassigned``.  Its ``manual``
+  names the planning step that deletes it.  Its ``manual``
   section holds cases the AST cannot see; each is checked only by asserting
   that the named function exists, so removing the function makes the entry
   stale.  Its pins (``pinned_later_passes``, ``pinned_nested_passes``) keep
@@ -23,13 +23,16 @@ lists, each checked on its own:
 * ``placement`` covers the modules of ``guard.PLACEMENT_MODULES``.  Its owner
   is ``PLACEMENT_OWNER``, the placement programme.
 
-Each list may only shrink, which the tests enforce three ways: a hit with no
-entry fails, an entry that matches no hit fails (so a removal must delete its
-entry), and the entry count must equal the list's ceiling, so the commit that
-removes entries lowers the ceiling and a later addition has to raise it.  A commit
-that deletes one entry and adds another leaves the count unchanged; only the
-allowlist diff shows it.  Every layout and render module has a role, so a new
-module forces a decision about which list its hits belong to.
+Each list holds only existing hits, which the tests enforce three ways: a hit
+with no entry fails, an entry that matches no hit fails, and the entry count must
+equal the list's ceiling.  Every routing entry names the #2094 step that deletes
+its code; that step removes the entry and lowers the ceiling.  An entry is added
+only when a #2094 step names code already on ``main`` at the PR's base that the
+guard cannot detect (a ``manual`` entry).  No PR adds an entry or raises a
+ceiling for code it adds.  An entry swapped for another leaves
+the count unchanged, so only the allowlist diff shows it.  Every layout and
+render module has a role, so a new module forces a decision about which list its
+hits belong to.
 """
 
 from __future__ import annotations
@@ -44,13 +47,15 @@ import layout_iteration_guard as guard
 import pytest
 
 ALLOWLIST_PATH = Path(__file__).parent / "data" / "layout_iteration_allowlist.json"
-ROUTING_CEILING = 67
+ROUTING_CEILING = 68
 PLACEMENT_CEILING = 26
 PINNED_LATER_CEILING = 22
 PINNED_NESTED_CEILING = 1
 LISTS = ("routing", "placement")
 PLACEMENT_OWNER = "#2171"
-ROUTING_REMOVED_BY = re.compile(r"^(unassigned|\d+[a-z]?\b|R3\b|LANE-PLAN\b)")
+ROUTING_REMOVED_BY = re.compile(
+    r"^(?:7rp-[238]|7go-(?:2a|2b|3)|A4|B2|B3)(?: \([^()]+\))?$"
+)
 OPTIONAL_ENTRY_FIELDS = {"note"}
 MANUAL_FIELDS = {"site", "shape", "removed_by", "replacement"}
 ENTRY_FIELDS = {"rule", "site", "callee", "removed_by", "replacement"}
@@ -233,7 +238,7 @@ def test_pinned_passes_are_called_somewhere(live, funcs):
             problems.append(f"{name} has no callers; delete its pin")
         elif name in _pins("later") and not in_table:
             problems.append(
-                f"{name} no longer runs in the routing table but is called at "
+                f"{name} is not run by the routing table but is called at "
                 f"{', '.join(sites)}; remove those calls, then its pin"
             )
     assert not problems, "\n".join(problems)
