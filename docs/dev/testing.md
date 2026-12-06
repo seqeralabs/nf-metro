@@ -27,11 +27,11 @@ Adding a `.mmd` file under the right directory enrolls it in the relevant parame
 
 ## Add a topology test
 
-`tests/test_topology_validation.py` parametrizes over every `examples/topologies/*.mmd` fixture through `TOPOLOGY_FILES`.
+`tests/test_topology_validation.py` registers corpus checks over every `examples/topologies/*.mmd` fixture through `TOPOLOGY_FILES`, which `tests/test_corpus_sweep.py` runs as one `test_corpus_map[<map>]` per map.
 `test_topology_validation` parses and lays out each fixture, then runs the programmatic checks from `tests/layout_validator.py` against it, covering geometry such as section overlap, station containment, port boundary, edge waypoints, and edge and section crossing.
 
 To add a topology case, drop a new `.mmd` into `examples/topologies/`.
-The parametrization picks it up with no further wiring.
+The corpus sweep picks it up with no further wiring; `pytest tests/test_corpus_sweep.py -k <name>` runs every corpus check on it.
 Add a fixture-specific assertion only if the case needs one beyond the shared checks.
 
 ## Add a layout invariant
@@ -107,7 +107,7 @@ That context lets it check things a raw SVG parser cannot, such as whether an ed
 **What it catches uniquely**: section overlap, a station outside its section box, a station used as an elbow (a geometry invariant that requires knowing which node is a station and which is a port), a port off its boundary, edge waypoints straying out of bounds, and route-crosses-section-box violations.
 
 **How it's wired**: `check_*` functions in `tests/layout_validator.py` take a laid-out graph and return `Violation` objects with `ERROR` or `WARNING` severity.
-`tests/test_topology_validation.py` runs all of them against every topology fixture.
+`tests/test_topology_validation.py` runs all of them against every topology fixture, as a corpus check in `tests/test_corpus_sweep.py`.
 `ERROR`s fail CI.
 `WARNING`s are reported but do not.
 

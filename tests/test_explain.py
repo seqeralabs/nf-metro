@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from corpus_sweep import corpus_check
 
 from nf_metro.cli import cli
 from nf_metro.explain import build_explain, format_explain_json, format_explain_text
@@ -364,11 +365,9 @@ def test_explain_cli_matches_formatter():
     assert result.stdout == expected + "\n"
 
 
-@pytest.mark.parametrize(
-    "mmd_path",
+@corpus_check(
     sorted((EXAMPLES_DIR).glob("*.mmd"))
-    + sorted((EXAMPLES_DIR / "topologies").glob("*.mmd")),
-    ids=lambda p: p.stem,
+    + sorted((EXAMPLES_DIR / "topologies").glob("*.mmd"))
 )
 def test_explain_all_fixtures_no_crash(mmd_path):
     """explain never raises on any gallery or topology fixture."""

@@ -6,6 +6,9 @@ RoutedPath waypoints + curve_radii into well-formed SVG paths with:
 - One resolved curve radius per corner, formed at every direction change
 - Clamped radii that respect available segment budget
 - Concentric bundle lines maintaining distinct radii through curves
+
+Each class's ``test_topology_fixtures`` is a corpus check over
+``examples/topologies``, run by ``test_corpus_sweep.py``.
 """
 
 import math
@@ -15,6 +18,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_layout, corpus_routed, per_map_cache
 
 from nf_metro.layout.constants import CURVE_RADIUS, OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
@@ -33,6 +37,7 @@ from nf_metro.themes import DEFAULT_DARK_THEME
 
 EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
 TOPOLOGIES_DIR = EXAMPLES_DIR / "topologies"
+TOPOLOGY_FIXTURES = sorted(TOPOLOGIES_DIR.glob("*.mmd"))
 
 # Tolerance for floating-point coordinate comparison
 COORD_EPS = 0.5
@@ -95,6 +100,13 @@ def _layout_and_route(mmd_text: str, source_dir: str = "") -> tuple:
 def _layout_and_route_file(path: Path) -> tuple:
     """Load a .mmd file and run the full pipeline."""
     return _layout_and_route(path.read_text(), source_dir=str(path.parent))
+
+
+@per_map_cache
+def _routed_svg(path: Path) -> str:
+    """The dark render of :func:`corpus_routed`'s graph, routed before drawing."""
+    graph, _, _ = corpus_routed(path)
+    return render_svg(graph, DEFAULT_DARK_THEME)
 
 
 # ---------------------------------------------------------------------------
@@ -193,17 +205,11 @@ class TestCurveRadiiLength:
         routes = route_edges(graph)
         self._check_routes(routes)
 
-    @pytest.mark.parametrize(
-        "fixture",
-        sorted(TOPOLOGIES_DIR.glob("*.mmd")),
-        ids=lambda p: p.stem,
-    )
-    def test_topology_fixtures(self, fixture):
-        graph = parse_metro_mermaid(fixture.read_text())
-        compute_layout(graph)
-        offsets = compute_station_offsets(graph)
-        routes = route_edges(graph, station_offsets=offsets)
-        self._check_routes(routes)
+    @staticmethod
+    @corpus_check(TOPOLOGY_FIXTURES)
+    def test_topology_fixtures(fixture):
+        _, routes, _ = corpus_routed(fixture)
+        TestCurveRadiiLength()._check_routes(routes)
 
     def test_rnaseq_sections(self):
         graph = parse_metro_mermaid((EXAMPLES_DIR / "rnaseq_sections.mmd").read_text())
@@ -253,14 +259,11 @@ class TestSvgPathStructure:
         _, _, _, svg = _layout_and_route(mmd)
         self._check_svg(svg)
 
-    @pytest.mark.parametrize(
-        "fixture",
-        sorted(TOPOLOGIES_DIR.glob("*.mmd")),
-        ids=lambda p: p.stem,
-    )
-    def test_topology_fixtures(self, fixture):
-        _, _, _, svg = _layout_and_route_file(fixture)
-        self._check_svg(svg)
+    @staticmethod
+    @corpus_check(TOPOLOGY_FIXTURES)
+    def test_topology_fixtures(fixture):
+        svg = _routed_svg(fixture)
+        TestSvgPathStructure()._check_svg(svg)
 
     def test_rnaseq_sections(self):
         _, _, _, svg = _layout_and_route_file(EXAMPLES_DIR / "rnaseq_sections.mmd")
@@ -306,14 +309,11 @@ class TestCurveContinuity:
         _, _, _, svg = _layout_and_route(mmd)
         self._check_svg(svg)
 
-    @pytest.mark.parametrize(
-        "fixture",
-        sorted(TOPOLOGIES_DIR.glob("*.mmd")),
-        ids=lambda p: p.stem,
-    )
-    def test_topology_fixtures(self, fixture):
-        _, _, _, svg = _layout_and_route_file(fixture)
-        self._check_svg(svg)
+    @staticmethod
+    @corpus_check(TOPOLOGY_FIXTURES)
+    def test_topology_fixtures(fixture):
+        svg = _routed_svg(fixture)
+        TestCurveContinuity()._check_svg(svg)
 
 
 # ---------------------------------------------------------------------------
@@ -354,17 +354,11 @@ class TestRadiusClamping:
                     f"{route.edge.source}->{route.edge.target}"
                 )
 
-    @pytest.mark.parametrize(
-        "fixture",
-        sorted(TOPOLOGIES_DIR.glob("*.mmd")),
-        ids=lambda p: p.stem,
-    )
-    def test_topology_fixtures(self, fixture):
-        graph = parse_metro_mermaid(fixture.read_text())
-        compute_layout(graph)
-        offsets = compute_station_offsets(graph)
-        routes = route_edges(graph, station_offsets=offsets)
-        self._check_routes(routes, offsets)
+    @staticmethod
+    @corpus_check(TOPOLOGY_FIXTURES)
+    def test_topology_fixtures(fixture):
+        _, routes, offsets = corpus_routed(fixture)
+        TestRadiusClamping()._check_routes(routes, offsets)
 
 
 # ---------------------------------------------------------------------------
@@ -440,6 +434,11 @@ class TestCornerCountMatchesCorners:
     """Number of C commands in SVG path should equal number of corners in route."""
 
     def _check(self, mmd_text):
+        graph = parse_metro_mermaid(mmd_text)
+        compute_layout(graph)
+        self._check_graph(graph)
+
+    def _check_graph(self, graph):
         """Verify C count in SVG matches the corners the renderer was handed.
 
         The count comes from the plan's drawable polylines rather than the
@@ -447,8 +446,6 @@ class TestCornerCountMatchesCorners:
         member, so the routed polyline holds it as an endpoint and only the
         drawable polyline materialises it as a vertex.
         """
-        graph = parse_metro_mermaid(mmd_text)
-        compute_layout(graph)
         plan = build_render_plan(graph, DEFAULT_DARK_THEME)
         expected_corners = sum(
             max(0, len(points) - 2) for points in plan.route_polylines
@@ -486,13 +483,10 @@ class TestCornerCountMatchesCorners:
             "    c -->|alt| d\n"
         )
 
-    @pytest.mark.parametrize(
-        "fixture",
-        sorted(TOPOLOGIES_DIR.glob("*.mmd")),
-        ids=lambda p: p.stem,
-    )
-    def test_topology_fixtures(self, fixture):
-        self._check(fixture.read_text())
+    @staticmethod
+    @corpus_check(TOPOLOGY_FIXTURES)
+    def test_topology_fixtures(fixture):
+        TestCornerCountMatchesCorners()._check_graph(corpus_layout(fixture))
 
 
 # ---------------------------------------------------------------------------
@@ -572,14 +566,11 @@ class TestLineZOrderConsistent:
         _, _, _, svg = _layout_and_route_file(fixture)
         self._check(svg)
 
-    @pytest.mark.parametrize(
-        "fixture",
-        sorted(TOPOLOGIES_DIR.glob("*.mmd")),
-        ids=lambda p: p.stem,
-    )
-    def test_topology_fixtures(self, fixture):
-        _, _, _, svg = _layout_and_route_file(fixture)
-        self._check(svg)
+    @staticmethod
+    @corpus_check(TOPOLOGY_FIXTURES)
+    def test_topology_fixtures(fixture):
+        svg = _routed_svg(fixture)
+        TestLineZOrderConsistent()._check(svg)
 
 
 # ---------------------------------------------------------------------------
@@ -704,14 +695,11 @@ class TestConcentricArcCenters:
         _, routes, offsets, _ = _layout_and_route_file(fixture)
         self._check(routes, offsets)
 
-    @pytest.mark.parametrize(
-        "fixture",
-        sorted(TOPOLOGIES_DIR.glob("*.mmd")),
-        ids=lambda p: p.stem,
-    )
-    def test_topology_fixtures(self, fixture):
-        _, routes, offsets, _ = _layout_and_route_file(fixture)
-        self._check(routes, offsets)
+    @staticmethod
+    @corpus_check(TOPOLOGY_FIXTURES)
+    def test_topology_fixtures(fixture):
+        _, routes, offsets = corpus_routed(fixture)
+        TestConcentricArcCenters()._check(routes, offsets)
 
 
 # ---------------------------------------------------------------------------
@@ -828,13 +816,10 @@ class TestSharedCornerTangents:
         d = _motion_path(_Track(list(pts), [0.0, *resolved, 0.0])).d_attr
         assert _same_arcs(_corner_arcs(d), _expected_corner_arcs(shared))
 
-    @pytest.mark.parametrize(
-        "fixture",
-        sorted(TOPOLOGIES_DIR.glob("*.mmd")),
-        ids=lambda p: p.stem,
-    )
-    def test_real_routes_agree_across_renderers(self, fixture):
-        graph, routes, _, _ = _layout_and_route_file(fixture)
+    @staticmethod
+    @corpus_check(TOPOLOGY_FIXTURES)
+    def test_real_routes_agree_across_renderers(fixture):
+        _, routes, _ = corpus_routed(fixture)
         checked = 0
         for route in routes:
             pts = route.points

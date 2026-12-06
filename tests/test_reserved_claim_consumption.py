@@ -29,6 +29,7 @@ from conftest import (
     curve_abort_softened,
     is_curve_abort_fixture,
 )
+from corpus_sweep import corpus_check, per_map_cache
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import COORD_TOLERANCE, COORD_TOLERANCE_FINE
@@ -136,6 +137,7 @@ DRAWN_PASS_OUT_OF_BAND_CLAIMS: frozenset[tuple[str, int, int]] = frozenset()
 DRAWN_PASS_OUT_OF_BAND_OVERHANG_PX = 2.0
 
 
+@per_map_cache
 def _claim_overhangs(path: Path) -> dict[tuple[int, int], tuple[float, str]] | None:
     """*path*'s claims drawn outside their band, or ``None`` if it cannot render.
 
@@ -198,9 +200,7 @@ def _out_of_band_claims(path: Path) -> dict[tuple[int, int], str] | None:
     }
 
 
-@pytest.mark.parametrize(
-    "path", _CORPUS, ids=[str(p.relative_to(_ROOT)) for p in _CORPUS]
-)
+@corpus_check(_CORPUS)
 def test_realised_gap_claims_are_drawn_in_their_reserved_band(path: Path) -> None:
     rel = str(path.relative_to(_ROOT))
     if rel in PINNED_ABORTS:
@@ -236,9 +236,7 @@ def test_realised_gap_claims_are_drawn_in_their_reserved_band(path: Path) -> Non
     )
 
 
-@pytest.mark.parametrize(
-    "path", _CORPUS, ids=[str(p.relative_to(_ROOT)) for p in _CORPUS]
-)
+@corpus_check(_CORPUS)
 def test_claims_drawn_within_one_tolerance_of_their_band_are_the_recorded_ones(
     path: Path,
 ) -> None:
