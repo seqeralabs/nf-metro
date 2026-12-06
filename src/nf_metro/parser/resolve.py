@@ -57,6 +57,7 @@ from nf_metro.parser.route_topology import (
     RouteConnector,
     RouteResolutionTrace,
     RouteTopology,
+    resolved_edge_of,
 )
 
 
@@ -529,7 +530,7 @@ def _insert_bypass_stations(
                 if hop not in seen_new_edges:
                     seen_new_edges.add(hop)
                     new_edges.append(Edge(hop.source, hop.target, hop.line_id))
-            replaced = ResolvedEdge(edge.source, edge.target, edge.line_id)
+            replaced = resolved_edge_of(edge)
             bypass_replacements.setdefault(replaced, []).append(path)
 
         for idx in [
@@ -1996,10 +1997,9 @@ def _rewrite_edges_with_junctions(
             deduped.append(edge)
     graph.replace_edges(deduped)
     state.fan_edge_order = [
-        (ResolvedEdge(edge.source, edge.target, edge.line_id), *fan_edge_metadata[key])
+        (resolved_edge_of(edge), *fan_edge_metadata[key])
         for edge in deduped
-        if (key := ResolvedEdge(edge.source, edge.target, edge.line_id))
-        in fan_edge_metadata
+        if (key := resolved_edge_of(edge)) in fan_edge_metadata
     ]
     if set(state.connector_paths) != set(connectors_by_id):
         raise ValueError("not every topology connector resolved to a synthetic chain")

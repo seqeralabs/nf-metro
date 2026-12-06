@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, NamedTuple, NewType, TypeVar
+from typing import TYPE_CHECKING, NamedTuple, NewType, Protocol, TypeVar
 
 import networkx as nx
 
@@ -32,6 +32,34 @@ class ResolvedEdge(NamedTuple):
     source: str
     target: str
     line_id: str
+
+
+class _EdgeEnds(Protocol):
+    @property
+    def source(self) -> str: ...
+    @property
+    def target(self) -> str: ...
+    @property
+    def line_id(self) -> str: ...
+
+
+class _DrawnEdge(Protocol):
+    @property
+    def edge(self) -> _EdgeEnds: ...
+    @property
+    def line_id(self) -> str: ...
+
+
+def resolved_edge_of(edge: _EdgeEnds, line_id: str | None = None) -> ResolvedEdge:
+    """*edge* as a resolved leg, on *line_id* when given, else its own line."""
+    return ResolvedEdge(
+        edge.source, edge.target, edge.line_id if line_id is None else line_id
+    )
+
+
+def route_resolved_edge(route: _DrawnEdge) -> ResolvedEdge:
+    """The resolved leg *route* draws, on the route's line."""
+    return resolved_edge_of(route.edge, route.line_id)
 
 
 def semantic_route_id(kind: str, *parts: object) -> str:

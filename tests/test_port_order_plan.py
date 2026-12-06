@@ -116,6 +116,7 @@ ALLOWED_IMPORTS = {
             ("nf_metro.layout.constants", "SAME_Y_TOLERANCE"),
             ("nf_metro.layout.geometry", "flow_entry_side"),
             ("nf_metro.layout.geometry", "flow_port_sides"),
+            ("nf_metro.layout.geometry", "interval_overlap"),
             ("nf_metro.layout.geometry", "packed_section_visual_order"),
             ("nf_metro.layout.geometry", "perpendicular_port_sides"),
             ("nf_metro.layout.routing.common", "ENTRY_SIDE_DIRECTION"),

@@ -55,6 +55,7 @@ from nf_metro.parser.route_topology import (
     RouteTopology,
     RouteTopologyQuery,
     build_route_topology_query,
+    route_resolved_edge,
     semantic_route_id,
 )
 
@@ -2659,13 +2660,7 @@ class RouteObservation:
 
 
 def _ordered_unique(values: Iterable[_T]) -> tuple[_T, ...]:
-    seen: set[_T] = set()
-    result: list[_T] = []
-    for value in values:
-        if value not in seen:
-            seen.add(value)
-            result.append(value)
-    return tuple(result)
+    return tuple(dict.fromkeys(values))
 
 
 def _inter_section_leg(graph: MetroGraph, edge: ResolvedEdge) -> bool:
@@ -3155,18 +3150,24 @@ class RouteSemanticScaffold:
         return _ordered_unique(ref.connector_id for ref in self.refs_by_edge[edge])
 
     def system_for(self, connector_ids: tuple[ConnectorId, ...]) -> RouteSystemId:
-        if not connector_ids:
-            raise ValueError("route-plan ownership record has no connectors")
-        system_id = self.system_by_connector[connector_ids[0]]
-        if any(
-            self.system_by_connector[item] != system_id for item in connector_ids[1:]
-        ):
-            raise ValueError("one topology record spans multiple route systems")
-        return system_id
+        return _system_of(self.system_by_connector, connector_ids)
 
     def system_for_edge(self, edge: ResolvedEdge) -> RouteSystemId:
         """Return the canonical route system containing *edge*."""
         return self.system_for(self.connector_ids_for_edge(edge))
+
+
+def _system_of(
+    system_by_connector: Mapping[ConnectorId, RouteSystemId],
+    connector_ids: tuple[ConnectorId, ...],
+) -> RouteSystemId:
+    """The one route system every connector of a topology record belongs to."""
+    if not connector_ids:
+        raise ValueError("route-plan ownership record has no connectors")
+    system_id = system_by_connector[connector_ids[0]]
+    if any(system_by_connector[item] != system_id for item in connector_ids[1:]):
+        raise ValueError("one topology record spans multiple route systems")
+    return system_id
 
 
 def build_route_semantic_scaffold(
@@ -3198,12 +3199,7 @@ def build_route_semantic_scaffold(
             system_by_connector[connector_id] = system_id
 
     def system_for(connector_ids: tuple[ConnectorId, ...]) -> RouteSystemId:
-        if not connector_ids:
-            raise ValueError("route-plan ownership record has no connectors")
-        system_id = system_by_connector[connector_ids[0]]
-        if any(system_by_connector[item] != system_id for item in connector_ids[1:]):
-            raise ValueError("one topology record spans multiple route systems")
-        return system_id
+        return _system_of(system_by_connector, connector_ids)
 
     resolution = _build_resolution_records(topology, query, system_for)
     member_id_by_edge: dict[ResolvedEdge, EmissionMemberId] = {}
@@ -3477,7 +3473,7 @@ def _build_route_plan(
 
     route_ranks: dict[ResolvedEdge, list[int]] = defaultdict(list)
     for path_rank, route in enumerate(routes):
-        edge = ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
+        edge = route_resolved_edge(route)
         if edge in member_id_by_edge:
             route_ranks[edge].append(path_rank)
 

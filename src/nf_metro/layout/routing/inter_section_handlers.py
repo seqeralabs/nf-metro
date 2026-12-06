@@ -181,7 +181,7 @@ from nf_metro.parser.model import (
     Section,
     Station,
 )
-from nf_metro.parser.route_topology import ResolvedEdge
+from nf_metro.parser.route_topology import resolved_edge_of
 
 
 def _leaves_on_far_side(graph: MetroGraph, edge: Edge) -> bool:
@@ -2878,9 +2878,7 @@ def _bottom_exit_junction_is_right_landings(edge: Edge, ctx: _RoutingCtx) -> boo
     query = ctx.graph.fan_plan_query
     if query is None:
         return False
-    binding = query.route_emission_for_resolved_edge(
-        ResolvedEdge(edge.source, edge.target, edge.line_id)
-    )
+    binding = query.route_emission_for_resolved_edge(resolved_edge_of(edge))
     return (
         binding is not None
         and binding[0].disposition is FanPlanDisposition.PLANNED
@@ -3011,7 +3009,7 @@ def _route_planned_bottom_exit_right_landings(
     query = ctx.graph.fan_plan_query
     if query is None:
         return None
-    resolved = ResolvedEdge(edge.source, edge.target, edge.line_id)
+    resolved = resolved_edge_of(edge)
     binding = query.route_emission_for_resolved_edge(resolved)
     if binding is None:
         return None

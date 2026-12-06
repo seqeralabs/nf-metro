@@ -38,7 +38,11 @@ from nf_metro.parser.model import (
     is_bypass_v,
     unique_node_id,
 )
-from nf_metro.parser.route_topology import ResolvedEdge, RouteResolutionTrace
+from nf_metro.parser.route_topology import (
+    ResolvedEdge,
+    RouteResolutionTrace,
+    resolved_edge_of,
+)
 
 
 @dataclass(frozen=True)
@@ -266,7 +270,7 @@ def _insert_helpers(
                 Edge(source=prev, target=edge.target, line_id=edge.line_id)
             )
         replacement_path.append(hop)
-        replaced = ResolvedEdge(edge.source, edge.target, edge.line_id)
+        replaced = resolved_edge_of(edge)
         replacements.setdefault(replaced, []).append(tuple(replacement_path))
 
     for st in new_stations:

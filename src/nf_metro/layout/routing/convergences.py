@@ -113,6 +113,8 @@ from nf_metro.parser.route_topology import (
     ConnectorId,
     ResolvedConvergenceView,
     ResolvedEdge,
+    resolved_edge_of,
+    route_resolved_edge,
     semantic_route_id,
 )
 
@@ -194,11 +196,7 @@ class ConvergencePlanExecutionQuery:
     def membership_for_edge(
         self, edge: Edge | ResolvedEdge
     ) -> ConvergenceRouteMembership | None:
-        key = (
-            edge
-            if isinstance(edge, ResolvedEdge)
-            else ResolvedEdge(edge.source, edge.target, edge.line_id)
-        )
+        key = resolved_edge_of(edge)
         return self._by_edge.get(key)
 
     def covering_edge_for_edge(self, edge: Edge | ResolvedEdge) -> ResolvedEdge | None:
@@ -209,11 +207,7 @@ class ConvergencePlanExecutionQuery:
         self, edge: Edge | ResolvedEdge
     ) -> tuple[PlannedConvergenceVerticalChannel, ...]:
         """Exact planned channels whose owners precede *edge* canonically."""
-        resolved = (
-            edge
-            if isinstance(edge, ResolvedEdge)
-            else ResolvedEdge(edge.source, edge.target, edge.line_id)
-        )
+        resolved = resolved_edge_of(edge)
         edge_rank = self._edge_rank.get(resolved)
         if edge_rank is None:
             return ()
@@ -610,7 +604,7 @@ def _landing_from_trial(
     )
     return ConvergenceLanding(
         member_id=plan_member_id,
-        edge=ResolvedEdge(edge.source, edge.target, edge.line_id),
+        edge=resolved_edge_of(edge),
         source_junction_id=edge.source,
         approach_axis=direction_axis(approach_direction),
         approach_direction=approach_direction,
@@ -6361,10 +6355,7 @@ def validate_convergence_plans(
     execution: ConvergencePlanExecution,
 ) -> None:
     """Require every planned emitted feeder to retain its exact endpoint."""
-    by_edge = {
-        ResolvedEdge(route.edge.source, route.edge.target, route.line_id): route
-        for route in routes
-    }
+    by_edge = {route_resolved_edge(route): route for route in routes}
     for plan in execution.plans:
         if not plan.owns_geometry:
             continue

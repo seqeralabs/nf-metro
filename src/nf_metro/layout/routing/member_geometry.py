@@ -144,6 +144,8 @@ from nf_metro.parser.route_topology import (
     ConnectorId,
     EndpointGroupId,
     ResolvedEdge,
+    resolved_edge_of,
+    route_resolved_edge,
     semantic_route_id,
 )
 
@@ -210,7 +212,7 @@ class _MaterializedChannel:
         route = self.candidate.route
         return (
             self.candidate.system_id,
-            ResolvedEdge(route.edge.source, route.edge.target, route.line_id),
+            route_resolved_edge(route),
             self.channel.idx,
         )
 
@@ -263,11 +265,7 @@ class MemberGeometryExecution:
     def plan_for_edge(
         self, edge: Edge | ResolvedEdge
     ) -> RouteMemberGeometryPlan | None:
-        resolved = (
-            edge
-            if isinstance(edge, ResolvedEdge)
-            else ResolvedEdge(edge.source, edge.target, edge.line_id)
-        )
+        resolved = resolved_edge_of(edge)
         return self._by_edge.get(resolved)
 
     def gap_channels(
@@ -283,7 +281,7 @@ class MemberGeometryExecution:
 
     def apply_semantic_corner_template(self, route: RoutedPath) -> None:
         """Apply the pre-publication corner cohort decision for *route*."""
-        resolved = ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
+        resolved = route_resolved_edge(route)
         template = self._semantic_corner_templates.get(resolved)
         if template is None:
             return
@@ -301,7 +299,7 @@ def _member_geometry_plan_id(
     scaffold: RouteSemanticScaffold, candidate: _MemberCandidate
 ) -> RouteMemberGeometryPlanId:
     route = candidate.route
-    resolved = ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
+    resolved = route_resolved_edge(route)
     return RouteMemberGeometryPlanId(
         semantic_route_id(
             "route-member-geometry",
@@ -357,7 +355,7 @@ def _corridor_cohort_target(
     mutable: bool,
 ) -> CorridorCohortTarget:
     route = candidate.route
-    resolved = ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
+    resolved = route_resolved_edge(route)
     port = ctx.graph.ports.get(resolved.target)
     station = ctx.graph.stations.get(resolved.target)
     endpoint_lane_axis: int | None = None
@@ -1074,7 +1072,7 @@ def _corridor_cohort_context_candidates(
     for route in context_routes:
         if id(route) in candidate_route_ids:
             continue
-        resolved = ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
+        resolved = route_resolved_edge(route)
         family = family_by_edge.get(resolved)
         if family is None or resolved not in scaffold.member_id_by_edge:
             continue
@@ -1584,7 +1582,7 @@ def _packed_cell_handoff_metadata(
         return None
     carrier, descent = handoff
     return (
-        ResolvedEdge(carrier.source, carrier.target, carrier.line_id),
+        resolved_edge_of(carrier),
         descent.gap2_x,
         descent.gap2_vertical is Direction.D,
     )
@@ -1736,7 +1734,7 @@ def _freeze_plan(
     route = candidate.route
     family_id = candidate.family_id
     system_id = candidate.system_id
-    resolved = ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
+    resolved = route_resolved_edge(route)
     member_id = scaffold.member_id_by_edge[resolved]
     channels, localized_slots = _located_gap_channels(route, ctx.graph)
     plan_id = _member_geometry_plan_id(scaffold, candidate)
@@ -1980,12 +1978,7 @@ def _align_packed_cell_handoffs(
 ) -> None:
     """Keep each packed-cell handoff on its canonical carrier descent."""
     by_edge = {
-        ResolvedEdge(
-            candidate.route.edge.source,
-            candidate.route.edge.target,
-            candidate.route.line_id,
-        ): candidate
-        for candidate in candidates
+        route_resolved_edge(candidate.route): candidate for candidate in candidates
     }
     materialized = _materialized_channels(candidates, ctx)
     for candidate in candidates:
@@ -2823,10 +2816,7 @@ def _settle_plannable_short_destination_cohorts(
         ctx.curve_radius,
         require_short_overlap=False,
     ):
-        resolved = tuple(
-            ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
-            for route, _tail in bundle.entries
-        )
+        resolved = tuple(route_resolved_edge(route) for route, _tail in bundle.entries)
         system_ids = {scaffold.system_for_edge(edge) for edge in resolved}
         if len(system_ids) != 1:
             continue
@@ -3023,9 +3013,7 @@ def build_member_geometry_execution(
         complete_path_population = [
             route
             for route in normalization_population
-            if scaffold.system_for_edge(
-                ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
-            )
+            if scaffold.system_for_edge(route_resolved_edge(route))
             in complete_path_system_ids
         ]
         complete_path_route_ids = frozenset(
@@ -3216,11 +3204,7 @@ def build_member_geometry_execution(
             _validate_corridor_cohort_outcome(corridor_cohorts, corridor_requirements)
             clearance_requirements = clearance_requirements + corridor_requirements
         semantic_corner_templates = {
-            ResolvedEdge(
-                route.edge.source,
-                route.edge.target,
-                route.line_id,
-            ): _semantic_corner_template(route)
+            route_resolved_edge(route): _semantic_corner_template(route)
             for route in normalization_population
         }
         plans = tuple(
@@ -3291,10 +3275,7 @@ def settle_member_geometry_corner_cohorts(
     finally:
         del ctx.built_routes[built_start:]
 
-    route_by_edge = {
-        ResolvedEdge(route.edge.source, route.edge.target, route.line_id): route
-        for route in routes
-    }
+    route_by_edge = {route_resolved_edge(route): route for route in routes}
     plans = tuple(
         replace(
             plan,

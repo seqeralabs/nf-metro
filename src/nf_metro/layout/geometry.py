@@ -827,6 +827,13 @@ def iter_serpentine_backtracks(
             yield sid, against, limit, section
 
 
+def interval_overlap(
+    first_lo: float, first_hi: float, second_lo: float, second_hi: float
+) -> float:
+    """The length two intervals share; negative is the gap between them."""
+    return min(first_hi, second_hi) - max(first_lo, second_lo)
+
+
 def spans_share_corridor(
     first_lo: float, first_hi: float, second_lo: float, second_hi: float
 ) -> bool:
@@ -837,7 +844,8 @@ def spans_share_corridor(
     neighbours that have to be separated from each other.
     """
     return (
-        min(first_hi, second_hi) - max(first_lo, second_lo) > min_corridor_y_overlap()
+        interval_overlap(first_lo, first_hi, second_lo, second_hi)
+        > min_corridor_y_overlap()
     )
 
 

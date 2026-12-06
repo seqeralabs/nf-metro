@@ -24,7 +24,11 @@ from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     graph_offset_step,
 )
-from nf_metro.layout.geometry import cotravelling_lane_clearance, spans_share_corridor
+from nf_metro.layout.geometry import (
+    cotravelling_lane_clearance,
+    interval_overlap,
+    spans_share_corridor,
+)
 from nf_metro.layout.lane_plan import recorded_crossing_pairs
 from nf_metro.layout.pass_metrics import active_curve_radius
 from nf_metro.layout.route_plan import (
@@ -2705,11 +2709,14 @@ def _overlap(
     left: _BoundClaim | CorridorFootprintWitness,
     right: _BoundClaim | CorridorFootprintWitness,
 ) -> bool:
-    return _overlaps(
-        left.longitudinal_start,
-        left.longitudinal_end,
-        right.longitudinal_start,
-        right.longitudinal_end,
+    return (
+        interval_overlap(
+            left.longitudinal_start,
+            left.longitudinal_end,
+            right.longitudinal_start,
+            right.longitudinal_end,
+        )
+        > 0
     )
 
 

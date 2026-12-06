@@ -50,6 +50,7 @@ from nf_metro.layout.route_plan import (
     RouteSemanticScaffold,
     RouteSystemId,
     SharedReferenceId,
+    _ordered_unique,
     build_route_semantic_scaffold,
     fan_has_vacant_trunk,
     fan_lane_seat_keys,
@@ -65,6 +66,7 @@ from nf_metro.parser.route_topology import (
     ResolvedEdge,
     RouteConnector,
     RouteTopologyQuery,
+    route_resolved_edge,
     semantic_route_id,
 )
 
@@ -659,10 +661,6 @@ def _authored_edges(topology: FanTopologyQuery) -> tuple[AuthoredEdgeFact, ...]:
 
 
 _T = TypeVar("_T")
-
-
-def _ordered_unique(values: Iterable[_T]) -> tuple[_T, ...]:
-    return tuple(dict.fromkeys(values))
 
 
 def _node_rank(facts: Sequence[AuthoredEdgeFact]) -> dict[str, int]:
@@ -4020,9 +4018,7 @@ def validate_fan_route_emissions(
 
     routes_by_edge: dict[ResolvedEdge, list[RoutedPath]] = defaultdict(list)
     for route in routes:
-        routes_by_edge[
-            ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
-        ].append(route)
+        routes_by_edge[route_resolved_edge(route)].append(route)
     bound_routes_by_plan: list[tuple[FanPlan, dict[ResolvedEdge, RoutedPath]]] = []
     for plan in graph.fan_plans:
         if not emitted_plan(plan):
@@ -4053,7 +4049,7 @@ def validate_fan_route_emissions(
         tagged = route.fan_plan_id is not None or route.fan_route_emitter is not None
         if not tagged:
             continue
-        edge = ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
+        edge = route_resolved_edge(route)
         binding = (
             query.route_emission_for_resolved_edge(edge) if query is not None else None
         )

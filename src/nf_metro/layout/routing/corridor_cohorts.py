@@ -12,6 +12,7 @@ from math import isfinite
 from typing import NamedTuple
 
 from nf_metro.layout.constants import COORD_TOLERANCE
+from nf_metro.layout.geometry import interval_overlap
 
 _ObstacleInterval = tuple[
     Fraction,
@@ -274,7 +275,7 @@ class _SeatingBounds(NamedTuple):
 
 
 def _overlaps(a_start: float, a_end: float, b_start: float, b_end: float) -> bool:
-    return max(a_start, b_start) < min(a_end, b_end)
+    return interval_overlap(a_start, a_end, b_start, b_end) > 0
 
 
 def _lower_median(values: list[Fraction]) -> Fraction:

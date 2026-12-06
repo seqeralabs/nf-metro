@@ -112,6 +112,7 @@ from nf_metro.layout.constants import (
 from nf_metro.layout.geometry import (
     flow_entry_side,
     flow_port_sides,
+    interval_overlap,
     packed_section_visual_order,
     perpendicular_port_sides,
 )
@@ -350,10 +351,6 @@ def _face_span(graph: MetroGraph, section: Section, travel: Direction) -> _Span:
     return max(lo, min(content) - pad), min(hi, max(content) + pad)
 
 
-def _overlap(a: _Span, b: _Span) -> float:
-    return min(a[1], b[1]) - max(a[0], b[0])
-
-
 def _legs_cross(
     boxes: Sequence[_Box],
     lead: float,
@@ -398,8 +395,8 @@ def _runs_opposite(a: _CorridorHop, b: _CorridorHop) -> bool:
     return (
         va == (-vb[0], -vb[1])
         and bool(a.lines & b.lines)
-        and _overlap(a.span, (-b.span[1], -b.span[0])) > SAME_Y_TOLERANCE
-        and _overlap(a.band, b.band) > SAME_Y_TOLERANCE
+        and interval_overlap(*a.span, -b.span[1], -b.span[0]) > SAME_Y_TOLERANCE
+        and interval_overlap(*a.band, *b.band) > SAME_Y_TOLERANCE
         and _legs_interleave(a.legs, b.legs)
     )
 
@@ -674,7 +671,7 @@ class PortOrderBuilder:
             if section.bbox_w <= 0 or section.bbox_h <= 0 or section.grid_col < 0:
                 continue
             s0, s1 = _section_extent(section, rows)
-            if _overlap((s0, s1), band) <= SAME_Y_TOLERANCE:
+            if interval_overlap(s0, s1, *band) <= SAME_Y_TOLERANCE:
                 continue
             along = _behind(self.section_centre(section), here, travel)
             if lo + SAME_Y_TOLERANCE < along < hi - SAME_Y_TOLERANCE:
@@ -827,12 +824,12 @@ class PortOrderBuilder:
                 continue
             else:
                 others.append(box)
-                if _overlap(box[:2], span) <= SAME_Y_TOLERANCE:
+                if interval_overlap(*box[:2], *span) <= SAME_Y_TOLERANCE:
                     continue
                 s0, s1 = _section_extent(section, rows)
                 on_band = (
                     section.grid_col >= 0
-                    and _overlap((s0, s1), band) > SAME_Y_TOLERANCE
+                    and interval_overlap(s0, s1, *band) > SAME_Y_TOLERANCE
                 )
             face = _face_span(graph, section, travel)
             if section is not target_box:

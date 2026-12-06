@@ -43,6 +43,7 @@ from nf_metro.parser.route_topology import (
     ResolvedEdge,
     RouteResolutionTrace,
     fold_request_helpers,
+    resolved_edge_of,
 )
 
 TRACK_TOLERANCE = 1e-6
@@ -316,7 +317,7 @@ def margin_loop_at(graph: MetroGraph, edge: Edge, end: str) -> HelperSeat | None
     state = graph._bypass_request_state
     if state.margin_seated or not state.seats:
         return None
-    hop = ResolvedEdge(edge.source, edge.target, edge.line_id)
+    hop = resolved_edge_of(edge)
     for record in state.seats.values():
         hops = record.loop_hops.get(hop)
         if hops is None:
@@ -1198,7 +1199,7 @@ def _replaced_edges(
     out: list[Edge] = []
     seen: set[ResolvedEdge] = set()
     for edge in edges:
-        hops = replacements.get(ResolvedEdge(edge.source, edge.target, edge.line_id))
+        hops = replacements.get(resolved_edge_of(edge))
         if hops is None:
             out.append(edge)
             continue
