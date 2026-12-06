@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check
 
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.geometry import segment_intersects_bbox as _segment_intersects_bbox
@@ -116,7 +117,7 @@ def _iter_guard_triplets(fixture: str):
                 yield sid, bbox, r, k, pts[k], pts[k + 1]
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES)
 def test_closed_form_at_least_as_strict_as_sampled(fixture):
     """The closed-form clip must never miss an intersection that the
     21-sample loop catches.  ``sampled=False, closed=True`` is allowed

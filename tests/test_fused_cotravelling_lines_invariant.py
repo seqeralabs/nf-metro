@@ -33,6 +33,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check
 
 import nf_metro.layout.routing.convergences as convergences
 import nf_metro.layout.routing.core as routing_core
@@ -299,9 +300,7 @@ def _unreported_fused_pairs(path: Path) -> set[tuple[str, str, str, float, float
     return found
 
 
-@pytest.mark.parametrize(
-    "path", _CORPUS, ids=[str(p.relative_to(REPO_ROOT)) for p in _CORPUS]
-)
+@corpus_check(_CORPUS)
 def test_the_fused_pairs_the_checker_exempts_are_the_recorded_ones(path: Path) -> None:
     """The population the plan-owned exemption hides does not grow unnoticed.
 

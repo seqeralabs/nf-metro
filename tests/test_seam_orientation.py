@@ -28,6 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check
 
 from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.engine import compute_layout
@@ -81,10 +82,6 @@ EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
 TOPOLOGIES_DIR = EXAMPLES_DIR / "topologies"
 
 CORPUS_FILES = sorted(EXAMPLES_DIR.glob("*.mmd")) + sorted(TOPOLOGIES_DIR.glob("*.mmd"))
-CORPUS_IDS = [
-    f"{f.parent.name}/{f.stem}" if f.parent.name == "topologies" else f.stem
-    for f in CORPUS_FILES
-]
 
 # The opposite direction: seams the seam-local classifier reverses and the
 # machinery does not, because the machinery carries no section-absolute flag for
@@ -317,7 +314,7 @@ def _seam_verdicts(path_str: str):
     return rows
 
 
-@pytest.mark.parametrize("path", CORPUS_FILES, ids=CORPUS_IDS)
+@corpus_check(CORPUS_FILES)
 def test_classifier_only_reversals_are_pinned_half_turns(path: Path) -> None:
     """Classifier-only reversals are exactly the direct half-turn seams."""
     classifier_only = {

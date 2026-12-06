@@ -15,6 +15,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
 from nf_metro.layout.constants import SECTION_Y_PADDING
 from nf_metro.layout.engine import compute_layout
@@ -63,12 +64,11 @@ def _row_ending_divergences(graph: MetroGraph) -> dict[str, float]:
     return out
 
 
-@pytest.mark.parametrize("path", _example_files(), ids=lambda p: p.name)
+@corpus_check(_example_files())
 def test_structural_extent_matches_settled_within_tolerance(path: Path) -> None:
     """The structural extent in the snapshot coincides with the settled extent
     for every row-ending section across all gallery fixtures."""
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
+    graph = corpus_layout(path)
 
     divergences = _row_ending_divergences(graph)
     worst = max(divergences.values(), default=0.0)

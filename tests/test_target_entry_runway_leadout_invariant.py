@@ -21,6 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check
 
 from nf_metro.layout.constants import COORD_TOLERANCE, CURVE_RADIUS
 from nf_metro.layout.engine import compute_layout
@@ -134,9 +135,7 @@ def _corpus_fixtures() -> list[Path]:
     )
 
 
-@pytest.mark.parametrize(
-    "path", _corpus_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_corpus_fixtures())
 def test_no_merged_same_line_descents(path: Path) -> None:
     """No shipped fixture merges two same-line descents in one gap (bar the one
     documented dogleg-exempt case)."""
