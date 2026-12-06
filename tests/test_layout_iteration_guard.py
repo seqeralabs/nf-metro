@@ -25,9 +25,11 @@ lists, each checked on its own:
 
 Each list holds only existing hits, which the tests enforce three ways: a hit
 with no entry fails, an entry that matches no hit fails, and the entry count must
-equal the list's ceiling.  Deleting the code behind an entry deletes the entry and
-lowers the ceiling; an entry is added only for existing iterating code the guard
-did not yet count, and raises the ceiling.  An entry swapped for another leaves
+equal the list's ceiling.  Every routing entry names the #2094 step that deletes
+its code; that step removes the entry and lowers the ceiling.  An entry is added
+only when a #2094 step names code already on ``main`` at the PR's base that the
+guard cannot detect (a ``manual`` entry).  No PR adds an entry or raises a
+ceiling for code it adds.  An entry swapped for another leaves
 the count unchanged, so only the allowlist diff shows it.  Every layout and
 render module has a role, so a new module forces a decision about which list its
 hits belong to.
@@ -51,7 +53,9 @@ PINNED_LATER_CEILING = 22
 PINNED_NESTED_CEILING = 1
 LISTS = ("routing", "placement")
 PLACEMENT_OWNER = "#2171"
-ROUTING_REMOVED_BY = re.compile(r"^(7rp-(2|3|8)|7go-(2|3)|A4|B2|B3)\b")
+ROUTING_REMOVED_BY = re.compile(
+    r"^(?:7rp-[238]|7go-(?:2a|2b|3)|A4|B2|B3)(?: \([^()]+\))?$"
+)
 OPTIONAL_ENTRY_FIELDS = {"note"}
 MANUAL_FIELDS = {"site", "shape", "removed_by", "replacement"}
 ENTRY_FIELDS = {"rule", "site", "callee", "removed_by", "replacement"}
