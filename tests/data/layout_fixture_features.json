@@ -58,7 +58,10 @@
     "topologies/symmetric_join_exit_port_centre.mmd",
     "topologies/top_entry_two_corridors_split_targets.mmd",
     "variantbenchmarking_auto.mmd",
-    "topologies/entry_cohort_interleaved_fixed_lane.mmd"
+    "topologies/entry_cohort_interleaved_fixed_lane.mmd",
+    "topologies/junction_left_exit_loop_round.mmd",
+    "topologies/junction_left_exit_loop_round_below.mmd",
+    "topologies/junction_left_exit_loop_round_hop.mmd"
   ],
   "corridor_solo": [
     "group_band_over_row_corridor.mmd",
@@ -116,6 +119,9 @@
     "topologies/junction_entry_align.mmd",
     "topologies/junction_entry_lane_rebase.mmd",
     "topologies/junction_entry_reversed_fold.mmd",
+    "topologies/junction_left_exit_loop_round.mmd",
+    "topologies/junction_left_exit_loop_round_below.mmd",
+    "topologies/junction_left_exit_loop_round_hop.mmd",
     "topologies/left_entry_from_above_far.mmd",
     "topologies/left_exit_sink_below.mmd",
     "topologies/left_exit_wrap_under_own_section.mmd",
@@ -559,7 +565,10 @@
     "variantbenchmarking_auto.mmd",
     "variantprioritization.mmd",
     "topologies/co_row_feeders_shared_diagonal.mmd",
-    "topologies/member_channel_runway_candidate_outside_band.mmd"
+    "topologies/member_channel_runway_candidate_outside_band.mmd",
+    "topologies/junction_left_exit_loop_round.mmd",
+    "topologies/junction_left_exit_loop_round_below.mmd",
+    "topologies/junction_left_exit_loop_round_hop.mmd"
   ],
   "vertical_passthrough": [
     "guide/04_directions.mmd",
