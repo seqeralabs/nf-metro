@@ -63,7 +63,7 @@ def _probe_label_placements(
     since the reach it must clear is the one the label has before an icon
     narrows its choices.
 
-    The render-time wrapped-label trunk lift is held off here so the spacing
+    The render-time wrapped-label lift is held off here so the spacing
     search and the label-overlap guard reason about the unlifted geometry; the
     lift only moves a label closer to its own pill and never changes which
     labels overlap their neighbours in a way the search should react to.
@@ -83,7 +83,7 @@ def _probe_label_placements(
                     _icon_label_obstacles(graph, offsets) if icon_aware else None
                 ),
                 label_angle=graph.label_angle or 0.0,
-                lift_wrapped_off_trunks=False,
+                lift_wrapped_labels=False,
             )
             return offsets, routes, placements
         except Exception:
