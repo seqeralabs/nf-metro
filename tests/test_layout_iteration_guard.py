@@ -48,7 +48,7 @@ import pytest
 
 ALLOWLIST_PATH = Path(__file__).parent / "data" / "layout_iteration_allowlist.json"
 ROUTING_CEILING = 62
-PLACEMENT_CEILING = 26
+PLACEMENT_CEILING = 25
 PINNED_LATER_CEILING = 20
 PINNED_NESTED_CEILING = 1
 LISTS = ("routing", "placement")
