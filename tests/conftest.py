@@ -91,7 +91,6 @@ CONTENT_PLACEMENT_PHASES = (
     "_fan_source_inputs_upward",  # Stage 6.2
     "_apply_half_grid_2branch_symfan",  # Stage 6.3
     "_recenter_full_bundle_columns",  # Stage 6.7
-    "_balance_section_content_around_trunk",  # Stage 6.11
     "_recenter_loop_side_stations",  # Stage 6.12
 )
 

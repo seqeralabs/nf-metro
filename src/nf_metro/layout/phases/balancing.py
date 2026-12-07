@@ -371,41 +371,32 @@ def _shift_linear_consumer_chain(
     src: str,
     delta: float,
     internal_ids: set[str],
-    *,
-    cycle_guard: bool = False,
-    from_ref: bool = False,
 ) -> None:
-    """Walk a strictly-linear consumer chain and shift each station Y by *delta*.
+    """Walk a strictly-linear consumer chain and shift each station by *delta*.
 
     Each step requires the current station to have a single outbound edge,
     the next link to live inside *internal_ids* with a single inbound edge,
     and an unchanged line-set across the hop.  Stops at the first hop that
-    fails any of those conditions.  Pass ``cycle_guard=True`` to additionally
-    bail out when the walk revisits a station.
+    fails any of those conditions.
 
-    With ``from_ref`` each member's new Y is its frozen placement-reference Y
-    plus *delta* rather than its live Y plus *delta*, so the result is a pure
-    function of the frozen reference (equal to the live shift when the
-    reference matches the current geometry).
+    Each member's new Y is its frozen placement-reference Y plus *delta*, so
+    the result is a pure function of the frozen reference (equal to the live
+    shift when the reference matches the current geometry).
     """
     cur = src
     src_lines = set(graph.station_lines(src))
-    visited: set[str] = {src} if cycle_guard else set()
     while True:
         outs = {e.target for e in graph.edges_from(cur)}
         if len(outs) != 1:
             return
         nxt = next(iter(outs))
-        if nxt not in internal_ids or (cycle_guard and nxt in visited):
+        if nxt not in internal_ids:
             return
         if len({e.source for e in graph.edges_to(nxt)}) != 1:
             return
         if set(graph.station_lines(nxt)) != src_lines:
             return
-        base = _ref_y(graph, nxt) if from_ref else graph.stations[nxt].y
-        graph.stations[nxt].y = base + delta
-        if cycle_guard:
-            visited.add(nxt)
+        graph.stations[nxt].y = _ref_y(graph, nxt) + delta
         cur = nxt
 
 
@@ -515,7 +506,7 @@ def _fan_source_inputs_upward(graph: MetroGraph, y_spacing: float) -> None:
             if abs(delta) < SAME_COORD_TOLERANCE:
                 continue
             graph.stations[src].y = new_y
-            _shift_linear_consumer_chain(graph, src, delta, internal_set, from_ref=True)
+            _shift_linear_consumer_chain(graph, src, delta, internal_set)
 
         # Compact the remaining below-trunk sources upward to fill the
         # rows their predecessors vacated.  Without this step, lifted
@@ -529,345 +520,7 @@ def _fan_source_inputs_upward(graph: MetroGraph, y_spacing: float) -> None:
             if abs(delta) < SAME_COORD_TOLERANCE:
                 continue
             graph.stations[src].y = new_y
-            _shift_linear_consumer_chain(graph, src, delta, internal_set, from_ref=True)
-
-
-def _balance_direct_external_feeder_ys(
-    graph: MetroGraph, station_id: str, section_id: str
-) -> list[float]:
-    """Return Ys of the candidate station's per-line external feeders.
-
-    Walks edges INTO ``station_id`` by line: for each inbound (src, lid)
-    pair, traverse the (src, lid) chain through junctions and ports
-    until reaching the first non-port, non-junction station.  Filtering
-    by line means transit-only stations feeding the same shared port
-    on a different line are not counted.
-    """
-    junction_ids = graph.junction_ids
-    feeder_ys: list[float] = []
-    seen: set[tuple[str, str]] = set()
-    stack: list[tuple[str, str]] = [
-        (edge.source, edge.line_id) for edge in graph.edges_to(station_id)
-    ]
-    while stack:
-        cur_id, lid = stack.pop()
-        if (cur_id, lid) in seen:
-            continue
-        seen.add((cur_id, lid))
-        if cur_id in junction_ids:
-            for edge in graph.edges_to(cur_id):
-                if edge.line_id == lid:
-                    stack.append((edge.source, lid))
-            continue
-        src = graph.stations.get(cur_id)
-        if src is None:
-            continue
-        if src.is_port:
-            for edge in graph.edges_to(cur_id):
-                if edge.line_id == lid:
-                    stack.append((edge.source, lid))
-            continue
-        if src.section_id == section_id:
-            continue
-        feeder_ys.append(_ref_y(graph, cur_id))
-    return feeder_ys
-
-
-def _balance_section_content_around_trunk(
-    graph: MetroGraph, section_y_padding: float, y_spacing: float
-) -> None:
-    """Rebalance fan-out siblings to fill empty bands above the trunk.
-
-    Runs after fan-upward and re-centering finalises the trunk Y.
-    For sections whose final layout still leaves a >= 1 * ``y_spacing``
-    empty band above the topmost station while more siblings sit below
-    the trunk than above, either:
-
-    - LIFTS the bottommost (or topmost, depending on line homogeneity)
-      below-trunk movable sibling to one slot above the topmost station
-      when the bbox has room for the marker plus its above-marker
-      label.  The lifted station's linear consumer chain follows so
-      per-line tracks stay straight.
-
-    - SWAPS the bottommost below-trunk movable with the topmost above-
-      trunk station when the bbox has no headroom for an extra slot.
-
-    Scoped to explicit ``%%metro grid:`` pipelines.  Line-aware U-turn
-    safety prevents lifts that would force the line to climb past the
-    trunk and double back.
-    """
-    if not graph.layout_provenance.has_authored_grids():
-        return
-    if not graph.center_ports:
-        return
-
-    # Decide and place from the frozen reference arrangement, not live geometry:
-    # restore each in-scope station to its reference Y so the lift/swap loop
-    # reads the same structural input regardless of any perturbation.
-    for section in graph.sections.values():
-        for sid in section.station_ids:
-            st = graph.stations.get(sid)
-            if st is not None and not st.is_port:
-                st.y = _ref_y(graph, sid)
-
-    for section in graph.sections.values():
-        _balance_one_section(graph, section, y_spacing)
-
-
-def _movable_partial_bundle_stations(
-    graph: MetroGraph, cols: dict[float, list[str]], bundle: set[str]
-) -> list[str]:
-    """Non-trunk stations sharing a column with a trunk, carrying a sub-bundle."""
-    movable: list[str] = []
-    for sids in cols.values():
-        trunks_in_col = [s for s in sids if set(graph.station_lines(s)) == bundle]
-        if not trunks_in_col:
-            continue
-        for s in sids:
-            if s in trunks_in_col:
-                continue
-            lines = set(graph.station_lines(s))
-            if not lines or not (lines < bundle):
-                continue
-            movable.append(s)
-    return movable
-
-
-def _column_occupied_ys(
-    graph: MetroGraph, section: Section, col_x: float, skip_sid: str
-) -> list[float]:
-    """Ys of every other visible station (incl. off-track icons) at ``col_x``.
-
-    Lift candidates must avoid these slots or the lifted marker overlaps an
-    existing marker / icon at render time.
-    """
-    occ: list[float] = []
-    for sid2 in section.station_ids:
-        if sid2 == skip_sid:
-            continue
-        st2 = graph.stations.get(sid2)
-        if st2 is None or st2.is_port or st2.is_hidden:
-            continue
-        if abs(st2.x - col_x) > SAME_COORD_TOLERANCE:
-            continue
-        occ.append(st2.y)
-    return occ
-
-
-def _balance_one_section(graph: MetroGraph, section: Section, y_spacing: float) -> None:
-    """Rebalance one section's fan-out siblings into the empty band above trunk."""
-    if section.bbox_h <= 0 or section.direction not in ("LR", "RL"):
-        return
-    bundle = _section_bundle_lines(graph, section)
-    if not bundle:
-        return
-    port_set = section.port_ids
-    internal_ids = [
-        sid
-        for sid in section.station_ids
-        if sid not in port_set
-        and sid in graph.stations
-        and not graph.stations[sid].is_port
-        and not graph.stations[sid].is_hidden
-        and not graph.stations[sid].off_track
-    ]
-    if not internal_ids:
-        return
-
-    trunk_y = _section_lr_port_anchor_y(graph, section)
-    if trunk_y is None:
-        full_ys = sorted(
-            graph.stations[s].y
-            for s in internal_ids
-            if set(graph.station_lines(s)) == bundle
-        )
-        if not full_ys:
-            return
-        trunk_y = full_ys[len(full_ys) // 2]
-
-    cols: dict[float, list[str]] = defaultdict(list)
-    for sid in internal_ids:
-        cols[quantize_coord(graph.stations[sid].x, COORD_GROUP_DIGITS_FINE)].append(sid)
-
-    section_top_y = min(graph.stations[s].y for s in internal_ids)
-    top_band = section_top_y - _ref_bbox_top(graph, section)
-    if top_band <= y_spacing + SAME_COORD_TOLERANCE:
-        return
-
-    movable = _movable_partial_bundle_stations(graph, cols, bundle)
-    if not movable:
-        return
-
-    ys = [graph.stations[s].y for s in movable]
-    above_count = sum(1 for y in ys if y < trunk_y - SAME_COORD_TOLERANCE)
-    below_count = sum(1 for y in ys if y > trunk_y + SAME_COORD_TOLERANCE)
-    if below_count <= above_count:
-        return
-
-    # Lifting a below-trunk sibling into the top band only re-centres the fan
-    # when its content genuinely hangs lower below the trunk than it rises
-    # above.  Measure that from the trunk and the content span rather than the
-    # bbox top: a taller sibling in the same authored grid row grows this
-    # section's bbox above its content (Stage 4.7 top-alignment), which would
-    # otherwise read as room to lift and de-centre an already-symmetric fan.
-    section_bottom_y = max(graph.stations[s].y for s in internal_ids)
-    trunk_drop = section_bottom_y - trunk_y
-    trunk_rise = trunk_y - section_top_y
-    if trunk_drop - trunk_rise > SAME_COORD_TOLERANCE:
-        _lift_below_trunk_siblings(
-            graph, section, movable, trunk_y, y_spacing, internal_ids
-        )
-
-    # Below-trunk compaction: when the first row below the trunk is empty but
-    # content sits two or more slots below, lift all below-trunk stations up by
-    # one ``y_spacing`` so they pack against the trunk row.  Honours the
-    # column-occupied guard so off-track icons and marker clearance hold.
-    _compact_below_trunk_band(graph, section, trunk_y, y_spacing)
-
-
-def _lift_below_trunk_siblings(
-    graph: MetroGraph,
-    section: Section,
-    movable: list[str],
-    trunk_y: float,
-    y_spacing: float,
-    internal_ids: list[str],
-) -> None:
-    """Iteratively lift (or swap) below-trunk siblings into the empty top band."""
-    section_internal_set = set(internal_ids)
-    for _ in range(len(movable)):
-        section_top_y = min(graph.stations[s].y for s in internal_ids)
-        top_band = section_top_y - _ref_bbox_top(graph, section)
-        if top_band <= y_spacing + SAME_COORD_TOLERANCE:
-            break
-        ys_by_sid = {s: graph.stations[s].y for s in movable}
-        above = [s for s, y in ys_by_sid.items() if y < trunk_y - SAME_COORD_TOLERANCE]
-        below = [s for s, y in ys_by_sid.items() if y > trunk_y + SAME_COORD_TOLERANCE]
-        if len(below) <= len(above):
-            break
-        line_sets = {frozenset(graph.station_lines(s)) for s in movable}
-        if len(line_sets) == 1:
-            below.sort(key=lambda s: graph.stations[s].y, reverse=True)
-        else:
-            below.sort(key=lambda s: graph.stations[s].y)
-        # First below-trunk candidate whose lift Y doesn't collide with
-        # another station/icon already occupying the same column.
-        candidate = None
-        new_y = section_top_y - y_spacing
-        for cand in below:
-            col_x = graph.stations[cand].x
-            occ = _column_occupied_ys(graph, section, col_x, cand)
-            if any(abs(oy - new_y) < y_spacing - SAME_COORD_TOLERANCE for oy in occ):
-                continue
-            candidate = cand
-            break
-        if candidate is None:
-            break
-        st = graph.stations.get(candidate)
-        has_above_label = bool(st and st.label and st.label.strip())
-        label_clearance = y_spacing / 2 if has_above_label else 0.0
-        # Off-track file icons reach ~16 px above centre; on-track markers
-        # reach ~9.5 px.  Use the wider reach when relevant.
-        marker_clearance = 16.0 if (st and st.off_track) else 9.5
-        min_y = _ref_bbox_top(graph, section) + max(label_clearance, marker_clearance)
-        if new_y < min_y - SAME_COORD_TOLERANCE:
-            if not above:
-                break
-            above.sort(key=lambda s: graph.stations[s].y)
-            top_above = above[0]
-            ya = graph.stations[top_above].y
-            yc = graph.stations[candidate].y
-            if candidate != below[0]:
-                break
-            graph.stations[candidate].y = ya
-            graph.stations[top_above].y = yc
-            _shift_linear_consumer_chain(
-                graph, candidate, ya - yc, section_internal_set
-            )
-            _shift_linear_consumer_chain(
-                graph, top_above, yc - ya, section_internal_set
-            )
-            break
-        ext_feeders = _balance_direct_external_feeder_ys(graph, candidate, section.id)
-        if len(ext_feeders) >= 2 and all(
-            fy >= new_y - SAME_COORD_TOLERANCE for fy in ext_feeders
-        ):
-            break
-        delta = new_y - graph.stations[candidate].y
-        graph.stations[candidate].y = new_y
-        _shift_linear_consumer_chain(graph, candidate, delta, section_internal_set)
-
-
-def _compact_below_trunk_band(
-    graph: MetroGraph,
-    section: Section,
-    trunk_y: float,
-    y_spacing: float,
-) -> None:
-    """Shift the entire below-trunk stack up by one y_spacing slot.
-
-    Fires when the first below-trunk slot (``trunk_y + y_spacing``) is
-    empty for non-port, non-hidden content while there is at least one
-    station two or more slots below the trunk.  All non-port, non-hidden
-    stations strictly below the trunk are shifted up by ``y_spacing``,
-    including off-track inputs and their consumers.  The bbox is left
-    alone: bottom shrink in :func:`_shrink_bboxes_to_content_bottom`
-    will collapse the freed bottom space afterward.
-
-    Symmetric counterpart to the above-trunk auto-balance: lift the
-    bottom stack against the trunk when there's wasted space, instead
-    of leaving an empty row directly below the trunk.
-    """
-    if y_spacing <= 0:
-        return
-    movables: list[str] = []
-    for sid in section.station_ids:
-        st = graph.stations.get(sid)
-        if st is None or st.is_port or st.is_hidden:
-            continue
-        if st.y > trunk_y + SAME_COORD_TOLERANCE:
-            movables.append(sid)
-    if not movables:
-        return
-    # Is there an empty row right below trunk?  Define "empty" as: no
-    # station at trunk_y + y_spacing within half a slot.
-    first_row_y = trunk_y + y_spacing
-    has_first_row = any(
-        abs(graph.stations[s].y - first_row_y) < y_spacing / 2 - SAME_COORD_TOLERANCE
-        for s in movables
-    )
-    if has_first_row:
-        return
-    # Confirm there's content further below (otherwise nothing to lift).
-    deeper = [s for s in movables if graph.stations[s].y >= trunk_y + 1.5 * y_spacing]
-    if not deeper:
-        return
-    # Collision check: ensure shifting up by y_spacing doesn't collide
-    # with any non-moving station in the same column.  Build a set of
-    # non-moving Ys per column.
-    cols_nonmovable: dict[float, set[float]] = defaultdict(set)
-    movable_set = set(movables)
-    for sid in section.station_ids:
-        if sid in movable_set:
-            continue
-        st = graph.stations.get(sid)
-        if st is None or st.is_hidden:
-            continue
-        cols_nonmovable[quantize_coord(st.x, COORD_GROUP_DIGITS_FINE)].add(
-            quantize_coord(st.y, COORD_GROUP_DIGITS_FINE)
-        )
-    for sid in movables:
-        st = graph.stations[sid]
-        new_y = st.y - y_spacing
-        col_x = quantize_coord(st.x, COORD_GROUP_DIGITS_FINE)
-        if any(
-            abs(oy - new_y) < y_spacing / 2 - SAME_COORD_TOLERANCE
-            for oy in cols_nonmovable.get(col_x, set())
-        ):
-            return  # collision; abort
-    # Apply uniform shift to every below-trunk movable.
-    for sid in movables:
-        graph.stations[sid].y -= y_spacing
+            _shift_linear_consumer_chain(graph, src, delta, internal_set)
 
 
 def _fork_join_station_sets(graph: MetroGraph) -> tuple[set[str], set[str]]:

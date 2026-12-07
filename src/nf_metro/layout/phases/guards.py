@@ -5039,7 +5039,6 @@ _PASS_C_BISECTION_ORDER: tuple[str, ...] = (
     "after Stage 6.6",
     "after Stage 6.9",
     "after Stage 6.10",
-    "after Stage 6.11",
     "after Stage 6.12",
     "after Stage 6.12c",
     "after Stage 6.13",
