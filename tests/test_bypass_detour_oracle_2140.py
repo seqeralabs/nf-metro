@@ -22,7 +22,7 @@ from typing import NamedTuple
 
 import pytest
 from conftest import ROUTE_EMISSION_ABORT_FIXTURES, route_graph
-from corpus_sweep import corpus_check, corpus_routed_centred, per_map_cache
+from corpus_sweep import corpus_check, corpus_routed, per_map_cache
 
 from nf_metro.convert.nextflow import convert_nextflow_dag
 from nf_metro.convert.snakemake import convert_snakemake_dag
@@ -337,7 +337,9 @@ def _fixture_clauses(relative: str) -> frozenset[str]:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         if path.suffix == ".mmd" and "nextflow" not in Path(relative).parts:
-            graph, routes, offsets = corpus_routed_centred(path)
+            # The same layout and centred routing as ``_routed``, read from the
+            # sweep's shared per-map cache.
+            graph, routes, offsets = corpus_routed(path, centred=True)
         else:
             graph = _fixture_graph(path)
             routes, offsets = _routed(graph)

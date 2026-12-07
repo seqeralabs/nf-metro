@@ -24,7 +24,7 @@ import glob
 from pathlib import Path
 
 import pytest
-from corpus_sweep import corpus_check, corpus_routed_centred
+from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.constants import CURVE_RADIUS, OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
@@ -84,7 +84,7 @@ def _clamped_turns(routes: list[RoutedPath]) -> list[str]:
 
 @corpus_check(CORPUS)
 def test_corpus_turns_round_at_full_radius(path: str) -> None:
-    graph, routes, offsets = corpus_routed_centred(Path(path))
+    graph, routes, offsets = corpus_routed(Path(path), centred=True)
     short = _clamped_turns(routes)
     assert not short, "turns clamped below their requested radius:\n" + "\n".join(short)
 

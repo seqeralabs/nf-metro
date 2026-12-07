@@ -22,7 +22,7 @@ The inventory and known issues for the latter are in [`examples/topologies/READM
 
 :::tip[Auto-discovery]
 Many tests auto-discover fixtures by globbing these directories.
-Adding a `.mmd` file under the right directory enrolls it in the relevant parametrized suites automatically.
+Adding a `.mmd` file under the right directory enrolls it in the corpus checks and parametrized suites that glob it.
 :::
 
 ## Add a topology test

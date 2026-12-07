@@ -1,14 +1,14 @@
-"""Content-placement phases are idempotent and pure (#488, #491).
+"""Content-placement phases are idempotent and pure.
 
-Post-#465 the anchor layer is structural and frozen; the content-placement
-phases position content as a function of those frozen anchors plus section
+The anchor layer is structural and frozen; the content-placement phases
+position content as a function of those frozen anchors plus section
 structure.  Two declarative properties pin that:
 
-* *Idempotence* (#488): applying a phase a second time, back-to-back on its own
+* *Idempotence*: applying a phase a second time, back-to-back on its own
   output, is a no-op (``P(P(x)) == P(x)``).  A phase that reads its own prior
   output (e.g. selecting or sorting by current Y) moves content on the second
   call.
-* *Purity* (#491), strictly stronger: the Y a phase assigns to every station it
+* *Purity*, strictly stronger: the Y a phase assigns to every station it
   governs is a function of the **frozen anchors** (port positions, and the
   trunk Y derived from them) plus **structure** (tracks, edges, columns) ONLY
   -- never of the mutable, intermediate non-anchor state that earlier phases
@@ -38,6 +38,7 @@ from __future__ import annotations
 import ast
 import inspect
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 from conftest import (
@@ -136,10 +137,43 @@ def _make_purity_probe(
     return probe
 
 
+_PLACEMENT_WRAPPERS = {"_run_placement", "_run_placement_per_row"}
+
+
+def _indirect_placement_wrapper_uses() -> list[str]:
+    """Every reference in ``src/`` to a placement wrapper other than a direct
+    call in ``engine.py``: an alias or a call from elsewhere would wire a phase
+    that :func:`_phases_wired_through_run_placement` cannot see."""
+    src_root = Path(engine.__file__).resolve().parents[1]
+    engine_path = Path(engine.__file__).resolve()
+    uses: list[str] = []
+    for path in sorted(src_root.rglob("*.py")):
+        tree = ast.parse(path.read_text(), str(path))
+        called = {
+            id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)
+        }
+        for node in ast.walk(tree):
+            name = (
+                node.id
+                if isinstance(node, ast.Name)
+                else node.attr
+                if isinstance(node, ast.Attribute)
+                else node.name
+                if isinstance(node, ast.alias)
+                else None
+            )
+            if name not in _PLACEMENT_WRAPPERS:
+                continue
+            if path == engine_path and id(node) in called:
+                continue
+            uses.append(f"{path.relative_to(src_root)}:{node.lineno}")
+    return uses
+
+
 def _phases_wired_through_run_placement() -> set[str]:
     """``__name__`` of every phase ``engine.py`` passes to ``_run_placement`` or
     ``_run_placement_per_row``, read from the source rather than a run."""
-    wrappers = {"_run_placement", "_run_placement_per_row"}
+    wrappers = _PLACEMENT_WRAPPERS
     tree = ast.parse(inspect.getsource(engine))
     forwarding = next(
         node
@@ -189,6 +223,11 @@ def test_content_placement_phases_complete():
       first maps that cover the set and a failure has walked the whole corpus.
     """
     guarded = set(CONTENT_PLACEMENT_PHASES)
+    indirect = _indirect_placement_wrapper_uses()
+    assert not indirect, (
+        "placement wrappers reached other than by a direct call in engine.py, "
+        f"where the wiring scan cannot read the phase: {indirect}"
+    )
     wired_not_guarded = _phases_wired_through_run_placement() - guarded
     assert not wired_not_guarded, (
         "content-placement phase(s) run through _run_placement but missing from "

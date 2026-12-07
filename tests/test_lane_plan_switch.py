@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 from conftest import CURVE_ABORT_FIXTURES, ROUTE_EMISSION_ABORT_FIXTURES
-from corpus_sweep import corpus_check, register_cache
+from corpus_sweep import corpus_check, per_map_cache
 from test_lane_plan import (
     CURATED,
     LAYOUT_ABORTS,
@@ -102,14 +102,10 @@ UNSETTLED: Abort = (RuntimeError, "the render settled no geometry")
 nothing."""
 
 
-_DRAWINGS: dict[Path, _Drawn] = register_cache({})
-
-
+@per_map_cache(copy_result=False)
 def _drawn(path: Path) -> _Drawn:
     """:func:`_draw` of *path*, shared by every reader of the map."""
-    if path not in _DRAWINGS:
-        _DRAWINGS[path] = _draw(path)
-    return _DRAWINGS[path]
+    return _draw(path)
 
 
 def _draw(path: Path) -> _Drawn:

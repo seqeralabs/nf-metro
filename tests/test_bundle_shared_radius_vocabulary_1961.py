@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from corpus_sweep import corpus_check, corpus_routed_columns
+from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.engine import compute_layout
@@ -202,6 +202,6 @@ def test_no_shipped_fixture_inflates_a_concentric_fan(fixture: Path) -> None:
     lane lives on a sibling edge) is judged against its full population rather
     than a per-edge fragment.
     """
-    graph, routes, offsets = corpus_routed_columns(fixture, 15)
+    graph, routes, offsets = corpus_routed(fixture, max_station_columns=15)
     violations = check_bundle_corner_radius_floor(graph, routes, offsets)
     assert violations == [], "\n".join(v.message() for v in violations)

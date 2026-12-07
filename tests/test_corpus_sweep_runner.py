@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from pathlib import Path
 
 import corpus_sweep
@@ -14,9 +13,9 @@ MAP_B = Path(__file__).resolve().parent.parent / "examples" / "simple_pipeline.m
 
 
 @pytest.fixture(autouse=True)
-def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(corpus_sweep, "REGISTRY", {})
-    yield
+    monkeypatch.setattr(corpus_sweep, "_CACHES", [])
 
 
 def _failure_text(path: Path, selected: list[str] | None = None) -> str:
@@ -57,8 +56,12 @@ def test_a_check_runs_only_on_its_own_maps() -> None:
     assert seen == [MAP_A]
 
 
+def _known(path: Path, **kwargs: object) -> object:
+    return pytest.param(path, marks=pytest.mark.xfail(**kwargs))
+
+
 def test_a_known_failure_must_keep_failing() -> None:
-    @corpus_check([MAP_A], known_failures={MAP_A: "tracked defect"})
+    @corpus_check([_known(MAP_A, reason="tracked defect", strict=True)])
     def fixed(path: Path) -> None:
         pass
 
@@ -68,9 +71,7 @@ def test_a_known_failure_must_keep_failing() -> None:
 
 
 def test_an_xfail_param_is_a_known_failure_with_its_exception_type() -> None:
-    @corpus_check(
-        [pytest.param(MAP_A, marks=pytest.mark.xfail(raises=KeyError, strict=True))]
-    )
+    @corpus_check([_known(MAP_A, raises=KeyError, strict=True)])
     def wrong_error(path: Path) -> None:
         raise ValueError("not the listed error")
 
@@ -96,6 +97,42 @@ def test_selection_runs_only_matching_checks() -> None:
 
     text = _failure_text(MAP_A, ["kept"])
     assert "dropped fired" not in text and "kept fired" in text
+    text = _failure_text(MAP_A, ["test_corpus_sweep_runner and (kept or dropped)"])
+    assert "dropped fired" in text and "kept fired" in text
+
+
+def test_a_selection_matching_no_check_skips_the_map() -> None:
+    @corpus_check([MAP_A])
+    def kept(path: Path) -> None:
+        raise AssertionError("kept fired")
+
+    with pytest.raises(pytest.skip.Exception):
+        run_checks(MAP_A, ["kept and dropped"])
+
+
+@pytest.mark.parametrize(
+    "mark",
+    [
+        pytest.mark.xfail(True, reason="conditional", strict=True),
+        pytest.mark.xfail(reason="lenient", strict=False),
+        pytest.mark.skipif(True, reason="conditional"),
+    ],
+    ids=["conditional-xfail", "lenient-xfail", "skipif"],
+)
+def test_a_mark_the_sweep_cannot_honour_is_refused(mark: pytest.MarkDecorator) -> None:
+    with pytest.raises(TypeError):
+
+        @corpus_check([pytest.param(MAP_A, marks=mark)])
+        def marked(path: Path) -> None:
+            pass
+
+
+def test_an_inline_xfail_is_a_failure_not_a_pass() -> None:
+    @corpus_check([MAP_A])
+    def lenient(path: Path) -> None:
+        pytest.xfail("looks broken")
+
+    assert "list the map as an xfail param" in _failure_text(MAP_A)
 
 
 def test_per_map_caches_are_cleared_between_maps() -> None:

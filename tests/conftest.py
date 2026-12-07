@@ -464,9 +464,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--corpus-check",
         action="append",
         default=[],
-        metavar="SUBSTRING",
-        help="run only the corpus checks whose <module>::<function> contains "
-        "SUBSTRING in test_corpus_sweep.py (repeatable)",
+        metavar="EXPRESSION",
+        help="run only the corpus checks in test_corpus_sweep.py whose "
+        "<module>::<function> matches EXPRESSION, a -k style expression of "
+        "substrings (repeatable)",
     )
 
 

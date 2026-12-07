@@ -25,7 +25,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from corpus_sweep import corpus_check, corpus_routed_centred, per_map_cache
+from corpus_sweep import corpus_check, corpus_routed, per_map_cache
 
 import nf_metro.render.section_header as section_header
 from nf_metro.api import resolve_theme
@@ -80,7 +80,7 @@ def _polylines_and_font(path: Path):
 @per_map_cache
 def _placed_headers(path: Path):
     """``(graph, polylines, placements)`` of the map at *path*, drawn centred."""
-    graph, routes, offsets = corpus_routed_centred(path)
+    graph, routes, offsets = corpus_routed(path, centred=True)
     polylines = [apply_route_offsets(route, offsets) for route in routes]
     theme = resolve_theme(graph)
     placements = resolve_all_section_headers(

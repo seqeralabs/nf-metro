@@ -1080,12 +1080,11 @@ sys.path[:0] = [sys.argv[1] + "/tests", sys.argv[1] + "/src"]
 import corpus_sweep
 import test_layout_invariants  # noqa: F401
 out = []
-for name, check in corpus_sweep.REGISTRY.items():
-    module, _, inv = name.partition("::")
-    if module != "test_layout_invariants":
+for check in corpus_sweep.REGISTRY.values():
+    if check.module != "test_layout_invariants":
         continue
     for path, known in check.known_failures.items():
-        out.append({"invariant": inv, "fixture": corpus_sweep.map_id(path),
+        out.append({"invariant": check.function, "fixture": corpus_sweep.map_id(path),
                     "reason": known.reason})
 print(json.dumps(out))
 """

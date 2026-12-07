@@ -64,28 +64,23 @@ def _layout(rel_name: str) -> MetroGraph:
     return graph
 
 
-@lru_cache(maxsize=None)
-def _render(rel_name: str) -> str:
-    graph = _layout(rel_name)
-    theme_name = graph.style if graph.style in THEMES else "default"
-    plan = build_render_plan(graph, THEMES[theme_name])
-    _PLANS[rel_name] = plan
-    return emit_render_plan(plan)
-
-
-def _corpus_render(path: Path) -> tuple[str, RenderPlan]:
-    """``(svg, plan)`` of the map at *path* in its own style, as :func:`_render`
-    draws it."""
-    graph = corpus_layout(path)
+def _render_in_own_style(graph: MetroGraph) -> tuple[str, RenderPlan]:
+    """``(svg, plan)`` of a laid-out *graph* in its own style."""
     theme_name = graph.style if graph.style in THEMES else "default"
     plan = build_render_plan(graph, THEMES[theme_name])
     return emit_render_plan(plan), plan
 
 
+@lru_cache(maxsize=None)
+def _render(rel_name: str) -> str:
+    svg, _PLANS[rel_name] = _render_in_own_style(_layout(rel_name))
+    return svg
+
+
 @corpus_check(CORPUS, path_of=lambda name: EXAMPLES / name)
 def test_clean_corpus_has_no_render_geometry_findings(name: str) -> None:
     """Gallery renders have no label, marker, or offset geometry defects."""
-    svg, plan = _corpus_render(EXAMPLES / name)
+    svg, plan = _render_in_own_style(corpus_layout(EXAMPLES / name))
     findings = validate_render(svg, plan=plan)
     strikes = [f for f in findings if f.kind == LABEL_STRIKE]
     assert not strikes, f"{name}: {[f.message for f in strikes]}"

@@ -159,7 +159,8 @@ class TestCurveRadiiLength:
     route and to diagonal turns as well.
     """
 
-    def _check_routes(self, routes: list[RoutedPath]):
+    @staticmethod
+    def _check_routes(routes: list[RoutedPath]):
         assert routes, "expected the fixture to produce at least one route"
         for route in routes:
             n_corners = max(len(route.points) - 2, 0)
@@ -209,7 +210,7 @@ class TestCurveRadiiLength:
     @corpus_check(TOPOLOGY_FIXTURES)
     def test_topology_fixtures(fixture):
         _, routes, _ = corpus_routed(fixture)
-        TestCurveRadiiLength()._check_routes(routes)
+        TestCurveRadiiLength._check_routes(routes)
 
     def test_rnaseq_sections(self):
         graph = parse_metro_mermaid((EXAMPLES_DIR / "rnaseq_sections.mmd").read_text())
@@ -227,7 +228,8 @@ class TestCurveRadiiLength:
 class TestSvgPathStructure:
     """Every edge path must start with M and end with L, with C at each corner."""
 
-    def _check_svg(self, svg_str: str):
+    @staticmethod
+    def _check_svg(svg_str: str):
         paths = _parse_svg_edge_paths(svg_str)
         # Filter to edge paths (have stroke, no fill)
         for d in paths:
@@ -263,7 +265,7 @@ class TestSvgPathStructure:
     @corpus_check(TOPOLOGY_FIXTURES)
     def test_topology_fixtures(fixture):
         svg = _routed_svg(fixture)
-        TestSvgPathStructure()._check_svg(svg)
+        TestSvgPathStructure._check_svg(svg)
 
     def test_rnaseq_sections(self):
         _, _, _, svg = _layout_and_route_file(EXAMPLES_DIR / "rnaseq_sections.mmd")
@@ -278,7 +280,8 @@ class TestSvgPathStructure:
 class TestCurveContinuity:
     """The endpoint of each C curve must match the start of the next L segment."""
 
-    def _check_svg(self, svg_str: str):
+    @staticmethod
+    def _check_svg(svg_str: str):
         for d in _parse_svg_edge_paths(svg_str):
             cmds = _parse_path_commands(d)
             if len(cmds) < 3:
@@ -313,7 +316,7 @@ class TestCurveContinuity:
     @corpus_check(TOPOLOGY_FIXTURES)
     def test_topology_fixtures(fixture):
         svg = _routed_svg(fixture)
-        TestCurveContinuity()._check_svg(svg)
+        TestCurveContinuity._check_svg(svg)
 
 
 # ---------------------------------------------------------------------------
@@ -324,8 +327,8 @@ class TestCurveContinuity:
 class TestRadiusClamping:
     """Reconstructed effective radius must not exceed half of any shared segment."""
 
+    @staticmethod
     def _check_routes(
-        self,
         routes: list[RoutedPath],
         station_offsets: dict[tuple[str, str], float],
     ):
@@ -358,7 +361,7 @@ class TestRadiusClamping:
     @corpus_check(TOPOLOGY_FIXTURES)
     def test_topology_fixtures(fixture):
         _, routes, offsets = corpus_routed(fixture)
-        TestRadiusClamping()._check_routes(routes, offsets)
+        TestRadiusClamping._check_routes(routes, offsets)
 
 
 # ---------------------------------------------------------------------------
@@ -438,7 +441,8 @@ class TestCornerCountMatchesCorners:
         compute_layout(graph)
         self._check_graph(graph)
 
-    def _check_graph(self, graph):
+    @staticmethod
+    def _check_graph(graph):
         """Verify C count in SVG matches the corners the renderer was handed.
 
         The count comes from the plan's drawable polylines rather than the
@@ -486,7 +490,7 @@ class TestCornerCountMatchesCorners:
     @staticmethod
     @corpus_check(TOPOLOGY_FIXTURES)
     def test_topology_fixtures(fixture):
-        TestCornerCountMatchesCorners()._check_graph(corpus_layout(fixture))
+        TestCornerCountMatchesCorners._check_graph(corpus_layout(fixture))
 
 
 # ---------------------------------------------------------------------------
@@ -525,7 +529,8 @@ class TestLineZOrderConsistent:
     last is on top everywhere it overlaps any other line.
     """
 
-    def _check(self, svg_str: str) -> None:
+    @staticmethod
+    def _check(svg_str: str) -> None:
         line_ids = _parse_edge_paths_with_line(svg_str)
         # A line's paths are contiguous iff each line ID appears in at most
         # one consecutive run.  Walk the sequence and record where each run
@@ -570,7 +575,7 @@ class TestLineZOrderConsistent:
     @corpus_check(TOPOLOGY_FIXTURES)
     def test_topology_fixtures(fixture):
         svg = _routed_svg(fixture)
-        TestLineZOrderConsistent()._check(svg)
+        TestLineZOrderConsistent._check(svg)
 
 
 # ---------------------------------------------------------------------------
@@ -633,7 +638,8 @@ class TestConcentricArcCenters:
     # centers must agree to within a fraction of that step.
     CENTER_EPS = 1.5
 
-    def _check(self, routes, offsets):
+    @classmethod
+    def _check(cls, routes, offsets):
         from collections import defaultdict
 
         # A corridor bundle is the per-line fan from one junction source that
@@ -669,7 +675,7 @@ class TestConcentricArcCenters:
                     max(v[0] for v in verts) - min(v[0] for v in verts),
                     max(v[1] for v in verts) - min(v[1] for v in verts),
                 )
-                if vspread > len(applied) * OFFSET_STEP + self.CENTER_EPS:
+                if vspread > len(applied) * OFFSET_STEP + cls.CENTER_EPS:
                     break
                 centers = [
                     _arc_center(
@@ -683,9 +689,9 @@ class TestConcentricArcCenters:
                 cx = [c[0] for c in centers]
                 cy = [c[1] for c in centers]
                 spread = max(max(cx) - min(cx), max(cy) - min(cy))
-                assert spread <= self.CENTER_EPS, (
+                assert spread <= cls.CENTER_EPS, (
                     f"Corridor bundle from {src!r} corner {corner_idx}: arc "
-                    f"centers splay by {spread:.2f}px (>{self.CENTER_EPS}); "
+                    f"centers splay by {spread:.2f}px (>{cls.CENTER_EPS}); "
                     f"lines delaminate through the turn. "
                     f"centers={[(round(x, 1), round(y, 1)) for x, y in centers]}"
                 )
@@ -699,7 +705,7 @@ class TestConcentricArcCenters:
     @corpus_check(TOPOLOGY_FIXTURES)
     def test_topology_fixtures(fixture):
         _, routes, offsets = corpus_routed(fixture)
-        TestConcentricArcCenters()._check(routes, offsets)
+        TestConcentricArcCenters._check(routes, offsets)
 
 
 # ---------------------------------------------------------------------------

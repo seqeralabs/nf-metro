@@ -33,7 +33,7 @@ from itertools import combinations
 from pathlib import Path
 
 import pytest
-from corpus_sweep import corpus_check, register_cache
+from corpus_sweep import corpus_check, per_map_cache
 from test_u_turn_corridors import PARTNERED
 
 import nf_metro.layout.lane_plan as lane_plan_module
@@ -173,14 +173,10 @@ def _abort(exc: BaseException) -> Abort:
     return type(exc), (str(exc).splitlines() or [""])[0]
 
 
-_RUNS: dict[Path, _Run] = register_cache({})
-
-
+@per_map_cache(copy_result=False)
 def _laid_out(path: Path) -> _Run:
     """:func:`_lay_out` of *path*, shared by every reader of the map."""
-    if path not in _RUNS:
-        _RUNS[path] = _lay_out(path)
-    return _RUNS[path]
+    return _lay_out(path)
 
 
 def _lay_out(path: Path) -> _Run:

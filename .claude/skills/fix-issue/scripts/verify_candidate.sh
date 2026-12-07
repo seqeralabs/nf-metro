@@ -90,7 +90,7 @@ pytest_step() {
 
 if [ -n "$SELECTOR" ]; then
   pytest_step tests/test_layout_invariants.py -k "$SELECTOR"
-  pytest_step tests/test_corpus_sweep.py --corpus-check "test_layout_invariants::$SELECTOR"
+  pytest_step tests/test_corpus_sweep.py --corpus-check "test_layout_invariants and ($SELECTOR)"
   pytest_step tests/test_corpus_sweep.py --corpus-check test_layout_invariants -k "$SELECTOR"
 else
   pytest_step tests/test_layout_invariants.py

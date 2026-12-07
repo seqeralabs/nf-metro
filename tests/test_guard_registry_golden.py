@@ -205,13 +205,27 @@ def _is_guard_reference(node: ast.AST) -> bool:
     return False
 
 
+def _is_guard_lookup_by_name(node: ast.AST, parent: ast.AST) -> bool:
+    """A guard's name as a string handed to ``getattr`` or used as a key."""
+    if not (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.startswith("_guard_")
+    ):
+        return False
+    if isinstance(parent, ast.Call):
+        return _callee_name(parent) == "getattr"
+    return isinstance(parent, ast.Subscript) and parent.slice is node
+
+
 def unrecorded_guard_uses(source: str, filename: str) -> list[str]:
     """Every guard reference in *source* that could run a guard unrecorded.
 
     A guard may appear only as the first argument of ``call_guard`` or
     ``GuardSpec``, as an operand of an ``is`` test, or under ``.__name__``.
-    Anything else, whether a direct call or an alias that could be called
-    later, is reported as ``"file:line: <enclosing expression>"``.
+    Anything else, whether a direct call, an alias that could be called later,
+    an import under another name or a lookup by its name, is reported as
+    ``"file:line: <enclosing expression>"``.
     """
     tree = ast.parse(source, filename)
     parents = {
@@ -219,6 +233,14 @@ def unrecorded_guard_uses(source: str, filename: str) -> list[str]:
     }
     offences: list[str] = []
     for node in ast.walk(tree):
+        if isinstance(node, ast.alias):
+            if node.name.startswith("_guard_") and node.asname not in {None, node.name}:
+                offences.append(f"{filename}:{node.lineno}: {ast.unparse(node)}")
+            continue
+        parent = parents.get(node)
+        if parent is not None and _is_guard_lookup_by_name(node, parent):
+            offences.append(f"{filename}:{node.lineno}: {ast.unparse(parent)}")
+            continue
         if not _is_guard_reference(node):
             continue
         parent = parents[node]
@@ -262,6 +284,9 @@ def test_every_guard_call_goes_through_call_guard() -> None:
         "check = _guard_x",
         "run_all([spec.fn])",
         "call_guard(run, _guard_x)",
+        "from guards import _guard_x as check",
+        "getattr(guards, '_guard_x')(graph)",
+        "globals()['_guard_x'](graph)",
     ],
 )
 def test_unrecorded_guard_use_is_reported(snippet: str) -> None:
@@ -276,6 +301,8 @@ def test_unrecorded_guard_use_is_reported(snippet: str) -> None:
         "GuardSpec(_guard_x, 'A')",
         "spec.fn is _guard_x",
         "name = self.fn.__name__",
+        "from guards import _guard_x",
+        "aborting = spec.name == '_guard_x'",
     ],
 )
 def test_recorded_guard_use_is_accepted(snippet: str) -> None:

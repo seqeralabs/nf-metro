@@ -34,8 +34,11 @@ git clone --single-branch --branch main https://github.com/seqeralabs/nf-metro
 pytest
 
 # Single test file or case
-pytest tests/test_topology_validation.py
+pytest tests/test_parser.py
 pytest tests/test_parser.py::test_parse_title
+
+# Corpus checks run one test per map in test_corpus_sweep.py; focus on a module's
+pytest tests/test_corpus_sweep.py --corpus-check test_topology_validation
 
 # Lint and types (match CI exactly)
 ruff check src/ tests/

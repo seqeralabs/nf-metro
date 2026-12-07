@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from corpus_sweep import corpus_check, corpus_layout_columns
+from corpus_sweep import corpus_check, corpus_layout
 from layout_validator import (
     Severity,
     check_almost_horizontal_edges,
@@ -52,7 +52,10 @@ HLATYPING_FILE = EXAMPLES_DIR / "hlatyping.mmd"
 TB_FILE_TERMINI_FILE = EXAMPLES_DIR / "tb_file_termini.mmd"
 
 
-def _load_and_layout(path: Path, max_station_columns: int = 15):
+ROW_WRAP = 15
+
+
+def _load_and_layout(path: Path, max_station_columns: int = ROW_WRAP):
     """Parse a .mmd file and run layout."""
     text = path.read_text()
     graph = parse_metro_mermaid(text, max_station_columns=max_station_columns)
@@ -64,7 +67,7 @@ def _load_and_layout(path: Path, max_station_columns: int = 15):
 def _settled(path: Path):
     """:func:`_load_and_layout` at its default width, shared across the corpus
     checks of one map."""
-    return corpus_layout_columns(path, 15)
+    return corpus_layout(path, ROW_WRAP)
 
 
 def _compute_routes(graph):

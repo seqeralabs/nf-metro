@@ -1,16 +1,19 @@
 """One test per corpus map for every check that only observes a map.
 
 A corpus check is a function of one map that inspects its layout, routes or
-render and fails by raising. Registering it with :func:`corpus_check` instead of
-parametrising it over the corpus runs it inside
-``test_corpus_sweep.py::test_corpus_map[<map>]``, which runs every check that
-applies to that map and reports every failure together. A map is then laid out,
-routed and rendered once per helper family, not once per check per worker:
+render and fails by raising. Registering it with :func:`corpus_check` runs it
+inside ``test_corpus_sweep.py::test_corpus_map[<map>]``, which runs every check
+that applies to that map and reports every failure together. A map is then
+laid out, routed and rendered once per helper family, not once per check:
 helpers wrapped in :func:`per_map_cache` memoise across the checks of one map
 and are cleared before the next.
 
-Focus on some checks with ``--corpus-check SUBSTRING`` (repeatable), matched
-against ``<module>::<function>``.
+Checks keep their ``test_`` names, which is what ``--corpus-check`` selects
+on; :func:`corpus_check` marks each one so pytest does not also collect it
+as a test of its own module.
+
+Focus on some checks with ``--corpus-check EXPRESSION`` (repeatable), a ``-k``
+style expression whose names match substrings of ``<module>::<function>``.
 """
 
 from __future__ import annotations
@@ -18,14 +21,14 @@ from __future__ import annotations
 import copy
 import functools
 import importlib
-import inspect
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
-from conftest import compute_corpus_layout
+from _pytest.mark.expression import Expression
+from conftest import compute_corpus_layout, route_graph
 
 from nf_metro.api import prepare_graph
 from nf_metro.layout.engine import compute_layout
@@ -35,11 +38,9 @@ from nf_metro.layout.routing import (
     compute_station_offsets,
     observe_route_edges,
     route_edges,
-    route_edges_centred,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import MetroGraph
-from nf_metro.render.style import Theme
 from nf_metro.render.svg import render_svg
 from nf_metro.themes import DEFAULT_DARK_THEME
 
@@ -47,6 +48,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 TESTS_DIR = REPO_ROOT / "tests"
 
 F = TypeVar("F", bound=Callable[..., Any])
+Routed = tuple[MetroGraph, list[RoutedPath], dict[tuple[str, str], float]]
 
 
 @dataclass(frozen=True)
@@ -59,11 +61,16 @@ class KnownFailure:
 
 @dataclass
 class CorpusCheck:
-    name: str
+    module: str
+    function: str
     fn: Callable[..., None]
     items: dict[Path, list[Any]] = field(default_factory=dict)
     known_failures: dict[Path, KnownFailure] = field(default_factory=dict)
     skips: dict[Path, str] = field(default_factory=dict)
+
+    @property
+    def name(self) -> str:
+        return f"{self.module}::{self.function}"
 
 
 REGISTRY: dict[str, CorpusCheck] = {}
@@ -79,64 +86,56 @@ def _default_path_of(item: Any) -> Path:
     raise TypeError(f"corpus_check needs path_of= to map {item!r} to its .mmd file")
 
 
-def _unpack_param(item: Any) -> tuple[Any, list[pytest.MarkDecorator | Any]]:
+def _unpack_param(item: Any) -> tuple[Any, list[pytest.Mark]]:
     """``(value, marks)`` of a plain item or a ``pytest.param``."""
-    values = getattr(item, "values", None)
-    marks = getattr(item, "marks", None)
-    if values is not None and marks is not None and hasattr(item, "id"):
-        return (values[0] if len(values) == 1 else tuple(values)), list(marks)
+    if isinstance(item, type(pytest.param(None))):
+        values = item.values
+        marks = [getattr(m, "mark", m) for m in item.marks]
+        return (values[0] if len(values) == 1 else tuple(values)), marks
     return item, []
 
 
+def _known_failure(mark: pytest.Mark, name: str) -> KnownFailure:
+    if mark.args or "condition" in mark.kwargs or mark.kwargs.get("strict") is False:
+        raise TypeError(
+            f"{name}: a corpus known failure is an unconditional strict xfail, "
+            f"got {mark}"
+        )
+    return KnownFailure(mark.kwargs.get("reason", ""), mark.kwargs.get("raises"))
+
+
 def corpus_check(
-    items: Iterable[Any],
-    *,
-    path_of: Callable[[Any], Path | str] = _default_path_of,
-    known_failures: dict[Any, str | KnownFailure] | None = None,
+    items: Iterable[Any], *, path_of: Callable[[Any], Path | str] = _default_path_of
 ) -> Callable[[F], F]:
     """Register the decorated ``fn(item)`` to run on each map in *items*.
 
-    *items* is what the check would have been parametrised over: paths, names,
-    tuples or ``pytest.param`` values. A tuple, or a param of several values, is
-    passed to the check as positional arguments. A param's strict ``xfail`` mark
-    becomes a known failure and its ``skip`` mark a skip. *path_of* maps an item
-    to its
-    ``.mmd`` file, which identifies the map across checks. *known_failures*
-    lists further items, keyed like *items*, that must fail.
+    *items* are paths, names, tuples or ``pytest.param`` values. A tuple, or a
+    param of several values, is passed to the check as positional arguments.
+    A param's strict, unconditional ``xfail`` mark lists it as a known failure
+    and its ``skip`` mark skips it; any other mark is refused, because the
+    sweep could not honour it. *path_of* maps an item to its ``.mmd`` file,
+    which identifies the map across checks.
 
     A known failure that passes fails the map's test, so a fixed defect cannot
     stay listed. A check may call ``pytest.skip`` to declare itself
-    inapplicable to a map. A parameter named ``monkeypatch`` receives a fresh
-    :class:`pytest.MonkeyPatch`, undone after the check.
+    inapplicable to a map.
     """
     item_list = list(items)
-    extra = dict(known_failures or {})
 
     def register(fn: F) -> F:
-        name = f"{fn.__module__}::{fn.__qualname__}"
-        check = CorpusCheck(name=name, fn=fn)
+        check = CorpusCheck(module=fn.__module__, function=fn.__qualname__, fn=fn)
         for raw in item_list:
             value, marks = _unpack_param(raw)
             path = _resolve(path_of(value))
             check.items.setdefault(path, []).append(value)
             for mark in marks:
-                mark = getattr(mark, "mark", mark)
                 if mark.name == "xfail":
-                    check.known_failures[path] = KnownFailure(
-                        reason=mark.kwargs.get("reason", ""),
-                        raises=mark.kwargs.get("raises"),
-                    )
+                    check.known_failures[path] = _known_failure(mark, check.name)
                 elif mark.name == "skip":
                     check.skips[path] = mark.kwargs.get("reason", "")
-        for key, failure in extra.items():
-            value, _ = _unpack_param(key)
-            path = _resolve(path_of(value))
-            if path not in check.items:
-                raise ValueError(f"{name}: known failure {key!r} is not swept")
-            if isinstance(failure, str):
-                failure = KnownFailure(reason=failure)
-            check.known_failures[path] = failure
-        REGISTRY[name] = check
+                else:
+                    raise TypeError(f"{check.name}: unsupported mark {mark.name!r}")
+        REGISTRY[check.name] = check
         fn.__test__ = False  # type: ignore[attr-defined]
         return fn
 
@@ -146,24 +145,28 @@ def corpus_check(
 _CACHES: list[Callable[[], None]] = []
 
 
-def per_map_cache(fn: F) -> F:
+def per_map_cache(fn: F | None = None, *, copy_result: bool = True) -> Any:
     """Memoise *fn* on its arguments until the corpus sweep moves to the next map.
 
     Each call returns a deep copy, so a check that mutates what it is given
-    cannot leak into the next check.
+    cannot leak into the next check. ``copy_result=False`` hands out the
+    memoised value itself, for results its readers only inspect.
     """
-    cache: dict[Any, Any] = {}
 
-    @functools.wraps(fn)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        key = (args, tuple(sorted(kwargs.items())))
-        if key not in cache:
-            cache[key] = fn(*args, **kwargs)
-        return copy.deepcopy(cache[key])
+    def decorate(fn: F) -> F:
+        cache: dict[Any, Any] = {}
 
-    wrapper.cache_clear = cache.clear  # type: ignore[attr-defined]
-    _CACHES.append(cache.clear)
-    return wrapper  # type: ignore[return-value]
+        @functools.wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            key = (args, tuple(sorted(kwargs.items())))
+            if key not in cache:
+                cache[key] = fn(*args, **kwargs)
+            return copy.deepcopy(cache[key]) if copy_result else cache[key]
+
+        _CACHES.append(cache.clear)
+        return wrapper  # type: ignore[return-value]
+
+    return decorate if fn is None else decorate(fn)
 
 
 def register_cache(cache: dict[Any, Any]) -> dict[Any, Any]:
@@ -200,13 +203,11 @@ def map_id(path: Path) -> str:
         return str(path)
 
 
-def _call(fn: Callable[..., None], item: Any) -> None:
-    args = item if isinstance(item, tuple) else (item,)
-    if "monkeypatch" in inspect.signature(fn).parameters:
-        with pytest.MonkeyPatch.context() as mp:
-            fn(*args, monkeypatch=mp)
-    else:
-        fn(*args)
+def _selects(expressions: list[str], name: str) -> bool:
+    return any(
+        Expression.compile(expression).evaluate(lambda ident, **_: ident in name)
+        for expression in expressions
+    )
 
 
 def _outcome(check: CorpusCheck, item: Any) -> BaseException | None:
@@ -215,9 +216,14 @@ def _outcome(check: CorpusCheck, item: Any) -> BaseException | None:
     Raises :class:`pytest.skip.Exception` through when the check skips.
     """
     try:
-        _call(check.fn, item)
+        check.fn(*(item if isinstance(item, tuple) else (item,)))
     except pytest.skip.Exception:
         raise
+    except pytest.xfail.Exception as err:
+        return TypeError(
+            f"pytest.xfail({err}) inside a corpus check; list the map as an "
+            "xfail param instead"
+        )
     except (Exception, pytest.fail.Exception) as err:
         return err
     return None
@@ -234,11 +240,9 @@ def run_checks(path: Path, selected: list[str] | None = None) -> None:
     ran = 0
     try:
         for check in REGISTRY.values():
-            if path not in check.items:
+            if path not in check.items or path in check.skips:
                 continue
-            if selected and not any(s in check.name for s in selected):
-                continue
-            if path in check.skips:
+            if selected and not _selects(selected, check.name):
                 continue
             known = check.known_failures.get(path)
             for item in check.items[path]:
@@ -247,8 +251,6 @@ def run_checks(path: Path, selected: list[str] | None = None) -> None:
                 except pytest.skip.Exception:
                     continue
                 ran += 1
-                if isinstance(err, pytest.xfail.Exception):
-                    continue
                 if known is None:
                     if err is not None:
                         failures.append(f"{check.name}\n    {_describe(err)}")
@@ -275,19 +277,34 @@ def run_checks(path: Path, selected: list[str] | None = None) -> None:
 
 
 @per_map_cache
-def corpus_layout(path: Path, **kwargs: Any) -> MetroGraph:
-    """The map at *path*, parsed from disk and laid out with *kwargs*."""
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph, **kwargs)
+def corpus_layout(path: Path, max_station_columns: int | None = None) -> MetroGraph:
+    """The map at *path*, parsed from disk and laid out.
+
+    A *max_station_columns* row-wrap width outranks the map's own
+    ``fold_threshold``, so passing the default width is not the same layout
+    as passing none.
+    """
+    if max_station_columns is None:
+        graph = parse_metro_mermaid_file(path)
+    else:
+        graph = parse_metro_mermaid_file(path, max_station_columns=max_station_columns)
+    compute_layout(graph)
     return graph
 
 
 @per_map_cache
 def corpus_routed(
-    path: Path, **kwargs: Any
-) -> tuple[MetroGraph, list[RoutedPath], dict[tuple[str, str], float]]:
-    """``(graph, routes, offsets)`` of the map at *path*, routed uncentred."""
-    graph = corpus_layout(path, **kwargs)
+    path: Path, *, centred: bool = False, max_station_columns: int | None = None
+) -> Routed:
+    """``(graph, routes, offsets)`` of :func:`corpus_layout` routed, uncentred
+    unless *centred*.
+
+    Centred routing settles the markers on the graph it returns.
+    """
+    graph = corpus_layout(path, max_station_columns)
+    if centred:
+        routes, offsets = route_graph(graph)
+        return graph, routes, offsets
     offsets = compute_station_offsets(graph)
     return graph, route_edges(graph, station_offsets=offsets), offsets
 
@@ -300,46 +317,11 @@ def corpus_validated(path: Path, is_nextflow: bool = False) -> MetroGraph:
 
 
 @per_map_cache
-def corpus_rendered(
-    path: Path, is_nextflow: bool = False, theme: Theme = DEFAULT_DARK_THEME
-) -> tuple[MetroGraph, str]:
-    """``(graph, svg)`` after rendering :func:`corpus_validated` in *theme*."""
+def corpus_rendered(path: Path, is_nextflow: bool = False) -> tuple[MetroGraph, str]:
+    """``(graph, svg)`` after rendering :func:`corpus_validated` in the default
+    dark theme."""
     graph = corpus_validated(path, is_nextflow)
-    return graph, render_svg(graph, theme)
-
-
-Routed = tuple[MetroGraph, list[RoutedPath], dict[tuple[str, str], float]]
-
-
-@per_map_cache
-def corpus_routed_centred(path: Path) -> Routed:
-    """``(graph, routes, offsets)`` of the map at *path*, routed centred.
-
-    The graph is the one :func:`route_edges_centred` settled the markers on.
-    """
-    graph = corpus_layout(path)
-    offsets = compute_station_offsets(graph)
-    return graph, route_edges_centred(graph, station_offsets=offsets), offsets
-
-
-@per_map_cache
-def corpus_layout_columns(path: Path, max_station_columns: int) -> MetroGraph:
-    """The map at *path* laid out with a caller row-wrap width.
-
-    A caller width outranks the map's own ``fold_threshold``, so this is not
-    :func:`corpus_layout` even when *max_station_columns* is the default fold.
-    """
-    graph = parse_metro_mermaid_file(path, max_station_columns=max_station_columns)
-    compute_layout(graph)
-    return graph
-
-
-@per_map_cache
-def corpus_routed_columns(path: Path, max_station_columns: int) -> Routed:
-    """``(graph, routes, offsets)`` of :func:`corpus_layout_columns`, uncentred."""
-    graph = corpus_layout_columns(path, max_station_columns)
-    offsets = compute_station_offsets(graph)
-    return graph, route_edges(graph, station_offsets=offsets), offsets
+    return graph, render_svg(graph, DEFAULT_DARK_THEME)
 
 
 @per_map_cache
