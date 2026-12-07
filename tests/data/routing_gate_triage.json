@@ -855,6 +855,10 @@
     "note": "Same-line dogleg: the band-found arm is exercised by dogleg_exempt_sameline; the band-is-None arm is defensive (both colliding trunks route through _center_inter_row_channel, so the trunk Y always resolves to a gap band).",
     "status": "defensive"
   },
+  "normalize.py::if below_ok and above_ok and (cross_below is None) != (cross_above is None):::#1": {
+    "note": "Distinct-line dogleg side selection. The crossing-decided true arm is exercised by dogleg_exempt_distinct. The false fall-through needs a crossing-equal tie among trunks the pass moves (those closer than their corridor separation); the corpus has none - a crossing-free tie needs degenerate zero-length exempt risers, and the one forced both-cross transit (riboseq_inter_row_corridor) sits at exactly the separation, so the pass leaves it in place rather than reaching this selection.",
+    "status": "defensive"
+  },
   "normalize.py::if channel.idx == 0:::#1": {
     "note": "A declared gap channel participating in a same-source divergence follows the branch's horizontal opening and therefore cannot be the route's first segment. The zero-index arm defensively rejects a vertical-first route shape.",
     "status": "defensive"
