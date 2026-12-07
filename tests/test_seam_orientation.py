@@ -331,28 +331,96 @@ def test_classifier_only_reversals_are_pinned_half_turns(path: Path) -> None:
     )
 
 
-def test_residual_set_matches_documented_divergences() -> None:
+@corpus_check(CORPUS_FILES)
+def test_residual_set_matches_documented_divergences(path: Path) -> None:
     """The machinery-reverses / classifier-preserves gap is exactly the pinned set."""
-    residuals = set()
-    for path in CORPUS_FILES:
-        for sig, classifier, machinery in _seam_verdicts(str(path)):
-            if machinery and not classifier:
-                residuals.add(sig)
-    assert residuals == EXPECTED_RESIDUALS, {
-        "unexpected (new divergence)": residuals - EXPECTED_RESIDUALS,
-        "missing (now matched -- prune from list)": EXPECTED_RESIDUALS - residuals,
+    residuals = {
+        sig
+        for sig, classifier, machinery in _seam_verdicts(str(path))
+        if machinery and not classifier
+    }
+    expected = {sig for sig in EXPECTED_RESIDUALS if sig[0] == path.stem}
+    assert residuals == expected, {
+        "unexpected (new divergence)": residuals - expected,
+        "missing (now matched -- prune from list)": expected - residuals,
     }
 
 
-def test_classifier_agrees_on_the_bulk_of_reversals() -> None:
-    """The classifier reproduces most reversals (sanity floor on coverage)."""
+def test_every_pinned_seam_names_a_corpus_map() -> None:
+    """A stale entry would pin a seam no corpus check ever compares."""
+    stems = {path.stem for path in CORPUS_FILES}
+    named = {sig[0] for sig in EXPECTED_RESIDUALS | EXPECTED_CLASSIFIER_ONLY_REVERSALS}
+    assert named <= stems, named - stems
+    assert set(REVERSAL_COUNTS) <= {_corpus_key(path) for path in CORPUS_FILES}
+    assert STRAIGHT_CONTINUATION_MAP in {_corpus_key(path) for path in CORPUS_FILES}
+
+
+def _corpus_key(path: Path) -> str:
+    return path.relative_to(EXAMPLES_DIR).as_posix()
+
+
+# Seam rows per map that both the classifier and the machinery reverse, and
+# rows only the machinery reverses, as ``(agree, residual)``; unlisted maps have
+# neither.  Rows, not seams: one seam fed through a junction is a row per feed.
+REVERSAL_COUNTS: dict[str, tuple[int, int]] = {
+    "longread_variant_calling.mmd": (5, 8),
+    "rnaseq_auto.mmd": (3, 0),
+    "rnaseq_london_tube.mmd": (3, 0),
+    "rnaseq_metro.mmd": (3, 0),
+    "rnaseq_sections.mmd": (3, 0),
+    "rnaseq_sections_manual.mmd": (3, 0),
+    "rnaseq_seqera.mmd": (3, 0),
+    "topologies/bottom_exit_junction_collinear_top_entry.mmd": (1, 0),
+    "topologies/bottom_exit_stacked_right_entry_fan.mmd": (4, 0),
+    "topologies/bottom_exit_stacked_right_entry_multiline_branch.mmd": (9, 0),
+    "topologies/branch_fold_forward.mmd": (0, 1),
+    "topologies/bypass_leftward_far_side_entry.mmd": (7, 0),
+    "topologies/fold_double.mmd": (2, 6),
+    "topologies/fold_fan_across.mmd": (3, 3),
+    "topologies/fold_stacked_branch.mmd": (10, 2),
+    "topologies/foldback_exit_peeloff.mmd": (6, 1),
+    "topologies/folded_corridor_distinct_lanes.mmd": (4, 3),
+    "topologies/left_exit_sink_below.mmd": (1, 0),
+    "topologies/lr_bottom_exit_rl_top_entry_jog.mmd": (4, 3),
+    "topologies/lr_perp_top_entry_bottom_exit.mmd": (0, 2),
+    "topologies/lr_top_entry_bundle_east_turn.mmd": (0, 4),
+    "topologies/lr_top_entry_cross_column.mmd": (1, 0),
+    "topologies/lr_top_entry_cross_column_two_line.mmd": (2, 0),
+    "topologies/manual_rl_row_nonconsumer_bypass.mmd": (4, 3),
+    "topologies/multi_frame_exit_lane_settlement.mmd": (4, 2),
+    "topologies/orbit_perp_exit_back_row_entry.mmd": (2, 0),
+    "topologies/packed_cell_cellmate_bypass.mmd": (4, 3),
+    "topologies/packed_cell_cellmate_bypass_adjacent.mmd": (4, 3),
+    "topologies/reconverge_reversed_fold.mmd": (10, 2),
+    "topologies/right_entry_over_top_tall_upstream.mmd": (2, 0),
+    "topologies/rl_bottom_exit_lr_top_entry_bundle.mmd": (0, 2),
+    "topologies/serpentine_rl_bundle.mmd": (0, 6),
+    "topologies/tb_bottom_exit_bundle_jog.mmd": (4, 0),
+    "topologies/tb_bottom_exit_fork_diamond.mmd": (1, 0),
+    "topologies/tb_left_exit_step.mmd": (3, 0),
+    "topologies/tb_lr_exit_left.mmd": (2, 0),
+    "topologies/tb_right_entry_stack.mmd": (2, 2),
+    "topologies/u_turn_fold.mmd": (2, 2),
+    "variantbenchmarking.mmd": (0, 8),
+}
+
+
+@corpus_check(CORPUS_FILES)
+def test_classifier_agrees_on_the_bulk_of_reversals(path: Path) -> None:
+    """Each map's agreeing and residual reversal rows are the ledger's."""
     agree = under = 0
-    for path in CORPUS_FILES:
-        for _sig, classifier, machinery in _seam_verdicts(str(path)):
-            if machinery and classifier:
-                agree += 1
-            elif machinery and not classifier:
-                under += 1
+    for _sig, classifier, machinery in _seam_verdicts(str(path)):
+        if machinery and classifier:
+            agree += 1
+        elif machinery and not classifier:
+            under += 1
+    assert (agree, under) == REVERSAL_COUNTS.get(_corpus_key(path), (0, 0))
+
+
+def test_reversal_ledger_reproduces_most_reversals() -> None:
+    """The classifier reproduces most reversals (sanity floor on coverage)."""
+    agree = sum(count for count, _residual in REVERSAL_COUNTS.values())
+    under = sum(residual for _count, residual in REVERSAL_COUNTS.values())
     assert agree > under, f"coverage too low: agree={agree} residual={under}"
 
 
@@ -384,12 +452,16 @@ def test_each_reversing_idiom_fires(stem: str, feeder: str, consumer: str) -> No
     assert _verdict(stem, feeder, consumer) is True
 
 
-def test_straight_continuation_preserves() -> None:
+STRAIGHT_CONTINUATION_MAP = "rnaseq_sections.mmd"
+
+
+@corpus_check(CORPUS_FILES)
+def test_straight_continuation_preserves(path: Path) -> None:
     """A forward RIGHT-exit -> LEFT-entry continuation is never reversed."""
     saw_continuation = False
-    for path in CORPUS_FILES:
-        for sig, classifier, _machinery in _seam_verdicts(str(path)):
-            if sig[3] == "R->L":
-                saw_continuation = True
-                assert not classifier, f"{sig} should preserve"
-    assert saw_continuation
+    for sig, classifier, _machinery in _seam_verdicts(str(path)):
+        if sig[3] == "R->L":
+            saw_continuation = True
+            assert not classifier, f"{sig} should preserve"
+    if _corpus_key(path) == STRAIGHT_CONTINUATION_MAP:
+        assert saw_continuation

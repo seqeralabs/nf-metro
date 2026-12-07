@@ -123,34 +123,37 @@ def _column_runway_spreads(graph: MetroGraph) -> dict[tuple[int, float], float]:
     }
 
 
+@pytest.mark.parametrize(
+    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
+)
 def test_levelling_never_spreads_a_column_runway(
-    monkeypatch: pytest.MonkeyPatch,
+    path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No grid column comes out of Stage 6.12b with its runways further apart.
 
     The stage exists to equalise the space in front of a column's content, so
     running it must not leave any column's runways more unequal than they were
     when it started -- the failure mode of levelling boxes whose content starts
-    at different X.  Compares every corpus fixture against the same layout with
-    the stage stubbed out.
+    at different X.  Compares the fixture against the same layout with the
+    stage stubbed out.
     """
-    worse: list[tuple[str, tuple[int, float], float, float]] = []
-    for path in _gather_fixtures():
-        with monkeypatch.context() as patched:
-            patched.setattr(
-                "nf_metro.layout.engine._level_column_anchor_edges",
-                lambda graph: None,
-            )
-            without = parse_metro_mermaid_file(path)
-            compute_layout(without)
-        graph = parse_metro_mermaid_file(path)
-        compute_layout(graph)
-        before = _column_runway_spreads(without)
-        after = _column_runway_spreads(graph)
-        for key, spread in after.items():
-            if spread > before.get(key, spread) + SAME_COORD_TOLERANCE:
-                worse.append((path.name, key, before[key], spread))
-    assert not worse, f"columns left with wider-spread runways: {worse}"
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            "nf_metro.layout.engine._level_column_anchor_edges",
+            lambda graph: None,
+        )
+        without = parse_metro_mermaid_file(path)
+        compute_layout(without)
+    graph = parse_metro_mermaid_file(path)
+    compute_layout(graph)
+    before = _column_runway_spreads(without)
+    after = _column_runway_spreads(graph)
+    worse = [
+        (key, before[key], spread)
+        for key, spread in after.items()
+        if spread > before.get(key, spread) + SAME_COORD_TOLERANCE
+    ]
+    assert not worse, f"{path.name}: columns left with wider-spread runways: {worse}"
 
 
 def test_corpus_levels_shared_runways_and_leaves_the_rest() -> None:

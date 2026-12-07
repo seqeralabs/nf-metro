@@ -316,7 +316,10 @@ def test_port_ordered_bands_pass_the_trunk_band_guard(relative_path: str) -> Non
     assert render_string(path.read_text(), source_dir=str(path.parent))
 
 
-def test_port_ordered_maps_settle_identically_across_hash_seeds() -> None:
+@pytest.mark.parametrize("relative_path", (*RIBOSEQ_MAPS, RL_RETURN))
+def test_port_ordered_maps_settle_identically_across_hash_seeds(
+    relative_path: str,
+) -> None:
     """The port order is read from the graph's edge lists and the slots, so
     every hash seed settles and renders these maps alike."""
     from hash_seed_oracle import (
@@ -324,6 +327,6 @@ def test_port_ordered_maps_settle_identically_across_hash_seeds() -> None:
         observe_paths_across_hash_seeds,
     )
 
-    paths = tuple(ROOT / path for path in (*RIBOSEQ_MAPS, RL_RETURN))
+    paths = (ROOT / relative_path,)
     differences = observation_differences(observe_paths_across_hash_seeds(paths))
     assert not differences, differences
