@@ -1,10 +1,10 @@
-"""Tests for the concentric corner geometry helpers.
+"""Tests for the corner geometry helpers.
 
 These tests directly verify the invariants that are easy to accidentally
 break when modifying routing logic:
 
-1. Radii are always ``base_radius + k * offset_step`` (never variable).
-2. The outermost line at every corner gets the largest radius.
+1. Drawn radii are ``base + k * pitch`` per nested lane, before the clamp.
+2. The outermost line at every nested corner gets the largest radius.
 3. Bundle ordering is preserved through L-shapes (no crossings).
 4. ``vertical=Direction.D`` and ``vertical=Direction.U`` are mirror-symmetric.
 """
@@ -17,14 +17,9 @@ from nf_metro.layout.constants import CURVE_RADIUS, OFFSET_STEP
 from nf_metro.layout.routing.common import Direction
 from nf_metro.layout.routing.corners import (
     bypass_stagger,
-    concentric_corner_radius,
-    concentric_corner_radius_at,
-    concentric_reference_radius_at,
-    corner_radius,
+    corner_radii,
     l_shape_stagger,
-    reference_anchored_radius,
     resolve_curve_radii,
-    resolve_curve_radius_at,
     reversed_offset,
 )
 
@@ -69,111 +64,6 @@ class TestReversedOffset:
     def test_zero_bundle(self):
         """Single line: offset and max are both 0."""
         assert reversed_offset(0.0, 0.0) == 0.0
-
-
-# ---------------------------------------------------------------------------
-# corner_radius
-# ---------------------------------------------------------------------------
-
-
-class TestCornerRadius:
-    """Test the unified corner radius primitive."""
-
-    def test_outside_uses_raw_offset(self):
-        assert (
-            corner_radius(3.0, 6.0, outside=True, base_radius=CURVE_RADIUS)
-            == CURVE_RADIUS + 3.0
-        )
-
-    def test_inside_uses_reversed_offset(self):
-        assert (
-            corner_radius(3.0, 6.0, outside=False, base_radius=CURVE_RADIUS)
-            == CURVE_RADIUS + 3.0
-        )
-        # Middle offset reverses to itself
-
-    def test_inside_endpoints(self):
-        # offset=0 (inner edge) reversed to max -> largest radius
-        assert (
-            corner_radius(0.0, 6.0, outside=False, base_radius=CURVE_RADIUS)
-            == CURVE_RADIUS + 6.0
-        )
-        # offset=max reversed to 0 -> base radius
-        assert (
-            corner_radius(6.0, 6.0, outside=False, base_radius=CURVE_RADIUS)
-            == CURVE_RADIUS
-        )
-
-    def test_outside_endpoints(self):
-        assert (
-            corner_radius(0.0, 6.0, outside=True, base_radius=CURVE_RADIUS)
-            == CURVE_RADIUS
-        )
-        assert (
-            corner_radius(6.0, 6.0, outside=True, base_radius=CURVE_RADIUS)
-            == CURVE_RADIUS + 6.0
-        )
-
-    def test_single_line(self):
-        assert (
-            corner_radius(0.0, 0.0, outside=True, base_radius=CURVE_RADIUS)
-            == CURVE_RADIUS
-        )
-        assert (
-            corner_radius(0.0, 0.0, outside=False, base_radius=CURVE_RADIUS)
-            == CURVE_RADIUS
-        )
-
-    def test_custom_base(self):
-        assert corner_radius(3.0, 6.0, outside=True, base_radius=5.0) == 8.0
-
-
-class TestReferenceAnchoredRadius:
-    """Reference-anchored concentric radius for the TOP-entry staircase.
-
-    Unlike ``corner_radius`` (innermost line at base, radii always >= base),
-    this anchors a *reference* line at base and offsets every other line by its
-    signed perpendicular displacement, so inside-of-turn lines fall below base.
-    """
-
-    def test_reference_line_is_base(self):
-        assert reference_anchored_radius(0.0, base_radius=CURVE_RADIUS) == CURVE_RADIUS
-
-    def test_outside_adds_offset(self):
-        assert (
-            reference_anchored_radius(3.0, base_radius=CURVE_RADIUS)
-            == CURVE_RADIUS + 3.0
-        )
-
-    def test_inside_goes_below_base(self):
-        assert (
-            reference_anchored_radius(-3.0, base_radius=CURVE_RADIUS)
-            == CURVE_RADIUS - 3.0
-        )
-
-    def test_custom_base(self):
-        assert reference_anchored_radius(-2.0, base_radius=5.0) == 3.0
-
-    def test_min_radius_floors_a_tight_jog(self):
-        # base - offset would be negative; the floor keeps it renderable.
-        assert reference_anchored_radius(-12.0, base_radius=10.0, min_radius=0.1) == 0.1
-
-    def test_min_radius_inactive_when_above_floor(self):
-        assert reference_anchored_radius(2.0, base_radius=10.0, min_radius=0.1) == 12.0
-
-    def test_concentricity_invariant(self):
-        # radius - signed_offset == base for every line: arcs share a centre.
-        base = CURVE_RADIUS
-        for so in (-6.0, -3.0, 0.0, 3.0, 6.0):
-            assert reference_anchored_radius(so, base) - so == pytest.approx(base)
-
-    def test_matches_offset_bundle_arithmetic(self):
-        # The four #484 offset-bundle radii (East lead, lead_sign=+1).
-        base = CURVE_RADIUS
-        for offset in (0.0, OFFSET_STEP, 2 * OFFSET_STEP):
-            assert reference_anchored_radius(-1.0 * offset, base) == base - offset
-            assert reference_anchored_radius(offset, base) == base + offset
-            assert reference_anchored_radius(-offset, base) == base - offset
 
 
 # ---------------------------------------------------------------------------
@@ -316,32 +206,9 @@ class TestResolveCurveRadii:
         for r_eff, r_des in zip(result, radii):
             assert r_eff == pytest.approx(r_des)
 
-    @pytest.mark.parametrize(
-        ("points", "radii", "default_radius"),
-        [
-            ([(0, 0), (5, 0), (5, 100)], [15.0], CURVE_RADIUS),
-            ([(0, 0), (100, 0), (106, 0), (106, 100)], [10.0, 10.0], 8.0),
-            ([(0, 0), (100, 0), (120, 0), (120, 100)], [5.0], 15.0),
-            (
-                [(0, 0), (50, 0), (50, 40), (80, 40), (80, 0), (100, 0)],
-                None,
-                12.0,
-            ),
-        ],
-    )
-    def test_single_corner_resolution_matches_vector(
-        self, points, radii, default_radius
-    ):
-        """Scalar and vector resolution share one segment-budget rule."""
-        resolved = resolve_curve_radii(points, radii, default_radius)
-        assert [
-            resolve_curve_radius_at(points, radii, i, default_radius)
-            for i in range(len(points) - 2)
-        ] == resolved
-
 
 # ---------------------------------------------------------------------------
-# concentric_corner_radius: the direction-driven nestable-corner routine
+# corner_radii: the one rule deciding every drawn radius
 # ---------------------------------------------------------------------------
 
 
@@ -363,105 +230,114 @@ def _arc_centre(
     return (corner[0] + r * ux, corner[1] + r * uy)
 
 
-class TestConcentricCornerRadius:
-    """The single direction-driven routine for nestable (wholesale-translated)
-    90-degree corners, used in every compass orientation."""
-
-    def test_reference_line_is_base(self):
-        for turn_in, turn_out in ALL_TURNS:
-            assert (
-                concentric_corner_radius(
-                    turn_in, turn_out, 0.0, base_radius=CURVE_RADIUS
-                )
-                == CURVE_RADIUS
-            )
-
-    def test_arcs_are_concentric_in_every_orientation(self):
-        # The concentric fan direction is turn-specific: translating each line's
-        # whole corner along ``(ux, uy) = turn_out - turn_in`` keeps every arc
-        # centre fixed.  The routine takes only the X displacement; verified in
-        # EVERY turn orientation against the independent centre.
-        base = CURVE_RADIUS
-        corner0 = (100.0, 100.0)
-        for turn_in, turn_out in ALL_TURNS:
-            ux = turn_out[0] - turn_in[0]
-            uy = turn_out[1] - turn_in[1]
-            centres = []
-            for k in range(4):
-                dx, dy = k * OFFSET_STEP * ux, k * OFFSET_STEP * uy
-                r = concentric_corner_radius(turn_in, turn_out, dx, base)
-                centre = _arc_centre(
-                    turn_in, turn_out, (corner0[0] + dx, corner0[1] + dy), r
-                )
-                centres.append(centre)
-            for c in centres[1:]:
-                assert c[0] == pytest.approx(centres[0][0])
-                assert c[1] == pytest.approx(centres[0][1])
-
-    def test_bundle_is_nested_step_spaced(self):
-        # Adjacent lines differ by exactly one offset step at every corner, so
-        # arcs nest and never cross (monotonic radii), in every orientation.
-        base = CURVE_RADIUS
-        for turn_in, turn_out in ALL_TURNS:
-            ux = turn_out[0] - turn_in[0]
-            radii = [
-                concentric_corner_radius(turn_in, turn_out, k * OFFSET_STEP * ux, base)
-                for k in range(4)
+def _l_bundle(
+    turn_in: tuple[float, float], turn_out: tuple[float, float], lanes: int
+) -> list[list[tuple[float, float]]]:
+    """*lanes* right-angle corners at (100, 100) translated wholesale inward."""
+    ux, uy = turn_out[0] - turn_in[0], turn_out[1] - turn_in[1]
+    bundle = []
+    for k in range(lanes):
+        cx, cy = 100.0 + k * OFFSET_STEP * ux, 100.0 + k * OFFSET_STEP * uy
+        bundle.append(
+            [
+                (cx - 60.0 * turn_in[0], cy - 60.0 * turn_in[1]),
+                (cx, cy),
+                (cx + 60.0 * turn_out[0], cy + 60.0 * turn_out[1]),
             ]
-            diffs = [abs(b - a) for a, b in zip(radii, radii[1:])]
-            for diff in diffs:
-                assert diff == pytest.approx(OFFSET_STEP)
-
-    def test_down_and_right_goes_through_one_routine(self):
-        # The user's litmus: a bundle turning between rightward and downward
-        # travel (either order) is sized by the SAME routine and is concentric.
-        base = CURVE_RADIUS
-        for turn_in, turn_out in ((RIGHT, DOWN), (DOWN, RIGHT)):
-            ux = turn_out[0] - turn_in[0]
-            r_inner = concentric_corner_radius(turn_in, turn_out, 0.0, base)
-            r_outer = concentric_corner_radius(
-                turn_in, turn_out, OFFSET_STEP * ux, base
-            )
-            assert r_inner == base
-            assert abs(r_outer - r_inner) == pytest.approx(OFFSET_STEP)
-
-    def test_radius_matches_both_axis_projections(self):
-        # For a concentric fan (whole corner translated along (ux, uy)) the
-        # X- and Y-axis radius derivations agree: base - dx*ux == base - dy*uy.
-        # The routine uses the X projection; this pins that they coincide.
-        base = CURVE_RADIUS
-        for turn_in, turn_out in ALL_TURNS:
-            ux = turn_out[0] - turn_in[0]
-            uy = turn_out[1] - turn_in[1]
-            dx, dy = 2 * OFFSET_STEP * ux, 2 * OFFSET_STEP * uy
-            r = concentric_corner_radius(turn_in, turn_out, dx, base)
-            assert r == pytest.approx(base - dx * ux)
-            assert r == pytest.approx(base - dy * uy)
-
-    def test_min_radius_floors_deep_inside_lines(self):
-        # An inside-of-turn line in a deep bundle can drive radius below zero.
-        base = CURVE_RADIUS
-        # DOWN->RIGHT: ux = +1, so positive dx subtracts -> can go negative.
-        r = concentric_corner_radius(DOWN, RIGHT, 100.0, base, min_radius=0.1)
-        assert r == 0.1
+        )
+    return bundle
 
 
-class TestConcentricReferenceRadius:
+class TestCornerRadii:
     @pytest.mark.parametrize("turn_in,turn_out", ALL_TURNS)
-    @pytest.mark.parametrize("dx", [-2 * OFFSET_STEP, 0.0, 2 * OFFSET_STEP])
-    def test_resolves_displaced_lane_to_requested_radius(
-        self,
-        turn_in: tuple[float, float],
-        turn_out: tuple[float, float],
-        dx: float,
+    def test_a_bundle_nests_concentrically_in_every_orientation(
+        self, turn_in: tuple[float, float], turn_out: tuple[float, float]
     ) -> None:
-        corner = (100.0, 100.0)
-        prev = (corner[0] - 50.0 * turn_in[0], corner[1] - 50.0 * turn_in[1])
-        nxt = (corner[0] + 50.0 * turn_out[0], corner[1] + 50.0 * turn_out[1])
-        lane_radius = CURVE_RADIUS + 3.0
+        bundle = _l_bundle(turn_in, turn_out, 3)
+        radii = corner_radii(bundle, ["a", "b", "c"], CURVE_RADIUS, OFFSET_STEP)
 
-        reference = concentric_reference_radius_at(prev, corner, nxt, dx, lane_radius)
+        assert [r[0] for r in radii] == [
+            CURVE_RADIUS + 2 * OFFSET_STEP,
+            CURVE_RADIUS + OFFSET_STEP,
+            CURVE_RADIUS,
+        ]
+        centres = {
+            tuple(round(c, 6) for c in _arc_centre(turn_in, turn_out, pts[1], r[0]))
+            for pts, r in zip(bundle, radii, strict=True)
+        }
+        assert len(centres) == 1
 
-        assert concentric_corner_radius_at(
-            prev, corner, nxt, dx, reference
-        ) == pytest.approx(lane_radius)
+    def test_lanes_spread_wider_than_the_pitch_stay_concentric(self) -> None:
+        bundle = _l_bundle(RIGHT, DOWN, 2)
+        far = [(x - 2 * OFFSET_STEP, y + 2 * OFFSET_STEP) for x, y in bundle[1]]
+        radii = corner_radii([bundle[0], far], ["a", "b"], CURVE_RADIUS, OFFSET_STEP)
+
+        assert radii == ((CURVE_RADIUS + 3 * OFFSET_STEP,), (CURVE_RADIUS,))
+        assert _arc_centre(RIGHT, DOWN, bundle[0][1], radii[0][0]) == pytest.approx(
+            _arc_centre(RIGHT, DOWN, far[1], radii[1][0])
+        )
+
+    def test_a_corner_turning_alone_and_a_straight_vertex_keep_the_base(self) -> None:
+        polylines = [
+            [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0)],
+            [(0.0, 300.0), (50.0, 300.0), (100.0, 300.0)],
+        ]
+        assert corner_radii(polylines, ["a", "b"], CURVE_RADIUS, OFFSET_STEP) == (
+            (CURVE_RADIUS,),
+            (CURVE_RADIUS,),
+        )
+
+    def test_corners_turning_opposite_ways_do_not_nest(self) -> None:
+        polylines = [
+            [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0)],
+            [(0.0, 4.0), (100.0, 4.0), (100.0, -100.0)],
+        ]
+        assert corner_radii(polylines, ["a", "b"], CURVE_RADIUS, OFFSET_STEP) == (
+            (CURVE_RADIUS,),
+            (CURVE_RADIUS,),
+        )
+
+    def test_one_lines_coincident_corners_draw_its_widest_radius(self) -> None:
+        """A line turning at one vertex on two routes draws one stroke there,
+        at the widest radius either route's corner asks for."""
+        nested, inner = _l_bundle(RIGHT, DOWN, 2)
+        fork = [nested[0], nested[1], (nested[1][0], nested[1][1] - 60.0)]
+        radii = corner_radii(
+            [nested, inner, fork], ["a", "b", "a"], CURVE_RADIUS, OFFSET_STEP
+        )
+
+        assert radii == (
+            (CURVE_RADIUS + OFFSET_STEP,),
+            (CURVE_RADIUS,),
+            (CURVE_RADIUS + OFFSET_STEP,),
+        )
+
+    def test_one_lines_coincident_corners_share_the_tightest_clamp(self) -> None:
+        roomy = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0)]
+        short = [(0.0, 0.0), (100.0, 0.0), (100.0, 6.0)]
+        radii = corner_radii([roomy, short], ["a", "a"], CURVE_RADIUS, OFFSET_STEP)
+
+        assert radii == ((6.0,), (6.0,))
+
+    def test_diagonal_bends_nest_one_pitch_per_lane(self) -> None:
+        outer = [(0.0, 0.0), (100.0, 0.0), (150.0, 50.0)]
+        inner = [(x, y + OFFSET_STEP) for x, y in outer]
+        radii = corner_radii([outer, inner], ["a", "b"], CURVE_RADIUS, OFFSET_STEP)
+
+        assert radii == ((CURVE_RADIUS + OFFSET_STEP,), (CURVE_RADIUS,))
+
+    def test_a_lone_diagonal_bend_keeps_the_base(self) -> None:
+        bend = [(0.0, 0.0), (100.0, 0.0), (150.0, 50.0)]
+        assert corner_radii([bend], ["a"], CURVE_RADIUS, OFFSET_STEP) == (
+            (CURVE_RADIUS,),
+        )
+
+    def test_radii_are_clamped_to_their_legs(self) -> None:
+        jog = [(0.0, 0.0), (100.0, 0.0), (100.0, 6.0), (200.0, 6.0)]
+        outer, inner = _l_bundle(RIGHT, DOWN, 2)
+        stub = [outer[0], outer[1], (outer[1][0], outer[1][1] + 5.0)]
+        radii = corner_radii([jog, stub, inner], ["a", "b", "c"], 10.0, OFFSET_STEP)
+
+        assert radii[0] == pytest.approx((3.0, 3.0))
+        assert radii[1] == (5.0,)
+        assert radii[2] == (10.0,)

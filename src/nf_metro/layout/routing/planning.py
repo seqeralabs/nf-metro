@@ -50,7 +50,6 @@ from nf_metro.layout.routing.member_geometry import (
     MemberGeometryExecution,
     build_member_geometry_execution,
     empty_member_geometry_execution,
-    settle_member_geometry_corner_cohorts,
 )
 from nf_metro.layout.routing.system_emission import (
     RouteSystemEmissionExecution,
@@ -213,7 +212,6 @@ def _with_settled_exit_turns(
 ) -> MemberGeometryExecution:
     """Apply each allocated source axis to the fully normalized member path."""
     from nf_metro.layout.routing.common import Direction, RoutedPath
-    from nf_metro.layout.routing.exit_turns import planned_exit_turn_corner_offsets
     from nf_metro.layout.routing.normalize import _reseat_concentric_flanking
 
     plans = []
@@ -225,42 +223,10 @@ def _with_settled_exit_turns(
         if plan.member_id not in pending_member_ids or settled is None or rank is None:
             plans.append(plan)
             continue
-        if plan.curve_radii is None or ctx.exit_turns is None:
-            raise RuntimeError(
-                f"settled exit turn {plan.id} has no explicit corner geometry"
-            )
-        membership = ctx.exit_turns.membership_for_edge(plan.edge)
-        if membership is None:
-            raise RuntimeError(f"settled exit turn {plan.id} lost its plan membership")
-        corner_offsets = planned_exit_turn_corner_offsets(membership)
-        if corner_offsets is None:
-            raise RuntimeError(
-                f"settled exit turn {plan.id} has no standard corner offsets"
-            )
-        curve_radii = list(plan.curve_radii)
         route = RoutedPath(
             ctx.edge_by_key[(plan.edge.source, plan.edge.target, plan.edge.line_id)],
             plan.edge.line_id,
             list(plan.points),
-            curve_radii=curve_radii,
-            concentric_corner_offsets_by_segment=dict(
-                plan.concentric_corner_offsets_by_segment
-            ),
-            concentric_corner_bases_by_segment=dict(
-                plan.concentric_corner_bases_by_segment
-            ),
-        )
-        existing_offsets = route.concentric_corner_offsets_by_segment.get(rank)
-        existing_bases = route.concentric_corner_bases_by_segment.get(rank)
-        offset_out = (
-            existing_offsets[1]
-            if existing_offsets is not None and existing_offsets[1] is not None
-            else 0.0
-        )
-        base_radius_out = (
-            existing_bases[1]
-            if existing_bases is not None and existing_bases[1] is not None
-            else (curve_radii[rank] if rank < len(curve_radii) else ctx.curve_radius)
         )
         axis = 0 if settled.run_direction in {Direction.R, Direction.L} else 1
         lead = list(route.points[rank - 1])
@@ -271,10 +237,6 @@ def _with_settled_exit_turns(
             rank,
             settled.axis_coordinate,
             axis=axis,
-            offset_in=corner_offsets[0],
-            offset_out=offset_out,
-            base_radius=ctx.curve_radius,
-            base_radius_out=base_radius_out,
         )
         points = route.points
         gap_channels = tuple(
@@ -289,34 +251,15 @@ def _with_settled_exit_turns(
             replace(
                 plan,
                 points=tuple(points),
-                curve_radii=tuple(curve_radii),
                 gap_channels=gap_channels,
-                concentric_corner_offsets_by_segment=tuple(
-                    sorted(route.concentric_corner_offsets_by_segment.items())
-                ),
-                concentric_corner_bases_by_segment=tuple(
-                    sorted(route.concentric_corner_bases_by_segment.items())
-                ),
             )
         )
     frozen_plans = tuple(plans)
-    semantic_corner_templates = dict(execution._semantic_corner_templates)
-    semantic_corner_templates.update(
-        {
-            plan.edge: (
-                plan.curve_radii,
-                plan.concentric_corner_offsets_by_segment,
-                plan.concentric_corner_bases_by_segment,
-            )
-            for plan in frozen_plans
-        }
-    )
     return MemberGeometryExecution(
         frozen_plans,
         execution.failure_reasons,
         MappingProxyType({plan.edge: plan for plan in frozen_plans}),
         allocation.settled_exit_turns,
-        MappingProxyType(semantic_corner_templates),
         execution.clearance_requirements,
         execution.corridor_cohorts,
     )
@@ -619,12 +562,6 @@ def prepare_route_system_planning(
     )
     _assert_grants_survive_settlement(granted_trunks, convergences)
     ctx.convergences = convergences.query
-    member_geometry = settle_member_geometry_corner_cohorts(
-        member_geometry,
-        scaffold,
-        family_by_edge,
-        ctx,
-    )
     route_systems = build_route_system_emission_execution(
         scaffold,
         exit_turn_plans=exit_turns.plans,

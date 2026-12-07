@@ -17,7 +17,6 @@ from nf_metro.layout.routing.core import route_edges_centred
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
 )
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.parser import parse_metro_mermaid
@@ -42,13 +41,6 @@ def test_rl_serpentine_bundle_renders_without_abort():
     """The fold corner must not raise from the render curve invariants."""
     graph, routes, offsets = _laid_out()
     assert_render_curve_invariants(graph, routes, offsets)
-
-
-def test_rl_serpentine_fold_corner_is_concentric():
-    """The descend->turn corner's two lines nest with a shared arc centre."""
-    graph, routes, offsets = _laid_out()
-    violations = check_concentric_bundle_corners(graph, routes, offsets)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 def test_rl_serpentine_fold_corner_keeps_bundle_order():

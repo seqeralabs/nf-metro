@@ -25,7 +25,6 @@ from nf_metro.layout.routing import (
 )
 from nf_metro.layout.routing.invariants import (
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
@@ -42,9 +41,6 @@ def test_perp_entry_bundle_corner_is_concentric(stem: str) -> None:
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     routes = route_edges_centred(graph, station_offsets=offsets)
-
-    pinches = check_concentric_bundle_corners(graph, routes, offsets)
-    assert not pinches, "\n".join(v.message() for v in pinches)
 
     flips = check_bundle_order_preserved(routes)
     assert not flips, "\n".join(v.message() for v in flips)

@@ -237,17 +237,12 @@ def _route_single_corner(
     line_ids: list[str],
     source_offset: Callable[[str], float],
     target_offset: Callable[[str], float],
-    *,
-    min_radius: float | None = None,
 ) -> RoutedPath | None:
     """Fan a one-corner TB bundle along *centerline* and return *edge*'s route.
 
     The shape turns a single 90-degree corner: lines fan by ``source_offset`` on
     the first (approach/drop) leg and by ``target_offset`` on the leg into the
-    port or station.  Routed through :func:`build_tapered_bundle` so the corner
-    anchors on the bundle's innermost-of-turn line -- no caller-supplied radius
-    sign, no arc below the floor.  Each member is routed alone with the full
-    bundle declared as ``bundle_offsets``.
+    port or station.
     """
     routes = build_tapered_bundle(
         [
@@ -260,9 +255,6 @@ def _route_single_corner(
         ],
         centerline,
         transition_leg=1,
-        base_radius=ctx.curve_radius,
-        min_radius=min_radius,
-        bundle_offsets=[(source_offset(lid), target_offset(lid)) for lid in line_ids],
         is_inter_section=False,
         normalize_exempt=False,
     )
@@ -1127,7 +1119,6 @@ def _route_perp_entry_from_corridor(
         line_ids,
         source_offset,
         target_offset,
-        min_radius=COORD_TOLERANCE,
     )
 
 

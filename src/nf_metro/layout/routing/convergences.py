@@ -6085,21 +6085,8 @@ def _seat_planned_run(
     rank: int,
     planned: tuple[tuple[float, float], tuple[float, float]],
     graph: MetroGraph,
-    offset_in: float,
-    offset_out: float,
 ) -> None:
     """Move ``route.points[rank] -> [rank + 1]`` onto the coordinate *planned* names."""
-    base_radius_in = active_curve_radius()
-    base_radius_out = active_curve_radius()
-    owned_offsets = route.concentric_corner_offsets_by_segment.get(rank)
-    owned_bases = route.concentric_corner_bases_by_segment.get(rank)
-    if owned_offsets is not None and owned_bases is not None:
-        if owned_offsets[0] is not None and owned_bases[0] is not None:
-            offset_in = owned_offsets[0]
-            base_radius_in = owned_bases[0]
-        if owned_offsets[1] is not None and owned_bases[1] is not None:
-            offset_out = owned_offsets[1]
-            base_radius_out = owned_bases[1]
     horizontal = abs(planned[0][1] - planned[1][1]) <= COORD_TOLERANCE
     coordinate = planned[0][1] if horizontal else planned[0][0]
     start, end = route.points[rank : rank + 2]
@@ -6110,10 +6097,6 @@ def _seat_planned_run(
             route,
             rank,
             coordinate,
-            offset_in=offset_in,
-            offset_out=offset_out,
-            base_radius=base_radius_in,
-            base_radius_out=base_radius_out,
         )
         return
     from nf_metro.layout.routing.normalize import (
@@ -6131,21 +6114,13 @@ def _seat_planned_run(
         down=end[1] > start[1],
     )
     _reconcile_moved_gap_slot(channel, coordinate, graph)
-    _set_vchannel_x(
-        channel,
-        coordinate,
-        offset_in,
-        offset_out=offset_out,
-        base_radius=base_radius_in,
-        base_radius_out=base_radius_out,
-    )
+    _set_vchannel_x(channel, coordinate)
 
 
 def _seat_route_on_trunk_flanks(
     route: RoutedPath,
     axis: ConvergenceTrunkAxis,
     graph: MetroGraph,
-    lane_offset: float,
 ) -> None:
     """Seat a trunk member's emitted runs on the trunk geometry its plan owns.
 
@@ -6155,29 +6130,15 @@ def _seat_route_on_trunk_flanks(
     from the others, so identifying any of them by the coordinates it had before
     the plan seated the rest would find a different run or none at all.
 
-    The central run is seated first and carries no lane displacement, because it
-    is the lane.  A flank is seated when the plan names a column its emitted run
-    is not on, and the seat nests that flank's corners inside the lane band --
-    the displacement a template drawing one member alone could not know.
-
-    The lane band spans only the lines converging here, so a flank already on the
-    column the plan names is left alone rather than re-derived from it: its
-    corners carry the radii the bundle builder sized against every line the flank
-    physically travels with, including co-travellers belonging to other systems,
-    and a lane band of one would flatten those to the base radius.
+    The central run is seated first; a flank is seated when the plan names a
+    column its emitted run is not on.
     """
     segments = _trunk_segments(axis)
-    source_offset = (
-        lane_offset if axis.direction in {Direction.R, Direction.D} else -lane_offset
-    )
     rank = _emitted_trunk_run_rank(route, axis)
     across = 1 if axis.axis is DemandAxis.X else 0
     if abs(route.points[rank][across] - axis.coordinate) > COORD_TOLERANCE:
-        _seat_planned_run(route, rank, segments[0], graph, 0.0, 0.0)
-    for flank_rank, flank, offsets in (
-        (rank - 1, segments[1], (source_offset, 0.0)),
-        (rank + 1, segments[3], (0.0, -source_offset)),
-    ):
+        _seat_planned_run(route, rank, segments[0], graph)
+    for flank_rank, flank in ((rank - 1, segments[1]), (rank + 1, segments[3])):
         if _points_coincide(*flank):
             continue
         if not 0 <= flank_rank < len(route.points) - 1:
@@ -6190,7 +6151,7 @@ def _seat_route_on_trunk_flanks(
             for actual, expected in zip(emitted, flank, strict=True)
         ):
             continue
-        _seat_planned_run(route, flank_rank, flank, graph, *offsets)
+        _seat_planned_run(route, flank_rank, flank, graph)
 
 
 def _assert_landing_geometry(
@@ -6310,14 +6271,7 @@ def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
             _bake_route(route, ctx)
             _connect_route_endpoint(route, landing.join_point)
         assert plan.trunk_axis is not None
-        lane_rank = plan.lane_order.index(route.line_id)
-        lane_offset = (len(plan.lane_order) - lane_rank - 1) * ctx.offset_step
-        _seat_route_on_trunk_flanks(
-            route,
-            plan.trunk_axis,
-            ctx.graph,
-            lane_offset,
-        )
+        _seat_route_on_trunk_flanks(route, plan.trunk_axis, ctx.graph)
         route.convergence_owned_segment_ranks = ordered_unique(
             _trunk_segment_ranks(route, plan.trunk_axis)
             + (() if opening_rank is None else (opening_rank,))

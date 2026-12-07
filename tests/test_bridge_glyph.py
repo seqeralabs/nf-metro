@@ -22,10 +22,11 @@ from pathlib import Path
 import drawsvg as draw
 import pytest
 
-from nf_metro.layout.constants import CURVE_RADIUS
+from nf_metro.layout.constants import CURVE_RADIUS, OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import RoutedPath, compute_station_offsets, route_edges
 from nf_metro.layout.routing.common import Direction, SourceTurnout
+from nf_metro.layout.routing.corners import corner_radii
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import Edge, MetroGraph
 from nf_metro.render.bridges import (
@@ -77,6 +78,12 @@ FIXTURES_WITHOUT_CROSSINGS = [
 ]
 
 
+def _radii(routes, polylines):
+    return corner_radii(
+        polylines, [route.line_id for route in routes], CURVE_RADIUS, OFFSET_STEP
+    )
+
+
 def _bridges(path: Path):
     """Return (graph, routes, polylines, bridges) for a fixture."""
     graph = parse_metro_mermaid(path.read_text())
@@ -87,7 +94,13 @@ def _bridges(path: Path):
     line_priority = {lid: i for i, lid in enumerate(graph.lines)}
     routes = sorted(routes, key=lambda r: -line_priority.get(r.line_id, -1))
     polylines = [apply_route_offsets(r, offsets) for r in routes]
-    bridges = compute_bridges(graph, routes, polylines, curve_radius=CURVE_RADIUS)
+    bridges = compute_bridges(
+        graph,
+        routes,
+        polylines,
+        curve_radius=CURVE_RADIUS,
+        curve_radii=_radii(routes, polylines),
+    )
     return graph, routes, polylines, bridges
 
 
@@ -147,7 +160,6 @@ def test_seed72_straight_endpoint_bridges_keep_the_full_gap() -> None:
     geometry_and_ownership = tuple(
         (
             tuple(route.points),
-            route.curve_radii,
             route.route_system_id,
             route.emission_member_id,
             route.route_plan_ids,
@@ -157,14 +169,19 @@ def test_seed72_straight_endpoint_bridges_keep_the_full_gap() -> None:
     )
     decision_fingerprint = _route_decision_fingerprint(routes)
 
-    bridges = compute_bridges(graph, routes, polylines, curve_radius=CURVE_RADIUS)
+    bridges = compute_bridges(
+        graph,
+        routes,
+        polylines,
+        curve_radius=CURVE_RADIUS,
+        curve_radii=_radii(routes, polylines),
+    )
 
     assert _route_decision_fingerprint(routes) == decision_fingerprint
     assert (
         tuple(
             (
                 tuple(route.points),
-                route.curve_radii,
                 route.route_system_id,
                 route.emission_member_id,
                 route.route_plan_ids,
@@ -198,21 +215,26 @@ def test_seed72_straight_endpoint_bridges_keep_the_full_gap() -> None:
 
 def test_straight_run_start_keeps_the_full_gap_against_a_clamped_corner() -> None:
     """``lower``'s approach run leaves the s3 exit port (617 -> 653 at y=502)
-    and is crossed by two descents, at x=637 and x=641.  Its right end is a
-    smoothed corner, whose clearance stops the gap at 637; its left end is the
-    exit port, a straight run start that imposes no clearance, so the gap keeps
-    the full BRIDGE_GAP_HALF below the leftmost descent rather than being
+    and is crossed by two descents, at x=637 and x=641.  Drawn at the outer-lane
+    radius, its right end's corner clearance stops the gap at 637; its left end
+    is the exit port, a straight run start that imposes no clearance, so the gap
+    keeps the full BRIDGE_GAP_HALF below the leftmost descent rather than being
     pulled in to match the clamped side."""
-    _graph, routes, polylines, bridges = _bridges(
+    graph, routes, polylines, _bridges_drawn = _bridges(
         TOPOLOGIES_DIR / "same_destination_vertical_convergence.mmd"
     )
-    route, points = next(
-        (route, points)
-        for route, points in zip(routes, polylines, strict=True)
+    index, route, points = next(
+        (index, route, points)
+        for index, (route, points) in enumerate(zip(routes, polylines, strict=True))
         if route.edge.source == "s3__exit_right"
         and route.edge.target == "target__entry_left"
     )
     assert points[:2] == [(617.0, 502.0), (653.0, 502.0)]
+    radii = list(_radii(routes, polylines))
+    radii[index] = (CURVE_RADIUS + OFFSET_STEP,) * len(radii[index])
+    bridges = compute_bridges(
+        graph, routes, polylines, curve_radius=CURVE_RADIUS, curve_radii=radii
+    )
     assert bridges[id(route)] == [
         BridgeBreak(
             seg_index=0,
@@ -255,19 +277,16 @@ def test_bridge_gap_cannot_cut_a_materialized_source_turnout() -> None:
             "continuing",
             Direction.R,
             Direction.D,
-            14.0,
+            CURVE_RADIUS,
         ),
     )
-    points, radii, _shifts = materialize_source_turnout_paths(
-        [route],
-        [route.points],
-        default_radius=CURVE_RADIUS,
-    )
+    points, _shifts = materialize_source_turnout_paths([route], [route.points])
+    radii = _radii([route], points)
 
     assert (
         _segment_containing(
             points[0],
-            ((100.0, 14.0), (100.0, 16.0)),
+            ((100.0, CURVE_RADIUS), (100.0, CURVE_RADIUS + 2.0)),
             CURVE_RADIUS,
             radii[0],
         )
@@ -303,17 +322,17 @@ def test_terminal_source_turnout_clips_incoming_member_at_tangent() -> None:
         ),
     )
 
-    points, radii, shifts = materialize_source_turnout_paths(
+    points, shifts = materialize_source_turnout_paths(
         [incoming, outgoing],
         [incoming.points, outgoing.points],
-        default_radius=CURVE_RADIUS,
     )
+    radii = _radii([incoming, outgoing], points)
 
     assert points == [
         [(80.0, 0.0), (90.0, 0.0)],
         [(90.0, 0.0), (100.0, 0.0), (100.0, 100.0)],
     ]
-    assert radii == [None, [CURVE_RADIUS]]
+    assert radii == ((), (CURVE_RADIUS,))
     assert shifts == [0, 1]
 
 
@@ -339,18 +358,18 @@ def test_terminal_source_turnouts_sharing_an_incoming_member_clip_once() -> None
         for target in ("first", "second")
     ]
 
-    points, radii, shifts = materialize_source_turnout_paths(
+    points, shifts = materialize_source_turnout_paths(
         [incoming, *outgoing],
         [incoming.points, *(route.points for route in outgoing)],
-        default_radius=CURVE_RADIUS,
     )
+    radii = _radii([incoming, *outgoing], points)
 
     assert points[0] == [(80.0, 0.0), (90.0, 0.0)]
     assert points[1:] == [
         [(90.0, 0.0), (100.0, 0.0), (100.0, 100.0)],
         [(90.0, 0.0), (100.0, 0.0), (100.0, 100.0)],
     ]
-    assert radii == [None, [CURVE_RADIUS], [CURVE_RADIUS]]
+    assert radii == ((), (CURVE_RADIUS,), (CURVE_RADIUS,))
     assert shifts == [0, 1, 1]
 
 
@@ -424,9 +443,8 @@ graph LR
         ),
     )
     drawing = draw.Drawing(200, 200)
-    polylines, radii, _shifts = materialize_source_turnout_paths(
-        [route], [route.points], default_radius=CURVE_RADIUS
-    )
+    polylines, _shifts = materialize_source_turnout_paths([route], [route.points])
+    radii = _radii([route], polylines)
 
     _render_edges(
         drawing,

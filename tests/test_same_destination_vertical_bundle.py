@@ -20,7 +20,6 @@ from nf_metro.layout.routing import common as routing_common
 from nf_metro.layout.routing import compute_station_offsets, normalize, route_edges
 from nf_metro.layout.routing import invariants as routing_invariants
 from nf_metro.layout.routing.common import OffsetRegime, RoutedPath
-from nf_metro.layout.routing.corners import resolve_curve_radii
 from nf_metro.layout.routing.reserved_bands import ReservedCorridors
 from nf_metro.parser.model import (
     Edge,
@@ -45,22 +44,28 @@ def _seed_routes():
         warnings.simplefilter("ignore")
         graph = prepare_graph(SEED_72.read_text(), source_dir=str(SEED_72.parent))
         observed = build_observed_render_plan(graph, resolve_theme(graph))
-    return graph, {
-        (route.edge.source, route.edge.target, route.line_id): route
-        for route in observed.plan.routes
-    }
+    plan = observed.plan
+    keys = [
+        (route.edge.source, route.edge.target, route.line_id) for route in plan.routes
+    ]
+    return (
+        graph,
+        dict(zip(keys, plan.routes, strict=True)),
+        dict(zip(keys, plan.route_curve_radii, strict=True)),
+    )
 
 
-def _arc_centre(route: RoutedPath, radius_index: int) -> tuple[float, float]:
-    radii = resolve_curve_radii(route.points, route.curve_radii)
-    x, y = route.points[radius_index + 1]
-    return x + radii[radius_index], y + radii[radius_index]
+def _arc_centre(route, radii: tuple[float, ...], index: int) -> tuple[float, float]:
+    x, y = route.points[index + 1]
+    return x + radii[index], y + radii[index]
 
 
 def test_seed_72_bundles_same_destination_verticals_at_four_pixel_pitch() -> None:
-    _graph, routes = _seed_routes()
-    purple = routes[("__junction_s0__exit_right", "s4__entry_left", "l6")]
-    blue = routes[("s3__exit_right", "s4__entry_left", "l0")]
+    _graph, routes, radii = _seed_routes()
+    purple_key = ("__junction_s0__exit_right", "s4__entry_left", "l6")
+    blue_key = ("s3__exit_right", "s4__entry_left", "l0")
+    purple, blue = routes[purple_key], routes[blue_key]
+    purple_radii, blue_radii = radii[purple_key], radii[blue_key]
     nearby = routes[("__junction_s0__exit_right", "s7__entry_right", "l0")]
 
     assert purple.points == (
@@ -71,29 +76,29 @@ def test_seed_72_bundles_same_destination_verticals_at_four_pixel_pitch() -> Non
         (564.0, 120.0),
         (662.0, 120.0),
     )
-    assert purple.curve_radii == (18.0, 10.0, 10.0, 14.0)
+    assert purple_radii == (18.0, 10.0, 10.0, 14.0)
     assert blue.points == (
         (530.0, 506.0),
         (568.0, 506.0),
         (568.0, 124.0),
         (662.0, 124.0),
     )
-    assert blue.curve_radii == (14.0, 10.0)
+    assert blue_radii == (10.0, 10.0)
     assert blue.points[1][0] - purple.points[3][0] == 4.0
     purple_straight = (
-        purple.points[4][1] + purple.curve_radii[3],
-        purple.points[3][1] - purple.curve_radii[2],
+        purple.points[4][1] + purple_radii[3],
+        purple.points[3][1] - purple_radii[2],
     )
     blue_straight = (
-        blue.points[2][1] + blue.curve_radii[1],
-        blue.points[1][1] - blue.curve_radii[0],
+        blue.points[2][1] + blue_radii[1],
+        blue.points[1][1] - blue_radii[0],
     )
     assert (
         max(purple_straight[0], blue_straight[0]),
         min(purple_straight[1], blue_straight[1]),
     ) == (134.0, 186.0)
-    assert _arc_centre(purple, 3) == pytest.approx((578.0, 134.0))
-    assert _arc_centre(blue, 1) == pytest.approx((578.0, 134.0))
+    assert _arc_centre(purple, purple_radii, 3) == pytest.approx((578.0, 134.0))
+    assert _arc_centre(blue, blue_radii, 1) == pytest.approx((578.0, 134.0))
     assert nearby.points[3][0] == 546.0
 
 
@@ -203,7 +208,6 @@ def _synthetic(
                 (lead_end, 100.0),
             ],
             is_inter_section=True,
-            curve_radii=[7.0, 11.0],
         ),
         RoutedPath(
             edge=graph.edges[1],
@@ -215,7 +219,6 @@ def _synthetic(
                 (lead_end, 104.0),
             ],
             is_inter_section=True,
-            curve_radii=[13.0, 17.0],
         ),
     ]
     if crossing_blocker or preexisting_blocker:
@@ -258,7 +261,6 @@ def test_same_target_vertical_bundle_has_mirror_parity(
     side: PortSide, vertical_sign: int
 ) -> None:
     _graph, routes, ctx = _synthetic(side, vertical_sign)
-    before_radii = [list(route.curve_radii or []) for route in routes]
 
     normalize._settle_same_destination_approach_bundles(routes, ctx)
 
@@ -275,7 +277,6 @@ def test_same_target_vertical_bundle_has_mirror_parity(
     assert {
         line_id: route.points[1][0] for line_id, route in by_line.items()
     } == expected
-    assert [route.curve_radii for route in routes] == before_radii
 
 
 @pytest.mark.parametrize(
@@ -316,10 +317,7 @@ def test_same_target_vertical_bundle_is_idempotent_across_freeze_calls() -> None
     _graph, routes, ctx = _synthetic(PortSide.LEFT, -1)
 
     normalize._settle_same_destination_approach_bundles(routes, ctx)
-    settled = [
-        (copy.deepcopy(route.points), copy.deepcopy(route.curve_radii))
-        for route in routes
-    ]
+    settled = [copy.deepcopy(route.points) for route in routes]
     normalize._settle_same_destination_approach_bundles(routes, ctx)
     normalize._settle_same_destination_approach_bundles(
         routes, ctx, movable_route_ids=frozenset(id(route) for route in routes)
@@ -328,7 +326,7 @@ def test_same_target_vertical_bundle_is_idempotent_across_freeze_calls() -> None
         route.route_system_owned_segment_ranks = (1,)
     normalize._settle_same_destination_approach_bundles(routes, ctx)
 
-    assert [(route.points, route.curve_radii) for route in routes] == settled
+    assert [route.points for route in routes] == settled
 
 
 def _proposal_inputs(graph, routes, ctx):
@@ -348,7 +346,6 @@ def _route_geometry_state(routes):
         (
             tuple(route.points),
             tuple(route.gap_slots),
-            tuple(route.curve_radii or ()),
         )
         for route in routes
     )
@@ -467,7 +464,7 @@ def test_same_target_vertical_bundle_guard_is_fail_loud_and_non_vacuous() -> Non
 
 
 def test_same_target_vertical_bundle_guard_catches_seed_72_prefix() -> None:
-    graph, routes = _seed_routes()
+    graph, routes, _radii = _seed_routes()
     observed_purple = routes[("__junction_s0__exit_right", "s4__entry_left", "l6")]
     observed_blue = routes[("s3__exit_right", "s4__entry_left", "l0")]
     purple = RoutedPath(
@@ -475,14 +472,12 @@ def test_same_target_vertical_bundle_guard_catches_seed_72_prefix() -> None:
         line_id="l6",
         points=list(observed_purple.points),
         is_inter_section=True,
-        curve_radii=list(observed_purple.curve_radii),
     )
     blue = RoutedPath(
         edge=Edge("s3__exit_right", "s4__entry_left", "l0"),
         line_id="l0",
         points=list(observed_blue.points),
         is_inter_section=True,
-        curve_radii=list(observed_blue.curve_radii),
     )
     purple.points[3] = (558.0, purple.points[3][1])
     purple.points[4] = (558.0, purple.points[4][1])

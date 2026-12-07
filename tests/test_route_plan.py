@@ -348,7 +348,6 @@ def test_whole_graph_rail_routes_bind_through_the_final_route_set() -> None:
         member.connector_ids,
         RouteFamilyId.RAIL_INTER_SECTION,
         tuple(route.points),
-        None if route.curve_radii is None else tuple(route.curve_radii),
         route.offset_regime,
         route.normalize_exempt,
         tuple(route.gap_slots),

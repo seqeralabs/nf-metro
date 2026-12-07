@@ -272,7 +272,7 @@ class RouteMemberGapChannel:
 class RouteMemberGeometryPlan:
     """Pre-normalization template with immutable declared channel ownership.
 
-    ``points`` and ``curve_radii`` seed production emission. Downstream global
+    ``points`` seed production emission. Downstream global
     normalization may adjust geometry outside :attr:`owned_segment_ranks`.
     ``gap_channels`` are the exact geometry this plan owns through those passes.
     """
@@ -284,18 +284,11 @@ class RouteMemberGeometryPlan:
     connector_ids: tuple[ConnectorId, ...]
     family_id: RouteFamilyId
     points: tuple[tuple[float, float], ...]
-    curve_radii: tuple[float, ...] | None
     offset_regime: OffsetRegime
     normalize_exempt: bool
     gap_slots: tuple[GapSlot, ...]
     trunk_slot: TrunkSlot | None
     gap_channels: tuple[RouteMemberGapChannel, ...]
-    concentric_corner_offsets_by_segment: tuple[
-        tuple[int, tuple[float | None, float | None]], ...
-    ] = ()
-    concentric_corner_bases_by_segment: tuple[
-        tuple[int, tuple[float | None, float | None]], ...
-    ] = ()
     exit_turn_plan_id: ExitTurnPlanId | None = None
     exit_turn_member_id: EmissionMemberId | None = None
     exit_turn_family_id: str | None = None

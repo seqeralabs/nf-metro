@@ -74,13 +74,12 @@ _BUILD_GALLERY_SCRIPT = ROOT / "scripts" / "build_gallery.py"
 
 
 def _compile(ledger, targets, **kwargs):  # type: ignore[no-untyped-def]
-    """Compile routes the test holds itself: no corner sizing, each route its
-    own live route, no lane regions read."""
+    """Compile routes the test holds itself: each route its own live route, no
+    lane regions read."""
     return cci.compile_corridor_cohort_plan(
         ledger,
         targets,
         **{
-            "corner_sizer": lambda _patched: (),
             "live_route": lambda route: route,
             "lane_region": lambda *_args: None,
             **kwargs,
@@ -452,31 +451,6 @@ def test_final_fingerprint_dataclass_field_coverage_is_explicit() -> None:
     }
 
 
-def test_materialized_turnout_radius_mutation_after_cohort_final_is_rejected(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    real_guard = svg._assert_final_canvas_read_only_guards
-
-    def mutate_after_guard(graph, station_offsets, routes, route_plan, final_canvas):
-        real_guard(graph, station_offsets, routes, route_plan, final_canvas)
-        route_index = next(
-            index
-            for index, route in enumerate(routes)
-            if route.source_turnout is not None
-            and final_canvas.route_curve_radii[index]
-        )
-        radii = final_canvas.route_curve_radii[route_index]
-        assert isinstance(radii, list)
-        radii[0] += 1.0
-
-    monkeypatch.setattr(
-        svg, "_assert_final_canvas_read_only_guards", mutate_after_guard
-    )
-
-    with pytest.raises(ValueError, match="geometry changed after cohort-final"):
-        _render("examples/topologies/same_destination_short_overlap.mmd")
-
-
 def test_graph_title_mutation_after_cohort_final_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -634,7 +608,7 @@ def test_final_fingerprint_uses_qualified_type_ids_and_rejects_objects() -> None
 @pytest.mark.parametrize(
     "mutation",
     (
-        "route-map",
+        "gap-slots",
         "trunk-slot",
         "edge-line",
         "reservations",
@@ -653,8 +627,10 @@ def test_post_final_route_and_ledger_mutations_are_rejected(
     def mutate_after_guard(graph, station_offsets, routes, route_plan, final_canvas):
         real_guard(graph, station_offsets, routes, route_plan, final_canvas)
         route = routes[0]
-        if mutation == "route-map":
-            route.concentric_corner_offsets_by_segment[999] = (1.0, 2.0)
+        if mutation == "gap-slots":
+            route.gap_slots.clear() if route.gap_slots else route.gap_slots.append(
+                "mutated"
+            )
         elif mutation == "trunk-slot":
             route.trunk_slot = None if route.trunk_slot is not None else "mutated"
         elif mutation == "edge-line":
@@ -1237,14 +1213,11 @@ def _mutable_route(
         edge=SimpleNamespace(source=source, target=target),
         line_id=line_id,
         points=points,
-        curve_radii=None,
         route_system_owned_segment_ranks=(),
         convergence_owned_segment_ranks=(),
         fan_route_emitter=None,
         exit_turn_axis_id=None,
         exit_turn_segment_rank=None,
-        concentric_corner_offsets_by_segment={},
-        concentric_corner_bases_by_segment={},
         source_turnout=None,
     )
 
@@ -2739,9 +2712,9 @@ def test_member_geometry_emission_rejects_a_moved_owned_point(
 ) -> None:
     """A pass that moves a plan-owned segment after emission fails the emission check.
 
-    The plan owns the segment's points as much as its gap channels and corner
-    radii, so translating an owned segment that is no gap channel, with its
-    radii untouched, is a second owner deciding a planned coordinate.
+    The plan owns the segment's points as much as its gap channels, so
+    translating an owned segment that is no gap channel is a second owner
+    deciding a planned coordinate.
     """
     observed: list[tuple[list, object]] = []
     real_validate = member_geometry_routing.validate_member_geometry_emission

@@ -159,13 +159,6 @@
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_size_concentric_cohorts",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
         "callee": "_separate_declared_opposing_gap_bundles",
         "removed_by": "7go-2a",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
@@ -203,13 +196,6 @@
         "site": "routing/core.py:_route_edges_in_context",
         "callee": "_stagger_convergent_distinct_lines",
         "removed_by": "7go-2a",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_unify_coincident_corner_radii",
-        "removed_by": "A4 (mirrored passes)",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
       },
       {
@@ -309,20 +295,6 @@
       },
       {
         "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:_size_patched_corners",
-        "callee": "_size_concentric_cohorts",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:_size_patched_corners",
-        "callee": "_unify_coincident_corner_radii",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_bundle_divergent_distinct_traverses",
         "removed_by": "A4 (mirrored passes)",
@@ -387,13 +359,6 @@
       {
         "rule": "later-pass-read",
         "site": "routing/member_geometry.py:build_member_geometry_execution",
-        "callee": "_size_concentric_cohorts",
-        "removed_by": "A4 (mirrored passes)",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_separate_fused_cotravelling_runs",
         "removed_by": "A4 (mirrored passes)",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
@@ -424,13 +389,6 @@
         "site": "routing/member_geometry.py:build_member_geometry_execution",
         "callee": "_coincide_same_line_tracks",
         "removed_by": "7go-2a",
-        "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
-      },
-      {
-        "rule": "later-pass-read",
-        "site": "routing/member_geometry.py:settle_member_geometry_corner_cohorts",
-        "callee": "_unify_coincident_corner_radii",
-        "removed_by": "A4 (mirrored passes)",
         "replacement": "the plan states the final route coordinates; planning does not run emission passes on copies of the routes to learn them"
       },
       {
@@ -498,10 +456,8 @@
       "_separate_fused_cotravelling_runs",
       "_separate_opposing_inter_row_trunks",
       "_settle_same_destination_approach_bundles",
-      "_size_concentric_cohorts",
       "_spread_diagonal_bundles",
-      "_stagger_convergent_distinct_lines",
-      "_unify_coincident_corner_radii"
+      "_stagger_convergent_distinct_lines"
     ],
     "pinned_nested_passes": [
       "_bundle_same_destination_tails"

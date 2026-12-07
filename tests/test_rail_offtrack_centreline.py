@@ -33,7 +33,10 @@ from nf_metro.layout.routing import (
     compute_station_offsets,
     route_edges,
 )
-from nf_metro.layout.routing.invariants import assert_render_curve_invariants
+from nf_metro.layout.routing.invariants import (
+    assert_render_curve_invariants,
+    drawn_corner_radii,
+)
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -82,7 +85,9 @@ def test_rail_offtrack_elbow_clears_floor(stem: str, n_bundles: int) -> None:
     path = _find_fixture(stem)
     graph = parse_metro_mermaid(path.read_text())
     compute_layout(graph)
-    routes = route_edges(graph)
+    offsets = compute_station_offsets(graph)
+    routes = route_edges(graph, station_offsets=offsets)
+    drawn = drawn_corner_radii(graph, routes, offsets)
 
     groups = _offtrack_elbow_bundles(graph, routes)
     multi = {k: v for k, v in groups.items() if len({r.line_id for r in v}) > 1}
@@ -91,10 +96,10 @@ def test_rail_offtrack_elbow_clears_floor(stem: str, n_bundles: int) -> None:
     )
 
     offenders = [
-        (k, r.line_id, [round(x, 2) for x in r.curve_radii])
+        (k, r.line_id, [round(x, 2) for x in drawn[id(r)]])
         for k, v in multi.items()
         for r in v
-        if r.curve_radii and any(x < CURVE_RADIUS - 0.01 for x in r.curve_radii)
+        if any(x < CURVE_RADIUS - 0.01 for x in drawn[id(r)])
     ]
     assert not offenders, f"{stem}: off-track elbows below floor: {offenders}"
 

@@ -25,10 +25,10 @@ from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.layout.routing.common import Edge, RoutedPath
-from nf_metro.layout.routing.corners import resolve_curve_radii
 from nf_metro.layout.routing.invariants import (
     check_gap_channels_materialized,
     check_orthogonal_turns_form_curves,
+    drawn_corner_radii,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid_file
 
@@ -78,7 +78,7 @@ def test_merge_feeder_down_turn_forms_full_curve() -> None:
     assert abs(lead_x - junction_x) >= CURVE_RADIUS - 0.5, (
         f"down-turn runway {abs(lead_x - junction_x):.1f}px < curve radius"
     )
-    radii = resolve_curve_radii(trunk.points, trunk.curve_radii)
+    radii = drawn_corner_radii(graph, routes, compute_station_offsets(graph))[id(trunk)]
     assert radii[0] >= CURVE_RADIUS - 0.5, f"down-turn radius {radii[0]:.1f} too tight"
 
 
@@ -124,9 +124,8 @@ def test_orthogonal_turn_guard_fires_on_starved_corner() -> None:
         line_id="x",
         points=[(0.0, 0.0), (2.0, 0.0), (2.0, 100.0), (50.0, 100.0)],
         is_inter_section=True,
-        curve_radii=[CURVE_RADIUS, CURVE_RADIUS],
     )
-    violations = check_orthogonal_turns_form_curves(None, [starved])  # type: ignore[arg-type]
+    violations = check_orthogonal_turns_form_curves(None, [starved], {})  # type: ignore[arg-type]
     assert violations, "guard missed a starved orthogonal turn"
     assert violations[0].effective < 3.0
 
@@ -135,6 +134,5 @@ def test_orthogonal_turn_guard_fires_on_starved_corner() -> None:
         line_id="x",
         points=[(0.0, 0.0), (40.0, 0.0), (40.0, 100.0), (90.0, 100.0)],
         is_inter_section=True,
-        curve_radii=[CURVE_RADIUS, CURVE_RADIUS],
     )
-    assert not check_orthogonal_turns_form_curves(None, [roomy])  # type: ignore[arg-type]
+    assert not check_orthogonal_turns_form_curves(None, [roomy], {})  # type: ignore[arg-type]

@@ -25,7 +25,6 @@ from nf_metro.layout.constants import (
     graph_offset_step,
 )
 from nf_metro.layout.pass_metrics import (
-    active_curve_radius,
     active_metrics,
     min_straight_edge,
 )
@@ -158,11 +157,10 @@ def _route_off_track_elbow(
 ) -> RoutedPath:
     """Route one off-track feeder line as a drop -> turn-onto-rail elbow.
 
-    Routed through :func:`build_tapered_bundle` with this line as the lone member
-    and the full sibling fan declared as ``bundle_offsets``, so the corner anchors
-    on the bundle's innermost-of-turn line and no arc falls below the floor.  The
-    centreline's flat leg sits at this line's own rail Y, so its rail-leg offset
-    is zero and the staggered drop is the only fan on the turning leg.
+    Routed through :func:`build_tapered_bundle` with this line as the lone
+    member.  The centreline's flat leg sits at this line's own rail Y, so its
+    rail-leg offset is zero and the staggered drop is the only fan on the
+    turning leg.
     """
     rail_y = _line_rail_y(graph, on_rail.id, edge.line_id)
     order = _off_track_drop_order(graph, feeder, on_rail)
@@ -178,25 +176,18 @@ def _route_off_track_elbow(
     def drop_off(line_id: str) -> float:
         return -vert_dir * _drop_stagger(order, line_id, step)
 
-    siblings = [
-        (drop_off(lid), _line_rail_y(graph, on_rail.id, lid) - rail_y) for lid in order
-    ]
     drop = drop_off(edge.line_id)
     if off_src:
         centerline = [(feeder.x, feeder.y), (feeder.x, rail_y), (on_rail.x, rail_y)]
         member = (edge, edge.line_id, drop, 0.0)
-        bundle = siblings
     else:
         centerline = [(on_rail.x, rail_y), (feeder.x, rail_y), (feeder.x, feeder.y)]
         member = (edge, edge.line_id, 0.0, drop)
-        bundle = [(rail_off, sib_drop) for sib_drop, rail_off in siblings]
 
     routes = build_tapered_bundle(
         [member],
         centerline,
         transition_leg=1,
-        base_radius=active_curve_radius(),
-        bundle_offsets=bundle,
         is_inter_section=False,
         normalize_exempt=False,
     )
@@ -315,7 +306,6 @@ def _route_inter_section_connector(
     return build_offset_bundle(
         members,
         centerline,
-        base_radius=active_curve_radius(),
         is_inter_section=False,
     )
 

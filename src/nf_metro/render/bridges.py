@@ -212,22 +212,19 @@ def compute_bridges(
     polylines: list[list[Point]],
     *,
     curve_radius: float,
-    curve_radii: Sequence[Sequence[float] | None] | None = None,
+    curve_radii: Sequence[Sequence[float] | None],
     gap_half: float = BRIDGE_GAP_HALF,
 ) -> dict[int, list[BridgeBreak]]:
     """Find non-merging crossings and report per-under-route gap spans.
 
-    ``routes`` and ``polylines`` are aligned: ``polylines[i]`` is the
-    offset-applied geometry actually drawn for ``routes[i]``.  Returns a map
+    ``routes``, ``polylines`` and ``curve_radii`` are aligned: ``polylines[i]``
+    is the offset-applied geometry actually drawn for ``routes[i]`` and
+    ``curve_radii[i]`` its corner radii.  Returns a map
     from ``id(route)`` of each under-route to the gaps to break on it.
     """
-    drawable_radii: Sequence[Sequence[float] | None]
-    if curve_radii is None:
-        drawable_radii = [route.curve_radii for route in routes]
-    else:
-        if len(curve_radii) != len(routes):
-            raise ValueError("routes and curve_radii must be aligned")
-        drawable_radii = curve_radii
+    if len(curve_radii) != len(routes):
+        raise ValueError("routes and curve_radii must be aligned")
+    drawable_radii = curve_radii
 
     node_pos = {s.id: (s.x, s.y) for s in graph.stations.values()}
     node_xy = list(node_pos.values())

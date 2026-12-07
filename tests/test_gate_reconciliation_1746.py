@@ -39,9 +39,9 @@ from nf_metro.layout.routing import normalize as routing_normalize
 from nf_metro.layout.routing.common import (
     port_peeloff_tail,
 )
-from nf_metro.layout.routing.corners import resolve_curve_radii
 from nf_metro.layout.routing.invariants import (
     check_same_destination_approach_bundle,
+    drawn_corner_radii,
 )
 from nf_metro.layout.routing.reserved_bands import ReservedCorridors
 from nf_metro.layout.settlement_demand import (
@@ -327,9 +327,7 @@ def test_invalid_drawable_turnout_shape_raises_project_invariant() -> None:
     )
 
     with pytest.raises(SettledRouteValidationError, match="one incoming member"):
-        render_svg.materialize_source_turnout_paths(
-            [route], [route.points], default_radius=10.0
-        )
+        render_svg.materialize_source_turnout_paths([route], [route.points])
 
 
 def _short_overlap_convergence():
@@ -388,26 +386,16 @@ def _short_overlap_convergence():
         ],
     )
     shapes = {
-        "l0": (
-            [(160.0, 120.0), (185.0, 120.0), (185.0, 310.0), (210.0, 310.0)],
-            [10.0, 10.0],
-        ),
-        "l1": (
-            [(160.0, 290.0), (187.0, 290.0), (187.0, 314.0), (210.0, 314.0)],
-            [14.0, 10.0],
-        ),
-        "l2": (
-            [(160.0, 294.0), (183.0, 294.0), (183.0, 318.0), (210.0, 318.0)],
-            [10.0, 14.0],
-        ),
+        "l0": [(160.0, 120.0), (185.0, 120.0), (185.0, 310.0), (210.0, 310.0)],
+        "l1": [(160.0, 290.0), (187.0, 290.0), (187.0, 314.0), (210.0, 314.0)],
+        "l2": [(160.0, 294.0), (183.0, 294.0), (183.0, 318.0), (210.0, 318.0)],
     }
     routes = [
         routing_common.RoutedPath(
             edge=edge,
             line_id=edge.line_id,
-            points=shapes[edge.line_id][0],
+            points=shapes[edge.line_id],
             is_inter_section=True,
-            curve_radii=shapes[edge.line_id][1],
             route_system_owned_segment_ranks=(1,),
         )
         for edge in graph.edges
@@ -451,10 +439,8 @@ def test_short_same_destination_overlap_is_refused_atomically() -> None:
     assert overlap == pytest.approx(16.0)
     assert suffix_overlap >= threshold
     assert overlap < threshold
-    assert all(
-        min(resolve_curve_radii(route.points, route.curve_radii)) == CURVE_RADIUS
-        for route in destination.values()
-    )
+    drawn = drawn_corner_radii(graph, routes, offsets)
+    assert all(min(drawn[id(route)]) == CURVE_RADIUS for route in routes)
 
     before = copy.deepcopy(routes)
     routing_normalize._stagger_convergent_distinct_lines(
@@ -509,6 +495,13 @@ def test_short_same_destination_overlap_settles_as_one_planned_cohort(
         for route in first.plan.routes
         if route.edge.target == target_id
     }
+    target_radii = {
+        route.line_id: radii
+        for route, radii in zip(
+            first.plan.routes, first.plan.route_curve_radii, strict=True
+        )
+        if route.edge.target == target_id
+    }
     assert {line_id: route.points for line_id, route in target_routes.items()} == {
         "assembly": (
             (206.0, 120.0),
@@ -523,10 +516,7 @@ def test_short_same_destination_overlap_settles_as_one_planned_cohort(
             (696.0, 579.182),
         ),
     }
-    assert {
-        line_id: resolve_curve_radii(route.points, route.curve_radii)
-        for line_id, route in target_routes.items()
-    } == {"assembly": [14.0, 10.0], "audit": [10.0, 14.0]}
+    assert target_radii == {"assembly": (10.0, 10.0), "audit": (10.0, 14.0)}
     assert target_routes["assembly"].points[1][0] - target_routes["audit"].points[1][
         0
     ] == graph_offset_step(graph)

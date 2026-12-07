@@ -249,7 +249,6 @@ class _ExitTurnGeometryState:
     segment_end: tuple[float, float] | None
     transition_plan_id: str | None
     transition_points: tuple[tuple[float, float], ...] | None
-    transition_radii: tuple[float, ...] | None
     transition_regime: OffsetRegime | None
 
 
@@ -3494,68 +3493,6 @@ def _fixed_axis_matches_plan(
     )
 
 
-def planned_exit_turn_corner_offsets(
-    membership: _Membership,
-) -> tuple[float, float] | None:
-    """Return the signed concentric offsets committed for a planned turn."""
-    assignment = membership.assignment
-    if (
-        assignment is None
-        or membership.axis is None
-        or assignment.run_direction is None
-        or assignment.turn_direction is None
-    ):
-        return None
-    run_direction = assignment.run_direction
-    axis_by_id = {axis.id: axis for axis in membership.plan.axes}
-    member_settled_axis_id = ExitTurnAxisId(
-        semantic_route_id(
-            "exit-turn-axis",
-            membership.plan.id,
-            membership.axis.line_id,
-            assignment.run_direction.value,
-            assignment.turn_direction.value,
-            None,
-        )
-    )
-    turn_cohort = tuple(
-        item
-        for item in membership.plan.assignments
-        if item.run_direction is assignment.run_direction
-        and item.turn_direction is assignment.turn_direction
-        and item.axis_id is not None
-    )
-    if (
-        membership.axis.pinning_group_id is not None
-        and membership.axis.id == member_settled_axis_id
-    ) or len(
-        {
-            item.entry_group_id
-            for item in turn_cohort
-            if item.axis_id is not None
-            and axis_by_id[item.axis_id].fixed_anchor_id is not None
-        }
-    ) > 1:
-        turn_cohort = tuple(
-            item
-            for item in turn_cohort
-            if item.entry_group_id == assignment.entry_group_id
-        )
-    cohort_axis_ids = {item.axis_id for item in turn_cohort}
-    reference_axis = min(
-        (axis for axis in membership.plan.axes if axis.id in cohort_axis_ids),
-        key=lambda item: item.coordinate * run_direction.sign,
-    )
-    offset = membership.axis.coordinate - reference_axis.coordinate
-    shares_terminal_destination_entry = any(
-        item.member_id != assignment.member_id
-        and item.entry_group_id == assignment.entry_group_id
-        and EmissionRole.TERMINAL in item.roles
-        for item in turn_cohort
-    )
-    return offset, offset if shares_terminal_destination_entry else 0.0
-
-
 def consume_exit_turn_route(
     route: RoutedPath,
     family_id: RouteFamilyId,
@@ -3622,71 +3559,11 @@ def consume_exit_turn_route(
     settled = ctx.settled_exit_turns.get(
         (route.edge.source, route.edge.target, route.line_id)
     )
-    axis_changed = (
-        abs(
-            get_point_coordinate(segment_start, source_axis)
-            - membership.axis.coordinate
-        )
-        > COORD_TOLERANCE
-        or abs(
-            get_point_coordinate(segment_end, source_axis) - membership.axis.coordinate
-        )
-        > COORD_TOLERANCE
-    )
-    planned_corner_offsets = planned_exit_turn_corner_offsets(membership)
-    if planned_corner_offsets is None:
-        raise ExitTurnInvariantError(
-            _failure(membership.plan, "planned turn has no standard corner offsets")
-        )
-    if route.curve_radii is None:
-        from nf_metro.layout.routing.corners import concentric_corner_radius_at
-
-        route.curve_radii = [
-            concentric_corner_radius_at(
-                route.points[index],
-                route.points[index + 1],
-                route.points[index + 2],
-                0.0,
-                ctx.curve_radius,
-            )
-            for index in range(len(route.points) - 2)
-        ]
-    existing_offsets = route.concentric_corner_offsets_by_segment.get(segment_rank)
-    existing_bases = route.concentric_corner_bases_by_segment.get(segment_rank)
-    offset_out = (
-        existing_offsets[1]
-        if existing_offsets is not None and existing_offsets[1] is not None
-        else 0.0
-    )
-    base_radius_out = (
-        existing_bases[1]
-        if existing_bases is not None and existing_bases[1] is not None
-        else (
-            route.curve_radii[segment_rank]
-            if route.curve_radii is not None and segment_rank < len(route.curve_radii)
-            else ctx.curve_radius
-        )
-    )
-    radius_in = (
-        route.curve_radii[segment_rank - 1]
-        if route.curve_radii is not None and segment_rank - 1 < len(route.curve_radii)
-        else ctx.curve_radius
-    )
-    offset_in = (
-        planned_corner_offsets[0] if settled is not None or axis_changed else 0.0
-    )
-    base_radius_in = (
-        ctx.curve_radius if settled is not None or axis_changed else radius_in
-    )
     _reseat_concentric_flanking(
         route,
         segment_rank,
         membership.axis.coordinate,
         axis=0 if source_axis is DemandAxis.X else 1,
-        offset_in=offset_in,
-        offset_out=offset_out,
-        base_radius=base_radius_in,
-        base_radius_out=base_radius_out,
     )
     lead, start, end = route.points[segment_rank - 1 : segment_rank + 2]
     source_turn_changed = (
@@ -3754,7 +3631,6 @@ def snapshot_exit_turn_segments(
                 None,
                 None,
                 None,
-                None,
             )
         if route.exit_lane_transition_plan_id is not None:
             values[
@@ -3774,7 +3650,6 @@ def snapshot_exit_turn_segments(
                 None,
                 route.exit_lane_transition_plan_id,
                 tuple(route.points),
-                tuple(route.curve_radii) if route.curve_radii is not None else None,
                 route.offset_regime,
             )
     return _ExitTurnSnapshot(
@@ -3904,7 +3779,6 @@ def validate_exit_turn_plans(
                 route.exit_lane_transition_plan_id != str(exit_turn_plan.id)
                 or route.offset_regime is not OffsetRegime.BAKED
                 or route.points != expected_route.points
-                or route.curve_radii != expected_route.curve_radii
             ):
                 raise ExitTurnInvariantError(
                     _failure(

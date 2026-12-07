@@ -6,9 +6,8 @@ line descends in a gap slot seated with the gap's other channels, and a
 descent seated alone where a counter-running channel stands takes its side of
 the pair the gap holds.  A wrap of a fan line from another source running the
 fan's inter-row channel takes the lane the fan gives that line.
-A fan corner is sized by the lines that turn through it, read in the frame of
-each branch's first turn, and a restacked trunk's corner nests only with the
-trunks that turn with it, so a corner turning alone keeps the base radius.
+A fan corner nests outside the lines that turn through it with it, and a
+corner turning alone keeps the base radius.
 Merge risers read the same record, and a station's pill covers every line that
 stops there.
 """
@@ -67,6 +66,12 @@ def _route(plan: RenderPlan, source: str, target: str, line_id: str):
         if (route.edge.source, route.edge.target, route.line_id)
         == (source, target, line_id)
     )
+
+
+def _radii(plan: RenderPlan, route) -> tuple[float, ...]:
+    radii = plan.route_curve_radii[plan.routes.index(route)]
+    assert radii is not None
+    return radii
 
 
 @pytest.mark.parametrize(
@@ -249,8 +254,7 @@ def test_a_lone_wrap_keeps_clear_of_the_lines_its_descent_crosses() -> None:
     step = graph_offset_step(graph)
     wrap = _route(plan, "__junction_prep__exit_right", "polish__entry_left", "short")
     (_, top), (descent_x, run_y), (run_end_x, _) = wrap.points[1:4]
-    assert wrap.curve_radii is not None
-    arc_top = run_y - wrap.curve_radii[1]
+    arc_top = run_y - _radii(plan, wrap)[1]
     crossing, beside = [], []
     for route in plan.routes:
         if route.line_id == "short":
@@ -281,8 +285,7 @@ def test_a_restacked_corner_turning_alone_keeps_the_base_radius() -> None:
         "orf_calling__entry_left",
         "annotation",
     )
-    assert route.curve_radii is not None
-    assert set(route.curve_radii) == {CURVE_RADIUS}
+    assert set(_radii(plan, route)) == {CURVE_RADIUS}
 
 
 @pytest.mark.parametrize(
@@ -307,9 +310,7 @@ def test_a_fan_corner_is_sized_by_the_lines_turning_through_it(
     _graph, _offsets, plan = _plan(path)
     radii = []
     for target, line_id in turners:
-        route = _route(plan, source, target, line_id)
-        assert route.curve_radii is not None
-        radii.append(route.curve_radii)
+        radii.append(_radii(plan, _route(plan, source, target, line_id)))
     step = graph_offset_step(_graph)
     assert sorted(r[0] for r in radii) == [
         CURVE_RADIUS + k * step for k in range(len(radii))
@@ -323,10 +324,9 @@ def test_an_around_below_branch_reads_its_slot_in_its_descents_frame() -> None:
     wrap = _route(plan, "__junction_source__exit_left", "target__entry_left", "main")
     mate = _route(plan, "__junction_source__exit_left", "sibling__entry_left", "side")
     step = graph_offset_step(_graph)
-    assert wrap.curve_radii is not None and mate.curve_radii is not None
-    assert wrap.curve_radii[:2] == (CURVE_RADIUS + step,) * 2
-    assert mate.curve_radii[0] == CURVE_RADIUS
-    assert wrap.curve_radii[2:] == (CURVE_RADIUS, CURVE_RADIUS)
+    wrap_radii, mate_radii = _radii(plan, wrap), _radii(plan, mate)
+    assert mate_radii[0] == CURVE_RADIUS
+    assert wrap_radii == (CURVE_RADIUS + step, *(CURVE_RADIUS,) * 3)
 
 
 @pytest.mark.parametrize(
@@ -375,9 +375,8 @@ def test_a_merge_riser_steps_out_past_the_lines_turning_inside_it() -> None:
         plan, "__junction_fetch_ortho__exit_right", "fetch_seqs__entry_left", "main"
     )
     assert report.points[1][0] - main.points[1][0] == pytest.approx(step)
-    assert report.curve_radii is not None and main.curve_radii is not None
-    assert main.curve_radii[0] == pytest.approx(CURVE_RADIUS)
-    assert report.curve_radii[0] == pytest.approx(CURVE_RADIUS + step)
+    assert _radii(plan, main)[0] == pytest.approx(CURVE_RADIUS)
+    assert _radii(plan, report)[0] == pytest.approx(CURVE_RADIUS + step)
 
 
 def test_merge_feeders_land_on_the_trunk_their_line_converges_on() -> None:

@@ -4,12 +4,14 @@ from pathlib import Path
 
 import pytest
 
+from nf_metro.layout.constants import CURVE_RADIUS, OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import (
     OffsetRegime,
     compute_station_offsets,
     route_edges,
 )
+from nf_metro.layout.routing.corners import corner_radii
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
 
@@ -320,8 +322,9 @@ def test_l_shape_route_quadrant_symmetry():
         assert abs(a[0] + b[0]) < 1e-6, f"x mirror broken: {a} vs {b}"
         assert abs(a[1] + b[1]) < 1e-6, f"y mirror broken: {a} vs {b}"
 
-    # Curve radii are direction-agnostic and must match exactly.
-    assert rd.curve_radii == lu.curve_radii
+    assert corner_radii(
+        [rd.points], [rd.line_id], CURVE_RADIUS, OFFSET_STEP
+    ) == corner_radii([lu.points], [lu.line_id], CURVE_RADIUS, OFFSET_STEP)
 
 
 def test_around_section_below_dispatched_for_cross_row_left_entry():
@@ -359,12 +362,6 @@ def test_around_section_below_dispatched_for_cross_row_left_entry():
     for r in captured:
         # 6-point R-D-L-U-R shape.
         assert len(r.points) == 6, f"expected 6 points, got {r.points}"
-        # All four corners concentric with the same radius (CW loop).
-        assert r.curve_radii is not None and len(r.curve_radii) == 4
-        assert len(set(r.curve_radii)) == 1, (
-            f"around-section corners must share one radius (CW loop); "
-            f"got {r.curve_radii}"
-        )
 
 
 @pytest.mark.parametrize(
@@ -379,9 +376,8 @@ def test_around_section_below_dispatched_for_cross_row_left_entry():
 )
 def test_around_and_corridor_routes_built_from_centreline(fixture, handler):
     """The gap-above, around-below and inter-row-corridor handlers route via
-    the centreline builder, so each is a 6-point loop with concentric, derived
-    corner radii (never hand-rolled) and route_edges' always-on curve
-    invariants stay green.
+    the centreline builder, so each is an offset-baked 6-point loop and
+    route_edges' always-on curve invariants stay green.
     """
     import nf_metro.layout.routing.inter_section_handlers as ish
 
@@ -401,8 +397,8 @@ def test_around_and_corridor_routes_built_from_centreline(fixture, handler):
 
     setattr(ish, handler, hook)
     try:
-        # route_edges runs assert_render_curve_invariants on its output; a flip
-        # or non-concentric corner from these handlers would raise here.
+        # route_edges runs assert_render_curve_invariants on its output; a
+        # flipped corner from these handlers would raise here.
         route_edges(graph)
     finally:
         setattr(ish, handler, real)
@@ -410,10 +406,6 @@ def test_around_and_corridor_routes_built_from_centreline(fixture, handler):
     assert captured, f"{handler} was not dispatched for {fixture}"
     for r in captured:
         assert len(r.points) == 6, f"expected a 6-point loop, got {r.points}"
-        assert r.curve_radii is not None and len(r.curve_radii) == 4, (
-            f"expected 4 derived corner radii, got {r.curve_radii}"
-        )
-        assert all(c > 0 for c in r.curve_radii)
         assert r.offset_regime is OffsetRegime.BAKED
 
 

@@ -50,10 +50,7 @@ from nf_metro.layout.routing.core import (
     observe_route_edges,
     observe_route_edges_centred,
 )
-from nf_metro.layout.routing.corners import (
-    _corner_travel_units,
-    concentric_corner_radius_at,
-)
+from nf_metro.layout.routing.corners import corner_radii
 from nf_metro.layout.routing.corridor_cohort_integration import (
     CorridorCohortCompilationError,
     CorridorCohortFailure,
@@ -67,7 +64,7 @@ from nf_metro.layout.routing.corridor_cohorts import (
     CorridorClearanceShortfall,
 )
 from nf_metro.layout.routing.families import RouteFamilyId
-from nf_metro.layout.routing.normalize import _size_concentric_cohorts, _VChannel
+from nf_metro.layout.routing.normalize import _VChannel
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.layout.routing.planning import _allocation_eligible_system_ids
 from nf_metro.layout.routing.reserved_bands import (
@@ -427,46 +424,51 @@ def test_same_line_fanout_opening_is_coincident_before_member_freeze() -> None:
         _assert_channels_equal_emission(observation, plan)
 
 
-def _arc_centre(
-    points: list[tuple[float, float]], corner: int, radius: float
-) -> tuple[float, float]:
-    """The centre of the arc rounding ``points[corner]`` at *radius*."""
-    turn_in, turn_out = _corner_travel_units(*points[corner - 1 : corner + 2])
-    return (
-        points[corner][0] + radius * (turn_out[0] - turn_in[0]),
-        points[corner][1] + radius * (turn_out[1] - turn_in[1]),
+def _arc_centres(lanes: dict[str, RoutedPath]) -> dict[str, tuple]:
+    """Each right-angle corner's arc centre, at the radii the lanes draw."""
+    radii = corner_radii(
+        [route.points for route in lanes.values()],
+        list(lanes),
+        CURVE_RADIUS,
+        OFFSET_STEP,
     )
+    centres = {}
+    for (name, route), drawn in zip(lanes.items(), radii, strict=True):
+        corners = []
+        for corner in (1, 2):
+            (ax, ay), (bx, by), (cx, cy) = route.points[corner - 1 : corner + 2]
+            turn_in = ((bx > ax) - (bx < ax), (by > ay) - (by < ay))
+            turn_out = ((cx > bx) - (cx < bx), (cy > by) - (cy < by))
+            radius = drawn[corner - 1]
+            corners.append(
+                (
+                    bx + radius * (turn_out[0] - turn_in[0]),
+                    by + radius * (turn_out[1] - turn_in[1]),
+                )
+            )
+        centres[name] = tuple(corners)
+    return centres
 
 
 def test_seating_a_claimed_bundle_carries_its_concentric_fan() -> None:
-    """Two lanes seated together keep the arc centre their fan shares.
+    """Two lanes seated together keep turning about the centres they share.
 
-    Both lanes travel one displacement into their claimed bands, so each keeps
-    the corner radii its own displacement from the bundle reference gave it.
-    Re-deriving them at the base radius instead leaves the two lanes turning on
-    separate centres, which is the bundle drawn with its fan flattened.
+    Both lanes travel one displacement into their claimed bands, so they stay
+    wholesale-translated lanes whose drawn corners nest.
     """
     lanes = {
         "wide": RoutedPath(
             Edge("src", "tgt", "wide"),
             "wide",
             [(0.0, -4.0), (104.0, -4.0), (104.0, 196.0), (304.0, 196.0)],
-            curve_radii=[CURVE_RADIUS + OFFSET_STEP, CURVE_RADIUS - OFFSET_STEP],
         ),
         "ref": RoutedPath(
             Edge("src", "tgt", "ref"),
             "ref",
             [(0.0, 0.0), (100.0, 0.0), (100.0, 200.0), (300.0, 200.0)],
-            curve_radii=[CURVE_RADIUS, CURVE_RADIUS],
         ),
     }
-    centres_before = {
-        name: tuple(
-            _arc_centre(route.points, corner, route.curve_radii[corner - 1])
-            for corner in (1, 2)
-        )
-        for name, route in lanes.items()
-    }
+    centres_before = _arc_centres(lanes)
     assert centres_before["wide"] == centres_before["ref"]
 
     candidates = tuple(
@@ -490,234 +492,22 @@ def test_seating_a_claimed_bundle_carries_its_concentric_fan() -> None:
 
     assert lanes["ref"].points[1:3] == [(112.0, 0.0), (112.0, 200.0)]
     assert lanes["wide"].points[1:3] == [(116.0, -4.0), (116.0, 196.0)]
-    centres_after = {
-        name: tuple(
-            _arc_centre(route.points, corner, route.curve_radii[corner - 1])
-            for corner in (1, 2)
-        )
-        for name, route in lanes.items()
-    }
+    centres_after = _arc_centres(lanes)
     assert centres_after["wide"] == centres_after["ref"]
-    assert lanes["wide"].curve_radii == [
-        CURVE_RADIUS + OFFSET_STEP,
-        CURVE_RADIUS - OFFSET_STEP,
-    ]
 
 
-def test_seating_a_member_channel_preserves_both_concentric_inputs() -> None:
-    points = [(0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (150.0, 100.0)]
-    offsets = (OFFSET_STEP, OFFSET_STEP)
-    bases = (CURVE_RADIUS, CURVE_RADIUS + 2.0)
+def test_seating_a_member_channel_moves_both_of_its_vertices() -> None:
     route = RoutedPath(
         Edge("source", "target", "line"),
         "line",
-        points,
-        curve_radii=[
-            concentric_corner_radius_at(
-                *points[radius_index : radius_index + 3],
-                offsets[radius_index],
-                bases[radius_index],
-            )
-            for radius_index in range(2)
-        ],
-        concentric_corner_offsets_by_segment={1: offsets},
-        concentric_corner_bases_by_segment={1: bases},
+        [(0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (150.0, 100.0)],
     )
     channel = _VChannel(route, 1, 50.0, 0.0, 100.0, True)
 
     member_geometry._seat_channel(channel, 60.0)
 
     assert route.points[1:3] == [(60.0, 0.0), (60.0, 100.0)]
-    assert route.concentric_corner_offsets_by_segment[1] == offsets
-    assert route.concentric_corner_bases_by_segment[1] == bases
-    assert route.curve_radii == [
-        concentric_corner_radius_at(
-            *route.points[radius_index : radius_index + 3],
-            offsets[radius_index],
-            bases[radius_index],
-        )
-        for radius_index in range(2)
-    ]
-
-
-@pytest.mark.parametrize("radius_index", (0, 1), ids=("incoming", "outgoing"))
-def test_member_geometry_validator_rejects_changed_flanking_radius(
-    radius_index: int,
-) -> None:
-    points = ((0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (150.0, 100.0))
-    offsets = (OFFSET_STEP, OFFSET_STEP)
-    bases = (CURVE_RADIUS, CURVE_RADIUS + 2.0)
-    radii = tuple(
-        concentric_corner_radius_at(
-            *points[index : index + 3], offsets[index], bases[index]
-        )
-        for index in range(2)
-    )
-    channel = RouteMemberGapChannel(1, points[1], points[2], 0, 0, Direction.D)
-    plan = RouteMemberGeometryPlan(
-        RouteMemberGeometryPlanId("plan"),
-        RouteSystemId("system"),
-        EmissionMemberId("member"),
-        ResolvedEdge("source", "target", "line"),
-        ("connector",),
-        RouteFamilyId.BYPASS_FAMILY,
-        points,
-        radii,
-        OffsetRegime.BAKED,
-        False,
-        (),
-        None,
-        (channel,),
-        ((1, offsets),),
-        ((1, bases),),
-    )
-    route = member_geometry.fresh_member_route(plan, Edge("source", "target", "line"))
-    route.route_system_disposition = "planned"
-    execution = member_geometry.MemberGeometryExecution(
-        (plan,), MappingProxyType({}), MappingProxyType({plan.edge: plan})
-    )
-    assert route.curve_radii is not None
-    route.curve_radii[radius_index] += 1.0
-
-    with pytest.raises(RuntimeError, match="differs from its concentric radius"):
-        member_geometry.validate_member_geometry_emission([route], execution)
-
-
-def test_member_geometry_validator_accepts_boundary_channel_radius() -> None:
-    points = ((0.0, 0.0), (0.0, 100.0), (50.0, 100.0))
-    radius = concentric_corner_radius_at(*points, OFFSET_STEP, base_radius=CURVE_RADIUS)
-    channel = RouteMemberGapChannel(0, points[0], points[1], 0, 0, Direction.D)
-    plan = RouteMemberGeometryPlan(
-        RouteMemberGeometryPlanId("plan"),
-        RouteSystemId("system"),
-        EmissionMemberId("member"),
-        ResolvedEdge("source", "target", "line"),
-        ("connector",),
-        RouteFamilyId.BYPASS_FAMILY,
-        points,
-        (radius,),
-        OffsetRegime.BAKED,
-        False,
-        (),
-        None,
-        (channel,),
-        ((0, (None, OFFSET_STEP)),),
-        ((0, (None, CURVE_RADIUS)),),
-    )
-    route = member_geometry.fresh_member_route(plan, Edge("source", "target", "line"))
-    execution = member_geometry.MemberGeometryExecution(
-        (plan,), MappingProxyType({}), MappingProxyType({plan.edge: plan})
-    )
-
-    member_geometry.validate_member_geometry_emission([route], execution)
-
-
-@pytest.mark.parametrize(
-    "missing",
-    ("offsets", "bases", "offset", "base"),
-)
-def test_member_geometry_validator_rejects_missing_corner_inputs(
-    missing: str,
-) -> None:
-    points = ((0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (150.0, 100.0))
-    channel = RouteMemberGapChannel(1, points[1], points[2], 0, 0, Direction.D)
-    plan = RouteMemberGeometryPlan(
-        RouteMemberGeometryPlanId("plan"),
-        RouteSystemId("system"),
-        EmissionMemberId("member"),
-        ResolvedEdge("source", "target", "line"),
-        ("connector",),
-        RouteFamilyId.BYPASS_FAMILY,
-        points,
-        (CURVE_RADIUS, CURVE_RADIUS),
-        OffsetRegime.BAKED,
-        False,
-        (),
-        None,
-        (channel,),
-        (
-            ()
-            if missing == "offsets"
-            else ((1, (None if missing == "offset" else 0.0, 0.0)),)
-        ),
-        (
-            ()
-            if missing == "bases"
-            else ((1, (None if missing == "base" else CURVE_RADIUS, CURVE_RADIUS)),)
-        ),
-    )
-    route = member_geometry.fresh_member_route(plan, Edge("source", "target", "line"))
-    execution = member_geometry.MemberGeometryExecution(
-        (plan,), MappingProxyType({}), MappingProxyType({plan.edge: plan})
-    )
-
-    with pytest.raises(RuntimeError, match="has no concentric inputs"):
-        member_geometry.validate_member_geometry_emission([route], execution)
-
-
-def test_member_geometry_validator_attributes_missing_corner_points() -> None:
-    points = (
-        (0.0, 0.0),
-        (50.0, 0.0),
-        (50.0, 100.0),
-        (150.0, 100.0),
-    )
-    channel = RouteMemberGapChannel(1, points[1], points[2], 0, 0, Direction.D)
-    plan = RouteMemberGeometryPlan(
-        RouteMemberGeometryPlanId("plan"),
-        RouteSystemId("system"),
-        EmissionMemberId("member"),
-        ResolvedEdge("source", "target", "line"),
-        ("connector",),
-        RouteFamilyId.BYPASS_FAMILY,
-        points,
-        (CURVE_RADIUS, CURVE_RADIUS),
-        OffsetRegime.BAKED,
-        False,
-        (),
-        None,
-        (channel,),
-        ((1, (0.0, 0.0)), (2, (0.0, None))),
-        ((1, (CURVE_RADIUS, CURVE_RADIUS)), (2, (CURVE_RADIUS, None))),
-    )
-    route = member_geometry.fresh_member_route(plan, Edge("source", "target", "line"))
-    route.points = route.points[:3]
-    execution = member_geometry.MemberGeometryExecution(
-        (plan,), MappingProxyType({}), MappingProxyType({plan.edge: plan})
-    )
-
-    with pytest.raises(RuntimeError, match="has no complete corner points"):
-        member_geometry.validate_member_geometry_emission([route], execution)
-
-
-def test_member_geometry_validator_attributes_missing_flanking_radius() -> None:
-    points = ((0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (150.0, 100.0))
-    channel = RouteMemberGapChannel(1, points[1], points[2], 0, 0, Direction.D)
-    plan = RouteMemberGeometryPlan(
-        RouteMemberGeometryPlanId("plan"),
-        RouteSystemId("system"),
-        EmissionMemberId("member"),
-        ResolvedEdge("source", "target", "line"),
-        ("connector",),
-        RouteFamilyId.BYPASS_FAMILY,
-        points,
-        (CURVE_RADIUS, CURVE_RADIUS),
-        OffsetRegime.BAKED,
-        False,
-        (),
-        None,
-        (channel,),
-        ((1, (0.0, 0.0)), (2, (0.0, None))),
-        ((1, (CURVE_RADIUS, CURVE_RADIUS)), (2, (CURVE_RADIUS, None))),
-    )
-    route = member_geometry.fresh_member_route(plan, Edge("source", "target", "line"))
-    route.curve_radii = [CURVE_RADIUS]
-    execution = member_geometry.MemberGeometryExecution(
-        (plan,), MappingProxyType({}), MappingProxyType({plan.edge: plan})
-    )
-
-    with pytest.raises(RuntimeError, match="lost corner radius at index 1"):
-        member_geometry.validate_member_geometry_emission([route], execution)
+    assert channel.x == 60.0
 
 
 def test_member_plans_persist_exact_connector_ownership() -> None:
@@ -740,75 +530,6 @@ def test_member_plans_persist_exact_connector_ownership() -> None:
     }
 
 
-def test_reportho_owned_lead_is_frozen_at_its_concentric_radius() -> None:
-    path = ROOT / "tests" / "fixtures" / "route_reservations" / "reportho.metro"
-    graph, observation = _observe(path)
-    plan = next(
-        item
-        for item in observation.plan.member_geometry_plans
-        if item.edge.source == "__junction_fetch_ortho__exit_right"
-        and item.edge.line_id == "main"
-    )
-    route = _route_for_plan(observation, plan)
-    fresh = member_geometry.fresh_member_route(
-        plan,
-        Edge(plan.edge.source, plan.edge.target, plan.edge.line_id),
-    )
-
-    assert route.curve_radii is not None
-    assert (
-        tuple(route.curve_radii) == plan.curve_radii == tuple(fresh.curve_radii or ())
-    )
-    assert route.curve_radii[0] == pytest.approx(CURVE_RADIUS)
-    assert route.concentric_corner_offsets_by_segment == dict(
-        plan.concentric_corner_offsets_by_segment
-    )
-    assert route.concentric_corner_bases_by_segment == dict(
-        plan.concentric_corner_bases_by_segment
-    )
-    before = (
-        tuple(route.curve_radii),
-        dict(route.concentric_corner_offsets_by_segment),
-        dict(route.concentric_corner_bases_by_segment),
-    )
-    _size_concentric_cohorts(
-        observation.routes,
-        CURVE_RADIUS,
-        compute_station_offsets(graph),
-        OFFSET_STEP,
-    )
-    assert (
-        tuple(route.curve_radii),
-        route.concentric_corner_offsets_by_segment,
-        route.concentric_corner_bases_by_segment,
-    ) == before
-
-
-def test_owned_coincident_terminal_corners_match_their_frozen_plans() -> None:
-    _graph, observation = _observe(ROOT / "examples" / "genomic_pipeline.mmd")
-    plans = [
-        plan
-        for plan in observation.plan.member_geometry_plans
-        if plan.edge.source == "annotation__exit_right"
-        and plan.edge.target == "reporting__entry_left"
-    ]
-
-    assert {plan.edge.line_id for plan in plans} == {
-        "germline",
-        "somatic",
-        "tumor_only",
-    }
-    for plan in plans:
-        route = _route_for_plan(observation, plan)
-        assert tuple(route.curve_radii or ()) == plan.curve_radii
-        assert route.concentric_corner_offsets_by_segment == dict(
-            plan.concentric_corner_offsets_by_segment
-        )
-        assert route.concentric_corner_bases_by_segment == dict(
-            plan.concentric_corner_bases_by_segment
-        )
-
-
 @pytest.mark.parametrize("relative_path", OWNED_CORNER_RENDER_FIXTURES)
 def test_owned_corner_preview_regressions_match_plans_and_render(
     relative_path: str,
@@ -819,15 +540,7 @@ def test_owned_corner_preview_regressions_match_plans_and_render(
     assert observation.plan.member_geometry_plans
     for plan in observation.plan.member_geometry_plans:
         route = _route_for_plan(observation, plan)
-        assert (
-            None if route.curve_radii is None else tuple(route.curve_radii)
-        ) == plan.curve_radii
-        assert route.concentric_corner_offsets_by_segment == dict(
-            plan.concentric_corner_offsets_by_segment
-        )
-        assert route.concentric_corner_bases_by_segment == dict(
-            plan.concentric_corner_bases_by_segment
-        )
+        assert member_geometry.owned_geometry_mismatches(route, plan) == []
 
     assert (
         render_graph(
@@ -839,7 +552,7 @@ def test_owned_corner_preview_regressions_match_plans_and_render(
     )
 
 
-def test_blocked_riser_members_publish_their_frozen_corner_templates() -> None:
+def test_blocked_riser_members_draw_their_frozen_plans() -> None:
     _graph, observation = _observe(
         ROOT / "examples" / "topologies" / "same_destination_vertical_convergence.mmd"
     )
@@ -847,15 +560,7 @@ def test_blocked_riser_members_publish_their_frozen_corner_templates() -> None:
     assert observation.plan.member_geometry_plans
     for plan in observation.plan.member_geometry_plans:
         route = _route_for_plan(observation, plan)
-        assert (
-            None if route.curve_radii is None else tuple(route.curve_radii)
-        ) == plan.curve_radii
-        assert route.concentric_corner_offsets_by_segment == dict(
-            plan.concentric_corner_offsets_by_segment
-        )
-        assert route.concentric_corner_bases_by_segment == dict(
-            plan.concentric_corner_bases_by_segment
-        )
+        assert member_geometry.owned_geometry_mismatches(route, plan) == []
 
     blocker = next(
         plan
@@ -867,44 +572,6 @@ def test_blocked_riser_members_publish_their_frozen_corner_templates() -> None:
     assert blocker.family_id is member_geometry.RouteFamilyId.RIGHT_ENTRY_WRAP
     assert blocker.owns_complete_path
     assert blocker.gap_channels == ()
-
-
-@pytest.mark.parametrize("corruption", ("radius", "map"))
-def test_member_geometry_validator_rejects_owned_corner_plan_drift(
-    corruption: str,
-) -> None:
-    path = ROOT / "tests" / "fixtures" / "route_reservations" / "reportho.metro"
-    _graph, observation = _observe(path)
-    plan = next(
-        item
-        for item in observation.plan.member_geometry_plans
-        if item.edge.source == "__junction_fetch_ortho__exit_right"
-        and item.edge.line_id == "main"
-    )
-    route = member_geometry.fresh_member_route(
-        plan,
-        Edge(plan.edge.source, plan.edge.target, plan.edge.line_id),
-    )
-    execution = member_geometry.MemberGeometryExecution(
-        (plan,), MappingProxyType({}), MappingProxyType({plan.edge: plan})
-    )
-    if corruption == "radius":
-        assert route.curve_radii is not None
-        route.curve_radii[0] += 1.0
-        bases = list(route.concentric_corner_bases_by_segment[1])
-        assert bases[0] is not None
-        bases[0] += 1.0
-        route.concentric_corner_bases_by_segment[1] = tuple(bases)
-        match = "owned corner radius changed"
-    else:
-        offsets = list(route.concentric_corner_offsets_by_segment[2])
-        assert offsets[0] is not None
-        offsets[0] += 1.0
-        route.concentric_corner_offsets_by_segment[2] = tuple(offsets)
-        match = "owned corner inputs changed"
-
-    with pytest.raises(RuntimeError, match=match):
-        member_geometry.validate_member_geometry_emission([route], execution)
 
 
 def test_trunk_slot_settles_before_adjacent_gap_channels_freeze() -> None:
@@ -965,7 +632,6 @@ def test_one_segment_can_own_distinct_gap_row_claims() -> None:
         ("connector",),
         RouteFamilyId.BYPASS_FAMILY,
         ((0.0, 10.0), (20.0, 10.0), (20.0, 90.0)),
-        None,
         OffsetRegime.BAKED,
         False,
         (),
@@ -1003,7 +669,6 @@ def test_one_segment_can_own_distinct_gap_row_claims() -> None:
             ("connector",),
             RouteFamilyId.BYPASS_FAMILY,
             ((0.0, 10.0), (20.0, 10.0), (20.0, 90.0)),
-            None,
             OffsetRegime.BAKED,
             False,
             (),

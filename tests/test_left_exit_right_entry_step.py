@@ -27,7 +27,6 @@ from nf_metro.layout.routing.common import apply_route_offsets
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
@@ -63,7 +62,6 @@ def test_fixture_renders_without_curve_defect():
     graph, offsets, routes = _laid_out()
     assert_render_curve_invariants(graph, routes, offsets)
     assert not check_bundle_order_preserved(routes)
-    assert not check_concentric_bundle_corners(graph, routes, offsets)
 
 
 def test_exit_bundle_keeps_feed_order_into_the_entry():

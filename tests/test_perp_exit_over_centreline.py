@@ -2,10 +2,8 @@
 
 ``_route_perp_exit_over`` describes the rise -> corridor -> descent -> turn-in
 loop out of a TOP/BOTTOM exit as a centreline and fans it with the bundle
-builder rather than assembling per-line ``points`` / ``curve_radii`` by hand.  It
-declares the co-travelling bundle via ``bundle_offsets``, so the builder anchors
-every corner on the bundle's innermost-of-turn line and no inside-of-turn arc
-falls below the floor radius.
+builder rather than assembling per-line ``points`` by hand, so its lanes nest
+and no inside-of-turn arc draws below the floor radius.
 
 These tests pin that on the fixtures whose perpendicular exits run the
 up-and-over route: TOP and BOTTOM exits into both a perpendicular entry (a
@@ -28,7 +26,7 @@ from nf_metro.layout.routing import (
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
+    drawn_corner_radii,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
@@ -72,7 +70,6 @@ def _over_routes(graph, routes):
             and port.side in (PortSide.TOP, PortSide.BOTTOM)
             and r.is_inter_section
             and len(r.points) in (4, 5)
-            and r.curve_radii
         ):
             over.append(r)
     return over
@@ -81,7 +78,6 @@ def _over_routes(graph, routes):
 @pytest.mark.parametrize("path", PERP_EXIT_FIXTURES, ids=lambda p: p.stem)
 def test_perp_exit_over_corners_are_concentric_and_unflipped(path: Path) -> None:
     graph, offsets, routes = _route(path)
-    assert check_concentric_bundle_corners(graph, routes, offsets) == []
     assert check_bundle_order_preserved(routes) == []
     assert_render_curve_invariants(graph, routes, offsets)
 
@@ -95,13 +91,14 @@ def test_perp_exit_over_corner_radii_anchored_at_floor(path: Path) -> None:
     corners on the raw port centre rather than the declared fan lets an
     inside-of-turn line dip below the floor; this catches that.
     """
-    graph, _offsets, routes = _route(path)
+    graph, offsets, routes = _route(path)
     over = _over_routes(graph, routes)
     assert over, f"{path.stem}: expected at least one up-and-over perp-exit route"
+    drawn = drawn_corner_radii(graph, routes, offsets)
     offenders = [
-        (r.edge.source, r.edge.target, r.line_id, r.curve_radii)
+        (r.edge.source, r.edge.target, r.line_id, drawn[id(r)])
         for r in over
-        if any(radius < CURVE_RADIUS - 0.01 for radius in r.curve_radii)
+        if any(radius < CURVE_RADIUS - 0.01 for radius in drawn[id(r)])
     ]
     assert not offenders, f"{path.stem}: perp-exit corners below the floor: {offenders}"
 

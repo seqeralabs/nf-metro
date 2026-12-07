@@ -86,8 +86,6 @@ class SettledExitTurn:
     launch_coordinate: float
     minimum_runway: float
     axis_coordinate: float
-    corner_offsets: tuple[float | None, float | None]
-    validate_corner_radii: bool
 
 
 def partial_flat_continuation_lines(

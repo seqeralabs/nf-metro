@@ -159,6 +159,7 @@ from nf_metro.layout.routing.invariants import (
     check_bundle_order_preserved,
     check_collinear_distinct_lines,
     check_merge_fanout_pivots_shared,
+    drawn_corner_radii,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import (
@@ -3621,17 +3622,16 @@ def test_top_entry_lead_corner_concentric(fixture):
     graph = _layout(fixture)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
+    drawn = drawn_corner_radii(graph, routes, offsets)
 
     by_key: dict[tuple[str, str], list[float]] = {}
     for rp in routes:
         port = graph.ports.get(rp.edge.target)
         if port is None or not port.is_entry or port.side != PortSide.TOP:
             continue
-        if not rp.normalize_exempt or not rp.curve_radii:
+        if not rp.normalize_exempt or not drawn[id(rp)]:
             continue
-        by_key.setdefault((rp.edge.source, rp.edge.target), []).append(
-            rp.curve_radii[0]
-        )
+        by_key.setdefault((rp.edge.source, rp.edge.target), []).append(drawn[id(rp)][0])
 
     for (src, tgt), radii in by_key.items():
         if len(radii) < 2:
@@ -3650,28 +3650,32 @@ def test_top_entry_lead_corner_concentric(fixture):
 
 
 def test_build_concentric_bundle_anchors_innermost_at_base():
-    """The bundle builder anchors every corner on the innermost-of-turn line.
+    """A bundle the builder fans draws every corner on its innermost-of-turn line.
 
-    A fan turning an L-shape must keep the line deepest inside each bend at the
-    base radius and grow the rest outward, so no arc falls below the floor.
-    Anchoring on the bundle *mean* instead would drop an inside-of-turn line to
-    ``base - half_width`` (a sub-floor pinch on a deep fan).  Pinned directly on
-    :func:`build_concentric_bundle`: with three lines one ``OFFSET_STEP`` apart,
-    every corner radius is ``>= base`` and the smallest at each corner equals
-    ``base``.
+    A fan turning an L-shape keeps the line deepest inside each bend at the
+    base radius and grows the rest outward, so no arc falls below the floor:
+    with three lines one ``OFFSET_STEP`` apart, every corner radius is
+    ``>= base`` and the smallest at each corner equals ``base``.
     """
     from nf_metro.layout.constants import OFFSET_STEP
     from nf_metro.layout.routing.bundle import build_concentric_bundle
+    from nf_metro.layout.routing.corners import corner_radii
     from nf_metro.parser.model import Edge
 
     members = [
         (Edge("s", "t", f"l{k}"), f"l{k}", (k - 1) * OFFSET_STEP) for k in range(3)
     ]
     centerline = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (200.0, 100.0)]
-    routes = build_concentric_bundle(members, centerline, base_radius=CURVE_RADIUS)
+    routes = build_concentric_bundle(members, centerline)
+    radii = corner_radii(
+        [r.points for r in routes],
+        [r.line_id for r in routes],
+        CURVE_RADIUS,
+        OFFSET_STEP,
+    )
 
     for ci in range(len(centerline) - 2):
-        col = sorted(r.curve_radii[ci] for r in routes)
+        col = sorted(r[ci] for r in radii)
         assert col[0] >= CURVE_RADIUS - 0.1, (
             f"corner {ci}: smallest radius {col[0]} below floor {CURVE_RADIUS}"
         )
@@ -3702,14 +3706,10 @@ def test_inter_section_bundle_corners_anchored_at_floor(fixture):
     graph = _layout(fixture)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
+    drawn = drawn_corner_radii(graph, routes, offsets)
 
     worst = min(
-        (
-            rad
-            for rp in routes
-            if rp.is_inter_section and rp.curve_radii
-            for rad in rp.curve_radii
-        ),
+        (rad for rp in routes if rp.is_inter_section for rad in drawn[id(rp)]),
         default=CURVE_RADIUS,
     )
     assert worst >= CURVE_RADIUS - 0.1, (
@@ -10869,14 +10869,17 @@ def test_cross_row_top_entry_bundle_corners_are_concentric():
     observed = build_observed_render_plan(graph, resolve_theme(graph))
 
     bundle = []
-    for record in observed.plan.routes:
+    plan = observed.plan
+    for record, points, radii in zip(
+        plan.routes, plan.route_polylines, plan.route_curve_radii, strict=True
+    ):
         values = dict(record.values.entries)
         edge = dict(values["edge"].values.entries)
         if (edge["source"], edge["target"]) == (
             "__junction_ingest__exit_right",
             "merge_pt__entry_top",
         ):
-            bundle.append((values["line_id"], values["points"], values["curve_radii"]))
+            bundle.append((values["line_id"], points, radii))
     assert len(bundle) == 2, f"expected 2 lines, got {len(bundle)}"
     bundle.sort()
 

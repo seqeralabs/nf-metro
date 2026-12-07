@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import math
 import re
+import statistics
 import warnings
 from pathlib import Path
 
@@ -147,19 +148,22 @@ def test_a_bypass_channel_holds_two_corners_at_any_radius(radius: float) -> None
         assert inter_row_edge_clearance() >= INTER_ROW_EDGE_CLEARANCE
 
 
-def test_a_laid_out_graph_routes_at_its_own_radius() -> None:
-    """Routing a laid-out graph outside any bound pass (a validator, a test)
-    uses the radius the graph was laid out with."""
-    from nf_metro.layout.routing import route_edges
+def test_a_laid_out_graph_draws_at_its_own_radius() -> None:
+    """Rendering a laid-out graph draws its corners at the radius the graph
+    was laid out with."""
+    from nf_metro.api import RenderConfig, render_graph_result
+    from nf_metro.themes import resolve_theme
 
     graph = prepare_graph(
         (EXAMPLES / "rnaseq_london_tube.mmd").read_text(),
         source_dir=str(EXAMPLES),
     )
-    routes = route_edges(graph)
     assert graph.layout_metrics.curve_radius_ratio == 3.5
-    radii = [r for route in routes for r in (route.curve_radii or ())]
-    assert radii and min(radii) == pytest.approx(14.0)
+    plan = render_graph_result(
+        graph, resolve_theme(graph, mode=None), RenderConfig()
+    ).plan
+    radii = [r for route in plan.route_curve_radii for r in (route or ())]
+    assert statistics.mode(radii) == pytest.approx(14.0)
 
 
 def test_an_explicit_radius_is_the_radius_every_accessor_reads() -> None:

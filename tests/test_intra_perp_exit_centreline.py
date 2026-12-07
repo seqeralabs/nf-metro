@@ -34,7 +34,7 @@ from nf_metro.layout.routing.core import _route_classified_edge
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
+    drawn_corner_radii,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
@@ -124,11 +124,11 @@ def test_intra_perp_exit_corner_clears_floor_when_fanned(path: Path) -> None:
     assert groups, f"{path.stem}: expected a multi-sibling perp-exit arm"
     for (source, target), edges in groups.items():
         offsets, routes = _route_arm_with_fan(graph, source, target, edges)
+        drawn = drawn_corner_radii(graph, routes, offsets)
         offenders = [
-            (r.line_id, r.curve_radii)
+            (r.line_id, drawn[id(r)])
             for r in routes
-            if r.curve_radii
-            and any(radius < CURVE_RADIUS - 0.01 for radius in r.curve_radii)
+            if any(radius < CURVE_RADIUS - 0.01 for radius in drawn[id(r)])
         ]
         assert not offenders, (
             f"{path.stem} {source}->{target}: perp-exit corners below the floor: "
@@ -144,7 +144,6 @@ def test_intra_perp_exit_corner_is_concentric_when_fanned(path: Path) -> None:
     assert groups, f"{path.stem}: expected a multi-sibling perp-exit arm"
     for (source, target), edges in groups.items():
         offsets, routes = _route_arm_with_fan(graph, source, target, edges)
-        assert check_concentric_bundle_corners(graph, routes, offsets) == []
         assert check_bundle_order_preserved(routes) == []
 
 
@@ -155,7 +154,6 @@ def test_intra_perp_exit_natural_render_is_clean(path: Path) -> None:
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
-    assert check_concentric_bundle_corners(graph, routes, offsets) == []
     assert_render_curve_invariants(graph, routes, offsets)
     arm_targets = {t for (_s, t) in _arm_groups(graph)}
     arm_routes = [r for r in routes if r.edge.target in arm_targets]

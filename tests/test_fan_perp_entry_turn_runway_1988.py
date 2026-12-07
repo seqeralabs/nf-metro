@@ -27,7 +27,7 @@ from pathlib import Path
 from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
-from nf_metro.layout.routing.corners import resolve_curve_radii
+from nf_metro.layout.routing.invariants import drawn_corner_radii
 from nf_metro.layout.section_placement import _fan_perp_entry_turn_gap_pairs
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
@@ -51,7 +51,7 @@ def test_fan_perp_entry_branch_turn_rounds_at_full_radius() -> None:
     """The fan's descent into ``c``'s TOP entry turns at its full radius.
 
     Both the lead-in stand-off and the gap reservation are load-bearing for this
-    corner: either one alone leaves it clamped below its requested radius.
+    corner: either one alone leaves it clamped below the base radius.
     """
     graph = _laid_out()
     offsets = compute_station_offsets(graph)
@@ -63,11 +63,9 @@ def test_fan_perp_entry_branch_turn_rounds_at_full_radius() -> None:
         and rp.edge.target == "c__entry_top"
         and rp.line_id == "g"
     )
-    first_corner = list(resolve_curve_radii(branch.points, branch.curve_radii))[0]
-    requested = branch.curve_radii[0] if branch.curve_radii else CURVE_RADIUS
-    assert first_corner >= requested - _RADIUS_TOL, (
-        f"descent corner clamped to radius {first_corner:.1f} of "
-        f"requested {requested:.1f}"
+    first_corner = drawn_corner_radii(graph, routes, offsets)[id(branch)][0]
+    assert first_corner >= CURVE_RADIUS - _RADIUS_TOL, (
+        f"descent corner clamped to radius {first_corner:.1f}"
     )
 
 

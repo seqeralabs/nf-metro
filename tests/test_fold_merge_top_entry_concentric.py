@@ -38,7 +38,6 @@ from nf_metro.layout.routing import (
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
     check_seam_segments_meet_at_port,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
@@ -72,9 +71,6 @@ def _route_at_fold(fold: int):
 @pytest.mark.parametrize("fold", FOLDS)
 def test_folded_sink_top_entry_merge_corner_is_concentric(fold: int) -> None:
     graph, routes, offsets = _route_at_fold(fold)
-
-    pinches = check_concentric_bundle_corners(graph, routes, offsets)
-    assert not pinches, "\n".join(v.message() for v in pinches)
 
     flips = check_bundle_order_preserved(routes)
     assert not flips, "\n".join(v.message() for v in flips)

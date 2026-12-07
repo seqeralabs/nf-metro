@@ -22,11 +22,11 @@ from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.bundle import build_concentric_bundle
 from nf_metro.layout.routing.common import RoutedPath
+from nf_metro.layout.routing.corners import corner_radii
 from nf_metro.layout.routing.invariants import (
     CurveInvariantError,
     assert_render_curve_invariants,
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import Edge
@@ -69,7 +69,6 @@ def test_build_concentric_bundle_never_flips_over_a_u_turn():
     routes = build_concentric_bundle(
         [(ea, "alpha", -1.5), (eb, "beta", 1.5)],
         _over_top_centerline(),
-        base_radius=10.0,
     )
     assert check_bundle_order_preserved(routes) == []
 
@@ -80,11 +79,12 @@ def test_build_concentric_bundle_corners_are_concentric():
     routes = build_concentric_bundle(
         [(ea, "alpha", -1.5), (eb, "beta", 1.5)],
         _over_top_centerline(),
-        base_radius=10.0,
     )
     # Concentric arcs at a wholesale corner differ by the lines' perpendicular
     # separation (|-1.5 - 1.5| == 3) at every shared bend.
-    ra, rb = (r.curve_radii for r in routes)
+    ra, rb = corner_radii(
+        [r.points for r in routes], [r.line_id for r in routes], 10.0, 3.0
+    )
     assert len(ra) == len(rb) == 4
     for a, b in zip(ra, rb):
         assert abs(abs(a - b) - 3.0) < 1e-6
@@ -93,7 +93,7 @@ def test_build_concentric_bundle_corners_are_concentric():
 def test_build_concentric_bundle_rejects_diagonal_centerline():
     e = Edge(source="s", target="p", line_id="x")
     with pytest.raises(ValueError, match="diagonal"):
-        build_concentric_bundle([(e, "x", 0.0)], [(0, 0), (10, 10)], base_radius=10.0)
+        build_concentric_bundle([(e, "x", 0.0)], [(0, 0), (10, 10)])
 
 
 # --- the always-on render guard -------------------------------------------
@@ -141,7 +141,6 @@ def test_707_lays_out_under_validation():
 def test_707_over_top_loop_has_no_curve_defect():
     graph, offsets, routes = _laid_out()
     assert check_bundle_order_preserved(routes) == []
-    assert check_concentric_bundle_corners(graph, routes, offsets) == []
 
 
 def test_707_right_entry_approached_from_its_outward_side():

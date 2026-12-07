@@ -7,10 +7,8 @@ import itertools
 from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from math import dist, inf, isfinite
-from typing import TYPE_CHECKING, AbstractSet, Literal, NamedTuple, TypeVar
-
-from networkx import Graph, connected_components
+from math import inf, isfinite
+from typing import TYPE_CHECKING, AbstractSet, NamedTuple, TypeVar
 
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
@@ -33,7 +31,6 @@ from nf_metro.layout.geometry import (
 )
 from nf_metro.layout.lane_plan import draw_sign, run_port
 from nf_metro.layout.pass_metrics import (
-    active_curve_radius,
     inter_row_edge_clearance,
     inter_row_header_clearance,
     min_corridor_y_overlap,
@@ -74,7 +71,6 @@ from nf_metro.layout.routing.common import (
     initial_fanout_descent_span,
     inter_row_gap_band,
     inter_row_gap_upper_row,
-    is_orthogonal_turn,
     is_side_entry_port,
     iter_eligible_destination_tail_bundles,
     iter_horizontal_trunks,
@@ -83,7 +79,6 @@ from nf_metro.layout.routing.common import (
     iter_port_peeloff_bundles,
     iter_same_destination_approach_bundles,
     iter_vertical_segments,
-    leg_key,
     merge_fanout_pivot_reference,
     off_grid_gap_bundle_midpoint,
     opposing_entry_confluence_slots,
@@ -100,14 +95,12 @@ from nf_metro.layout.routing.common import (
     same_destination_approach_slots,
     seat_peeloff_port_y,
     section_ids_of_stations,
-    segment_direction,
     segments_properly_cross,
     symmetric_bundle_midpoint,
     tail_on_slot,
     tail_overlap,
     trunk_depths_contiguous,
     trunk_segments_cross,
-    turn_unit_vectors,
     x_follows_trunk_direction,
 )
 from nf_metro.layout.routing.context import (
@@ -116,23 +109,8 @@ from nf_metro.layout.routing.context import (
     _section_lane_frame,
     port_lane_coord,
 )
-from nf_metro.layout.routing.corners import (
-    _corner_travel_units,
-    bend_nests_across_edges,
-    concentric_corner_radius_at,
-    concentric_reference_radius_at,
-    corner_radius_budget,
-    largest_concentric_reference,
-    padded_curve_radii,
-    reference_anchored_radius,
-    resolve_curve_radii,
-    shared_leg_radius,
-    turn_shift,
-    wholesale_corner_translation,
-    widest_coincident_radius,
-)
+from nf_metro.layout.routing.corners import concentric_corner_radius_at
 from nf_metro.layout.routing.families import (
-    LANDING_POINT_SETTLED_LATER_FAMILY_VALUES,
     RouteFamilyId,
 )
 from nf_metro.layout.routing.offsets import (
@@ -151,7 +129,6 @@ from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide
 
 if TYPE_CHECKING:
     from nf_metro.layout.route_reservations import GapCorridorBand
-    from nf_metro.layout.routing.invariants import _CornerObservation
 
 
 @dataclass
@@ -160,9 +137,7 @@ class _VChannel:
 
     Records the route, the segment's start index in ``route.points`` (so
     ``points[idx]`` and ``points[idx+1]`` are the channel endpoints), its
-    current x, vertical span and direction, plus the indices of any
-    flanking corners in ``route.curve_radii`` and whether each corner is
-    on the OUTSIDE of its turn for this line (recomputed after re-stack).
+    current x, vertical span and direction.
     """
 
     route: RoutedPath
@@ -793,14 +768,11 @@ def _materialize_gap_slots(
       pulls this bundle's leg onto it does not drag it across a sibling.
 
     The grouping is read from the declared slots rather than rediscovered from
-    raw geometry; the concentric layout and flanking-radius recompute are the
-    same per-gap logic a single handler cannot do alone (it needs every leg in
-    the gap at once).
+    raw geometry; the concentric layout is per-gap logic a single handler
+    cannot do alone (it needs every leg in the gap at once).
 
     ``movable_exit_plan_ids`` names the exit-turn plans whose columns this pass
-    is free to move.  Given none, every planned corner is final, so the pass
-    closes by checking their radii against the standard corner inputs
-    (:func:`_validate_planned_exit_turn_radii`).
+    is free to move.
     """
     graph = ctx.graph
     by_gap: dict[tuple[int, int | None], list[_VChannel]] = defaultdict(list)
@@ -869,10 +841,6 @@ def _materialize_gap_slots(
             bundles, owned_chans[(lo, row)], gap_left, gap_right, ctx
         ):
             _layout_gap_bundle(bundles, gap_left, gap_right, ctx, owned.get((lo, row)))
-
-    if movable_exit_plan_ids:
-        return
-    _validate_planned_exit_turn_radii(routes, ctx)
 
 
 def _bundle_with_owned_runner(
@@ -969,97 +937,6 @@ def _seat_beside_counter_runner(
         i = order.index(ch.route.line_id)
         _seat_channel(ch, seat + slots[i], i, len(order), ctx)
     return True
-
-
-def _validate_planned_exit_turn_radii(
-    routes: list[RoutedPath], ctx: _RoutingCtx
-) -> None:
-    """Validate terminal settled turns against their standard corner inputs.
-
-    Routes outside settled gap allocation and pre-adoption routes without a
-    published channel rank are covered after member geometry freezes. A
-    non-terminal settled member feeds geometry owned by its convergence plan.
-    Its final corners are covered by the member and convergence validators.
-    """
-    if ctx.exit_turns is None:
-        return
-    from nf_metro.layout.routing.exit_turns import (
-        ExitTurnInvariantError,
-        planned_exit_turn_corner_offsets,
-    )
-
-    for route in routes:
-        edge_key = (route.edge.source, route.edge.target, route.line_id)
-        settled = ctx.settled_exit_turns.get(edge_key)
-        if settled is None:
-            continue
-        channel_rank = route.exit_turn_segment_rank
-        if channel_rank is None:
-            continue
-        if not settled.validate_corner_radii:
-            continue
-        membership = ctx.exit_turns.membership_for_edge(route.edge)
-        if route.curve_radii is None or membership is None:
-            raise ExitTurnInvariantError(
-                f"settled exit-turn member {edge_key!r} has incomplete corner ownership"
-            )
-        planned_offsets = planned_exit_turn_corner_offsets(membership)
-        if planned_offsets is None:
-            raise ExitTurnInvariantError(
-                f"settled exit-turn member {edge_key!r} has no planned corner offsets"
-            )
-        allocated_offsets = route.concentric_corner_offsets_by_segment.get(channel_rank)
-        allocated_bases = route.concentric_corner_bases_by_segment.get(channel_rank)
-        if allocated_offsets is None or allocated_bases is None:
-            raise ExitTurnInvariantError(
-                f"settled exit-turn member {edge_key!r} has no recorded concentric "
-                "inputs"
-            )
-        corner_inputs = tuple(
-            zip(
-                (channel_rank - 1, channel_rank),
-                (
-                    allocated if allocated is not None else planned
-                    for allocated, planned in zip(
-                        allocated_offsets, planned_offsets, strict=True
-                    )
-                ),
-                allocated_bases,
-                strict=True,
-            )
-        )
-        # These families settle the landing-side (channel_rank) corner after gap
-        # allocation, so only the entry-side (channel_rank - 1) corner exists to
-        # hold here. Every other family owns both corners at this point, so a
-        # missing landing corner in one of those is a genuine defect.
-        if route.exit_turn_family_id in LANDING_POINT_SETTLED_LATER_FAMILY_VALUES:
-            corner_inputs = corner_inputs[:1]
-        for radius_index, dx, base_radius in corner_inputs:
-            if (
-                dx is None
-                or base_radius is None
-                or not 0 <= radius_index < len(route.curve_radii)
-                or radius_index + 2 >= len(route.points)
-            ):
-                raise ExitTurnInvariantError(
-                    f"settled exit-turn member {edge_key!r} has incomplete "
-                    f"concentric inputs at radius index {radius_index}"
-                )
-            prev, corner, nxt = route.points[radius_index : radius_index + 3]
-            expected_radius = concentric_corner_radius_at(
-                prev, corner, nxt, dx, base_radius
-            )
-            if (
-                abs(route.curve_radii[radius_index] - expected_radius)
-                > COORD_TOLERANCE_FINE
-            ):
-                raise ExitTurnInvariantError(
-                    f"planned gap channel {route.edge.source}->{route.edge.target} "
-                    f"line {route.line_id} corner radius "
-                    f"{route.curve_radii[radius_index]!r} at index {radius_index} "
-                    "differs from its "
-                    f"allocated bundle radius {expected_radius!r}"
-                )
 
 
 def _separate_declared_opposing_gap_bundles(
@@ -1194,647 +1071,8 @@ def _bundle_same_destination_tails(
                 trunk.route,
                 trunk.idx,
                 target_y,
-                offset_in=0.0,
-                offset_out=0.0,
             )
     return frozenset(settled_segments)
-
-
-SemanticEndCornerKey = tuple[str, str, Direction, Direction]
-
-
-def semantic_end_corners(
-    route: RoutedPath, points: Sequence[tuple[float, float]]
-) -> tuple[tuple[SemanticEndCornerKey, int], ...]:
-    """*route*'s first and last orthogonal corners on *points*, with their ranks.
-
-    Each is keyed by its kind (``"source"`` or ``"target"``), the station at
-    that end of the route, and its incoming and outgoing directions.
-    """
-    corners: list[tuple[int, Direction, Direction]] = []
-    for rank in range(1, len(points) - 1):
-        incoming = segment_direction(points[rank - 1], points[rank])
-        outgoing = segment_direction(points[rank], points[rank + 1])
-        if (
-            incoming is not None
-            and outgoing is not None
-            and incoming is not outgoing
-            and is_orthogonal_turn(points[rank - 1], points[rank], points[rank + 1])
-        ):
-            corners.append((rank, incoming, outgoing))
-    if not corners:
-        return ()
-    (first, first_in, first_out), (last, last_in, last_out) = corners[0], corners[-1]
-    return (
-        (("source", route.edge.source, first_in, first_out), first),
-        (("target", route.edge.target, last_in, last_out), last),
-    )
-
-
-class _ConcentricCorner(NamedTuple):
-    route: RoutedPath
-    rank: int
-    points: list[tuple[float, float]]
-    incoming: tuple[float, float]
-    outgoing: tuple[float, float]
-
-
-_Leg = Literal["in", "out"]
-
-
-class _Cohort(NamedTuple):
-    members: list[_ConcentricCorner]
-    right_angle: bool
-    # Every member's curve must meet this leg at one point.
-    shared_leg: _Leg | None = None
-    # A cross-edge family seats only with every member at the base radius or
-    # wider, else its end-key cohorts are sized in its place.
-    across_edges: bool = False
-    fallback: tuple[_Cohort, ...] = ()
-
-
-@dataclass(frozen=True)
-class CrossEdgeNesting:
-    """Link right-angle corners of distinct edges that bend together.
-
-    A family holding a corner of a route whose ``id`` is in *fixed_route_ids*
-    is left out: that radius may not change, and nesting the rest of the
-    family without it would leave the bend off-centre.
-    """
-
-    fixed_route_ids: frozenset[int] = frozenset()
-
-
-def _right_angle_directions(
-    prev: tuple[float, float], corner: tuple[float, float], nxt: tuple[float, float]
-) -> tuple[Direction, Direction] | None:
-    """The travel directions into and out of *corner* when its legs are one
-    horizontal and one vertical."""
-    if not is_orthogonal_turn(prev, corner, nxt):
-        return None
-    incoming = segment_direction(prev, corner)
-    outgoing = segment_direction(corner, nxt)
-    assert incoming is not None and outgoing is not None
-    return incoming, outgoing
-
-
-_CornerKeys = defaultdict[tuple[object, ...], list[_ConcentricCorner]]
-
-
-def _right_angle_corner(
-    route: RoutedPath,
-    points: list[tuple[float, float]],
-    rank: int,
-    incoming: Direction,
-    outgoing: Direction,
-) -> _ConcentricCorner:
-    in_vec, out_vec = direction_vector(incoming), direction_vector(outgoing)
-    return _ConcentricCorner(
-        route,
-        rank,
-        points,
-        (float(in_vec[0]), float(in_vec[1])),
-        (float(out_vec[0]), float(out_vec[1])),
-    )
-
-
-def _keyed_concentric_corners(
-    routes: list[RoutedPath],
-    station_offsets: Mapping[tuple[str, str], float],
-) -> tuple[_CornerKeys, _CornerKeys, list[_ConcentricCorner]]:
-    """The right-angle and the diagonal corners that may turn with others,
-    each keyed so only corners turning the same way at the same kind of place
-    share a key, and every other right-angle corner of a handler-sized route
-    but its exit-turn corner."""
-    right_angle: _CornerKeys = defaultdict(list)
-    diagonal: _CornerKeys = defaultdict(list)
-    middles: list[_ConcentricCorner] = []
-    for route in routes:
-        if len(route.points) < 3:
-            continue
-        points = apply_route_offsets(route, station_offsets)
-
-        right_angles: list[tuple[int, Direction, Direction]] = []
-        for rank in range(1, len(points) - 1):
-            prev, corner, nxt = points[rank - 1], points[rank], points[rank + 1]
-            directions = _right_angle_directions(prev, corner, nxt)
-            if directions is not None:
-                right_angles.append((rank, *directions))
-                continue
-            units = turn_unit_vectors(prev, corner, nxt)
-            if units is None:
-                continue
-            u_in, u_out = units
-            diagonal[leg_key(u_in), leg_key(u_out)].append(
-                _ConcentricCorner(route, rank, points, u_in, u_out)
-            )
-        if route.curve_radii is None or not right_angles:
-            continue
-        for kind, owner, (rank, incoming, outgoing) in (
-            ("source", route.edge.source, right_angles[0]),
-            ("target", route.edge.target, right_angles[-1]),
-        ):
-            if (
-                kind == "source" and route.exit_lane_transition_plan_id is not None
-            ) or (kind == "target" and route.exit_turn_segment_rank == rank):
-                continue
-            right_angle[kind, owner, incoming, outgoing].append(
-                _right_angle_corner(route, points, rank, incoming, outgoing)
-            )
-        middles.extend(
-            _right_angle_corner(route, points, rank, incoming, outgoing)
-            for rank, incoming, outgoing in right_angles[1:-1]
-            if route.exit_turn_segment_rank != rank
-        )
-    return right_angle, diagonal, middles
-
-
-def _translation_components(
-    corners: list[_ConcentricCorner],
-) -> list[list[_ConcentricCorner]]:
-    """Group *corners* into chains of wholesale translations of one another."""
-    components: list[list[_ConcentricCorner]] = []
-    pending = set(range(len(corners)))
-    while pending:
-        first = pending.pop()
-        component = {first}
-        frontier = [first]
-        while frontier:
-            anchor = corners[frontier.pop()]
-            for candidate in list(pending):
-                other = corners[candidate]
-                if wholesale_corner_translation(
-                    other.points[other.rank],
-                    anchor.points[anchor.rank],
-                    other.incoming,
-                    other.outgoing,
-                ):
-                    pending.remove(candidate)
-                    component.add(candidate)
-                    frontier.append(candidate)
-        components.append([corners[index] for index in sorted(component)])
-    return components
-
-
-def _split_at_bundle_gaps(
-    component: list[_ConcentricCorner], pitch: float
-) -> list[list[_ConcentricCorner]]:
-    """Split *component* wherever neighbouring lanes sit two bundle *pitches*
-    or more apart across their incoming legs, so separate bundles that happen
-    to share a bisector turn on their own. Neighbouring lanes of one bundle sit
-    a pitch apart where they leave their stations, a little more across a
-    diagonal leg.
-    """
-    anchor = component[0]
-    normal = (-anchor.incoming[1], anchor.incoming[0])
-    origin = anchor.points[anchor.rank]
-
-    def offset(member: _ConcentricCorner) -> float:
-        vertex = member.points[member.rank]
-        return (vertex[0] - origin[0]) * normal[0] + (vertex[1] - origin[1]) * normal[1]
-
-    ordered = sorted(component, key=offset)
-    groups: list[list[_ConcentricCorner]] = [[ordered[0]]]
-    for prev, member in zip(ordered, ordered[1:]):
-        if offset(member) - offset(prev) >= 2 * pitch - COORD_TOLERANCE_FINE:
-            groups.append([])
-        groups[-1].append(member)
-    position = {id(member): index for index, member in enumerate(component)}
-    return [sorted(group, key=lambda m: position[id(m)]) for group in groups]
-
-
-def _concentric_corner_cohorts(
-    routes: list[RoutedPath],
-    station_offsets: Mapping[tuple[str, str], float],
-    respect_owned_corners: bool,
-    pitch: float,
-    cross_edge: CrossEdgeNesting | None = None,
-) -> list[_Cohort]:
-    """Group the bundle corners that turn together into cohorts.
-
-    Two kinds of corner take part. A right-angle turn takes part only as a
-    route's first or last such turn (its source or landing corner) on a route
-    whose handler sized its corners, which is where a bundle's lanes turn
-    wholesale. Every other turn - any corner with a diagonal leg - takes part
-    wherever it is, its cohort bounded to one bundle: neighbouring lanes less
-    than two *pitches* apart. Corners join one cohort when they turn the
-    same way and are wholesale translations of one another along their turn's
-    bisector. A cohort holding two corners of one route, or (when
-    *respect_owned_corners*) any corner a planner owns, is left alone. When
-    sizing for the plan (*respect_owned_corners* off), so is a cohort with a
-    route its handler left unsized: the plan records that route's radii as
-    ``None``, which later passes read as not handler-sized, so only the final
-    post-emission sizing may give it radii.
-
-    Given *cross_edge*, right-angle corners on two or more edges that
-    :func:`_cross_edge_families` links form one family cohort instead, seated
-    only with every member at the base radius or wider and otherwise replaced
-    by its members' end-key cohorts.  It takes the place of its first end-key
-    cohort, or follows every end-key cohort when it holds none.
-    """
-    right_angle, diagonal, middles = _keyed_concentric_corners(routes, station_offsets)
-
-    def eligible(group: list[_ConcentricCorner]) -> bool:
-        return (
-            len(group) >= 2
-            and len({id(m.route) for m in group}) == len(group)
-            and not (
-                respect_owned_corners
-                and any(
-                    planner_owns_segment_or_boundary(m.route, m.rank) for m in group
-                )
-            )
-            and (
-                respect_owned_corners
-                or all(m.route.curve_radii is not None for m in group)
-            )
-        )
-
-    components = [
-        component
-        for corners in right_angle.values()
-        for component in _translation_components(corners)
-    ]
-    families = (
-        []
-        if cross_edge is None
-        else [
-            family
-            for family in _cross_edge_families(components, middles, pitch)
-            if eligible(family)
-            and not any(id(m.route) in cross_edge.fixed_route_ids for m in family)
-        ]
-    )
-    family_of = {
-        (id(member.route), member.rank): index
-        for index, family in enumerate(families)
-        for member in family
-    }
-    fallbacks: list[list[_Cohort]] = [[] for _ in families]
-    cohorts: list[_Cohort | int] = []
-    for component in components:
-        index = family_of.get((id(component[0].route), component[0].rank))
-        if index is None:
-            if eligible(component):
-                cohorts.append(_Cohort(component, True))
-            continue
-        if index not in cohorts:
-            cohorts.append(index)
-        if eligible(component):
-            fallbacks[index].append(_Cohort(component, True))
-    cohorts.extend(index for index in range(len(families)) if index not in cohorts)
-    sized = [
-        entry
-        if isinstance(entry, _Cohort)
-        else _Cohort(
-            families[entry],
-            True,
-            across_edges=True,
-            fallback=tuple(fallbacks[entry]),
-        )
-        for entry in cohorts
-    ]
-    diagonal_groups = [
-        group
-        for corners in diagonal.values()
-        for component in _translation_components(corners)
-        for group in _split_at_bundle_gaps(component, pitch)
-    ]
-    for groups, shared_leg in _fused_diagonal_families(diagonal_groups):
-        family = [member for group in groups for member in group]
-        if shared_leg is not None and eligible(family):
-            sized.append(_Cohort(family, False, shared_leg))
-            continue
-        sized.extend(_Cohort(group, False) for group in groups if eligible(group))
-    return sized
-
-
-def _corners_nest(a: _ConcentricCorner, b: _ConcentricCorner, pitch: float) -> bool:
-    """Whether two corners turning one bend nest as one corner or as lanes.
-
-    The same line at one vertex is one corner drawn by overlaid routes; distinct
-    lines nest by :func:`bend_nests_across_edges`.
-    """
-    if a.route.line_id == b.route.line_id:
-        point_a, point_b = a.points[a.rank], b.points[b.rank]
-        return (
-            abs(point_a[0] - point_b[0]) <= COORD_TOLERANCE
-            and abs(point_a[1] - point_b[1]) <= COORD_TOLERANCE
-        )
-    return bend_nests_across_edges(
-        a.points[a.rank - 1 : a.rank + 2],
-        b.points[b.rank - 1 : b.rank + 2],
-        a.incoming,
-        a.outgoing,
-        pitch,
-    )
-
-
-def _cross_edge_families(
-    components: list[list[_ConcentricCorner]],
-    middles: list[_ConcentricCorner],
-    pitch: float,
-) -> list[list[_ConcentricCorner]]:
-    """Right-angle corners nesting as one bend across two or more edges.
-
-    A family is a connected set of corners under two links: membership of one
-    end-key translation component, and :func:`_corners_nest` between corners
-    turning the same bend.  A corner traversed backwards turns the same bend.
-    Families come in the order of their first corner, end-key corners first,
-    members in that order.
-    """
-    members: dict[tuple[int, int], _ConcentricCorner] = {}
-    for corner in [*(m for component in components for m in component), *middles]:
-        members.setdefault((id(corner.route), corner.rank), corner)
-    keys = list(members)
-    linked: Graph[tuple[int, int]] = Graph()
-    linked.add_nodes_from(keys)
-    for component in components:
-        linked.add_edges_from(
-            itertools.pairwise((id(m.route), m.rank) for m in component)
-        )
-    by_bend: defaultdict[tuple[float, float], list[tuple[int, int]]] = defaultdict(list)
-    for key, corner in members.items():
-        by_bend[
-            (
-                round(corner.outgoing[0] - corner.incoming[0], 3),
-                round(corner.outgoing[1] - corner.incoming[1], 3),
-            )
-        ].append(key)
-    for bend in by_bend.values():
-        for index, a in enumerate(bend):
-            for b in bend[index + 1 :]:
-                if _corners_nest(members[a], members[b], pitch):
-                    linked.add_edge(a, b)
-    position = {key: index for index, key in enumerate(keys)}
-    families = [
-        [members[key] for key in sorted(component, key=position.__getitem__)]
-        for component in connected_components(linked)
-        if len(
-            {
-                (members[key].route.edge.source, members[key].route.edge.target)
-                for key in component
-            }
-        )
-        > 1
-    ]
-    return sorted(
-        families, key=lambda family: position[(id(family[0].route), family[0].rank)]
-    )
-
-
-def _fused_diagonal_families(
-    groups: list[list[_ConcentricCorner]],
-) -> list[tuple[list[list[_ConcentricCorner]], _Leg | None]]:
-    """Join diagonal corner *groups* that one line's fused turns link.
-
-    Edges of one line turning onto, or off, one leg at one vertex draw that leg
-    as one stroke, whichever other lines each edge bundles with, so every
-    corner of the groups they link is one family whose curves meet that shared
-    leg at a single point.  Corners link by line, vertex (to the pixel
-    :func:`check_coincident_corner_radii` buckets by) and leg direction,
-    outgoing legs first.  A family shares one leg's direction; an unlinked
-    group stays alone.
-    """
-    families: list[tuple[list[int], _Leg | None]] = []
-    claimed: set[int] = set()
-    sides: tuple[_Leg, _Leg] = ("out", "in")
-    for side in sides:
-        linked: Graph[int] = Graph()
-        linked.add_nodes_from(i for i in range(len(groups)) if i not in claimed)
-        by_turn: defaultdict[tuple[object, ...], list[int]] = defaultdict(list)
-        for index in linked.nodes:
-            for member in groups[index]:
-                vertex = member.points[member.rank]
-                leg = member.outgoing if side == "out" else member.incoming
-                key = (member.route.line_id, round(vertex[0]), round(vertex[1]))
-                by_turn[(*key, leg_key(leg))].append(index)
-        for indices in by_turn.values():
-            linked.add_edges_from(itertools.pairwise(indices))
-        for component in connected_components(linked):
-            if len(component) > 1:
-                families.append((sorted(component), side))
-                claimed.update(component)
-    families.extend(([i], None) for i in range(len(groups)) if i not in claimed)
-    return [
-        ([groups[i] for i in indices], side)
-        for indices, side in sorted(families, key=lambda family: family[0][0])
-    ]
-
-
-def _shared_leg_projection(
-    shared_leg: _Leg | None,
-) -> Callable[[_ConcentricCorner], float] | None:
-    """How much longer each corner's arm is, up to a constant, for every curve
-    of a fused family to meet its *shared_leg* at one point.
-
-    A curve meets its outgoing leg one arm past the vertex and its incoming leg
-    one arm before it.
-    """
-    if shared_leg is None:
-        return None
-    sign = 1.0 if shared_leg == "in" else -1.0
-
-    def along(corner: _ConcentricCorner) -> float:
-        vertex = corner.points[corner.rank]
-        leg = corner.incoming if shared_leg == "in" else corner.outgoing
-        return sign * (vertex[0] * leg[0] + vertex[1] * leg[1])
-
-    return along
-
-
-class _SizedBy(NamedTuple):
-    order: int
-    shift: float
-    right_angle: bool
-
-
-class _PreparedCorner(NamedTuple):
-    member: _ConcentricCorner
-    radius_index: int
-    shift: float
-    radii: list[float]
-    shared: list[tuple[int, float]]
-
-
-def _size_concentric_cohorts(
-    routes: list[RoutedPath],
-    curve_radius: float,
-    station_offsets: Mapping[tuple[str, str], float],
-    pitch: float,
-    *,
-    respect_owned_corners: bool = True,
-    cross_edge: CrossEdgeNesting | None = None,
-) -> list[list[tuple[RoutedPath, int]]]:
-    """Size every cohort of bundle corners about one shared centre.
-
-    Each lane's radius is the innermost lane's plus its :func:`turn_shift`
-    (for a fused family, its :func:`_shared_leg_projection`), with the
-    innermost lane's the largest any lane asks for that every lane's
-    :func:`corner_radius_budget` allows. Right-angle corners also publish their
-    X offset and reference for the channel passes that read them.
-
-    A diagonal cohort shares each leg with the corner at its far end, unless
-    an earlier cohort or a right-angle cohort sizes that corner, or (when
-    *respect_owned_corners*) a planner owns it: it counts that corner at no
-    more than half of what the leg leaves once both shifts are taken off (a
-    corner no cohort sizes has none), plus that corner's own shift, and leaves
-    that corner no more than the rest of the leg.  A leg too short for both
-    corners at the base radius is so split evenly rather than left to
-    whichever corner is sized first.  A corner the leg is not shared with
-    counts at its own radius and is never written.
-
-    *cross_edge* adds the cross-edge families of
-    :func:`_concentric_corner_cohorts`.  Returns each cohort written, as its
-    ``(route, rank)`` members.
-    """
-    cohorts = _concentric_corner_cohorts(
-        routes, station_offsets, respect_owned_corners, pitch, cross_edge
-    )
-    shifted = {
-        id(cohort): _cohort_shifts(cohort)
-        for top in cohorts
-        for cohort in (top, *top.fallback)
-    }
-    sized_by = {
-        (id(member.route), member.rank - 1): _SizedBy(order, shift, cohort.right_angle)
-        for order, top in enumerate(cohorts)
-        for cohort in (*top.fallback, top)
-        for member, shift in zip(cohort.members, shifted[id(cohort)][1])
-    }
-    written: list[list[tuple[RoutedPath, int]]] = []
-    for order, top in enumerate(cohorts):
-        for cohort in (top, *top.fallback):
-            if _size_cohort(
-                cohort,
-                *shifted[id(cohort)],
-                order,
-                sized_by,
-                curve_radius,
-                respect_owned_corners,
-            ):
-                written.append([(m.route, m.rank) for m in cohort.members])
-                if cohort is top:
-                    break
-    return written
-
-
-def _size_cohort(
-    cohort: _Cohort,
-    inner_vertex: tuple[float, float],
-    shifts: list[float],
-    order: int,
-    sized_by: Mapping[tuple[int, int], _SizedBy],
-    curve_radius: float,
-    respect_owned_corners: bool,
-) -> bool:
-    """Write *cohort*'s radii about one shared centre; ``False``, writing
-    nothing, when no reference fits every lane or seats a family at its floor."""
-    prepared: list[_PreparedCorner] = []
-    budgets: list[tuple[float, float]] = []
-    ceiling = curve_radius
-    for member, shift in zip(cohort.members, shifts):
-        radius_index = member.rank - 1
-        radii = padded_curve_radii(
-            member.points, member.route.curve_radii, curve_radius
-        )
-        counted, shared = (
-            (radii, [])
-            if cohort.right_angle
-            else _shared_far_corners(
-                member, shift, radii, order, sized_by, respect_owned_corners
-            )
-        )
-        budgets.append(
-            (corner_radius_budget(member.points, counted, radius_index), shift)
-        )
-        ceiling = max(ceiling, radii[radius_index] - shift)
-        prepared.append(_PreparedCorner(member, radius_index, shift, radii, shared))
-    reference = largest_concentric_reference(ceiling, budgets)
-    if reference is None or (
-        cohort.across_edges and reference < curve_radius - COORD_TOLERANCE_FINE
-    ):
-        return False
-    for member, radius_index, shift, radii, shared in prepared:
-        route = member.route
-        route.curve_radii = radii
-        route.curve_radii[radius_index] = reference_anchored_radius(shift, reference)
-        for neighbour, leg in shared:
-            route.curve_radii[neighbour] = shared_leg_radius(
-                route.curve_radii[neighbour], leg, route.curve_radii[radius_index]
-            )
-        if cohort.right_angle:
-            member.route.record_concentric_corner(
-                radius_index,
-                member.points[member.rank][0] - inner_vertex[0],
-                reference,
-            )
-    return True
-
-
-def _shared_far_corners(
-    member: _ConcentricCorner,
-    shift: float,
-    radii: list[float],
-    order: int,
-    sized_by: Mapping[tuple[int, int], _SizedBy],
-    respect_owned_corners: bool,
-) -> tuple[list[float], list[tuple[int, float]]]:
-    """The radii *member*'s diagonal corner budgets against, and each
-    ``(far corner, leg)`` it shares a leg with, as
-    :func:`_size_concentric_cohorts` splits them."""
-    radius_index = member.rank - 1
-    counted = list(radii)
-    shared: list[tuple[int, float]] = []
-    for neighbour in (radius_index - 1, radius_index + 1):
-        if not 0 <= neighbour < len(radii):
-            continue
-        sizer = sized_by.get((id(member.route), neighbour))
-        if sizer is not None and (sizer.right_angle or sizer.order <= order):
-            continue
-        if respect_owned_corners and planner_owns_segment_or_boundary(
-            member.route, neighbour + 1
-        ):
-            continue
-        other_shift = 0.0 if sizer is None else sizer.shift
-        leg = dist(
-            member.points[min(radius_index, neighbour) + 1],
-            member.points[max(radius_index, neighbour) + 1],
-        )
-        share = max(0.0, (leg - shift - other_shift) / 2 + other_shift)
-        counted[neighbour] = min(counted[neighbour], share)
-        shared.append((neighbour, leg))
-    return counted, shared
-
-
-def _cohort_shifts(cohort: _Cohort) -> tuple[tuple[float, float], list[float]]:
-    """A cohort's innermost vertex and each member's radius above the innermost."""
-    members = cohort.members
-    turn_in, turn_out = members[0].incoming, members[0].outgoing
-    outward = (turn_in[0] - turn_out[0], turn_in[1] - turn_out[1])
-    inner = min(
-        members,
-        key=lambda m: (
-            m.points[m.rank][0] * outward[0] + m.points[m.rank][1] * outward[1]
-        ),
-    )
-    inner_vertex = inner.points[inner.rank]
-    along = _shared_leg_projection(cohort.shared_leg)
-    if along is not None:
-        inner_along = min(along(m) for m in members)
-        return inner_vertex, [along(m) - inner_along for m in members]
-    return inner_vertex, [
-        turn_shift(
-            m.points[m.rank - 1],
-            m.points[m.rank],
-            m.points[m.rank + 1],
-            (
-                m.points[m.rank][0] - inner_vertex[0],
-                m.points[m.rank][1] - inner_vertex[1],
-            ),
-        )
-        for m in members
-    ]
 
 
 def _declared_htrunks(routes: list[RoutedPath]) -> list[_HTrunk]:
@@ -2140,7 +1378,7 @@ def _coincide_merge_fanout_pivots(routes: list[RoutedPath], ctx: _RoutingCtx) ->
 
 
 def _coincide_fanout_opening_descents(
-    routes: list[RoutedPath], ctx: _RoutingCtx, *, settle_frozen_arcs: bool = False
+    routes: list[RoutedPath], ctx: _RoutingCtx
 ) -> None:
     """Own the opening-descent column of every fan-out, one owner for both intents.
 
@@ -2166,9 +1404,7 @@ def _coincide_fanout_opening_descents(
         if planned and max(planned) - min(planned) > COORD_TOLERANCE:
             continue
         _snap_group(group, ctx)
-    _bundle_divergent_distinct_descents(
-        routes, ctx, settle_frozen_arcs=settle_frozen_arcs
-    )
+    _bundle_divergent_distinct_descents(routes, ctx)
 
 
 def _coincide_same_line_tracks(routes: list[RoutedPath], ctx: _RoutingCtx) -> None:
@@ -2536,7 +1772,7 @@ def _settle_entry_wrap_leadouts(
             exclude=excluded,
         ):
             continue
-        _set_vchannel_x(opening, new_x, base_radius=ctx.curve_radius)
+        _set_vchannel_x(opening, new_x)
 
 
 def _bundle_divergent_distinct_traverses(
@@ -2608,111 +1844,15 @@ def _bundle_divergent_distinct_traverses(
             for m, ty, _off in moves
         ):
             continue
-        # The band nests one step per rank off the innermost, so every member's
-        # incoming corner off the shared descent sizes on one reference, whether
-        # its traverse moved or already sat on its slot.  The outgoing corner is
-        # where the line peels off alone, so it keeps the base radius.
-        base_radius, base_radius_out = _flanking_reference_radii(
-            ((m.route, m.idx, ty, 1, (off, 0.0)) for m, ty, off in reseats),
-            ctx.curve_radius,
-        )
-        for m, ty, off in reseats:
+        for m, ty, _off in reseats:
             if abs(m.seg.y - ty) <= COORD_TOLERANCE:
-                _resize_concentric_corner(m.route, m.idx - 1, off, base_radius)
                 continue
             _set_htrunk_y(
                 m.route,
                 m.idx,
                 ty,
-                off,
-                0.0,
-                base_radius=base_radius,
-                base_radius_out=base_radius_out,
             )
             _reconcile_moved_trunk_slot(m.route, m.idx, ty, ctx.graph)
-
-
-def _unify_coincident_corner_radii(
-    routes: list[RoutedPath], *, include_owned: bool = False
-) -> None:
-    """Give same-line turns shared by several legs one radius.
-
-    Fusing same-line legs onto one channel leaves each with the flanking radius
-    its handler assigned -- a solo leg the base radius, a leg that is the outer
-    member of a concentric multi-line bundle a wider one.  Where fused legs share
-    a turn vertex the two arcs draw concentrically a few pixels apart: the
-    doubled corner :func:`check_coincident_corner_radii` forbids.  Snap each
-    shared turn to the widest common reference radius every coincident leg can
-    draw without clamping, so the fused stroke reads as one clean arc: the
-    widest radius any leg asks for, capped by every leg's
-    :func:`corner_radius_budget`.  Buckets settle in turn, each against its
-    neighbouring corners' radii as they then stand.  Planning
-    calls this with ``include_owned`` before immutable templates are published.
-    The post-emission call leaves a complete cohort alone when any member is
-    planner-owned.
-
-    Bundle-mates of different lines sit ``OFFSET_STEP`` apart and never share a
-    vertex, so their concentric nesting is untouched; only truly coincident
-    same-line turns collapse.
-    """
-    buckets: dict[tuple[str, int, int], list[tuple[RoutedPath, int]]] = defaultdict(
-        list
-    )
-
-    def corner_is_owned(route: RoutedPath, radius_index: int) -> bool:
-        return planner_owns_segment_or_boundary(route, radius_index + 1)
-
-    for rp in routes:
-        radii = rp.curve_radii
-        if radii is None:
-            continue
-        pts = rp.points
-        for k in range(1, len(pts) - 1):
-            if k - 1 >= len(radii) or not is_orthogonal_turn(
-                pts[k - 1], pts[k], pts[k + 1]
-            ):
-                continue
-            key = (rp.line_id, round(pts[k][0]), round(pts[k][1]))
-            buckets[key].append((rp, k - 1))
-
-    for members in buckets.values():
-        if len(members) < 2:
-            continue
-        if not include_owned and any(
-            corner_is_owned(route, radius_index) for route, radius_index in members
-        ):
-            continue
-        padded = [
-            padded_curve_radii(route.points, route.curve_radii)
-            for route, _radius_index in members
-        ]
-        reference = largest_concentric_reference(
-            widest_coincident_radius(
-                radii[radius_index]
-                for radii, (_route, radius_index) in zip(padded, members)
-            ),
-            (
-                (corner_radius_budget(route.points, radii, radius_index), 0.0)
-                for radii, (route, radius_index) in zip(padded, members)
-            ),
-        )
-        if reference is None:
-            continue
-        for route, radius_index in members:
-            assert route.curve_radii is not None
-            current_offset = route.concentric_corner_offsets_by_segment.get(
-                radius_index + 1, (None, None)
-            )[0]
-            current_base = route.concentric_corner_bases_by_segment.get(
-                radius_index + 1, (None, None)
-            )[0]
-            if (
-                abs(route.curve_radii[radius_index] - reference) > COORD_TOLERANCE_FINE
-                or current_offset != 0.0
-                or current_base != reference
-            ):
-                route.curve_radii[radius_index] = reference
-                route.record_concentric_corner(radius_index, 0.0, reference)
 
 
 def _reconcile_port_peeloff_risers(
@@ -2984,10 +2124,6 @@ def _stagger_convergent_distinct_lines(
                 for route, channel in entries
             ):
                 continue
-            realised_xs = [slot.peel_x for slot in slots.values()]
-            inner_x = (
-                max(realised_xs) if port.side is PortSide.LEFT else min(realised_xs)
-            )
             for route, channel in entries:
                 slot = slots[route.line_id]
                 _reseat_concentric_flanking(
@@ -2995,8 +2131,6 @@ def _stagger_convergent_distinct_lines(
                     channel.idx,
                     slot.peel_x,
                     axis=0,
-                    offset_in=0.0,
-                    offset_out=slot.peel_x - inner_x,
                 )
             continue
         forced_order = _cross_row_convergence_channel_order(port_id, entries, ctx)
@@ -3190,13 +2324,7 @@ def _stack_distinct_port_descents(
     else:
         inner = by_line[ordered[-1]][0].x
         base = inner - (n - 1) * step if left else inner + (n - 1) * step
-    # Lanes seat one step apart from the innermost (rank n-1) outward; each
-    # corner is sized by its signed X offset from that innermost lane, so the
-    # convergent arcs hold a constant gap rather than pinching where equal-radius
-    # corners a step apart would.  The offset is signed by the seating direction
-    # (a LEFT entry seats outward in -X, a RIGHT entry in +X), which the corner
-    # helper needs to widen the outer side rather than tighten it.
-    x_inner = base + (n - 1) * step if left else base - (n - 1) * step
+    # Lanes seat one step apart from the innermost (rank n-1) outward.
     target_x_by_line = {
         lid: base + rank * step if left else base - rank * step
         for rank, lid in enumerate(ordered)
@@ -3207,26 +2335,9 @@ def _stack_distinct_port_descents(
         for channel in channels
     ):
         return
-    offset_by_line = {lid: target_x_by_line[lid] - x_inner for lid in ordered}
-    moves = [
-        (ch, target_x_by_line[lid], offset_by_line[lid])
-        for lid in ordered
-        for ch in by_line[lid]
-    ]
-    # A descent's two flanking corners turn in opposite senses (one right->down,
-    # one down->right), so a lane inside one turn is outside the other and needs
-    # a distinct reference at each to seat that turn's innermost lane at the base
-    # radius; one shared reference floors only one corner and shrinks the other
-    # below it.
-    base_radius, base_radius_out = _fan_opening_reference_radii(moves, ctx.curve_radius)
-    for ch, x, offset in moves:
-        _set_vchannel_x(
-            ch,
-            x,
-            offset,
-            base_radius=base_radius,
-            base_radius_out=base_radius_out,
-        )
+    for lid in ordered:
+        for ch in by_line[lid]:
+            _set_vchannel_x(ch, target_x_by_line[lid])
 
 
 def _bypass_nesting_leg_is_movable(route: RoutedPath, rank: int) -> bool:
@@ -3392,128 +2503,29 @@ def _convergent_port_groups(
 
 
 def _reseat_concentric_flanking(
-    rp: RoutedPath,
-    k: int,
-    new_coord: float,
-    axis: int,
-    offset_in: float = 0.0,
-    offset_out: float = 0.0,
-    base_radius: float | None = None,
-    base_radius_out: float | None = None,
+    rp: RoutedPath, k: int, new_coord: float, axis: int
 ) -> None:
-    """Move the ``points[k] -> points[k+1]`` segment onto *new_coord* and re-derive
-    its two flanking corners concentrically.
+    """Move the ``points[k] -> points[k+1]`` segment onto *new_coord*.
 
     *axis* selects the moved coordinate: ``0`` slides a vertical channel to a new
     X, ``1`` slides a horizontal trunk to a new Y.  Both segment endpoints take
     *new_coord* on that axis and keep their other coordinate, so the segment stays
     straight and the flanking legs stretch to meet it.
-
-    ``offset_in`` / ``offset_out`` are the signed displacements from the bundle's
-    reference line at the incoming (``k-1``) and outgoing (``k``) corners.  The
-    two corners may pass different reference radii when they belong to separate
-    concentric families; otherwise both use ``base_radius``.
     """
-    if base_radius is None:
-        base_radius = active_curve_radius()
     pts = rp.points
     for j in (k, k + 1):
         px, py = pts[j]
         pts[j] = (new_coord, py) if axis == 0 else (px, new_coord)
-    if rp.curve_radii is None:
-        return
-    radius_out = base_radius if base_radius_out is None else base_radius_out
-    _resize_concentric_corner(rp, k - 1, offset_in, base_radius)
-    _resize_concentric_corner(rp, k, offset_out, radius_out)
 
 
-def _resize_concentric_corner(
-    rp: RoutedPath, radius_idx: int, offset: float, reference: float
-) -> None:
-    """Size one corner concentrically at *offset* off a *reference* radius."""
-    if rp.curve_radii is None or not 0 <= radius_idx < len(rp.curve_radii):
-        return
-    rp.record_concentric_corner(radius_idx, offset, reference)
-    prev_pt, corner_pt, next_pt = rp.points[radius_idx : radius_idx + 3]
-    rp.curve_radii[radius_idx] = concentric_corner_radius_at(
-        prev_pt, corner_pt, next_pt, offset, reference
-    )
+def _set_vchannel_x(ch: _VChannel, new_x: float) -> None:
+    """Move a vertical channel to *new_x*, its flanking legs stretching to meet it."""
+    _reseat_concentric_flanking(ch.route, ch.idx, new_x, axis=0)
 
 
-def _set_vchannel_x(
-    ch: _VChannel,
-    new_x: float,
-    offset: float = 0.0,
-    *,
-    offset_out: float | None = None,
-    base_radius: float | None = None,
-    base_radius_out: float | None = None,
-) -> None:
-    """Move a vertical channel to *new_x*, re-deriving its flanking corners.
-
-    Each flanking corner is re-derived from the route's *final* waypoints via
-    :func:`concentric_corner_radius_at` -- the same central helper the routing
-    handlers use -- rather than hand-set to a fixed radius after the move.
-
-    *offset* is the incoming corner's signed displacement from the reference
-    line the bundle nests around.  *offset_out* supplies a distinct displacement
-    for the outgoing corner; omitting it applies *offset* to both corners.
-    Fusing same-line descents onto one track leaves each a single stroke with no
-    nesting, so it passes zero and every corner resolves to the base radius.
-
-    ``base_radius_out`` gives the outgoing corner family its own reference.
-    When omitted, both corners use ``base_radius``.
-    """
-    if base_radius is None:
-        base_radius = active_curve_radius()
-    _reseat_concentric_flanking(
-        ch.route,
-        ch.idx,
-        new_x,
-        axis=0,
-        offset_in=offset,
-        offset_out=offset if offset_out is None else offset_out,
-        base_radius=base_radius,
-        base_radius_out=base_radius_out,
-    )
-
-
-def _set_htrunk_y(
-    rp: RoutedPath,
-    k: int,
-    new_y: float,
-    offset_in: float = 0.0,
-    offset_out: float = 0.0,
-    base_radius: float | None = None,
-    base_radius_out: float | None = None,
-) -> None:
-    """Move an interior horizontal trunk (``points[k]->[k+1]``) to *new_y*.
-
-    The horizontal counterpart of :func:`_set_vchannel_x`: it re-derives the
-    trunk's two flanking corners from the moved waypoints via
-    :func:`concentric_corner_radius_at`, so a fused same-line trunk draws one arc
-    at each end rather than a corner sized for its old band.
-
-    ``offset_in`` / ``offset_out`` are the trunk's signed displacement from the
-    bundle's reference line at its incoming (``k-1``) and outgoing (``k``)
-    corners.  A fused same-line trunk passes zero on both (one stroke, base
-    radius).  A distinct-line corridor traverse nests only where it runs
-    alongside its bundle-mates: the incoming corner off the shared descent takes
-    the line's rank displacement, but the outgoing corner -- where it peels off
-    to its own port, alone -- keeps the base radius (zero).
-    """
-    if base_radius is None:
-        base_radius = active_curve_radius()
-    _reseat_concentric_flanking(
-        rp,
-        k,
-        new_y,
-        axis=1,
-        offset_in=offset_in,
-        offset_out=offset_out,
-        base_radius=base_radius,
-        base_radius_out=base_radius_out,
-    )
+def _set_htrunk_y(rp: RoutedPath, k: int, new_y: float) -> None:
+    """Move an interior horizontal trunk (``points[k]->[k+1]``) to *new_y*."""
+    _reseat_concentric_flanking(rp, k, new_y, axis=1)
 
 
 def _opening_fanout_descent(rp: RoutedPath) -> _VChannel | None:
@@ -3625,60 +2637,6 @@ def _fanout_descent_order_key(ch: _VChannel) -> tuple[int, float]:
     return (direction, turn_depth if direction <= 0 else -turn_depth)
 
 
-def _flanking_reference_radii(
-    reseats: Iterable[tuple[RoutedPath, int, float, int, tuple[float, float]]],
-    curve_radius: float,
-) -> tuple[float, float]:
-    """Smallest references that keep both flanking corner families at the floor.
-
-    A ranked leg can be outside one turn and inside the next.  Its signed
-    displacement therefore widens one arc while narrowing the other.  Derive a
-    separate reference for each side instead of making the incoming turn inherit
-    the extra radius needed only by the outgoing one.
-
-    Each reseat names the route, the index of the leg about to move, the
-    coordinate it moves to, the axis that coordinate replaces (``0`` for a
-    vertical channel's X, ``1`` for a horizontal trunk's Y) and the signed
-    displacements its incoming and outgoing corners carry.
-    """
-    references = [curve_radius, curve_radius]
-    for route, idx, target, axis, offsets in reseats:
-        if route.curve_radii is None:
-            continue
-        points = list(route.points)
-        for index in (idx, idx + 1):
-            x, y = points[index]
-            points[index] = (target, y) if axis == 0 else (x, target)
-        # A leg at either end of the route is flanked on one side only, and the
-        # side that survives fixes which of *offsets* applies to it.
-        for side, radius_index in ((0, idx - 1), (1, idx)):
-            if not 0 <= radius_index < len(route.curve_radii):
-                continue
-            required_reference = concentric_reference_radius_at(
-                points[radius_index],
-                points[radius_index + 1],
-                points[radius_index + 2],
-                offsets[side],
-                curve_radius,
-            )
-            references[side] = max(references[side], required_reference)
-    return references[0], references[1]
-
-
-def _fan_opening_reference_radii(
-    moves: list[tuple[_VChannel, float, float]],
-    curve_radius: float,
-) -> tuple[float, float]:
-    """References for a fan-opening descent bundle re-seated onto new columns."""
-    return _flanking_reference_radii(
-        (
-            (channel.route, channel.idx, target_x, 0, (rank_offset, rank_offset))
-            for channel, target_x, rank_offset in moves
-        ),
-        curve_radius,
-    )
-
-
 def _descents_seated_on_adjacent_tracks(
     by_line: dict[str, list[_VChannel]], step: float
 ) -> bool:
@@ -3706,7 +2664,7 @@ def _descents_seated_on_adjacent_tracks(
 
 
 def _bundle_divergent_distinct_descents(
-    routes: list[RoutedPath], ctx: _RoutingCtx, *, settle_frozen_arcs: bool = False
+    routes: list[RoutedPath], ctx: _RoutingCtx
 ) -> None:
     """Bundle distinct-line opening descents leaving one source until they fork.
 
@@ -3717,13 +2675,12 @@ def _bundle_divergent_distinct_descents(
     route each branch independently, so distinct lines open on their own
     channels several px apart -- reading as separate strokes from the junction.
 
-    Give every such group concentric opening corners, with one ``OFFSET_STEP``
-    slot per LINE (a line's several same-colour branches share the fused track
-    the coincidence pass gave them).  Lines are ordered on the side they later
-    turn toward, outermost by earliest turn, so a branch peeling off never
-    crosses a sibling that has not yet turned off.  A wide group moves onto a
-    tight adjacent set of tracks; a group already occupying those tracks keeps
-    its coordinates while its corner radii are derived from the same ranks.
+    Give every such group one ``OFFSET_STEP`` slot per LINE (a line's several
+    same-colour branches share the fused track the coincidence pass gave
+    them).  Lines are ordered on the side they later turn toward, outermost by
+    earliest turn, so a branch peeling off never crosses a sibling that has not
+    yet turned off.  A wide group moves onto a tight adjacent set of tracks; a
+    group already occupying those tracks keeps its coordinates.
     """
     by_source = _group_channels_by(routes, _distinct_descent_spans)
 
@@ -3807,25 +2764,19 @@ def _bundle_divergent_distinct_descents(
         tight = max(xs) - min(xs) <= step * (
             len(by_line) - 1
         ) + COORD_TOLERANCE and _descents_seated_on_adjacent_tracks(by_line, step)
-        # A frozen coordinate is one this pass may not choose, which stands in
-        # its way only where the group has to move onto tighter tracks: a group
-        # already on them keeps every coordinate and takes only the arc sizes its
-        # ranks imply.  Those belong to the freeze: a plan holds its opening arc
-        # from the freeze onward, so a group carrying one can be given a shared
-        # arc centre there and nowhere later.
-        if frozen and not (settle_frozen_arcs and tight):
+        if frozen or tight:
             continue
 
-        def obstructed(moves: list[tuple[_VChannel, float, float]]) -> bool:
+        def obstructed(moves: list[tuple[_VChannel, float]]) -> bool:
             return any(
                 _descent_crosses_section(ctx.graph, ch, target_x)
                 or _descent_buries_foreign_track(routes, chans, ch, target_x)
-                for ch, target_x, _rank_off in moves
+                for ch, target_x in moves
             )
 
-        def seated_in(order: Sequence[str]) -> list[tuple[_VChannel, float, float]]:
+        def seated_in(order: Sequence[str]) -> list[tuple[_VChannel, float]]:
             return [
-                (ch, base + rank * step, rank * step)
+                (ch, base + rank * step)
                 for rank, lid in enumerate(order)
                 for ch in by_line[lid]
             ]
@@ -3841,28 +2792,10 @@ def _bundle_divergent_distinct_descents(
             and abs(first.x - second.x) < step - COORD_TOLERANCE
             for first, second in itertools.combinations(chans, 2)
         )
-        candidates = (
-            [[(ch, ch.x, ch.x - base) for ch in chans]]
-            if tight
-            else [seated_in(ordered), *([seated_in(standing)] if fused else [])]
-        )
+        candidates = [seated_in(ordered), *([seated_in(standing)] if fused else [])]
         moves = next((m for m in candidates if not obstructed(m)), [])
-        if not moves:
-            continue
-        # Rank owns both track position and arc size.  Applying it to an already
-        # tight group is necessary because its independent route families can
-        # carry base radii that do not share an arc centre.
-        base_radius, base_radius_out = _fan_opening_reference_radii(
-            moves, ctx.curve_radius
-        )
-        for ch, target_x, rank_off in moves:
-            _set_vchannel_x(
-                ch,
-                target_x,
-                rank_off,
-                base_radius=base_radius,
-                base_radius_out=base_radius_out,
-            )
+        for ch, target_x in moves:
+            _set_vchannel_x(ch, target_x)
 
 
 def _descent_buries_foreign_track(
@@ -3940,8 +2873,6 @@ def _land_feeder_on_run(rp: RoutedPath, run: HTrunkSeg, ctx: _RoutingCtx) -> Non
     ch = _VChannel(route=rp, idx=k, x=lead_x, y_lo=y_lo, y_hi=y_hi, down=down)
     overlap = radius if (run.after_y > run.y) == down else 0.0
     del pts[k + 2]
-    if rp.curve_radii is not None:
-        del rp.curve_radii[k:]
     pts[k + 1] = (lead_x, run.y + overlap * (1.0 if down else -1.0))
     _reconcile_moved_gap_slot(ch, run.xb, ctx.graph)
     _set_vchannel_x(ch, run.xb)
@@ -5160,7 +4091,7 @@ def _restack_trunk_band(
         bundled.add(id(t.route))
         if abs(new_y - t.y) <= COORD_TOLERANCE_FINE:
             continue
-        _restack_htrunk(t, new_y, ctx.curve_radius, seated, (n - 1) * step)
+        _restack_htrunk(t, new_y)
 
 
 def _inter_row_gap_band(ctx: _RoutingCtx, y: float) -> tuple[float, float] | None:
@@ -5286,7 +4217,7 @@ def _dogleg_off_exempt_trunks(
         else:
             continue
         new_y = down_y if use_down else up_y
-        _restack_htrunk(t, new_y, ctx.curve_radius)
+        _restack_htrunk(t, new_y)
 
     for t in _collect_htrunks(routes):
         if id(t.route) in unmoved or route_system_owns_segment_boundary(t.route, t.idx):
@@ -5329,7 +4260,7 @@ def _dogleg_off_exempt_trunks(
             use_below = False
         else:
             continue
-        _restack_htrunk(t, below if use_below else above, ctx.curve_radius)
+        _restack_htrunk(t, below if use_below else above)
 
 
 def _run_enters_section(
@@ -5354,14 +4285,8 @@ def _run_enters_section(
 def _reseat_lane(
     lane: CorridorLane, coord: float, *, projected: bool = False
 ) -> CorridorLane:
-    """Move every run on *lane* to *coord*, re-forming its flanking corners.
-
-    Each run keeps its own corner radius as the reference the central concentric
-    helper re-derives from the moved waypoints, so the translation preserves the
-    concentric family each corner belongs to.
-    """
+    """Move every run on *lane* to *coord*, re-forming its flanking corners."""
     for run in lane.runs:
-        radius_in, radius_out = run.radii
         stored_coord = run.route.points[run.idx][run.axis]
         target = stored_coord + coord - lane.coord if projected else coord
         _reseat_concentric_flanking(
@@ -5369,8 +4294,6 @@ def _reseat_lane(
             run.idx,
             target,
             axis=run.axis,
-            base_radius=radius_in,
-            base_radius_out=radius_out,
         )
     return replace(
         lane,
@@ -5900,43 +4823,11 @@ def _coincident_trunk_slots(grp: list[_HTrunk]) -> list[list[_HTrunk]]:
     return slots
 
 
-def _restack_htrunk(
-    t: _HTrunk,
-    new_y: float,
-    base_radius: float,
-    band: Sequence[tuple[_HTrunk, float]] = (),
-    reach: float = 0.0,
-) -> None:
-    """Move one horizontal trunk to *new_y* and resize its two flanking corners.
-
-    Shifts both trunk endpoints (which share Y) to *new_y*; the flanking
-    vertical legs stretch to meet them.  A corner nests with the trunks of
-    *band* (each paired with its seated Y) whose same-end corner lies within
-    *reach* along the trunk and whose leg leaves to the same side.  The track
-    nearest that side is the innermost and takes *base_radius*; every other
-    track adds its distance from it, so the corners stay concentric through a
-    dip and a step alike and a corner turning alone keeps the base radius.
-    """
-    rp = t.route
-    pts = rp.points
-    k = t.idx
-    pts[k] = (pts[k][0], new_y)
-    pts[k + 1] = (pts[k + 1][0], new_y)
-    if rp.curve_radii is None:
-        return
-    for end, far in ((0, -1), (1, 2)):
-        leg_up = pts[k + far][1] < new_y
-        ys = [new_y]
-        for m, y in band:
-            mp = m.route.points
-            if m is t or not 0 <= m.idx + far < len(mp):
-                continue
-            if (mp[m.idx + far][1] < y) == leg_up and (
-                abs(mp[m.idx + end][0] - pts[k + end][0]) <= reach + COORD_TOLERANCE
-            ):
-                ys.append(y)
-        depth = new_y - min(ys) if leg_up else max(ys) - new_y
-        rp.curve_radii[k + end - 1] = reference_anchored_radius(depth, base_radius)
+def _restack_htrunk(t: _HTrunk, new_y: float) -> None:
+    """Move one horizontal trunk to *new_y*; its flanking legs stretch to meet it."""
+    pts = t.route.points
+    pts[t.idx] = (pts[t.idx][0], new_y)
+    pts[t.idx + 1] = (pts[t.idx + 1][0], new_y)
 
 
 def _join_fanout_upstream_tails(routes: list[RoutedPath], ctx: _RoutingCtx) -> None:
@@ -6316,14 +5207,11 @@ def _restack_channel(
     step: float,
     base_radius: float,
 ) -> None:
-    """Move one vertical channel to *new_x* and recompute its corner radii.
+    """Move one vertical channel to *new_x* as line *i* of an *n*-line bundle.
 
     Shifts the channel's two endpoints (which share x) to *new_x*; the
-    flanking horizontal segments stretch.  The re-stacked channel behaves
-    exactly like line *i* of an *n*-line standard L-shape. The bundle is
-    ordered left-to-right with ``i`` growing rightward, so each corner can find
-    its innermost rank directly from its final travel directions and derive the
-    radius through :func:`concentric_corner_radius_at`.
+    flanking horizontal segments stretch.  The bundle is ordered left-to-right
+    with ``i`` growing rightward.
     """
     rp = ch.route
     pts = rp.points
@@ -6331,27 +5219,21 @@ def _restack_channel(
     pts[k] = (new_x, pts[k][1])
     pts[k + 1] = (new_x, pts[k + 1][1])
 
-    if rp.curve_radii is None:
-        return
-    for radius_idx in (k - 1, k):
-        if not 0 <= radius_idx < len(rp.curve_radii):
-            continue
-        prev, corner, nxt = pts[radius_idx : radius_idx + 3]
-        dx = restacked_corner_offset(prev, corner, nxt, i, n, step)
-        rp.record_concentric_corner(radius_idx, dx, base_radius)
-        rp.curve_radii[radius_idx] = concentric_corner_radius_at(
-            prev, corner, nxt, dx, base_radius
-        )
-    r_first = rp.curve_radii[k - 1] if 0 <= k - 1 < len(rp.curve_radii) else base_radius
-
     # A first-segment lead-in hugging its junction is usually shorter than the
-    # outer members' r_first, and resolve_curve_radii would clamp the radius to
-    # the lead length, losing the bundle's shared centre.  The extra length
-    # overlaps the upstream same-line tail (re-joined by
-    # _join_fanout_upstream_tails), so it is free.
-    if k == 1:
+    # outer members' first corner, which would clamp to the lead length and
+    # lose the bundle's shared centre.  The extra length overlaps the upstream
+    # same-line tail (re-joined by _join_fanout_upstream_tails), so it is free.
+    if k == 1 and len(pts) > 2:
         lx, ly = pts[0]
         if abs(ly - pts[1][1]) < COORD_TOLERANCE:
+            prev, corner, nxt = pts[0:3]
+            r_first = concentric_corner_radius_at(
+                prev,
+                corner,
+                nxt,
+                restacked_corner_offset(prev, corner, nxt, i, n, step),
+                base_radius,
+            )
             pts[0] = (restacked_lead_start(lx, new_x, r_first), ly)
 
 
@@ -7012,116 +5894,11 @@ def _least_uncrowded_shift(
 def _shift_corridor_bundle(
     bundle: list[_CorridorRun], shift: float, ctx: _RoutingCtx
 ) -> None:
-    """Translate one bundle of co-travelling legs by *shift*.
-
-    A leg's flanking corners are re-derived against the radius each already
-    carries as their reference, which is what keeps a concentric loop -- every
-    corner sized as one family -- a single family across the move.  Taking the
-    base radius instead would pinch two corners of such a loop to a radius the
-    rest of the loop does not share.
-    """
+    """Translate one bundle of co-travelling legs by *shift*."""
     for run in bundle:
-        radii = run.route.curve_radii
         _reseat_concentric_flanking(
             run.route,
             run.idx,
             run.coordinate + shift,
             axis=run.axis,
-            base_radius=_held_corner_radius(radii, run.idx - 1, ctx.curve_radius),
-            base_radius_out=_held_corner_radius(radii, run.idx, ctx.curve_radius),
         )
-
-
-def _held_corner_radius(
-    radii: list[float] | None, index: int, fallback: float
-) -> float:
-    """The radius already drawn at *index*, or *fallback* where there is none."""
-    return radii[index] if radii and 0 <= index < len(radii) else fallback
-
-
-def _reanchor_concentric_corner_fans(
-    population: list[RoutedPath],
-    offsets: Mapping[tuple[str, str], float],
-    curve_radius: float,
-) -> None:
-    """Reseat every off-floor concentric fan's innermost lane at *curve_radius*.
-
-    A concentric fan (see :func:`concentric_corner_fans`) is a set of bundle
-    corners that turn together and share an arc centre across edges.  Sizing a
-    corner's reference from the wrong cohort -- the global packed-band index or
-    the max across all bundle members rather than the lines co-turning at that
-    corner -- shifts the whole fan uniformly, so it stays concentric but seats
-    its innermost lane off *curve_radius* (above it when the reference line is
-    interior to the fan, below it when the anchor is an outside lane).
-
-    For each such fan re-derive every member's radius from the fan's own X
-    displacements with the innermost lane (the one that reaches the smallest
-    radius at this turn) pinned at *curve_radius*, preserving each lane's step
-    spacing.  The corrected value is written to both ``curve_radii`` and the
-    stored concentric-corner description so any exit-turn-adjacent reseat
-    downstream reads a consistent reference.
-
-    Pinning the innermost lane at *curve_radius* is only committed when every
-    member's segment budget can honour it; raising a lane above a runway too
-    short for it would draw a hard corner where a curve was asked for.  When
-    *curve_radius* does not fit, the reference is the largest every lane's leg
-    budget (:func:`corner_radius_budget`) allows once its offset is taken off,
-    as :func:`_size_concentric_cohorts` sizes it.  A fan whose budget
-    cannot even reach its own floor is left unraised, which
-    :func:`check_orthogonal_turns_form_curves` reads as a deliberately tight
-    inner arc.
-    """
-    from nf_metro.layout.routing.invariants import concentric_corner_fans
-
-    for fan in concentric_corner_fans(population, offsets):
-        members: list[tuple[_CornerObservation, int, float, float]] = []
-        for observation in fan:
-            route = observation.route
-            if route.curve_radii is None:
-                members = []
-                break
-            index = observation.rank - 1
-            resolved = resolve_curve_radii(observation.points, route.curve_radii)
-            turn_in, turn_out = _corner_travel_units(
-                observation.points[observation.rank - 1],
-                observation.points[observation.rank],
-                observation.points[observation.rank + 1],
-            )
-            term = observation.points[observation.rank][0] * (turn_out[0] - turn_in[0])
-            members.append((observation, index, resolved[index], term))
-        if not members:
-            continue
-        floor_radius = min(radius for _o, _i, radius, _t in members)
-        if abs(floor_radius - curve_radius) <= COORD_TOLERANCE:
-            continue
-        innermost = max(members, key=lambda member: member[3])[0]
-        innermost_vertex = innermost.points[innermost.rank]
-        innermost_x = innermost_vertex[0]
-
-        prepared: list[tuple[_CornerObservation, int, float, float]] = []
-        lanes: list[tuple[float, float]] = []
-        for observation, index, _resolved, _term in members:
-            displacement = observation.points[observation.rank][0] - innermost_x
-            budget = corner_radius_budget(
-                observation.points,
-                padded_curve_radii(observation.points, observation.route.curve_radii),
-                index,
-            )
-            vertex = observation.points[observation.rank]
-            shift = turn_shift(
-                observation.points[observation.rank - 1],
-                vertex,
-                observation.points[observation.rank + 1],
-                (vertex[0] - innermost_vertex[0], vertex[1] - innermost_vertex[1]),
-            )
-            lanes.append((budget, shift))
-            prepared.append((observation, index, displacement, shift))
-        reference = largest_concentric_reference(curve_radius, lanes)
-        if reference is None or (reference < curve_radius and reference < floor_radius):
-            continue
-
-        for observation, index, displacement, shift in prepared:
-            radii = list(observation.route.curve_radii or ())
-            radii[index] = reference_anchored_radius(shift, reference)
-            observation.route.curve_radii = radii
-            observation.route.record_concentric_corner(index, displacement, reference)

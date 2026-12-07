@@ -35,7 +35,7 @@ from nf_metro.layout.routing import (
 from nf_metro.layout.routing.context import _build_routing_context
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
-    check_concentric_bundle_corners,
+    drawn_corner_radii,
 )
 from nf_metro.layout.routing.tb_handlers import (
     _route_perp_entry,
@@ -182,17 +182,20 @@ def test_perp_entry_l_corner_clears_floor_when_fanned(stem: str) -> None:
             offsets[(target, line_id)] = d
         ctx = _build_routing_context(graph, 30.0, CURVE_RADIUS, offsets)
         routes = [
-            _route_perp_entry(
-                e, graph.stations[e.source], graph.stations[e.target], ctx
-            )
+            route
             for e in edges
+            if (
+                route := _route_perp_entry(
+                    e, graph.stations[e.source], graph.stations[e.target], ctx
+                )
+            )
+            is not None
         ]
+        drawn = drawn_corner_radii(graph, routes, offsets)
         offenders = [
-            (r.line_id, [round(x, 2) for x in r.curve_radii])
+            (r.line_id, [round(x, 2) for x in drawn[id(r)]])
             for r in routes
-            if r is not None
-            and r.curve_radii
-            and any(x < CURVE_RADIUS - 0.01 for x in r.curve_radii)
+            if any(x < CURVE_RADIUS - 0.01 for x in drawn[id(r)])
         ]
         assert not offenders, (
             f"{stem} {source}->{target}: perp-entry corners below floor: {offenders}"
@@ -207,16 +210,14 @@ def test_perp_entry_l_corner_clears_floor_when_fanned(stem: str) -> None:
 def test_tb_corner_natural_render_is_clean(family, finder, stem) -> None:
     """The naturally-routed render has concentric, offset-baked TB corners.
 
-    ``check_concentric_bundle_corners`` skips the transition corners (exit /
-    entry / corridor) and pins the wholesale ones; ``assert_render_curve_invariants``
-    rejects any pinched or flipped arc the builder should have prevented.
+    ``assert_render_curve_invariants`` rejects any pinched or flipped arc the
+    builder should have prevented.
     """
     path = _find_fixture(stem)
     graph = parse_metro_mermaid(path.read_text())
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
-    assert check_concentric_bundle_corners(graph, routes, offsets) == []
     assert_render_curve_invariants(graph, routes, offsets)
     arm_targets = {t for (_s, t) in finder(graph)}
     arm_routes = [r for r in routes if r.edge.target in arm_targets]

@@ -4,9 +4,8 @@
 and ``_build_right_entry_wrap_route`` (the shared body of the gap-above and
 around-below RIGHT-entry wraps) each describe their R-D-L-D-R / R-D-R-D-L loop
 as a centreline and fan it with the bundle builder, rather than assembling
-per-line ``points`` / ``curve_radii`` by hand.  Each declares the co-travelling
-bundle via ``bundle_offsets``, so the builder anchors every corner on the
-bundle's innermost-of-turn line and no inside-of-turn arc falls below the floor.
+per-line ``points`` by hand, so their lanes nest and no inside-of-turn arc
+draws below the floor.
 
 These tests pin that on the fixtures whose inter-section routing exercises the
 wraps: a LEFT-entry wrap, a cross-row RIGHT-entry wrap, and the gap-above /
@@ -29,7 +28,7 @@ from nf_metro.layout.routing import (
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
+    drawn_corner_radii,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
@@ -73,8 +72,6 @@ def _wrap_routes(graph, routes):
             and port.side in (PortSide.LEFT, PortSide.RIGHT)
             and r.is_inter_section
             and len(r.points) == 6
-            and r.curve_radii
-            and len(r.curve_radii) == 4
         ):
             wraps.append(r)
     return wraps
@@ -83,7 +80,6 @@ def _wrap_routes(graph, routes):
 @pytest.mark.parametrize("path", WRAP_FIXTURES, ids=lambda p: p.stem)
 def test_entry_wrap_corners_are_concentric_and_unflipped(path: Path) -> None:
     graph, offsets, routes = _route(path)
-    assert check_concentric_bundle_corners(graph, routes, offsets) == []
     assert check_bundle_order_preserved(routes) == []
     assert_render_curve_invariants(graph, routes, offsets)
 
@@ -97,13 +93,14 @@ def test_entry_wrap_corner_radii_anchored_at_floor(path: Path) -> None:
     hand-rolled radius that pinched an inside corner below the floor (the defect
     this family was migrated to remove) would trip this.
     """
-    graph, _offsets, routes = _route(path)
+    graph, offsets, routes = _route(path)
     wraps = _wrap_routes(graph, routes)
     assert wraps, f"{path.stem}: expected at least one entry-wrap route"
+    drawn = drawn_corner_radii(graph, routes, offsets)
     offenders = [
-        (r.edge.source, r.edge.target, r.line_id, r.curve_radii)
+        (r.edge.source, r.edge.target, r.line_id, drawn[id(r)])
         for r in wraps
-        if any(radius < CURVE_RADIUS - 0.01 for radius in r.curve_radii)
+        if any(radius < CURVE_RADIUS - 0.01 for radius in drawn[id(r)])
     ]
     assert not offenders, f"{path.stem}: wrap corners below the floor: {offenders}"
 

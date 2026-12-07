@@ -185,36 +185,6 @@ def leg_direction_sequence(
     return tuple(sequence)
 
 
-def unit_vector(
-    start: tuple[float, float], end: tuple[float, float]
-) -> tuple[float, float] | None:
-    """The unit vector from *start* to *end*, or ``None`` for a leg no longer
-    than :data:`COORD_TOLERANCE`."""
-    length = math.dist(start, end)
-    if length <= COORD_TOLERANCE:
-        return None
-    return ((end[0] - start[0]) / length, (end[1] - start[1]) / length)
-
-
-def turn_unit_vectors(
-    prev: tuple[float, float], corner: tuple[float, float], nxt: tuple[float, float]
-) -> tuple[tuple[float, float], tuple[float, float]] | None:
-    """The unit vectors into and out of *corner*, or ``None`` where either leg is
-    degenerate or the legs run straight on."""
-    u_in, u_out = unit_vector(prev, corner), unit_vector(corner, nxt)
-    if u_in is None or u_out is None:
-        return None
-    if abs(u_in[0] * u_out[1] - u_in[1] * u_out[0]) <= COORD_TOLERANCE_FINE:
-        return None
-    return u_in, u_out
-
-
-def leg_key(unit: tuple[float, float]) -> tuple[float, float]:
-    """*unit* rounded so the concentric corner sizer and
-    :func:`check_coincident_corner_radii` agree on which legs run one way."""
-    return (round(unit[0], 3), round(unit[1], 3))
-
-
 def is_orthogonal_turn(
     p0: tuple[float, float], p1: tuple[float, float], p2: tuple[float, float]
 ) -> bool:
@@ -938,7 +908,6 @@ class RoutedPath:
     line_id: str
     points: list[tuple[float, float]]
     is_inter_section: bool = False
-    curve_radii: list[float] | None = None
     offset_regime: OffsetRegime = OffsetRegime.DEFERRED
     """Which separation regime this route is in (see :class:`OffsetRegime`)."""
     normalize_exempt: bool = False
@@ -996,47 +965,10 @@ class RoutedPath:
     """Gap-channel segments frozen by the route-system member plan."""
     exit_turn_segment_rank: int | None = None
     """Index of the owned turn segment's first waypoint."""
-    concentric_corner_offsets_by_segment: dict[
-        int, tuple[float | None, float | None]
-    ] = field(default_factory=dict)
-    """Signed offsets supplied to the standard concentric corner machinery."""
-    concentric_corner_bases_by_segment: dict[int, tuple[float | None, float | None]] = (
-        field(default_factory=dict)
-    )
-    """Reference radii supplied with the standard concentric corner offsets."""
     exit_lane_transition_plan_id: str | None = None
     """Plan that owns this explicit compact-lane hand-off."""
     source_turnout: SourceTurnout | None = None
     """Frozen cross-member curve into a vertical arm at its source junction."""
-
-    def record_concentric_corner(
-        self, radius_index: int, offset: float, base_radius: float
-    ) -> None:
-        """Publish one standard corner input to both adjacent segment views."""
-        for segment_rank, tuple_index in (
-            (radius_index, 1),
-            (radius_index + 1, 0),
-        ):
-            if not 0 < segment_rank < len(self.points) - 1:
-                continue
-            pair = list(
-                self.concentric_corner_offsets_by_segment.get(
-                    segment_rank, (None, None)
-                )
-            )
-            pair[tuple_index] = offset
-            self.concentric_corner_offsets_by_segment[segment_rank] = (
-                pair[0],
-                pair[1],
-            )
-            bases = list(
-                self.concentric_corner_bases_by_segment.get(segment_rank, (None, None))
-            )
-            bases[tuple_index] = base_radius
-            self.concentric_corner_bases_by_segment[segment_rank] = (
-                bases[0],
-                bases[1],
-            )
 
     def declare_gap_slot(
         self,
@@ -3559,15 +3491,6 @@ class CorridorRun:
     coord: float
     span: tuple[float, float]
     sign: int
-
-    @property
-    def radii(self) -> tuple[float, float]:
-        """The run's incoming and outgoing flanking corner radii."""
-        stored = self.route.curve_radii or []
-        return tuple(
-            stored[i] if 0 <= i < len(stored) else active_curve_radius()
-            for i in (self.idx - 1, self.idx)
-        )  # type: ignore[return-value]
 
 
 def corridor_runs(

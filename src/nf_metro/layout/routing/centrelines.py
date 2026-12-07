@@ -3,10 +3,9 @@
 A handler describes only the bundle's **centreline** -- the axis-aligned
 polyline the bundle's centre follows -- plus the co-travelling lines.
 :func:`~nf_metro.layout.routing.bundle.build_concentric_bundle` then fans every
-line as a rigid parallel offset of that centreline with concentric corners.  No
-handler assembles per-line ``points`` or ``curve_radii`` by hand, so a bundle
-can neither flip (the lines keep a constant side-of-travel order) nor pinch
-(every corner radius is derived from the turn geometry).
+line as a rigid parallel offset of that centreline.  No handler assembles
+per-line ``points`` by hand, so a bundle cannot flip (the lines keep a constant
+side-of-travel order).
 
 Each builder gathers the bundle for an edge with :func:`gather_bundle`, lays
 out the centreline from the handler's named geometry, and returns the single
@@ -136,9 +135,7 @@ def fan_offsets(n: int, step: float) -> list[float]:
     """The signed offsets of an *n*-line bundle centred on its own mean.
 
     Line ``j`` sits at ``(j - (n-1)/2) * step``, so the set is symmetric about
-    zero with half-width ``(n-1)/2 * step``.  A handler that routes a bundle's
-    lines one at a time passes this as ``bundle_offsets`` so the builder can
-    anchor each corner on the innermost line without seeing the siblings.
+    zero with half-width ``(n-1)/2 * step``.
     """
     return list(symmetric_lane_offsets(n, step))
 
@@ -194,25 +191,17 @@ def route_along(
     members: list[_Member],
     centerline: list[_Vec],
     *,
-    base_radius: float,
-    min_radius: float | None = None,
-    bundle_offsets: Sequence[float] | None = None,
     normalize_exempt: bool = True,
 ) -> RoutedPath | None:
     """Fan *members* along *centerline* and return the route for *edge*.
 
     The single seam between a handler's named geometry and
     :func:`build_concentric_bundle`: the handler builds the centreline, this
-    fans the bundle and picks out the calling edge's line.  A handler that
-    routes its siblings one at a time passes the full bundle's offsets as
-    *bundle_offsets* so the lone member anchors against the whole spread.
+    fans the bundle and picks out the calling edge's line.
     """
     routes = build_concentric_bundle(
         members,
         centerline,
-        base_radius=base_radius,
-        min_radius=min_radius,
-        bundle_offsets=bundle_offsets,
         normalize_exempt=normalize_exempt,
     )
     return next((r for r in routes if r.line_id == edge.line_id), None)
@@ -223,25 +212,17 @@ def route_offset(
     members: list[tuple[Edge, str, list[float]]],
     centerline: list[_Vec],
     *,
-    base_radius: float,
-    min_radius: float | None = None,
-    bundle_offsets: Sequence[Sequence[float]] | None = None,
     normalize_exempt: bool = True,
 ) -> RoutedPath | None:
     """Fan per-leg-offset *members* along *centerline* and return *edge*'s line.
 
     The offset-bundle analogue of :func:`route_along`: the seam between a
     handler's centreline and :func:`build_offset_bundle` for a staircase that
-    fans by a different amount on more than two legs.  A handler routing its
-    siblings one at a time passes the full bundle's per-leg offsets as
-    *bundle_offsets* so the lone member anchors against the whole spread.
+    fans by a different amount on more than two legs.
     """
     routes = build_offset_bundle(
         members,
         centerline,
-        base_radius,
-        min_radius=min_radius,
-        bundle_offsets=bundle_offsets,
         normalize_exempt=normalize_exempt,
     )
     return next((r for r in routes if r.line_id == edge.line_id), None)
@@ -257,8 +238,6 @@ def route_vhvh_offset(
     target: _Vec,
     source_offsets: Mapping[str, float],
     target_offsets: Mapping[str, float],
-    line_order: Sequence[str],
-    base_radius: float,
 ) -> RoutedPath | None:
     """Route a vertical-horizontal-vertical-horizontal offset bundle.
 
@@ -266,7 +245,7 @@ def route_vhvh_offset(
     targets use RIGHT ports.  The first leg continues each source lane to
     ``launch_y``; the middle vertical leg follows ``corridor_x``; the final leg
     lands each target lane.  Per-leg offsets let both endpoint fans retain
-    their own ordering while :func:`route_offset` owns all corner radii.
+    their own ordering.
     """
     sx, sy = source
     tx, ty = target
@@ -290,8 +269,6 @@ def route_vhvh_offset(
             for member_edge, line_id, _source_offset, _target_offset in members
         ],
         centerline,
-        base_radius=base_radius,
-        bundle_offsets=[leg_offsets(line_id) for line_id in line_order],
     )
 
 
@@ -301,8 +278,6 @@ def route_tapered(
     centerline: list[_Vec],
     *,
     transition_leg: int,
-    base_radius: float,
-    min_radius: float | None = None,
     normalize_exempt: bool = False,
 ) -> RoutedPath | None:
     """Fan a bundle and return the route for *edge*, tapering when it must.
@@ -319,23 +294,19 @@ def route_tapered(
     land each line on its true offset at both ends.  Then it is built with
     :func:`build_tapered_bundle` -- the offset switches at *transition_leg* --
     and always marked ``normalize_exempt``, since a normalize restack would
-    re-size its transition corner as if it were wholesale and pinch the bundle.
+    move its transition corner as if it were wholesale.
     """
     if all(abs(src - tgt) <= COORD_TOLERANCE for _e, _lid, src, tgt in members):
         return route_along(
             edge,
             [(e, lid, src) for e, lid, src, _tgt in members],
             centerline,
-            base_radius=base_radius,
-            min_radius=min_radius,
             normalize_exempt=normalize_exempt,
         )
     routes = build_tapered_bundle(
         members,
         centerline,
         transition_leg,
-        base_radius=base_radius,
-        min_radius=min_radius,
         normalize_exempt=True,
     )
     return next((r for r in routes if r.line_id == edge.line_id), None)
@@ -346,39 +317,14 @@ def route_tapered_anchored(
     centerline: list[_Vec],
     *,
     transition_leg: int,
-    base_radius: float,
-    src_bundle_offsets: Sequence[float],
-    tgt_bundle_offsets: Sequence[float],
-    min_radius: float | None = None,
     normalize_exempt: bool = True,
 ) -> RoutedPath:
-    """Route one tapering *member* anchored on two independent channel fans.
-
-    :func:`route_tapered` derives the corner anchors from the members it routes,
-    so the source-region and target-region corners share one fan.  A bundle
-    whose two ends are *separately* fanned -- the source-region legs by one
-    channel's line count and the target-region legs by another's, the two paired
-    asymmetrically so neither channel's spread pulls the other's per-corner
-    anchor -- cannot describe its anchors that way.  This routes a single member
-    (``(edge, line_id, src_offset, tgt_offset)``) and assembles that paired
-    ``bundle_offsets`` from the two fans: every source-channel offset paired with
-    *member*'s own target offset, and *member*'s own source offset paired with
-    every target-channel offset.  The builder then anchors the source-region
-    corners on the source channel's innermost-of-turn line and the target-region
-    corners on the target channel's, so a tapering loop whose two channels carry
-    different line counts nests correctly at both ends.
-    """
-    _e, _lid, src_off, tgt_off = member
-    bundle = [(s, tgt_off) for s in src_bundle_offsets] + [
-        (src_off, t) for t in tgt_bundle_offsets
-    ]
+    """Route one tapering *member* (``(edge, line_id, src_offset,
+    tgt_offset)``) on its own, tapering even when its two offsets match."""
     routes = build_tapered_bundle(
         [member],
         centerline,
         transition_leg,
-        base_radius=base_radius,
-        min_radius=min_radius,
-        bundle_offsets=bundle,
         normalize_exempt=normalize_exempt,
     )
     return routes[0]
@@ -390,28 +336,19 @@ def route_hvh_tapered(
     src: Station,
     tgt: Station,
     channel_x: float,
-    *,
-    base_radius: float,
-    min_radius: float | None = None,
-    fit_segment: bool = False,
 ) -> RoutedPath | None:
     """Route a horizontal -> vertical -> horizontal bundle through *channel_x*.
 
     The shared template for an inter-section L-shape: gather the co-travelling
     bundle, lay its centreline out of the source port, down the channel at
     *channel_x*, and into the target port, and taper each line to its own offset
-    at both ends (the vertical leg is the transition).  With *fit_segment* the
-    base radius shrinks to fit a vertical leg shorter than its two corners.
+    at both ends (the vertical leg is the transition).
     Opposing horizontal legs form a half-turn, so the target screen-normal is
     opposite the path-normal used to carry bundle order through the corners.
     """
     members, src_center, tgt_center = gather_tapered_bundle(ctx, edge)
     sy_c = src.y + src_center
     ty_c = tgt.y + tgt_center
-    if fit_segment:
-        seg = abs(ty_c - sy_c)
-        if seg > 0 and 2 * base_radius > seg:
-            base_radius = seg / 2
     centerline = [
         (src.x, sy_c),
         (channel_x, sy_c),
@@ -437,13 +374,9 @@ def route_hvh_tapered(
         members,
         centerline,
         transition_leg=transition_leg,
-        base_radius=base_radius,
-        min_radius=min_radius,
     )
     if route is not None and reversed_route:
         route.points.reverse()
-        if route.curve_radii is not None:
-            route.curve_radii.reverse()
     return route
 
 
@@ -543,7 +476,6 @@ def route_straight(
     p_src: _Vec,
     p_tgt: _Vec,
     *,
-    base_radius: float,
     normalize_exempt: bool = False,
 ) -> RoutedPath | None:
     """Straight connector as a two-vertex centreline.
@@ -579,7 +511,6 @@ def route_straight(
         edge,
         members,
         centerline,
-        base_radius=base_radius,
         normalize_exempt=normalize_exempt,
     )
     if route is not None and reverse:

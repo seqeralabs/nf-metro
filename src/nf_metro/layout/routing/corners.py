@@ -1,36 +1,22 @@
-"""Concentric corner geometry for bundled metro lines.
+"""Corner geometry for metro lines.
 
-When multiple metro lines travel as a parallel bundle and turn a corner,
-each line follows a different-radius arc to maintain the bundle's visual
-ordering without crossings.  Lines on the OUTSIDE of the turn get larger
-radii (wider arcs), lines on the INSIDE get smaller radii (tighter arcs).
-
-Key invariant
--------------
-A line on the left of a downward-going bundle must be on TOP of the
-following horizontal if the bundle turns left, but on the BOTTOM if it
-turns right.  Equivalently, the line on the outside of every corner
-always gets the largest radius.
-
-All radii are computed as::
-
-    radius = base_radius + k * offset_step
-
-where *k* ranges from 0 (innermost) to n-1 (outermost).  The radius
-is NEVER variable beyond the line's position within the bundle.
+:func:`corner_radii` decides the drawn radius of every corner in one pass over
+the final polylines: corners that turn together nest, the innermost at the
+base radius and each lane further out one lane pitch wider, and
+:func:`resolve_curve_radii` clamps each to its legs.  The rest of the module
+turns a resolved radius into drawn geometry (tangent points, cubic arcs) and
+gives routing the lateral lane offsets and runways it seats vertices with.
 """
 
 from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from typing import NamedTuple
 
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
-    COORD_TOLERANCE_FINE,
-    NESTED_BEND_MAX_LANES,
     OFFSET_STEP,
 )
 from nf_metro.layout.pass_metrics import active_curve_radius
@@ -63,185 +49,36 @@ def wholesale_corner_translation(
     )
 
 
-def bend_nests_across_edges(
-    corner_a: Sequence[tuple[float, float]],
-    corner_b: Sequence[tuple[float, float]],
-    incoming: tuple[float, float],
-    outgoing: tuple[float, float],
-    offset_step: float,
-) -> bool:
-    """Whether two distinct lines' corners turning one bend are lanes of one bundle.
-
-    Each corner is its ``(before, vertex, after)`` points.  They are lanes when
-    the bend translates wholesale by a whole number of lanes, one to
-    ``NESTED_BEND_MAX_LANES``, and every leg outruns that gap: a leg no longer
-    than the gap is a lane jog, not a bundle bend.
-    """
-    point_a, point_b = corner_a[1], corner_b[1]
-    # A wholesale translation of an orthogonal corner is diagonal, so |dx| is
-    # the lane gap in any flow direction.
-    gap = abs(point_a[0] - point_b[0])
-    lanes = gap / offset_step
-    whole = round(lanes)
-    return (
-        wholesale_corner_translation(point_a, point_b, incoming, outgoing)
-        and 1 <= whole <= NESTED_BEND_MAX_LANES
-        and abs(lanes - whole) * offset_step <= COORD_TOLERANCE_FINE
-        and all(
-            math.hypot(at[0] - before[0], at[1] - before[1]) > gap
-            and math.hypot(after[0] - at[0], after[1] - at[1]) > gap
-            for before, at, after in (corner_a, corner_b)
-        )
-    )
-
-
-def resolve_curve_radius_at(
-    points: list[tuple[float, float]],
-    desired_radii: list[float] | None,
-    corner_idx: int,
-    default_radius: float | None = None,
-) -> float:
-    """Resolve one corner radius from its adjacent segment budgets.
-
-    ``corner_idx`` indexes the interior waypoints, so zero refers to
-    ``points[1]``.  The allocation matches :func:`resolve_curve_radii` exactly,
-    including the proportional budget shared by neighbouring corners.
-    """
-    if default_radius is None:
-        default_radius = active_curve_radius()
-    n_corners = len(points) - 2
-    if corner_idx < 0 or corner_idx >= n_corners:
-        raise IndexError("corner index out of range")
-
-    i = corner_idx + 1
-    desired_r = (
-        desired_radii[corner_idx]
-        if desired_radii and corner_idx < len(desired_radii)
-        else default_radius
-    )
-
-    prev, curr, nxt = points[i - 1], points[i], points[i + 1]
-    len1 = math.hypot(curr[0] - prev[0], curr[1] - prev[1])
-    len2 = math.hypot(nxt[0] - curr[0], nxt[1] - curr[1])
-
-    if i > 1:
-        prev_r = (
-            desired_radii[i - 2]
-            if desired_radii and (i - 2) < len(desired_radii)
-            else default_radius
-        )
-        total = prev_r + desired_r
-        max_len1 = len1 * desired_r / total if total > 0 else len1 / 2
-    else:
-        max_len1 = len1
-
-    if i < len(points) - 2:
-        next_r = (
-            desired_radii[i]
-            if desired_radii and i < len(desired_radii)
-            else default_radius
-        )
-        total = desired_r + next_r
-        max_len2 = len2 * desired_r / total if total > 0 else len2 / 2
-    else:
-        max_len2 = len2
-
-    return min(desired_r, max_len1, max_len2)
-
-
-def corner_radius_budget(
-    points: list[tuple[float, float]], desired_radii: list[float], corner_idx: int
-) -> float:
-    """The largest radius corner *corner_idx* can take that
-    :func:`resolve_curve_radius_at` leaves unclamped, its neighbours keeping
-    their *desired_radii*: each leg's length less the neighbouring corner's
-    share of it, or the whole leg at either end of the route."""
-    i = corner_idx + 1
-    len_in = math.dist(points[i - 1], points[i])
-    len_out = math.dist(points[i], points[i + 1])
-    prev_r = desired_radii[corner_idx - 1] if corner_idx > 0 else 0.0
-    next_r = desired_radii[corner_idx + 1] if i < len(points) - 2 else 0.0
-    return min(len_in - prev_r, len_out - next_r)
-
-
-def padded_curve_radii(
-    points: list[tuple[float, float]],
-    curve_radii: Iterable[float] | None,
-    base_radius: float | None = None,
-) -> list[float]:
-    """*curve_radii* for every corner of *points*, *base_radius* standing in
-    for any it lacks."""
-    if base_radius is None:
-        base_radius = active_curve_radius()
-    radii = list(curve_radii or [])
-    return radii + [base_radius] * (len(points) - 2 - len(radii))
-
-
-def largest_concentric_reference(
-    ceiling: float, lanes: Iterable[tuple[float, float]]
-) -> float | None:
-    """The largest reference radius, up to *ceiling*, that every lane fits.
-
-    Each lane is ``(budget, shift)``: it draws at the reference plus *shift*,
-    which must stay within its :func:`corner_radius_budget`. ``None`` when the
-    largest such reference would leave some lane's radius under
-    :data:`COORD_TOLERANCE_FINE`.
-    """
-    cap = math.inf
-    floor = -math.inf
-    for budget, shift in lanes:
-        cap = min(cap, budget - shift)
-        floor = max(floor, COORD_TOLERANCE_FINE - shift)
-    reference = min(ceiling, cap)
-    return None if reference < floor else reference
-
-
 def resolve_curve_radii(
-    points: list[tuple[float, float]],
-    desired_radii: list[float] | None,
+    points: Sequence[tuple[float, float]],
+    desired_radii: Sequence[float] | None,
     default_radius: float | None = None,
 ) -> list[float]:
-    """Compute effective curve radii after segment-budget clamping.
+    """Clamp each corner's desired radius to the legs either side of it.
 
-    For each corner (intermediate waypoint), the desired radius is clamped
-    to the available segment length on each side.  When adjacent corners
-    share a segment, space is allocated proportionally based on their
-    desired radii so concentric geometry is preserved.
-
-    This is the single source of truth for radius resolution, used by both
-    the routing layer (for validation) and the rendering layer (for SVG
-    path construction).
-
-    Parameters
-    ----------
-    points : list of (x, y) tuples
-        The waypoints of the routed path.
-    desired_radii : list of float or None
-        Desired radius at each corner (length must equal ``len(points) - 2``
-        when not None).  Falls back to *default_radius* for missing entries.
-    default_radius : float
-        Fallback radius when *desired_radii* is None or too short.
-
-    Returns
-    -------
-    list of float
-        Effective (clamped) radius for each corner.
+    A leg between two corners is shared in proportion to their desired radii,
+    so concentric neighbours keep their ratio when a short leg squeezes them;
+    a route's first and last legs belong wholly to their one corner. A missing
+    or short *desired_radii* falls back to *default_radius*.
     """
     if default_radius is None:
         default_radius = active_curve_radius()
     n_corners = len(points) - 2
-    if n_corners <= 0:
-        return []
-
-    return [
-        resolve_curve_radius_at(
-            points,
-            desired_radii,
-            corner_idx,
-            default_radius=default_radius,
-        )
-        for corner_idx in range(n_corners)
-    ]
+    desired = list(desired_radii or ())[:n_corners]
+    desired += [default_radius] * (n_corners - len(desired))
+    resolved: list[float] = []
+    for k in range(n_corners):
+        radius = desired[k]
+        len_in = math.dist(points[k], points[k + 1])
+        len_out = math.dist(points[k + 1], points[k + 2])
+        if k > 0:
+            total = desired[k - 1] + radius
+            len_in = len_in * radius / total if total > 0 else len_in / 2
+        if k < n_corners - 1:
+            total = radius + desired[k + 1]
+            len_out = len_out * radius / total if total > 0 else len_out / 2
+        resolved.append(min(radius, len_in, len_out))
+    return resolved
 
 
 _HEADING_TOLERANCE = 0.26
@@ -371,43 +208,6 @@ def corner_radii(
         for r, k in at_vertex:
             radii[r][k] = drawn
     return tuple(tuple(route) for route in radii)
-
-
-def desired_curve_radii(
-    points: list[tuple[float, float]],
-    default_radius: float,
-) -> list[float]:
-    """The radius each interior vertex of *points* asks for.
-
-    A vertex whose flanking legs continue in the same direction is not a
-    direction change and asks for no curve; every other interior vertex asks
-    for *default_radius*.  Feed the result to :func:`resolve_curve_radii` to
-    clamp it to the segment budgets.
-
-    Straightness is measured as the outgoing leg's perpendicular distance
-    from the incoming leg's line, so the :data:`COORD_TOLERANCE_FINE` band
-    means the same deviation on a short leg as on a long one.
-    """
-    desired: list[float] = []
-    for index in range(1, len(points) - 1):
-        incoming = (
-            points[index][0] - points[index - 1][0],
-            points[index][1] - points[index - 1][1],
-        )
-        outgoing = (
-            points[index + 1][0] - points[index][0],
-            points[index + 1][1] - points[index][1],
-        )
-        cross = incoming[0] * outgoing[1] - incoming[1] * outgoing[0]
-        dot = incoming[0] * outgoing[0] + incoming[1] * outgoing[1]
-        incoming_length = math.hypot(incoming[0], incoming[1])
-        straight_through = (
-            dot > 0.0
-            and incoming_length > 0.0
-            and abs(cross) / incoming_length <= COORD_TOLERANCE_FINE
-        )
-        desired.append(0.0 if straight_through else default_radius)
-    return desired
 
 
 class CornerTangent(NamedTuple):
@@ -566,259 +366,26 @@ def reversed_offset(offset: float, max_offset: float) -> float:
     return max_offset - offset
 
 
-def corner_radius(
-    offset: float,
-    max_offset: float,
-    *,
-    outside: bool,
-    base_radius: float,
-) -> float:
-    """Compute the concentric arc radius for one line at a corner.
-
-    Every concentric corner radius in the system follows::
-
-        radius = base_radius + effective_offset
-
-    where *effective_offset* is either the raw offset (line is on the
-    outside of the turn) or the reversed offset (line is on the inside).
-
-    Parameters
-    ----------
-    offset : float
-        This line's offset within the bundle (0 to *max_offset*).
-    max_offset : float
-        Maximum offset across all lines in the bundle.
-    outside : bool
-        ``True`` when the line at *offset* is on the **outside** of the
-        turn and therefore needs the larger radius.  ``False`` when it
-        is on the inside.
-    base_radius : float
-        Minimum curve radius (innermost line).
-
-    Returns
-    -------
-    float
-        ``base_radius + offset`` when *outside* is True,
-        ``base_radius + (max_offset - offset)`` when False.
-    """
-    eff = offset if outside else reversed_offset(offset, max_offset)
-    return reference_anchored_radius(eff, base_radius)
-
-
-def concentric_corner_radius(
-    turn_in: tuple[float, float],
-    turn_out: tuple[float, float],
-    dx: float,
-    base_radius: float,
-    *,
-    min_radius: float | None = None,
-) -> float:
-    """Concentric arc radius for one line of a wholesale-translated 90° corner.
-
-    When a bundle of parallel lines turns a 90° corner and the *entire* corner
-    is translated per line so this line's vertical leg sits *dx* to the side of
-    the reference line, the arcs share a common centre iff::
-
-        radius = base_radius - dx * (turn_out_x - turn_in_x)
-
-    (derived by equating every line's arc centre ``corner + radius *
-    (turn_out - turn_in)``; ``turn_out_x - turn_in_x`` is always +/-1 for a real
-    90° turn, and a valid bundle must fan in X since a pure-Y translation would
-    overlap the vertical legs - so the X displacement alone fixes the radius).
-    This is the single direction-driven entry point for nestable corners: any
-    orientation - right-then-down, down-then-left, etc. - is mapped to the
-    correct signed offset purely from the two travel vectors, so the same
-    routine sizes every such corner regardless of compass direction.
-
-    The arcs are genuinely concentric only when the *whole* corner translates
-    together.  At a *transition* corner - one flanking leg fanned by *dx*, the
-    other pinned at a fixed (e.g. port) offset - this still returns a sensibly
-    nested radius (sized to the fanned leg) but the arcs do not share a centre.
-
-    Parameters
-    ----------
-    turn_in, turn_out : tuple of float
-        Unit travel-direction vectors into and out of the corner (axis-aligned;
-        ``turn_out - turn_in`` has both components +/-1 for a real 90° turn).
-    dx : float
-        This line's signed X displacement from the bundle's reference line.
-    base_radius : float
-        Reference-line radius.
-    min_radius : float or None
-        Optional floor (see :func:`reference_anchored_radius`); inside-of-turn
-        lines fall below *base_radius* and a deep bundle can drive it to zero.
-
-    Returns
-    -------
-    float
-        The concentric radius via :func:`reference_anchored_radius`.
-    """
-    ux = turn_out[0] - turn_in[0]
-    return reference_anchored_radius(-dx * ux, base_radius, min_radius=min_radius)
-
-
-def _corner_travel_units(
-    prev: tuple[float, float],
-    corner: tuple[float, float],
-    nxt: tuple[float, float],
-) -> tuple[tuple[float, float], tuple[float, float]]:
-    """Axis-aligned unit travel vectors into and out of an axis-aligned corner.
-
-    Each leg snaps to its dominant axis, so a segment carrying sub-pixel
-    off-axis drift resolves to a clean cardinal unit.
-    """
-
-    def unit(a: tuple[float, float], b: tuple[float, float]) -> tuple[float, float]:
-        sx, sy = b[0] - a[0], b[1] - a[1]
-        if abs(sx) >= abs(sy):
-            return (math.copysign(1.0, sx) if sx else 0.0, 0.0)
-        return (0.0, math.copysign(1.0, sy) if sy else 0.0)
-
-    return unit(prev, corner), unit(corner, nxt)
-
-
 def concentric_corner_radius_at(
     prev: tuple[float, float],
     corner: tuple[float, float],
     nxt: tuple[float, float],
     dx: float,
     base_radius: float,
-    *,
-    min_radius: float | None = None,
 ) -> float:
-    """Concentric radius for one bundle line, deriving the turn from the points.
+    """The radius a lane *dx* to the side of a reference lane turning
+    *base_radius* needs at a wholesale-translated right-angle corner to share
+    its arc centre, the turn read from the corner's own waypoints.
 
-    Geometry-keyed entry point for a wholesale-translated 90° corner: it reads
-    the two travel vectors from the corner's own three waypoints (*prev* ->
-    *corner* -> *nxt*) and forwards them to :func:`concentric_corner_radius`, so
-    a caller supplies only the corner geometry and this line's signed
-    displacement *dx* from the bundle reference - never a hand-picked sign.  Use
-    this at every wholesale-translated bundle corner; reserve raw
-    :func:`reference_anchored_radius` for transition corners (one leg pinned,
-    e.g. a converging port jog) where non-concentric is intended.
+    Routing reads it as the runway a lane's corner needs when it seats a
+    vertex; the drawn radius is :func:`corner_radii`'s.
     """
-    turn_in, turn_out = _corner_travel_units(prev, corner, nxt)
-    return concentric_corner_radius(
-        turn_in, turn_out, dx, base_radius, min_radius=min_radius
-    )
 
+    def unit(a: tuple[float, float], b: tuple[float, float]) -> float:
+        sx, sy = b[0] - a[0], b[1] - a[1]
+        return math.copysign(1.0, sx) if abs(sx) >= abs(sy) and sx else 0.0
 
-def turn_shift(
-    prev: tuple[float, float],
-    corner: tuple[float, float],
-    nxt: tuple[float, float],
-    displacement: tuple[float, float],
-) -> float:
-    """How much longer a line's tangent arm is than the reference line's for
-    the two to turn about one centre at a turn of any angle.
-
-    The generalisation of :func:`concentric_corner_radius` beyond 90 degrees.
-    A corner's radius here is its tangent arm, the distance from the vertex to
-    where the curve leaves each leg; for a circular turn of deflection ``phi``
-    that is ``R * tan(phi / 2)``. When a bundle turns wholesale, each line's
-    vertex sits on the turn's bisector, *displacement* from the reference
-    line's vertex, and the lines share a centre iff::
-
-        arm = reference_arm + displacement . (u_in - u_out) / 2
-
-    where ``u_in`` and ``u_out`` are the unit travel vectors into and out of
-    the corner (read from the line's own *prev* -> *corner* -> *nxt*, which
-    must both have length). The shift is positive for a line on the outside of
-    the turn. At 90 degrees this is the ``-dx * ux`` rule
-    :func:`concentric_corner_radius` applies.
-    """
-    in_len = math.dist(prev, corner)
-    out_len = math.dist(corner, nxt)
-    u_in = ((corner[0] - prev[0]) / in_len, (corner[1] - prev[1]) / in_len)
-    u_out = ((nxt[0] - corner[0]) / out_len, (nxt[1] - corner[1]) / out_len)
-    return (
-        displacement[0] * (u_in[0] - u_out[0]) + displacement[1] * (u_in[1] - u_out[1])
-    ) / 2
-
-
-def concentric_reference_radius_at(
-    prev: tuple[float, float],
-    corner: tuple[float, float],
-    nxt: tuple[float, float],
-    dx: float,
-    lane_radius: float,
-) -> float:
-    """Reference radius that gives one displaced lane *lane_radius*.
-
-    This is the inverse of :func:`concentric_corner_radius_at` for a single
-    lane.  A caller choosing one reference for a corner family takes the
-    maximum result across its lanes, then derives every lane radius through
-    :func:`concentric_corner_radius_at`.  Keeping both directions here gives
-    routing code one source of truth for the turn-dependent offset sign.
-    """
-    turn_in, turn_out = _corner_travel_units(prev, corner, nxt)
-    lane_adjustment = concentric_corner_radius(turn_in, turn_out, dx, base_radius=0.0)
-    return reference_anchored_radius(-lane_adjustment, lane_radius)
-
-
-def widest_coincident_radius(radii: Iterable[float]) -> float:
-    """The outermost of several corner radii meeting at one shared vertex.
-
-    Same-line legs a coincidence pass fuses onto one channel each arrive with
-    the radius their own handler produced; where they share a turn vertex the
-    fused stroke must draw the widest so it nests outside any concentric bundle
-    sharing that corner.  Selecting among radii the helper family already
-    produced keeps corner sizing centralised in this module rather than
-    scattered as inline arithmetic at the fusion site.
-    """
-    return max(radii)
-
-
-def shared_leg_radius(radius: float, leg: float, taken: float) -> float:
-    """*radius* cut to what a *leg* of that length leaves once the corner at its
-    other end takes *taken* of it, and never below zero."""
-    return min(radius, max(0.0, leg - taken))
-
-
-def reference_anchored_radius(
-    signed_offset: float,
-    base_radius: float,
-    *,
-    min_radius: float | None = None,
-) -> float:
-    """Concentric arc radius anchored on a *reference* line, not the innermost.
-
-    ``corner_radius`` anchors the bundle's innermost line at *base_radius* so
-    every radius is ``>= base_radius``.  The TOP-entry staircase into a port
-    instead anchors a chosen **reference line** (the one kept continuous with
-    its bundle-mates at the upstream junction) at *base_radius*, then offsets
-    every other line by its signed perpendicular displacement from that
-    reference.  Because that reference is interior to the bundle, lines on the
-    inside of a turn fall **below** the base radius (``signed_offset < 0``).
-
-    Both forms encode the same concentricity invariant ``radius - displacement
-    = const``; they differ only in which line is pinned to *base_radius*.  This
-    helper is the single source of truth for the reference-anchored variant.
-
-    Parameters
-    ----------
-    signed_offset : float
-        Perpendicular displacement of this line from the reference line at the
-        corner, signed by the inside/outside sense of the turn (positive on the
-        outside, negative on the inside).  The reference line itself has
-        ``signed_offset == 0`` and therefore radius *base_radius*.
-    base_radius : float
-        Reference-line radius (the bundle-wide concentric centre offset).
-    min_radius : float or None
-        Optional floor.  Tight converging jogs onto a shared port point can
-        drive ``base_radius + signed_offset`` to zero or below; pass a small
-        positive floor (e.g. ``COORD_TOLERANCE``) to keep the arc renderable.
-        ``None`` (default) applies no floor.
-
-    Returns
-    -------
-    float
-        ``base_radius + signed_offset`` (clamped up to *min_radius* if given).
-    """
-    r = base_radius + signed_offset
-    if min_radius is not None:
-        return max(min_radius, r)
-    return r
+    return base_radius - dx * (unit(corner, nxt) - unit(prev, corner))
 
 
 def outer_lane_radius(
@@ -840,7 +407,7 @@ def outer_lane_radius(
     """
     if base_radius is None:
         base_radius = active_curve_radius()
-    return reference_anchored_radius(bundle_width(n_lines, offset_step), base_radius)
+    return base_radius + bundle_width(n_lines, offset_step)
 
 
 # ---------------------------------------------------------------------------

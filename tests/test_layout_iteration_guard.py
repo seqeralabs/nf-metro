@@ -47,9 +47,9 @@ import layout_iteration_guard as guard
 import pytest
 
 ALLOWLIST_PATH = Path(__file__).parent / "data" / "layout_iteration_allowlist.json"
-ROUTING_CEILING = 68
+ROUTING_CEILING = 62
 PLACEMENT_CEILING = 26
-PINNED_LATER_CEILING = 22
+PINNED_LATER_CEILING = 20
 PINNED_NESTED_CEILING = 1
 LISTS = ("routing", "placement")
 PLACEMENT_OWNER = "#2171"

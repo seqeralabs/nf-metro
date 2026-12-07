@@ -1088,13 +1088,26 @@ class TestUpwardBypass:
     UPWARD_BYPASS_FILE = TOPOLOGIES_DIR / "upward_bypass.mmd"
 
     @pytest.fixture(scope="class")
-    def routes(self):
+    def routed(self):
+        from nf_metro.layout.routing import compute_station_offsets, route_edges
+        from nf_metro.layout.routing.invariants import drawn_corner_radii
+
         graph = _load_and_layout(self.UPWARD_BYPASS_FILE)
-        return _compute_routes(graph)
+        offsets = compute_station_offsets(graph)
+        routes = route_edges(graph, station_offsets=offsets)
+        return routes, drawn_corner_radii(graph, routes, offsets)
+
+    @pytest.fixture(scope="class")
+    def routes(self, routed):
+        return routed[0]
+
+    @pytest.fixture(scope="class")
+    def radii(self, routed):
+        return routed[1]
 
     @pytest.fixture(scope="class")
     def bypass_routes(self, routes):
-        return [r for r in routes if len(r.points) == 6 and r.curve_radii]
+        return [r for r in routes if len(r.points) == 6]
 
     def test_fan_positions_consistent(self, routes):
         """L-shape and bypass from the same junction share gap1 X."""
@@ -1108,24 +1121,24 @@ class TestUpwardBypass:
             f"Line 'a' L-shape and bypass have different gap1 X: {a_gap1_xs}"
         )
 
-    def test_corner1_concentricity(self, bypass_routes):
+    def test_corner1_concentricity(self, bypass_routes, radii):
         """All bypass curves at corner 1 should start at the same X."""
-        xs = {round(r.points[1][0] - r.curve_radii[0], 1) for r in bypass_routes}
+        xs = {round(r.points[1][0] - radii[id(r)][0], 1) for r in bypass_routes}
         assert len(xs) == 1, f"Corner 1 start X not constant: {xs}"
 
-    def test_corner2_concentricity(self, bypass_routes):
+    def test_corner2_concentricity(self, bypass_routes, radii):
         """All bypass lines should start their trunk horizontal at the same X."""
-        xs = {round(r.points[1][0] + r.curve_radii[1], 1) for r in bypass_routes}
+        xs = {round(r.points[1][0] + radii[id(r)][1], 1) for r in bypass_routes}
         assert len(xs) == 1, f"Corner 2 start X not constant: {xs}"
 
-    def test_corner3_concentricity(self, bypass_routes):
+    def test_corner3_concentricity(self, bypass_routes, radii):
         """All bypass lines should end their trunk horizontal at the same X."""
-        xs = {round(r.points[3][0] - r.curve_radii[2], 1) for r in bypass_routes}
+        xs = {round(r.points[3][0] - radii[id(r)][2], 1) for r in bypass_routes}
         assert len(xs) == 1, f"Corner 3 end X not constant: {xs}"
 
-    def test_corner4_concentricity(self, bypass_routes):
+    def test_corner4_concentricity(self, bypass_routes, radii):
         """All bypass lines should reach the target at the same X."""
-        xs = {round(r.points[3][0] + r.curve_radii[3], 1) for r in bypass_routes}
+        xs = {round(r.points[3][0] + radii[id(r)][3], 1) for r in bypass_routes}
         assert len(xs) == 1, f"Corner 4 target X not constant: {xs}"
 
     def test_no_line_crossings_on_segments(self, bypass_routes):

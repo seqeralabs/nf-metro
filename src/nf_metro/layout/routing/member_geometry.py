@@ -29,14 +29,12 @@ from nf_metro.layout.geometry import (
 )
 from nf_metro.layout.lane_plan import recorded_lane_plan
 from nf_metro.layout.pass_metrics import (
-    active_curve_radius,
     min_corridor_y_overlap,
 )
 from nf_metro.layout.route_plan import (
     ConvergenceDisposition,
     ConvergencePlan,
     EmissionMemberId,
-    EmissionRole,
     ExitTurnAssignment,
     ExitTurnAxisId,
     ExitTurnPlanId,
@@ -56,7 +54,6 @@ from nf_metro.layout.routing.common import (
     RoutedPath,
     SourceTurnout,
     _points_coincide,
-    apply_route_offsets,
     column_gap_edges,
     convergence_owns_segment_boundary,
     feasible_same_destination_approach_proposals,
@@ -73,16 +70,13 @@ from nf_metro.layout.routing.context import (
 )
 from nf_metro.layout.routing.corners import (
     concentric_corner_radius_at,
-    resolve_curve_radius_at,
 )
 from nf_metro.layout.routing.corridor_cohort_integration import (
-    CornerInputs,
     CorridorCohortCompilationError,
     CorridorCohortFailure,
     CorridorCohortLedger,
     CorridorCohortPlan,
     CorridorCohortTarget,
-    CorridorCornerSizing,
     CorridorScalarRequest,
     _network_id,
     compile_corridor_cohort_plan,
@@ -93,14 +87,12 @@ from nf_metro.layout.routing.inter_section_handlers import (
     _route_inter_section,
     packed_cell_handoff_carrier,
 )
-from nf_metro.layout.routing.invariants import concentric_corner_fans
 from nf_metro.layout.routing.landing_deal import (
     LandingDeals,
     bundle_landing_deals,
     landing_orders_of,
 )
 from nf_metro.layout.routing.normalize import (
-    CrossEdgeNesting,
     _align_merge_fed_confluence_to_band,
     _bundle_divergent_distinct_traverses,
     _bundle_same_destination_tails,
@@ -111,7 +103,6 @@ from nf_metro.layout.routing.normalize import (
     _locate_slot_channel_with_slot,
     _materialize_gap_slots,
     _materialize_trunk_slots,
-    _reanchor_concentric_corner_fans,
     _reconcile_port_peeloff_risers,
     _reseat_concentric_flanking,
     _segment_claim_band,
@@ -121,11 +112,8 @@ from nf_metro.layout.routing.normalize import (
     _set_vchannel_x,
     _settle_entry_wrap_leadouts,
     _settle_same_destination_approach_bundles,
-    _size_concentric_cohorts,
     _stagger_convergent_distinct_lines,
-    _unify_coincident_corner_radii,
     _VChannel,
-    semantic_end_corners,
 )
 from nf_metro.layout.routing.orientation import direction_axis
 from nf_metro.layout.routing.perp import _perp_entry_crossing_x
@@ -251,14 +239,6 @@ class MemberGeometryExecution:
     settled_exit_turns: Mapping[tuple[str, str, str], SettledExitTurn] = field(
         default_factory=lambda: MappingProxyType({})
     )
-    _semantic_corner_templates: Mapping[
-        ResolvedEdge,
-        tuple[
-            tuple[float, ...] | None,
-            tuple[tuple[int, tuple[float | None, float | None]], ...],
-            tuple[tuple[int, tuple[float | None, float | None]], ...],
-        ],
-    ] = field(default_factory=lambda: MappingProxyType({}))
     clearance_requirements: tuple[BoundaryClearanceRequirement, ...] = ()
     corridor_cohorts: CorridorCohortPlan | None = None
 
@@ -278,17 +258,6 @@ class MemberGeometryExecution:
             if plan.edge not in excluding
             for channel in plan.gap_channels
         )
-
-    def apply_semantic_corner_template(self, route: RoutedPath) -> None:
-        """Apply the pre-publication corner cohort decision for *route*."""
-        resolved = route_resolved_edge(route)
-        template = self._semantic_corner_templates.get(resolved)
-        if template is None:
-            return
-        radii, offsets, bases = template
-        route.curve_radii = None if radii is None else list(radii)
-        route.concentric_corner_offsets_by_segment = dict(offsets)
-        route.concentric_corner_bases_by_segment = dict(bases)
 
 
 def empty_member_geometry_execution() -> MemberGeometryExecution:
@@ -840,12 +809,11 @@ def _post_emission_seated_snapshot(
     After emission those passes read the segments the freeze owns as fixed,
     so the restack, the traverse passes and the confluence alignment run with
     each mutable target's copy owning the ranks the freeze will own.  An
-    immutable target's copy is re-seated as cohort context only: neither
-    :func:`_prepare_patches` nor the corner sizer ever patches or sizes an
-    immutable route.  Such a copy, and every route a scalar request's control
-    recipe names, anchors the restack and the traverse passes, owning every
-    rank: a recipe-named route's grant, not those rules, decides where it is
-    drawn.
+    immutable target's copy is re-seated as cohort context only:
+    :func:`_prepare_patches` never patches an immutable route.  Such a copy,
+    and every route a scalar request's control recipe names, anchors the
+    restack and the traverse passes, owning every rank: a recipe-named route's
+    grant, not those rules, decides where it is drawn.
 
     Returns the targets on their copies, the copied population, and each
     copy's live route keyed by the copy's id.
@@ -854,9 +822,7 @@ def _post_emission_seated_snapshot(
         id(route): route
         for route in (*population, *(target.route for target in targets))
     }
-    copies = {
-        route_id: _corner_sizing_copy(route) for route_id, route in live_by_id.items()
-    }
+    copies = {route_id: _scratch_copy(route) for route_id, route in live_by_id.items()}
     target_copies = list(
         {id(target.route): copies[id(target.route)] for target in targets}.values()
     )
@@ -913,7 +879,7 @@ def _post_emission_seated_snapshot(
     # copy that a restack over every copy would move is not the drawn one;
     # that restack runs on scratch copies only, to find those routes, which
     # are then fixed where they stand.
-    scratch = {id(route): _corner_sizing_copy(route) for route in seated}
+    scratch = {id(route): _scratch_copy(route) for route in seated}
     _materialize_trunk_slots(
         list(scratch.values()),
         ctx,
@@ -976,7 +942,7 @@ def _compile_corridor_cohorts(
     allow_clearance_requirements: bool,
     additional_targets: Sequence[CorridorCohortTarget] = (),
     scalar_requests: Sequence[CorridorScalarRequest] = (),
-    sizing_population: Sequence[RoutedPath] = (),
+    seating_population: Sequence[RoutedPath] = (),
     complete_path_system_ids: frozenset[RouteSystemId] = frozenset(),
     landing_deals: LandingDeals = MappingProxyType({}),
 ) -> tuple[
@@ -994,33 +960,19 @@ def _compile_corridor_cohorts(
         landing_deals,
     )
     targets = (*member_targets, *additional_targets)
-    seated_targets, seated_population, live_by_copy_id = _post_emission_seated_snapshot(
+    seated_targets, _, live_by_copy_id = _post_emission_seated_snapshot(
         targets,
-        sizing_population,
+        seating_population,
         ctx,
         scalar_requests=scalar_requests,
         complete_path_system_ids=complete_path_system_ids,
         landing_orders=landing_orders_of(landing_deals),
     )
-    candidate_route_ids = {id(candidate.route) for candidate in candidates}
     try:
         cohort_plan = compile_corridor_cohort_plan(
             ledger,
             seated_targets,
             scalar_requests=scalar_requests,
-            corner_sizer=partial(
-                _size_patched_corners,
-                seated_population,
-                frozenset(
-                    copy_id
-                    for copy_id, route in live_by_copy_id.items()
-                    if id(route) in candidate_route_ids
-                ),
-                ctx.graph,
-                ctx.curve_radius,
-                ctx.offset_step,
-                ctx.station_offsets or {},
-            ),
             live_route=lambda route: live_by_copy_id[id(route)],
             entry_port_for=ctx.merge.entry_port_for,
             lane_region=partial(_corridor_lane_region, ctx),
@@ -1191,8 +1143,6 @@ class _SettledTurnCandidate:
     launch_coordinate: float
     required_runway: float
     axis_coordinate: float
-    corner_offsets: tuple[float | None, float | None]
-    validate_corner_radii: bool
 
     @property
     def run_direction(self) -> Direction:
@@ -1416,10 +1366,6 @@ def _settled_exit_turns(
                     else runway
                 ),
                 axis_coordinate=axis_coordinate,
-                corner_offsets=route.concentric_corner_offsets_by_segment.get(
-                    rank, (None, None)
-                ),
-                validate_corner_radii=EmissionRole.TERMINAL in assignment.roles,
             )
         )
     ladders = _settled_turn_ladders(candidates)
@@ -1457,45 +1403,16 @@ def _settled_exit_turns(
         )
         for candidate in candidates
     }
-    reference_axes = {
-        ladder: min(
-            (translated_axes[candidate.edge_key] for candidate in cohort_candidates),
-            key=lambda coordinate: coordinate * ladder.heading.run_direction.sign,
-        )
-        for ladder, cohort_candidates in members.items()
-    }
     settled: dict[tuple[str, str, str], SettledExitTurn] = {}
     for candidate in candidates:
         route = candidate.route
         rank = candidate.rank
         translated_axis = translated_axes[candidate.edge_key]
-        existing_bases = route.concentric_corner_bases_by_segment.get(
-            rank, (None, None)
-        )
-        offset_out = (
-            candidate.corner_offsets[1]
-            if candidate.corner_offsets[1] is not None
-            else 0.0
-        )
-        base_radius_out = (
-            existing_bases[1]
-            if existing_bases[1] is not None
-            else (
-                route.curve_radii[rank]
-                if route.curve_radii is not None and rank < len(route.curve_radii)
-                else ctx.curve_radius
-            )
-        )
-        ladder = ladders[(candidate.heading, candidate.entry_group_id)]
         _reseat_concentric_flanking(
             route,
             rank,
             translated_axis,
             axis=direction_axis(candidate.run_direction).point_index,
-            offset_in=translated_axis - reference_axes[ladder],
-            offset_out=offset_out,
-            base_radius=ctx.curve_radius,
-            base_radius_out=base_radius_out,
         )
         settled[candidate.edge_key] = SettledExitTurn(
             candidate.run_direction,
@@ -1503,10 +1420,6 @@ def _settled_exit_turns(
             candidate.launch_coordinate,
             abs(translated_axis - candidate.launch_coordinate),
             translated_axis,
-            route.concentric_corner_offsets_by_segment.get(
-                rank, candidate.corner_offsets
-            ),
-            candidate.validate_corner_radii,
         )
     return MappingProxyType(settled)
 
@@ -1539,17 +1452,8 @@ def _adopt_allocated_pending_paths(
         if source is None or source is route:
             continue
         route.points[:] = source.points
-        route.curve_radii = (
-            None if source.curve_radii is None else list(source.curve_radii)
-        )
         route.gap_slots[:] = source.gap_slots
         route.trunk_slot = source.trunk_slot
-        route.concentric_corner_offsets_by_segment = dict(
-            source.concentric_corner_offsets_by_segment
-        )
-        route.concentric_corner_bases_by_segment = dict(
-            source.concentric_corner_bases_by_segment
-        )
 
 
 def _route_template(
@@ -1615,67 +1519,6 @@ def _typed_id(factory: Callable[[str], _IdT], value: str | None) -> _IdT | None:
     return None if value is None else factory(value)
 
 
-def _complete_concentric_corner_description(
-    route: RoutedPath,
-) -> tuple[
-    dict[int, tuple[float | None, float | None]],
-    dict[int, tuple[float | None, float | None]],
-]:
-    """Describe every frozen radius through the standard corner inputs."""
-    offsets = dict(route.concentric_corner_offsets_by_segment)
-    bases = dict(route.concentric_corner_bases_by_segment)
-    for radius_index, radius in enumerate(route.curve_radii or ()):
-        prev, corner, nxt = route.points[radius_index : radius_index + 3]
-        primary_rank = radius_index + 1
-        offset = offsets.get(primary_rank, (None, None))[0]
-        base_radius = bases.get(primary_rank, (None, None))[0]
-        if (
-            offset is None
-            or base_radius is None
-            or abs(
-                concentric_corner_radius_at(
-                    prev,
-                    corner,
-                    nxt,
-                    offset,
-                    base_radius,
-                )
-                - radius
-            )
-            > COORD_TOLERANCE_FINE
-        ):
-            offset = 0.0
-            base_radius = radius
-        for segment_rank, tuple_index in (
-            (radius_index, 1),
-            (radius_index + 1, 0),
-        ):
-            if not 0 < segment_rank < len(route.points) - 1:
-                continue
-            pair = list(offsets.get(segment_rank, (None, None)))
-            references = list(bases.get(segment_rank, (None, None)))
-            pair[tuple_index] = offset
-            references[tuple_index] = base_radius
-            offsets[segment_rank] = (pair[0], pair[1])
-            bases[segment_rank] = (references[0], references[1])
-    return offsets, bases
-
-
-def _semantic_corner_template(
-    route: RoutedPath,
-) -> tuple[
-    tuple[float, ...] | None,
-    tuple[tuple[int, tuple[float | None, float | None]], ...],
-    tuple[tuple[int, tuple[float | None, float | None]], ...],
-]:
-    offsets, bases = _complete_concentric_corner_description(route)
-    return (
-        None if route.curve_radii is None else tuple(route.curve_radii),
-        tuple(sorted(offsets.items())),
-        tuple(sorted(bases.items())),
-    )
-
-
 def _located_gap_channels(
     route: RoutedPath, graph: MetroGraph
 ) -> tuple[tuple[RouteMemberGapChannel, ...], tuple[GapSlot, ...]]:
@@ -1738,7 +1581,6 @@ def _freeze_plan(
     member_id = scaffold.member_id_by_edge[resolved]
     channels, localized_slots = _located_gap_channels(route, ctx.graph)
     plan_id = _member_geometry_plan_id(scaffold, candidate)
-    corner_offsets, corner_bases = _complete_concentric_corner_description(route)
     return RouteMemberGeometryPlan(
         plan_id,
         system_id,
@@ -1747,14 +1589,11 @@ def _freeze_plan(
         candidate.connector_ids,
         family_id,
         tuple(route.points),
-        None if route.curve_radii is None else tuple(route.curve_radii),
         route.offset_regime,
         route.normalize_exempt,
         localized_slots,
         route.trunk_slot,
         channels,
-        tuple(sorted(corner_offsets.items())),
-        tuple(sorted(corner_bases.items())),
         exit_turn_plan_id=_typed_id(ExitTurnPlanId, route.exit_turn_plan_id),
         exit_turn_member_id=_typed_id(EmissionMemberId, route.exit_turn_member_id),
         exit_turn_family_id=route.exit_turn_family_id,
@@ -1938,36 +1777,9 @@ def _seat_channel(channel: _VChannel, coordinate: float) -> None:
 
     A materialised channel outlives the move: the passes after it read the
     coordinate off the record rather than locating the leg again, so the record
-    and the route it describes have to state one coordinate. Each flanking
-    corner retains the standard concentric inputs that produced its radius.
+    and the route it describes have to state one coordinate.
     """
-    route = channel.route
-    offsets = route.concentric_corner_offsets_by_segment.get(channel.idx, (None, None))
-    bases = route.concentric_corner_bases_by_segment.get(channel.idx, (None, None))
-    radii = route.curve_radii or ()
-
-    def corner_inputs(tuple_index: int, radius_index: int) -> tuple[float, float]:
-        offset = offsets[tuple_index]
-        base_radius = bases[tuple_index]
-        if offset is not None and base_radius is not None:
-            return offset, base_radius
-        reference = (
-            radii[radius_index]
-            if 0 <= radius_index < len(radii)
-            else active_curve_radius()
-        )
-        return 0.0, reference
-
-    offset_in, base_radius = corner_inputs(0, channel.idx - 1)
-    offset_out, base_radius_out = corner_inputs(1, channel.idx)
-    _set_vchannel_x(
-        channel,
-        coordinate,
-        offset_in,
-        offset_out=offset_out,
-        base_radius=base_radius,
-        base_radius_out=base_radius_out,
-    )
+    _set_vchannel_x(channel, coordinate)
     channel.x = coordinate
 
 
@@ -2392,29 +2204,12 @@ def _allocate_member_gap_channels(
 def _carry_seated_run(
     route: RoutedPath, rank: int, axis: int, coordinate: float
 ) -> None:
-    """Carry one run of a jointly-seated bundle onto *coordinate*.
-
-    A bundle travels as one, so no member's displacement from the reference line
-    its bundle nests around changes: each of the two corners the run turns on
-    keeps the radius that displacement already gave it, and re-deriving against
-    the base radius instead would seat every member on the single-line radius
-    and draw the fan flat.  Each corner's own radius is therefore the reference
-    the re-derivation anchors on, with no further displacement to apply.
-    """
-    radii = route.curve_radii
-    reference_in = reference_out = active_curve_radius()
-    if radii is not None:
-        if 0 <= rank - 1 < len(radii):
-            reference_in = radii[rank - 1]
-        if rank < len(radii):
-            reference_out = radii[rank]
+    """Carry one run of a jointly-seated bundle onto *coordinate*."""
     _reseat_concentric_flanking(
         route,
         rank,
         coordinate,
         axis=axis,
-        base_radius=reference_in,
-        base_radius_out=reference_out,
     )
 
 
@@ -2804,8 +2599,6 @@ def _settle_plannable_short_destination_cohorts(
             points[rank - 1][0],
             assignment.minimum_runway,
             points[rank][0],
-            route.concentric_corner_offsets_by_segment.get(rank, (None, None)),
-            False,
         )
 
     requirements: dict[_BoundaryRequirementKey, BoundaryClearanceRequirement] = {}
@@ -3068,9 +2861,7 @@ def build_member_geometry_execution(
             complete_path_population, ctx, landing_orders_of(landing_deals)
         )
         _coincide_same_line_tracks(normalization_population, ctx)
-        _coincide_fanout_opening_descents(
-            normalization_population, ctx, settle_frozen_arcs=True
-        )
+        _coincide_fanout_opening_descents(normalization_population, ctx)
         _coincide_same_line_fanout_traverses(normalization_population, ctx)
         _bundle_divergent_distinct_traverses(candidate_routes, ctx)
         # Feeders converging on one entry port from opposite sides only nest
@@ -3160,24 +2951,7 @@ def build_member_geometry_execution(
         for route, axis_id, segment_rank in deferred_exit_turn_ownership:
             route.exit_turn_axis_id = axis_id
             route.exit_turn_segment_rank = segment_rank
-        _size_concentric_cohorts(
-            normalization_population,
-            ctx.curve_radius,
-            ctx.station_offsets or {},
-            ctx.offset_step,
-            respect_owned_corners=False,
-            cross_edge=CrossEdgeNesting(),
-        )
         _plan_source_turnouts(normalization_population, graph, ctx.curve_radius)
-        # The freeze is the last word on an owned route's radii, and a
-        # post-emission pass skips a frozen or owned route, so the concentric
-        # fans a per-corner reference seated off the floor have to be
-        # re-anchored to the corner radius here, before the plan captures them.
-        _reanchor_concentric_corner_fans(
-            normalization_population,
-            ctx.station_offsets or {},
-            ctx.curve_radius,
-        )
         # A settled candidate route holds no route-system segment ownership; that
         # is conferred only by the freeze below.  The cohort compiler must read
         # the crossings a candidate has to clear, not the ownership a frozen plan
@@ -3197,16 +2971,12 @@ def build_member_geometry_execution(
                     landing_deals=landing_deals,
                     additional_targets=corridor_targets,
                     scalar_requests=corridor_scalar_requests,
-                    sizing_population=normalization_population,
+                    seating_population=normalization_population,
                     complete_path_system_ids=complete_path_system_ids,
                 )
             )
             _validate_corridor_cohort_outcome(corridor_cohorts, corridor_requirements)
             clearance_requirements = clearance_requirements + corridor_requirements
-        semantic_corner_templates = {
-            route_resolved_edge(route): _semantic_corner_template(route)
-            for route in normalization_population
-        }
         plans = tuple(
             _freeze_plan(
                 scaffold,
@@ -3217,16 +2987,6 @@ def build_member_geometry_execution(
             )
             for candidate in candidates
         )
-        semantic_corner_templates.update(
-            {
-                plan.edge: (
-                    plan.curve_radii,
-                    plan.concentric_corner_offsets_by_segment,
-                    plan.concentric_corner_bases_by_segment,
-                )
-                for plan in plans
-            }
-        )
     finally:
         del ctx.built_routes[built_start:]
 
@@ -3235,127 +2995,9 @@ def build_member_geometry_execution(
         MappingProxyType(failures),
         MappingProxyType({plan.edge: plan for plan in plans}),
         settled_exit_turns,
-        MappingProxyType(semantic_corner_templates),
         clearance_requirements,
         corridor_cohorts,
     )
-
-
-def settle_member_geometry_corner_cohorts(
-    execution: MemberGeometryExecution,
-    scaffold: RouteSemanticScaffold,
-    family_by_edge: Mapping[ResolvedEdge, RouteFamilyId],
-    ctx: _RoutingCtx,
-) -> MemberGeometryExecution:
-    """Freeze exact same-line corner cohorts after every geometry owner settles."""
-    routes: list[RoutedPath] = []
-    plan_by_edge = {plan.edge: plan for plan in execution.plans}
-    built_start = len(ctx.built_routes)
-    try:
-        for resolved in scaffold.edge_order:
-            if resolved not in execution._semantic_corner_templates:
-                continue
-            edge = ctx.edge_by_key.get(
-                (resolved.source, resolved.target, resolved.line_id)
-            )
-            family_id = family_by_edge.get(resolved)
-            if edge is None or family_id is None:
-                continue
-            plan = plan_by_edge.get(resolved)
-            route = (
-                fresh_member_route(plan, edge)
-                if plan is not None
-                else _route_template(edge, family_id, ctx)
-            )
-            execution.apply_semantic_corner_template(route)
-            routes.append(route)
-            ctx.built_routes.append(route)
-        _unify_coincident_corner_radii(routes, include_owned=True)
-        _restore_clear_planned_landing_radii(routes, ctx.curve_radius)
-    finally:
-        del ctx.built_routes[built_start:]
-
-    route_by_edge = {route_resolved_edge(route): route for route in routes}
-    plans = tuple(
-        replace(
-            plan,
-            curve_radii=(
-                None
-                if route_by_edge[plan.edge].curve_radii is None
-                else tuple(route_by_edge[plan.edge].curve_radii or ())
-            ),
-            concentric_corner_offsets_by_segment=tuple(
-                sorted(
-                    route_by_edge[
-                        plan.edge
-                    ].concentric_corner_offsets_by_segment.items()
-                )
-            ),
-            concentric_corner_bases_by_segment=tuple(
-                sorted(
-                    route_by_edge[plan.edge].concentric_corner_bases_by_segment.items()
-                )
-            ),
-        )
-        for plan in execution.plans
-    )
-    templates = dict(execution._semantic_corner_templates)
-    templates.update(
-        {
-            resolved: _semantic_corner_template(route)
-            for resolved, route in route_by_edge.items()
-        }
-    )
-    templates.update(
-        {
-            plan.edge: (
-                plan.curve_radii,
-                plan.concentric_corner_offsets_by_segment,
-                plan.concentric_corner_bases_by_segment,
-            )
-            for plan in plans
-        }
-    )
-    return MemberGeometryExecution(
-        plans,
-        execution.failure_reasons,
-        MappingProxyType({plan.edge: plan for plan in plans}),
-        execution.settled_exit_turns,
-        MappingProxyType(templates),
-        execution.clearance_requirements,
-        execution.corridor_cohorts,
-    )
-
-
-def _restore_clear_planned_landing_radii(
-    routes: Sequence[RoutedPath], curve_radius: float
-) -> None:
-    """Give a settled fan landing its standard curve when its runway permits."""
-    by_plan: defaultdict[str, list[RoutedPath]] = defaultdict(list)
-    for route in routes:
-        if route.exit_turn_plan_id is not None:
-            by_plan[route.exit_turn_plan_id].append(route)
-    for members in by_plan.values():
-        if len({route.line_id for route in members}) < 2:
-            continue
-        for route in members:
-            rank = route.exit_turn_segment_rank
-            if (
-                rank is None
-                or route.curve_radii is None
-                or rank >= len(route.curve_radii)
-                or route.curve_radii[rank] >= curve_radius - COORD_TOLERANCE_FINE
-            ):
-                continue
-            desired = list(route.curve_radii)
-            desired[rank] = curve_radius
-            if (
-                resolve_curve_radius_at(route.points, desired, rank)
-                < curve_radius - COORD_TOLERANCE_FINE
-            ):
-                continue
-            route.record_concentric_corner(rank, 0.0, curve_radius)
-            route.curve_radii[rank] = curve_radius
 
 
 def fresh_member_route(plan: RouteMemberGeometryPlan, edge: Edge) -> RoutedPath:
@@ -3365,17 +3007,10 @@ def fresh_member_route(plan: RouteMemberGeometryPlan, edge: Edge) -> RoutedPath:
         edge.line_id,
         list(plan.points),
         is_inter_section=True,
-        curve_radii=None if plan.curve_radii is None else list(plan.curve_radii),
         offset_regime=plan.offset_regime,
         normalize_exempt=plan.normalize_exempt,
         gap_slots=list(plan.gap_slots),
         trunk_slot=plan.trunk_slot,
-        concentric_corner_offsets_by_segment=dict(
-            plan.concentric_corner_offsets_by_segment
-        ),
-        concentric_corner_bases_by_segment=dict(
-            plan.concentric_corner_bases_by_segment
-        ),
         exit_turn_plan_id=plan.exit_turn_plan_id,
         exit_turn_member_id=plan.exit_turn_member_id,
         exit_turn_family_id=plan.exit_turn_family_id,
@@ -3396,9 +3031,8 @@ def validate_member_geometry_emission(
 ) -> None:
     """Require every emitted member to retain its owned geometry.
 
-    The plan owns each owned segment's points, every gap channel and the corner
-    radii beside them, so a later pass that moves any of them is a second owner
-    of a planned coordinate.
+    The plan owns each owned segment's points and every gap channel, so a later
+    pass that moves any of them is a second owner of a planned coordinate.
     """
     for route in routes:
         plan = execution.plan_for_edge(route.edge)
@@ -3416,103 +3050,13 @@ def validate_member_geometry_emission(
                 )
         for mismatch in _owned_segment_mismatches(route, plan):
             raise RuntimeError(mismatch)
-        radii = route.curve_radii or ()
-        planned_radii = plan.curve_radii or ()
-        for channel in plan.gap_channels:
-            offsets = route.concentric_corner_offsets_by_segment.get(
-                channel.segment_rank
-            )
-            bases = route.concentric_corner_bases_by_segment.get(channel.segment_rank)
-            first_radius_index = max(0, channel.segment_rank - 1)
-            for radius_index in range(
-                first_radius_index,
-                min(channel.segment_rank + 1, len(planned_radii)),
-            ):
-                input_index = radius_index - (channel.segment_rank - 1)
-                if radius_index >= len(radii):
-                    raise RuntimeError(
-                        f"member geometry plan {plan.id} lost corner radius at index "
-                        f"{radius_index}"
-                    )
-                offset = None if offsets is None else offsets[input_index]
-                base = None if bases is None else bases[input_index]
-                if offsets is None or bases is None or offset is None or base is None:
-                    raise RuntimeError(
-                        f"member geometry plan {plan.id} corner radius at index "
-                        f"{radius_index} has no concentric inputs"
-                    )
-                if radius_index + 2 >= len(route.points):
-                    raise RuntimeError(
-                        f"member geometry plan {plan.id} corner radius at index "
-                        f"{radius_index} has no complete corner points"
-                    )
-                previous, corner, following = route.points[
-                    radius_index : radius_index + 3
-                ]
-                expected_radius = concentric_corner_radius_at(
-                    previous,
-                    corner,
-                    following,
-                    offset,
-                    base_radius=base,
-                )
-                actual_radius = radii[radius_index]
-                if abs(actual_radius - expected_radius) > COORD_TOLERANCE_FINE:
-                    raise RuntimeError(
-                        f"member geometry plan {plan.id} corner radius "
-                        f"{actual_radius!r} at index {radius_index} differs from "
-                        f"its concentric radius {expected_radius!r}"
-                    )
-        planned_offsets = dict(plan.concentric_corner_offsets_by_segment)
-        planned_bases = dict(plan.concentric_corner_bases_by_segment)
-        for radius_index in range(len(planned_radii)):
-            if not _owns_corner(plan, radius_index):
-                continue
-            for mismatch in _owned_corner_radius_mismatches(route, plan, radius_index):
-                raise RuntimeError(mismatch)
-            for segment_rank, tuple_index in (
-                (radius_index, 1),
-                (radius_index + 1, 0),
-            ):
-                expected_offset = planned_offsets.get(segment_rank, (None, None))[
-                    tuple_index
-                ]
-                actual_offset = route.concentric_corner_offsets_by_segment.get(
-                    segment_rank, (None, None)
-                )[tuple_index]
-                expected_base = planned_bases.get(segment_rank, (None, None))[
-                    tuple_index
-                ]
-                actual_base = route.concentric_corner_bases_by_segment.get(
-                    segment_rank, (None, None)
-                )[tuple_index]
-                if actual_offset != expected_offset or actual_base != expected_base:
-                    raise RuntimeError(
-                        f"member geometry plan {plan.id} owned corner inputs changed "
-                        f"at index {radius_index}"
-                    )
 
 
 def owned_geometry_mismatches(
     route: RoutedPath, plan: RouteMemberGeometryPlan
 ) -> list[str]:
-    """Every owned segment point and owned corner radius *route* draws off *plan*."""
-    return [
-        *_owned_segment_mismatches(route, plan),
-        *(
-            mismatch
-            for radius_index in range(len(plan.curve_radii or ()))
-            if _owns_corner(plan, radius_index)
-            for mismatch in _owned_corner_radius_mismatches(route, plan, radius_index)
-        ),
-    ]
-
-
-def _owns_corner(plan: RouteMemberGeometryPlan, radius_index: int) -> bool:
-    return any(
-        owned_rank in plan.owned_segment_ranks
-        for owned_rank in (radius_index, radius_index + 1)
-    )
+    """Every owned segment point *route* draws off *plan*."""
+    return list(_owned_segment_mismatches(route, plan))
 
 
 def _owned_segment_mismatches(
@@ -3525,236 +3069,9 @@ def _owned_segment_mismatches(
             )
 
 
-def _owned_corner_radius_mismatches(
-    route: RoutedPath, plan: RouteMemberGeometryPlan, radius_index: int
-) -> Iterator[str]:
-    radii = route.curve_radii or ()
-    planned_radius = (plan.curve_radii or ())[radius_index]
-    if radius_index >= len(radii):
-        yield (
-            f"member geometry plan {plan.id} lost owned corner radius at "
-            f"index {radius_index}"
-        )
-        return
-    if abs(radii[radius_index] - planned_radius) > COORD_TOLERANCE_FINE:
-        yield (
-            f"member geometry plan {plan.id} owned corner radius changed "
-            f"at index {radius_index}"
-        )
-
-
-_CornerState = tuple[
-    tuple[float, ...] | None, CornerInputs, CornerInputs, SourceTurnout | None
-]
-
-
-def _corner_state(route: RoutedPath) -> _CornerState:
-    return (
-        None if route.curve_radii is None else tuple(route.curve_radii),
-        tuple(sorted(route.concentric_corner_offsets_by_segment.items())),
-        tuple(sorted(route.concentric_corner_bases_by_segment.items())),
-        route.source_turnout,
-    )
-
-
-def _corner_sizing_copy(route: RoutedPath) -> RoutedPath:
-    """*route* holding its own copy of every container a corner rule writes into."""
-    sized = copy.copy(route)
-    sized.points = list(route.points)
-    sized.gap_slots = list(route.gap_slots)
-    sized.curve_radii = None if route.curve_radii is None else list(route.curve_radii)
-    sized.concentric_corner_offsets_by_segment = dict(
-        route.concentric_corner_offsets_by_segment
-    )
-    sized.concentric_corner_bases_by_segment = dict(
-        route.concentric_corner_bases_by_segment
-    )
-    return sized
-
-
-def _moved_corner_ranks(
-    before: Sequence[tuple[float, float]], after: Sequence[tuple[float, float]]
-) -> frozenset[int]:
-    moved = {
-        rank
-        for rank, (old, new) in enumerate(zip(before, after, strict=True))
-        if tuple(old) != tuple(new)
-    }
-    return frozenset(
-        rank for rank in range(1, len(after) - 1) if moved & {rank - 1, rank, rank + 1}
-    )
-
-
-def _departure(route: RoutedPath) -> tuple[str, Direction | None]:
-    return route.edge.source, segment_direction(route.points[0], route.points[1])
-
-
-def _corner_sizing_scope(
-    copies: Sequence[RoutedPath],
-    moved_by_copy: Mapping[int, frozenset[int]],
-    station_offsets: Mapping[tuple[str, str], float],
-    sized_groups: Sequence[Sequence[tuple[RoutedPath, int]]],
-) -> frozenset[int]:
-    """The copies whose re-sized corners a patch adopts.
-
-    Every patched copy is in scope, whether or not its own corners moved.  Any
-    other copy joins when it shares a group with a patched copy, read the way
-    each corner rule groups corners, each read as a superset of its rule:
-
-    * an end-corner key (end station and turn, from
-      :func:`semantic_end_corners`) of a corner a patch moved, without the
-      exit-lane and exit-turn corners the rule itself skips;
-    * an arc-centre fan holding a corner a patch moved;
-    * one of *sized_groups*, the cohorts the concentric corner sizer wrote
-      (:func:`_size_concentric_cohorts`), holding a corner a patch moved;
-    * a departure (source station and first direction) of any patched copy,
-      which covers the source-turnout rule's junction groups.
-
-    A copy sharing none of these with a patched copy keeps its own sizing.
-    """
-    end_corners = {
-        id(sized): semantic_end_corners(
-            sized, apply_route_offsets(sized, station_offsets)
-        )
-        for sized in copies
-    }
-    moved_keys = {
-        key
-        for sized_id, moved_ranks in moved_by_copy.items()
-        for key, rank in end_corners[sized_id]
-        if rank in moved_ranks
-    }
-    scope = set(moved_by_copy)
-    scope.update(
-        sized_id
-        for sized_id, corners in end_corners.items()
-        if any(key in moved_keys for key, _rank in corners)
-    )
-    for fan in concentric_corner_fans(list(copies), station_offsets):
-        if any(
-            observation.rank in moved_by_copy.get(id(observation.route), ())
-            for observation in fan
-        ):
-            scope.update(id(observation.route) for observation in fan)
-    for group in sized_groups:
-        if any(rank in moved_by_copy.get(id(route), ()) for route, rank in group):
-            scope.update(id(route) for route, _rank in group)
-    departures = {
-        _departure(sized)
-        for sized in copies
-        if id(sized) in moved_by_copy and len(sized.points) > 1
-    }
-    scope.update(
-        id(sized)
-        for sized in copies
-        if len(sized.points) > 1 and _departure(sized) in departures
-    )
-    return frozenset(scope)
-
-
-def _resizes_an_immutable_radius(
-    changed: Sequence[tuple[RoutedPath, _CornerState, _CornerState]],
-    mutable_route_ids: frozenset[int],
-) -> bool:
-    """Whether a re-sized cohort changes the radius of a route the plan does not own.
-
-    The plan may not re-size an immutable route, and sizing the rest of its
-    cohort without it would leave the cohort non-concentric, so the caller
-    declines the whole move.  A change to an immutable route's corner inputs
-    alone leaves its drawn corner as it is and does not decline.
-    """
-    return any(
-        id(route) not in mutable_route_ids and sized[0] != own[0]
-        for route, own, sized in changed
-    )
-
-
-def _size_patched_corners(
-    population: Sequence[RoutedPath],
-    mutable_route_ids: frozenset[int],
-    graph: MetroGraph,
-    curve_radius: float,
-    offset_step: float,
-    station_offsets: Mapping[tuple[str, str], float],
-    patched: Sequence[tuple[RoutedPath, Sequence[tuple[float, float]]]],
-) -> tuple[CorridorCornerSizing, ...]:
-    """Size the corners a corridor-cohort patch moves with the freeze's own rules.
-
-    The freeze's three corner rules run in its order on copies of *population*
-    holding the patched points, so no live route is written, followed by the
-    coincident-radius unification the freeze applies once every owner has
-    settled (:func:`settle_member_geometry_corner_cohorts`).  That unification
-    runs over the mutable routes' copies only, the routes a patch may re-size;
-    the immutable routes keep the radii they are drawn with, so the first rule
-    leaves any cross-edge corner family holding one to its end-key cohorts.
-    The rules read the radii they re-size, so re-running one over a cohort no
-    patch moved drifts it: nothing is sized unless a patch moves a corner, and
-    only routes sharing a corner cohort with a moved corner adopt the result.
-
-    Returns a sizing per mutable route whose corner state changes.  Returns
-    nothing both when no corner moves and when the move is declined because
-    it would re-size an immutable route (see
-    :func:`_resizes_an_immutable_radius`); either way every patch keeps the
-    corner state its route already has.
-    """
-    patched_points = {id(route): points for route, points in patched}
-    moved = {
-        id(route): _moved_corner_ranks(route.points, patched_points[id(route)])
-        for route in population
-        if id(route) in patched_points
-    }
-    if not any(moved.values()):
-        return ()
-    copies = [_corner_sizing_copy(route) for route in population]
-    for route, sized in zip(population, copies, strict=True):
-        if id(route) in patched_points:
-            sized.points = list(patched_points[id(route)])
-        # _plan_source_turnouts only ever sets a turnout, and the freeze runs it
-        # on fresh templates that carry none.
-        sized.source_turnout = None
-    immutable_copy_ids = frozenset(
-        id(sized)
-        for route, sized in zip(population, copies, strict=True)
-        if id(route) not in mutable_route_ids
-    )
-    sized_groups = _size_concentric_cohorts(
-        copies,
-        curve_radius,
-        station_offsets,
-        offset_step,
-        respect_owned_corners=False,
-        cross_edge=CrossEdgeNesting(immutable_copy_ids),
-    )
-    _plan_source_turnouts(copies, graph, curve_radius)
-    _reanchor_concentric_corner_fans(copies, station_offsets, curve_radius)
-    _unify_coincident_corner_radii(
-        [
-            sized
-            for route, sized in zip(population, copies, strict=True)
-            if id(route) in mutable_route_ids
-        ],
-        include_owned=True,
-    )
-    scope = _corner_sizing_scope(
-        copies,
-        {
-            id(sized): moved[id(route)]
-            for route, sized in zip(population, copies, strict=True)
-            if id(route) in moved
-        },
-        station_offsets,
-        sized_groups,
-    )
-    changed = [
-        (route, own, sized_state)
-        for route, sized in zip(population, copies, strict=True)
-        if id(sized) in scope
-        and (own := _corner_state(route)) != (sized_state := _corner_state(sized))
-    ]
-    if _resizes_an_immutable_radius(changed, mutable_route_ids):
-        return ()
-    return tuple(
-        CorridorCornerSizing(route, *sized_state)
-        for route, _own, sized_state in changed
-        if id(route) in mutable_route_ids
-    )
+def _scratch_copy(route: RoutedPath) -> RoutedPath:
+    """*route* holding its own copy of every container a seating pass writes into."""
+    scratch = copy.copy(route)
+    scratch.points = list(route.points)
+    scratch.gap_slots = list(route.gap_slots)
+    return scratch

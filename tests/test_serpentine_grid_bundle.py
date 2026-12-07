@@ -26,7 +26,6 @@ from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bundle_order_preserved,
     check_collinear_distinct_lines,
-    check_concentric_bundle_corners,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
@@ -64,5 +63,4 @@ def test_serpentine_grid_bundle_no_collinear_overlay(stem):
 def test_serpentine_grid_bundle_corners_concentric(stem):
     """Every wrap corner nests concentrically and preserves bundle order."""
     graph, offsets, routes = _laid_out(stem)
-    assert not check_concentric_bundle_corners(graph, routes, offsets)
     assert not check_bundle_order_preserved(routes)

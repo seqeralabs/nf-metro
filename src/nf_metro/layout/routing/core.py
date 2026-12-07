@@ -60,9 +60,7 @@ from nf_metro.layout.routing.normalize import (
     _separate_fused_cotravelling_runs,
     _separate_opposing_inter_row_trunks,
     _settle_same_destination_approach_bundles,
-    _size_concentric_cohorts,
     _stagger_convergent_distinct_lines,
-    _unify_coincident_corner_radii,
 )
 from nf_metro.layout.routing.planning import prepare_route_system_planning
 from nf_metro.layout.routing.postprocess import (
@@ -534,7 +532,6 @@ def _route_edges_in_context(  # noqa: C901
             observer.record_dispatch(edge_key, geometry_plan.family_id)
 
         if result is not None:
-            member_geometry.apply_semantic_corner_template(result)
             if system_execution is not None:
                 system_execution.attribute_route(result)
             routes.append(result)
@@ -698,12 +695,6 @@ def _route_edges_in_context(  # noqa: C901
     assert_exit_turn_snapshot(
         routes, planned_segments, "same-destination approach settlement"
     )
-    _unify_coincident_corner_radii(routes)
-    assert_exit_turn_snapshot(routes, planned_segments, "corner-radius unification")
-    _size_concentric_cohorts(
-        routes, ctx.curve_radius, ctx.station_offsets or {}, ctx.offset_step
-    )
-    assert_exit_turn_snapshot(routes, planned_segments, "concentric cohort sizing")
     covered_edges = (
         system_execution.covered_edges()
         if system_execution is not None

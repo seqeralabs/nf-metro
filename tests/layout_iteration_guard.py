@@ -157,7 +157,7 @@ success is read from graph state rather than from the call's result
 (``for pitch in ...: _layout_once(graph, pitch)`` followed by ``if ok(graph):
 break``), a phase passed as a lambda, a retry by recursion, a trial run on the
 live state followed by a rollback, and a copy made by a helper function
-(``_corner_sizing_copy``).  A ``.copy()`` method is read as a scratch copy only
+(``_scratch_copy``).  A ``.copy()`` method is read as a scratch copy only
 when its receiver names ``offsets``, ``graph`` or ``ctx``.  A ``for`` loop that
 exits early after consuming a phase's result is reported even when it is a plain
 search over items rather than a ladder of alternatives.  A loop that only searches

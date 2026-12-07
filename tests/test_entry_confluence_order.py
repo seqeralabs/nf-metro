@@ -21,10 +21,10 @@ from nf_metro.layout.routing.common import (
     port_peeloff_tail,
 )
 from nf_metro.layout.routing.context import _build_routing_context
-from nf_metro.layout.routing.corners import resolve_curve_radii
 from nf_metro.layout.routing.invariants import (
     _segments_properly_cross,
     check_opposing_entry_confluence_order,
+    drawn_corner_radii,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide, Section
@@ -70,23 +70,23 @@ def _proper_crossings(first, second) -> list[tuple[float, float]]:
     ]
 
 
-def _last_arc_centre(route) -> tuple[float, float]:
-    radii = resolve_curve_radii(route.points, route.curve_radii)
+def _last_arc_centre(route, radii) -> tuple[float, float]:
     corner = route.points[-2]
-    radius = radii[-1]
+    radius = radii[id(route)][-1]
     return corner[0] - radius, corner[1] - radius
 
 
 def test_opposing_feeders_keep_port_order_through_the_confluence_corner() -> None:
-    graph, _offsets, routes, feeders = _feeders()
+    graph, offsets, routes, feeders = _feeders()
+    radii = drawn_corner_radii(graph, routes, offsets)
     tails = {line_id: port_peeloff_tail(route) for line_id, route in feeders.items()}
     assert all(tail is not None for tail in tails.values())
     port_order = sorted(tails, key=lambda line_id: tails[line_id].port_y)
     channel_order = sorted(tails, key=lambda line_id: tails[line_id].peel_x)
 
     assert port_order == channel_order
-    assert _last_arc_centre(feeders["feed_a"]) == pytest.approx(
-        _last_arc_centre(feeders["feed_b"])
+    assert _last_arc_centre(feeders["feed_a"], radii) == pytest.approx(
+        _last_arc_centre(feeders["feed_b"], radii)
     )
     assert not _proper_crossings(feeders["feed_a"], feeders["feed_b"])
     assert not check_opposing_entry_confluence_order(graph, routes)

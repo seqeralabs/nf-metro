@@ -1702,7 +1702,6 @@ def _settlement_geometry_fingerprint(
     final_routes = tuple(
         (
             tuple(route.points),
-            None if route.curve_radii is None else tuple(route.curve_radii),
             route.route_reservation_ids,
             route.member_geometry_plan_id,
         )

@@ -1,7 +1,0 @@
-# Repository maps check_cross_edge_corners_concentric fails on their ordinary
-# render. The test_cross_edge_corner_nesting_2165 corpus check fails if a map
-# joins this list or a listed map starts passing, so the list only ever shrinks.
-examples/riboseq_metro.mmd
-tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd
-tests/fixtures/genomeassembly_organellar.mmd
-# Two corners of one line share a vertex and the coincident-radius rule unifies their radii, so no radii nest both bends.

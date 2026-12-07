@@ -306,9 +306,6 @@ def test_compiled_trunk_band_agrees_with_the_drawn_band(
 def _route_state(route: RoutedPath) -> tuple[Any, ...]:
     return (
         tuple(map(tuple, route.points)),
-        None if route.curve_radii is None else tuple(route.curve_radii),
-        tuple(sorted(route.concentric_corner_offsets_by_segment.items())),
-        tuple(sorted(route.concentric_corner_bases_by_segment.items())),
         route.source_turnout,
         route.route_system_owned_segment_ranks,
         tuple(route.gap_slots),
@@ -390,7 +387,7 @@ def test_peeloff_snapshot_leaves_the_live_routes_untouched(
                 *(candidate.route for candidate in candidates),
                 *(candidate.route for candidate in context_candidates),
                 *(target.route for target in kwargs.get("additional_targets", ())),
-                *kwargs.get("sizing_population", ()),
+                *kwargs.get("seating_population", ()),
             )
         }
         before = {route_id: _route_state(route) for route_id, route in live.items()}
@@ -507,7 +504,7 @@ def test_recipe_named_copies_reach_the_compile_where_they_stand(
     pass_moves: list[tuple[str, EdgeKey]] = []
     compiled: list[tuple[EdgeKey, bool]] = []
     snapshot = member_geometry._post_emission_seated_snapshot
-    sizing_copy = member_geometry._corner_sizing_copy
+    scratch_copy = member_geometry._scratch_copy
     compile_plan = member_geometry.compile_corridor_cohort_plan
 
     def recipe_routes(
@@ -523,7 +520,7 @@ def test_recipe_named_copies_reach_the_compile_where_they_stand(
         ]
 
     def copy_route(route: RoutedPath) -> RoutedPath:
-        copied = sizing_copy(route)
+        copied = scratch_copy(route)
         source_of[id(copied)] = source_of.get(id(route), route)
         return copied
 
@@ -575,7 +572,7 @@ def test_recipe_named_copies_reach_the_compile_where_they_stand(
         "_bundle_divergent_distinct_traverses",
     ):
         watched(name)
-    monkeypatch.setattr(member_geometry, "_corner_sizing_copy", copy_route)
+    monkeypatch.setattr(member_geometry, "_scratch_copy", copy_route)
     monkeypatch.setattr(member_geometry, "_post_emission_seated_snapshot", seat)
     monkeypatch.setattr(member_geometry, "compile_corridor_cohort_plan", check)
     _render(ROOT / relative_path)

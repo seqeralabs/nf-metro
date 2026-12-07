@@ -53,20 +53,18 @@ def test_tapered_rigid_matches_concentric() -> None:
     offs = [("a", -3.0), ("b", 0.0), ("c", 3.0)]
 
     rigid = build_concentric_bundle(
-        [(_edge(lid), lid, s) for lid, s in offs], centerline, base_radius=11.5
+        [(_edge(lid), lid, s) for lid, s in offs], centerline
     )
     tapered = build_tapered_bundle(
         [(_edge(lid), lid, s, s) for lid, s in offs],
         centerline,
         transition_leg=1,
-        base_radius=11.5,
     )
 
     assert len(rigid) == len(tapered)
     for r, t in zip(rigid, tapered):
         assert t.line_id == r.line_id
         assert t.points == r.points
-        assert t.curve_radii == r.curve_radii
         assert t.offset_regime is r.offset_regime
 
 
@@ -82,9 +80,7 @@ def test_tapered_lands_on_both_offsets() -> None:
         (_edge("std"), "std", -3.0, -1.5),
         (_edge("leg"), "leg", 3.0, 1.5),
     ]
-    routes = build_tapered_bundle(
-        members, centerline, transition_leg=1, base_radius=11.5
-    )
+    routes = build_tapered_bundle(members, centerline, transition_leg=1)
     by_line = {r.line_id: r for r in routes}
 
     # Source horizontal Y carries the source offset (6px spread).
@@ -109,11 +105,11 @@ def test_tapered_lands_on_both_offsets() -> None:
 @pytest.mark.parametrize(
     "call",
     [
-        lambda cl: build_concentric_bundle([(_edge("a"), "a", 0.0)], cl, 11.5),
+        lambda cl: build_concentric_bundle([(_edge("a"), "a", 0.0)], cl),
         lambda cl: build_tapered_bundle(
-            [(_edge("a"), "a", 0.0, 0.0)], cl, transition_leg=0, base_radius=11.5
+            [(_edge("a"), "a", 0.0, 0.0)], cl, transition_leg=0
         ),
-        lambda cl: build_offset_bundle([(_edge("a"), "a", [])], cl, 11.5),
+        lambda cl: build_offset_bundle([(_edge("a"), "a", [])], cl),
     ],
     ids=["concentric", "tapered", "offset"],
 )

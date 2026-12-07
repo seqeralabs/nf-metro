@@ -21,9 +21,8 @@ from pathlib import Path
 import pytest
 
 from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.routing import compute_station_offsets, route_edges
+from nf_metro.layout.routing import compute_station_offsets, invariants, route_edges
 from nf_metro.layout.routing.common import RoutedPath
-from nf_metro.layout.routing.corners import resolve_curve_radii
 from nf_metro.layout.routing.invariants import (
     check_no_dogleg_crosses_exempt_trunk,
 )
@@ -174,7 +173,7 @@ def test_forced_transit_not_flagged(fixture: str) -> None:
     assert not violations, "\n".join(v.message() for v in violations)
 
 
-def _same_source_corner_routes(radius: float) -> list[RoutedPath]:
+def _same_source_corner_routes() -> list[RoutedPath]:
     exempt = RoutedPath(
         edge=Edge("junction", "right_entry", "lower"),
         line_id="lower",
@@ -186,7 +185,6 @@ def _same_source_corner_routes(radius: float) -> list[RoutedPath]:
             (645.0, 652.0),
             (617.0, 652.0),
         ],
-        curve_radii=[radius] * 4,
         is_inter_section=True,
         normalize_exempt=True,
     )
@@ -201,10 +199,19 @@ def _same_source_corner_routes(radius: float) -> list[RoutedPath]:
             (651.3, 124.0),
             (677.0, 124.0),
         ],
-        curve_radii=[radius] * 4,
         is_inter_section=True,
     )
     return [baseline, exempt]
+
+
+def _draw_every_corner_at(monkeypatch: pytest.MonkeyPatch, radius: float) -> None:
+    monkeypatch.setattr(
+        invariants,
+        "drawn_corner_radii",
+        lambda _graph, routes, _offsets: {
+            id(route): (radius,) * (len(route.points) - 2) for route in routes
+        },
+    )
 
 
 def test_checker_allows_resolved_same_source_corner_arcs() -> None:
@@ -217,29 +224,27 @@ def test_checker_allows_resolved_same_source_corner_arcs() -> None:
     raw contact as a crossing here.
     """
     assert not check_no_dogleg_crosses_exempt_trunk(
-        None, _same_source_corner_routes(10.0), {}
+        None, _same_source_corner_routes(), {}
     )
 
 
 @pytest.mark.parametrize("radius", (0.0, 2.0))
 def test_checker_reports_raw_crossings_without_sufficient_corner_arcs(
-    radius: float,
+    radius: float, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _draw_every_corner_at(monkeypatch, radius)
     violations = check_no_dogleg_crosses_exempt_trunk(
-        None, _same_source_corner_routes(radius), {}
+        None, _same_source_corner_routes(), {}
     )
 
     assert [(violation.x, violation.y) for violation in violations] == [(645.0, 200.0)]
 
 
-def test_natural_blocked_riser_records_metadata_backed_corner_radii() -> None:
-    """Two same-source risers into one destination carry their corner records.
+def test_natural_blocked_riser_turns_on_the_base_radius() -> None:
+    """Two same-source risers into one destination each turn on the base radius.
 
     ``upper`` and the exempt ``lower`` share a source junction and turn in the
-    same inter-row channel, so each has to reach its shared turn on a resolved
-    radius its concentric-corner metadata accounts for -- 10px inside a -4px
-    offset for ``upper``; the exempt run turns down alone past it, a
-    single-line corner on the base radius -- and each turn belongs to a
+    same inter-row channel; each turn draws at the base radius and belongs to a
     member-geometry plan.  The fixture then routes clear of
     the dogleg check.  It clears it because the two trunks never bring their
     axes into contact, not through the same-source corner exemption:
@@ -264,12 +269,9 @@ def test_natural_blocked_riser_records_metadata_backed_corner_radii() -> None:
         and route.line_id == "lower"
     )
 
-    assert resolve_curve_radii(upper.points, upper.curve_radii)[2] == 10.0
-    assert resolve_curve_radii(exempt.points, exempt.curve_radii)[2] == 10.0
-    assert upper.concentric_corner_offsets_by_segment[3] == (0.0, -4.0)
-    assert upper.concentric_corner_bases_by_segment[3] == (10.0, 10.0)
-    assert exempt.concentric_corner_offsets_by_segment[3] == (0.0, 0.0)
-    assert exempt.concentric_corner_bases_by_segment[3] == (10.0, 10.0)
+    drawn = invariants.drawn_corner_radii(graph, routes, offsets)
+    assert drawn[id(upper)][2] == 10.0
+    assert drawn[id(exempt)][2] == 10.0
     assert upper.member_geometry_plan_id is not None
     assert exempt.member_geometry_plan_id is not None
     assert not check_no_dogleg_crosses_exempt_trunk(graph, routes, offsets)

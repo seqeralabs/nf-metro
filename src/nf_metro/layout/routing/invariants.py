@@ -107,7 +107,6 @@ from nf_metro.layout.routing.common import (
     iter_port_peeloff_bundles,
     iter_same_destination_approach_bundles,
     iter_vertical_segments,
-    leg_key,
     merge_fanout_pivot_reference,
     opening_horizontal_vertical,
     opposing_entry_confluence_slots,
@@ -121,7 +120,6 @@ from nf_metro.layout.routing.common import (
     segments_properly_cross,
     tail_on_slot,
     trunk_segment_crossings,
-    turn_unit_vectors,
     vertical_direction,
     vertical_flow_sections,
 )
@@ -1186,10 +1184,10 @@ class StarvedTurnViolation:
     """An inter-section orthogonal turn starved below a formed curve.
 
     A horizontal-to-vertical turn whose effective (segment-budget-clamped)
-    radius falls below both the floor and the radius its route requested: the
-    run into the corner was shorter than a curve radius, so it draws as a hard
-    90 instead of a rounded arc.  ``requested`` is the handler's desired radius
-    at the corner and ``effective`` is what the adjacent segment budget allowed.
+    radius falls below the floor: the run into the corner was shorter than a
+    curve radius, so it draws as a hard 90 instead of a rounded arc.
+    ``requested`` is the radius the turn needed and ``effective`` is what the
+    adjacent segment budget allowed.
     """
 
     source: str
@@ -1210,9 +1208,27 @@ class StarvedTurnViolation:
         )
 
 
+def drawn_corner_radii(
+    graph: MetroGraph | None,
+    routes: Sequence[RoutedPath],
+    offsets: Mapping[tuple[str, str], float],
+) -> dict[int, tuple[float, ...]]:
+    """The radius drawn at each corner of every route, keyed by route id."""
+    from nf_metro.layout.routing.corners import corner_radii
+
+    radii = corner_radii(
+        [apply_route_offsets(route, offsets) for route in routes],
+        [route.line_id for route in routes],
+        active_curve_radius(),
+        OFFSET_STEP if graph is None else graph_offset_step(graph),
+    )
+    return {id(route): r for route, r in zip(routes, radii, strict=True)}
+
+
 def check_orthogonal_turns_form_curves(
     graph: MetroGraph,
     routes: list[RoutedPath],
+    offsets: dict[tuple[str, str], float],
 ) -> list[StarvedTurnViolation]:
     """Flag inter-section orthogonal turns starved below a formed curve.
 
@@ -1220,32 +1236,23 @@ def check_orthogonal_turns_form_curves(
     and a vertical one must round to a real arc.  When the run into the turn is
     shorter than a curve radius (a descent channel crammed against the section it
     leaves), :func:`resolve_curve_radii` clamps the corner toward zero and it
-    draws as a hard 90.  A corner is a violation when its effective radius falls
-    below both the floor and the radius the handler asked for; a deliberately
-    tight concentric inner arc (one that requested a radius below the floor) is
-    left alone, since it curves as designed.
+    draws as a hard 90.  A corner is a violation when its drawn radius falls
+    below the floor.
     """
     violations: list[StarvedTurnViolation] = []
+    drawn = drawn_corner_radii(graph, routes, offsets)
     for rp in routes:
         if not rp.is_inter_section:
             continue
-        pts = rp.points
+        pts = apply_route_offsets(rp, offsets)
         if len(pts) < 3:
             continue
-        effective = _resolved_corner_radii(rp, pts)
-        desired = rp.curve_radii
-        for k, eff in enumerate(effective):
+        for k, eff in enumerate(drawn[id(rp)]):
             i = k + 1
             prev, curr, nxt = pts[i - 1], pts[i], pts[i + 1]
             if not is_orthogonal_turn(prev, curr, nxt):
                 continue
-            requested = (
-                desired[k]
-                if desired and k < len(desired) and desired[k] is not None
-                else active_curve_radius()
-            )
-            floor = min(_ORTHOGONAL_TURN_FLOOR, requested)
-            if eff < floor - _ORTHOGONAL_TURN_TOL:
+            if eff < _ORTHOGONAL_TURN_FLOOR - _ORTHOGONAL_TURN_TOL:
                 violations.append(
                     StarvedTurnViolation(
                         source=rp.edge.source,
@@ -1253,104 +1260,9 @@ def check_orthogonal_turns_form_curves(
                         line_id=rp.line_id,
                         corner=curr,
                         effective=eff,
-                        requested=requested,
+                        requested=active_curve_radius(),
                     )
                 )
-    return violations
-
-
-@dataclass(frozen=True)
-class PlannedFanLandingRadiusViolation:
-    """A planned fan axis leaves room for a normal landing but requests less."""
-
-    source: str
-    target: str
-    line_id: str
-    corner: tuple[float, float]
-    requested: float
-    effective: float
-
-    def message(self) -> str:
-        """Human-readable summary suitable for the engine error message."""
-        return (
-            f"planned fan {self.source!r}->{self.target!r} line {self.line_id!r}: "
-            f"landing corner at ({self.corner[0]:.0f}, {self.corner[1]:.0f}) "
-            f"requests radius {self.requested:.1f} and resolves to "
-            f"{self.effective:.1f}, despite having runway for the standard "
-            f"{active_curve_radius():.1f}px curve"
-        )
-
-
-def check_planned_fan_landing_radius(
-    graph: MetroGraph,
-    routes: list[RoutedPath],
-    offsets: dict[tuple[str, str], float],
-) -> list[PlannedFanLandingRadiusViolation]:
-    """Return shifted multi-line fan axes that compress an unblocked landing."""
-    from nf_metro.layout.routing.corners import (
-        resolve_curve_radii,
-        resolve_curve_radius_at,
-    )
-
-    by_plan: defaultdict[str, list[RoutedPath]] = defaultdict(list)
-    for route in routes:
-        if (
-            route.exit_turn_plan_id is not None
-            and route.exit_turn_axis_id is not None
-            and route.exit_turn_segment_rank is not None
-            and route.edge.source in graph.junction_ids
-        ):
-            by_plan[route.exit_turn_plan_id].append(route)
-
-    violations: list[PlannedFanLandingRadiusViolation] = []
-    for members in by_plan.values():
-        if len({route.line_id for route in members}) < 2:
-            continue
-        for route in members:
-            rank = route.exit_turn_segment_rank
-            assert rank is not None
-            points = apply_route_offsets(route, offsets)
-            landing_radius_index = rank
-            landing_point_index = landing_radius_index + 1
-            if landing_point_index + 1 >= len(points) or not is_orthogonal_turn(
-                points[landing_point_index - 1],
-                points[landing_point_index],
-                points[landing_point_index + 1],
-            ):
-                continue
-            desired = list(
-                route.curve_radii
-                or [active_curve_radius() for _ in range(max(0, len(points) - 2))]
-            )
-            if landing_radius_index >= len(desired):
-                continue
-            requested = desired[landing_radius_index]
-            desired[landing_radius_index] = active_curve_radius()
-            available = resolve_curve_radius_at(
-                points,
-                desired,
-                landing_radius_index,
-            )
-            if available < active_curve_radius() - _ORTHOGONAL_TURN_TOL:
-                continue
-            effective = resolve_curve_radii(points, route.curve_radii)[
-                landing_radius_index
-            ]
-            if (
-                requested >= active_curve_radius() - _ORTHOGONAL_TURN_TOL
-                and effective >= active_curve_radius() - _ORTHOGONAL_TURN_TOL
-            ):
-                continue
-            violations.append(
-                PlannedFanLandingRadiusViolation(
-                    route.edge.source,
-                    route.edge.target,
-                    route.line_id,
-                    points[landing_point_index],
-                    requested,
-                    effective,
-                )
-            )
     return violations
 
 
@@ -3969,6 +3881,7 @@ def check_no_dogleg_crosses_exempt_trunk(
     if not exempt:
         return []
     violations: list[DoglegCrossesExemptTrunk] = []
+    drawn = drawn_corner_radii(graph, routes, offsets)
     k = {id(r): (r.edge.source, r.edge.target, r.line_id) for r in routes}
     forced = recorded_crossing_pairs(graph) if graph is not None else frozenset()
     for rp in routes:
@@ -3992,6 +3905,7 @@ def check_no_dogleg_crosses_exempt_trunk(
                     continue
                 for pt in trunk_segment_crossings(seg, eseg):
                     if _same_source_corner_axis_contact(
+                        drawn,
                         rp,
                         rank,
                         seg,
@@ -4021,16 +3935,13 @@ class _ResolvedCornerArc(NamedTuple):
 
 
 def _resolved_trunk_corner_arc(
-    route: RoutedPath, trunk_rank: int, end_rank: int
+    route: RoutedPath, radii: Sequence[float], trunk_rank: int, end_rank: int
 ) -> _ResolvedCornerArc | None:
     """Resolve one trunk-end corner into its rounded tangent envelope."""
-    from nf_metro.layout.routing.corners import resolve_curve_radii
-
     corner_rank = trunk_rank + end_rank
     radius_rank = corner_rank - 1
     if not 0 < corner_rank < len(route.points) - 1:
         return None
-    radii = resolve_curve_radii(route.points, route.curve_radii)
     if radius_rank < 0 or radius_rank >= len(radii):
         return None
     radius = radii[radius_rank]
@@ -4085,6 +3996,7 @@ def _point_in_corner_arc_envelope(
 
 
 def _same_source_corner_axis_contact(
+    drawn: Mapping[int, Sequence[float]],
     route: RoutedPath,
     trunk_rank: int,
     segment: HTrunkSeg,
@@ -4121,9 +4033,11 @@ def _same_source_corner_axis_contact(
             continue
         if abs(route_x - exempt_x) >= 2 * OFFSET_STEP:
             continue
-        route_arc = _resolved_trunk_corner_arc(route, trunk_rank, end_rank)
+        route_arc = _resolved_trunk_corner_arc(
+            route, drawn[id(route)], trunk_rank, end_rank
+        )
         exempt_arc = _resolved_trunk_corner_arc(
-            exempt_route, exempt_trunk_rank, end_rank
+            exempt_route, drawn[id(exempt_route)], exempt_trunk_rank, end_rank
         )
         if route_arc is None or exempt_arc is None:
             continue
@@ -4263,660 +4177,8 @@ def check_stacked_elbow_clearance(
 
 
 # ---------------------------------------------------------------------------
-# Bundle-corner concentricity
+# Fan openings
 # ---------------------------------------------------------------------------
-
-# Arc-centre spread above this reads as a visible pinch/gap through the bend.
-_CONCENTRIC_CENTRE_TOLERANCE = COORD_TOLERANCE
-# A corner counts as wholesale-translated only when both flanking legs are
-# offset from the bundle-mate by the same amount; a difference above this means
-# one leg is pinned (a transition corner), where non-concentric is intended.
-_WHOLESALE_LEG_TOLERANCE = COORD_TOLERANCE
-
-
-@dataclass(frozen=True)
-class NonConcentricCornerViolation:
-    """A wholesale-translated bundle corner whose arcs don't share a centre.
-
-    At a corner where the whole bend translates per line (both flanking legs
-    offset by the same perpendicular distance), the bundle-mates' arcs must
-    share a common centre so the inter-line gap stays constant through the
-    bend.  ``centre_spread`` is the distance between the two arc centres;
-    anything above tolerance pinches or gaps the bundle mid-curve.
-    """
-
-    edge_source: str
-    edge_target: str
-    line_a: str
-    line_b: str
-    corner_index: int
-    corner_xy: tuple[float, float]
-    centre_spread: float
-
-    def message(self) -> str:
-        """Human-readable summary suitable for the engine error message."""
-        cx, cy = self.corner_xy
-        return (
-            f"non-concentric bundle corner {self.edge_source!r}->"
-            f"{self.edge_target!r} at ({cx:.1f},{cy:.1f}) "
-            f"(corner #{self.corner_index}): lines {self.line_a!r} and "
-            f"{self.line_b!r} translate the whole corner together yet their "
-            f"arc centres are {self.centre_spread:.1f}px apart "
-            f"(> {_CONCENTRIC_CENTRE_TOLERANCE:.1f}px) - the bundle pinches "
-            f"through the bend.  Size the corner via "
-            f"concentric_corner_radius(_at), not a hand-signed radius"
-        )
-
-
-def _arc_centre(
-    corner: tuple[float, float],
-    radius: float,
-    turn_in: tuple[float, float],
-    turn_out: tuple[float, float],
-) -> tuple[float, float]:
-    """Centre of the rounded-corner arc: ``corner + radius * (turn_out - turn_in)``."""
-    ux = turn_out[0] - turn_in[0]
-    uy = turn_out[1] - turn_in[1]
-    return (corner[0] + radius * ux, corner[1] + radius * uy)
-
-
-def _resolved_corner_radii(
-    rp: RoutedPath, pts: list[tuple[float, float]]
-) -> list[float]:
-    """Effective (segment-clamped) radius at each corner of *pts*."""
-    from nf_metro.layout.routing.corners import resolve_curve_radii
-
-    return resolve_curve_radii(pts, rp.curve_radii)
-
-
-class _CornerCohortKey(NamedTuple):
-    kind: Literal["edge", "source", "target", "exit-plan"]
-    owner: str
-    target: str | None
-    order: int | None
-    reverse_order: int | None
-    incoming: tuple[float, float]
-    outgoing: tuple[float, float]
-
-
-class _CornerObservation(NamedTuple):
-    route: RoutedPath
-    points: list[tuple[float, float]]
-    rank: int
-    incoming: tuple[float, float]
-    outgoing: tuple[float, float]
-
-
-def check_concentric_bundle_corners(
-    graph: MetroGraph,
-    routes: list[RoutedPath],
-    offsets: dict[tuple[str, str], float],
-) -> list[NonConcentricCornerViolation]:
-    """Return wholesale-translated bundle corners whose arcs aren't concentric.
-
-    The correctness check the corner-radius *source* ratchet
-    (``tests/test_corner_radius_ratchet.py``) explicitly cannot perform: a
-    radius traceable to an approved helper can nest non-concentrically when the
-    caller hand-picks the wrong sign.
-
-    Corresponding corners are grouped by semantic edge position, shared source
-    or target ownership, and explicit exit-turn plans.  Waypoint indices are
-    local to each route and need not match.  Every corner is classified from
-    the *final* offset-applied geometry: a corner is **wholesale-translated**
-    (must be concentric) when the two flanking legs are each offset from the
-    mate by the same perpendicular distance, and a **transition** corner
-    (skipped) when one leg is pinned.  At a wholesale corner the two arc centres
-    (``corner + radius * (turn_out - turn_in)``, using the segment-clamped
-    radius) must coincide within tolerance; a larger spread is a visible pinch.
-    """
-    corner_cohorts: dict[_CornerCohortKey, list[_CornerObservation]] = defaultdict(list)
-    for route in routes:
-        points = apply_route_offsets(route, offsets)
-        corners: list[tuple[int, tuple[float, float], tuple[float, float]]] = []
-        for rank in range(1, len(points) - 1):
-            if not is_orthogonal_turn(points[rank - 1], points[rank], points[rank + 1]):
-                continue
-            incoming = _segment_unit(points[rank - 1], points[rank])
-            outgoing = _segment_unit(points[rank], points[rank + 1])
-            assert incoming is not None and outgoing is not None
-            corners.append((rank, incoming, outgoing))
-        for order, (rank, incoming, outgoing) in enumerate(corners):
-            observation = _CornerObservation(route, points, rank, incoming, outgoing)
-            reverse_order = len(corners) - order - 1
-            corner_cohorts[
-                _CornerCohortKey(
-                    "edge",
-                    route.edge.source,
-                    route.edge.target,
-                    order,
-                    reverse_order,
-                    incoming,
-                    outgoing,
-                )
-            ].append(observation)
-            if order == 0:
-                corner_cohorts[
-                    _CornerCohortKey(
-                        "source",
-                        route.edge.source,
-                        None,
-                        None,
-                        None,
-                        incoming,
-                        outgoing,
-                    )
-                ].append(observation)
-            if reverse_order == 0:
-                corner_cohorts[
-                    _CornerCohortKey(
-                        "target",
-                        route.edge.target,
-                        None,
-                        None,
-                        None,
-                        incoming,
-                        outgoing,
-                    )
-                ].append(observation)
-            if (
-                route.exit_turn_plan_id is not None
-                and route.exit_turn_segment_rank == rank
-            ):
-                corner_cohorts[
-                    _CornerCohortKey(
-                        "exit-plan",
-                        route.exit_turn_plan_id,
-                        route.edge.source,
-                        None,
-                        None,
-                        incoming,
-                        outgoing,
-                    )
-                ].append(observation)
-
-    candidate_pairs: dict[
-        tuple[tuple[int, int], tuple[int, int]],
-        tuple[_CornerObservation, _CornerObservation],
-    ] = {}
-    stable_routes = sorted(
-        routes,
-        key=lambda route: (
-            route.edge.source,
-            route.edge.target,
-            route.line_id,
-            route.route_system_id or "",
-            route.emission_member_id or "",
-            tuple(route.points),
-        ),
-    )
-    route_order = {id(route): index for index, route in enumerate(stable_routes)}
-    for cohort in corner_cohorts.values():
-        for ai, observation_a in enumerate(cohort):
-            for observation_b in cohort[ai + 1 :]:
-                key_a = (route_order[id(observation_a.route)], observation_a.rank)
-                key_b = (route_order[id(observation_b.route)], observation_b.rank)
-                if key_a <= key_b:
-                    candidate_pairs[key_a, key_b] = observation_a, observation_b
-                else:
-                    candidate_pairs[key_b, key_a] = observation_b, observation_a
-
-    violations: list[NonConcentricCornerViolation] = []
-    radii_by_route: dict[int, list[float]] = {}
-    for observation_a, observation_b in candidate_pairs.values():
-        route_a, points_a, rank_a, incoming, outgoing = observation_a
-        route_b, points_b, rank_b, _incoming_b, _outgoing_b = observation_b
-        radii_a = radii_by_route.get(id(route_a))
-        if radii_a is None:
-            radii_a = _resolved_corner_radii(route_a, points_a)
-            radii_by_route[id(route_a)] = radii_a
-        radii_b = radii_by_route.get(id(route_b))
-        if radii_b is None:
-            radii_b = _resolved_corner_radii(route_b, points_b)
-            radii_by_route[id(route_b)] = radii_b
-        translated = _translated_corner(
-            points_a[rank_a],
-            radii_a[rank_a - 1],
-            points_b[rank_b],
-            radii_b[rank_b - 1],
-            incoming,
-            outgoing,
-        )
-        if translated is not None and translated[2] > _CONCENTRIC_CENTRE_TOLERANCE:
-            violations.append(
-                NonConcentricCornerViolation(
-                    edge_source=(
-                        route_a.edge.source
-                        if route_a.edge.source == route_b.edge.source
-                        else "target seam"
-                    ),
-                    edge_target=(
-                        route_a.edge.target
-                        if route_a.edge.target == route_b.edge.target
-                        else "source seam"
-                    ),
-                    line_a=route_a.line_id,
-                    line_b=route_b.line_id,
-                    corner_index=rank_a,
-                    corner_xy=points_a[rank_a],
-                    centre_spread=translated[2],
-                )
-            )
-    return violations
-
-
-_XY = tuple[float, float]
-
-
-@dataclass(frozen=True)
-class NonNestedCornerPair:
-    """Two lines' corners that bend together a few lanes apart off one arc centre.
-
-    The outer corner is the one farther from the shared bend's centre, so a
-    concentric pair has ``outer_radius == inner_radius + lane_gap``.
-    """
-
-    outer_line: str
-    outer_edge: tuple[str, str]
-    outer_xy: tuple[float, float]
-    outer_radius: float
-    inner_line: str
-    inner_edge: tuple[str, str]
-    inner_xy: tuple[float, float]
-    inner_radius: float
-    lane_gap: float
-    centre_spread: float
-
-    def message(self) -> str:
-        """Human-readable summary of the pair."""
-        return (
-            f"non-nested corners: {self.outer_line!r} "
-            f"{self.outer_edge[0]!r}->{self.outer_edge[1]!r} at "
-            f"({self.outer_xy[0]:.1f},{self.outer_xy[1]:.1f}) r="
-            f"{self.outer_radius:.1f} bends {self.lane_gap:.1f}px outside "
-            f"{self.inner_line!r} {self.inner_edge[0]!r}->{self.inner_edge[1]!r} "
-            f"at ({self.inner_xy[0]:.1f},{self.inner_xy[1]:.1f}) r="
-            f"{self.inner_radius:.1f}; their arc centres are "
-            f"{self.centre_spread:.1f}px apart"
-        )
-
-
-def check_cross_edge_corners_concentric(
-    graph: MetroGraph,
-    routes: list[RoutedPath],
-    offsets: dict[tuple[str, str], float],
-) -> list[NonNestedCornerPair]:
-    """Return corner pairs of distinct lines that translate a bend together off-centre.
-
-    Any two routes are compared, whatever edges they belong to, which is what
-    sets this apart from :func:`check_concentric_bundle_corners`: corners on
-    unrelated edges that turn the same way and nest as lanes of one bundle by
-    :func:`~nf_metro.layout.routing.corners.bend_nests_across_edges`, the
-    predicate the routing nests them by, must share an arc centre.  A corner
-    traversed in the opposite direction shares the bend.  Each physical pair is
-    reported once, however many same-line routes overlay either corner.
-    """
-    from nf_metro.layout.routing.corners import bend_nests_across_edges
-
-    offset_step = graph_offset_step(graph)
-    by_bend: defaultdict[_XY, list[tuple[RoutedPath, list[_XY], float, _XY, _XY]]] = (
-        defaultdict(list)
-    )
-    for route in routes:
-        points = apply_route_offsets(route, offsets)
-        radii = _resolved_corner_radii(route, points)
-        for rank in range(1, len(points) - 1):
-            if not is_orthogonal_turn(points[rank - 1], points[rank], points[rank + 1]):
-                continue
-            incoming = _segment_unit(points[rank - 1], points[rank])
-            outgoing = _segment_unit(points[rank], points[rank + 1])
-            assert incoming is not None and outgoing is not None
-            bend = (outgoing[0] - incoming[0], outgoing[1] - incoming[1])
-            by_bend[bend].append(
-                (
-                    route,
-                    points[rank - 1 : rank + 2],
-                    radii[rank - 1],
-                    incoming,
-                    outgoing,
-                )
-            )
-
-    found: dict[frozenset[tuple[str, float, float]], NonNestedCornerPair] = {}
-    for bend, corners in by_bend.items():
-        for index, (route_a, corner_a, radius_a, incoming, outgoing) in enumerate(
-            corners
-        ):
-            for route_b, corner_b, radius_b, _incoming, _outgoing in corners[
-                index + 1 :
-            ]:
-                if route_a.line_id == route_b.line_id or not bend_nests_across_edges(
-                    corner_a, corner_b, incoming, outgoing, offset_step
-                ):
-                    continue
-                point_a, point_b = corner_a[1], corner_b[1]
-                lane_gap = abs(point_b[0] - point_a[0])
-                translated = _translated_corner(
-                    point_a, radius_a, point_b, radius_b, incoming, outgoing
-                )
-                if translated is None or translated[2] <= _CONCENTRIC_CENTRE_TOLERANCE:
-                    continue
-                key = frozenset(
-                    (
-                        (route_a.line_id, round(point_a[0], 1), round(point_a[1], 1)),
-                        (route_b.line_id, round(point_b[0], 1), round(point_b[1], 1)),
-                    )
-                )
-                if key in found:
-                    continue
-                toward_centre = (point_b[0] - point_a[0]) * bend[0] + (
-                    point_b[1] - point_a[1]
-                ) * bend[1]
-                outer, inner = (
-                    ((route_a, point_a, radius_a), (route_b, point_b, radius_b))
-                    if toward_centre > 0
-                    else ((route_b, point_b, radius_b), (route_a, point_a, radius_a))
-                )
-                found[key] = NonNestedCornerPair(
-                    outer_line=outer[0].line_id,
-                    outer_edge=(outer[0].edge.source, outer[0].edge.target),
-                    outer_xy=outer[1],
-                    outer_radius=outer[2],
-                    inner_line=inner[0].line_id,
-                    inner_edge=(inner[0].edge.source, inner[0].edge.target),
-                    inner_xy=inner[1],
-                    inner_radius=inner[2],
-                    lane_gap=lane_gap,
-                    centre_spread=translated[2],
-                )
-    return list(found.values())
-
-
-def _fan_corner_observations(
-    route: RoutedPath, points: list[tuple[float, float]]
-) -> list[_CornerObservation]:
-    """Interior orthogonal-turn corners of *points*, minus the exit-turn corner.
-
-    ``_settled_exit_turns`` anchors a route's own exit-turn corner, so it is not
-    a re-derivable member of any concentric fan and is left out here.
-    """
-    corners: list[_CornerObservation] = []
-    for rank in range(1, len(points) - 1):
-        if route.exit_turn_segment_rank == rank:
-            continue
-        if not is_orthogonal_turn(points[rank - 1], points[rank], points[rank + 1]):
-            continue
-        incoming = _segment_unit(points[rank - 1], points[rank])
-        outgoing = _segment_unit(points[rank], points[rank + 1])
-        assert incoming is not None and outgoing is not None
-        corners.append(_CornerObservation(route, points, rank, incoming, outgoing))
-    return corners
-
-
-def concentric_corner_fans(
-    routes: list[RoutedPath],
-    offsets: Mapping[tuple[str, str], float],
-) -> list[list[_CornerObservation]]:
-    """Group concentric bundle corners into fans by shared arc centre.
-
-    A *fan* is a maximal set of interior corners that turn the same way and share
-    one arc centre.  Because a 90-degree corner's arc centre is ``corner +
-    radius * (turn_out - turn_in)``, two corners coincide there only when they
-    translate the whole corner together along the turn diagonal and nest one
-    concentric family -- a transition corner (one leg pinned) lands on its own
-    centre and drops out.  Grouping on the centre alone unifies a fan across any
-    number of edges, so a bundle converging on a shared junction from sibling
-    edges reads as one fan at every corner it turns together, not just its first
-    and last.  Each route's own exit-turn corner is excluded (anchored
-    separately).  Only fans spanning two or more distinct lines -- the ones whose
-    innermost lane the corner radius floor governs -- are returned.
-
-    This is the single definition of "one concentric fan" shared by the
-    re-anchoring pass that seats each innermost lane at the floor and the oracle
-    that checks it did.
-    """
-    observations: list[_CornerObservation] = []
-    centres: list[tuple[float, float]] = []
-    for route in routes:
-        points = apply_route_offsets(route, offsets)
-        resolved: list[float] | None = None
-        for observation in _fan_corner_observations(route, points):
-            if resolved is None:
-                resolved = _resolved_corner_radii(route, points)
-            index = observation.rank - 1
-            if index >= len(resolved):
-                continue
-            observations.append(observation)
-            centres.append(
-                _arc_centre(
-                    observation.points[observation.rank],
-                    resolved[index],
-                    observation.incoming,
-                    observation.outgoing,
-                )
-            )
-
-    cells: dict[
-        tuple[tuple[float, float], tuple[float, float], int, int], list[int]
-    ] = defaultdict(list)
-    for i, (observation, centre) in enumerate(zip(observations, centres)):
-        cells[
-            (
-                observation.incoming,
-                observation.outgoing,
-                round(centre[0]),
-                round(centre[1]),
-            )
-        ].append(i)
-
-    parent = list(range(len(observations)))
-
-    def find(node: int) -> int:
-        root = node
-        while parent[root] != root:
-            root = parent[root]
-        while parent[node] != root:
-            parent[node], node = root, parent[node]
-        return root
-
-    def union(a: int, b: int) -> None:
-        parent[find(a)] = find(b)
-
-    for (incoming, outgoing, ix, iy), indices in cells.items():
-        for other in indices[1:]:
-            union(indices[0], other)
-        # A centre rounded to the cell boundary can land one cell over from a
-        # concentric mate, so bridge the eight neighbours within tolerance.
-        for offset_x in (-1, 0, 1):
-            for offset_y in (-1, 0, 1):
-                if offset_x == 0 and offset_y == 0:
-                    continue
-                neighbour = cells.get(
-                    (incoming, outgoing, ix + offset_x, iy + offset_y)
-                )
-                if not neighbour:
-                    continue
-                base = centres[indices[0]]
-                for other in neighbour:
-                    if math.dist(base, centres[other]) <= _CONCENTRIC_CENTRE_TOLERANCE:
-                        union(indices[0], other)
-
-    components: dict[int, list[_CornerObservation]] = defaultdict(list)
-    for i, observation in enumerate(observations):
-        components[find(i)].append(observation)
-
-    return [
-        component
-        for component in components.values()
-        if len({observation.route.line_id for observation in component}) >= 2
-    ]
-
-
-@dataclass(frozen=True)
-class SubFloorBundleCorner:
-    """A concentric bundle fan seats its innermost lane off the corner radius.
-
-    A bundle of ``n`` lines nesting one lane-step apart draws one radius set at
-    every 90-degree turn it makes together -- the corner radius for the innermost
-    line of that turn, one step wider for each line further out -- and only
-    reassigns which line is innermost as the turn direction flips.  Anchoring the
-    fan's *reference* line rather than its *tightest* line at the floor shifts the
-    whole nest uniformly, seating the innermost lane off the corner radius -- above
-    it when the reference line is interior, below it when the anchor is an inside
-    lane.  The innermost resolved radius must equal the corner radius exactly.
-
-    Runway-clamped corners (the resolved radius falls short of the route's
-    declared radius because a short leg cannot fit it) are excluded: that shrink
-    is a geometric necessity, not a sizing defect.
-    """
-
-    edge_source: str
-    edge_target: str
-    corner_index: int
-    radii: tuple[float, ...]
-
-    def message(self) -> str:
-        """Human-readable summary suitable for the engine error message."""
-        return (
-            f"concentric fan {self.edge_source!r}->{self.edge_target!r} corner "
-            f"{self.corner_index} draws radii {list(self.radii)}, seating its "
-            f"innermost lane at {min(self.radii):.0f} rather than "
-            f"the corner radius {active_curve_radius():.0f}"
-        )
-
-
-def check_bundle_corner_radius_floor(
-    graph: MetroGraph,
-    routes: list[RoutedPath],
-    offsets: dict[tuple[str, str], float],
-) -> list[SubFloorBundleCorner]:
-    """Return concentric bundle fans whose innermost lane is off the corner radius.
-
-    A corpus oracle over bundle radius sizing rather than a render guard: an
-    off-floor arc renders without aborting (a pinch or slack, not undrawable
-    geometry), so promoting it to an always-on render abort would fail maps that
-    are imperfect rather than broken.
-
-    Each fan is the full cross-edge set of corners that turn together and share
-    an arc centre (see :func:`concentric_corner_fans`), so a bundle whose true
-    innermost lane lives on a sibling edge is judged whole rather than as a
-    per-edge fragment.  Every such fan must seat its innermost lane at
-    the corner radius exactly.
-    """
-    violations: list[SubFloorBundleCorner] = []
-    for fan in concentric_corner_fans(routes, offsets):
-        members: list[tuple[_CornerObservation, float]] = []
-        runway_clamped = False
-        for observation in fan:
-            resolved = _resolved_corner_radii(observation.route, observation.points)
-            index = observation.rank - 1
-            if index >= len(resolved):
-                runway_clamped = True
-                break
-            declared = observation.route.curve_radii
-            declared_radius = (
-                declared[index]
-                if declared is not None and index < len(declared)
-                else active_curve_radius()
-            )
-            # A corner drawing short of its declared radius is runway-clamped, a
-            # geometric limit rather than a sizing choice this oracle governs.
-            if resolved[index] < declared_radius - COORD_TOLERANCE:
-                runway_clamped = True
-                break
-            members.append((observation, resolved[index]))
-        if runway_clamped or not members:
-            continue
-        innermost = min(radius for _observation, radius in members)
-        if abs(innermost - active_curve_radius()) <= COORD_TOLERANCE:
-            continue
-        witness = min(members, key=lambda member: member[1])[0]
-        radii = tuple(sorted(round(radius, 1) for _observation, radius in members))
-        violations.append(
-            SubFloorBundleCorner(
-                witness.route.edge.source,
-                witness.route.edge.target,
-                witness.rank,
-                radii,
-            )
-        )
-    return violations
-
-
-@dataclass(frozen=True)
-class NonStandardSourceCornerViolation:
-    """A bundled planned source corner lacks reproducible standard inputs."""
-
-    edge: tuple[str, str]
-    line_id: str
-    corner_index: int
-    detail: str
-
-    def message(self) -> str:
-        return (
-            f"planned source bundle corner {self.edge[0]!r}->{self.edge[1]!r} "
-            f"line {self.line_id!r} at index {self.corner_index} {self.detail}"
-        )
-
-
-def check_standard_source_bundle_corner_inputs(
-    routes: list[RoutedPath],
-    offsets: dict[tuple[str, str], float],
-) -> list[NonStandardSourceCornerViolation]:
-    """Require every multi-member planned source turn to state standard inputs."""
-    from nf_metro.layout.routing.corners import concentric_corner_radius_at
-
-    cohorts: dict[tuple[str, str], list[RoutedPath]] = defaultdict(list)
-    for route in routes:
-        if (
-            route.exit_turn_plan_id is not None
-            and route.exit_turn_segment_rank is not None
-        ):
-            cohorts[route.exit_turn_plan_id, route.edge.source].append(route)
-
-    violations: list[NonStandardSourceCornerViolation] = []
-    for cohort in cohorts.values():
-        if len(cohort) < 2:
-            continue
-        for route in cohort:
-            rank = route.exit_turn_segment_rank
-            assert rank is not None
-            radius_index = rank - 1
-            points = apply_route_offsets(route, offsets)
-            radii = _resolved_corner_radii(route, points)
-            inputs = route.concentric_corner_offsets_by_segment.get(rank)
-            bases = route.concentric_corner_bases_by_segment.get(rank)
-            if (
-                route.curve_radii is None
-                or radius_index >= len(radii)
-                or inputs is None
-                or bases is None
-                or inputs[0] is None
-                or bases[0] is None
-            ):
-                violations.append(
-                    NonStandardSourceCornerViolation(
-                        (route.edge.source, route.edge.target),
-                        route.line_id,
-                        radius_index,
-                        "has no complete standard radius calculation",
-                    )
-                )
-                continue
-            previous, corner, following = points[radius_index : radius_index + 3]
-            expected = concentric_corner_radius_at(
-                previous, corner, following, inputs[0], bases[0]
-            )
-            if abs(radii[radius_index] - expected) > COORD_TOLERANCE_FINE:
-                violations.append(
-                    NonStandardSourceCornerViolation(
-                        (route.edge.source, route.edge.target),
-                        route.line_id,
-                        radius_index,
-                        f"draws radius {radii[radius_index]:.1f} but its "
-                        f"standard inputs resolve to {expected:.1f}",
-                    )
-                )
-    return violations
 
 
 class FanOpeningFailure(str, Enum):
@@ -4942,161 +4204,6 @@ class FanOpeningGeometryViolation:
             f"fan-out junction {self.junction_id!r}: line {self.line_id!r} to "
             f"{self.target_id!r} has a {self.failure.value} opening"
         )
-
-
-def _translated_corner(
-    point_a: tuple[float, float],
-    radius_a: float,
-    point_b: tuple[float, float],
-    radius_b: float,
-    incoming: tuple[float, float],
-    outgoing: tuple[float, float],
-) -> tuple[tuple[float, float], tuple[float, float], float] | None:
-    """Resolve corresponding arc centres when both flanking legs translate."""
-    from nf_metro.layout.routing.corners import wholesale_corner_translation
-
-    if not wholesale_corner_translation(
-        point_a, point_b, incoming, outgoing, _WHOLESALE_LEG_TOLERANCE
-    ):
-        return None
-    centre_a = _arc_centre(point_a, radius_a, incoming, outgoing)
-    centre_b = _arc_centre(point_b, radius_b, incoming, outgoing)
-    return (
-        centre_a,
-        centre_b,
-        math.hypot(centre_a[0] - centre_b[0], centre_a[1] - centre_b[1]),
-    )
-
-
-def _pair_corner_violation(
-    src_id: str,
-    tgt_id: str,
-    ra: RoutedPath,
-    pa: list[tuple[float, float]],
-    radii_a: list[float],
-    rb: RoutedPath,
-    pb: list[tuple[float, float]],
-    radii_b: list[float],
-) -> NonConcentricCornerViolation | None:
-    """First non-concentric wholesale corner between two bundled routes."""
-    for k in range(1, len(pa) - 1):
-        turn_in = _segment_unit(pa[k - 1], pa[k])
-        turn_out = _segment_unit(pa[k], pa[k + 1])
-        if turn_in is None or turn_out is None:
-            continue
-        # Real 90-degree turn only: a straight pass-through has turn_out == turn_in
-        # so (turn_out - turn_in) is zero and the centre test is degenerate.
-        if (
-            abs(turn_in[0] * turn_out[0] + turn_in[1] * turn_out[1])
-            > COORD_TOLERANCE_FINE
-        ):
-            continue
-        if k - 1 >= len(radii_a) or k - 1 >= len(radii_b):
-            continue
-        translated = _translated_corner(
-            pa[k], radii_a[k - 1], pb[k], radii_b[k - 1], turn_in, turn_out
-        )
-        if translated is not None and translated[2] > _CONCENTRIC_CENTRE_TOLERANCE:
-            return NonConcentricCornerViolation(
-                edge_source=src_id,
-                edge_target=tgt_id,
-                line_a=ra.line_id,
-                line_b=rb.line_id,
-                corner_index=k,
-                corner_xy=pa[k],
-                centre_spread=translated[2],
-            )
-    return None
-
-
-@dataclass(frozen=True)
-class CoincidentCornerRadiusViolation:
-    """Two same-line routes turning at one vertex with unequal corner radii.
-
-    Same-line legs that :func:`_coincide_same_line_tracks` has fused onto one
-    channel share the turn vertex ``corner_xy`` and continue as a single stroke,
-    yet each carries its own resolved corner radius (``radius_a`` vs
-    ``radius_b``).  Drawn independently the two arcs nest concentrically a few
-    pixels apart -- a doubled corner where one clean turn should be.  This is the
-    coincident-corner case :func:`check_concentric_bundle_corners` skips (it
-    tests *offset* bundle-mates, which nest by design; two legs sharing the exact
-    vertex carry no offset to nest).
-    """
-
-    line_id: str
-    corner_xy: tuple[float, float]
-    edge_a: tuple[str, str]
-    edge_b: tuple[str, str]
-    radius_a: float
-    radius_b: float
-
-    def message(self) -> str:
-        return (
-            f"line {self.line_id}: coincident turn at "
-            f"({self.corner_xy[0]:.1f}, {self.corner_xy[1]:.1f}) draws radius "
-            f"{self.radius_a:.1f} ({self.edge_a[0]}->{self.edge_a[1]}) and "
-            f"{self.radius_b:.1f} ({self.edge_b[0]}->{self.edge_b[1]}) - a fused "
-            f"same-line stroke doubles at the corner"
-        )
-
-
-def check_coincident_corner_radii(
-    graph: MetroGraph,
-    routes: list[RoutedPath],
-    offsets: dict[tuple[str, str], float],
-) -> list[CoincidentCornerRadiusViolation]:
-    """Return same-line turns shared by two routes that draw as two corners.
-
-    Classifies every turn on the *final* offset-applied geometry and buckets it
-    by ``(line, vertex)``.  Concentrically nested bundle-mates sit
-    ``OFFSET_STEP`` apart in separate buckets; only legs sharing the vertex
-    within a pixel land together, and those are one stroke.  At a right-angle
-    turn their resolved (segment-clamped) radii must match.  A diagonal turn is
-    bucketed by each leg's direction too, and its legs sharing that leg must
-    meet it where their curves leave it, one radius past (or before) the
-    vertex, at one point.  A disagreement is a doubled corner.
-    """
-    buckets: dict[
-        tuple[object, ...], list[tuple[RoutedPath, tuple[float, float], float, float]]
-    ] = defaultdict(list)
-    for r in routes:
-        pts = apply_route_offsets(r, offsets)
-        if len(pts) < 3:
-            continue
-        radii = _resolved_corner_radii(r, pts)
-        for k in range(1, min(len(pts) - 1, len(radii) + 1)):
-            prev, corner, nxt = pts[k - 1], pts[k], pts[k + 1]
-            at = (r.line_id, round(corner[0]), round(corner[1]))
-            arm = radii[k - 1]
-            if is_orthogonal_turn(prev, corner, nxt):
-                buckets[at].append((r, corner, arm, arm))
-                continue
-            units = turn_unit_vectors(prev, corner, nxt)
-            if units is None:
-                continue
-            u_in, u_out = units
-            for side, leg, sign in (("in", u_in, -1.0), ("out", u_out, 1.0)):
-                meets = corner[0] * leg[0] + corner[1] * leg[1] + sign * arm
-                buckets[(*at, side, leg_key(leg))].append((r, corner, arm, meets))
-
-    violations: list[CoincidentCornerRadiusViolation] = []
-    for members in buckets.values():
-        if len(members) < 2:
-            continue
-        lo = min(members, key=lambda m: m[3])
-        hi = max(members, key=lambda m: m[3])
-        if hi[3] - lo[3] > COORD_TOLERANCE:
-            violations.append(
-                CoincidentCornerRadiusViolation(
-                    line_id=lo[0].line_id,
-                    corner_xy=lo[1],
-                    edge_a=(lo[0].edge.source, lo[0].edge.target),
-                    edge_b=(hi[0].edge.source, hi[0].edge.target),
-                    radius_a=lo[2],
-                    radius_b=hi[2],
-                )
-            )
-    return violations
 
 
 @dataclass(frozen=True)
@@ -6057,7 +5164,7 @@ def _axis_segment(
 
 
 def _fan_opening_shape(
-    route: RoutedPath, points: list[tuple[float, float]]
+    route: RoutedPath, points: list[tuple[float, float]], radii: Sequence[float]
 ) -> tuple[_FanOpeningShape | None, FanOpeningFailure | None]:
     """Classify an exact cardinal A-B-C opening or its failed first leg."""
     if len(points) < 4:
@@ -6099,7 +5206,7 @@ def _fan_opening_shape(
             points,
             (first, middle, last),
             (segments[0][2], segments[1][2], segments[2][2]),
-            _resolved_corner_radii(route, points),
+            list(radii),
         ),
         None,
     )
@@ -6249,10 +5356,11 @@ def _fan_opening_context(
             curve_ids.add(id(route))
     shapes: dict[int, _FanOpeningShape] = {}
     failures: dict[int, FanOpeningFailure] = {}
+    drawn = drawn_corner_radii(graph, routes, offsets)
     for route in routes:
         if id(route) not in expected:
             continue
-        shape, failure = _fan_opening_shape(route, points[id(route)])
+        shape, failure = _fan_opening_shape(route, points[id(route)], drawn[id(route)])
         if shape is not None:
             shapes[id(route)] = shape
         elif failure is not None:
@@ -6277,23 +5385,20 @@ def check_fan_opening_geometry(
     graph: MetroGraph,
     routes: list[RoutedPath],
     offsets: dict[tuple[str, str], float],
-) -> list[
-    FanOpeningGeometryViolation | StarvedTurnViolation | NonConcentricCornerViolation
-]:
+) -> list[FanOpeningGeometryViolation | StarvedTurnViolation]:
     """Validate semantic fan openings independently of normalizer metadata.
 
     Fan-plan membership and final route incidence determine the candidate
     family.  The route does not self-certify through a rank or exemption flag:
     every corresponding distinct-line member is classified, malformed first
-    legs remain visible as typed violations, and all formed arcs are compared.
+    legs remain visible as typed violations, and every corresponding member's
+    opening arcs must draw at least the corner radius.
     """
     context = _fan_opening_context(graph, routes, offsets)
 
-    violations: list[
-        FanOpeningGeometryViolation
-        | StarvedTurnViolation
-        | NonConcentricCornerViolation
-    ] = []
+    from nf_metro.layout.routing.corners import wholesale_corner_translation
+
+    violations: list[FanOpeningGeometryViolation | StarvedTurnViolation] = []
     for route in routes:
         if id(route) not in context.expected_ids:
             continue
@@ -6393,32 +5498,17 @@ def check_fan_opening_geometry(
                     or not _opening_tails_correspond(a.points, b.points)
                 ):
                     continue
-                corresponding = tuple(
-                    _translated_corner(
+                if all(
+                    wholesale_corner_translation(
                         a.points[index],
-                        a.radii[index - 1],
                         b.points[index],
-                        b.radii[index - 1],
                         a.directions[index - 1],
                         a.directions[index],
+                        COORD_TOLERANCE,
                     )
                     for index in (1, 2)
-                )
-                if any(corner is None for corner in corresponding):
-                    continue
-                checked_floor.update((id(a.route), id(b.route)))
-                violation = _pair_corner_violation(
-                    a.route.edge.source,
-                    "fan opening",
-                    a.route,
-                    a.points[:4],
-                    a.radii[:2],
-                    b.route,
-                    b.points[:4],
-                    b.radii[:2],
-                )
-                if violation is not None:
-                    violations.append(violation)
+                ):
+                    checked_floor.update((id(a.route), id(b.route)))
         for shape in formed:
             if id(shape.route) not in checked_floor:
                 continue
@@ -7338,18 +6428,6 @@ def render_curve_violations(
             ),
         ),
         (
-            "non-concentric bundle corner",
-            check_concentric_bundle_corners(graph, routes, offsets),
-        ),
-        (
-            "planned source bundle corner outside standard machinery",
-            check_standard_source_bundle_corner_inputs(routes, offsets),
-        ),
-        (
-            "doubled coincident corner (same-line legs disagree on radius)",
-            check_coincident_corner_radii(graph, routes, offsets),
-        ),
-        (
             "collinear distinct lines",
             check_collinear_distinct_lines(graph, routes, offsets),
         ),
@@ -7423,12 +6501,8 @@ def render_curve_violations(
         ),
         ("fan opening geometry", check_fan_opening_geometry(graph, routes, offsets)),
         (
-            "planned fan landing curve compressed despite clear runway",
-            check_planned_fan_landing_radius(graph, routes, offsets),
-        ),
-        (
             "inter-section orthogonal turn starved below a formed curve",
-            check_orthogonal_turns_form_curves(graph, routes),
+            check_orthogonal_turns_form_curves(graph, routes, offsets),
         ),
         (
             "merge fan-out branches split off one fork corner",
@@ -8121,9 +7195,6 @@ def _check_spec(
 CHECK_REGISTRY: tuple[GuardSpec, ...] = (
     # --- Tier A: the always-on render chokepoint set (in chokepoint order) ---
     _check_spec(check_bundle_order_preserved, "A"),
-    _check_spec(check_concentric_bundle_corners, "A"),
-    _check_spec(check_standard_source_bundle_corner_inputs, "A"),
-    _check_spec(check_coincident_corner_radii, "A"),
     _check_spec(check_collinear_distinct_lines, "A"),
     _check_spec(check_no_same_line_parallel_descents, "A"),
     _check_spec(
@@ -8164,7 +7235,6 @@ CHECK_REGISTRY: tuple[GuardSpec, ...] = (
         ),
     ),
     _check_spec(check_fan_opening_geometry, "A"),
-    _check_spec(check_planned_fan_landing_radius, "A"),
     _check_spec(check_orthogonal_turns_form_curves, "A"),
     _check_spec(check_merge_fanout_pivots_shared, "A"),
     _check_spec(check_port_corner_within_bbox, "A"),
@@ -8268,20 +7338,6 @@ CHECK_REGISTRY: tuple[GuardSpec, ...] = (
         ),
     ),
     _check_spec(
-        check_bundle_corner_radius_floor,
-        "C",
-        issue_pin=("#1958", "#1961"),
-        narrow_reason=(
-            "A corpus oracle over bundle radius sizing rather than a render "
-            "guard: an off-floor arc renders without aborting, so a novel map "
-            "whose bundle sizes tightly for a reason nothing here models would "
-            "abort rather than render imperfectly. Restricted to the cross-edge "
-            "fans of corners that turn together and share an arc centre -- the "
-            "sets whose innermost lane must seat at the corner radius -- with "
-            "runway-clamped corners excluded."
-        ),
-    ),
-    _check_spec(
         check_merge_confluence_band_order,
         "C",
         issue_pin=("#1835",),
@@ -8293,19 +7349,6 @@ CHECK_REGISTRY: tuple[GuardSpec, ...] = (
             "chains. A pair whose two descents are both plan-owned is excluded: "
             "nothing on the render path may move either, so the crossing belongs "
             "to the plan, exactly as `check_no_fused_cotravelling_lines` reasons."
-        ),
-    ),
-    _check_spec(
-        check_cross_edge_corners_concentric,
-        "C",
-        issue_pin=("#2165",),
-        narrow_reason=(
-            "A corpus oracle over corner nesting rather than a render guard: a "
-            "non-nested pair renders without aborting, and failing repository "
-            "maps are held by a ratchet, so a render guard would abort maps "
-            "that are imperfect rather than undrawable. Restricted to distinct "
-            "lines whose corners turn together a whole one to three lanes "
-            "apart, every leg longer than that gap."
         ),
     ),
     _check_spec(
@@ -8335,8 +7378,6 @@ __all__ = [
     "ExitRowEarlyUpStep",
     "RaggedFanInDivergence",
     "BundleOrderViolation",
-    "SubFloorBundleCorner",
-    "CoincidentCornerRadiusViolation",
     "CollinearOverlapViolation",
     "DiagonalOverlapViolation",
     "CurveInvariantError",
@@ -8349,13 +7390,10 @@ __all__ = [
     "MergeBranchHang",
     "MergeFeederOffTrunk",
     "MergePortApproachViolation",
-    "NonConcentricCornerViolation",
-    "NonNestedCornerPair",
     "LooseDestinationTail",
     "LooseSameDestinationFinalVertical",
     "OpposingGapChannelCrowding",
     "OpposingEntryConfluenceOrderViolation",
-    "PlannedFanLandingRadiusViolation",
     "PackedCellHandoffDivergence",
     "PartialBranchGapViolation",
     "PeeloffBundleCrossing",
@@ -8383,17 +7421,11 @@ __all__ = [
     "check_opposing_entry_confluence_order",
     "check_same_destination_approach_bundle",
     "check_trunks_declared",
-    "check_concentric_bundle_corners",
-    "check_cross_edge_corners_concentric",
-    "check_bundle_corner_radius_floor",
-    "check_standard_source_bundle_corner_inputs",
-    "check_coincident_corner_radii",
     "check_deferred_offsets_apply_laterally",
     "check_diamond_fan_in_diverges_together",
     "check_fanout_tail_join",
     "check_fanout_lane_continuity",
     "check_fan_opening_geometry",
-    "check_planned_fan_landing_radius",
     "check_no_distinct_line_fanout_crossing",
     "check_stacked_split_no_line_recrossing",
     "check_merge_branches_meet_trunk",

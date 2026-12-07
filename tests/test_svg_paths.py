@@ -1,7 +1,8 @@
 """Tests for SVG path construction from routed edges.
 
 Validates that the SVG path rendering in svg.py correctly translates
-RoutedPath waypoints + curve_radii into well-formed SVG paths with:
+RoutedPath waypoints and the radii ``corner_radii`` draws into well-formed SVG
+paths with:
 - Correct curve continuity (no gaps between adjacent curves)
 - One resolved curve radius per corner, formed at every direction change
 - Clamped radii that respect available segment budget
@@ -28,6 +29,7 @@ from nf_metro.layout.routing.corners import curve_tangents, resolve_curve_radii
 from nf_metro.layout.routing.invariants import (
     _ORTHOGONAL_TURN_FLOOR,
     _ORTHOGONAL_TURN_TOL,
+    drawn_corner_radii,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.render import build_render_plan, emit_render_plan
@@ -135,24 +137,10 @@ def _turning_corner_indices(points: list[tuple[float, float]]) -> list[int]:
     return turning
 
 
-def _requested_corner_radius(route: RoutedPath, corner_idx: int) -> float:
-    """The radius the route's handler asked for at *corner_idx*.
-
-    Mirrors :func:`check_orthogonal_turns_form_curves`: an unset entry means the
-    handler expressed no preference and takes the default.
-    """
-    desired = route.curve_radii
-    if desired and corner_idx < len(desired) and desired[corner_idx] is not None:
-        return desired[corner_idx]
-    return CURVE_RADIUS
-
-
 class TestCurveRadiiLength:
-    """Every routed edge carries one radius per corner, and reaches the engine's
+    """Every routed edge draws one radius per corner, and reaches the engine's
     own formed-curve floor at each corner that changes direction.
 
-    ``curve_radii`` is the per-corner request a handler may leave unset, so both
-    it and the budget-clamped resolution of it are held to the corner count.
     The floor is :func:`check_orthogonal_turns_form_curves`'s, imported so the
     two cannot drift: below it a turn draws as a hard corner.  That guard polices
     orthogonal inter-section turns only, and the bound is applied here to every
@@ -160,35 +148,27 @@ class TestCurveRadiiLength:
     """
 
     @staticmethod
-    def _check_routes(routes: list[RoutedPath]):
+    def _check_routes(graph, routes: list[RoutedPath], offsets):
         assert routes, "expected the fixture to produce at least one route"
+        drawn = drawn_corner_radii(graph, routes, offsets)
+        floor = _ORTHOGONAL_TURN_FLOOR - _ORTHOGONAL_TURN_TOL
         for route in routes:
-            n_corners = max(len(route.points) - 2, 0)
+            pts = apply_route_offsets(route, offsets)
+            n_corners = max(len(pts) - 2, 0)
             where = (
                 f"Route {route.edge.source}->{route.edge.target} (line={route.line_id})"
             )
-            if route.curve_radii is not None:
-                assert len(route.curve_radii) == n_corners, (
-                    f"{where}: {len(route.curve_radii)} radii "
-                    f"for {n_corners} corners ({len(route.points)} points)"
-                )
-            resolved = resolve_curve_radii(
-                route.points, route.curve_radii, default_radius=CURVE_RADIUS
-            )
+            resolved = drawn[id(route)]
             assert len(resolved) == n_corners, (
-                f"{where}: {len(resolved)} resolved radii for {n_corners} "
-                f"corners ({len(route.points)} points)"
+                f"{where}: {len(resolved)} drawn radii for {n_corners} "
+                f"corners ({len(pts)} points)"
             )
-            for corner_idx in _turning_corner_indices(route.points):
-                requested = _requested_corner_radius(route, corner_idx)
-                # A corner asking for a tighter arc than the floor curves as
-                # designed, which is the exemption the guard itself makes.
-                floor = min(_ORTHOGONAL_TURN_FLOOR, requested) - _ORTHOGONAL_TURN_TOL
+            for corner_idx in _turning_corner_indices(pts):
                 assert resolved[corner_idx] >= floor, (
                     f"{where}: direction change at point "
-                    f"{route.points[corner_idx + 1]} resolves to radius "
-                    f"{resolved[corner_idx]:.3f}, below the {floor:.3f} floor "
-                    f"for a requested {requested:.3f}, so it draws as a hard corner"
+                    f"{pts[corner_idx + 1]} draws radius "
+                    f"{resolved[corner_idx]:.3f}, below the {floor:.3f} floor, "
+                    "so it draws as a hard corner"
                 )
 
     def test_simple_diamond(self):
@@ -203,21 +183,21 @@ class TestCurveRadiiLength:
         )
         graph = parse_metro_mermaid(mmd)
         compute_layout(graph)
-        routes = route_edges(graph)
-        self._check_routes(routes)
+        offsets = compute_station_offsets(graph)
+        routes = route_edges(graph, station_offsets=offsets)
+        self._check_routes(graph, routes, offsets)
 
     @staticmethod
     @corpus_check(TOPOLOGY_FIXTURES)
     def test_topology_fixtures(fixture):
-        _, routes, _ = corpus_routed(fixture)
-        TestCurveRadiiLength._check_routes(routes)
+        TestCurveRadiiLength._check_routes(*corpus_routed(fixture))
 
     def test_rnaseq_sections(self):
         graph = parse_metro_mermaid((EXAMPLES_DIR / "rnaseq_sections.mmd").read_text())
         compute_layout(graph)
         offsets = compute_station_offsets(graph)
         routes = route_edges(graph, station_offsets=offsets)
-        self._check_routes(routes)
+        self._check_routes(graph, routes, offsets)
 
 
 # ---------------------------------------------------------------------------
@@ -325,43 +305,28 @@ class TestCurveContinuity:
 
 
 class TestRadiusClamping:
-    """Reconstructed effective radius must not exceed half of any shared segment."""
+    """A drawn radius is never negative and never exceeds either of its legs."""
 
     @staticmethod
-    def _check_routes(
-        routes: list[RoutedPath],
-        station_offsets: dict[tuple[str, str], float],
-    ):
+    def _check_routes(graph, routes: list[RoutedPath], offsets):
+        drawn = drawn_corner_radii(graph, routes, offsets)
         for route in routes:
-            pts = apply_route_offsets(route, station_offsets)
-            if len(pts) < 3:
-                continue
-
+            pts = apply_route_offsets(route, offsets)
             for i in range(1, len(pts) - 1):
                 prev, curr, nxt = pts[i - 1], pts[i], pts[i + 1]
-                len1 = ((curr[0] - prev[0]) ** 2 + (curr[1] - prev[1]) ** 2) ** 0.5
-                len2 = ((nxt[0] - curr[0]) ** 2 + (nxt[1] - curr[1]) ** 2) ** 0.5
-
-                corner_idx = i - 1
-                if route.curve_radii and corner_idx < len(route.curve_radii):
-                    desired_r = route.curve_radii[corner_idx]
-                else:
-                    desired_r = CURVE_RADIUS
-
-                # The renderer will clamp to min(desired_r, budget1, budget2)
-                # where budget depends on adjacent corner radii. At minimum,
-                # the effective radius must not exceed either full segment.
-                effective_r = min(desired_r, len1, len2)
-                assert effective_r >= -COORD_EPS, (
-                    f"Negative effective radius on "
-                    f"{route.edge.source}->{route.edge.target}"
+                len1 = math.hypot(curr[0] - prev[0], curr[1] - prev[1])
+                len2 = math.hypot(nxt[0] - curr[0], nxt[1] - curr[1])
+                radius = drawn[id(route)][i - 1]
+                assert -COORD_EPS <= radius <= min(len1, len2) + COORD_EPS, (
+                    f"radius {radius:.3f} at {curr} on "
+                    f"{route.edge.source}->{route.edge.target} exceeds its legs "
+                    f"({len1:.3f}, {len2:.3f})"
                 )
 
     @staticmethod
     @corpus_check(TOPOLOGY_FIXTURES)
     def test_topology_fixtures(fixture):
-        _, routes, offsets = corpus_routed(fixture)
-        TestRadiusClamping._check_routes(routes, offsets)
+        TestRadiusClamping._check_routes(*corpus_routed(fixture))
 
 
 # ---------------------------------------------------------------------------
@@ -370,7 +335,7 @@ class TestRadiusClamping:
 
 
 class TestConcentricBundles:
-    """Lines in the same bundle must have distinct curve_radii at shared corners."""
+    """Lines in the same bundle draw distinct radii at shared corners."""
 
     def test_multi_line_bundle(self):
         """Three lines sharing an L-shape must have 3 distinct radii.
@@ -400,10 +365,11 @@ class TestConcentricBundles:
         offsets = compute_station_offsets(graph)
         routes = route_edges(graph, station_offsets=offsets)
 
-        inter = [r for r in routes if r.is_inter_section and r.curve_radii]
+        drawn = drawn_corner_radii(graph, routes, offsets)
+        inter = [r for r in routes if r.is_inter_section and drawn[id(r)]]
         assert len(inter) == 3, (
             f"expected the 3-line bundle to turn out of s1, got {len(inter)} "
-            "inter-section routes carrying radii"
+            "turning inter-section routes"
         )
 
         bundles: dict[tuple[str, str], list[RoutedPath]] = defaultdict(list)
@@ -413,14 +379,8 @@ class TestConcentricBundles:
         for key, bundle in bundles.items():
             if len(bundle) < 2:
                 continue
-            for corner_idx in range(
-                min(len(r.curve_radii) for r in bundle if r.curve_radii)
-            ):
-                radii = [
-                    r.curve_radii[corner_idx]
-                    for r in bundle
-                    if r.curve_radii and corner_idx < len(r.curve_radii)
-                ]
+            for corner_idx in range(min(len(drawn[id(r)]) for r in bundle)):
+                radii = [drawn[id(r)][corner_idx] for r in bundle]
                 if len(radii) >= 2:
                     assert len(set(radii)) == len(radii), (
                         f"Bundle {key} corner {corner_idx}: "
@@ -639,8 +599,10 @@ class TestConcentricArcCenters:
     CENTER_EPS = 1.5
 
     @classmethod
-    def _check(cls, routes, offsets):
+    def _check(cls, graph, routes, offsets):
         from collections import defaultdict
+
+        drawn = drawn_corner_radii(graph, routes, offsets)
 
         # A corridor bundle is the per-line fan from one junction source that
         # shares one descent channel (the feeder lines that travel together).
@@ -648,7 +610,7 @@ class TestConcentricArcCenters:
         # are not conflated.
         bundles: dict[tuple[str, int], list[RoutedPath]] = defaultdict(list)
         for r in routes:
-            if not r.is_inter_section or not r.curve_radii:
+            if not r.is_inter_section or not drawn[id(r)]:
                 continue
             pts = apply_route_offsets(r, offsets)
             vx = _corridor_descent_channel_x(pts)
@@ -660,10 +622,7 @@ class TestConcentricArcCenters:
             if len(bundle) < 2:
                 continue
             applied = [(r, apply_route_offsets(r, offsets)) for r in bundle]
-            # Compare corner-by-corner only when the bundle shares structure.
-            if any(len(pts) - 2 != len(r.curve_radii) for r, pts in applied):
-                continue
-            n_corners = min(len(r.curve_radii) for r, _ in applied)
+            n_corners = min(len(drawn[id(r)]) for r, _ in applied)
             for corner_idx in range(n_corners):
                 # Concentricity only applies where the lines remain one bundle.
                 # Once a branch peels off (a same-line fan reaching its own port at
@@ -682,7 +641,7 @@ class TestConcentricArcCenters:
                         pts[corner_idx],
                         pts[corner_idx + 1],
                         pts[corner_idx + 2],
-                        r.curve_radii[corner_idx],
+                        drawn[id(r)][corner_idx],
                     )
                     for r, pts in applied
                 ]
@@ -698,14 +657,13 @@ class TestConcentricArcCenters:
 
     def test_stacked_collector_corridor(self):
         fixture = EXAMPLES_DIR / "genomic_pipeline.mmd"
-        _, routes, offsets, _ = _layout_and_route_file(fixture)
-        self._check(routes, offsets)
+        graph, routes, offsets, _ = _layout_and_route_file(fixture)
+        self._check(graph, routes, offsets)
 
     @staticmethod
     @corpus_check(TOPOLOGY_FIXTURES)
     def test_topology_fixtures(fixture):
-        _, routes, offsets = corpus_routed(fixture)
-        TestConcentricArcCenters._check(routes, offsets)
+        TestConcentricArcCenters._check(*corpus_routed(fixture))
 
 
 # ---------------------------------------------------------------------------
@@ -825,17 +783,16 @@ class TestSharedCornerTangents:
     @staticmethod
     @corpus_check(TOPOLOGY_FIXTURES)
     def test_real_routes_agree_across_renderers(fixture):
-        _, routes, _ = corpus_routed(fixture)
+        graph, routes, offsets = corpus_routed(fixture)
+        drawn = drawn_corner_radii(graph, routes, offsets)
         checked = 0
         for route in routes:
-            pts = route.points
+            pts = apply_route_offsets(route, offsets)
             if len(pts) < 3:
                 continue
-            resolved = resolve_curve_radii(
-                pts, route.curve_radii, default_radius=CURVE_RADIUS
-            )
+            resolved = list(drawn[id(route)])
             shared = curve_tangents(pts, resolved)
-            assert _svg_corners(pts, route.curve_radii) == _tangent_corners(shared)
+            assert _svg_corners(pts, resolved) == _tangent_corners(shared)
             d = _motion_path(_Track(list(pts), [0.0, *resolved, 0.0])).d_attr
             assert _same_arcs(_corner_arcs(d), _expected_corner_arcs(shared))
             checked += 1

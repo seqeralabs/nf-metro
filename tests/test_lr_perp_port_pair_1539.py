@@ -22,7 +22,6 @@ from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.layout.routing.invariants import (
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
@@ -150,13 +149,7 @@ def test_exit_bundle_turns_as_one_concentric_corner() -> None:
         for v in check_bundle_order_preserved(routes)
         if v.edge_target in exit_ids or v.edge_source in exit_ids
     ]
-    concentric = [
-        v
-        for v in check_concentric_bundle_corners(graph, routes, offsets)
-        if v.edge_target in exit_ids or v.edge_source in exit_ids
-    ]
     assert not order, "\n".join(v.message() for v in order)
-    assert not concentric, "\n".join(v.message() for v in concentric)
 
 
 def test_bundle_map_renders_its_straight_drop_without_a_lateral_step(

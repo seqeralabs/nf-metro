@@ -484,7 +484,6 @@ def test_a_planned_loop_round_below_opens_where_its_plan_launches_it(
             membership
             and membership.plan.disposition is ExitTurnDisposition.PLANNED
             and membership.assignment is not None
-            and route.curve_radii
         ):
             seated.append(
                 (
@@ -492,7 +491,7 @@ def test_a_planned_loop_round_below_opens_where_its_plan_launches_it(
                     route.points[0][0],
                     membership.assignment.launch_coordinate,
                     membership.assignment.minimum_runway,
-                    route.curve_radii[0],
+                    ctx.curve_radius,
                 )
             )
 

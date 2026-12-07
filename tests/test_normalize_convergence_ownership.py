@@ -26,7 +26,6 @@ def _route(
         line_id=line_id,
         points=points,
         is_inter_section=True,
-        curve_radii=[10.0] * (len(points) - 2),
         convergence_owned_segment_ranks=owned,
         route_system_owned_segment_ranks=member_owned,
     )
@@ -67,7 +66,6 @@ def test_divergent_source_order_excludes_declared_merge_fanouts() -> None:
                 (100.0, turn_y),
             ],
             is_inter_section=True,
-            curve_radii=[10.0, 10.0],
         )
         for line_id, target, source_y, turn_y, x in (
             ("a", "target_a", 0.0, 30.0, 20.0),

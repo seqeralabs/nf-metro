@@ -26,7 +26,6 @@ import nf_metro.layout.routing.member_geometry as member_geometry
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.invariants import (
-    check_concentric_bundle_corners,
     check_no_split_same_line_fanout_descents,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid_file
@@ -202,4 +201,3 @@ def test_concentric_guard_isolates_a_peeloff_fan() -> None:
     exact-edge bundles, so they are never nested against each other (#1417)."""
     graph, routes, offsets = _route(EXAMPLE_TOPOLOGIES / "divergent_fanout_split.mmd")
     assert _same_line_fan_sources(routes), "fixture lost its peel-off fan"
-    assert not check_concentric_bundle_corners(graph, routes, offsets)

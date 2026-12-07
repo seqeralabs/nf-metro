@@ -55,7 +55,6 @@ from nf_metro.layout.routing.common import (
     ENTRY_SIDE_DIRECTION,
     Direction,
     RoutedPath,
-    SourceTurnout,
     planner_owns_segment,
     port_peeloff_tail,
     right_normal_axis_sign,
@@ -975,46 +974,11 @@ class CorridorCohortComponentPlan:
     """The scalar variables a LEGACY component leaves ungranted."""
 
 
-CornerInputs = tuple[tuple[int, tuple[float | None, float | None]], ...]
-
-
-@dataclass(frozen=True, slots=True)
-class CorridorCornerSizing:
-    """The corner state the plan's corner rules give one route at patched points.
-
-    Radii, the concentric corner inputs that describe them, and the source
-    turnout are sized together, so a patch adopts all of them or none.
-    """
-
-    route: RoutedPath
-    radii: tuple[float, ...] | None
-    corner_offsets: CornerInputs
-    corner_bases: CornerInputs
-    source_turnout: SourceTurnout | None
-
-
-CorridorCornerSizer = Callable[
-    [Sequence[tuple[RoutedPath, Sequence[tuple[float, float]]]]],
-    Sequence[CorridorCornerSizing],
-]
-"""Sizes the corners the patched points move, from ``(route, patched points)``.
-
-Returns a sizing for every route whose corner state the move changes, mates
-the patch does not move included.  Returns nothing when no corner moves, and
-when the sizer declines a move it may not size (one that would re-size a route
-the plan does not own); every patch then keeps its route's own corner state.
-"""
-
-
 @dataclass(slots=True)
 class _RoutePatch:
     route: RoutedPath
     points: list[tuple[float, float]]
-    radii: list[float] | None
     owned: tuple[int, ...]
-    corner_offsets: dict[int, tuple[float | None, float | None]]
-    corner_bases: dict[int, tuple[float | None, float | None]]
-    source_turnout: SourceTurnout | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -4246,86 +4210,15 @@ def _prepare_patches(
     # entry port are written together or not at all: the passes that stagger
     # and seat a port's lanes derive each from its neighbours' written floats.
     return tuple(
-        _unsized_patch(
-            route, points if port in moved_ports else list(route.points), owned
-        )
+        _RoutePatch(route, points if port in moved_ports else list(route.points), owned)
         for route, points, owned, port in staged
     )
 
 
 def _commit_patches(patches: tuple[_RoutePatch, ...]) -> None:
     for patch in patches:
-        route = patch.route
-        route.points[:] = patch.points
-        route.curve_radii = None if patch.radii is None else list(patch.radii)
-        route.concentric_corner_offsets_by_segment = dict(patch.corner_offsets)
-        route.concentric_corner_bases_by_segment = dict(patch.corner_bases)
-        route.source_turnout = patch.source_turnout
-        route.route_system_owned_segment_ranks = patch.owned
-
-
-def _unsized_patch(
-    route: RoutedPath, points: list[tuple[float, float]], owned: tuple[int, ...]
-) -> _RoutePatch:
-    return _RoutePatch(
-        route,
-        points,
-        None if route.curve_radii is None else list(route.curve_radii),
-        owned,
-        dict(route.concentric_corner_offsets_by_segment),
-        dict(route.concentric_corner_bases_by_segment),
-        route.source_turnout,
-    )
-
-
-def _sized_patch(patch: _RoutePatch, sizing: CorridorCornerSizing) -> _RoutePatch:
-    # A re-sized corner is the plan's decision, so the segments either side of
-    # it join the owned ranks: once published, the passes reading route-system
-    # ownership treat that corner as fixed, a radius-only mate's included.
-    resized_ranks = {
-        rank
-        for index, (before, after) in enumerate(
-            zip(patch.radii or (), sizing.radii or (), strict=False)
-        )
-        if before != after
-        for rank in (index, index + 1)
-    }
-    return _RoutePatch(
-        patch.route,
-        patch.points,
-        None if sizing.radii is None else list(sizing.radii),
-        tuple(sorted({*patch.owned, *resized_ranks})),
-        dict(sizing.corner_offsets),
-        dict(sizing.corner_bases),
-        sizing.source_turnout,
-    )
-
-
-def _size_patches(
-    patches: tuple[_RoutePatch, ...], corner_sizer: CorridorCornerSizer
-) -> tuple[_RoutePatch, ...]:
-    """*patches* with their corners sized, plus a radius-only patch per mate."""
-    sizing_by_route = {
-        id(sizing.route): sizing
-        for sizing in corner_sizer(
-            tuple((patch.route, patch.points) for patch in patches)
-        )
-    }
-    sized: list[_RoutePatch] = []
-    for patch in patches:
-        sizing = sizing_by_route.pop(id(patch.route), None)
-        sized.append(patch if sizing is None else _sized_patch(patch, sizing))
-    for sizing in sizing_by_route.values():
-        mate = sizing.route
-        sized.append(
-            _sized_patch(
-                _unsized_patch(
-                    mate, list(mate.points), mate.route_system_owned_segment_ranks
-                ),
-                sizing,
-            )
-        )
-    return tuple(sized)
+        patch.route.points[:] = patch.points
+        patch.route.route_system_owned_segment_ranks = patch.owned
 
 
 def _finalize_allocation_geometry(
@@ -4375,7 +4268,6 @@ def compile_corridor_cohort_plan(
     targets: Sequence[CorridorCohortTarget],
     *,
     scalar_requests: Sequence[CorridorScalarRequest] = (),
-    corner_sizer: CorridorCornerSizer,
     live_route: Callable[[RoutedPath], RoutedPath],
     entry_port_for: Mapping[str, str],
     lane_region: CorridorLaneRegionReader,
@@ -4386,14 +4278,12 @@ def compile_corridor_cohort_plan(
     solver: each closed component builds one problem and calls the ``solve``
     closure below once for it. Solving is separated from publication: the returned plan
     carries its route patches, and :func:`publish_corridor_cohort_plan` applies
-    them.  *corner_sizer* sizes the corners those patches move, so each patch
-    carries the radii its points need and a mate re-sized beside a moved corner
-    carries its own radius-only patch.
+    them.
 
-    When the targets and the sizer read copies of the routes rather than the
-    routes themselves, *live_route* maps each copy to the route it stands for,
-    and every returned patch, a mate's included, names that route, so
-    publishing writes the routes the render draws.
+    When the targets are copies of the routes rather than the routes
+    themselves, *live_route* maps each copy to the route it stands for, and
+    every returned patch names that route, so publishing writes the routes the
+    render draws.
 
     *entry_port_for* maps a merge junction to the entry port it feeds, so the
     routes converging on one port are written as one group.
@@ -4630,7 +4520,6 @@ def compile_corridor_cohort_plan(
         raise CorridorCohortCompilationError(
             "corridor cohort publication does not match its source snapshot"
         )
-    patches = _size_patches(patches, corner_sizer)
     finalized_allocations = _finalize_allocation_geometry(
         allocations,
         patches,

@@ -102,7 +102,6 @@ def _descent_route(target: str):
         points=[(0.0, 100.0), (850.0, 100.0), (850.0, 300.0), (950.0, 300.0)],
         is_inter_section=True,
         offset_regime=OffsetRegime.BAKED,
-        curve_radii=[12.0, 12.0],
     )
 
 

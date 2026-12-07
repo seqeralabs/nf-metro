@@ -61,7 +61,6 @@ from nf_metro.layout.routing.bundle import build_tapered_bundle
 from nf_metro.layout.routing.centrelines import (
     _Member,
     _TaperedMember,
-    fan_offsets,
     gather_bundle,
     gather_member_edges,
     gather_tapered_bundle,
@@ -132,7 +131,6 @@ from nf_metro.layout.routing.context import (
     _section_lane_frame,
     _tb_x_offset,
     boxed_fanout_junction,
-    fan_turning_slots,
     is_near_vertical_drop,
     packed_cell_same_row_bypass,
 )
@@ -731,9 +729,7 @@ def _route_straight_connector(f: _InterFacts) -> RoutedPath | None:
     )
     if planned_transition is not None:
         return planned_transition
-    return route_straight(
-        f.edge, f.ctx, (f.sx, f.sy), (f.tx, f.ty), base_radius=f.ctx.curve_radius
-    )
+    return route_straight(f.edge, f.ctx, (f.sx, f.sy), (f.tx, f.ty))
 
 
 def _route_near_vertical_junction(f: _InterFacts) -> RoutedPath | None:
@@ -750,9 +746,7 @@ def _route_near_vertical_junction(f: _InterFacts) -> RoutedPath | None:
         channel_x = f.sx + ctx.curve_radius + ctx.offset_step
     else:
         channel_x = f.sx - ctx.curve_radius - ctx.offset_step
-    route = route_hvh_tapered(
-        ctx, f.edge, f.src, f.tgt, channel_x, base_radius=ctx.curve_radius
-    )
+    route = route_hvh_tapered(ctx, f.edge, f.src, f.tgt, channel_x)
     _declare_channel(route, ctx, channel_x, vertical_direction(f.ty - f.sy))
     return route
 
@@ -1018,8 +1012,6 @@ def _route_right_entry_drop_in(
         edge,
         [(edge, edge.line_id, -delta)],
         centerline,
-        base_radius=ctx.curve_radius,
-        bundle_offsets=fan_corner_offsets(ctx, edge, pos_n, centerline[1:3]),
     )
     assert route is not None  # the lone member is always in its own bundle
     _declare_channel(route, ctx, corner_x, vertical_direction(ey - sy))
@@ -1099,8 +1091,6 @@ def _route_left_exit_right_entry_step(
         edge,
         [(edge, edge.line_id, leg_offsets(edge.line_id))],
         centerline,
-        base_radius=ctx.curve_radius,
-        bundle_offsets=[leg_offsets(lid) for lid in line_ids],
     )
     if route is not None:
         _declare_channel(route, ctx, cx, vertical_direction(ey - sy))
@@ -1303,7 +1293,6 @@ def _route_left_exit_around_below_left_entry(f: _InterFacts) -> RoutedPath | Non
         list(geometry.members),
         list(geometry.centreline),
         transition_leg=3,
-        base_radius=ctx.curve_radius,
         normalize_exempt=geometry.over_top,
     )
     if route is not None:
@@ -1667,7 +1656,6 @@ def _route_packed_cell_same_line_handoff(f: _InterFacts) -> RoutedPath | None:
         f.edge,
         [(f.edge, f.edge.line_id, 0.0)],
         centerline,
-        base_radius=ctx.curve_radius,
         normalize_exempt=False,
     )
     assert route is not None
@@ -2563,10 +2551,6 @@ def _route_tb_bottom_exit(
         edge,
         [(edge, edge.line_id, geometry.lane_offset)],
         list(geometry.points),
-        base_radius=ctx.curve_radius,
-        bundle_offsets=list(geometry.bundle_offsets)
-        if geometry.bundle_offsets is not None
-        else None,
         normalize_exempt=False if geometry.seam.turn_direction is None else True,
     )
 
@@ -2588,7 +2572,6 @@ def _around_stack_channel_x(f: _InterFacts) -> float:
 class _AroundStackGeometry:
     points: tuple[tuple[float, float], ...]
     lane_offset: float
-    bundle_offsets: tuple[float, ...]
     channel_x: float
     channel_y_lo: float
     channel_y_hi: float
@@ -2685,7 +2668,6 @@ def _around_stack_geometry(
     return _AroundStackGeometry(
         points,
         own_offset,
-        tuple(lane_offset(line_id) for line_id in line_ids),
         channel_x,
         min(channel_y_start, channel_y_end),
         max(channel_y_start, channel_y_end),
@@ -2709,8 +2691,6 @@ def _route_around_stack(f: _InterFacts) -> RoutedPath | None:
         edge,
         [(edge, edge.line_id, geometry.lane_offset)],
         list(geometry.points),
-        base_radius=ctx.curve_radius,
-        bundle_offsets=list(geometry.bundle_offsets),
     )
     _declare_channel(route, ctx, geometry.points[2][0], Direction.D)
     return route
@@ -2865,7 +2845,6 @@ def _route_bottom_exit_junction_leaf(
         rigid,
         [(vx, src.y), (vx, hy), (tgt.x, hy)],
         transition_leg=1,
-        base_radius=ctx.curve_radius,
     )
 
 
@@ -2978,8 +2957,6 @@ def _route_planned_bottom_exit_right_landings(
         target=(tgt.x, target_y),
         source_offsets=source_offsets,
         target_offsets=target_offsets,
-        line_order=source_lines,
-        base_radius=ctx.curve_radius,
     )
     if route is None:
         raise RuntimeError(f"planned fan {plan.id!s} emitter omitted {resolved!r}")
@@ -3080,7 +3057,6 @@ def _route_bottom_exit_junction_via_gap(
         gather_tapered_bundle(ctx, edge)[0],
         [(vx, src.y), (vx, gy), *detour, *tail],
         transition_leg=3 + len(detour),
-        base_radius=ctx.curve_radius,
     )
     channels = [(corner_x, run_y, hy), *((x, gy, run_y) for x, _y in detour[:1])]
     for x, y0, y1 in channels:
@@ -3132,7 +3108,6 @@ def _route_merge_branch(
             (lead_x, by),
             (tail_x, by),
         ],
-        base_radius=ctx.curve_radius,
         normalize_exempt=False,
     )
     _declare_channel(route, ctx, lead_x, vertical_direction(by - sy))
@@ -3561,8 +3536,6 @@ class _BypassGeometry:
     centreline: tuple[tuple[float, float], ...]
     sigma1: float
     sigma2: float
-    src_bundle_offsets: tuple[float, ...]
-    tgt_bundle_offsets: tuple[float, ...]
     gap1_x: float
     gap2_x: float
     gap1_vertical: Direction
@@ -3994,21 +3967,6 @@ def _bypass_geometry(
         (effective_tx, tgt_y),
     ]
 
-    # Declare each gap's CHANNEL bundle so the builder anchors its corners on
-    # the innermost line that actually co-travels the descent/rise -- the
-    # ``g*_n`` lines sharing the channel, not the wider junction fan that only
-    # shares the lead-in pivot.  A line that peels off and descends alone
-    # (``g1_n == 1``) then turns at the floor with a single-line radius rather
-    # than the fan's wide sweep.  Each fan is built relative to this line at its
-    # own ``g*_j`` rank, so the member is always included whatever the lead-in
-    # position placed its offset at.
-    def channel_fan(member_off: float, rank: int, n: int, sign: float) -> list[float]:
-        return [member_off + (rank - i) * ctx.offset_step * sign for i in range(n)]
-
-    src_anchor = channel_fan(sigma1, g1_j, g1_n, n1x)
-    # Gap-slot ranks follow channel travel, while the target rise's right-hand
-    # normal points against that ordering.
-    tgt_anchor = channel_fan(sigma2, g2_j, g2_n, -n3x)
     # The member's own lead-in and descent, not the centreline's: the emitted
     # leg leaves the source at its station lateral and drops in the channel
     # ``gap1_x`` names, which is where its opening corner stands.
@@ -4017,8 +3975,6 @@ def _bypass_geometry(
         tuple(centerline),
         sigma1,
         sigma2,
-        tuple(src_anchor),
-        tuple(tgt_anchor),
         gap1_x,
         gap2_x,
         gap1_vertical,
@@ -4355,9 +4311,6 @@ def _route_bypass(f: _InterFacts, geometry: _BypassGeometry) -> RoutedPath:
         (edge, edge.line_id, geometry.sigma1, geometry.sigma2),
         list(geometry.centreline),
         transition_leg=3,
-        base_radius=ctx.curve_radius,
-        src_bundle_offsets=list(geometry.src_bundle_offsets),
-        tgt_bundle_offsets=list(geometry.tgt_bundle_offsets),
         normalize_exempt=False,
     )
     _declare_channel(
@@ -4572,9 +4525,6 @@ def _route_l_shape_plain(
         src,
         tgt,
         mid_x,
-        base_radius=ctx.curve_radius,
-        min_radius=COORD_TOLERANCE,
-        fit_segment=True,
     )
     _declare_channel(route, ctx, mid_x, vertical_direction(ty - sy))
     return route
@@ -4623,8 +4573,6 @@ def _route_l_shape_fan(
         edge,
         [(edge, edge.line_id, -delta)],
         centerline,
-        base_radius=ctx.curve_radius,
-        bundle_offsets=fan_corner_offsets(ctx, edge, un, centerline[1:3]),
         normalize_exempt=False,
     )
     assert route is not None  # the lone member is always in its own bundle
@@ -4744,7 +4692,6 @@ def _source_exit_side(graph: MetroGraph, src: Station) -> Direction | None:
 class _PerpExitGeometry:
     points: tuple[tuple[float, float], ...]
     member_offset: float
-    bundle_offsets: tuple[float, ...]
     target_offsets: tuple[float, ...] | None
     member_target_offset: float | None
     transition_leg: int | None
@@ -4757,7 +4704,6 @@ class _PerpExitGeometry:
 def _perp_exit_record(
     points: tuple[tuple[float, float], ...],
     member_offset: float,
-    bundle_offsets: tuple[float, ...],
     target_offsets: tuple[float, ...] | None,
     transition_leg: int | None,
     *,
@@ -4792,7 +4738,6 @@ def _perp_exit_record(
     return _PerpExitGeometry(
         points,
         member_offset,
-        bundle_offsets,
         target_offsets,
         member_target_offset,
         transition_leg,
@@ -4852,7 +4797,6 @@ def _perp_exit_geometry(f: _InterFacts) -> _PerpExitGeometry | None:
     return _perp_exit_record(
         ((drop_x, src.y), (drop_x, tgt.y)),
         0.0,
-        (),
         None,
         None,
         aligned_drop=True,
@@ -4949,7 +4893,6 @@ def _perp_exit_over_geometry(
         return _perp_exit_record(
             centreline,
             src_offs[edge.line_id],
-            tuple(src_offs[lid] for lid in line_ids),
             tuple(land * _get_offset(ctx, edge.target, lid) for lid in line_ids),
             3,
             aligned_drop=False,
@@ -5011,7 +4954,6 @@ def _perp_exit_over_geometry(
     return _perp_exit_record(
         points,
         src_offs[edge.line_id],
-        tuple(src_offs[lid] for lid in line_ids),
         None if landing is None else tuple(landing[lid] for lid in line_ids),
         None if landing is None else len(points) - 2,
         aligned_drop=False,
@@ -5193,7 +5135,6 @@ def _route_perp_exit_drop(
         edge,
         [(edge, edge.line_id, geometry.member_offset)],
         list(geometry.points),
-        base_radius=ctx.curve_radius,
     )
 
 
@@ -5236,8 +5177,6 @@ def _route_perp_exit_over(
             edge,
             [(edge, edge.line_id, geometry.member_offset)],
             list(geometry.points),
-            base_radius=ctx.curve_radius,
-            bundle_offsets=list(geometry.bundle_offsets),
         )
     else:
         assert geometry.transition_leg is not None
@@ -5253,10 +5192,6 @@ def _route_perp_exit_over(
             ],
             list(geometry.points),
             transition_leg=geometry.transition_leg,
-            base_radius=ctx.curve_radius,
-            bundle_offsets=list(
-                zip(geometry.bundle_offsets, geometry.target_offsets, strict=True)
-            ),
         )
         route = next((r for r in routes if r.line_id == edge.line_id), None)
 
@@ -5544,7 +5479,6 @@ def _perp_entry_junction_straight_drop(
         edge,
         [(edge, edge.line_id, 0.0)],
         [(column, sy + src_off), (column, ty)],
-        base_radius=ctx.curve_radius,
         normalize_exempt=True,
     )
     assert drop is not None
@@ -5585,9 +5519,8 @@ def _perp_entry_finish_route(
     if geometry.fan_source_offsets is not None:
         # Anchor the source-region legs on the branch's own station offset -- the
         # lane it rides down the shared junction trunk -- so the lead-in leaves
-        # the junction collinear with that trunk (no peel-off stub), and anchor
-        # the concentric first corner against the whole fan's offsets so the
-        # branch nests with its off-edge siblings.  Symmetric fan_offsets would
+        # the junction collinear with that trunk (no peel-off stub).  Symmetric
+        # fan_offsets would
         # re-centre the branch on the fan's mean, parting it from its trunk lane
         # by half a step at the junction.
         member = members[0]
@@ -5595,9 +5528,6 @@ def _perp_entry_finish_route(
             member,
             centerline,
             transition_leg=geometry.transition_leg,
-            base_radius=ctx.curve_radius,
-            src_bundle_offsets=list(geometry.fan_source_offsets),
-            tgt_bundle_offsets=[member[3], *geometry.landing_anchors],
             normalize_exempt=True,
         )
         if geometry.seated_in_gap:
@@ -5608,9 +5538,6 @@ def _perp_entry_finish_route(
         members,
         centerline,
         geometry.transition_leg,
-        base_radius=ctx.curve_radius,
-        bundle_offsets=[(s, t) for _e, _l, s, t in members]
-        + [(members[0][2], t) for t in geometry.landing_anchors],
         normalize_exempt=True,
     )
     route = next(r for r in routes if r.line_id == edge.line_id)
@@ -5712,7 +5639,6 @@ class _PerpEntryLGeometry:
     fan_source_offsets: tuple[float, ...] | None
     seam: _SourceSeam
     seated_in_gap: bool = False
-    landing_anchors: tuple[float, ...] = ()
 
 
 def _leg_direction(start: tuple[float, float], end: tuple[float, float]) -> Direction:
@@ -6179,53 +6105,7 @@ def _perp_entry_l_geometry(
         edge.line_id,
         fan_source_offsets,
     )
-    return replace(
-        record,
-        seated_in_gap=seated_in_gap,
-        landing_anchors=_perp_entry_turn_anchors(
-            ctx, edge, tgt, tgt_sec, points, is_top
-        ),
-    )
-
-
-def _perp_entry_turn_anchors(
-    ctx: _RoutingCtx,
-    edge: Edge,
-    tgt: Station,
-    tgt_sec: Section | None,
-    points: tuple[tuple[float, float], ...],
-    is_top: bool,
-) -> tuple[float, ...]:
-    """Landing offsets the final corner into TOP/BOTTOM entry *tgt* anchors on.
-
-    The corner's lane takes its radius among every line of the port turning
-    into it the same way: those whose sources (a merge's feeders) lie behind
-    their own landing lanes along the corner's approach.
-    """
-    if len(points) < 3:
-        return ()
-    heading = segment_direction(points[-3], points[-2])
-    final_x = points[-1][0]
-    graph = ctx.graph
-    feeds = list(graph.edges_to(tgt.id))
-    feeds += [
-        e
-        for f in feeds
-        if f.source in ctx.merge.entry_port_for
-        for e in graph.edges_to(f.source)
-        if e.line_id == f.line_id
-    ]
-    anchors = []
-    for lid in dict.fromkeys(f.line_id for f in feeds):
-        landing = _perp_entry_landing_x(ctx, edge, tgt_sec, tgt.x, lid)
-        if landing is not None and any(
-            f.line_id == lid
-            and segment_direction((graph.stations[f.source].x, 0.0), (landing, 0.0))
-            is heading
-            for f in feeds
-        ):
-            anchors.append((-1.0 if is_top else 1.0) * (landing - final_x))
-    return tuple(anchors)
+    return replace(record, seated_in_gap=seated_in_gap)
 
 
 def _perp_entry_turn_is_planned(
@@ -6348,9 +6228,7 @@ def _route_left_exit_left_entry_drop(
     """
     channel_x = _left_exit_left_entry_drop_channel_x(edge, src, tgt, ctx)
 
-    route = route_hvh_tapered(
-        ctx, edge, src, tgt, channel_x, base_radius=ctx.curve_radius
-    )
+    route = route_hvh_tapered(ctx, edge, src, tgt, channel_x)
     # When the target sits one or more columns to the left, the descent runs in
     # an inter-column gap and must declare its slot; a same-column drop hugs the
     # column's left edge (in no gap), where this declares nothing.
@@ -6623,25 +6501,6 @@ def _gap1_split_face(f: _InterFacts, travel: Direction) -> float | None:
     return _bypass_split_face(graph, branches, f.src_col, f.src_row, travel)
 
 
-def fan_corner_offsets(
-    ctx: _RoutingCtx,
-    edge: Edge,
-    n: int,
-    first_turn: Sequence[tuple[float, float]],
-) -> list[float]:
-    """The signed offsets of the *n*-line fan slots that turn with *edge*, in
-    the frame of the centreline leg *first_turn*: a slot held by a line running
-    straight on through the junction sizes no corner.  A branch outside any
-    junction fan anchors on its whole *n*-line bundle.
-    """
-    fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
-    turn = segment_direction(*first_turn)
-    if fan is None or turn is None:
-        return fan_offsets(n, ctx.offset_step)
-    slots = fan_turning_slots(ctx, edge.source) | {fan[0]}
-    return [-l_shape_stagger(j, n, turn, ctx.offset_step) for j in sorted(slots)]
-
-
 def _wrap_fan_geometry(
     ctx: _RoutingCtx,
     edge: Edge,
@@ -6788,10 +6647,6 @@ def _route_entry_wrap(
         edge,
         [(edge, edge.line_id, -delta)],
         centerline,
-        base_radius=ctx.curve_radius,
-        bundle_offsets=fan_corner_offsets(
-            ctx, edge, pos_n, ((corner_x, sy), (corner_x, channel_y))
-        ),
         normalize_exempt=normalize_exempt,
     )
     assert route is not None  # the lone member is always in its own bundle
@@ -7752,7 +7607,7 @@ def _route_right_entry_over_top(
         (geometry.descent_x, geometry.entry_y),
         (tgt.x, geometry.entry_y),
     ]
-    route = route_along(edge, members, centerline, base_radius=ctx.curve_radius)
+    route = route_along(edge, members, centerline)
     _declare_channel(
         route,
         ctx,
@@ -8556,8 +8411,6 @@ def _route_left_entry_via_band_hop(f: _InterFacts) -> RoutedPath:
         edge,
         [(edge, edge.line_id, -delta)],
         centerline,
-        base_radius=ctx.curve_radius,
-        bundle_offsets=fan_corner_offsets(ctx, edge, geom.pos_n, centerline[1:3]),
     )
     assert route is not None
     _declare_channel(route, ctx, geom.corner_x, Direction.D)

@@ -24,6 +24,7 @@ from nf_metro.layout.constants import BUNDLE_TO_BUNDLE_CLEARANCE
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.common import apply_route_offsets
+from nf_metro.layout.routing.invariants import drawn_corner_radii
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
 TOPOLOGIES_DIR = Path(__file__).parent.parent / "examples" / "topologies"
@@ -91,7 +92,8 @@ def test_convergent_feeds_port_corners_nest_concentrically():
     outer, inner = sorted(feeds, key=lambda r: apply_route_offsets(r, offsets)[-2][0])[
         ::-1
     ]
-    assert outer.curve_radii[-1] > inner.curve_radii[-1], (
-        outer.curve_radii,
-        inner.curve_radii,
+    drawn = drawn_corner_radii(graph, routes, offsets)
+    assert drawn[id(outer)][-1] > drawn[id(inner)][-1], (
+        drawn[id(outer)],
+        drawn[id(inner)],
     )

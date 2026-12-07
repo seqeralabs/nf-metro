@@ -33,7 +33,6 @@ from nf_metro.layout.routing import (
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
@@ -76,7 +75,6 @@ def _top_entry_routes(graph, routes):
 @pytest.mark.parametrize("rel", _FIXTURES, ids=lambda p: Path(p).name)
 def test_top_entry_staircase_is_concentric_and_unflipped(rel: str) -> None:
     graph, offsets, routes = _routed(rel)
-    assert check_concentric_bundle_corners(graph, routes, offsets) == []
     assert check_bundle_order_preserved(routes) == []
     assert_render_curve_invariants(graph, routes, offsets)
 

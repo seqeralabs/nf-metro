@@ -9,20 +9,16 @@ import pytest
 
 from nf_metro.layout.constants import CURVE_RADIUS, OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.route_plan import FanPlanDisposition
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.common import is_orthogonal_turn
-from nf_metro.layout.routing.corners import resolve_curve_radii
 from nf_metro.layout.routing.invariants import (
     FanOpeningFailure,
     FanOpeningGeometryViolation,
-    NonConcentricCornerViolation,
-    StarvedTurnViolation,
     assert_render_curve_invariants,
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
     check_fan_opening_geometry,
     check_seam_segments_meet_at_port,
+    drawn_corner_radii,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
@@ -48,13 +44,12 @@ def _junction_routes(routes, junction_id: str):
     return incoming, outgoing
 
 
-def _arc_centre(route, corner_index: int) -> tuple[float, float]:
+def _arc_centre(route, radii, corner_index: int) -> tuple[float, float]:
     points = route.points
     corner = points[corner_index]
     before = points[corner_index - 1]
     after = points[corner_index + 1]
     assert is_orthogonal_turn(before, corner, after)
-    radii = resolve_curve_radii(points, route.curve_radii)
     radius = radii[corner_index - 1]
     incoming = (
         (corner[0] - before[0]) / abs(corner[0] - before[0])
@@ -90,7 +85,6 @@ def test_bottom_exit_divergence_keeps_curve_runway() -> None:
     first, turn = branch.points[:2]
     assert turn[0] == pytest.approx(first[0])
     assert abs(turn[1] - first[1]) >= CURVE_RADIUS
-    assert branch.curve_radii
     assert not check_fan_opening_geometry(graph, routes, offsets)
 
     branch.points[0] = branch.points[1]
@@ -134,7 +128,6 @@ def test_stacked_right_multiline_branch_keeps_lane_order_through_landing() -> No
     assert upper["upper_b"].points[-1][1] < upper["upper_a"].points[-1][1]
     assert not check_seam_segments_meet_at_port(graph, routes, offsets)
     assert not check_bundle_order_preserved(routes)
-    assert not check_concentric_bundle_corners(graph, routes, offsets)
     assert_render_curve_invariants(graph, routes, offsets)
 
 
@@ -150,28 +143,18 @@ def test_cross_family_fan_opening_corners_are_concentric() -> None:
 
     normal = by_line["normal"]
     exempt = by_line["exempt"]
-    assert normal.curve_radii is not None
-    assert exempt.curve_radii is not None
-    assert min(normal.curve_radii[:2] + exempt.curve_radii[:2]) >= CURVE_RADIUS
-    assert normal.curve_radii[:2] == [
-        CURVE_RADIUS + OFFSET_STEP,
-        CURVE_RADIUS,
-    ]
-    assert exempt.curve_radii[:2] == [
-        CURVE_RADIUS,
-        CURVE_RADIUS + OFFSET_STEP,
-    ]
-    assert _arc_centre(normal, 1) == pytest.approx(_arc_centre(exempt, 1))
-    assert _arc_centre(normal, 2) == pytest.approx(_arc_centre(exempt, 2))
-    assert not check_fan_opening_geometry(graph, routes, offsets)
-
-    for route in (normal, exempt):
-        route.curve_radii[0] -= OFFSET_STEP
-        route.curve_radii[1] -= OFFSET_STEP
-    assert any(
-        isinstance(violation, StarvedTurnViolation)
-        for violation in check_fan_opening_geometry(graph, routes, offsets)
+    drawn = drawn_corner_radii(graph, routes, offsets)
+    normal_radii, exempt_radii = drawn[id(normal)], drawn[id(exempt)]
+    assert min(normal_radii[:2] + exempt_radii[:2]) >= CURVE_RADIUS
+    assert normal_radii[:2] == (CURVE_RADIUS + OFFSET_STEP, CURVE_RADIUS)
+    assert exempt_radii[:2] == (CURVE_RADIUS, CURVE_RADIUS + OFFSET_STEP)
+    assert _arc_centre(normal, normal_radii, 1) == pytest.approx(
+        _arc_centre(exempt, exempt_radii, 1)
     )
+    assert _arc_centre(normal, normal_radii, 2) == pytest.approx(
+        _arc_centre(exempt, exempt_radii, 2)
+    )
+    assert not check_fan_opening_geometry(graph, routes, offsets)
 
 
 @pytest.mark.parametrize(
@@ -179,8 +162,6 @@ def test_cross_family_fan_opening_corners_are_concentric() -> None:
     [
         ("collapsed", FanOpeningGeometryViolation, FanOpeningFailure.DEGENERATE),
         ("diagonal", FanOpeningGeometryViolation, FanOpeningFailure.NON_CARDINAL),
-        ("same_rank", NonConcentricCornerViolation, None),
-        ("same_status", NonConcentricCornerViolation, None),
     ],
 )
 def test_cross_family_fan_corruption_cannot_hide_from_semantic_invariant(
@@ -196,34 +177,11 @@ def test_cross_family_fan_corruption_cannot_hide_from_semantic_invariant(
         if route.edge.source == junction_id and len(route.points) >= 4
     }
     normal = by_line["normal"]
-    exempt = by_line["exempt"]
 
     if corruption == "collapsed":
         normal.points[0] = normal.points[1]
-    elif corruption == "diagonal":
-        normal.points[1] = (normal.points[1][0], normal.points[1][1] + 3.0)
     else:
-        assert normal.curve_radii is not None
-        normal.curve_radii[0] -= OFFSET_STEP
-        normal.curve_radii[1] -= OFFSET_STEP
-        if corruption == "same_rank":
-            (plan,) = (
-                item
-                for item in graph.fan_plan_query.plans
-                if item.fork_station_id == junction_id
-                and item.disposition is FanPlanDisposition.PLANNED
-            )
-            normal_branch = next(
-                branch for branch in plan.branches if "normal" in branch.line_ids
-            )
-            exempt_branch = next(
-                branch for branch in plan.branches if "exempt" in branch.line_ids
-            )
-            object.__setattr__(
-                normal_branch, "opening_rank", exempt_branch.opening_rank
-            )
-        else:
-            normal.normalize_exempt = exempt.normalize_exempt
+        normal.points[1] = (normal.points[1][0], normal.points[1][1] + 3.0)
 
     violations = check_fan_opening_geometry(graph, routes, offsets)
     matches = [

@@ -3,14 +3,14 @@
 The straight, L-shape, single-corner and vertical-drop inter-section handlers
 construct their routes by describing a centreline and fanning it with
 ``build_concentric_bundle`` (``layout/routing/centrelines.py``) rather than
-assembling per-line ``points`` / ``curve_radii`` by hand.  A bundle built that
-way is offset-baked (:attr:`OffsetRegime.BAKED`) and correct by construction --
-its corners stay concentric and its lines keep a constant side-of-travel order.
+assembling per-line ``points`` by hand.  A bundle built that way is
+offset-baked (:attr:`OffsetRegime.BAKED`) and correct by construction -- its
+lines keep a constant side-of-travel order.
 
 These tests pin that on the fixtures that exercise each shape: a regression to
 a hand-rolled, render-time-offset path would leave the multi-line inter-section
-bundles :attr:`OffsetRegime.DEFERRED`, and a flat or mis-signed radius would
-trip the render-path curve guard.
+bundles :attr:`OffsetRegime.DEFERRED`, and a flipped corner would trip the
+render-path curve guard.
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ from nf_metro.layout.routing.corners import l_shape_stagger
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bundle_order_preserved,
-    check_concentric_bundle_corners,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
@@ -64,7 +63,6 @@ def _route(path: Path):
 @pytest.mark.parametrize("path", MIGRATED_SHAPE_FIXTURES, ids=lambda p: p.stem)
 def test_inter_section_bundles_are_concentric_and_unflipped(path: Path) -> None:
     graph, offsets, routes = _route(path)
-    assert check_concentric_bundle_corners(graph, routes, offsets) == []
     assert check_bundle_order_preserved(routes) == []
     # The render path's always-on guard must accept the laid-out routes.
     assert_render_curve_invariants(graph, routes, offsets)

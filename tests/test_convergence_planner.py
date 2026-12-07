@@ -11,7 +11,6 @@ from corpus_sweep import corpus_check, corpus_observed
 
 import nf_metro.layout.routing.convergences as convergence_routing
 from nf_metro.api import prepare_graph, render_string
-from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.geometry import point_to_polyline_distance
 from nf_metro.layout.port_order_plan import port_travel
 from nf_metro.layout.route_plan import (
@@ -20,7 +19,6 @@ from nf_metro.layout.route_plan import (
     ConvergenceDisposition,
     ConvergenceEndpointRole,
     ConvergencePlanId,
-    ConvergenceTrunkAxis,
     ConvergenceTrunkReason,
     CoordinateRegime,
     DemandAxis,
@@ -39,7 +37,6 @@ from nf_metro.layout.route_reservations import (
 from nf_metro.layout.routing import compute_station_offsets, observe_route_edges
 from nf_metro.layout.routing.common import (
     Direction,
-    OffsetRegime,
     RoutedPath,
     right_normal_axis_sign,
 )
@@ -48,16 +45,14 @@ from nf_metro.layout.routing.convergences import (
     ConvergencePlanningError,
     UnsupportedConvergenceError,
     _direct_axis_points,
-    _seat_route_on_trunk_flanks,
     validate_convergence_plans,
 )
-from nf_metro.layout.routing.corners import concentric_corner_radius_at
 from nf_metro.layout.routing.invariants import (
     CurveInvariantError,
     check_merge_branches_meet_trunk,
     check_merge_feeders_land_on_trunk,
 )
-from nf_metro.parser.model import Edge, MetroGraph, PortSide, Station
+from nf_metro.parser.model import Edge, PortSide, Station
 from nf_metro.parser.route_topology import ResolvedEdge, build_route_topology_query
 
 ROOT = Path(__file__).parents[1]
@@ -536,183 +531,6 @@ def test_runtime_guard_rejects_a_mutated_planned_opening_segment() -> None:
 
     with pytest.raises(ConvergenceInvariantError, match="planned opening"):
         validate_convergence_plans(observed.routes, execution)
-
-
-@pytest.mark.parametrize(
-    ("axis", "route_points", "segment_rank"),
-    (
-        (
-            ConvergenceTrunkAxis(
-                DemandAxis.X,
-                20.0,
-                10.0,
-                30.0,
-                Direction.R,
-                0.0,
-                40.0,
-            ),
-            [
-                (0.0, 0.0),
-                (12.0, 0.0),
-                (12.0, 20.0),
-                (28.0, 20.0),
-                (28.0, 40.0),
-                (40.0, 40.0),
-            ],
-            1,
-        ),
-        (
-            ConvergenceTrunkAxis(
-                DemandAxis.Y,
-                20.0,
-                10.0,
-                30.0,
-                Direction.D,
-                0.0,
-                40.0,
-            ),
-            [
-                (0.0, 0.0),
-                (0.0, 12.0),
-                (20.0, 12.0),
-                (20.0, 28.0),
-                (40.0, 28.0),
-                (40.0, 40.0),
-            ],
-            1,
-        ),
-    ),
-)
-def test_trunk_flank_settlement_rederives_curve_radii(
-    axis: ConvergenceTrunkAxis,
-    route_points: list[tuple[float, float]],
-    segment_rank: int,
-) -> None:
-    route = RoutedPath(
-        Edge("source", "target", "line"),
-        "line",
-        route_points,
-        is_inter_section=True,
-        curve_radii=[99.0] * (len(route_points) - 2),
-        offset_regime=OffsetRegime.BAKED,
-    )
-
-    _seat_route_on_trunk_flanks(route, axis, MetroGraph(), lane_offset=2.0)
-
-    assert route.curve_radii is not None
-    radii_and_offsets = (
-        (segment_rank - 1, 2.0),
-        (segment_rank, 0.0),
-        (segment_rank + 1, 0.0),
-        (segment_rank + 2, -2.0),
-    )
-    for radius_rank, offset in radii_and_offsets:
-        assert route.curve_radii[radius_rank] == pytest.approx(
-            concentric_corner_radius_at(
-                *route.points[radius_rank : radius_rank + 3],
-                offset,
-                10.0,
-            )
-        )
-        assert route.curve_radii[radius_rank] != 99.0
-
-
-@pytest.mark.parametrize(
-    ("points", "planned"),
-    (
-        (
-            [(0.0, 0.0), (10.0, 0.0), (10.0, 40.0), (50.0, 40.0)],
-            ((20.0, 0.0), (20.0, 40.0)),
-        ),
-        (
-            [(0.0, 0.0), (0.0, 10.0), (40.0, 10.0), (40.0, 50.0)],
-            ((0.0, 20.0), (40.0, 20.0)),
-        ),
-    ),
-)
-def test_planned_run_seating_preserves_both_recorded_concentric_inputs(
-    points: list[tuple[float, float]],
-    planned: tuple[tuple[float, float], tuple[float, float]],
-) -> None:
-    offsets = (4.0, -4.0)
-    bases = (CURVE_RADIUS, CURVE_RADIUS + 4.0)
-    route = RoutedPath(
-        Edge("source", "target", "line"),
-        "line",
-        points,
-        is_inter_section=True,
-        curve_radii=[99.0, 99.0],
-        offset_regime=OffsetRegime.BAKED,
-        concentric_corner_offsets_by_segment={1: offsets},
-        concentric_corner_bases_by_segment={1: bases},
-    )
-
-    convergence_routing._seat_planned_run(
-        route,
-        1,
-        planned,
-        MetroGraph(),
-        offset_in=0.0,
-        offset_out=0.0,
-    )
-
-    assert route.curve_radii is not None
-    assert route.concentric_corner_offsets_by_segment[1] == offsets
-    assert route.concentric_corner_bases_by_segment[1] == bases
-    for radius_index, offset, base_radius in zip((0, 1), offsets, bases, strict=True):
-        assert route.curve_radii[radius_index] == pytest.approx(
-            concentric_corner_radius_at(
-                *route.points[radius_index : radius_index + 3],
-                offset,
-                base_radius,
-            )
-        )
-
-
-def test_trunk_flank_settlement_keeps_radii_of_an_unmoved_flank() -> None:
-    """A flank already on its planned column keeps the radii it was emitted with.
-
-    The lane band a plan nests its flanks in spans only the lines converging on
-    it, while the flank's own bundle spans every line it physically travels
-    with.  Where the plan names the column the flank is already on it states no
-    displacement the emitted geometry does not have, so its corners must keep
-    the radii the bundle builder derived -- a lane band of one would otherwise
-    flatten an outer line's corner onto the inner line's radius.
-    """
-    axis = ConvergenceTrunkAxis(
-        DemandAxis.X,
-        20.0,
-        10.0,
-        30.0,
-        Direction.R,
-        0.0,
-        40.0,
-    )
-    route = RoutedPath(
-        Edge("source", "target", "line"),
-        "line",
-        [
-            (0.0, 0.0),
-            (12.0, 0.0),
-            (12.0, 20.0),
-            (30.0, 20.0),
-            (30.0, 40.0),
-            (40.0, 40.0),
-        ],
-        is_inter_section=True,
-        curve_radii=[99.0] * 4,
-        offset_regime=OffsetRegime.BAKED,
-    )
-
-    _seat_route_on_trunk_flanks(route, axis, MetroGraph(), lane_offset=2.0)
-
-    assert route.points[3] == (30.0, 20.0)
-    assert route.points[4] == (30.0, 40.0)
-    assert route.curve_radii is not None
-    assert route.curve_radii[0] != 99.0
-    assert route.curve_radii[1] != 99.0
-    assert route.curve_radii[2] == 99.0
-    assert route.curve_radii[3] == 99.0
 
 
 def test_perpendicular_entry_convergences_plan_one_trunk_per_crossing_column() -> None:

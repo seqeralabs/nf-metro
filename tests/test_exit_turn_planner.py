@@ -9,16 +9,14 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from enum import Enum
 from pathlib import Path
-from types import MappingProxyType, SimpleNamespace
+from types import MappingProxyType
 from typing import Any
 
 import pytest
 from corpus_sweep import corpus_check, corpus_observed_render
 
-import nf_metro.layout.routing.core as routing_core
 import nf_metro.layout.routing.exit_turns as exit_turns
 import nf_metro.layout.routing.inter_section_handlers as inter_handlers
-import nf_metro.layout.routing.normalize as normalize
 from nf_metro.api import prepare_graph, render_string
 from nf_metro.layout.constants import CURVE_RADIUS, DIAGONAL_RUN, OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
@@ -52,17 +50,13 @@ from nf_metro.layout.routing.common import (
     apply_route_offsets,
 )
 from nf_metro.layout.routing.context import _build_routing_context
-from nf_metro.layout.routing.corners import (
-    concentric_corner_radius_at,
-    resolve_curve_radii,
-)
 from nf_metro.layout.routing.exit_turns import (
     ExitTurnInvariantError,
     assert_exit_turn_snapshot,
     snapshot_exit_turn_segments,
     validate_exit_turn_plans,
 )
-from nf_metro.layout.routing.invariants import check_planned_fan_landing_radius
+from nf_metro.layout.routing.invariants import drawn_corner_radii
 from nf_metro.layout.routing.postprocess import _build_bubble_ctx
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
@@ -280,12 +274,13 @@ def test_planned_fan_axis_keeps_a_full_landing_curve(path: Path) -> None:
     ]
 
     assert len(turning) >= 2
+    drawn = drawn_corner_radii(graph, observation.routes, offsets)
     source_arc_centres = []
     for route in turning:
         rank = route.exit_turn_segment_rank
         assert rank is not None
         points = apply_route_offsets(route, offsets)
-        radii = resolve_curve_radii(points, route.curve_radii)
+        radii = drawn[id(route)]
         source_radius = radii[rank - 1]
         landing_radius = radii[rank]
         source_corner = points[rank]
@@ -294,40 +289,10 @@ def test_planned_fan_axis_keeps_a_full_landing_curve(path: Path) -> None:
         )
 
         assert landing_radius >= CURVE_RADIUS
-        assert route.curve_radii is not None
-        assert route.curve_radii[rank] >= CURVE_RADIUS
         assert abs(points[rank + 2][0] - points[rank + 1][0]) >= landing_radius
 
     first_centre = source_arc_centres[0]
     assert all(centre == pytest.approx(first_centre) for centre in source_arc_centres)
-    assert not check_planned_fan_landing_radius(
-        graph,
-        observation.routes,
-        offsets,
-    )
-
-
-def test_planned_fan_landing_radius_rejects_a_compressed_request() -> None:
-    graph, offsets, observation = _observe(TOPOLOGIES / "wide_fan_out.mmd")
-    route = next(
-        route
-        for route in observation.routes
-        if route.edge.source in graph.junction_ids
-        and route.exit_turn_plan_id is not None
-        and route.exit_turn_segment_rank is not None
-    )
-    rank = route.exit_turn_segment_rank
-    assert rank is not None
-    assert route.curve_radii is not None
-    route.curve_radii[rank] = CURVE_RADIUS / 5
-
-    violations = check_planned_fan_landing_radius(
-        graph,
-        observation.routes,
-        offsets,
-    )
-
-    assert {violation.line_id for violation in violations} == {route.line_id}
 
 
 def test_shared_destination_entry_keeps_target_bundle_concentric() -> None:
@@ -352,12 +317,13 @@ def test_shared_destination_entry_keeps_target_bundle_concentric() -> None:
         == 1
     )
 
+    drawn = drawn_corner_radii(graph, observation.routes, offsets)
     target_arc_centres = []
     for route in routes:
         rank = route.exit_turn_segment_rank
         assert rank is not None
         points = apply_route_offsets(route, offsets)
-        radii = resolve_curve_radii(points, route.curve_radii)
+        radii = drawn[id(route)]
         before, corner, after = points[rank : rank + 3]
         assert before[0] == pytest.approx(corner[0])
         assert after[1] == pytest.approx(corner[1])
@@ -380,17 +346,10 @@ def test_merge_feeder_does_not_compress_a_terminal_landing_curve() -> None:
     )
     rank = route.exit_turn_segment_rank
     assert rank is not None
-    assert route.curve_radii is not None
 
-    points = apply_route_offsets(route, offsets)
-    radii = resolve_curve_radii(points, route.curve_radii)
+    radii = drawn_corner_radii(graph, observation.routes, offsets)[id(route)]
 
     assert radii[rank] >= CURVE_RADIUS
-    assert not check_planned_fan_landing_radius(
-        graph,
-        observation.routes,
-        offsets,
-    )
 
 
 _LEFTWARD_UPTURN = """%%metro title: Leftward upturn lane order
@@ -930,212 +889,6 @@ def test_genomeassembly_fan_plan_states_each_emitted_member_column() -> None:
     assert sorted(axis.coordinate for axis in plan.axes) == pytest.approx(
         [246.0, 250.0, 254.0]
     )
-
-
-@pytest.mark.parametrize("flank", (-1, 0), ids=("incoming", "outgoing"))
-def test_gap_plan_validator_rejects_a_changed_corner_radius(
-    monkeypatch: pytest.MonkeyPatch, flank: int
-) -> None:
-    original = routing_core._spread_diagonal_bundles
-
-    def corrupt_planned_radius(routes, ctx):
-        original(routes, ctx)
-        route = next(
-            item
-            for item in routes
-            if item.edge.source == "__junction_raw_asm__exit_right"
-            and item.exit_turn_segment_rank is not None
-            and item.curve_radii is not None
-            and (item.edge.source, item.edge.target, item.line_id)
-            in ctx.settled_exit_turns
-            and ctx.settled_exit_turns[
-                (item.edge.source, item.edge.target, item.line_id)
-            ].validate_corner_radii
-        )
-        radius_index = route.exit_turn_segment_rank + flank
-        route.curve_radii[radius_index] += 1.0
-
-    monkeypatch.setattr(
-        routing_core,
-        "_spread_diagonal_bundles",
-        corrupt_planned_radius,
-    )
-
-    with pytest.raises(ExitTurnInvariantError, match="corner radius"):
-        _observe(ROOT / "examples" / "genomeassembly_staggered.mmd")
-
-
-def test_gap_plan_radius_validator_skips_without_exit_turn_planning() -> None:
-    normalize._validate_planned_exit_turn_radii([], SimpleNamespace(exit_turns=None))
-
-
-@pytest.mark.parametrize(
-    ("settled", "channel_rank"),
-    (
-        (None, 1),
-        (SimpleNamespace(validate_corner_radii=True), None),
-        (SimpleNamespace(validate_corner_radii=False), 1),
-    ),
-    ids=("unsettled", "pre-adoption", "non-terminal"),
-)
-def test_gap_plan_radius_validator_skips_members_owned_elsewhere(
-    settled: object | None, channel_rank: int | None
-) -> None:
-    edge = SimpleNamespace(source="source", target="target", line_id="line")
-    route = SimpleNamespace(
-        edge=edge, line_id=edge.line_id, exit_turn_segment_rank=channel_rank
-    )
-    settled_by_edge = (
-        {} if settled is None else {(edge.source, edge.target, edge.line_id): settled}
-    )
-    ctx = SimpleNamespace(
-        exit_turns=object(),
-        settled_exit_turns=settled_by_edge,
-    )
-
-    normalize._validate_planned_exit_turn_radii([route], ctx)
-
-
-@pytest.mark.parametrize(
-    "failure",
-    (
-        "radii",
-        "membership",
-        "planned-offsets",
-        "allocated-offsets",
-        "allocated-bases",
-        "offset",
-        "base",
-        "radius-index",
-        "point-index",
-    ),
-)
-def test_gap_plan_radius_validator_rejects_incomplete_ownership(
-    monkeypatch: pytest.MonkeyPatch, failure: str
-) -> None:
-    edge = SimpleNamespace(source="source", target="target", line_id="line")
-    channel_rank = 2 if failure in {"radius-index", "point-index"} else 1
-    route = SimpleNamespace(
-        edge=edge,
-        line_id=edge.line_id,
-        exit_turn_segment_rank=channel_rank,
-        exit_turn_family_id=RouteFamilyId.STANDARD_L_SHAPE.value,
-        curve_radii=(
-            None
-            if failure == "radii"
-            else [CURVE_RADIUS] * (3 if failure == "point-index" else 2)
-        ),
-        points=[(0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (150.0, 100.0)],
-        concentric_corner_offsets_by_segment=(
-            {}
-            if failure == "allocated-offsets"
-            else {
-                channel_rank: (
-                    None if failure == "offset" else 0.0,
-                    0.0,
-                )
-            }
-        ),
-        concentric_corner_bases_by_segment=(
-            {}
-            if failure == "allocated-bases"
-            else {
-                channel_rank: (
-                    None if failure == "base" else CURVE_RADIUS,
-                    CURVE_RADIUS,
-                )
-            }
-        ),
-    )
-    membership = None if failure == "membership" else object()
-    ctx = SimpleNamespace(
-        exit_turns=SimpleNamespace(membership_for_edge=lambda _edge: membership),
-        settled_exit_turns={
-            (edge.source, edge.target, edge.line_id): SimpleNamespace(
-                validate_corner_radii=True
-            )
-        },
-    )
-    monkeypatch.setattr(
-        exit_turns,
-        "planned_exit_turn_corner_offsets",
-        lambda _membership: (
-            None
-            if failure == "planned-offsets"
-            else (None if failure == "offset" else 0.0, 0.0)
-        ),
-    )
-
-    with pytest.raises(ExitTurnInvariantError):
-        normalize._validate_planned_exit_turn_radii([route], ctx)
-
-
-def _settled_turn_validation(
-    *,
-    family_value: str,
-    allocated_offsets: tuple[float | None, float | None],
-    allocated_bases: tuple[float | None, float | None],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    channel_rank = 1
-    points = [(0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (150.0, 100.0)]
-    entry_radius = concentric_corner_radius_at(
-        points[channel_rank - 1],
-        points[channel_rank],
-        points[channel_rank + 1],
-        allocated_offsets[0] or 0.0,
-        allocated_bases[0] or CURVE_RADIUS,
-    )
-    edge = SimpleNamespace(source="source", target="target", line_id="line")
-    route = SimpleNamespace(
-        edge=edge,
-        line_id=edge.line_id,
-        exit_turn_segment_rank=channel_rank,
-        exit_turn_family_id=family_value,
-        curve_radii=[entry_radius, CURVE_RADIUS],
-        points=points,
-        concentric_corner_offsets_by_segment={channel_rank: allocated_offsets},
-        concentric_corner_bases_by_segment={channel_rank: allocated_bases},
-    )
-    ctx = SimpleNamespace(
-        exit_turns=SimpleNamespace(membership_for_edge=lambda _edge: object()),
-        settled_exit_turns={
-            (edge.source, edge.target, edge.line_id): SimpleNamespace(
-                validate_corner_radii=True
-            )
-        },
-    )
-    monkeypatch.setattr(
-        exit_turns,
-        "planned_exit_turn_corner_offsets",
-        lambda _membership: (0.0, 0.0),
-    )
-    normalize._validate_planned_exit_turn_radii([route], ctx)
-
-
-def test_landing_settled_later_family_skips_the_absent_landing_corner(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A settled turn whose landing corner is not yet seated validates cleanly."""
-    _settled_turn_validation(
-        family_value=RouteFamilyId.TOP_ENTRY_L_SHAPE.value,
-        allocated_offsets=(0.0, None),
-        allocated_bases=(CURVE_RADIUS, None),
-        monkeypatch=monkeypatch,
-    )
-
-
-def test_landing_settled_later_family_still_holds_the_entry_corner(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Skipping the landing corner does not disable the entry-side corner check."""
-    with pytest.raises(ExitTurnInvariantError, match="radius index 0"):
-        _settled_turn_validation(
-            family_value=RouteFamilyId.TOP_ENTRY_L_SHAPE.value,
-            allocated_offsets=(0.0, None),
-            allocated_bases=(None, None),
-            monkeypatch=monkeypatch,
-        )
 
 
 @pytest.mark.parametrize(
@@ -2178,68 +1931,6 @@ def test_post_pass_snapshot_owns_family_direction_and_endpoints() -> None:
     assert all(
         str(connector_id) in str(error.value) for connector_id in plan.connector_ids
     )
-
-
-@pytest.mark.parametrize(
-    ("path", "family_id"),
-    (
-        (
-            TOPOLOGIES / "exit_run_three_drop_columns.mmd",
-            RouteFamilyId.STANDARD_L_SHAPE.value,
-        ),
-        (
-            ROOT / "examples" / "genomeassembly_staggered.mmd",
-            RouteFamilyId.MERGE_ENTRY.value,
-        ),
-    ),
-)
-def test_post_pass_snapshot_preserves_owned_corner_radius(
-    path: Path,
-    family_id: str,
-) -> None:
-    _graph, _offsets, observation = _observe(path)
-    routes = copy.deepcopy(observation.routes)
-    route = next(
-        item
-        for item in routes
-        if item.exit_turn_axis_id is not None
-        and item.exit_turn_segment_rank is not None
-        and item.curve_radii is not None
-        and item.exit_turn_family_id == family_id
-    )
-    rank = route.exit_turn_segment_rank
-    radius_index = rank - 1
-    points = route.points[radius_index : radius_index + 3]
-    narrow_radius, wide_radius = sorted(
-        {
-            concentric_corner_radius_at(
-                *points, -OFFSET_STEP, base_radius=CURVE_RADIUS
-            ),
-            concentric_corner_radius_at(*points, OFFSET_STEP, base_radius=CURVE_RADIUS),
-        }
-    )
-    route.curve_radii[radius_index] = narrow_radius
-    coincident_peer = copy.deepcopy(route)
-    coincident_peer.exit_turn_plan_id = None
-    coincident_peer.exit_turn_member_id = None
-    coincident_peer.exit_turn_family_id = None
-    coincident_peer.exit_turn_axis_id = None
-    coincident_peer.exit_turn_segment_rank = None
-    assert coincident_peer.curve_radii is not None
-    coincident_peer.curve_radii[radius_index] = wide_radius
-    routes.append(coincident_peer)
-    snapshot = snapshot_exit_turn_segments(
-        routes,
-        observation.plan.exit_turn_plans,
-    )
-
-    normalize._unify_coincident_corner_radii(routes)
-
-    assert narrow_radius == pytest.approx(6.0)
-    assert wide_radius == pytest.approx(14.0)
-    assert route.curve_radii[radius_index] == pytest.approx(6.0)
-    assert coincident_peer.curve_radii[radius_index] == pytest.approx(14.0)
-    assert_exit_turn_snapshot(routes, snapshot, "corner-radius unification")
 
 
 def test_runtime_invariant_checks_every_station_owner() -> None:

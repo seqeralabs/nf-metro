@@ -375,8 +375,6 @@ def _route_perp_exit_bundle(
         [(edge, edge.line_id, source_offset(edge.line_id), exit_offset(edge.line_id))],
         single_corner_centreline(direction, (sx, sy), (tx, ty), flow_first=True),
         transition_leg=1,
-        base_radius=ctx.curve_radius,
-        bundle_offsets=[(source_offset(lid), exit_offset(lid)) for lid in line_ids],
         is_inter_section=False,
         normalize_exempt=False,
     )
