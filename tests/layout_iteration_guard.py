@@ -181,6 +181,7 @@ SOURCE_ROOT = Path(__file__).resolve().parent.parent / "src" / "nf_metro"
 LAYOUT_ROOT = SOURCE_ROOT / "layout"
 RENDER_ROOT = SOURCE_ROOT / "render"
 RENDER_PREFIX = "render/"
+INACTIVE_PACKAGE = "inactive"
 
 # Modules by role.  ``routing`` is route planning and emission; ``placement`` is
 # section and station placement.  Every layout module has exactly one role.
@@ -449,17 +450,27 @@ def _parse(text: str) -> ast.Module:
     return _CopyAliases(aliases).visit(tree) if aliases else tree
 
 
-def parse_layout(root: Path = LAYOUT_ROOT) -> dict[str, ast.Module]:
-    """Parsed layout modules keyed by their path under *root*."""
+def parse_layout(
+    root: Path = LAYOUT_ROOT, skip: tuple[str, ...] = (INACTIVE_PACKAGE,)
+) -> dict[str, ast.Module]:
+    """Parsed layout modules keyed by their path under *root*.
+
+    Modules in a top-level package named in *skip* are excluded: they are not
+    wired into the live engine, so the guard's contract does not apply to them.
+    """
     return {
         path.relative_to(root).as_posix(): _parse(path.read_text())
         for path in sorted(root.rglob("*.py"))
+        if path.relative_to(root).parts[0] not in skip
     }
 
 
 def parse_render(root: Path = RENDER_ROOT) -> dict[str, ast.Module]:
     """Parsed render modules keyed ``render/<path under root>``."""
-    return {RENDER_PREFIX + module: tree for module, tree in parse_layout(root).items()}
+    return {
+        RENDER_PREFIX + module: tree
+        for module, tree in parse_layout(root, skip=()).items()
+    }
 
 
 def parse_guarded() -> dict[str, ast.Module]:

@@ -18,7 +18,7 @@ from typing import Any, cast
 import pytest
 from click.testing import CliRunner
 
-import nf_metro.candidate_executor as candidate_executor
+import nf_metro.layout.inactive.candidate_executor as candidate_executor
 from nf_metro.api import (
     RenderConfig,
     _prepare_graph_state,
@@ -26,7 +26,9 @@ from nf_metro.api import (
     render_string,
     resolve_theme,
 )
-from nf_metro.candidate_executor import (
+from nf_metro.cli import cli
+from nf_metro.layout import compute_layout
+from nf_metro.layout.inactive.candidate_executor import (
     CandidateExecutionRequest,
     CandidateStage,
     CandidateStatus,
@@ -47,8 +49,6 @@ from nf_metro.candidate_executor import (
     _graph_evidence,
     execute_candidates,
 )
-from nf_metro.cli import cli
-from nf_metro.layout import compute_layout
 from nf_metro.layout.route_plan import RoutePlanDiagnostic, serialize_route_plan
 from nf_metro.parser.commitments import (
     CommitmentSettlementError,

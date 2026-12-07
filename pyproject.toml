@@ -106,12 +106,12 @@ skill-checks = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nf_metro"]
-# Both live under the package directory but have no importer or reader at
-# runtime: the candidate executor is a harness driven from the test suite and a
-# source checkout, and CONTRACT.md is the layout pipeline's stage-by-stage
-# design record, cited only from comments and the test suite.
+# Neither ships: `layout/inactive/` holds planning code that no live module
+# imports (enforced by tests/test_layout_inactive_imports.py), and CONTRACT.md is
+# the layout pipeline's stage-by-stage design record, cited only from comments
+# and the test suite.
 exclude = [
-  "src/nf_metro/candidate_executor.py",
+  "src/nf_metro/layout/inactive",
   "src/nf_metro/layout/CONTRACT.md",
 ]
 

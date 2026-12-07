@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from nf_metro.candidate_executor import (
+from nf_metro.layout.inactive.candidate_executor import (
     CandidateExecutionRequest,
     ExecutionLimits,
     _attempt_to_bytes,
