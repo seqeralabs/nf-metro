@@ -21,9 +21,9 @@ someone else's diff.
 
 Not written down elsewhere in the repo:
 
-- **Hand-formed corners.** Mutating `rp.points` or `curve_radii` line by line
-  instead of using the corner machinery (`routing/corners.py`,
-  `build_concentric_bundle`) is a blocker. Curves must be correct by
+- **Hand-formed corners.** Mutating `rp.points` line by line, or sizing a
+  corner radius anywhere but `corner_radii` (`routing/corners.py`), instead of
+  using the corner machinery (`build_concentric_bundle`) is a blocker. Curves must be correct by
   construction.
 - **Tightening a live Tier-A guard without a fuzz abort-rate measurement.** A
   clean corpus does not prove novel input won't abort. The strict bar belongs

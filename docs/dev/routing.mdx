@@ -86,7 +86,7 @@ After all edges are routed, `route_edges` runs a series of post-passes that adju
 Source-turn segments, member-template gap channels, and the convergence trunks and joins the planners own are immutable during these passes.
 Member-template gap slots were already materialized once before final convergence settlement.
 The general gap pass therefore allocates only the channels that remain unowned.
-For a gap-allocated planned turn, that pass validates the planned column or row and recomputes its expected corner radius rather than choosing a new seat.
+For a gap-allocated planned turn, that pass validates the planned column or row rather than choosing a new seat.
 A snapshot ratchet checks source turns after every relevant pass.
 
 The final invariants check every source assignment, lane offset, route family, turn direction, turn axis, convergence landing and endpoint owner.
@@ -148,7 +148,12 @@ A caller that wants the widening on one side only says which side, as `_corridor
 
 When several lines travel between the same pair of endpoints they form a **bundle**.
 Per-line offsets, computed by `compute_station_offsets` and applied through `_RoutingCtx.station_offsets`, fan the bundle out into parallel tracks so individual lines stay visually distinct.
-Handedness-aware offset propagation at each corner preserves bundle ordering across multi-corner paths, and the corner-radius helpers live in `routing/corners.py`.
+Handedness-aware offset propagation at each corner preserves bundle ordering across multi-corner paths.
+Routes carry points only: `corner_radii` in `routing/corners.py` decides every corner radius once, at render, from all drawn polylines together.
+Corners that turn the same way nest when they sit within one and a half lane pitches of a neighbour, or, at a right angle, when they are wholesale-translated lanes of one turn.
+In a nest the innermost corner takes the base radius and each corner further out adds one pitch per lane: one lane per step, or at a right angle the lanes its legs sit out.
+A corner with no nest takes the base radius.
+Each radius is clamped to its legs, and every corner one line turns at a shared vertex draws one radius, so its routes trace one stroke.
 The base radius belongs to the render, not the engine: `active_curve_radius()` in `layout/pass_metrics.py` reads it from the metrics the map was laid out with (a theme's `curve_radius_ratio` times its line width, or 10 px unset, either scaled by `stroke_scale`), and every clearance that exists to make room for a corner (inter-row and bypass clearance, merge margins, minimum gaps and straights) has an accessor there derived from it.
 A routing entry point binds the radius of the graph it routes, so a caller outside the layout pass routes at the radius the graph was laid out with.
 The runtime guard `check_bundle_order_preserved`, in `routing/invariants.py`, catches any regression where a line crosses over its bundle-mates.

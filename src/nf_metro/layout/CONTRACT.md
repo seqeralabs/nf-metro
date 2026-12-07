@@ -1956,11 +1956,7 @@ through the record's draw accessors (`planned_offsets` in
   and every station offset: the planner computes no lane.  Downstream
   passes may change unowned route geometry but cannot move, remove, or replace
   a planner-owned source-turn segment or lane transition. The general gap pass
-  validates a gap-allocated plan's exact axis and derives its expected radius
-  with `concentric_corner_radius_at`; it does not allocate that axis. Re-seating a planned
-  axis derives the opening corner from the source-lane displacement; the corner
-  at the other end of that axis belongs to its destination or transition family
-  and keeps that family's radius.
+  validates a gap-allocated plan's exact axis; it does not allocate that axis.
 - **Related tests**: `tests/test_exit_turn_planner.py`,
   `tests/test_route_plan.py`, and the topology fixtures
   `leftward_up_exit_turn_order.mmd` and
@@ -2002,7 +1998,7 @@ through the record's draw accessors (`planned_offsets` in
   station offsets, layout coordinates, and any realised reservation bands for
   this routing pass are settled. No production member has been emitted.
 - **Postcondition**: Each eligible member has a content-derived template ID,
-  pre-normalization points and radii, offset and normalization policy, gap and
+  pre-normalization points, offset and normalization policy, gap and
   trunk slots, semantic plan references, claimant-exact reservation IDs
   consumed by this pass, and every owned vertical gap channel identified by
   segment rank, exact coordinates, grid gap, row, and direction. Temporary

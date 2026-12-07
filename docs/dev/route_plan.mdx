@@ -38,7 +38,7 @@ flowchart TD
     A["final convergence allocation<br/>against immutable member channels"]
     R["RouteReservation<br/>corridor claims"]
     S["envelope settlement<br/>realized bands, row and column offsets"]
-    E["plan-driven emission<br/>points and radii from shared primitives"]
+    E["plan-driven emission<br/>points from shared primitives"]
     D["RenderPlan"]
 
     G --> T --> C --> L --> LP --> P --> V --> K --> M --> A --> R --> S --> E --> D
@@ -60,7 +60,7 @@ It constructs no `RoutePlanObserver`, no emission bindings, no corridor reservat
 
 `RouteSystemEmissionExecution` follows the scaffold's canonical system order and emits a system once, in that system's canonical member order.
 After preliminary system disposition, a planned non-convergence member's frozen family builds one `RouteMemberGeometryPlan`.
-The plan stores the pre-normalization points and radii, gap and trunk slots, offset regime, normalization policy, semantic plan references, and the exact segment identity and coordinates of every gap channel it owns.
+The plan stores the pre-normalization points, gap and trunk slots, offset regime, normalization policy, semantic plan references, and the exact segment identity and coordinates of every gap channel it owns.
 Production copies that seed into a fresh mutable route, and neither calls the family nor runs the ordered matcher again.
 A complete convergence plan owns its members directly.
 Every production system is planned, and routing fails closed if a member has no geometry owner.
@@ -114,13 +114,13 @@ Supported handlers consume the committed assignment during planning.
 They may build the rest of the path with their established family logic, but the source-side turn is seated on the planned axis.
 When a turn competes for a row or column gap, its provisional axis takes part in the same allocation as member channels.
 The settled axis and signed corner offset return to the exit-turn planner before it publishes the complete plan.
-The planner owns axes and transition requirements, and templates only realize those decisions as points and radii.
+The planner owns axes and transition requirements, and templates only realize those decisions as points.
 Lanes are the lane plan's: the planner reads each source lane from the record at the exit port and never writes a station offset.
 Its published nest order (`ExitTurnPlan.nest_order`) is the order the two start legs of one planned plan nest in where they share a trunk slot; every other pair at a trunk anchor's corner nests by its lanes in the lane plan, on a horizontal run, a line whose run carries on level through the node meeting a leaving leg beyond, and a joining leg before, every line whose run ends there.
 
 Every downstream route-mutating pass is ratcheted against a snapshot of the owned segments and transitions.
 The general gap materializer treats a settled planned turn as validation-only.
-It verifies the declared seat and derives the expected radius with `concentric_corner_radius_at`.
+It verifies the declared seat.
 Moving, dropping or replacing one raises an invariant error naming its route system and connectors.
 A lane transition must preserve every pairwise source-lane order at its target, and planning fails if it cannot.
 The final runtime check uses the geometry the renderer draws, verifies structural anchors and runway, and confirms that each assignment was consumed once.
@@ -135,9 +135,9 @@ Later templates then see the same already-built siblings that production order e
 It then materializes all candidate gap and trunk slots together, freezes the results, and removes the provisional paths from the context.
 
 Each `RouteMemberGeometryPlan` has a content-derived identity joining its route system, emission member and family.
-It records the pre-normalization polyline and curve radii, gap and trunk slots, offset regime, normalization exemption, exit-turn and fan references, member-exact consumed reservation IDs, and every vertical gap channel by segment rank, grid gap, row, direction and exact coordinates.
+It records the pre-normalization polyline, gap and trunk slots, offset regime, normalization exemption, exit-turn and fan references, member-exact consumed reservation IDs, and every vertical gap channel by segment rank, grid gap, row, direction and exact coordinates.
 The declared gap-channel segments are immutable ownership.
-Other seed points and radii may take part in the documented global normalization passes.
+Other seed points may take part in the documented global normalization passes.
 
 The first observation pass builds templates against ordinary gap allocation.
 After corridor settlement, each re-route receives the realized reservation ledger and rebuilds its templates once against those fixed bands.
@@ -145,11 +145,8 @@ That is reservation consumption rather than a fixed-point search.
 One routing pass materializes one set of gap slots, and production reuses those exact coordinates.
 
 After exit-turn and convergence settlement, the final member-planning pass reconstructs every owned route in canonical order.
-Same-line members that turn at one coincident vertex receive one clamp-safe reference radius and matching concentric inputs before member plans and route-system templates are published.
-Corners of distinct lines on different edges that turn one bend a whole one to three lanes apart are sized there as one concentric family.
-Its innermost lane keeps `CURVE_RADIUS`, and a family that cannot seat every member at `CURVE_RADIUS` keeps its end-cohort sizing.
-Emission copies those frozen values.
-The later corner normalizer handles only cohorts with no planner-owned member.
+No plan records a corner radius.
+The render decides every radius once, with `corner_radii` in `routing/corners.py`, from the drawn polylines and their line ids (see the routing deep dive).
 
 Convergence classification precedes this boundary and constructs canonical trial templates only for members owned by each convergence.
 Global settlement follows it and reads non-convergence obstacles only from frozen member gap channels.
@@ -455,14 +452,10 @@ Each problem is seated once with the corner orders that decision keeps, and its 
 Seated-clear and fixed-lane orders are preferences too: where they make the orders cycle, every seated-clear order gives way, then every fixed-lane order, and that is decided before seating.
 The seating runs once, in the problem's own lane-order frame, and its result stands: a problem it cannot seat reports its failure, with any clearance shortfall as an aperture request.
 
-A patch moves member segments, so the corners at either end of a moved segment re-form.
-The compile sizes them with the freeze's own corner rules, run on copies of the member population at the patched points.
-Each patch carries its route's radii, concentric corner inputs and source turnout, and an unpatched route sharing a corner cohort with a moved corner gets a radius-only patch.
-Nothing is sized when no corner moves, because the rules read the radii they re-size, and an immutable context route is never sized: a cross-edge family holding one of its corners keeps its end-cohort sizing.
+A patch moves member segments and carries its route's points and source turnout; the corners at either end of a moved segment take their radii from `corner_radii` at render, like every other corner.
 
-`tests/cohort_shadow_oracle.py` draws the compiling observation under production's conditions, but publishes every compiled plan at its compile site and takes the observation's own plan as the ledger; the drawn routes are then held to the published plan on every owned segment point and corner.
+`tests/cohort_shadow_oracle.py` draws the compiling observation under production's conditions, but publishes every compiled plan at its compile site and takes the observation's own plan as the ledger; the drawn routes are then held to the published plan on every owned segment point.
 `tests/data/cohort_shadow_ratchet.txt` lists the repository maps that oracle fails.
-The Tier C oracle `check_cross_edge_corners_concentric` holds the drawn corners of any two lines that nest by the routing's own predicate, `bend_nests_across_edges`, to one arc centre, and `tests/data/cross_edge_corner_nesting_ratchet.txt` lists the repository maps it fails.
 
 ## Envelope settlement
 
