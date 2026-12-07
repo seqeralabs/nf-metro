@@ -623,13 +623,6 @@
         "replacement": "off-track stations seat on their consumer in the one placement (#1024); no second reanchor"
       },
       {
-        "rule": "rerun",
-        "site": "engine.py:_place_pass_c_content",
-        "callee": "_top_align_row_bboxes_only",
-        "removed_by": "#2171",
-        "replacement": "row tops follow content in the one placement; no second top-align pass"
-      },
-      {
         "rule": "lookahead-copy",
         "site": "engine.py:_settle_row_pitch_against_reflow",
         "callee": "_relay",

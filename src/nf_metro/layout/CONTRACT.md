@@ -1218,10 +1218,8 @@ in pipeline order.
 - **Postcondition**: Full-bundle columns are symmetric around the
   row's final trunk Y; a flow-aligned port bounding a two-way fork or join
   sits on one of its branches' tracks or on their midpoint.
-- **Invariants preserved**: Off-track Y anchoring (re-established by
-  Stage 6.8) and bbox-top alignment (re-established by Stage 6.9)
-  are temporarily broken; both are restored before leaving the
-  `if center_ports:` block.
+- **Invariants preserved**: Off-track Y anchoring is temporarily broken;
+  Stage 6.8 restores it before leaving the `if center_ports:` block.
 - **Lifecycle:** invariant - full-bundle columns are symmetric around
   the row's final trunk Y at the boundary; no later stage re-fans them,
   though the Stage 6.12 orphan expansion seats a half-pitch member on a full
@@ -1327,7 +1325,7 @@ in pipeline order.
   their post-recenter consumer. Section tops are recomputed to fit the
   off-track band (grow or shrink), so re-running is order-independent.
 - **Invariants preserved**: Row top-alignment may be broken when a
-  bbox top moved; Stage 6.9 restores it.
+  bbox top moved; Stage 6.15a refits the tops.
 - **Lifecycle:** invariant - off-track inputs sit a pitch above their
   post-recenter consumer at the final boundary. *liftable:* as a
   **precondition-gated** invariant (#463): reversible bbox fit, but the
@@ -1335,18 +1333,6 @@ in pipeline order.
   `maintain()` pass must check that flag and skip until consumers are
   snapped rather than call-and-catch. Registry integration deferred to
   #459.
-
-### Stage 6.9: re-run row top-align (engine.py)
-- **Purpose**: A Stage 6.8 bbox grow can leave the grown section's
-  bbox top above its row mates'. Pull row mates' bbox tops up to
-  match so the section row stays flush along its top edge. Gated on
-  `center_ports`.
-- **Helper**: `_top_align_row_bboxes_only` (same helper as Stage 5.3).
-- **Precondition**: Stage 6.8 has re-anchored off-track inputs.
-- **Postcondition**: Row bboxes flush at the top across all row mates.
-- **Invariants preserved**: Station Ys (only bbox tops move).
-- **Lifecycle:** transient - superseded by Stage 6.15a (flush row tops,
-  as Stage 4.7).
 
 ### Stage 6.10: align terminus to upstream
 - **Purpose**: After Stage 6.7 re-pitched fanned columns, a single-station
@@ -1498,7 +1484,7 @@ in pipeline order.
 - **Purpose**: Give column mates that start their content at one X a
   common bbox edge on that side, so the runway between that edge and the
   shared content column is the same width in each. The X half of the same
-  levelling primitive the row top-align uses (Stages 5.3 / 6.9), narrowed:
+  levelling primitive the row top-align uses (Stage 5.3), narrowed:
   a grid row's sections share a trunk Y, so their tops are always
   comparable, whereas a grid column's sections share no trunk X, and
   levelling boxes whose content starts at different X moves an edge

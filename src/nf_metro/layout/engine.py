@@ -2023,7 +2023,7 @@ def _place_pass_c_content(
     # docstring for why anchoring on the final row trunk is correct even
     # without an earlier guess to correct.
     #
-    # Stage 6.8 and Stage 6.9 below restore invariants the recenter
+    # Stage 6.8 below restores the off-track invariant the recenter
     # breaks.
     if graph.center_ports or graph.diamond_style == "symmetric":
         _run_placement_per_row(
@@ -2055,15 +2055,6 @@ def _place_pass_c_content(
         # upward when the lifted band moves above its current top.
         _reanchor_off_track_to_consumer(graph, y_spacing, section_y_padding)
         _snap(graph, "6.8")
-
-        # Stage 6.9: Re-run row top-align.  A Stage 6.8 reanchor-
-        # driven bbox grow leaves the section's bbox above its row
-        # mates'; pull row mates' bbox tops up to match so the section
-        # row stays flush along its top edge.
-        _top_align_row_bboxes_only(graph)
-        _snap(graph, "6.9")
-        if validate:
-            _run_pass_c_guards(graph, "after Stage 6.9")
 
     # Stage 6.10: After fan-re-centering, single-station downstream
     # columns (e.g. terminus file icons) may have stayed at their
