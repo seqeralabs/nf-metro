@@ -60,7 +60,6 @@ from nf_metro.layout.constants import (
     SECTION_Y_GAP,
     SECTION_Y_PADDING,
     TITLE_BAND_BOTTOM,
-    TITLE_BAND_OVERLAP_FLOOR,
     X_SPACING,
     graph_offset_step,
 )
@@ -2555,6 +2554,9 @@ def test_titled_map_header_does_not_overlap_title(fixture):
         f"bottom {TITLE_BAND_BOTTOM:.1f}; box top y={top:.1f}"
     )
 
+
+# The box top below which a drawn section's header badge overlaps the title.
+TITLE_BAND_OVERLAP_FLOOR = TITLE_BAND_BOTTOM + SECTION_HEADER_PROTRUSION
 
 _TITLE_TOGGLE_FIXTURES = [
     "topologies/rowmate_tb_side_entry_top_align.mmd",
