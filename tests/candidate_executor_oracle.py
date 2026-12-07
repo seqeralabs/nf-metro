@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 from nf_metro.candidate_executor import (
@@ -14,11 +15,12 @@ from nf_metro.candidate_executor import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ("15", "41", "72", "77")
 
 
-def main() -> None:
+def main(fixtures: list[str]) -> None:
     observations: dict[str, dict[str, str]] = {}
-    for fixture in (15, 41, 72, 77):
+    for fixture in fixtures or FIXTURES:
         path = ROOT / f"tests/fixtures/hash_seed_determinism/seed_{fixture}.mmd"
         result = execute_candidates(
             CandidateExecutionRequest(
@@ -27,7 +29,7 @@ def main() -> None:
                 limits=ExecutionLimits(1, 60.0, 90.0),
             )
         )
-        observations[str(fixture)] = {
+        observations[fixture] = {
             "status": result.baseline.status.value,
             "hash": hashlib.sha256(_attempt_to_bytes(result.baseline)).hexdigest(),
         }
@@ -35,4 +37,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

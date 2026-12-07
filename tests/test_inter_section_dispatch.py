@@ -35,24 +35,26 @@ _INTER_HANDLER_RAW_QUERY_LIMIT = 29
 _ROUTING_RAW_QUERY_LIMIT = 62
 
 
-def _route_corpus(
-    before_fixture: Callable[[str], None] | None = None,
-    until: Callable[[], bool] | None = None,
-) -> None:
-    """Lay out and route each corpus fixture in order, stopping early once
-    *until* holds."""
-    fixtures = sorted(
-        glob.glob(str(_ROOT / "examples/topologies/*.mmd"))
+def _corpus_fixtures() -> list[str]:
+    return sorted(
+        str(Path(path).relative_to(_ROOT))
+        for path in glob.glob(str(_ROOT / "examples/topologies/*.mmd"))
         + glob.glob(str(_ROOT / "examples/*.mmd"))
     )
-    for path in fixtures:
-        fixture = str(Path(path).relative_to(_ROOT))
-        if before_fixture is not None:
-            before_fixture(fixture)
-        graph = parse_metro_mermaid_file(Path(path))
-        compute_layout(graph)
-        route_edges(graph, station_offsets=compute_station_offsets(graph))
-        if until is not None and until():
+
+
+def _route_fixture(fixture: str) -> None:
+    graph = parse_metro_mermaid_file(_ROOT / fixture)
+    compute_layout(graph)
+    route_edges(graph, station_offsets=compute_station_offsets(graph))
+
+
+def _route_corpus(until: Callable[[], bool]) -> None:
+    """Lay out and route each corpus fixture in order, stopping once *until*
+    holds."""
+    for fixture in _corpus_fixtures():
+        _route_fixture(fixture)
+        if until():
             return
 
 
@@ -548,19 +550,19 @@ def test_corpus_keeps_rules_reachable(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(H, "_match_inter_section_rule", recording)
 
-    _route_corpus(until=lambda: all(counts[name] for name in _CORPUS_COVERED))
+    _route_corpus(lambda: all(counts[name] for name in _CORPUS_COVERED))
 
     missing = sorted(name for name in _CORPUS_COVERED if counts[name] == 0)
     assert not missing, f"rules no longer reachable via the corpus: {missing}"
 
 
+@pytest.mark.parametrize("fixture", _corpus_fixtures())
 def test_corpus_inter_section_predicates_are_pairwise_disjoint(
-    monkeypatch: pytest.MonkeyPatch,
+    fixture: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    overlaps: set[tuple[str, tuple[str, str, str], tuple[str, ...]]] = set()
-    predicate_errors: set[tuple[str, tuple[str, str, str], str, str]] = set()
+    overlaps: set[tuple[tuple[str, str, str], tuple[str, ...]]] = set()
+    predicate_errors: set[tuple[tuple[str, str, str], str, str]] = set()
     original = H._match_inter_section_rule
-    current_fixture = ""
 
     def recording(f: H._InterFacts) -> H._Rule | None:
         matches: list[str] = []
@@ -571,7 +573,6 @@ def test_corpus_inter_section_predicates_are_pairwise_disjoint(
             except (AssertionError, ValueError) as error:
                 predicate_errors.add(
                     (
-                        current_fixture,
                         (f.edge.source, f.edge.target, f.edge.line_id),
                         rule.name,
                         type(error).__name__,
@@ -580,7 +581,6 @@ def test_corpus_inter_section_predicates_are_pairwise_disjoint(
         if len(matches) > 1:
             overlaps.add(
                 (
-                    current_fixture,
                     (f.edge.source, f.edge.target, f.edge.line_id),
                     tuple(matches),
                 )
@@ -588,23 +588,18 @@ def test_corpus_inter_section_predicates_are_pairwise_disjoint(
         return original(f)
 
     monkeypatch.setattr(H, "_match_inter_section_rule", recording)
-
-    def set_current_fixture(fixture: str) -> None:
-        nonlocal current_fixture
-        current_fixture = fixture
-
-    _route_corpus(set_current_fixture)
+    _route_fixture(fixture)
 
     failures = [
         "predicate errors:",
         *(
             f"{fixture}: {edge}: {rule}: {error}"
-            for fixture, edge, rule, error in sorted(predicate_errors)
+            for edge, rule, error in sorted(predicate_errors)
         ),
         "predicate overlaps:",
         *(
             f"{fixture}: {edge}: {', '.join(matches)}"
-            for fixture, edge, matches in sorted(overlaps)
+            for edge, matches in sorted(overlaps)
         ),
     ]
     assert not predicate_errors and not overlaps, "\n".join(failures)

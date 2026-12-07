@@ -250,16 +250,20 @@ def test_fold_error_reads_the_typed_caller_threshold() -> None:
     assert "fold_threshold=5" in str(error)
 
 
-def test_every_effective_corpus_commitment_has_valid_provenance() -> None:
-    for path in sorted(EXAMPLES.rglob("*.mmd")):
-        graph = parse_metro_mermaid(path.read_text())
-        graph.layout_provenance.validate_complete(graph)
-        if graph.route_topology is not None:
-            assert list(graph.layout_provenance.connector_sides) == [
-                ConnectorEndpointKey(connector.id, role)
-                for connector in graph.route_topology.connectors
-                for role in ConnectorEndpointRole
-            ]
+@pytest.mark.parametrize(
+    "path",
+    sorted(EXAMPLES.rglob("*.mmd")),
+    ids=lambda path: path.relative_to(EXAMPLES).as_posix(),
+)
+def test_every_effective_corpus_commitment_has_valid_provenance(path: Path) -> None:
+    graph = parse_metro_mermaid(path.read_text())
+    graph.layout_provenance.validate_complete(graph)
+    if graph.route_topology is not None:
+        assert list(graph.layout_provenance.connector_sides) == [
+            ConnectorEndpointKey(connector.id, role)
+            for connector in graph.route_topology.connectors
+            for role in ConnectorEndpointRole
+        ]
 
 
 def test_legacy_provenance_fields_are_absent() -> None:

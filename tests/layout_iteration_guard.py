@@ -174,6 +174,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 SOURCE_ROOT = Path(__file__).resolve().parent.parent / "src" / "nf_metro"
@@ -339,6 +340,14 @@ class Func:
     def site(self) -> str:
         return f"{self.module}:{self.qualname}"
 
+    @cached_property
+    def own_nodes(self) -> tuple[ast.AST, ...]:
+        return tuple(_own_nodes(self.node))
+
+    @cached_property
+    def calls(self) -> tuple[ast.Call, ...]:
+        return tuple(n for n in self.own_nodes if isinstance(n, ast.Call))
+
 
 @dataclass
 class Registry:
@@ -500,7 +509,7 @@ def is_checker(func: Func) -> bool:
 
 
 def _calls(func: Func) -> list[ast.Call]:
-    return [n for n in _own_nodes(func.node) if isinstance(n, ast.Call)]
+    return list(func.calls)
 
 
 def _first_arg_name(call: ast.Call) -> str | None:
@@ -522,7 +531,7 @@ def _local_names(func: Func) -> set[str]:
 
 
 def _table_statement_calls(func: Func) -> Iterator[ast.Call]:
-    for stmt in _own_nodes(func.node):
+    for stmt in func.own_nodes:
         if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
             yield stmt.value
 
@@ -733,7 +742,7 @@ def _scratch_names(func: Func) -> dict[str, str]:
     """Names bound in *func*'s own body to a scratch copy, with the copy kind.
     A name rebuilt from a scratch name by another copy keeps its kind."""
     scratch: dict[str, str] = {}
-    assigns = [n for n in _own_nodes(func.node) if isinstance(n, ast.Assign)]
+    assigns = [n for n in func.own_nodes if isinstance(n, ast.Assign)]
     changed = True
     while changed:
         changed = False
@@ -883,7 +892,7 @@ def _iterates_literal_alternatives(loop: ast.stmt) -> bool:
 
 
 def _result_consumed(func: Func, call: ast.Call) -> bool:
-    for node in _own_nodes(func.node):
+    for node in func.own_nodes:
         if isinstance(node, ast.Expr) and node.value is call:
             return False
     return True
@@ -918,7 +927,7 @@ def _paths(func: Func) -> dict[int, Path_]:
 def _returned_calls(func: Func) -> set[int]:
     return {
         id(sub)
-        for node in _own_nodes(func.node)
+        for node in func.own_nodes
         if isinstance(node, ast.Return) and node.value is not None
         for sub in ast.walk(node.value)
         if isinstance(sub, ast.Call)
@@ -1018,7 +1027,7 @@ class _Scanner:
                 return
 
     def retry_loops(self, func: Func) -> None:
-        for loop in (n for n in _own_nodes(func.node) if isinstance(n, _LOOPS)):
+        for loop in (n for n in func.own_nodes if isinstance(n, _LOOPS)):
             tainted = (
                 _while_taint(loop) if isinstance(loop, ast.While) else _for_taint(loop)  # type: ignore[arg-type]
             )
