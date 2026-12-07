@@ -21,6 +21,7 @@ from __future__ import annotations
 import copy
 import functools
 import importlib
+import inspect
 import warnings
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -154,6 +155,7 @@ _CACHES: list[Callable[[], None]] = []
 def per_map_cache(fn: F | None = None, *, copy_result: bool = True) -> Any:
     """Memoise *fn* on its arguments until the corpus sweep moves to the next map.
 
+    Calls that bind the same arguments, defaults included, share an entry.
     Each call returns a deep copy, so a check that mutates what it is given
     cannot leak into the next check. ``copy_result=False`` hands out the
     memoised value itself, for results its readers only inspect.
@@ -161,10 +163,21 @@ def per_map_cache(fn: F | None = None, *, copy_result: bool = True) -> Any:
 
     def decorate(fn: F) -> F:
         cache: dict[Any, Any] = {}
+        signature = inspect.signature(fn)
+        var_keyword = {
+            name
+            for name, parameter in signature.parameters.items()
+            if parameter.kind is inspect.Parameter.VAR_KEYWORD
+        }
 
         @functools.wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
-            key = (args, tuple(sorted(kwargs.items())))
+            bound = signature.bind(*args, **kwargs)
+            bound.apply_defaults()
+            key = tuple(
+                (name, tuple(sorted(value.items())) if name in var_keyword else value)
+                for name, value in bound.arguments.items()
+            )
             if key not in cache:
                 cache[key] = fn(*args, **kwargs)
             return copy.deepcopy(cache[key]) if copy_result else cache[key]

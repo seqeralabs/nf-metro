@@ -151,3 +151,31 @@ def test_per_map_caches_are_cleared_between_maps() -> None:
     run_checks(MAP_A)
     run_checks(MAP_A)
     assert calls == [MAP_A, MAP_A]
+
+
+def test_calls_binding_the_same_arguments_share_a_cache_entry() -> None:
+    calls: list[int | None] = []
+
+    @per_map_cache
+    def width(path: Path, columns: int | None = None) -> int | None:
+        calls.append(columns)
+        return columns
+
+    width(MAP_A)
+    width(MAP_A, None)
+    width(MAP_A, columns=None)
+    width(MAP_A, 15)
+    assert calls == [None, 15]
+
+
+def test_keyword_arguments_key_a_cache_entry_in_any_order() -> None:
+    calls: list[dict[str, object]] = []
+
+    @per_map_cache
+    def laid_out(path: Path, **options: object) -> None:
+        calls.append(options)
+
+    laid_out(MAP_A, validate=True, center_ports=False)
+    laid_out(MAP_A, center_ports=False, validate=True)
+    laid_out(MAP_A)
+    assert calls == [{"validate": True, "center_ports": False}, {}]
