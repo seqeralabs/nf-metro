@@ -13,7 +13,7 @@ from nf_metro.layout.routing.common import (
     SourceTurnout,
     segment_direction,
 )
-from nf_metro.layout.routing.corners import desired_curve_radii, flatten_cubic
+from nf_metro.layout.routing.corners import flatten_cubic
 
 Point = tuple[float, float]
 
@@ -72,9 +72,7 @@ def _incoming_x_sign(incoming: Direction) -> float:
 def materialize_source_turnout_paths(
     routes: Sequence[RoutedPath],
     polylines: Sequence[Sequence[Point]],
-    *,
-    default_radius: float,
-) -> tuple[list[list[Point]], list[list[float] | None], list[int]]:
+) -> tuple[list[list[Point]], list[int]]:
     """Materialize every source turn and its terminal incoming tangent."""
     if len(routes) != len(polylines):
         raise ValueError("routes and polylines must be aligned")
@@ -128,28 +126,20 @@ def materialize_source_turnout_paths(
     for incoming_index, tangent in terminal_tangents.items():
         materialized[incoming_index][-1] = tangent
 
-    radii: list[list[float] | None] = []
     shifts: list[int] = []
     for index, route in enumerate(routes):
-        points, route_radii, shift = materialize_source_turnout(
-            materialized[index],
-            route.curve_radii,
-            route.source_turnout,
-            default_radius=default_radius,
+        points, shift = materialize_source_turnout(
+            materialized[index], route.source_turnout
         )
         materialized[index] = points
-        radii.append(route_radii)
         shifts.append(shift)
-    return materialized, radii, shifts
+    return materialized, shifts
 
 
 def materialize_source_turnout(
     points: Sequence[Point],
-    curve_radii: Sequence[float] | None,
     turnout: SourceTurnout | None,
-    *,
-    default_radius: float,
-) -> tuple[list[Point], list[float] | None, int]:
+) -> tuple[list[Point], int]:
     """Apply one frozen cross-member source curve to a separately rendered
     member's drawable geometry.
 
@@ -158,7 +148,7 @@ def materialize_source_turnout(
     """
     materialized = list(points)
     if turnout is None:
-        return materialized, None if curve_radii is None else list(curve_radii), 0
+        return materialized, 0
     if not materialized:
         raise SettledRouteValidationError(
             "source turnout corner is outside its drawable path"
@@ -181,13 +171,4 @@ def materialize_source_turnout(
         raise SettledRouteValidationError(
             "source turnout directions disagree with drawable geometry"
         )
-
-    desired = desired_curve_radii(materialized, default_radius=default_radius)
-    if curve_radii is not None:
-        if 1 + len(curve_radii) > len(desired):
-            raise SettledRouteValidationError(
-                "source turnout leaves fewer corners than the route declares radii"
-            )
-        desired[1 : 1 + len(curve_radii)] = curve_radii
-    desired[0] = turnout.radius
-    return materialized, desired, 1
+    return materialized, 1

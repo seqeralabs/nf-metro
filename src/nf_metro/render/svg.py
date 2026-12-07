@@ -125,11 +125,11 @@ from nf_metro.layout.routing import (
 from nf_metro.layout.routing.convergences import ConvergenceInvariantError
 from nf_metro.layout.routing.corners import (
     corner_arc_controls,
+    corner_radii,
     cubic_point,
     cubic_tangent,
     curve_tangents,
     flatten_cubic,
-    padded_curve_radii,
     resolve_curve_radii,
 )
 from nf_metro.layout.routing.corridor_cohort_integration import (
@@ -2866,19 +2866,12 @@ def _build_render_plan_scaled(
     # it needs this projection to land on the geometry the canvas encloses.
     settlement_translations = settled.settlement.coordinate_translations
     radius = active_curve_radius()
-    route_polylines, materialized_radii, route_segment_shifts = (
-        materialize_source_turnout_paths(
-            routes,
-            route_polylines,
-            default_radius=radius,
-        )
+    route_polylines, route_segment_shifts = materialize_source_turnout_paths(
+        routes, route_polylines
     )
-    # Every corner carries its radius, so drawing the plan later, outside this
-    # map's metrics, bends each corner exactly as it was laid out.
-    route_curve_radii: list[list[float] | None] = [
-        padded_curve_radii(list(points), radii, radius)
-        for points, radii in zip(route_polylines, materialized_radii, strict=True)
-    ]
+    route_curve_radii = corner_radii(
+        route_polylines, [route.line_id for route in routes], radius, offset_step
+    )
     line_priority = {line_id: index for index, line_id in enumerate(graph.lines)}
     edge_routes = sorted(
         routes, key=lambda route: -line_priority.get(route.line_id, -1)

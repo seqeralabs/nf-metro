@@ -91,9 +91,11 @@ from nf_metro.layout.constants import (
     DIAGONAL_RUN,
     EDGE_TO_BUNDLE_CLEARANCE,
     TITLE_BAND_BOTTOM,
+    graph_offset_step,
 )
 from nf_metro.layout.geometry import lanes_run_along_x, spans_share_corridor
 from nf_metro.layout.pass_metrics import active_curve_radius, graph_radius_context
+from nf_metro.layout.routing.corners import corner_radii
 from nf_metro.layout.title_band import standalone_logo_bottom, title_band_lift
 from nf_metro.parser.model import PortSide
 from nf_metro.render.bridges import BridgeInvariantError
@@ -189,7 +191,6 @@ class _Working:
         self.sections: dict[str, Any] = dict(graph.sections.items())
         self.ports: dict[str, Any] = dict(graph.ports.items())
         self.polylines = [list(points) for points in plan.route_polylines]
-        self.radii: list[Any] = list(plan.route_curve_radii)
         self.legend_xy: Point = (plan.legend_x, plan.legend_y)
         self.legend_wh: Point = (plan.legend_w, plan.legend_h)
         self.logo_xy: Point = (plan.logo_x, plan.logo_y)
@@ -228,9 +229,6 @@ class _Working:
         )
 
     def set_polyline(self, index: int, points: Sequence[Point]) -> None:
-        if len(points) != len(self.polylines[index]):
-            radius = active_curve_radius()
-            self.radii[index] = tuple(radius for _ in range(max(len(points) - 2, 0)))
         self.polylines[index] = list(points)
 
     def move_route_ends(self, node_id: str, dx: float, dy: float) -> None:
@@ -862,16 +860,11 @@ class _Working:
         current = lane_order(self.polylines, members)
         report.applied_or_drifted(edit, current != edit.before)
         lanes = [
-            (
-                self.polylines[members[line]],
-                self.radii[members[line]],
-                self.lane[members[line]],
-            )
+            (self.polylines[members[line]], self.lane[members[line]])
             for line in current
         ]
-        for line, (points, radii, lane) in zip(edit.after, lanes, strict=True):
+        for line, (points, lane) in zip(edit.after, lanes, strict=True):
             self.polylines[members[line]] = list(points)
-            self.radii[members[line]] = radii
             self.lane[members[line]] = lane
         self.reordered.update(members.values())
 
@@ -1280,10 +1273,6 @@ class _Working:
                 fixed = [i for i in lanes if i not in moved]
                 self.rebuild_bundle(lanes, fixed[0] if fixed else None)
         self.align_fans(changed, bases)
-        for members in self.plan.bundles.values():
-            lanes = list(members.values())
-            if moved.intersection(lanes):
-                self.nest_corners(lanes)
         graph: Any = self.plan.graph
         visible = [
             (sid, (st.x, st.y))
@@ -1378,33 +1367,6 @@ class _Working:
                     for j, a in zip(unit, aligned, strict=True):
                         assert a is not None
                         self.set_polyline(j, a)
-
-    def nest_corners(self, lanes: list[int]) -> None:
-        """Give a bundle's lanes concentric corners.
-
-        At each corner the innermost lane takes the base radius and every
-        other lane adds its distance from it, so the lanes keep their spacing
-        round the bend instead of pinching or gapping.
-        """
-        shapes = [self.polylines[i] for i in lanes]
-        if len({len(p) for p in shapes}) != 1 or len(shapes[0]) < 3:
-            return
-        base = active_curve_radius()
-        radii: list[list[float]] = [[] for _ in lanes]
-        for k in range(1, len(shapes[0]) - 1):
-            ref = shapes[0]
-            u = (ref[k][0] - ref[k - 1][0], ref[k][1] - ref[k - 1][1])
-            v = (ref[k + 1][0] - ref[k][0], ref[k + 1][1] - ref[k][1])
-            length = math.hypot(*u) or 1.0
-            turn = u[0] * v[1] - u[1] * v[0]
-            side = 1.0 if turn > 0 else -1.0
-            inward = (-u[1] / length * side, u[0] / length * side)
-            depth = [inward[0] * p[k][0] + inward[1] * p[k][1] for p in shapes]
-            deepest = max(depth)
-            for lane_radii, d in zip(radii, depth, strict=True):
-                lane_radii.append(base + deepest - d)
-        for i, lane_radii in zip(lanes, radii, strict=True):
-            self.radii[i] = tuple(lane_radii)
 
     def rebuild_bundle(self, lanes: list[int], reference: int | None) -> None:
         """Redraw a bundle's lanes as parallel offsets of one lane.
@@ -2175,7 +2137,12 @@ def _apply(
     if overrides := work.legend_overrides():
         graph = with_fields(graph, **overrides)
     polylines = tuple(tuple(points) for points in work.polylines)
-    radii = tuple(work.radii)
+    radii = corner_radii(
+        polylines,
+        [route.line_id for route in plan.routes],
+        active_curve_radius(),
+        graph_offset_step(graph, plan.theme.line_width),
+    )
     window = _window(plan, work)
     origin = (round_coord(window.x), round_coord(window.y))
     svg_width = math.ceil(window.x + window.w - origin[0])

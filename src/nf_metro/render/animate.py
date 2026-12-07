@@ -20,11 +20,13 @@ from typing import NamedTuple
 
 import drawsvg as draw
 
+from nf_metro.layout.constants import graph_offset_step
 from nf_metro.layout.pass_metrics import active_curve_radius
 from nf_metro.layout.routing import RoutedPath
 from nf_metro.layout.routing.common import apply_route_offsets, point_on_polyline
 from nf_metro.layout.routing.corners import (
     corner_arc_controls,
+    corner_radii,
     curve_tangents,
     resolve_curve_radii,
 )
@@ -343,10 +345,14 @@ def build_animation_timeline(
     if curve_radius is None:
         curve_radius = active_curve_radius()
     if route_polylines is None or route_curve_radii is None:
-        route_polylines, route_curve_radii, _ = materialize_source_turnout_paths(
-            routes,
-            [apply_route_offsets(route, station_offsets) for route in routes],
-            default_radius=curve_radius,
+        route_polylines, _ = materialize_source_turnout_paths(
+            routes, [apply_route_offsets(route, station_offsets) for route in routes]
+        )
+        route_curve_radii = corner_radii(
+            route_polylines,
+            [route.line_id for route in routes],
+            curve_radius,
+            graph_offset_step(graph, theme.line_width),
         )
     lines = _plan_lines(graph, routes, route_polylines, route_curve_radii, curve_radius)
     geometry: dict[tuple[str, tuple[tuple[str, str], ...]], list[_MotionPath]] = {}

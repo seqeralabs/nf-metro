@@ -23,6 +23,7 @@ is NEVER variable beyond the line's position within the bundle.
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from typing import NamedTuple
 
@@ -241,6 +242,135 @@ def resolve_curve_radii(
         )
         for corner_idx in range(n_corners)
     ]
+
+
+_HEADING_TOLERANCE = 0.26
+
+Point = tuple[float, float]
+_Turn = tuple[tuple[int, int], tuple[int, int]]
+
+
+def _heading(a: Point, b: Point) -> tuple[int, int]:
+    def sign(v: float) -> int:
+        return (v > _HEADING_TOLERANCE) - (v < -_HEADING_TOLERANCE)
+
+    return sign(b[0] - a[0]), sign(b[1] - a[1])
+
+
+class _Groups:
+    """Union-find over the corners of one turn."""
+
+    def __init__(self, n: int) -> None:
+        self.parent = list(range(n))
+
+    def find(self, i: int) -> int:
+        while self.parent[i] != i:
+            self.parent[i] = self.parent[self.parent[i]]
+            i = self.parent[i]
+        return i
+
+    def join(self, i: int, j: int) -> None:
+        self.parent[self.find(i)] = self.find(j)
+
+    def members(self) -> list[list[int]]:
+        groups: dict[int, list[int]] = defaultdict(list)
+        for i in range(len(self.parent)):
+            groups[self.find(i)].append(i)
+        return list(groups.values())
+
+
+def _alongside(
+    a: tuple[Point, Point, Point], b: tuple[Point, Point, Point], turn: _Turn
+) -> bool:
+    """Whether two right-angle corners of one turn translate wholesale with
+    every leg longer than half their lane gap, so they run as lanes."""
+    h_in, h_out = turn
+    if h_in[0] * h_out[0] + h_in[1] * h_out[1] or 0 not in h_in or 0 not in h_out:
+        return False
+    if not wholesale_corner_translation(a[1], b[1], h_in, h_out):
+        return False
+    half_gap = abs(a[1][0] - b[1][0]) / 2
+    return all(
+        math.dist(c[0], c[1]) > half_gap and math.dist(c[1], c[2]) > half_gap
+        for c in (a, b)
+    )
+
+
+def corner_radii(
+    polylines: Sequence[Sequence[Point]],
+    line_ids: Sequence[str],
+    base: float,
+    pitch: float,
+) -> tuple[tuple[float, ...], ...]:
+    """The drawn radius of every interior vertex of every polyline.
+
+    Corners that turn the same way nest when they sit within one and a half
+    *pitch* of a neighbour, or, for a corner with no such neighbour, when the
+    two turn a right angle as wholesale-translated lanes. In a nest the
+    innermost corner takes *base* and each corner further out adds one *pitch*
+    per lane: one lane per step, or at a right angle the lanes its legs sit
+    out, so lanes spread wider than *pitch* stay concentric. A vertex that
+    does not turn keeps *base*. Each route's radii are clamped to its leg
+    lengths by :func:`resolve_curve_radii`, and every corner one line turns at
+    a shared vertex draws the same radius, so its routes trace one stroke.
+    """
+    corners: dict[_Turn, list[tuple[int, int]]] = defaultdict(list)
+    for r, pts in enumerate(polylines):
+        for v in range(1, len(pts) - 1):
+            h_in, h_out = _heading(pts[v - 1], pts[v]), _heading(pts[v], pts[v + 1])
+            if h_in != h_out and (0, 0) not in (h_in, h_out):
+                corners[h_in, h_out].append((r, v))
+    desired = [[base] * max(len(pts) - 2, 0) for pts in polylines]
+    reach = 1.5 * pitch
+    for turn, members in corners.items():
+        (ix, iy), (ox, oy) = turn
+        n_in, n_out = math.hypot(ix, iy), math.hypot(ox, oy)
+        inward = (ox / n_out - ix / n_in, oy / n_out - iy / n_in)
+        right_angle = not ix * ox + iy * oy
+        at = [polylines[r][v] for r, v in members]
+        depth = [round(p[0] * inward[0] + p[1] * inward[1], 1) for p in at]
+        nest = _Groups(len(members))
+        order = sorted(range(len(members)), key=lambda i: at[i][0])
+        lone = set(range(len(members)))
+        for pos, i in enumerate(order):
+            for j in order[pos + 1 :]:
+                if at[j][0] - at[i][0] > reach:
+                    break
+                if abs(at[j][1] - at[i][1]) <= reach:
+                    nest.join(i, j)
+                    lone -= {i, j}
+        corner = [tuple(polylines[r][v - 1 : v + 2]) for r, v in members]
+        for i in lone:
+            for j in range(len(members)):
+                if i != j and _alongside(corner[i], corner[j], turn):  # type: ignore[arg-type]
+                    nest.join(i, j)
+        for group in nest.members():
+            steps = sorted({depth[i] for i in group}, reverse=True)
+            out = {steps[0]: 0}
+            for inner, outer in zip(steps, steps[1:]):
+                lanes = round((inner - outer) / 2 / pitch) if right_angle else 1
+                out[outer] = out[inner] + max(1, lanes)
+            for i in group:
+                r, v = members[i]
+                desired[r][v - 1] = base + pitch * out[depth[i]]
+    shared: dict[tuple[str, int, int], list[tuple[int, int]]] = defaultdict(list)
+    for members in corners.values():
+        for r, v in members:
+            x, y = polylines[r][v]
+            shared[line_ids[r], round(x), round(y)].append((r, v - 1))
+    for at_vertex in shared.values():
+        widest = max(desired[r][k] for r, k in at_vertex)
+        for r, k in at_vertex:
+            desired[r][k] = widest
+    radii = [
+        resolve_curve_radii(list(pts), radii, base)
+        for pts, radii in zip(polylines, desired, strict=True)
+    ]
+    for at_vertex in shared.values():
+        drawn = min(radii[r][k] for r, k in at_vertex)
+        for r, k in at_vertex:
+            radii[r][k] = drawn
+    return tuple(tuple(route) for route in radii)
 
 
 def desired_curve_radii(
