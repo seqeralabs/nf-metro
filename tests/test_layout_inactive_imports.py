@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import ast
-import importlib
 import importlib.util
 import pkgutil
 from pathlib import Path
+
+import pytest
 
 import nf_metro
 import nf_metro.layout.inactive as inactive
@@ -41,9 +42,9 @@ def test_inactive_modules_exist() -> None:
     assert f"{INACTIVE}.candidate_executor" in _inactive_module_names()
 
 
-def test_every_inactive_module_imports() -> None:
-    for name in _inactive_module_names():
-        importlib.import_module(name)
+@pytest.mark.parametrize("name", _inactive_module_names())
+def test_inactive_module_imports(name: str) -> None:
+    importlib.import_module(name)
 
 
 def test_live_modules_do_not_import_inactive() -> None:
