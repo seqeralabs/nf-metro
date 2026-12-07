@@ -220,8 +220,6 @@ PHANTOM_MULTILINE_GATES = [
     "tb_handlers.py::if not (::#2",
     "tb_handlers.py::if not (::#3",
     "tb_handlers.py::if not (::#4",
-    "corners.py::if i > 1:::#1",  # single-line ``if`` with multi-line ternary body
-    "corners.py::if i < len(points) - 2:::#1",
     "common.py::for edge in graph.edges:::#1",  # exit through unevaluated annotation
     "context.py::if (::#1",  # multi-line ``and``/``or`` conditions
     "context.py::if (::#2",

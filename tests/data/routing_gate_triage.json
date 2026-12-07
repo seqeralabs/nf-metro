@@ -467,10 +467,6 @@
     "note": "_co_row_feeder's inter-section check, mirroring _route_classified_edge's classify_inter_section_family. A port-or-junction to port-or-junction candidate member is a route-system member whose frozen family the preceding member check already declines, so this arm is reached only when no route-system execution is published. No swept fixture, 8,000-map corpus map or option-fuzz job reaches it.",
     "status": "defensive"
   },
-  "corners.py::if corner_idx < 0 or corner_idx >= n_corners:::#1": {
-    "note": "Bounds check for resolve_curve_radius_at. Production callers use indices from range(n_corners) or recorded corner buckets, so an invalid index requires a caller-contract violation and is covered as an error case by the corner unit tests.",
-    "status": "defensive"
-  },
   "exit_turns.py::if abs(turn_delta) <= COORD_TOLERANCE:::#2": {
     "note": "_plain_l_shape_turn_requirement's flat-hop guard, which both its callers exclude: _standard_l_shape_turn_requirement returns its own missing-source-turn for a flat delta before delegating, and the cell-mate gap drop only classifies when the target section sits one grid row below the source (_bypass_route_kind requires tgt_row == src_row + 1), which puts the two ports on different rows. The duplicated guard therefore never fires.",
     "status": "defensive"
@@ -655,6 +651,10 @@
     "note": "BOTTOM_EXIT_RIGHT_LANDINGS is selected only when every target is a RIGHT entry. The non-RIGHT arm is a defensive check that the frozen target still satisfies that contract.",
     "status": "defensive"
   },
+  "normalize.py::if (::#4": {
+    "note": "A secondary lane declines to move when it faces no pinned obstacle but the obstacle it would step around already holds a fixed segment, so stepping cannot separate them. Every corpus crowding either pins its obstacle or leaves the obstacle's segments free, so the skip has no fixture; it needs a topology where a non-primary lane meets a fixed-segment obstacle.",
+    "status": "needs-review"
+  },
   "tb_handlers.py::if abs(diag_start - sp) <= abs(last_blocker - sp):::#1": {
     "note": "Entry-runway trunk-row non-consumer bypass (#1293). Descent-clips-blocker fall-through: the join-biased diagonal cannot start past the furthest target-row non-consumer (a blocker within diagonal_run+tgt_min of the target). Corpus blockers sit far enough forward; defensive.",
     "status": "defensive"
@@ -691,10 +691,6 @@
     "note": "Lookup guard on ctx.fork_targets ids, which are collected from graph edges and therefore always resolve in graph.stations; a missing sibling is only possible for a hand-built context whose fork map names stations the graph does not carry.",
     "status": "defensive"
   },
-  "member_geometry.py::for mismatch in _owned_corner_radius_mismatches(route, plan, radius_index):::#1": {
-    "note": "validate_member_geometry_emission raises on the first owned corner radius drawn off its frozen plan. The loop body is the raise, so it is entered only when _owned_corner_radius_mismatches yields, which no corpus render does for the reason given at that helper's own radius gates.",
-    "status": "defensive"
-  },
   "member_geometry.py::and assignment.run_direction in {Direction.R, Direction.L}::#1": {
     "note": "A replannable same-destination peel-off is sourced from a horizontal trunk assignment. Non-horizontal run directions belong to other exit-turn families and are defensively excluded.",
     "status": "defensive"
@@ -727,14 +723,6 @@
     "note": "Operand arm of the replannable-membership contract: production exit-turn memberships carry assignments; missing assignments are malformed plan state exercised by contract tests.",
     "status": "defensive"
   },
-  "member_geometry.py::if (::#5": {
-    "note": "Runway re-check inside _restore_clear_planned_landing_radii: the restore is declined when resolve_curve_radius_at says the member's points cannot carry the full radius after all. Both arms are un-exercised because control never reaches the statement -- the radius operand two lines above always short-circuits, as its own entry records with the 2294-member measurement. Either arm needs the same missing shape: a shrunken landing corner on a settled multi-line exit turn.",
-    "status": "needs-review"
-  },
-  "member_geometry.py::if abs(actual_radius - expected_radius) > COORD_TOLERANCE_FINE:::#1": {
-    "note": "Final member-plan validation aborts when a plan-owned channel corner disagrees with its recorded concentric inputs. Valid production geometry derives that radius from the same inputs; both failure flanks are exercised by test_member_geometry_validator_rejects_changed_flanking_radius.",
-    "status": "defensive"
-  },
   "member_geometry.py::if abs(channel.x - target) <= COORD_TOLERANCE:::#1": {
     "note": "_align_same_line_channels' re-seat arm. Its one fixture (genomeassembly_organellar) still reaches the gate but now finds the channel already on its carrier's claim coordinate, so the reseat is skipped. Bisecting the range shows 0f58d60c -- ranking member channels over a gap's whole population -- is what makes the claim and the channel coincide on arrival, not the bundle-pitch packing. Reachable; the frozen render corpus means no fixture was authored.",
     "status": "needs-review"
@@ -742,14 +730,6 @@
   "member_geometry.py::if abs(coordinate - claim.coordinate) > COORD_TOLERANCE:::#1": {
     "note": "The rejection inside feasible()'s same-line-carrier clause. Unreached for the same reason as its enclosing gate `if item.candidate.route.line_id in claim.line_ids and (:::#1`. Reachable.",
     "status": "needs-review"
-  },
-  "member_geometry.py::if abs(radii[radius_index] - planned_radius) > COORD_TOLERANCE_FINE:::#1": {
-    "note": "The same validator's radius-value flank: an owned corner, one of whose adjacent segment ranks is in plan.owned_segment_ranks, whose emitted radius differs from the planned one. Route-system-owned segment boundaries are exactly what the normalize and settlement passes are barred from re-sizing (route_system_owns_segment_boundary gates every one of them), so an owned corner reaches emission carrying the radius planning gave it. The raise fires only if a pass mutates owned geometry.",
-    "status": "defensive"
-  },
-  "member_geometry.py::if actual_offset != expected_offset or actual_base != expected_base:::#1": {
-    "note": "The same validator's concentric-inputs flank: the offset/base pair recorded for an owned corner's two segment ranks must still match the plan's. fresh_member_route copies both maps wholesale and only record_concentric_corner rewrites them, which the same ownership bar keeps off owned boundaries. Distinct from the radius-value raise above in that a pass could in principle re-record the inputs and still land on the planned radius; both are construction-bug guards.",
-    "status": "defensive"
   },
   "member_geometry.py::if any(::#2": {
     "note": "A continuing source trunk is accepted only when its first runway can hold the largest concentric turnout. Resolver spacing guarantees this; the short-runway rejection is covered by focused turnout tests.",
@@ -773,10 +753,6 @@
   },
   "member_geometry.py::if ctx.exit_turns is not None:::#1": {
     "note": "Production planning installs exit-turn execution before member settlement. The null arm supports isolated helper construction and cannot own replannable turns.",
-    "status": "defensive"
-  },
-  "member_geometry.py::if edge is None or family_id is None:::#2": {
-    "note": "Semantic-corner templates are applied only to emitted routes registered in both the edge and family indexes. Missing either index entry is an incomplete observer contract.",
     "status": "defensive"
   },
   "member_geometry.py::if horizontal_siblings and not continuing:::#1": {
@@ -815,29 +791,9 @@
     "note": "A valid short same-destination cohort can be blocked by another route or reserved channel, causing proposal feasibility to reject the cohort atomically. The current corpus has no blocker-shaped witness. Reachable; wants a minimal fixture whose unchanged render is visually reviewed.",
     "status": "needs-review"
   },
-  "member_geometry.py::if radius_index + 2 >= len(route.points):::#1": {
-    "note": "A frozen member corner with a published radius must retain all three defining points. Production plans emit complete paths; test_member_geometry_validator_attributes_missing_corner_points exercises the attributed failure for malformed emitted geometry.",
-    "status": "defensive"
-  },
-  "member_geometry.py::if radius_index >= len(radii):::#1": {
-    "note": "Every radius flanking a frozen plan-owned channel must survive emission. Production materialises the plan's complete radius tuple; test_member_geometry_validator_attributes_missing_flanking_radius exercises the attributed failure.",
-    "status": "defensive"
-  },
-  "member_geometry.py::if radius_index >= len(radii):::#2": {
-    "note": "Post-emission assertion in validate_member_geometry_emission: an owned corner index present in plan.curve_radii is missing from the emitted route's list. fresh_member_route copies plan.curve_radii element for element, or leaves both None, and no later pass shortens a route's radius list, so the two lists have equal length whenever the plan has radii at all. The raise is a construction-bug guard rather than a topology outcome.",
-    "status": "defensive"
-  },
-  "member_geometry.py::if resolved not in execution._semantic_corner_templates:::#1": {
-    "note": "Every emitted route is resolved from the same member execution that owns its semantic template. Missing lookup is an observer/emission mismatch guarded by member-plan tests.",
-    "status": "defensive"
-  },
   "member_geometry.py::membership is not None::#1": {
     "note": "Routes without exit-turn membership are a supported outcome of optional ownership refresh: proposal geometry is accepted without publishing settled-turn metadata. The render corpus currently exercises only owned members here. Reachable; wants a minimal fixture.",
     "status": "needs-review"
-  },
-  "member_geometry.py::or route.curve_radii is None::#1": {
-    "note": "Every materialized exit-turn plan reaching corner-cohort settlement carries its frozen radius tuple. A missing tuple denotes incomplete direct or corrupted plan state; the guard prevents the optional metadata from being indexed.",
-    "status": "defensive"
   },
   "normalize.py::elif above_ok:::#1": {
     "note": "Distinct-line dogleg move-up/skip branch: unreachable because the below branch is always taken (t.y == hit.y, below_ok true); covers both the move-up and the gap-too-tight continue.",
@@ -863,14 +819,6 @@
     "note": "_suboptimal_trunk_bands diagnostic loop: validate-only, not reached by the render-path coverage sweep (see the len(trunks)<2 note).",
     "status": "defensive"
   },
-  "normalize.py::if (::#1": {
-    "note": "The settled exit-turn radius mismatch raises only after construction or a later pass changes a recorded planned corner without updating its concentric inputs. Valid production derives both values together; test_gap_plan_validator_rejects_a_changed_corner_radius exercises both failure flanks.",
-    "status": "defensive"
-  },
-  "normalize.py::if (::#7": {
-    "note": "A secondary lane declines to move when it faces no pinned obstacle but the obstacle it would step around already holds a fixed segment, so stepping cannot separate them. Every corpus crowding either pins its obstacle or leaves the obstacle's segments free, so the skip has no fixture; it needs a topology where a non-primary lane meets a fixed-segment obstacle.",
-    "status": "needs-review"
-  },
   "normalize.py::if a_trunk is None or b_trunk is None:::#1": {
     "note": "A symmetric divergence is considered only for declared gap channels produced by a same-source branch opening. Those channels follow a horizontal opening run, so both opening trunks resolve; the missing-trunk arm defensively rejects a different route shape.",
     "status": "defensive"
@@ -893,10 +841,6 @@
   },
   "normalize.py::if abs(turn[1] - start[1]) > COORD_TOLERANCE or abs(dx) <= COORD_TOLERANCE:::#1": {
     "note": "The opening segment before a declared same-source divergence channel is a non-degenerate horizontal run by construction. The non-horizontal or zero-length arm defensively rejects a route shape that cannot provide a shared trunk endpoint.",
-    "status": "defensive"
-  },
-  "normalize.py::if allocated_offsets is None or allocated_bases is None:::#1": {
-    "note": "A validation-eligible settled exit turn must publish both offset and base tuples before emission. Missing either is an engine-contract violation exercised by test_gap_plan_radius_validator_rejects_incomplete_ownership.",
     "status": "defensive"
   },
   "normalize.py::if anchor_section_id is not None and anchor_side is not None:::#1": {
@@ -985,30 +929,6 @@
   },
   "normalize.py::if rep_x[a] != rep_x[b]:::#1": {
     "note": "The routing system assigns distinct x offsets to every line sharing a column gap, so two distinct lines in one gap-bundle corridor never share a representative x; the equal-rep_x tiebreak fall-through in _distinct_line_order is unreachable (exhaustive corpus scan confirms). Reclassified candidate-dead -> defensive (#762): corpus instrumentation across 128 fixtures confirms the un-exercised arm is never taken.",
-    "status": "defensive"
-  },
-  "normalize.py::if route.curve_radii is None or membership is None:::#1": {
-    "note": "A validation-eligible settled exit-turn route is emitted from its member plan with explicit radii and membership in the same exit-turn execution. Missing either reports incomplete engine ownership; both arms are exercised by test_gap_plan_radius_validator_rejects_incomplete_ownership.",
-    "status": "defensive"
-  },
-  "normalize.py::if route.curve_radii is None:::#1": {
-    "note": "Fan-opening channels are selected from a real horizontal-to-vertical turn, and production turn builders attach radius metadata to that shape. The None arm protects a synthetic or incomplete RoutedPath.",
-    "status": "defensive"
-  },
-  "normalize.py::if rp.curve_radii is None:::#1": {
-    "note": "curve_radii is always a concrete list for inter-section routes (every inter-section handler sets it); the None arm in _reseat_concentric_flanking is a belt-and-suspenders guard.",
-    "status": "defensive"
-  },
-  "normalize.py::if rp.curve_radii is None:::#2": {
-    "note": "curve_radii is always set for inter-section routes; the None arm in _restack_htrunk is a defensive guard.",
-    "status": "defensive"
-  },
-  "normalize.py::if rp.curve_radii is None:::#3": {
-    "note": "curve_radii is always set for inter-section routes; the None arm in _restack_channel is a defensive guard.",
-    "status": "defensive"
-  },
-  "normalize.py::if rp.curve_radii is not None:::#1": {
-    "note": "Truncating the tail in _land_feeder_on_run keeps curve_radii aligned with the shortened waypoint list when metadata is present. Hand-built routes may omit that metadata, so the field cannot be treated as always present (#1597).",
     "status": "defensive"
   },
   "normalize.py::if sg[0].sign_x != t.sign_x:::#1": {
@@ -1349,14 +1269,6 @@
   },
   "tb_handlers.py::if via.is_port or via.section_id != section.id:::#1": {
     "note": "A line enters a section once, through the bypass's own source port, which the previous gate already filters, and a chain link into an internal station starts inside the section; so the skip arm never fires. The pass arm is reached by `tests/test_flow_entry_bypass_crossings.py` (_SAME_LINE_CHAIN, _SINGLE_BYPASS, _TWO_COLUMN_CHAIN); the skip arm by no swept, test or generated map (0 of 8000).",
-    "status": "defensive"
-  },
-  "normalize.py::if reference is None:::#1": {
-    "note": "A coincident-turn bucket whose leg budgets leave no positive common radius keeps its radii. Every corpus bucket's budget leaves a positive radius, so the keep arm has no fixture; it guards same-line turns squeezed onto legs shorter than a neighbouring corner's radius.",
-    "status": "defensive"
-  },
-  "normalize.py::if reference is None or (reference < curve_radius and reference < floor_radius):::#1": {
-    "note": "_reanchor_concentric_corner_fans leaves a fan unraised when its leg budgets cannot seat the innermost lane at the curve radius or at its own current floor. Every corpus fan the pass reaches fits the curve radius, so the keep arm has no fixture; it guards fans on legs too short for their lane offsets.",
     "status": "defensive"
   },
   "inter_section_handlers.py::if trunk_edge is None:::#1": {
