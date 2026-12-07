@@ -83,7 +83,7 @@ CANONICAL_STAGE_ORDER: tuple[str, ...] = (
     "4.1", "4.2", "4.3", "4.4", "4.5", "4.6", "4.7", "4.8", "4.9", "4.10",
     "5.1", "5.2", "5.3", "5.4", "5.5",
     "6.1", "6.2", "6.3", "6.4", "6.6", "6.7", "6.8", "6.9", "6.10",
-    "6.11", "6.12", "6.12a", "6.12b", "6.12c",
+    "6.12", "6.12a", "6.12b", "6.12c",
     "6.13", "6.14", "6.15a", "6.15", "6.16", "6.17", "6.18a",
 )  # fmt: skip
 
@@ -248,18 +248,18 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
     "_placement_ref_y": PhaseFieldSpec(
         name="_placement_ref_y",
         writer_stage="6.1",
-        reader_stages=("6.1", "6.2", "6.11"),
+        reader_stages=("6.1", "6.2"),
         enforcement=FieldEnforcement.FALLBACK,
         why=(
-            "station Ys frozen by _snapshot_placement_refs before Stages 6.1/6.2 "
-            "(re-taken before 6.11); _ref_y reads it and falls back to the live Y "
+            "station Ys frozen by _snapshot_placement_refs before Stages 6.1/6.2; "
+            "_ref_y reads it and falls back to the live Y "
             "for any station the snapshot does not cover"
         ),
     ),
     "_placement_ref_bbox_top": PhaseFieldSpec(
         name="_placement_ref_bbox_top",
         writer_stage="6.1",
-        reader_stages=("6.1", "6.2", "6.11"),
+        reader_stages=("6.1", "6.2"),
         enforcement=FieldEnforcement.FALLBACK,
         why=(
             "section bbox tops frozen alongside _placement_ref_y; _ref_bbox_top "

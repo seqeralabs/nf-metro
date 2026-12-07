@@ -7092,111 +7092,6 @@ def test_disconnected_component_grid_rows_match_stack_order(fold):
 
 
 # ---------------------------------------------------------------------------
-# Sections with empty above-trunk bands but multiple movable siblings below
-# should auto-balance so the top band shrinks to one y_spacing
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("fixture", ["da_pipeline.mmd"])
-def test_section_top_band_filled(fixture):
-    """LR/RL sections with room for another above-trunk slot AND
-    multiple below-trunk movable siblings should fill the empty top
-    band, not leave it stranded.
-    """
-    y_spacing = 55.0
-    label_clearance = y_spacing / 2
-    graph = _layout(fixture, y_spacing=y_spacing)
-
-    for section in graph.sections.values():
-        if section.bbox_h <= 0 or section.direction not in ("LR", "RL"):
-            continue
-        bundle = _section_full_bundle(graph, section)
-        if not bundle:
-            continue
-        port_ids = set(section.entry_ports) | set(section.exit_ports)
-        cols: dict[float, list[str]] = defaultdict(list)
-        for sid in section.station_ids:
-            if sid in port_ids:
-                continue
-            st = graph.stations.get(sid)
-            if st is None or st.is_port or st.is_hidden or st.off_track:
-                continue
-            cols[round(st.x, 1)].append(sid)
-
-        trunk_y: float | None = None
-        for pid in section.entry_ports + section.exit_ports:
-            port = graph.ports.get(pid)
-            st = graph.stations.get(pid)
-            if port and st and port.side in (PortSide.LEFT, PortSide.RIGHT):
-                trunk_y = st.y
-                break
-        if trunk_y is None:
-            for sids in cols.values():
-                for s in sids:
-                    if set(graph.station_lines(s)) == bundle:
-                        trunk_y = graph.stations[s].y
-                        break
-                if trunk_y is not None:
-                    break
-        if trunk_y is None:
-            continue
-
-        all_internal = [s for sids in cols.values() for s in sids]
-        if not all_internal:
-            continue
-        top_y = min(graph.stations[s].y for s in all_internal)
-        top_band = top_y - section.bbox_y
-        if top_band <= y_spacing + _Y_TOL:
-            continue
-
-        movable_above = 0
-        movable_below_candidates: list[str] = []
-        for _x, sids in cols.items():
-            trunks_here = [s for s in sids if set(graph.station_lines(s)) == bundle]
-            if not trunks_here:
-                continue
-            for s in sids:
-                if s in trunks_here:
-                    continue
-                lines = set(graph.station_lines(s))
-                if not lines or not (lines < bundle):
-                    continue
-                y = graph.stations[s].y
-                if y < trunk_y - _Y_TOL:
-                    movable_above += 1
-                elif y > trunk_y + _Y_TOL:
-                    movable_below_candidates.append(s)
-
-        if len(movable_below_candidates) < 2 or movable_above >= len(
-            movable_below_candidates
-        ):
-            continue
-
-        target_y = top_y - y_spacing
-        any_fits = any(
-            target_y
-            >= section.bbox_y
-            + (
-                label_clearance
-                if graph.stations[s].label and graph.stations[s].label.strip()
-                else 0.0
-            )
-            - _Y_TOL
-            for s in movable_below_candidates
-        )
-        if not any_fits:
-            continue
-
-        assert top_band <= y_spacing + _Y_TOL, (
-            f"Section {section.id}: top band {top_band:.1f}px > "
-            f"{y_spacing:.1f} while {len(movable_below_candidates)} "
-            f"movable siblings sit below trunk and only "
-            f"{movable_above} above; balance pass should lift one "
-            f"into the top slot"
-        )
-
-
-# ---------------------------------------------------------------------------
 # Section 1 (data_prep): at least one input must sit above the trunk
 # ---------------------------------------------------------------------------
 
@@ -8492,7 +8387,7 @@ def test_section_bbox_has_top_padding(fixture):
     Y, so the invariant is ``bbox_top <= min(station.y) -
     section_y_padding``.
 
-    Fan-redistribution passes (Stages 4.9 / 4.10 / 6.7 / 6.11) lift a
+    Fan-redistribution passes (Stages 4.9 / 4.10 / 6.7) lift a
     branch station above the trunk after the section bbox was sized for
     the pre-fan content extent.  Without a top-padding restore the
     topmost marker sits ~10px from the bbox top while the bottom keeps
@@ -10733,16 +10628,17 @@ def test_content_placement_leaves_port_anchors_frozen(fixture, monkeypatch):
 def test_anchor_guard_catches_a_displaced_port(monkeypatch, example, sides, axis):
     """The guard is meaningful, not vacuous: if a content-placement phase
     moves any port anchor, ``compute_layout(validate=True)`` raises.
-    Monkeypatch the balance phase to shove the first matching port (by side
-    and axis) after it runs and assert the guard catches it.  Parametrised
-    across port sides and both axes to exercise the widened snapshot."""
+    Monkeypatch the loop-side recenter phase to shove the first matching port
+    (by side and axis) after it runs and assert the guard catches it.
+    Parametrised across port sides and both axes to exercise the widened
+    snapshot."""
     from nf_metro.layout import engine
     from nf_metro.layout.phases.balancing import (
-        _balance_section_content_around_trunk as _orig_balance,
+        _recenter_loop_side_stations as _orig_recenter,
     )
 
     def _evil(graph, *args):
-        _orig_balance(graph, *args)
+        _orig_recenter(graph, *args)
         for pid, st in graph.stations.items():
             port = graph.ports.get(pid)
             if st.is_port and port is not None and port.side in sides:
@@ -10752,7 +10648,7 @@ def test_anchor_guard_catches_a_displaced_port(monkeypatch, example, sides, axis
                     st.x += 50.0
                 break
 
-    monkeypatch.setattr(engine, "_balance_section_content_around_trunk", _evil)
+    monkeypatch.setattr(engine, "_recenter_loop_side_stations", _evil)
     with pytest.raises(PhaseInvariantError, match="port anchor"):
         _layout_example(example, validate=True, _cache=False)
 

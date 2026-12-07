@@ -4,15 +4,11 @@ Regression lock for #1929.  Two sections, ``orf_calling`` and ``psite_id``,
 share one authored grid row.  ``psite_id``'s two P-site file sinks are reached
 by lines that cross them, so the sinks go off-track and make ``psite_id``
 taller.  The whole-row top-align (Stage 4.7) then grows ``orf_calling``'s bbox
-above its own content, opening top slack.  Two later passes must stay robust to
-that slack:
-
-- Stage 6.11 ``_balance_one_section`` must not read the grown bbox top as room
-  to lift a below-trunk fan sibling (``price`` jumping to the top of the
-  five-way fan), and
-- Stage 6.1 ``_fan_free_content_upward`` must not lift a fan-in branch
-  (``ribotish``) into that slack, which would drag the ``orf_merge``
-  reconvergence a half slot off the row grid.
+above its own content, opening top slack.  That slack must not reorder the
+five-way fan (``price`` stays at its bottom, ``orf_merge`` at its centre), and
+Stage 6.1 ``_fan_free_content_upward`` must not lift a fan-in branch
+(``ribotish``) into it, which would drag the ``orf_merge`` reconvergence a half
+slot off the row grid.
 
 The fixture is a frozen snapshot embedded below, not read from
 ``examples/riboseq_metro.mmd``: that map's topology has twice changed under this
@@ -21,10 +17,9 @@ carrier.  The snapshot is minimised to the row structure that reproduces the
 bug (its cosmetic directives are dropped); attempts to shrink it further -
 trimming ``te``/``reporting`` from the shared row, thinning ``preprocessing``,
 or removing the title header band - each stop reproducing it, because the
-trigger is the specific slack the full two-row layout opens.  Verified against
-both fixes independently: reverting only the Stage 6.11 gate reorders the fan
-and de-centres ``orf_merge``; reverting only the Stage 6.1 join guard lands the
-reconvergence a half slot off the grid at ``y_spacing=55``.
+trigger is the specific slack the full two-row layout opens.  Reverting the
+Stage 6.1 join guard lands the reconvergence a half slot off the grid at
+``y_spacing=55``.
 """
 
 from __future__ import annotations
@@ -220,22 +215,14 @@ def frozen_map():
 
 
 def test_orf_calling_reconvergence_is_fan_centred(frozen_map) -> None:
-    """``Merge ORF catalogue`` stays at the vertical centre of the five-way fan.
-
-    Reverting the Stage 6.11 trunk-symmetry gate reads the sibling-grown bbox
-    top as room and lifts ``price``, de-centring the join by more than a slot.
-    """
+    """``Merge ORF catalogue`` stays at the vertical centre of the five-way fan."""
     fan_ys = [frozen_map.stations[sid].y for sid in _FAN_COLUMN]
     fan_mid = (min(fan_ys) + max(fan_ys)) / 2
     assert abs(fan_mid - frozen_map.stations[_RECONVERGENCE].y) <= SAME_COORD_TOLERANCE
 
 
 def test_orf_calling_fan_out_keeps_price_at_the_bottom(frozen_map) -> None:
-    """The below-trunk branch ``price`` is not lifted to the top of the fan.
-
-    Reverting the Stage 6.11 gate lifts ``price`` from the bottom of the fan to
-    the top, reordering the whole fan-out.
-    """
+    """The below-trunk branch ``price`` is not lifted to the top of the fan."""
     fan_ys = [frozen_map.stations[sid].y for sid in _FAN_COLUMN]
     assert frozen_map.stations["price"].y == max(fan_ys)
 

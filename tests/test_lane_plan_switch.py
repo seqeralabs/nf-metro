@@ -567,7 +567,7 @@ def test_a_read_before_the_decision_raises() -> None:
         for stem in ("rnaseq_sections", "wide_fan_out", "fold_bypass_creep_tight"):
             path = _curated(stem)
             prepare_graph(path.read_text(), source_dir=str(path.parent))
-    assert "5.1" in early and "6.11" in early
+    assert "5.1" in early and "6.10" in early
     assert late and all(late)
 
 

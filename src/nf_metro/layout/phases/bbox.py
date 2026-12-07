@@ -1266,7 +1266,7 @@ def _fit_bboxes_to_content_top(
     and shrink to reclaim a genuinely empty flush band.
 
     Grow side (issue #406): fan-redistribution passes (Stages 4.9 / 4.10 /
-    6.7 / 6.11) can lift a branch above the content-top line the bbox was
+    6.7) can lift a branch above the content-top line the bbox was
     sized for, crowding the topmost marker against the bbox top while the
     bottom keeps its full ``section_y_padding`` band.  Growing the top to
     :func:`_section_fit_top` (content-hug, bounded by the row-above
