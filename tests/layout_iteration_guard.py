@@ -450,22 +450,27 @@ def _parse(text: str) -> ast.Module:
     return _CopyAliases(aliases).visit(tree) if aliases else tree
 
 
-def parse_layout(root: Path = LAYOUT_ROOT) -> dict[str, ast.Module]:
+def parse_layout(
+    root: Path = LAYOUT_ROOT, skip: tuple[str, ...] = (INACTIVE_PACKAGE,)
+) -> dict[str, ast.Module]:
     """Parsed layout modules keyed by their path under *root*.
 
-    The ``inactive/`` package is not scanned: its modules are guarded once
-    they move out of it.
+    Modules in a top-level package named in *skip* are excluded: they are not
+    wired into the live engine, so the guard's contract does not apply to them.
     """
     return {
         path.relative_to(root).as_posix(): _parse(path.read_text())
         for path in sorted(root.rglob("*.py"))
-        if path.relative_to(root).parts[0] != INACTIVE_PACKAGE
+        if path.relative_to(root).parts[0] not in skip
     }
 
 
 def parse_render(root: Path = RENDER_ROOT) -> dict[str, ast.Module]:
     """Parsed render modules keyed ``render/<path under root>``."""
-    return {RENDER_PREFIX + module: tree for module, tree in parse_layout(root).items()}
+    return {
+        RENDER_PREFIX + module: tree
+        for module, tree in parse_layout(root, skip=()).items()
+    }
 
 
 def parse_guarded() -> dict[str, ast.Module]:
