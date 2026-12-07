@@ -10,7 +10,7 @@ contract, and you pass the tier's model by whatever means that harness offers.
 
 ## When to use `Explore` instead
 
-`Explore` and `Plan` are the only agent types that skip both CLAUDE.md files and
+`Explore` and `Plan` are the only agent types that skip both instruction files (user `CLAUDE.md`, project `AGENTS.md`) and
 the git-status snapshot. Measured with tiktoken on the actual files, that is
 **3,849 tokens per spawn** here (project CLAUDE.md 2,246 + user 1,603). Measured over the historical corpus that is worth about $1.65 a run once the
 resident re-reads are counted, not just the one-off cache write. There is no frontmatter field that exempts a custom type, so this is

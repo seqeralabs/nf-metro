@@ -10,7 +10,7 @@ someone else's diff.
 |---|---|---|
 | Plan-time from stated inputs, no iteration or repair in any form, one owner per decision, both copies of a rule fixed, no heuristic on code with a `removed_by` owner | [coordinator.md, "Planned and legacy layout code"](../../fix-issue/references/coordinator.md) | See "Applying the planning rules" below. |
 | Render-time patch where a plan-time fix exists needs a concrete blocker | [diagnosis.md, Classify](../../fix-issue/references/diagnosis.md) | "Simpler" or "it renders clean" in the PR description is not a blocker. |
-| Station-as-elbow | [CLAUDE.md](../../../../CLAUDE.md) | Check every new or moved perpendicular port. |
+| Station-as-elbow | [AGENTS.md](../../../../AGENTS.md) | Check every new or moved perpendicular port. |
 | Reproducer edited to dodge an engine bug | [diagnosis.md, frozen evidence](../../fix-issue/references/diagnosis.md) | This covers a PR that "fixes" a fixture by changing its `.mmd`. |
 | Generated artifacts edited by hand, goldens churned beyond the intended fixtures | [gate-ratchet.md](../../fix-issue/references/gate-ratchet.md) | `git log -p` the artifact: was it regenerated or typed? |
 | xfail as an escape hatch, deleted checks | [regression-locks.md](../../fix-issue/references/regression-locks.md) | |
