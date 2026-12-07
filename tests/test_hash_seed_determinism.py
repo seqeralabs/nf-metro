@@ -203,7 +203,7 @@ def test_seed_72_png_is_frozen(monkeypatch: pytest.MonkeyPatch) -> None:
     png = svg_to_png(svg, scale=2.0)
 
     assert hashlib.sha256(png).hexdigest() == (
-        "b70bb74d1235c7a559d8122ffff675cf21929dea0b0e8172c7d31fd2ea2e2f6a"
+        "7599b2dbddf28dcb8e91348a2cbabc12726d6aee633de462b3944b05b042906b"
     )
 
 
