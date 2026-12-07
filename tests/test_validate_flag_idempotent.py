@@ -86,8 +86,8 @@ VALIDATE_ABORTS: dict[str, Abort] = {
         "row",
     ),
     "curve_invariant_repros/riboseq_band_hop_zero_length_seam": (
-        PhaseInvariantError,
-        "after final: fork hub 'te_prep_gene' (y=825.6) and join hub",
+        RuntimeError,
+        "member geometry plan route-member-geometry|",
     ),
     "curve_invariant_repros/rl_return_row_convergence": (
         LayoutInvariantError,
