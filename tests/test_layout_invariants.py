@@ -63,7 +63,6 @@ from nf_metro.layout.constants import (
     TITLE_BAND_OVERLAP_FLOOR,
     X_SPACING,
     graph_offset_step,
-    resolve_offset_step,
 )
 from nf_metro.layout.engine import (
     PhaseInvariantError,
@@ -154,7 +153,7 @@ from nf_metro.layout.routing import (
     route_edges,
     route_edges_centred,
 )
-from nf_metro.layout.routing.common import merge_fanout_junctions, resolve_section
+from nf_metro.layout.routing.common import resolve_section
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bottom_row_climb_stays_at_row_level,
@@ -7925,7 +7924,7 @@ def _snap_to_grid_offenders(
         _iter_symmetric_diamonds,
         _section_has_symmetric_entry_fork,
         _section_row_pitch,
-        _section_symfan_uses_half_grid,
+        _symfan_branches_hub,
     )
 
     half_grid_ids = (
@@ -7967,7 +7966,7 @@ def _snap_to_grid_offenders(
         if sec.direction in ("LR", "RL")
         and sec.bbox_h > 0
         and (
-            _section_symfan_uses_half_grid(graph, sec)
+            _symfan_branches_hub(graph, sec) is not None
             or _section_has_symmetric_entry_fork(graph, sec)
         )
     }
@@ -8068,8 +8067,8 @@ def test_all_stations_snap_to_grid(fixture):
     ``graph.half_grid_station_ids`` or, for a mark only a settled layout can
     make, ``graph.post_layout_half_grid_station_ids``:
 
-    - the auto-half-grid 2-branch symmetric fan (sections satisfying
-      ``_section_symfan_uses_half_grid`` with exactly two on-track
+    - the auto-half-grid 2-branch symmetric fan (sections
+      ``_symfan_branches_hub`` classifies, with exactly two on-track
       branches),
     - the per-diamond symmetric fork-join compaction (branches of a
       diamond yielded by ``_iter_symmetric_diamonds``, which may sit in a
@@ -10505,10 +10504,11 @@ _FIXTURES_WITH_MERGE_PORT = _FEATURE_MANIFEST["merge_port"]
 
 def _layout_feature_names(graph: MetroGraph, fixture: str) -> set[str]:
     """Return the layout-derived parametrization features present in a graph."""
+    from nf_metro.layout.route_topology import merge_fanout_junction_ids
     from nf_metro.layout.routing.invariants import classify_merge_port_feeders
 
     features: set[str] = set()
-    if merge_fanout_junctions(graph):
+    if merge_fanout_junction_ids(graph):
         features.add("merge_fanout")
     if any(
         station.is_hidden and is_bypass_v(station_id)
@@ -11537,7 +11537,7 @@ def _interior_branch_label_struck(graph: MetroGraph, branch: str) -> bool:
     """
     with metrics_context(font_scale=graph.font_scale):
         offsets = compute_station_offsets(
-            graph, offset_step=resolve_offset_step(graph.track_gap, 3.0)
+            graph, offset_step=graph_offset_step(graph, 3.0)
         )
         routes = route_edges_centred(graph, station_offsets=offsets)
         placements = place_labels(

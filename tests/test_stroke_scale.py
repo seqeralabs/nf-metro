@@ -7,6 +7,7 @@ from dataclasses import fields
 from pathlib import Path
 
 import pytest
+from route_plan_records import realised_reservation
 
 from nf_metro.api import RenderConfig, prepare_graph, render_graph, resolve_theme
 from nf_metro.layout.constants import (
@@ -18,7 +19,6 @@ from nf_metro.layout.constants import (
     RAIL_KNOB_RADIUS_RATIO,
     STATION_RADIUS_APPROX,
     graph_offset_step,
-    resolve_offset_step,
 )
 from nf_metro.layout.pass_metrics import metrics_context, station_radius_approx
 from nf_metro.layout.route_plan import build_route_plan_query
@@ -52,20 +52,32 @@ def _graph(**opts: object):
     return prepare_graph(_SRC, layout_options=opts)
 
 
-@pytest.mark.parametrize("track_gap", [None, 0.0, 1.0, 2.5])
-def test_offset_step_unchanged_at_unit_scale(track_gap: float | None) -> None:
-    """Unit scale must reproduce the unscaled pitch on both resolution paths.
+@pytest.mark.parametrize(
+    ("track_gap", "layout_step", "drawn_step"),
+    [
+        (None, OFFSET_STEP, OFFSET_STEP),
+        (0.0, 3.0, 4.0),
+        (1.0, 4.0, 5.0),
+        (2.5, 5.5, 6.5),
+    ],
+)
+def test_offset_step_unchanged_at_unit_scale(
+    track_gap: float | None, layout_step: float, drawn_step: float
+) -> None:
+    """Unit scale yields the visual gap plus the stroke width, unscaled.
 
     The whole corpus rendering byte-identically by default rests on this: a
-    graph that never sets ``stroke_scale`` has to land on exactly the pitch
-    ``resolve_offset_step`` yields for the same inputs.
+    graph that never sets ``stroke_scale`` lands on ``track_gap + line_width``,
+    or ``OFFSET_STEP`` when no gap is set.
     """
     graph = parse_metro_mermaid("graph LR\n")
     graph.track_gap = track_gap
 
-    assert graph_offset_step(graph) == resolve_offset_step(track_gap)
+    assert graph_offset_step(graph) == layout_step
     # The render path passes its theme's drawn width; unit scale leaves it be.
-    assert graph_offset_step(graph, 4.0) == resolve_offset_step(track_gap, 4.0)
+    assert graph_offset_step(graph, 4.0) == (
+        OFFSET_STEP if track_gap is None else drawn_step
+    )
 
 
 @pytest.mark.parametrize("scale", [1.3, 1.6, 2.0])
@@ -199,7 +211,7 @@ def test_a_coarsened_canvas_margin_reads_back_outside_its_pass() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         plan = build_observed_render_plan(graph, resolve_theme(graph)).route_plan
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
 
     canvas = [
         item for item in plan.reservations if isinstance(item.region, CanvasRegion)
@@ -212,7 +224,7 @@ def test_a_coarsened_canvas_margin_reads_back_outside_its_pass() -> None:
         else item.positive_side_clearance
         for item in canvas
     } == {scaled}
-    assert all(query.realised_reservation(item.id) is not None for item in canvas)
+    assert all(realised_reservation(plan, item.id) is not None for item in canvas)
 
     # The map's left channel is placed for the unscaled stroke, so the room the
     # canvas is grown by has to answer the scaled demand, not the constant.
@@ -220,7 +232,7 @@ def test_a_coarsened_canvas_margin_reads_back_outside_its_pass() -> None:
     assert left.minimum_width == pytest.approx(
         scaled + left.bundle_width + EDGE_TO_BUNDLE_CLEARANCE
     )
-    realised = query.realised_reservation(left.id)
+    realised = realised_reservation(plan, left.id)
     assert realised is not None
     assert canvas_edge_slack(left.region, realised) >= 0.0
 

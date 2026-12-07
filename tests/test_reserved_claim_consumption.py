@@ -30,6 +30,7 @@ from conftest import (
     is_curve_abort_fixture,
 )
 from corpus_sweep import corpus_check, corpus_observed_render, per_map_cache
+from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import COORD_TOLERANCE, COORD_TOLERANCE_FINE
@@ -171,13 +172,13 @@ def _claim_overhangs(path: Path) -> dict[tuple[int, int], tuple[float, str]] | N
     route_plan = observed.route_plan
     if route_plan is None:
         return {}
-    query = build_route_plan_query(route_plan)
+    build_route_plan_query(route_plan)
     polylines = observed.plan.route_polylines
     overhangs: dict[tuple[int, int], tuple[float, str]] = {}
     for reservation in route_plan.reservations:
         if not isinstance(reservation.region, RowGapRegion | ColumnGapRegion):
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(route_plan, reservation.id)
         if realised is None:
             continue
         for claim in reservation.claims:

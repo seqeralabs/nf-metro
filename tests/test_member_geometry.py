@@ -12,6 +12,7 @@ from packed_cell_aperture import (
     REQUIRED_APERTURE,
     direct_assembled_past_reference,
 )
+from route_plan_records import realised_reservation
 
 import nf_metro.layout.routing.corridor_cohort_integration as cci
 import nf_metro.layout.routing.member_geometry as member_geometry
@@ -1143,9 +1144,7 @@ def test_reservation_reroute_reseats_port_peeloff_after_reconciliation() -> None
         for claim in reservation.claims
         if claim.member_id == plan.member_id and claim.segment_rank == 2
     )
-    realised = build_route_plan_query(observed.route_plan).realised_reservation(
-        reservation.id
-    )
+    realised = realised_reservation(observed.route_plan, reservation.id)
 
     assert realised is not None
     drawn = drawn_corridor_containment(

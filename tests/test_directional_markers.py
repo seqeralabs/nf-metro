@@ -10,12 +10,13 @@ from nf_metro.layout.engine import compute_layout
 from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.render.svg import render_svg
 from nf_metro.render.validate import (
+    _CHEVRON_CENTRE_TOL,
     StrokeTrace,
+    _point_segment_distance,
+    _runs_along,
     check_chevrons_on_stroke,
-    chevron_arc_on_trace,
     parse_chevrons,
     parse_route_strokes,
-    stroke_arcs,
 )
 from nf_metro.themes import DEFAULT_DARK_THEME
 
@@ -133,6 +134,48 @@ _JOIN_TOL = 0.01
 _JOIN_HEADING_COS = 0.9999
 
 
+def _stroke_arcs(trace: StrokeTrace) -> tuple[list[float], float]:
+    """Arc length at the start of each chord of *trace*, and its total length.
+
+    The pen lift across a bridge gap counts, so positions read along the whole
+    route.
+    """
+    starts: list[float] = []
+    travelled = 0.0
+    pen = trace.chords[0][0] if trace.chords else (0.0, 0.0)
+    for a, b in trace.chords:
+        travelled += math.dist(pen, a)
+        starts.append(travelled)
+        travelled += math.dist(a, b)
+        pen = b
+    return starts, travelled
+
+
+def _chevron_arc_on_trace(
+    trace: StrokeTrace,
+    centre: tuple[float, float],
+    heading: tuple[float, float],
+) -> float | None:
+    """Arc position along *trace* of a chevron lying on its stroke, else None.
+
+    Lying on the stroke is the test :func:`check_chevrons_on_stroke` applies:
+    the centre within the centre tolerance of a chord the heading runs along.
+    """
+    starts, _ = _stroke_arcs(trace)
+    best: tuple[float, float] | None = None
+    for (a, b), start in zip(trace.chords, starts, strict=True):
+        distance = _point_segment_distance(centre, a, b)
+        if distance > _CHEVRON_CENTRE_TOL or not _runs_along(heading, a, b):
+            continue
+        length = math.dist(a, b)
+        along = (
+            (centre[0] - a[0]) * (b[0] - a[0]) + (centre[1] - a[1]) * (b[1] - a[1])
+        ) / length
+        if best is None or distance < best[0]:
+            best = (distance, start + min(max(along, 0.0), length))
+    return None if best is None else best[1]
+
+
 class _Trace:
     """A drawn stroke without degenerate chords, with its length and end poses."""
 
@@ -143,7 +186,7 @@ class _Trace:
             trace.gaps,
         )
         self.line_id = trace.line_id
-        self.length = stroke_arcs(self.stroke)[1]
+        self.length = _stroke_arcs(self.stroke)[1]
 
     @staticmethod
     def _unit(a, b):
@@ -161,7 +204,7 @@ class _Trace:
         return chord[1], self._unit(*chord)
 
     def arc_of(self, centre, heading) -> float | None:
-        return chevron_arc_on_trace(self.stroke, centre, heading)
+        return _chevron_arc_on_trace(self.stroke, centre, heading)
 
 
 def _joins(traces: list[_Trace]) -> dict[int, int]:

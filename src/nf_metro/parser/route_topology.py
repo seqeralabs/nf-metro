@@ -534,7 +534,6 @@ class RouteTopologyQuery:
     bundles: tuple[BundleRun, ...]
     divergences: tuple[ResolvedDivergenceView, ...]
     convergences: tuple[ResolvedConvergenceView, ...]
-    _authored_edges_by_id: Mapping[ConnectorId, AuthoredEdgeFact]
     _connectors_by_id: Mapping[ConnectorId, RouteConnector]
     _bundles_by_id: Mapping[BundleId, BundleRun]
     _resolved_authored_edges: Mapping[ConnectorId, ResolvedAuthoredEdge]
@@ -542,7 +541,6 @@ class RouteTopologyQuery:
     _endpoint_groups_by_port: Mapping[str, EndpointGroup]
     _exit_ports_by_group: Mapping[EndpointGroupId, str]
     _entry_ports_by_group: Mapping[EndpointGroupId, str]
-    _divergences_by_id: Mapping[DivergenceId, ResolvedDivergenceView]
     _divergences_by_junction: Mapping[str, ResolvedDivergenceView]
     _convergences_by_junction: Mapping[str, ResolvedConvergenceView]
     _merge_fanout_junction_ids: tuple[str, ...]
@@ -872,7 +870,6 @@ class RouteTopologyQuery:
             bundles=topology.bundles,
             divergences=divergence_views,
             convergences=convergence_views,
-            _authored_edges_by_id=authored_edges_by_id,
             _connectors_by_id=connectors_by_id,
             _bundles_by_id=bundles_by_id,
             _resolved_authored_edges=resolved_authored_edges,
@@ -887,7 +884,6 @@ class RouteTopologyQuery:
             _endpoint_groups_by_port=MappingProxyType(endpoint_groups_by_port),
             _exit_ports_by_group=MappingProxyType(exit_port_ids),
             _entry_ports_by_group=MappingProxyType(entry_port_ids),
-            _divergences_by_id=MappingProxyType(divergences_by_id),
             _divergences_by_junction=MappingProxyType(divergences_by_junction),
             _convergences_by_junction=MappingProxyType(convergences_by_junction),
             _merge_fanout_junction_ids=tuple(merge_fanout_junction_ids),
@@ -908,10 +904,6 @@ class RouteTopologyQuery:
         return (
             self._source_topology is topology and self._source_resolution is resolution
         )
-
-    def authored_edge(self, authored_edge_id: ConnectorId) -> AuthoredEdgeFact:
-        """Return one authored edge fact by stable id."""
-        return self._authored_edges_by_id[authored_edge_id]
 
     def connector(self, connector_id: ConnectorId) -> RouteConnector:
         """Return one authored connector by stable id."""
@@ -960,10 +952,6 @@ class RouteTopologyQuery:
         """Return authored connectors represented by a resolved boundary port."""
         return self._endpoint_groups_by_port[port_id].connector_ids
 
-    def divergence_by_id(self, group_id: DivergenceId) -> ResolvedDivergenceView:
-        """Return one resolved divergence by stable group id."""
-        return self._divergences_by_id[group_id]
-
     def divergence_for_junction(
         self, junction_id: str
     ) -> ResolvedDivergenceView | None:
@@ -975,14 +963,6 @@ class RouteTopologyQuery:
     ) -> ResolvedConvergenceView | None:
         """Return the authored convergence represented by a resolved junction."""
         return self._convergences_by_junction.get(junction_id)
-
-    def connector_ids_for_junction(self, junction_id: str) -> tuple[ConnectorId, ...]:
-        """Return authored connectors represented by a resolved route junction."""
-        divergence = self._divergences_by_junction.get(junction_id)
-        if divergence is not None:
-            return divergence.group.connector_ids
-        convergence = self._convergences_by_junction.get(junction_id)
-        return convergence.group.connector_ids if convergence is not None else ()
 
     def merge_fanout_junction_ids(self) -> tuple[str, ...]:
         """Return divergence junctions feeding multiple same-line convergences."""

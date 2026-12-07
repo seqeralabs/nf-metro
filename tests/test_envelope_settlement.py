@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout import envelope_settlement, route_reservations, section_placement
@@ -272,12 +273,12 @@ def _settled(path: Path):
 
 def _capacity_deficits(plan) -> dict[str, float]:
     """Reservation id -> negative capacity slack, for gap-region corridors."""
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     deficits: dict[str, float] = {}
     for reservation in plan.reservations:
         if not isinstance(reservation.region, RowGapRegion | ColumnGapRegion):
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(plan, reservation.id)
         if realised is not None and realised.capacity_slack < -0.01:
             deficits[str(reservation.id)] = realised.capacity_slack
     return deficits
@@ -502,13 +503,13 @@ def test_a_group_caption_band_does_not_eat_a_settled_row_corridor() -> None:
     source, middle = graph.sections["source"], graph.sections["middle"]
     assert source.bbox_h > 100.0, "the band has to have grown the box"
 
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     reservation = next(
         item
         for item in plan.reservations
         if isinstance(item.region, RowGapRegion) and item.region.upper_row == 0
     )
-    realised = query.realised_reservation(reservation.id)
+    realised = realised_reservation(plan, reservation.id)
     assert realised is not None
     assert realised.capacity_slack >= 0.0
     assert middle.bbox_y - (source.bbox_y + source.bbox_h) >= reservation.minimum_width
@@ -610,12 +611,12 @@ def test_a_boundary_translation_widens_its_corridor_by_exactly_its_amount(
     of its own boundary, and no amount of widening would reach the corridor.
     """
     graph, plan = _observe(path)
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     checked = 0
     for reservation in plan.reservations:
         if not isinstance(reservation.region, RowGapRegion | ColumnGapRegion):
             continue
-        held = query.realised_reservation(reservation.id)
+        held = realised_reservation(plan, reservation.id)
         if held is None:
             continue
         axis, boundary = _axis_for(reservation.region)
@@ -714,12 +715,12 @@ def test_each_corridor_blocker_lies_wholly_on_the_side_it_bounds(path: Path) -> 
     the boundary does not offer.
     """
     graph, plan = _observe(path)
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     checked = 0
     for reservation in plan.reservations:
         if not isinstance(reservation.region, RowGapRegion | ColumnGapRegion):
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(plan, reservation.id)
         if realised is None:
             continue
         axis, boundary = _axis_for(reservation.region)
@@ -896,13 +897,13 @@ def test_reportho_report_trunk_keeps_its_authored_inter_row_corridor() -> None:
     """
     observed = _rendered_plan(REPORT_HO, permissive=True)
     plan = observed.route_plan
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     reservation = max(
         (item for item in plan.reservations if isinstance(item.region, RowGapRegion)),
         key=lambda item: item.minimum_width,
     )
     assert len(reservation.connector_ids) == 12
-    realised = query.realised_reservation(reservation.id)
+    realised = realised_reservation(plan, reservation.id)
     assert realised is not None
     assert reservation.minimum_width == 78
     assert realised.available_width >= 78.0
@@ -1240,7 +1241,7 @@ def test_one_axis_based_implementation_covers_every_flow_direction(path: Path) -
     must be answered by the same pass.
     """
     graph, plan = _observe(path)
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     # Every corridor at one boundary shares its translation, so squeeze by the
     # tightest of them: any more and a second corridor drives the deficit.
     by_boundary: dict[tuple[SettlementAxis, int], list] = {}
@@ -1252,7 +1253,7 @@ def test_one_axis_based_implementation_covers_every_flow_direction(path: Path) -
             key = (SettlementAxis.COLUMN, region.right_column)
         else:
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(plan, reservation.id)
         if realised is not None:
             by_boundary.setdefault(key, []).append((reservation, realised))
 
@@ -1762,13 +1763,13 @@ def test_every_canvas_corridor_holds_its_content_side(
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
         plan = build_observed_render_plan(graph, resolve_theme(graph)).route_plan
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     reservation = next(
         item
         for item in plan.reservations
         if isinstance(item.region, CanvasRegion) and item.region.side is side
     )
-    realised = query.realised_reservation(reservation.id)
+    realised = realised_reservation(plan, reservation.id)
     assert realised is not None
     edge_is_negative = side in {CanvasSide.TOP, CanvasSide.LEFT}
     content_side_slack = (
@@ -1861,12 +1862,12 @@ def test_a_canvas_edge_clearance_is_what_is_drawn_beside_the_edge() -> None:
             graph.permissive = True
             theme = resolve_theme(graph)
             plan = build_observed_render_plan(graph, theme).route_plan
-        query = build_route_plan_query(plan)
+        build_route_plan_query(plan)
         checked = 0
         for reservation in plan.reservations:
             if not isinstance(reservation.region, CanvasRegion):
                 continue
-            realised = query.realised_reservation(reservation.id)
+            realised = realised_reservation(plan, reservation.id)
             if realised is None:
                 continue
             checked += 1
@@ -1915,12 +1916,12 @@ def test_a_reserved_inter_row_corridor_never_forces_the_router_to_improvise(
     it cannot clear.  A corridor that owns a reservation must never leave the
     router in that position, so the band it measures has to fit outright."""
     observed = _rendered_plan(path, permissive=True)
-    query = build_route_plan_query(observed.route_plan)
+    build_route_plan_query(observed.route_plan)
     checked = 0
     for reservation in observed.route_plan.reservations:
         if not isinstance(reservation.region, RowGapRegion):
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(observed.route_plan, reservation.id)
         if realised is None:
             continue
         checked += 1

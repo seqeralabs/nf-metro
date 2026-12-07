@@ -3764,97 +3764,25 @@ class RoutePlanQuery:
 
     plan: RoutePlan
     _members: Mapping[EmissionMemberId, EmissionMember]
-    _bindings: Mapping[EmissionMemberId, tuple[EmissionBinding, ...]]
-    _exit_turns_by_source: Mapping[str, tuple[ExitTurnPlan, ...]]
     _fan_plans: Mapping[FanPlanId, FanPlan]
-    _fan_plans_by_system: Mapping[RouteSystemId, tuple[FanPlan, ...]]
-    _fan_plans_by_member: Mapping[EmissionMemberId, tuple[FanPlan, ...]]
     _convergence_plans: Mapping[ConvergencePlanId, ConvergencePlan]
-    _convergence_plans_by_system: Mapping[RouteSystemId, tuple[ConvergencePlan, ...]]
-    _convergence_plans_by_convergence: Mapping[
-        ConvergenceId, tuple[ConvergencePlan, ...]
-    ]
-    _convergence_plans_by_connector: Mapping[ConnectorId, tuple[ConvergencePlan, ...]]
-    _convergence_plans_by_member: Mapping[EmissionMemberId, tuple[ConvergencePlan, ...]]
-    _convergence_plans_by_path: Mapping[
-        tuple[ResolvedEdge, ...], tuple[ConvergencePlan, ...]
-    ]
-    _shared_references: Mapping[SharedReferenceId, SharedReference]
     _demands: Mapping[DemandId, SymbolicDemand]
     _reservations: Mapping[RouteReservationId, RouteReservation]
-    _realisations: Mapping[RouteReservationId, RealisedRouteReservation]
-    _reservations_by_system: Mapping[RouteSystemId, tuple[RouteReservation, ...]]
-    _reservations_by_member: Mapping[EmissionMemberId, tuple[RouteReservation, ...]]
 
     def member(self, member_id: EmissionMemberId) -> EmissionMember:
         return self._members[member_id]
 
-    def bindings_for(self, member_id: EmissionMemberId) -> tuple[EmissionBinding, ...]:
-        return self._bindings.get(member_id, ())
-
-    def exit_turn_plans_for_source(self, source_id: str) -> tuple[ExitTurnPlan, ...]:
-        return self._exit_turns_by_source.get(source_id, ())
-
     def fan_plan(self, plan_id: FanPlanId) -> FanPlan:
         return self._fan_plans[plan_id]
 
-    def fan_plans_for_system(self, system_id: RouteSystemId) -> tuple[FanPlan, ...]:
-        return self._fan_plans_by_system.get(system_id, ())
-
-    def fan_plans_for_member(self, member_id: EmissionMemberId) -> tuple[FanPlan, ...]:
-        return self._fan_plans_by_member.get(member_id, ())
-
     def convergence_plan(self, plan_id: ConvergencePlanId) -> ConvergencePlan:
         return self._convergence_plans[plan_id]
-
-    def convergence_plans_for_system(
-        self, system_id: RouteSystemId
-    ) -> tuple[ConvergencePlan, ...]:
-        return self._convergence_plans_by_system.get(system_id, ())
-
-    def convergence_plans_for_convergence(
-        self, convergence_id: ConvergenceId
-    ) -> tuple[ConvergencePlan, ...]:
-        return self._convergence_plans_by_convergence.get(convergence_id, ())
-
-    def convergence_plans_for_connector(
-        self, connector_id: ConnectorId
-    ) -> tuple[ConvergencePlan, ...]:
-        return self._convergence_plans_by_connector.get(connector_id, ())
-
-    def convergence_plans_for_member(
-        self, member_id: EmissionMemberId
-    ) -> tuple[ConvergencePlan, ...]:
-        return self._convergence_plans_by_member.get(member_id, ())
-
-    def convergence_plans_for_resolved_path(
-        self, path: tuple[ResolvedEdge, ...]
-    ) -> tuple[ConvergencePlan, ...]:
-        return self._convergence_plans_by_path.get(path, ())
-
-    def shared_reference(self, reference_id: SharedReferenceId) -> SharedReference:
-        return self._shared_references[reference_id]
 
     def demand(self, demand_id: DemandId) -> SymbolicDemand:
         return self._demands[demand_id]
 
     def reservation(self, reservation_id: RouteReservationId) -> RouteReservation:
         return self._reservations[reservation_id]
-
-    def realised_reservation(
-        self, reservation_id: RouteReservationId
-    ) -> RealisedRouteReservation | None:
-        return self._realisations.get(reservation_id)
-
-    def reservations_for_system(
-        self, system_id: RouteSystemId
-    ) -> tuple[RouteReservation, ...]:
-        return self._reservations_by_system.get(system_id, ())
-
-    def reservations_for_member(
-        self, member_id: EmissionMemberId
-    ) -> tuple[RouteReservation, ...]:
-        return self._reservations_by_member.get(member_id, ())
 
 
 def _validate_exit_turn_assignment(
@@ -4482,7 +4410,7 @@ def _validate_exit_turn_diagnostics(plan: RoutePlan) -> None:
 def _validate_exit_turn_records(
     plan: RoutePlan,
     members: Mapping[EmissionMemberId, EmissionMember],
-) -> dict[str, list[ExitTurnPlan]]:
+) -> None:
     systems = {system.id: system for system in plan.systems}
     endpoint_groups = {item.id: item for item in plan.endpoint_groups}
     divergences = {item.id: item for item in plan.divergences}
@@ -4496,7 +4424,6 @@ def _validate_exit_turn_records(
     exit_turn_plans = {item.id: item for item in plan.exit_turn_plans}
     if len(exit_turn_plans) != len(plan.exit_turn_plans):
         raise ValueError("route plan contains duplicate exit-turn plan ids")
-    by_source: dict[str, list[ExitTurnPlan]] = defaultdict(list)
     by_member: dict[EmissionMemberId, list[ExitTurnPlan]] = defaultdict(list)
     station_owners: dict[tuple[str, str], ExitTurnPlanId] = {}
     transition_owners: dict[ResolvedEdge, ExitTurnPlanId] = {}
@@ -4542,7 +4469,6 @@ def _validate_exit_turn_records(
             or exit_turn_plan.lane_transitions
         ):
             raise ValueError("legacy exit-turn plans cannot own geometry")
-        by_source[exit_turn_plan.source_id].append(exit_turn_plan)
         for member_id in exit_turn_plan.member_ids:
             by_member[member_id].append(exit_turn_plan)
 
@@ -4565,18 +4491,13 @@ def _validate_exit_turn_records(
         for item in plan.exit_turn_plans
     ):
         raise ValueError("exit-turn foreign-reference index is inconsistent")
-    return by_source
 
 
 def _validate_fan_records(
     plan: RoutePlan,
     members: Mapping[EmissionMemberId, EmissionMember],
     bindings: Mapping[EmissionMemberId, list[EmissionBinding]],
-) -> tuple[
-    dict[FanPlanId, FanPlan],
-    dict[RouteSystemId, list[FanPlan]],
-    dict[EmissionMemberId, list[FanPlan]],
-]:
+) -> dict[FanPlanId, FanPlan]:
     systems = {system.id: system for system in plan.systems}
     references = {item.id: item for item in plan.shared_references}
     demands = {item.id: item for item in plan.demands}
@@ -4684,7 +4605,7 @@ def _validate_fan_records(
     )
     if actual_diagnostics != expected_diagnostics:
         raise ValueError("fan legacy diagnostics are inconsistent")
-    return fan_plans, by_system, by_member
+    return fan_plans
 
 
 def _validate_convergence_resources(
@@ -4779,14 +4700,7 @@ def _validate_convergence_records(
     plan: RoutePlan,
     members: Mapping[EmissionMemberId, EmissionMember],
     bindings: Mapping[EmissionMemberId, list[EmissionBinding]],
-) -> tuple[
-    dict[ConvergencePlanId, ConvergencePlan],
-    dict[RouteSystemId, list[ConvergencePlan]],
-    dict[ConvergenceId, list[ConvergencePlan]],
-    dict[ConnectorId, list[ConvergencePlan]],
-    dict[EmissionMemberId, list[ConvergencePlan]],
-    dict[tuple[ResolvedEdge, ...], list[ConvergencePlan]],
-]:
+) -> dict[ConvergencePlanId, ConvergencePlan]:
     systems = {system.id: system for system in plan.systems}
     convergences = {item.id: item for item in plan.convergences}
     endpoint_groups = {item.id: item for item in plan.endpoint_groups}
@@ -4796,10 +4710,6 @@ def _validate_convergence_records(
     if len(plans) != len(plan.convergence_plans):
         raise ValueError("route plan contains duplicate convergence plan ids")
     by_system: dict[RouteSystemId, list[ConvergencePlan]] = defaultdict(list)
-    by_convergence: dict[ConvergenceId, list[ConvergencePlan]] = defaultdict(list)
-    by_connector: dict[ConnectorId, list[ConvergencePlan]] = defaultdict(list)
-    by_member: dict[EmissionMemberId, list[ConvergencePlan]] = defaultdict(list)
-    by_path: dict[tuple[ResolvedEdge, ...], list[ConvergencePlan]] = defaultdict(list)
     member_rank = {member.id: rank for rank, member in enumerate(plan.members)}
     members_by_convergence: dict[ConvergenceId, list[EmissionMember]] = defaultdict(
         list
@@ -4908,14 +4818,6 @@ def _validate_convergence_records(
                         "convergence endpoint owner has no emitted binding"
                     )
         by_system[item.system_id].append(item)
-        for convergence_id in item.convergence_ids:
-            by_convergence[convergence_id].append(item)
-        for connector_id in item.connector_ids:
-            by_connector[connector_id].append(item)
-        for member_id in item.member_ids:
-            by_member[member_id].append(item)
-        for path in item.resolved_member_paths:
-            by_path[path].append(item)
     for system in plan.systems:
         system_plans = tuple(by_system.get(system.id, ()))
         expected_plan_ids = tuple(item.id for item in system_plans)
@@ -4954,7 +4856,7 @@ def _validate_convergence_records(
         for item in plan.convergence_plans
     ):
         raise ValueError("convergence foreign-reference index is inconsistent")
-    return plans, by_system, by_convergence, by_connector, by_member, by_path
+    return plans
 
 
 def _validate_member_geometry_records(
@@ -5202,7 +5104,7 @@ def build_route_plan_query(plan: RoutePlan) -> RoutePlanQuery:
     if len(members) != len(plan.members):
         raise ValueError("route plan contains duplicate emission member ids")
     _validate_route_system_records(plan, members)
-    exit_turns_by_source = _validate_exit_turn_records(plan, members)
+    _validate_exit_turn_records(plan, members)
     bindings: dict[EmissionMemberId, list[EmissionBinding]] = defaultdict(list)
     for binding in plan.bindings:
         if binding.member_id not in members:
@@ -5237,19 +5139,8 @@ def build_route_plan_query(plan: RoutePlan) -> RoutePlanQuery:
             raise ValueError("covered members require an emitted carrier")
 
     _validate_member_geometry_records(plan, members, bindings)
-    fan_plans, fan_plans_by_system, fan_plans_by_member = _validate_fan_records(
-        plan,
-        members,
-        bindings,
-    )
-    (
-        convergence_plans,
-        convergence_plans_by_system,
-        convergence_plans_by_convergence,
-        convergence_plans_by_connector,
-        convergence_plans_by_member,
-        convergence_plans_by_path,
-    ) = _validate_convergence_records(plan, members, bindings)
+    fan_plans = _validate_fan_records(plan, members, bindings)
+    convergence_plans = _validate_convergence_records(plan, members, bindings)
     _validate_final_geometry_ownership(plan, members, bindings)
 
     from nf_metro.layout.route_reservations import build_reservation_query_indexes
@@ -5258,46 +5149,10 @@ def build_route_plan_query(plan: RoutePlan) -> RoutePlanQuery:
     return RoutePlanQuery(
         plan,
         MappingProxyType(members),
-        MappingProxyType({key: tuple(value) for key, value in bindings.items()}),
-        MappingProxyType(
-            {key: tuple(value) for key, value in exit_turns_by_source.items()}
-        ),
         MappingProxyType(fan_plans),
-        MappingProxyType(
-            {key: tuple(value) for key, value in fan_plans_by_system.items()}
-        ),
-        MappingProxyType(
-            {key: tuple(value) for key, value in fan_plans_by_member.items()}
-        ),
         MappingProxyType(convergence_plans),
-        MappingProxyType(
-            {key: tuple(value) for key, value in convergence_plans_by_system.items()}
-        ),
-        MappingProxyType(
-            {
-                key: tuple(value)
-                for key, value in convergence_plans_by_convergence.items()
-            }
-        ),
-        MappingProxyType(
-            {key: tuple(value) for key, value in convergence_plans_by_connector.items()}
-        ),
-        MappingProxyType(
-            {key: tuple(value) for key, value in convergence_plans_by_member.items()}
-        ),
-        MappingProxyType(
-            {key: tuple(value) for key, value in convergence_plans_by_path.items()}
-        ),
-        MappingProxyType(reservation_indexes.references),
         MappingProxyType(reservation_indexes.demands),
         MappingProxyType(reservation_indexes.reservations),
-        MappingProxyType(reservation_indexes.realisations),
-        MappingProxyType(
-            {key: tuple(value) for key, value in reservation_indexes.by_system.items()}
-        ),
-        MappingProxyType(
-            {key: tuple(value) for key, value in reservation_indexes.by_member.items()}
-        ),
     )
 
 

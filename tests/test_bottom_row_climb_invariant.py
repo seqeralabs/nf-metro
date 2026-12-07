@@ -22,7 +22,7 @@ import pytest
 
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
-from nf_metro.layout.routing.context import _resolve_section_row
+from nf_metro.layout.routing.context import _resolve_section_colrow
 from nf_metro.layout.routing.inter_section_handlers import (
     _bottom_row_climb_corridor_clear,
 )
@@ -47,8 +47,8 @@ def _clear_corridor_climb_dive(mmd: str) -> tuple[str, float, float] | None:
         if src is None or tgt is None:
             continue
         src_sec = graph.sections.get(src.section_id)
-        src_row = _resolve_section_row(graph, src)
-        tgt_row = _resolve_section_row(graph, tgt)
+        _, src_row = _resolve_section_colrow(graph, src)
+        _, tgt_row = _resolve_section_colrow(graph, tgt)
         if src_sec is None or src_row is None or tgt_row is None:
             continue
         if not _bottom_row_climb_corridor_clear(

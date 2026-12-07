@@ -309,20 +309,6 @@ def lanes_run_along_y(direction: str) -> bool:
     return AxisFrame.axes_for_direction(direction)[1] == "y"
 
 
-def flow_start_coord(direction: str, coords: Iterable[float]) -> float | None:
-    """The flow-axis coordinate *direction*'s flow starts from, among *coords*.
-
-    The smallest coordinate for a forward flow (LR/TB) and the largest for a
-    reversed one (RL/BT).  Callers comparing something against "the end the flow
-    starts at" get the extreme that means it without branching on the sense, and
-    can order against it by scaling both sides by :meth:`AxisFrame.flow_sign`.
-
-    ``None`` for an empty *coords*.
-    """
-    sign = AxisFrame.flow_sign(direction)
-    return min(coords, key=lambda c: c * sign, default=None)
-
-
 def lanes_run_along_x(direction: str) -> bool:
     """``True`` when a section stacks its lines (the secondary/lane axis) on X.
 
@@ -521,31 +507,6 @@ def lane_delta(frame: AxisFrame, offset: float) -> float:
     on the screen axis the lines stack along, without reference to a station.
     """
     return frame.secondary_sign * offset
-
-
-def lane_delta_to_normal_offset(delta: float, travel: Point) -> float:
-    """Map a lane-axis delta to the bundle builder's right-normal offset.
-
-    ``routing.bundle.build_concentric_bundle`` fans members along the right-hand
-    normal of travel (``(-ty, tx)`` in screen coords, Y growing downward) and
-    expects positive offsets.  A *delta* from :func:`lane_delta` lives on the
-    secondary (lane) screen axis -- Y for a horizontal flow, X for a vertical
-    one -- so projecting it onto the unit right-normal of *travel* restates it in
-    the builder's convention; for axis-aligned travel it is a +/-1 sign lookup.
-    This is the sole point where the lane-sign and builder-normal conventions
-    meet (used by the perpendicular turn-in corner hybrid site).
-    """
-    tx, ty = travel
-    length = math.hypot(tx, ty)
-    if length == 0.0:
-        return delta
-    nx, ny = -ty / length, tx / length
-    # The call site's travel is axis-aligned, so the lane delta sits wholly on
-    # the screen axis perpendicular to travel: Y for horizontal flow, X for
-    # vertical.  Project that displacement onto the unit right-normal.
-    travels_horizontally = abs(tx) >= abs(ty)
-    dx, dy = (0.0, delta) if travels_horizontally else (delta, 0.0)
-    return dx * nx + dy * ny
 
 
 def single_corner_centreline(

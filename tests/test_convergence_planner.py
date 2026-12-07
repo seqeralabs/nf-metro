@@ -198,23 +198,13 @@ def test_non_conflicting_reviewed_systems_remain_planned(path: Path) -> None:
     assert all(item.owns_geometry for item in observed.plan.convergence_plans)
 
 
-def test_convergence_plan_is_queryable_through_every_semantic_identity() -> None:
+def test_convergence_plan_is_queryable_by_id() -> None:
     _graph, _offsets, observed = _observe(
         TOPOLOGIES / "merge_feeders_three_columns.mmd"
     )
     (plan,) = observed.plan.convergence_plans
-    query = build_route_plan_query(observed.plan)
 
-    assert query.convergence_plan(plan.id) is plan
-    assert query.convergence_plans_for_system(plan.system_id) == (plan,)
-    for convergence_id in plan.convergence_ids:
-        assert query.convergence_plans_for_convergence(convergence_id) == (plan,)
-    for connector_id in plan.connector_ids:
-        assert query.convergence_plans_for_connector(connector_id) == (plan,)
-    for member_id in plan.member_ids:
-        assert query.convergence_plans_for_member(member_id) == (plan,)
-    for path in plan.resolved_member_paths:
-        assert query.convergence_plans_for_resolved_path(path) == (plan,)
+    assert build_route_plan_query(observed.plan).convergence_plan(plan.id) is plan
 
 
 def test_planned_merge_feeders_land_during_emission() -> None:
@@ -229,10 +219,10 @@ def test_planned_coverage_is_bound_before_emission() -> None:
     )
     plan = observed.plan.convergence_plans[0]
     continuation = plan.outgoing_continuations[0]
-    query = build_route_plan_query(observed.plan)
+    bindings = {item.member_id: item for item in observed.plan.bindings}
 
     assert continuation.covered_by_member_id is not None
-    assert query.bindings_for(continuation.member_id)[0].kind is BindingKind.MERGE_SKIP
+    assert bindings[continuation.member_id].kind is BindingKind.MERGE_SKIP
 
 
 def test_planned_convergence_publishes_trunk_and_landing_resources() -> None:
@@ -322,10 +312,10 @@ def test_convergence_endpoint_ownership_matches_final_bindings() -> None:
         TOPOLOGIES / "merge_feeders_three_columns.mmd"
     )
     (plan,) = observed.plan.convergence_plans
-    query = build_route_plan_query(observed.plan)
+    bindings = {item.member_id: item for item in observed.plan.bindings}
 
     for ownership in plan.endpoint_ownership:
-        (binding,) = query.bindings_for(ownership.member_id)
+        binding = bindings[ownership.member_id]
         if ownership.role is ConvergenceEndpointRole.COVERED_CONTINUATION:
             assert binding.kind is BindingKind.MERGE_SKIP
         else:

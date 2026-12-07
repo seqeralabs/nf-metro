@@ -35,7 +35,7 @@ from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.geometry import perpendicular_port_sides
 from nf_metro.layout.phases._common import _is_fan_branch_leaf
 from nf_metro.layout.routing.common import row_bottom_edge
-from nf_metro.layout.routing.context import _resolve_section_row
+from nf_metro.layout.routing.context import _resolve_section_colrow
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
 
@@ -1196,7 +1196,7 @@ FAN_BYPASS_NESTING_FILE = TOPOLOGIES_DIR / "fan_bypass_nesting.mmd"
 def _station_row(graph, station_id):
     """Grid row of a station's resolved section, or ``None``."""
     st = graph.stations.get(station_id)
-    return _resolve_section_row(graph, st) if st else None
+    return _resolve_section_colrow(graph, st)[1] if st else None
 
 
 def _bypass_fan_weaves(graph):

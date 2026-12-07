@@ -255,13 +255,12 @@ def test_every_member_has_one_emitted_or_explicit_covered_binding(
     relative_path: str,
 ) -> None:
     graph, routes, plan = _observe(EXAMPLES / relative_path)
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
 
     assert len(plan.bindings) == len(plan.members)
     assert {binding.member_id for binding in plan.bindings} == {
         member.id for member in plan.members
     }
-    assert all(len(query.bindings_for(member.id)) == 1 for member in plan.members)
     assert all(
         binding.path_rank is not None
         and 0 <= binding.path_rank < len(routes)
@@ -319,10 +318,10 @@ def test_whole_graph_rail_routes_bind_through_the_final_route_set() -> None:
     ]
 
     assert rail_members
-    query = build_route_plan_query(plan)
+    bindings = {binding.member_id: binding for binding in plan.bindings}
     for member in rail_members:
         assert member.family_id is RouteFamilyId.RAIL_INTER_SECTION
-        (binding,) = query.bindings_for(member.id)
+        binding = bindings[member.id]
         assert binding.kind is BindingKind.EMITTED
         assert binding.path_rank is not None
         emitted = routes[binding.path_rank]
@@ -338,7 +337,7 @@ def test_whole_graph_rail_routes_bind_through_the_final_route_set() -> None:
         )
 
     member = rail_members[0]
-    (binding,) = query.bindings_for(member.id)
+    binding = bindings[member.id]
     assert binding.path_rank is not None
     route = routes[binding.path_rank]
     fake_plan = RouteMemberGeometryPlan(
@@ -514,11 +513,8 @@ def test_route_families_and_roles_come_from_production_dispatch() -> None:
     assert EmissionRole.TERMINAL in bypass.roles
     skipped = [member for member in plan.members if member.family_id is None]
     assert skipped
-    query = build_route_plan_query(plan)
-    assert all(
-        query.bindings_for(member.id)[0].kind is BindingKind.MERGE_SKIP
-        for member in skipped
-    )
+    bindings = {binding.member_id: binding for binding in plan.bindings}
+    assert all(bindings[member.id].kind is BindingKind.MERGE_SKIP for member in skipped)
     assert all(
         EmissionRole.CONTINUATION not in member.roles
         and EmissionRole.PEEL_OFF not in member.roles
@@ -989,6 +985,7 @@ def test_every_routable_corpus_connector_and_leg_has_exact_plan_coverage(
         )
         == expected_branches
     ), path
+    divergences_by_id = {view.group.id: view for view in topology_query.divergences}
     expected_feeders = tuple(
         (
             convergence.id,
@@ -996,8 +993,7 @@ def test_every_routable_corpus_connector_and_leg_has_exact_plan_coverage(
             tuple(
                 connector_id
                 for connector_id in convergence.connector_ids
-                if connector_id
-                in topology_query.divergence_by_id(divergence_id).group.connector_ids
+                if connector_id in divergences_by_id[divergence_id].group.connector_ids
             ),
         )
         for convergence in topology.convergences
@@ -1024,12 +1020,13 @@ def test_every_routable_corpus_connector_and_leg_has_exact_plan_coverage(
 
     assert len(plan.bindings) == len(plan.members), path
     plan_query = build_route_plan_query(plan)
+    bindings = {binding.member_id: binding for binding in plan.bindings}
     member_ids = {member.id for member in plan.members}
     assert all(binding.kind is not BindingKind.UNROUTED for binding in plan.bindings), (
         path
     )
     for member in plan.members:
-        (binding,) = plan_query.bindings_for(member.id)
+        binding = bindings[member.id]
         if binding.kind is BindingKind.EMITTED:
             assert binding.path_rank is not None, path
             assert binding.path_rank < len(routes), path
@@ -1046,7 +1043,7 @@ def test_every_routable_corpus_connector_and_leg_has_exact_plan_coverage(
             assert binding.covering_member_id != member.id, path
             carrier = plan_query.member(binding.covering_member_id)
             assert carrier.system_id == member.system_id, path
-            (carrier_binding,) = plan_query.bindings_for(carrier.id)
+            carrier_binding = bindings[carrier.id]
             assert carrier_binding.kind is BindingKind.EMITTED, path
 
 

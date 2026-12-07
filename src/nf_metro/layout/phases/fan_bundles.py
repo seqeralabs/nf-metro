@@ -125,7 +125,7 @@ def _trunkless_entry_fans(
     skipped.
 
     A two-target fan is skipped too: it is a minimal diamond whose symmetric
-    layout the two-branch half-grid mechanism (``_section_symfan_uses_half_grid``)
+    layout the two-branch half-grid mechanism (``_symfan_branches_hub``)
     already owns, and forcing its midpoint here pulls a branch that continues as
     the section's on-grid inter-section trunk off that trunk.  The multi-target
     spread this yields is the shape with no such canonical single-branch trunk.
@@ -881,7 +881,7 @@ def _apply_half_grid_2branch_symfan(
 ) -> None:
     """Compact 2-branch symfan sections onto half-pitch offsets.
 
-    For every section that satisfies ``_section_symfan_uses_half_grid``
+    For every section that ``_symfan_branches_hub`` classifies as a 2-branch fan
     (exactly two on-track non-terminus branch stations sharing a column,
     no off-track inputs), this places the two branches half a row pitch
     (:func:`_section_row_pitch`) either side of the trunk, regardless of what
@@ -983,19 +983,6 @@ def _apply_half_grid_2branch_symfan(
             if delta > SAME_COORD_TOLERANCE:
                 section.bbox_y = new_top
                 section.bbox_h = max(0.0, section.bbox_h - delta)
-
-
-def _section_symfan_uses_half_grid(graph: MetroGraph, section: Section) -> bool:
-    """Return True when a section's symfan should use half-pitch offsets.
-
-    True when :func:`_symfan_branches_hub` classifies the section as a 2-branch
-    symmetric fan.  The two branch stations are then placed half a row pitch
-    either side of the trunk instead of a whole one, so the section needs only
-    one vertical grid unit instead of two.  The branches sit at half-pitch
-    relative to the row grid; ``_snap_all_y_to_grid`` skips them via
-    ``graph.half_grid_station_ids``.
-    """
-    return _symfan_branches_hub(graph, section) is not None
 
 
 def _section_has_symmetric_entry_fork(graph: MetroGraph, section: Section) -> bool:

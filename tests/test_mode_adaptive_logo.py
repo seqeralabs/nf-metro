@@ -18,7 +18,6 @@ from nf_metro.render.legend import (
 from nf_metro.render.ns import adaptive_logo_mask_ids as _adaptive_logo_mask_ids
 from nf_metro.render.svg import (
     _effective_logo_path,
-    _has_adaptive_logos,
     _is_adaptive_mode,
     _resolve_logo,
 )
@@ -179,18 +178,6 @@ def test_mask_defs_are_identical_for_two_different_assets(tmp_path):
     assert _mask_defs(wide_svg) == _mask_defs(tall_svg)
     # The assets themselves differ, so the shared defs are not a rendering fluke.
     assert wide_svg != tall_svg
-
-
-def test_has_adaptive_logos_false_when_files_missing():
-    g = _graph_with_logo(
-        logo_path_light="nonexistent_light.png", logo_path_dark="nonexistent_dark.png"
-    )
-    assert not _has_adaptive_logos(g)
-
-
-def test_has_adaptive_logos_false_when_variants_empty():
-    g = _graph_with_logo(logo_path="single.png")
-    assert not _has_adaptive_logos(g)
 
 
 def test_is_adaptive_mode_true_when_both_set():

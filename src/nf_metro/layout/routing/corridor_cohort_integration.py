@@ -1162,10 +1162,6 @@ class AcceptedCorridorCohortPlan:
                 )
 
     @property
-    def controlled_segments(self) -> tuple[CorridorCohortSegmentKey, ...]:
-        return tuple(sorted({frame.segment for frame in self.owners}))
-
-    @property
     def trunk_grants(self) -> tuple[AcceptedCorridorOwnerFrame, ...]:
         return tuple(
             frame
