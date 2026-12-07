@@ -10916,10 +10916,8 @@ def test_wrapped_label_clears_foreign_trunk(fixture):
     clear, accepting a graze with a neighbouring label rather than a line
     striking through the text.
 
-    This is a corpus-wide clearance sweep; the live witness that the pull-back
-    itself fires (a strike present without the lift, gone with it) is
-    ``TestWrappedLabelTrunkLift`` in ``tests/test_labels.py``, which exercises
-    both halves on constructed geometry.
+    This is a corpus-wide clearance sweep; ``TestWrappedLabelTrunkStrike`` in
+    ``tests/test_labels.py`` pins the strike detector on constructed geometry.
     """
     graph = _layout(fixture)
     offsets = compute_station_offsets(graph)

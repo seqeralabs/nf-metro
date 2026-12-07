@@ -3,7 +3,7 @@
 These tests directly verify the invariants that are easy to accidentally
 break when modifying routing logic:
 
-1. Drawn radii are ``base + k * pitch`` per nested lane, before the clamp.
+1. Nested corners share one arc centre, the innermost at the base radius.
 2. The outermost line at every nested corner gets the largest radius.
 3. Bundle ordering is preserved through L-shapes (no crossings).
 4. ``vertical=Direction.D`` and ``vertical=Direction.U`` are mirror-symmetric.

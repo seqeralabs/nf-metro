@@ -3,9 +3,9 @@
 :func:`corner_radii` decides the drawn radius of every corner in one pass over
 the final polylines: corners that turn together nest about shared centres, the
 innermost at the base radius, and :func:`resolve_curve_radii` clamps each to
-its legs.  The rest of the module
-turns a resolved radius into drawn geometry (tangent points, cubic arcs) and
-gives routing the lateral lane offsets and runways it seats vertices with.
+its legs.  The rest of the module turns a resolved radius into drawn geometry
+(tangent points, cubic arcs) and gives routing the lateral lane offsets and
+runways it seats vertices with.
 """
 
 from __future__ import annotations
@@ -84,6 +84,7 @@ def resolve_curve_radii(
 _HEADING_TOLERANCE = 0.26
 
 Point = tuple[float, float]
+_Corner = tuple[Point, Point, Point]
 _Turn = tuple[tuple[int, int], tuple[int, int]]
 
 
@@ -116,14 +117,11 @@ class _Groups:
         return list(groups.values())
 
 
-def _alongside(
-    a: tuple[Point, Point, Point], b: tuple[Point, Point, Point], turn: _Turn
-) -> bool:
-    """Whether two right-angle corners of one turn translate wholesale with
-    every leg longer than half their lane gap, so they run as lanes."""
+def _alongside(a: _Corner, b: _Corner, turn: _Turn) -> bool:
+    """Whether two corners of one axis-aligned right-angle turn translate
+    wholesale with every leg longer than half their lane gap, so they run as
+    lanes."""
     h_in, h_out = turn
-    if h_in[0] * h_out[0] + h_in[1] * h_out[1] or 0 not in h_in or 0 not in h_out:
-        return False
     if not wholesale_corner_translation(a[1], b[1], h_in, h_out):
         return False
     half_gap = abs(a[1][0] - b[1][0]) / 2
@@ -141,9 +139,7 @@ def _unit(a: Point, b: Point) -> Point:
     return (b[0] - a[0]) / length, (b[1] - a[1]) / length
 
 
-def _bundle_arms(
-    corners: Sequence[tuple[Point, Point, Point]], base: float
-) -> list[float] | None:
+def _bundle_arms(corners: Sequence[_Corner], base: float) -> list[float] | None:
     """Tangent arms that turn corners bending alike about one centre, or None.
 
     The centre sits on the shared bisector, placed by the innermost corner
@@ -174,7 +170,7 @@ def _bundle_arms(
     return arms
 
 
-def _arc_centre(corner: tuple[Point, Point, Point], arm: float) -> Point:
+def _arc_centre(corner: _Corner, arm: float) -> Point:
     before, vertex, after = corner
     u_in, u_out = _unit(before, vertex), _unit(vertex, after)
     bisector = (u_out[0] - u_in[0], u_out[1] - u_in[1])
@@ -182,9 +178,7 @@ def _arc_centre(corner: tuple[Point, Point, Point], arm: float) -> Point:
     return vertex[0] + bisector[0] * scale, vertex[1] + bisector[1] * scale
 
 
-def _shared_leg_arms(
-    corners: Sequence[tuple[Point, Point, Point]], base: float
-) -> list[float] | None:
+def _shared_leg_arms(corners: Sequence[_Corner], base: float) -> list[float] | None:
     """Tangent arms that leave (or join) a leg direction every corner shares
     at one tangent line across it, or None.
 
@@ -273,6 +267,7 @@ def corner_radii(
         n_in, n_out = math.hypot(ix, iy), math.hypot(ox, oy)
         inward = (ox / n_out - ix / n_in, oy / n_out - iy / n_in)
         right_angle = not ix * ox + iy * oy
+        axis_right_angle = right_angle and 0 in turn[0] and 0 in turn[1]
         at = [polylines[r][v] for r, v in members]
         depth = [round(p[0] * inward[0] + p[1] * inward[1], 1) for p in at]
         nest = _Groups(len(members))
@@ -284,23 +279,27 @@ def corner_radii(
                     break
                 if abs(at[j][1] - at[i][1]) <= reach:
                     nest.join(i, j)
-                    lone -= {i, j}
-        corner = [tuple(polylines[r][v - 1 : v + 2]) for r, v in members]
-        for i in lone:
+                    lone.discard(i)
+                    lone.discard(j)
+        corner: list[_Corner] = [
+            (polylines[r][v - 1], polylines[r][v], polylines[r][v + 1])
+            for r, v in members
+        ]
+        for i in lone if axis_right_angle else ():
             for j in range(len(members)):
-                if i != j and _alongside(corner[i], corner[j], turn):  # type: ignore[arg-type]
+                if i != j and _alongside(corner[i], corner[j], turn):
                     nest.join(i, j)
         for group in nest.members():
             by_bend: dict[tuple[Point, Point], list[int]] = defaultdict(list)
             for i in group:
-                by_bend[_bend(*corner[i])].append(i)  # type: ignore[misc]
-            fan = _shared_leg_arms([corner[i] for i in group], base)  # type: ignore[misc]
+                by_bend[_bend(*corner[i])].append(i)
+            fan = _shared_leg_arms([corner[i] for i in group], base)
             arm_of = dict(zip(group, fan or (), strict=False))
             for family in by_bend.values():
                 arms = (
                     [arm_of[i] for i in family]
                     if fan
-                    else _bundle_arms([corner[i] for i in family], base)  # type: ignore[misc]
+                    else _bundle_arms([corner[i] for i in family], base)
                 )
                 if arms is None:
                     arms = _stepped_arms(

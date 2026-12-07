@@ -63,8 +63,8 @@ def shared_same_line_turn_vertices(
 ) -> set[tuple[str, int, int]]:
     """``(line, x, y)`` turn vertices where two or more same-line legs coincide.
 
-    Mirrors the bucketing of ``corner_radii``: these are the corners a fused
-    same-line stroke shares, where every leg draws one radius.
+    These are the corners a fused same-line stroke shares, where every leg
+    draws one radius.
     """
     counts: dict[tuple[str, int, int], int] = defaultdict(int)
     for rp in routes:

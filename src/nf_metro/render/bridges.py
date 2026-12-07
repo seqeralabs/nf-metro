@@ -224,7 +224,6 @@ def compute_bridges(
     """
     if len(curve_radii) != len(routes):
         raise ValueError("routes and curve_radii must be aligned")
-    drawable_radii = curve_radii
 
     node_pos = {s.id: (s.x, s.y) for s in graph.stations.values()}
     node_xy = list(node_pos.values())
@@ -267,7 +266,7 @@ def compute_bridges(
             cluster,
             routes,
             polylines,
-            drawable_radii,
+            curve_radii,
             line_priority,
             curve_radius,
             gap_half,
@@ -281,7 +280,7 @@ def compute_bridges(
                     polylines[sib],
                     span,
                     curve_radius,
-                    drawable_radii[sib],
+                    curve_radii[sib],
                 )
                 if sib_seg is not None:
                     add(sib, sib_seg, span)

@@ -2324,7 +2324,6 @@ def _stack_distinct_port_descents(
     else:
         inner = by_line[ordered[-1]][0].x
         base = inner - (n - 1) * step if left else inner + (n - 1) * step
-    # Lanes seat one step apart from the innermost (rank n-1) outward.
     target_x_by_line = {
         lid: base + rank * step if left else base - rank * step
         for rank, lid in enumerate(ordered)

@@ -5520,9 +5520,8 @@ def _perp_entry_finish_route(
         # Anchor the source-region legs on the branch's own station offset -- the
         # lane it rides down the shared junction trunk -- so the lead-in leaves
         # the junction collinear with that trunk (no peel-off stub).  Symmetric
-        # fan_offsets would
-        # re-centre the branch on the fan's mean, parting it from its trunk lane
-        # by half a step at the junction.
+        # fan_offsets would re-centre the branch on the fan's mean, parting it
+        # from its trunk lane by half a step at the junction.
         member = members[0]
         route = route_tapered_anchored(
             member,

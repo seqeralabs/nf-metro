@@ -1923,8 +1923,8 @@ def _place_pass_c_content(
     # The long settle: fan free / source content upward, half-grid
     # symfan, snap to grid, bbox-bottom and off-track-reanchor
     # post-snap fixups, full-bundle recenter + its invariant-restore
-    # sub-phases, terminus pin, loop-side X recenter,
-    # bbox shrink + row tighten / push, captioned-icon pad.  Most
+    # sub-phases, terminus pin, loop-side X recenter, bbox shrink + row
+    # tighten / push, captioned-icon pad.  Most
     # phases here run unconditionally; a few are gated on
     # ``center_ports`` or on a specific topology (see each comment).
 

@@ -142,7 +142,7 @@ def shadow_observation() -> Iterator[None]:
     plan is published at its compile site, and the drawn observation's own plan
     is the ledger, so the grant-only comparison against an ungranted replay
     would run on every drawn observation and stands down; the
-    planned-equals-drawn check over the settled geometry replaces it.
+    planned-equals-drawn check over the settled geometry covers that case.
     """
     real_compile = member_geometry.compile_corridor_cohort_plan
     real_moved = svg._corridor_grant_moved_plan_ids
