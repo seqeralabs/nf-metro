@@ -1,0 +1,5 @@
+# Themes
+
+Every theme is a YAML file (`default.yaml` is the base, plus `seqera`, `transparent` and the transit themes `london_tube`, `nyc_subway`, `paris_metro`, `tokyo_metro`, `washington_metro`) validated against the JSON Schema generated from the `Theme` dataclass in `render/style.py`; `CHROME` beside it maps chrome colours to `--nfm-map-*` CSS. `style:`/`--theme` take a left-to-right stack of names and files: `resolve_stack` → immutable `ResolvedTheme` (light, dark, layout options) with derived colours filled in; `bound_stack(graph, theme)` binds it on the graph and `resolve_theme(graph, mode)` bakes one mode. `light:`/`dark:` set colours only; sizes are per file. `compute_layout` records its `LayoutMetrics` on the graph and every later measurement binds them, so a layout renders in any theme. A theme's `layout:` block sits below directives and CLI flags. New built-in: add a YAML file and list it in `_BUILTIN_FILES`.
+
+Deep dives: `docs/themes.mdx`; light/dark technique in `docs/light-dark.mdx`.
