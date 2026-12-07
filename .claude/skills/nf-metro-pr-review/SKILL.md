@@ -53,7 +53,7 @@ gh api repos/seqeralabs/nf-metro/pulls/<N>/comments
 - Note who wrote it. On an outside contributor's PR, nothing gets pushed to
   their branch without the user's say-so; fixes travel as suggestion blocks.
 - List the PR description's claims. Each becomes a check.
-- Take subsystem facts from `origin/main`'s `CLAUDE.md` and the `docs/dev/`
+- Take subsystem facts from `origin/main`'s `AGENTS.md` and the `docs/dev/`
   deep dive for each touched subsystem, not from memory.
 
 ## Step 2: Fan out the reviewers in one turn

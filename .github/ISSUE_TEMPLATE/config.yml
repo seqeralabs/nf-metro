@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/seqeralabs/nf-metro/discussions
     about: Ask how to author a .mmd, use a directive, or render a pipeline. Open a discussion rather than an issue.
   - name: Mermaid + %%metro input format
-    url: https://github.com/seqeralabs/nf-metro/blob/main/CLAUDE.md
+    url: https://github.com/seqeralabs/nf-metro/blob/main/AGENTS.md
     about: Reference for the supported Mermaid subset and %%metro directives before filing a bug.

@@ -35,7 +35,7 @@ This is the part the simplify pass does not cover. Launch it as a
 > Adversarial correctness review of nf-metro PR #N. Assume the description
 > overclaims and try to break it. Worktree at <path>: you may run code there
 > but not edit tracked files. Scratch files go under <scratch>. Diff at
-> <diff path>; PR body via `gh pr view N`. Read `CLAUDE.md`.
+> <diff path>; PR body via `gh pr view N`. Read `AGENTS.md`.
 > Render with `source ~/.local/bin/mm-activate nf-metro; PYTHONPATH=<worktree>/src python -m nf_metro render <mmd> -o <png>`.
 > Extract the merge-base source with `git archive <merge-base> src | tar -x -C <dir>`
 > for before renders. Never run the full pytest suite; name files and use

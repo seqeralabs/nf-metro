@@ -113,7 +113,7 @@ packages = ["src/nf_metro"]
 exclude = [
   "src/nf_metro/layout/inactive",
   "src/nf_metro/layout/CONTRACT.md",
-  "src/nf_metro/**/CLAUDE.md",
+  "src/nf_metro/**/AGENTS.md",
 ]
 
 [tool.hatch.build.targets.sdist]
@@ -129,9 +129,10 @@ exclude = [
   "website",
   "scripts",
   ".claude",
+  ".agents",
   ".github",
   ".test_durations",
-  "CLAUDE.md",
+  "AGENTS.md",
   "DESIGN.md",
   "prek.toml",
   ".pre-commit-config.yaml",
