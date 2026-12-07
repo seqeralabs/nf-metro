@@ -11,6 +11,8 @@ break when modifying routing logic:
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from nf_metro.layout.constants import CURVE_RADIUS, OFFSET_STEP
@@ -325,6 +327,40 @@ class TestCornerRadii:
         radii = corner_radii([outer, inner], ["a", "b"], CURVE_RADIUS, OFFSET_STEP)
 
         assert radii == ((CURVE_RADIUS + OFFSET_STEP,), (CURVE_RADIUS,))
+
+    def test_a_diagonal_bundle_turns_about_one_centre(self) -> None:
+        half_tan = math.tan(math.pi / 8)
+        lanes = [
+            [(0.0, -o), (100.0 + o * half_tan, -o), (200.0 + o * half_tan, 100.0 - o)]
+            for o in (0.0, OFFSET_STEP)
+        ]
+        radii = corner_radii(lanes, ["a", "b"], CURVE_RADIUS, OFFSET_STEP)
+
+        assert radii[0][0] == CURVE_RADIUS
+        assert radii[1][0] == pytest.approx(CURVE_RADIUS + OFFSET_STEP * half_tan)
+
+    def test_a_fan_leaves_its_shared_leg_level(self) -> None:
+        shallow = [(0.0, 0.0), (100.0, 0.0), (200.0, 100.0)]
+        steep = [(0.0, 0.0), (103.0, 0.0), (163.0, 120.0)]
+        radii = corner_radii([shallow, steep], ["a", "a"], CURVE_RADIUS, OFFSET_STEP)
+
+        assert radii == ((CURVE_RADIUS,), (CURVE_RADIUS + 3.0,))
+
+    def test_a_squeezed_bundle_gives_up_one_length(self) -> None:
+        half_tan = math.tan(math.pi / 8)
+        lanes = [
+            [
+                (0.0, -o),
+                (100.0 + o * half_tan, -o),
+                (112.0 + o * half_tan, 12.0 - o),
+                (112.0 + o * half_tan, 100.0),
+            ]
+            for o in (0.0, OFFSET_STEP)
+        ]
+        radii = corner_radii(lanes, ["a", "b"], CURVE_RADIUS, OFFSET_STEP)
+
+        assert radii[0][0] < CURVE_RADIUS
+        assert radii[1][0] - radii[0][0] == pytest.approx(OFFSET_STEP * half_tan)
 
     def test_a_lone_diagonal_bend_keeps_the_base(self) -> None:
         bend = [(0.0, 0.0), (100.0, 0.0), (150.0, 50.0)]

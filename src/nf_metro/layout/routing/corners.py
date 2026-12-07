@@ -1,9 +1,9 @@
 """Corner geometry for metro lines.
 
 :func:`corner_radii` decides the drawn radius of every corner in one pass over
-the final polylines: corners that turn together nest, the innermost at the
-base radius and each lane further out one lane pitch wider, and
-:func:`resolve_curve_radii` clamps each to its legs.  The rest of the module
+the final polylines: corners that turn together nest about shared centres, the
+innermost at the base radius, and :func:`resolve_curve_radii` clamps each to
+its legs.  The rest of the module
 turns a resolved radius into drawn geometry (tangent points, cubic arcs) and
 gives routing the lateral lane offsets and runways it seats vertices with.
 """
@@ -133,23 +133,131 @@ def _alongside(
     )
 
 
+_CONCENTRIC_TOLERANCE = 0.05
+
+
+def _unit(a: Point, b: Point) -> Point:
+    length = math.dist(a, b)
+    return (b[0] - a[0]) / length, (b[1] - a[1]) / length
+
+
+def _bundle_arms(
+    corners: Sequence[tuple[Point, Point, Point]], base: float
+) -> list[float] | None:
+    """Tangent arms that turn corners bending alike about one centre, or None.
+
+    The centre sits on the shared bisector, placed by the innermost corner
+    taking a *base* arm. The corners are a bundle only if that centre lies
+    inside each of them, equally far from both of its legs.
+    """
+    geometry = []
+    for before, vertex, after in corners:
+        u_in, u_out = _unit(before, vertex), _unit(vertex, after)
+        bisector = (u_out[0] - u_in[0], u_out[1] - u_in[1])
+        span = math.hypot(*bisector)
+        bisector = (bisector[0] / span, bisector[1] / span)
+        half_tan = span / math.sqrt(max(4.0 - span * span, 1e-12))
+        geometry.append((vertex, u_in, u_out, bisector, half_tan))
+    vertex, _ui, _uo, (dx, dy), half_tan = max(
+        geometry, key=lambda g: g[0][0] * g[3][0] + g[0][1] * g[3][1]
+    )
+    reach = math.hypot(base, base / half_tan)
+    centre = (vertex[0] + dx * reach, vertex[1] + dy * reach)
+    arms = []
+    for (vx, vy), u_in, u_out, (dx, dy), half_tan in geometry:
+        cx, cy = centre[0] - vx, centre[1] - vy
+        from_in = abs(u_in[0] * cy - u_in[1] * cx)
+        from_out = abs(u_out[0] * cy - u_out[1] * cx)
+        if cx * dx + cy * dy <= 0 or abs(from_in - from_out) > _CONCENTRIC_TOLERANCE:
+            return None
+        arms.append(round(from_in * half_tan, 6))
+    return arms
+
+
+def _arc_centre(corner: tuple[Point, Point, Point], arm: float) -> Point:
+    before, vertex, after = corner
+    u_in, u_out = _unit(before, vertex), _unit(vertex, after)
+    bisector = (u_out[0] - u_in[0], u_out[1] - u_in[1])
+    scale = 2 * arm / (bisector[0] ** 2 + bisector[1] ** 2)
+    return vertex[0] + bisector[0] * scale, vertex[1] + bisector[1] * scale
+
+
+def _shared_leg_arms(
+    corners: Sequence[tuple[Point, Point, Point]], base: float
+) -> list[float] | None:
+    """Tangent arms that leave (or join) a leg direction every corner shares
+    at one tangent line across it, or None.
+
+    A fan opening off parallel lanes onto diagonals of different steepness is
+    staggered so its lanes leave their shared leg level with each other; the
+    corner nearest that line takes *base*. The arms stand only where they turn
+    each set of corners bending alike about one centre.
+    """
+    legs = [(_unit(b, v), _unit(v, a)) for b, v, a in corners]
+    for side in (0, 1):
+        ux, uy = legs[0][side]
+        if any(
+            abs(leg[side][0] - ux) > 1e-3 or abs(leg[side][1] - uy) > 1e-3
+            for leg in legs
+        ):
+            continue
+        along = [v[0] * ux + v[1] * uy for _b, v, _a in corners]
+        if side == 0:
+            arms = [a - min(along) + base for a in along]
+        else:
+            arms = [max(along) - a + base for a in along]
+        centres: dict[tuple[Point, Point], Point] = {}
+        for corner, arm in zip(corners, arms, strict=True):
+            centre = _arc_centre(corner, arm)
+            first = centres.setdefault(_bend(*corner), centre)
+            if math.dist(first, centre) > _CONCENTRIC_TOLERANCE:
+                break
+        else:
+            return [round(arm, 6) for arm in arms]
+    return None
+
+
+def _bend(before: Point, vertex: Point, after: Point) -> tuple[Point, Point]:
+    u_in, u_out = _unit(before, vertex), _unit(vertex, after)
+    return (
+        (round(u_in[0], 3), round(u_in[1], 3)),
+        (round(u_out[0], 3), round(u_out[1], 3)),
+    )
+
+
+def _stepped_arms(
+    depths: Sequence[float], base: float, pitch: float, right_angle: bool
+) -> list[float]:
+    """Arms one *pitch* wider per lane outward from the innermost corner,
+    counting at a right angle the lanes the corners sit apart."""
+    steps = sorted(set(depths), reverse=True)
+    out = {steps[0]: 0}
+    for inner, outer in zip(steps, steps[1:]):
+        lanes = round((inner - outer) / 2 / pitch) if right_angle else 1
+        out[outer] = out[inner] + max(1, lanes)
+    return [base + pitch * out[d] for d in depths]
+
+
 def corner_radii(
     polylines: Sequence[Sequence[Point]],
     line_ids: Sequence[str],
     base: float,
     pitch: float,
 ) -> tuple[tuple[float, ...], ...]:
-    """The drawn radius of every interior vertex of every polyline.
+    """The drawn radius (tangent arm) of every interior vertex of every polyline.
 
     Corners that turn the same way nest when they sit within one and a half
     *pitch* of a neighbour, or, for a corner with no such neighbour, when the
-    two turn a right angle as wholesale-translated lanes. In a nest the
-    innermost corner takes *base* and each corner further out adds one *pitch*
-    per lane: one lane per step, or at a right angle the lanes its legs sit
-    out, so lanes spread wider than *pitch* stay concentric. A vertex that
-    does not turn keeps *base*. Each route's radii are clamped to its leg
-    lengths by :func:`resolve_curve_radii`, and every corner one line turns at
-    a shared vertex draws the same radius, so its routes trace one stroke.
+    two turn a right angle as wholesale-translated lanes. A nest whose corners
+    all share one leg direction is a fan: its lanes leave (or join) that leg
+    level with each other, the corner nearest the tangent line at *base*.
+    Otherwise the corners of a nest that bend alike turn about one centre, the
+    innermost at *base*; corners that cannot share a centre step one *pitch*
+    per lane outward. A vertex that does not turn keeps *base*. Each route's
+    radii are clamped to its leg lengths by :func:`resolve_curve_radii`; a set
+    of nested corners the clamp shortens every one of gives up one shared
+    length, so it stays concentric. Every corner one line turns at a shared
+    vertex draws the same radius, so its routes trace one stroke.
     """
     corners: dict[_Turn, list[tuple[int, int]]] = defaultdict(list)
     for r, pts in enumerate(polylines):
@@ -158,6 +266,7 @@ def corner_radii(
             if h_in != h_out and (0, 0) not in (h_in, h_out):
                 corners[h_in, h_out].append((r, v))
     desired = [[base] * max(len(pts) - 2, 0) for pts in polylines]
+    nests: list[list[tuple[int, int]]] = []
     reach = 1.5 * pitch
     for turn, members in corners.items():
         (ix, iy), (ox, oy) = turn
@@ -182,19 +291,30 @@ def corner_radii(
                 if i != j and _alongside(corner[i], corner[j], turn):  # type: ignore[arg-type]
                     nest.join(i, j)
         for group in nest.members():
-            steps = sorted({depth[i] for i in group}, reverse=True)
-            out = {steps[0]: 0}
-            for inner, outer in zip(steps, steps[1:]):
-                lanes = round((inner - outer) / 2 / pitch) if right_angle else 1
-                out[outer] = out[inner] + max(1, lanes)
+            by_bend: dict[tuple[Point, Point], list[int]] = defaultdict(list)
             for i in group:
-                r, v = members[i]
-                desired[r][v - 1] = base + pitch * out[depth[i]]
-    shared: dict[tuple[str, int, int], list[tuple[int, int]]] = defaultdict(list)
+                by_bend[_bend(*corner[i])].append(i)  # type: ignore[misc]
+            fan = _shared_leg_arms([corner[i] for i in group], base)  # type: ignore[misc]
+            arm_of = dict(zip(group, fan or (), strict=False))
+            for family in by_bend.values():
+                arms = (
+                    [arm_of[i] for i in family]
+                    if fan
+                    else _bundle_arms([corner[i] for i in family], base)  # type: ignore[misc]
+                )
+                if arms is None:
+                    arms = _stepped_arms(
+                        [depth[i] for i in family], base, pitch, right_angle
+                    )
+                for i, arm in zip(family, arms, strict=True):
+                    r, v = members[i]
+                    desired[r][v - 1] = arm
+                nests.append([(members[i][0], members[i][1] - 1) for i in family])
+    shared: dict[tuple[str, float, float], list[tuple[int, int]]] = defaultdict(list)
     for members in corners.values():
         for r, v in members:
             x, y = polylines[r][v]
-            shared[line_ids[r], round(x), round(y)].append((r, v - 1))
+            shared[line_ids[r], round(x, 1), round(y, 1)].append((r, v - 1))
     for at_vertex in shared.values():
         widest = max(desired[r][k] for r, k in at_vertex)
         for r, k in at_vertex:
@@ -203,6 +323,14 @@ def corner_radii(
         resolve_curve_radii(list(pts), radii, base)
         for pts, radii in zip(polylines, desired, strict=True)
     ]
+    for nest_corners in nests:
+        squeezed = [desired[r][k] - radii[r][k] for r, k in nest_corners]
+        squeeze = max(squeezed)
+        if min(squeezed) > 1e-9 and all(
+            desired[r][k] >= squeeze for r, k in nest_corners
+        ):
+            for r, k in nest_corners:
+                radii[r][k] = desired[r][k] - squeeze
     for at_vertex in shared.values():
         drawn = min(radii[r][k] for r, k in at_vertex)
         for r, k in at_vertex:
