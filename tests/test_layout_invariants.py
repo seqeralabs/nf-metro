@@ -152,7 +152,7 @@ from nf_metro.layout.routing import (
     route_edges,
     route_edges_centred,
 )
-from nf_metro.layout.routing.common import resolve_section
+from nf_metro.layout.routing.common import is_orthogonal_turn, resolve_section
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bottom_row_climb_stays_at_row_level,
@@ -3603,6 +3603,22 @@ def test_fanout_bundle_plus_spurs_renders_cleanly():
     )
 
 
+def _lead_corner_radius(
+    points: list[tuple[float, float]], radii: tuple[float, ...]
+) -> float | None:
+    """The drawn radius at the first orthogonal turn of *points*, or None for a
+    route that never turns.  ``radii[k]`` is drawn at ``points[k + 1]``; a
+    repeated vertex is read against its nearest distinct neighbours."""
+    for k, radius in enumerate(radii):
+        corner = points[k + 1]
+        if points[k] == corner:
+            continue
+        after = next((p for p in points[k + 2 :] if p != corner), None)
+        if after is not None and is_orthogonal_turn(points[k], corner, after):
+            return radius
+    return None
+
+
 @corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_top_entry_lead_corner_concentric(fixture):
     """A multi-line TOP-entry L-shape must turn its lead-in corner
@@ -3629,9 +3645,12 @@ def test_top_entry_lead_corner_concentric(fixture):
         port = graph.ports.get(rp.edge.target)
         if port is None or not port.is_entry or port.side != PortSide.TOP:
             continue
-        if not rp.normalize_exempt or not drawn[id(rp)]:
+        if not rp.normalize_exempt:
             continue
-        by_key.setdefault((rp.edge.source, rp.edge.target), []).append(drawn[id(rp)][0])
+        lead = _lead_corner_radius(apply_route_offsets(rp, offsets), drawn[id(rp)])
+        if lead is None:
+            continue
+        by_key.setdefault((rp.edge.source, rp.edge.target), []).append(lead)
 
     for (src, tgt), radii in by_key.items():
         if len(radii) < 2:
