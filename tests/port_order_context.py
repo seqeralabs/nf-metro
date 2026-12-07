@@ -24,4 +24,5 @@ def port_order_ctx(
         offset_step=OFFSET_STEP,
         curve_radius=CURVE_RADIUS,
         reserved_bands=ReservedCorridors(),
+        merge=SimpleNamespace(entry_port_for={}),
     )

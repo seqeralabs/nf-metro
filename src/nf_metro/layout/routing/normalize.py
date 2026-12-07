@@ -3418,7 +3418,9 @@ def _band_order_deficits(
     out: list[tuple[float, int, int]] = []
     for sign in (1, -1):
         band = [t for t in grp if t.sign_x == sign]
-        slots = _coincident_trunk_slots(band)
+        slots = _coincident_trunk_slots(
+            band, None if ctx is None else ctx.merge.entry_port_for
+        )
         if len(slots) < 2 or len(slots) > _MAX_BAND_PERMUTE:
             continue
         held = _held_port_constraints(band, slots, ctx)
@@ -3961,7 +3963,9 @@ def _plan_trunk_band(
     function of the band, the graph and the station offsets alone, so every
     pass that restacks the band reaches the same one.
     """
-    slot_groups = _coincident_trunk_slots(band)
+    slot_groups = _coincident_trunk_slots(
+        band, None if ctx is None else ctx.merge.entry_port_for
+    )
     span_of: _SpanOf = {id(sg): _slot_span(sg) for sg in slot_groups}
     if len(slot_groups) < 2 or len(slot_groups) > _MAX_BAND_PERMUTE:
         heuristic = _heuristic_slot_order(slot_groups)
@@ -4796,23 +4800,40 @@ def _reseating_order(lanes: list[CorridorLane]) -> list[int]:
     )
 
 
-def _coincident_trunk_slots(grp: list[_HTrunk]) -> list[list[_HTrunk]]:
+def _coincident_trunk_slots(
+    grp: list[_HTrunk], entry_port_for: Mapping[str, str] | None = None
+) -> list[list[_HTrunk]]:
     """Partition one channel group's trunks into coincident-Y slots.
 
-    Trunks carrying the SAME ``line_id`` whose X-spans overlap belong to one
-    metro line's shared path (a fan-out or fan-in) and are placed on ONE
-    slot so they coincide along their common span, de-duplicating the line
-    into a single drawn track that splits only where the spans diverge
-    (issue #484).  Every other trunk is its own slot, so distinct lines -
-    and disjoint same-line trunks - keep their separate concentric slots.
+    Trunks carrying the SAME ``line_id`` whose X-spans overlap and whose
+    edges share a source or a target belong to one metro line's shared path
+    (a fan-out or fan-in) and are placed on ONE slot so they coincide along
+    their common span, de-duplicating the line into a single drawn track
+    that splits only where the spans diverge (issue #484).  Every other
+    trunk is its own slot, so distinct lines - and same-line trunks of
+    independent paths, which merely overlap in X - keep their separate
+    concentric slots.
+
+    *entry_port_for* maps a convergence junction to the entry port it feeds,
+    so a feeder into the junction and a trunk landing on the port directly
+    count as one fan-in.
     """
+    port_of = entry_port_for or {}
+
+    def ends(t: _HTrunk) -> tuple[str, str]:
+        edge = t.route.edge
+        return edge.source, port_of.get(edge.target, edge.target)
+
     slots: list[list[_HTrunk]] = []
     for t in grp:
+        source, target = ends(t)
         for sg in slots:
             if sg[0].route.line_id != t.route.line_id:
                 continue
             # Opposing flows of one line are distinct paths, not a fan to merge.
             if sg[0].sign_x != t.sign_x:
+                continue
+            if not any(ends(o)[0] == source or ends(o)[1] == target for o in sg):
                 continue
             if any(t.x_lo < o.x_hi and o.x_lo < t.x_hi for o in sg):
                 sg.append(t)
