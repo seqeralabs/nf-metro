@@ -111,7 +111,7 @@ packages = ["src/nf_metro"]
 # source checkout, and CONTRACT.md is the layout pipeline's stage-by-stage
 # design record, cited only from comments and the test suite.
 exclude = [
-  "src/nf_metro/candidate_executor.py",
+  "src/nf_metro/layout/inactive/candidate_executor.py",
   "src/nf_metro/layout/CONTRACT.md",
 ]
 
