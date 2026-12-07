@@ -1,7 +1,8 @@
-"""Parametrized topology stress tests for the auto-layout engine.
+"""Topology stress tests for the auto-layout engine.
 
 Loads diverse .mmd fixtures, runs layout, and validates programmatically
-for layout defects. Also includes topology-specific assertions.
+for layout defects. The corpus-wide validator checks run once per map in
+``test_corpus_sweep.py``; the rest are topology-specific assertions.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_layout
 from layout_validator import (
     Severity,
     check_almost_horizontal_edges,
@@ -42,7 +44,6 @@ TOPOLOGIES_DIR = EXAMPLES_DIR / "topologies"
 
 # Collect all topology fixtures
 TOPOLOGY_FILES = sorted(TOPOLOGIES_DIR.glob("*.mmd"))
-TOPOLOGY_IDS = [f.stem for f in TOPOLOGY_FILES]
 
 # Include examples as regression guards
 RNASEQ_FILE = EXAMPLES_DIR / "rnaseq_sections.mmd"
@@ -51,13 +52,22 @@ HLATYPING_FILE = EXAMPLES_DIR / "hlatyping.mmd"
 TB_FILE_TERMINI_FILE = EXAMPLES_DIR / "tb_file_termini.mmd"
 
 
-def _load_and_layout(path: Path, max_station_columns: int = 15):
+ROW_WRAP = 15
+
+
+def _load_and_layout(path: Path, max_station_columns: int = ROW_WRAP):
     """Parse a .mmd file and run layout."""
     text = path.read_text()
     graph = parse_metro_mermaid(text, max_station_columns=max_station_columns)
     graph.source_dir = str(path.parent)
     compute_layout(graph)
     return graph
+
+
+def _settled(path: Path):
+    """:func:`_load_and_layout` at its default width, shared across the corpus
+    checks of one map."""
+    return corpus_layout(path, ROW_WRAP)
 
 
 def _compute_routes(graph):
@@ -68,7 +78,7 @@ def _compute_routes(graph):
     return route_edges(graph, station_offsets=offsets)
 
 
-# --- Parametrized validation across all topologies ---
+# --- Validation across all topologies ---
 
 
 _ERROR_VALIDATORS = (
@@ -85,10 +95,10 @@ _ERROR_VALIDATORS = (
 )
 
 
-@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=TOPOLOGY_IDS)
+@corpus_check(TOPOLOGY_FILES)
 def test_topology_validation(path: Path) -> None:
     """Run every read-only layout validator against one settled topology."""
-    graph = _load_and_layout(path)
+    graph = _settled(path)
     problems: list[str] = []
     for validator in _ERROR_VALIDATORS:
         problems.extend(
@@ -284,14 +294,14 @@ _CHAIN_ALIGNMENT_FILES = [
 ]
 
 
-@pytest.mark.parametrize("mmd_path", _CHAIN_ALIGNMENT_FILES, ids=lambda p: p.stem)
+@corpus_check(_CHAIN_ALIGNMENT_FILES)
 def test_no_intra_section_chain_misalignment_across_gallery(mmd_path):
     """Consecutive same-line stations inside one section run axis-aligned.
 
     Regression guard for #420 (TB/LR linear-chain zig-zag), generalised
     beyond the variant_calling fixture that first surfaced it.
     """
-    graph = _load_and_layout(mmd_path)
+    graph = _settled(mmd_path)
     violations = check_intra_section_chain_alignment(graph)
     assert not violations, "\n".join(v.message for v in violations)
 
@@ -307,7 +317,7 @@ _FREE_AXIS_FOR_PORT_SIDE = {"left": "y", "right": "y", "top": "x", "bottom": "x"
 _PORT_AXIS_FILES = [*_CHAIN_ALIGNMENT_FILES, TB_FILE_TERMINI_FILE]
 
 
-@pytest.mark.parametrize("mmd_path", _PORT_AXIS_FILES, ids=lambda p: p.stem)
+@corpus_check(_PORT_AXIS_FILES)
 def test_exit_port_feeder_alignment_reports_only_satisfiable_offsets(mmd_path):
     """Every reported exit-port misalignment is one the layout could resolve.
 
@@ -318,7 +328,7 @@ def test_exit_port_feeder_alignment_reports_only_satisfiable_offsets(mmd_path):
     marker - demanding alignment there asks for exactly the geometry
     ``check_station_as_elbow`` rejects, so the two checks would contradict.
     """
-    graph = _load_and_layout(mmd_path)
+    graph = _settled(mmd_path)
     for violation in check_exit_port_feeder_alignment(graph):
         port = graph.ports[violation.context["port"]]
         side = port.side.value

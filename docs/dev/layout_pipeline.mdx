@@ -56,7 +56,7 @@ Once the structural phases have frozen the anchors, every content-placement phas
 Its output depends only on the anchors and the section's tracks, edges and columns, never on the mutable intermediate Y or bbox state an earlier phase happened to leave behind.
 That is stronger than idempotence.
 Re-running, re-ordering or perturbing the non-anchor state cannot change a content phase's result.
-Both properties are machine-checked, by `_guard_anchors_frozen_during_placement` at runtime through the `_run_placement` wrapper under `validate=True`, plus `test_placement_phase_is_idempotent` (#488) and `test_content_placement_pure.py` (#491).
+Both properties are machine-checked, by `_guard_anchors_frozen_during_placement` at runtime through the `_run_placement` wrapper under `validate=True`, plus `test_placement_phase_is_pure_and_idempotent` in `test_content_placement_pure.py` (#488, #491).
 
 When reading the stage walkthrough, keep the two kinds apart.
 A structural phase that looks as though it moved content is really moving an anchor and letting content follow, and a content phase that looks order-dependent is, by construction, not.
@@ -253,7 +253,7 @@ See [route planning and observation](/nf-metro/dev/route_plan/) for the plan rec
 Common scenarios and where to start looking:
 
 - **A station moved when it should not have.** Work out which stage's postcondition it violates.
-  Run `pytest tests/test_layout_invariants.py`, then read the failing invariant's "related tests" entry in CONTRACT.md, which names the stage that establishes the relevant property.
+  Run `pytest tests/test_layout_invariants.py` and `pytest tests/test_corpus_sweep.py --corpus-check test_layout_invariants` (each failing map's message names the failing invariants), then read the failing invariant's "related tests" entry in CONTRACT.md, which names the stage that establishes the relevant property.
 - **A guard fired with `after Stage X.Y: ...` at `validate=True`.** Stage X.Y is the _latest_ sub-stage where the invariant could still have been broken.
   Bisect by toggling the preceding sub-stages.
 - **A guard fired with `after final: ...`.** The invariant holds only at the end, which puts the regression anywhere in Pass C. Run with `validate=True` and use the per-checkpoint bisection in `_run_pass_c_guards` to localize it.

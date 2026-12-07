@@ -21,11 +21,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.constants import COORD_TOLERANCE, CURVE_RADIUS
-from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
-from nf_metro.parser.mermaid import parse_metro_mermaid_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TOPOLOGIES = REPO_ROOT / "examples" / "topologies"
@@ -39,10 +37,8 @@ KNOWN_MERGED_DESCENT_EXEMPTIONS = {"dogleg_exempt_sameline.mmd"}
 
 
 def _route(path: Path):
-    graph = parse_metro_mermaid_file(path, max_station_columns=15)
-    compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    return graph, route_edges_centred(graph, station_offsets=offsets)
+    graph, routes, _offsets = corpus_routed(path, centred=True, max_station_columns=15)
+    return graph, routes
 
 
 def _vertical_segments(route) -> list[tuple[float, float, float]]:
@@ -134,9 +130,7 @@ def _corpus_fixtures() -> list[Path]:
     )
 
 
-@pytest.mark.parametrize(
-    "path", _corpus_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_corpus_fixtures())
 def test_no_merged_same_line_descents(path: Path) -> None:
     """No shipped fixture merges two same-line descents in one gap (bar the one
     documented dogleg-exempt case)."""

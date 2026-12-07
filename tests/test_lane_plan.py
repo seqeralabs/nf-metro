@@ -33,6 +33,7 @@ from itertools import combinations
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, per_map_cache
 from test_u_turn_corridors import PARTNERED
 
 import nf_metro.layout.lane_plan as lane_plan_module
@@ -172,8 +173,13 @@ def _abort(exc: BaseException) -> Abort:
     return type(exc), (str(exc).splitlines() or [""])[0]
 
 
-@lru_cache(maxsize=8)
+@per_map_cache(copy_result=False)
 def _laid_out(path: Path) -> _Run:
+    """:func:`_lay_out` of *path*, shared by every reader of the map."""
+    return _lay_out(path)
+
+
+def _lay_out(path: Path) -> _Run:
     """Lay *path* out, keeping every record built; ``graph`` is ``None`` and
     ``error`` names why when the map does not parse or its layout aborts."""
     run = _Run(None)
@@ -999,7 +1005,7 @@ def _pinned_digests() -> dict[str, str | None]:
 
 
 def _write_record_digests() -> None:
-    digests = {_rel(p): _map_digest(_laid_out(p)) for p in CURATED}
+    digests = {_rel(p): _map_digest(_lay_out(p)) for p in CURATED}
     RECORD_DIGESTS.write_text(json.dumps(digests, indent=1, sort_keys=True) + "\n")
 
 
@@ -2412,7 +2418,7 @@ LAYOUT_ABORTS: dict[str, Abort] = {
 }
 
 
-@pytest.mark.parametrize("path", _corpus(RECORD_EXTRAS), ids=_rel)
+@corpus_check(_corpus(RECORD_EXTRAS))
 def test_every_record_property_holds(path: Path) -> None:
     """The map lays out, or aborts as ``LAYOUT_ABORTS`` lists, and every
     property in ``RECORD_PROPERTIES`` holds of its one layout."""

@@ -63,6 +63,7 @@ from nf_metro.layout.pass_metrics import (
     active_curve_radius,
     graph_layout_context,
 )
+from nf_metro.layout.phase_state import call_guard
 from nf_metro.layout.phases._common import _restoring_layout_geometry
 from nf_metro.layout.phases.bbox import measure_row_gap_clearance
 from nf_metro.layout.phases.canvas import translate_graph
@@ -2914,9 +2915,12 @@ def _build_render_plan_scaled(
             theme.title_font_size,
             badges=theme.number_sections,
         )
-        _guard_section_headers_clear_routes(header_placements, header_polylines)
-        _guard_section_headers_fit_box_width(graph, header_placements)
-        _guard_section_headers_hold_the_reserved_band(
+        call_guard(
+            _guard_section_headers_clear_routes, header_placements, header_polylines
+        )
+        call_guard(_guard_section_headers_fit_box_width, graph, header_placements)
+        call_guard(
+            _guard_section_headers_hold_the_reserved_band,
             graph,
             header_placements,
             theme.section_label_font_size,

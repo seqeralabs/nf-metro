@@ -33,6 +33,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check
 
 import nf_metro.layout.routing.convergences as convergences
 import nf_metro.layout.routing.core as routing_core
@@ -117,6 +118,33 @@ def _corpus() -> list[Path]:
 
 
 _CORPUS = _corpus()
+
+
+def _corpus_id(path: Path) -> str:
+    return path.relative_to(REPO_ROOT).as_posix()
+
+
+# Per-map minimum peel-off bundle counts, summing past the corpus-wide floor of
+# 20.  A pinned map that measures fewer has lost the geometry the sweep checks.
+PEELOFF_BUNDLE_FLOORS: dict[str, int] = {
+    "examples/genomic_pipeline.mmd": 3,
+    "examples/longread_variant_calling.mmd": 2,
+    "examples/topologies/packed_cell_right_exit_left_entry_wrap.mmd": 3,
+    "examples/topologies/serpentine_grid_tall_bundle.mmd": 2,
+    "tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd": 3,
+    "tests/fixtures/planned_compatibility_channel_collision.mmd": 2,
+    "tests/fixtures/regressions/approach_order_multi_line_feeder.mmd": 2,
+    "tests/fixtures/regressions/cohort_pinned_member_past_fixed_lane.mmd": 2,
+    "tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd": 2,
+    "tests/fixtures/regressions/departure_order_shared_run_no_record.mmd": 2,
+    "tests/fixtures/regressions/stacked_collector_fanin.mmd": 3,
+    "tests/fixtures/target_entry_runway_bypass.mmd": 2,
+    "tests/fixtures/tb_exit_terminal_on_carrier.mmd": 2,
+}
+
+# Maps whose render scores trunk lane candidates, so the analytic comparison
+# is not vacuous.
+CANDIDATE_SCORING_MAPS = frozenset({"tests/fixtures/hash_seed_determinism/seed_41.mmd"})
 
 _ExemptPair = tuple[str, str, str, str, float, float]
 
@@ -299,9 +327,7 @@ def _unreported_fused_pairs(path: Path) -> set[tuple[str, str, str, float, float
     return found
 
 
-@pytest.mark.parametrize(
-    "path", _CORPUS, ids=[str(p.relative_to(REPO_ROOT)) for p in _CORPUS]
-)
+@corpus_check(_CORPUS)
 def test_the_fused_pairs_the_checker_exempts_are_the_recorded_ones(path: Path) -> None:
     """The population the plan-owned exemption hides does not grow unnoticed.
 
@@ -446,8 +472,9 @@ def test_plan_owned_distinct_lanes_minimize_crossings_independent_of_edge_order(
             assert not tuple(_routes_crossings(primary_points, secondary_points))
 
 
+@pytest.mark.parametrize("path", _CORPUS, ids=_corpus_id)
 def test_analytic_candidate_segments_match_the_plan_mover(
-    monkeypatch: pytest.MonkeyPatch,
+    path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Analytic scoring prices exactly the geometry the selected move emits."""
     from nf_metro.api import prepare_graph, resolve_theme
@@ -455,8 +482,7 @@ def test_analytic_candidate_segments_match_the_plan_mover(
 
     real = convergences._crossing_minimal_lane
     checked = 0
-    mismatches: list[tuple[Path, float]] = []
-    current_path: Path | None = None
+    mismatches: list[float] = []
 
     def checking_lane(plan, run, neighbours, clearance):
         nonlocal checked
@@ -470,22 +496,20 @@ def test_analytic_candidate_segments_match_the_plan_mover(
                 convergences._move_trunk_axis(plan, candidate)
             )
             if analytic != moved:
-                assert current_path is not None
-                mismatches.append((current_path, candidate))
+                mismatches.append(candidate)
         return real(plan, run, neighbours, clearance)
 
     monkeypatch.setattr(convergences, "_crossing_minimal_lane", checking_lane)
-    for path in _CORPUS:
-        current_path = path
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-                build_observed_render_plan(graph, resolve_theme(graph))
-        except Exception:  # noqa: BLE001 - invalid fixtures may abort after scoring
-            pass
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+            build_observed_render_plan(graph, resolve_theme(graph))
+    except Exception:  # noqa: BLE001 - invalid fixtures may abort after scoring
+        pass
 
-    assert checked > 0
+    if _corpus_id(path) in CANDIDATE_SCORING_MAPS:
+        assert checked > 0, "the map no longer scores any trunk lane candidate"
     assert not mismatches
 
 
@@ -785,8 +809,9 @@ def _overwide_peeloff_bands(
     return measured, wide
 
 
+@pytest.mark.parametrize("path", _CORPUS, ids=_corpus_id)
 def test_peeloff_risers_descend_on_the_nesting_pitch(
-    monkeypatch: pytest.MonkeyPatch,
+    path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No corpus fixture descends a peel-off bundle wider than its own line count.
 
@@ -798,30 +823,36 @@ def test_peeloff_risers_descend_on_the_nesting_pitch(
     Inputs the engine rejects outright are skipped: they never reach a settled
     geometry to measure, and their rejection is pinned elsewhere.
     """
-    wide: dict[str, list[tuple[str, float, int]]] = {}
-    measured = 0
-    for path in _CORPUS:
-        try:
-            seen, found = _overwide_peeloff_bands(path, monkeypatch)
-        except Exception:  # noqa: BLE001 - deliberately defective fixtures abort
-            continue
-        measured += seen
-        if found:
-            wide[str(path.relative_to(REPO_ROOT))] = found
-    assert measured >= 20, (
-        f"only {measured} peel-off bundles measured across the corpus: the sweep "
-        "has stopped seeing the geometry it exists to check, so its silence is "
-        "not evidence. The floor is deliberately far below the count the corpus "
-        "yields, to catch that collapse without pinning an exact tally"
-    )
-    assert not wide, (
-        "peel-off risers descend wider than their own bundle: "
-        + "; ".join(
-            f"{rel} {port_id} spans {span:.1f}px on {count} lines"
-            for rel, found in sorted(wide.items())
-            for port_id, span, count in found
+    floor = PEELOFF_BUNDLE_FLOORS.get(_corpus_id(path))
+    try:
+        measured, wide = _overwide_peeloff_bands(path, monkeypatch)
+    except Exception:  # noqa: BLE001 - deliberately defective fixtures abort
+        if floor is not None:
+            raise
+        pytest.skip("the engine rejects this input before settling it")
+    if floor is not None:
+        assert measured >= floor, (
+            f"only {measured} peel-off bundles measured, below the {floor} this "
+            "map is pinned to carry: the sweep has stopped seeing the geometry it "
+            "exists to check, so its silence is not evidence"
+        )
+    assert not wide, "peel-off risers descend wider than their own bundle: " + (
+        "; ".join(
+            f"{port_id} spans {span:.1f}px on {count} lines"
+            for port_id, span, count in wide
         )
     )
+
+
+def test_the_pinned_corpus_maps_exist_and_reach_the_peeloff_floor() -> None:
+    """The pinned maps add up to a corpus that measures at least 20 bundles.
+
+    The floor is deliberately far below the count the corpus yields, to catch
+    a sweep that stops seeing peel-off geometry without pinning an exact tally.
+    """
+    assert sum(PEELOFF_BUNDLE_FLOORS.values()) >= 20
+    assert set(PEELOFF_BUNDLE_FLOORS) <= {_corpus_id(path) for path in _CORPUS}
+    assert CANDIDATE_SCORING_MAPS <= {_corpus_id(path) for path in _CORPUS}
 
 
 @pytest.mark.parametrize("path", SEATED_WITHOUT_THE_PASS, ids=lambda p: p.stem)

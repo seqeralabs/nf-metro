@@ -16,7 +16,7 @@ import json
 import warnings
 from pathlib import Path
 
-import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing.reversal import detect_reversed_sections
@@ -41,9 +41,10 @@ def _reversed_sections(path: Path) -> list[str]:
 SNAPSHOT: dict[str, list[str]] = json.loads(SNAPSHOT_PATH.read_text())
 
 
-@pytest.mark.parametrize("key", sorted(SNAPSHOT))
+@corpus_check(sorted(SNAPSHOT), path_of=_fixture_path)
 def test_reversed_sections_match_snapshot(key: str) -> None:
-    assert _reversed_sections(_fixture_path(key)) == SNAPSHOT[key]
+    graph = corpus_layout(_fixture_path(key), 15)
+    assert sorted(detect_reversed_sections(graph)) == SNAPSHOT[key]
 
 
 if __name__ == "__main__":

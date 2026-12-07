@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.engine import compute_layout
@@ -193,14 +194,14 @@ def _corpus_fixtures() -> list[Path]:
     return paths
 
 
-@pytest.mark.parametrize("fixture", _corpus_fixtures(), ids=lambda p: p.stem)
+@corpus_check(_corpus_fixtures())
 def test_no_shipped_fixture_inflates_a_concentric_fan(fixture: Path) -> None:
     """No shipped map seats a concentric fan's innermost lane off ``CURVE_RADIUS``.
 
-    Parametrised over the whole corpus so a cross-edge fan (whose true innermost
+    Held over every route of each map, so a cross-edge fan (whose true innermost
     lane lives on a sibling edge) is judged against its full population rather
     than a per-edge fragment.
     """
-    graph, routes, offsets = _route(fixture)
+    graph, routes, offsets = corpus_routed(fixture, max_station_columns=15)
     violations = check_bundle_corner_radius_floor(graph, routes, offsets)
     assert violations == [], "\n".join(v.message() for v in violations)

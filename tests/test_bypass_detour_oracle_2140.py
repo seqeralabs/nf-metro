@@ -17,12 +17,12 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import replace
-from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
 from conftest import ROUTE_EMISSION_ABORT_FIXTURES, route_graph
+from corpus_sweep import corpus_check, corpus_routed, per_map_cache
 
 from nf_metro.convert.nextflow import convert_nextflow_dag
 from nf_metro.convert.snakemake import convert_snakemake_dag
@@ -331,12 +331,18 @@ CORPUS = _corpus()
 WITNESS_FIXTURES = sorted({path for path, _clause in KNOWN_BYPASS_WITNESSES})
 
 
-@lru_cache(maxsize=None)
+@per_map_cache
 def _fixture_clauses(relative: str) -> frozenset[str]:
+    path = REPO_ROOT / relative
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = _fixture_graph(REPO_ROOT / relative)
-        routes, offsets = _routed(graph)
+        if path.suffix == ".mmd" and "nextflow" not in Path(relative).parts:
+            # The same layout and centred routing as ``_routed``, read from the
+            # sweep's shared per-map cache.
+            graph, routes, offsets = corpus_routed(path, centred=True)
+        else:
+            graph = _fixture_graph(path)
+            routes, offsets = _routed(graph)
         return frozenset(
             _clauses(check_bypass_is_one_whole_lane_detour(graph, routes, offsets))
         )
@@ -663,7 +669,7 @@ def test_witness_reasons_name_an_issue() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("relative", CORPUS)
+@corpus_check(CORPUS, path_of=lambda relative: REPO_ROOT / relative)
 def test_bypass_violations_match_witness_list(relative: str) -> None:
     listed, found = _witness_clauses(relative), _fixture_clauses(relative)
     unlisted, stale = sorted(found - listed), sorted(listed - found)

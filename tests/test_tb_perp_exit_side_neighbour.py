@@ -17,16 +17,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
+from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
 
 TOPOLOGIES_DIR = Path(__file__).parent.parent / "examples" / "topologies"
 TOPOLOGY_FILES = sorted(TOPOLOGIES_DIR.glob("*.mmd"))
-TOPOLOGY_IDS = [f.stem for f in TOPOLOGY_FILES]
 
 
 def _bottom_exit_ports(graph) -> set[str]:
@@ -69,17 +67,14 @@ def test_tb_perp_exit_side_entry_aligns_with_consumer() -> None:
     )
 
 
-@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=TOPOLOGY_IDS)
+@corpus_check(TOPOLOGY_FILES)
 def test_bottom_exit_routes_leave_port_downward(path: Path) -> None:
     """Every BOTTOM-exit route descends out of its port before turning.
 
     A graze leaves the port horizontally along the bottom edge; a corridor or
     drop route's first move is a downward vertical step.
     """
-    graph = parse_metro_mermaid(path.read_text())
-    compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
+    graph, routes, _offsets = corpus_routed(path)
 
     bottom_exit_ids = _bottom_exit_ports(graph)
     for route in routes:

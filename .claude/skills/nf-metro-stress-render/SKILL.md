@@ -196,7 +196,8 @@ This step edits the repo, so work in a **worktree** per the repo conventions
    `README.md` structural-class table, citing the issue number. Fixtures there
    are auto-collected by `tests/test_topology_validation.py`
    (`TOPOLOGY_FILES = sorted(TOPOLOGIES_DIR.glob("*.mmd"))`) into the validator
-   and several always-on parametrized checks.
+   and several always-on corpus checks, which `tests/test_corpus_sweep.py` runs
+   as one `test_corpus_map[<map>]` per map.
 4. **Add the render to the gallery** so CI's render-diff tracks it: append a
    `(stem, source_dir, description)` tuple to `GALLERY_ENTRIES` in
    `scripts/build_gallery.py`. The render then shows up on every PR preview, so
@@ -212,9 +213,9 @@ This step edits the repo, so work in a **worktree** per the repo conventions
      render is the guard (CI render-diff surfaces any change), and note on the
      issue that a new validator check would let it be locked harder - or add one
      if it's tractable.
-   - **Gotcha**: a new fixture is also fed to the always-on parametrized checks
-     (chain alignment, etc.). Run `pytest tests/test_topology_validation.py` after
-     adding it; if it reds on a check *other* than the one you're locking, either
+   - **Gotcha**: a new fixture is also fed to the always-on corpus checks
+     (chain alignment, etc.). Run `pytest tests/test_corpus_sweep.py -k <name>`
+     after adding it; if it reds on a check *other* than the one you're locking, either
      reduce the fixture so it only exhibits the target defect, or add matching
      xfail locks. Don't let a new fixture red CI on an unrelated check.
 6. Open the PR (additive; per repo PR hygiene). The render-diff preview lets the

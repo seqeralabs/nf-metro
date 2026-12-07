@@ -20,6 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_observed
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import (
@@ -96,6 +97,15 @@ def _requests_for(path_str: str):
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
     station_offsets = compute_station_offsets(graph)
     observation = observe_route_edges(graph, station_offsets=station_offsets)
+    return _requests_from(graph, station_offsets, observation)
+
+
+def _corpus_requests(path: Path):
+    """:func:`_requests_for` on the corpus sweep's shared observation of *path*."""
+    return _requests_from(*corpus_observed(path))
+
+
+def _requests_from(graph, station_offsets, observation):
     ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, station_offsets)
     plans = observation.plan.convergence_plans
     edge_order = tuple(member.edge for member in observation.plan.members)
@@ -162,50 +172,94 @@ def test_adapter_exposes_every_planned_trunk_without_replacing_members() -> None
         assert request.domain.member_id == request.variable.variable_id
 
 
-def test_every_eligible_trunk_is_a_closed_six_point_skeleton_across_both_corpora() -> (
-    None
-):
-    seen_trunks = 0
-    for path in _corpus_paths():
-        _graph, _ctx, execution, targets, requests = _requests_for(str(path))
-        eligible = _eligible_plans_by_owner(execution)
-        assert {request.variable.owner_id for request in requests} == set(eligible)
-        for request in requests:
-            seen_trunks += 1
-            plan = eligible[request.variable.owner_id]
-            target = _trunk_target_for(targets, request)
-            axis = plan.trunk_axis
-            points = target.route.points
-            assert len(points) == 6
-            assert request.variable.segment_rank == 2
-            assert request.variable.coordinate == axis.coordinate
-            central_start, central_end = points[2], points[3]
-            moving = request.variable.axis
-            longitudinal = 1 - moving
-            assert abs(central_start[moving] - axis.coordinate) <= COORD_TOLERANCE
-            assert abs(central_end[moving] - axis.coordinate) <= COORD_TOLERANCE
-            forward = axis.direction in {Direction.R, Direction.D}
-            if forward:
-                assert central_start[longitudinal] < central_end[longitudinal]
-            else:
-                assert central_start[longitudinal] > central_end[longitudinal]
+def _corpus_key(path: Path) -> str:
+    return path.relative_to(ROOT).as_posix()
+
+
+# The travel direction of every eligible convergence trunk per corpus map,
+# sorted; unlisted maps have none.
+ELIGIBLE_TRUNK_DIRECTIONS: dict[str, str] = {
+    "examples/genomeassembly.mmd": "RRR",
+    "examples/genomeassembly_staggered.mmd": "RRR",
+    "examples/genomic_pipeline.mmd": "RRR",
+    "examples/riboseq_metro.mmd": "R",
+    "examples/topologies/exit_run_three_drop_columns.mmd": "RR",
+    "examples/topologies/fan_in_merge.mmd": "RR",
+    "examples/topologies/funcprofiler_upstream.mmd": "R",
+    "examples/topologies/member_channel_runway_candidate_outside_band.mmd": "R",
+    "examples/topologies/merge_adjacent_feeder.mmd": "R",
+    "examples/topologies/merge_around_below_leftmost.mmd": "LR",
+    "examples/topologies/merge_bottom_row_bypass.mmd": "LR",
+    "examples/topologies/merge_feeder_shared_channel_gap.mmd": "LR",
+    "examples/topologies/merge_feeders_three_columns.mmd": "R",
+    "examples/topologies/merge_leftmost_sink_branch.mmd": "L",
+    "examples/topologies/merge_pullaway.mmd": "R",
+    "examples/topologies/merge_right_entry.mmd": "L",
+    "examples/topologies/merge_right_entry_cross_row_wrap.mmd": "L",
+    "examples/topologies/merge_trunk_out_of_range_section.mmd": "RR",
+    "examples/topologies/merge_trunk_over_low_section.mmd": "R",
+    "examples/topologies/plan_owned_distinct_lane_separation.mmd": "LL",
+    "examples/topologies/return_trunk_over_member_run.mmd": "R",
+}
+
+
+@corpus_check(_corpus_paths())
+def test_every_eligible_trunk_is_a_closed_six_point_skeleton_across_both_corpora(
+    path: Path,
+) -> None:
+    _graph, _ctx, execution, targets, requests = _corpus_requests(path)
+    eligible = _eligible_plans_by_owner(execution)
+    assert {request.variable.owner_id for request in requests} == set(eligible)
+    directions = []
+    for request in requests:
+        plan = eligible[request.variable.owner_id]
+        target = _trunk_target_for(targets, request)
+        axis = plan.trunk_axis
+        directions.append(axis.direction.name)
+        points = target.route.points
+        assert len(points) == 6
+        assert request.variable.segment_rank == 2
+        assert request.variable.coordinate == axis.coordinate
+        central_start, central_end = points[2], points[3]
+        moving = request.variable.axis
+        longitudinal = 1 - moving
+        assert abs(central_start[moving] - axis.coordinate) <= COORD_TOLERANCE
+        assert abs(central_end[moving] - axis.coordinate) <= COORD_TOLERANCE
+        forward = axis.direction in {Direction.R, Direction.D}
+        if forward:
+            assert central_start[longitudinal] < central_end[longitudinal]
+        else:
+            assert central_start[longitudinal] > central_end[longitudinal]
+    assert "".join(sorted(directions)) == ELIGIBLE_TRUNK_DIRECTIONS.get(
+        _corpus_key(path), ""
+    )
+
+
+def test_trunk_ledger_covers_both_corpora_and_both_horizontal_directions() -> None:
+    corpus = {_corpus_key(path) for path in _corpus_paths()}
+    assert set(ELIGIBLE_TRUNK_DIRECTIONS) <= corpus
     # Eligible convergence trunks across the examples and test fixture corpora.
-    assert seen_trunks == 34
+    assert sum(map(len, ELIGIBLE_TRUNK_DIRECTIONS.values())) == 34
+    assert {"R", "L"} <= set("".join(ELIGIBLE_TRUNK_DIRECTIONS.values()))
 
 
 def test_left_running_trunk_central_run_is_oriented_against_the_listing() -> None:
-    for path in _corpus_paths():
-        _graph, _ctx, execution, targets, requests = _requests_for(str(path))
-        by_owner = _eligible_plans_by_owner(execution)
-        for request in requests:
-            axis = by_owner[request.variable.owner_id].trunk_axis
-            if axis.direction is not Direction.L:
-                continue
-            target = _trunk_target_for(targets, request)
-            central_start, central_end = target.route.points[2], target.route.points[3]
-            assert central_start[0] > central_end[0]
-            return
-    pytest.fail("no left-running trunk found in the corpora")
+    path = next(
+        ROOT / key
+        for key, directions in sorted(ELIGIBLE_TRUNK_DIRECTIONS.items())
+        if "L" in directions
+    )
+    _graph, _ctx, execution, targets, requests = _requests_for(str(path))
+    by_owner = _eligible_plans_by_owner(execution)
+    for request in requests:
+        axis = by_owner[request.variable.owner_id].trunk_axis
+        if axis.direction is not Direction.L:
+            continue
+        target = _trunk_target_for(targets, request)
+        central_start, central_end = target.route.points[2], target.route.points[3]
+        assert central_start[0] > central_end[0]
+        return
+    pytest.fail(f"no left-running trunk found in {_corpus_key(path)}")
 
 
 def test_flank_connectors_are_named_controlled_footprints() -> None:
@@ -551,19 +605,23 @@ def test_recipe_fails_closed_on_a_fixed_point_off_its_target() -> None:
         _validate_control_recipe(broken, targets)
 
 
-def test_opposite_running_trunks_stay_direction_qualified_and_unbundled() -> None:
-    central_directions = set()
-    for path in _corpus_paths():
-        _graph, _ctx, _execution, targets, requests = _requests_for(str(path))
-        witnesses = _witnesses(targets, requests)
-        for witness in witnesses:
-            if witness.segment_rank == 2:
-                central_directions.add(witness.direction)
-        member_ids = [target.member_id for target in targets]
-        owner_ids = [request.variable.owner_id for request in requests]
-        assert len(set(member_ids)) == len(member_ids)
-        assert len(set(owner_ids)) == len(owner_ids)
-    assert {Direction.R, Direction.L} <= central_directions
+@corpus_check(_corpus_paths())
+def test_opposite_running_trunks_stay_direction_qualified_and_unbundled(
+    path: Path,
+) -> None:
+    _graph, _ctx, _execution, targets, requests = _corpus_requests(path)
+    central_directions = sorted(
+        witness.direction.name
+        for witness in _witnesses(targets, requests)
+        if witness.segment_rank == 2
+    )
+    member_ids = [target.member_id for target in targets]
+    owner_ids = [request.variable.owner_id for request in requests]
+    assert len(set(member_ids)) == len(member_ids)
+    assert len(set(owner_ids)) == len(owner_ids)
+    assert "".join(central_directions) == ELIGIBLE_TRUNK_DIRECTIONS.get(
+        _corpus_key(path), ""
+    )
 
 
 _FUNCPROFILER = "examples/topologies/funcprofiler_upstream.mmd"

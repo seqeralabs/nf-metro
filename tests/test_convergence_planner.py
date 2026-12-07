@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_observed
 
 import nf_metro.layout.routing.convergences as convergence_routing
 from nf_metro.api import prepare_graph, render_string
@@ -151,31 +152,32 @@ EXPECTED_CONVERGENCE_DECLINES = frozenset(
 )
 
 
-def test_every_corpus_convergence_is_planned_not_left_to_compatibility() -> None:
+@corpus_check(ROUTABLE_CORPUS)
+def test_every_corpus_convergence_is_planned_not_left_to_compatibility(
+    path: Path,
+) -> None:
     """No map in the corpus reaches emission with a convergence the planner
     declined, save the fail-closed retreats named in
     :data:`EXPECTED_CONVERGENCE_DECLINES`.
 
     A ``legacy_reason`` names a decision the planner could not make, which sends
     the whole route system to the compatibility emitter instead of to geometry
-    the plan states.  Asserting the absence over the whole corpus rather than
+    the plan states.  Asserting the absence on every corpus map rather than
     over a list of known fixtures is what makes a newly declined system a test
     failure rather than an unlisted case.
     """
-    declined: list[tuple[str, str]] = []
-    for path in ROUTABLE_CORPUS:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            try:
-                _graph, _offsets, observed = _observe(path)
-            except Exception:  # noqa: BLE001 - a fixture that cannot route at all
-                continue  # is held to its own error by the tests that own it
-        declined.extend(
-            (path.name, str(item.legacy_reason))
-            for item in observed.plan.convergence_plans
-            if item.legacy_reason is not None
-            or item.disposition is ConvergenceDisposition.LEGACY
-        )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            _graph, _offsets, observed = corpus_observed(path)
+        except Exception:  # noqa: BLE001 - a fixture that cannot route at all
+            pytest.skip("cannot route; held to its own error by the tests that own it")
+    declined = [
+        (path.name, str(item.legacy_reason))
+        for item in observed.plan.convergence_plans
+        if item.legacy_reason is not None
+        or item.disposition is ConvergenceDisposition.LEGACY
+    ]
     unexpected = [
         item for item in declined if item not in EXPECTED_CONVERGENCE_DECLINES
     ]

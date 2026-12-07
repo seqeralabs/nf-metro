@@ -29,6 +29,7 @@ from conftest import (
     curve_abort_softened,
     is_curve_abort_fixture,
 )
+from corpus_sweep import corpus_check, corpus_observed_render, per_map_cache
 from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
@@ -41,7 +42,7 @@ from nf_metro.layout.route_reservations import (
     drawn_corridor_containment,
 )
 from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
-from nf_metro.render.svg import build_observed_render_plan
+from nf_metro.render.svg import ObservedRenderPlan, build_observed_render_plan
 
 _ROOT = Path(__file__).parents[1]
 
@@ -137,6 +138,24 @@ DRAWN_PASS_OUT_OF_BAND_CLAIMS: frozenset[tuple[str, int, int]] = frozenset()
 DRAWN_PASS_OUT_OF_BAND_OVERHANG_PX = 2.0
 
 
+def _observed_render(path: Path) -> ObservedRenderPlan | None:
+    """*path*'s observed render plan, ``None`` if building it raises.
+
+    A curve-abort fixture renders with the curve abort softened, which no
+    other check shares.
+    """
+    if not is_curve_abort_fixture(path):
+        return corpus_observed_render(path)
+    try:
+        with warnings.catch_warnings(), curve_abort_softened():
+            warnings.simplefilter("ignore")
+            graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+            return build_observed_render_plan(graph, resolve_theme(graph))
+    except Exception:  # noqa: BLE001 - erroring fixtures have their own tests
+        return None
+
+
+@per_map_cache
 def _claim_overhangs(path: Path) -> dict[tuple[int, int], tuple[float, str]] | None:
     """*path*'s claims drawn outside their band, or ``None`` if it cannot render.
 
@@ -146,15 +165,8 @@ def _claim_overhangs(path: Path) -> dict[tuple[int, int], tuple[float, str]] | N
     however small, so a caller can hold the ones within tolerance separately from
     the ones beyond it.
     """
-    try:
-        with (
-            warnings.catch_warnings(),
-            curve_abort_softened(is_curve_abort_fixture(path)),
-        ):
-            warnings.simplefilter("ignore")
-            graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-            observed = build_observed_render_plan(graph, resolve_theme(graph))
-    except Exception:  # noqa: BLE001 - erroring fixtures have their own tests
+    observed = _observed_render(path)
+    if observed is None:
         return None
 
     route_plan = observed.route_plan
@@ -199,9 +211,7 @@ def _out_of_band_claims(path: Path) -> dict[tuple[int, int], str] | None:
     }
 
 
-@pytest.mark.parametrize(
-    "path", _CORPUS, ids=[str(p.relative_to(_ROOT)) for p in _CORPUS]
-)
+@corpus_check(_CORPUS)
 def test_realised_gap_claims_are_drawn_in_their_reserved_band(path: Path) -> None:
     rel = str(path.relative_to(_ROOT))
     if rel in PINNED_ABORTS:
@@ -237,9 +247,7 @@ def test_realised_gap_claims_are_drawn_in_their_reserved_band(path: Path) -> Non
     )
 
 
-@pytest.mark.parametrize(
-    "path", _CORPUS, ids=[str(p.relative_to(_ROOT)) for p in _CORPUS]
-)
+@corpus_check(_CORPUS)
 def test_claims_drawn_within_one_tolerance_of_their_band_are_the_recorded_ones(
     path: Path,
 ) -> None:

@@ -99,25 +99,20 @@ def _tracked_maps() -> list[str]:
     ]
 
 
-def test_every_shipped_map_parses() -> None:
+@pytest.mark.parametrize("rel", _tracked_maps())
+def test_every_shipped_map_parses(rel: str) -> None:
     """No shipped map may sit on the wrong side of a parse-time rejection.
 
     A map that stops parsing goes dark rather than red wherever a harness
     records the exception as data instead of failing, so the corpus is checked
     against the parser directly.
     """
-    failures = {}
-    for rel in _tracked_maps():
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                parse_metro_mermaid((PROJECT_ROOT / rel).read_text())
-        except Exception as exc:
-            failures[rel] = f"{type(exc).__name__}: {exc}"
-
-    assert not failures, "shipped map(s) fail to parse:\n" + "\n".join(
-        f"  {rel}: {msg}" for rel, msg in sorted(failures.items())
-    )
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            parse_metro_mermaid((PROJECT_ROOT / rel).read_text())
+    except Exception as exc:
+        pytest.fail(f"shipped map {rel} fails to parse: {type(exc).__name__}: {exc}")
 
 
 def test_tracked_map_listing_is_nonempty() -> None:

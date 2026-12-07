@@ -39,6 +39,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
 from nf_metro.layout.constants import (
     PERP_PORT_EDGE_INSET,
@@ -120,12 +121,9 @@ def _unanchored_edge_clearances(graph) -> list[tuple[str, str, float]]:
     return out
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_ports_clear_unanchored_box_edges(path: Path) -> None:
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
+    graph = corpus_layout(path)
     flush = [
         (sid, pid, clear)
         for sid, pid, clear in _unanchored_edge_clearances(graph)
@@ -253,9 +251,7 @@ def test_carrier_row_ports_sit_symmetrically_in_their_box() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_horizontal_perp_ports_keep_the_designed_inset(path: Path) -> None:
     """Every LR/RL perpendicular port keeps the full inset from both side edges.
 
@@ -263,8 +259,7 @@ def test_horizontal_perp_ports_keep_the_designed_inset(path: Path) -> None:
     smaller ``perp_port_edge_clearance()``, which leaves a novel map free to land
     a port short of the designed inset; the shipped corpus is held to it here.
     """
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
+    graph = corpus_layout(path)
     tight: list[str] = []
     for section in graph.sections.values():
         direction = section.direction or "LR"
@@ -358,9 +353,7 @@ def _iter_perp_pairs(graph, want_axis):
             yield section, pair
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_vertical_perp_port_pair_is_balanced_or_its_row_is_blocked(path: Path) -> None:
     """A vertical flow's perpendicular pair is equidistant unless its row is stuck.
 
@@ -369,8 +362,7 @@ def test_vertical_perp_port_pair_is_balanced_or_its_row_is_blocked(path: Path) -
     row-mate with no slack pins it at zero and the reserve has nothing to act on;
     balancing one section alone would drag its trunk off the row.
     """
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
+    graph = corpus_layout(path)
     for section, (low, high) in _iter_perp_pairs(graph, "y"):
         if abs(low - high) < EPSILON:
             continue
@@ -383,9 +375,7 @@ def test_vertical_perp_port_pair_is_balanced_or_its_row_is_blocked(path: Path) -
         )
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_perp_port_bundle_keeps_the_full_inset(path: Path) -> None:
     """A perpendicular port's outermost lane keeps ``PERP_PORT_EDGE_INSET``.
 
@@ -395,8 +385,7 @@ def test_perp_port_bundle_keeps_the_full_inset(path: Path) -> None:
     the border, not room the port station owes it.  Both rotations are checked
     here, since either reservation could lose the reach independently.
     """
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
+    graph = corpus_layout(path)
     offsets = compute_station_offsets(graph)
     short: list[str] = []
     for section in graph.sections.values():

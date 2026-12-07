@@ -15,6 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.engine import compute_layout
@@ -191,9 +192,7 @@ def test_tb_exit_corner_continues_column_and_keeps_bundle_order(path: Path) -> N
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_no_shared_run_turn_flips_in_gallery(path: Path) -> None:
     """No shipped fixture turns lines off one shared run onto crossing columns
     the lane plan does not record as a forced crossing at the turn.
@@ -204,10 +203,7 @@ def test_no_shared_run_turn_flips_in_gallery(path: Path) -> None:
     gap-bundle seating, to a coincidence fusion's reference column, or to a
     port's lane order would surface as exactly one fixture failing here.
     """
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
+    graph, routes, offsets = corpus_routed(path)
     plan = recorded_lane_plan(graph)
     recorded = {
         (f.port, frozenset((f.lines[0], other)))

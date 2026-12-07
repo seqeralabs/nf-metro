@@ -10,6 +10,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
 from nf_metro.api import render_string
 from nf_metro.layout.engine import compute_layout
@@ -78,46 +79,46 @@ class TestSectionNumberingOrder:
         numbers = sorted(s.number for s in variantprioritization.sections.values())
         assert numbers == list(range(1, len(variantprioritization.sections) + 1))
 
-    def test_all_examples_sequential_with_only_cross_row_route_returns(self):
+    @staticmethod
+    @corpus_check(sorted(EXAMPLES_DIR.rglob("*.mmd")))
+    def test_all_examples_sequential_with_only_cross_row_route_returns(mmd_path):
         """Backward edges should only rejoin a completed route from another row."""
-        for mmd_path in sorted(EXAMPLES_DIR.rglob("*.mmd")):
-            g = parse_metro_mermaid_file(mmd_path)
-            if not g.sections:
-                continue
-            compute_layout(g)
-            drawn = {sid for sid, s in g.sections.items() if s.draws_box}
-            numbers = sorted(g.sections[sid].number for sid in drawn)
-            assert numbers == list(range(1, len(drawn) + 1)), (
-                f"{mmd_path.name}: section numbers not sequential: {numbers}"
+        if not parse_metro_mermaid_file(mmd_path).sections:
+            pytest.skip("no sections to number")
+        g = corpus_layout(mmd_path)
+        drawn = {sid for sid, s in g.sections.items() if s.draws_box}
+        numbers = sorted(g.sections[sid].number for sid in drawn)
+        assert numbers == list(range(1, len(drawn) + 1)), (
+            f"{mmd_path.name}: section numbers not sequential: {numbers}"
+        )
+        section_edges = {
+            (source, target)
+            for source, target in (
+                g.section_dag.section_edges if g.section_dag else set()
             )
-            section_edges = {
-                (source, target)
-                for source, target in (
-                    g.section_dag.section_edges if g.section_dag else set()
-                )
-                if source in drawn and target in drawn
-            }
+            if source in drawn and target in drawn
+        }
 
-            def lane(sid: str) -> int:
-                return g.sections[sid].grid_row
+        def lane(sid: str) -> int:
+            return g.sections[sid].grid_row
 
-            for source, target in section_edges:
-                if g.sections[source].number < g.sections[target].number:
-                    continue
-                earlier_predecessors = [
-                    predecessor
-                    for predecessor, candidate in section_edges
-                    if candidate == target
-                    and g.sections[predecessor].number < g.sections[target].number
-                ]
-                assert lane(source) != lane(target)
-                assert any(
-                    lane(predecessor) == lane(target)
-                    for predecessor in earlier_predecessors
-                ), (
-                    f"{mmd_path.name}: {source!r} rejoins {target!r} without an "
-                    "earlier predecessor continuing along the target row"
-                )
+        for source, target in section_edges:
+            if g.sections[source].number < g.sections[target].number:
+                continue
+            earlier_predecessors = [
+                predecessor
+                for predecessor, candidate in section_edges
+                if candidate == target
+                and g.sections[predecessor].number < g.sections[target].number
+            ]
+            assert lane(source) != lane(target)
+            assert any(
+                lane(predecessor) == lane(target)
+                for predecessor in earlier_predecessors
+            ), (
+                f"{mmd_path.name}: {source!r} rejoins {target!r} without an "
+                "earlier predecessor continuing along the target row"
+            )
 
     def test_connected_routes_precede_secondary_inputs(self, variantprioritization):
         assert _ordered_section_ids(variantprioritization) == [

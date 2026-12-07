@@ -34,8 +34,11 @@ git clone --single-branch --branch main https://github.com/seqeralabs/nf-metro
 pytest
 
 # Single test file or case
-pytest tests/test_topology_validation.py
+pytest tests/test_parser.py
 pytest tests/test_parser.py::test_parse_title
+
+# Corpus checks run one test per map in test_corpus_sweep.py; focus on a module's
+pytest tests/test_corpus_sweep.py --corpus-check test_topology_validation
 
 # Lint and types (match CI exactly)
 ruff check src/ tests/
@@ -102,7 +105,7 @@ You need no wiring, because the suite picks up every file in the directory autom
 
 1. Write a minimal `.mmd` that exercises the topology.
 2. Save it in `examples/topologies/`.
-3. Run `pytest tests/test_topology_validation.py` to confirm it passes (or fails, if you are pinning a known issue).
+3. Run `pytest tests/test_corpus_sweep.py -k <name>` to run every corpus check on it and confirm it passes (or fails, if you are pinning a known issue).
 
 </Steps>
 

@@ -77,11 +77,20 @@ def test_frozen_regression_source_bytes(name: str) -> None:
     )
 
 
-def test_regressions_and_representative_corpus_are_hash_seed_deterministic() -> None:
-    paths = tuple(REGRESSIONS / name for name in sorted(FROZEN_SOURCE_SHA256)) + tuple(
-        ROOT / relative_path for relative_path in REPRESENTATIVE_CORPUS
-    )
-    _assert_identical(paths)
+def _path_id(path: Path) -> str:
+    return path.relative_to(ROOT).as_posix()
+
+
+@pytest.mark.parametrize(
+    "path",
+    tuple(REGRESSIONS / name for name in sorted(FROZEN_SOURCE_SHA256))
+    + tuple(ROOT / relative_path for relative_path in REPRESENTATIVE_CORPUS),
+    ids=_path_id,
+)
+def test_regressions_and_representative_corpus_are_hash_seed_deterministic(
+    path: Path,
+) -> None:
+    _assert_identical((path,))
 
 
 EXPECTED_DEFECT_CLASSES = {
@@ -118,7 +127,8 @@ def _defect_classes(message: str) -> tuple[str, ...]:
     return tuple(re.findall(r"^\s*\[([^]]+)\]", message, re.MULTILINE))
 
 
-def test_seed_render_outcomes_are_stable_across_hash_seeds() -> None:
+@pytest.mark.parametrize("name", sorted(FROZEN_SOURCE_SHA256))
+def test_seed_render_outcomes_are_stable_across_hash_seeds(name: str) -> None:
     """Each seed's abort names exactly the defect classes frozen for it.
 
     The classes are frozen by name as well as inside the message digest: a
@@ -126,32 +136,31 @@ def test_seed_render_outcomes_are_stable_across_hash_seeds() -> None:
     which is how a gained defect can ride along invisibly. Naming them makes any
     change to the set legible in the diff and any addition a named failure.
     """
-    paths = tuple(REGRESSIONS / name for name in sorted(FROZEN_SOURCE_SHA256))
-    observations = observe_paths_across_hash_seeds(paths)
+    observations = observe_paths_across_hash_seeds((REGRESSIONS / name,))
 
     for by_path in observations.values():
-        for path, observation in by_path.items():
-            name = Path(path).name
-            if name in RENDERING_SEEDS:
-                assert observation["outcome"] == "success"
-                assert observation["exception"] is None
-                continue
+        assert list(by_path) == [_path_id(REGRESSIONS / name)]
+        observation = by_path[_path_id(REGRESSIONS / name)]
+        if name in RENDERING_SEEDS:
+            assert observation["outcome"] == "success"
+            assert observation["exception"] is None
+            continue
 
-            assert observation["outcome"] == "exception"
-            exception = observation["exception"]
-            assert exception is not None
-            assert (
-                _defect_classes(exception["message"]) == EXPECTED_DEFECT_CLASSES[name]
-            ), name
-            contract = {
-                "phase": exception["phase"],
-                "qualified_class": exception["qualified_class"],
-                "message": exception["message"],
-            }
-            digest = hashlib.sha256(
-                json.dumps(contract, sort_keys=True, separators=(",", ":")).encode()
-            ).hexdigest()
-            assert digest == EXPECTED_EXCEPTION_SHA256[name]
+        assert observation["outcome"] == "exception"
+        exception = observation["exception"]
+        assert exception is not None
+        assert _defect_classes(exception["message"]) == EXPECTED_DEFECT_CLASSES[name], (
+            name
+        )
+        contract = {
+            "phase": exception["phase"],
+            "qualified_class": exception["qualified_class"],
+            "message": exception["message"],
+        }
+        digest = hashlib.sha256(
+            json.dumps(contract, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        assert digest == EXPECTED_EXCEPTION_SHA256[name]
 
 
 def _pinned_resvg_version() -> str:

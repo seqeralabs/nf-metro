@@ -38,6 +38,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
 from nf_metro.layout.constants import SAME_COORD_TOLERANCE
 from nf_metro.layout.engine import compute_layout
@@ -95,12 +96,9 @@ def _unexplained_short_edges(graph: MetroGraph) -> list[tuple[str, float]]:
     ]
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_shared_runway_runs_share_an_anchored_edge(path: Path) -> None:
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
+    graph = corpus_layout(path)
     unexplained = _unexplained_short_edges(graph)
     assert not unexplained, (
         f"{path.name}: sections sit short of the anchored edge of the run they "
@@ -125,38 +123,45 @@ def _column_runway_spreads(graph: MetroGraph) -> dict[tuple[int, float], float]:
     }
 
 
+@pytest.mark.parametrize(
+    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
+)
 def test_levelling_never_spreads_a_column_runway(
-    monkeypatch: pytest.MonkeyPatch,
+    path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No grid column comes out of Stage 6.12b with its runways further apart.
 
     The stage exists to equalise the space in front of a column's content, so
     running it must not leave any column's runways more unequal than they were
     when it started -- the failure mode of levelling boxes whose content starts
-    at different X.  Compares every corpus fixture against the same layout with
-    the stage stubbed out.
+    at different X.  Compares the fixture against the same layout with the
+    stage stubbed out.
     """
-    worse: list[tuple[str, tuple[int, float], float, float]] = []
-    for path in _gather_fixtures():
-        with monkeypatch.context() as patched:
-            patched.setattr(
-                "nf_metro.layout.engine._level_column_anchor_edges",
-                lambda graph: None,
-            )
-            without = parse_metro_mermaid_file(path)
-            compute_layout(without)
-        graph = parse_metro_mermaid_file(path)
-        compute_layout(graph)
-        before = _column_runway_spreads(without)
-        after = _column_runway_spreads(graph)
-        for key, spread in after.items():
-            if spread > before.get(key, spread) + SAME_COORD_TOLERANCE:
-                worse.append((path.name, key, before[key], spread))
-    assert not worse, f"columns left with wider-spread runways: {worse}"
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            "nf_metro.layout.engine._level_column_anchor_edges",
+            lambda graph: None,
+        )
+        without = parse_metro_mermaid_file(path)
+        compute_layout(without)
+    graph = parse_metro_mermaid_file(path)
+    compute_layout(graph)
+    before = _column_runway_spreads(without)
+    after = _column_runway_spreads(graph)
+    worse = [
+        (key, before[key], spread)
+        for key, spread in after.items()
+        if spread > before.get(key, spread) + SAME_COORD_TOLERANCE
+    ]
+    assert not worse, f"{path.name}: columns left with wider-spread runways: {worse}"
 
 
 def test_corpus_levels_shared_runways_and_leaves_the_rest() -> None:
-    """The property, the restriction and both anchor sides are all exercised."""
+    """The property, the restriction and both anchor sides are all exercised.
+
+    The corpus is laid out in order only until all three are seen, so a pass
+    stops at the first maps that show them and a failure has walked it all.
+    """
     levelled = 0
     declined = 0
     signs: set[float] = set()
@@ -178,6 +183,8 @@ def test_corpus_levels_shared_runways_and_leaves_the_rest() -> None:
                     == 1
                 )
                 declined += len(group) - sum(len(run) for run in runs)
+        if levelled and declined and signs == {1.0, -1.0}:
+            break
     assert levelled > 0, "no shipped fixture has a levelled grid column"
     assert declined > 0, "no shipped column mate is held out of the levelling"
     assert signs == {1.0, -1.0}, (

@@ -11,6 +11,10 @@ guards on it directly.
 
 Violations confined to a cross-column bridged perpendicular lead-in are
 reported by the render as a ``LayoutGeometryWarning``, not raised.
+
+The gate is a corpus check, run once per map by ``test_corpus_sweep.py``. Its
+render is :func:`~corpus_sweep.corpus_rendered`, which every other check
+observing the same validated render shares.
 """
 
 from __future__ import annotations
@@ -18,8 +22,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import jsonschema
-import pytest
 from conftest import compute_corpus_layout, corpus_params, strict_render_corpus
+from corpus_sweep import corpus_check, corpus_rendered, corpus_validated
 from layout_validator import Severity, check_station_as_elbow
 
 from nf_metro.layout.phases.guards import (
@@ -30,8 +34,6 @@ from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.invariants import CHECK_REGISTRY
 from nf_metro.manifest import manifest_schema, read_manifest
 from nf_metro.parser.model import LineSpread, MetroGraph, PortSide
-from nf_metro.render.svg import render_svg
-from nf_metro.themes import DEFAULT_DARK_THEME
 
 CORPUS = strict_render_corpus()
 MANIFEST_VALIDATOR = jsonschema.Draft202012Validator(manifest_schema())
@@ -52,17 +54,13 @@ def _rail_mode_tier_b_violations(graph: MetroGraph) -> list[str]:
     return found
 
 
-@pytest.mark.parametrize(
-    "fixture_id,path,is_nextflow",
-    corpus_params(CORPUS),
-    ids=[fid for fid, _, _ in CORPUS],
-)
+@corpus_check(corpus_params(CORPUS), path_of=lambda item: item[1])
 def test_every_corpus_map_renders_strictly(fixture_id, path, is_nextflow) -> None:
-    graph = compute_corpus_layout(path, is_nextflow)
+    graph = corpus_validated(path, is_nextflow)
     if graph.line_spread is LineSpread.RAILS:
         violations = _rail_mode_tier_b_violations(graph)
         assert not violations, "\n".join(violations)
-    svg = render_svg(graph, DEFAULT_DARK_THEME)
+    graph, svg = corpus_rendered(path, is_nextflow)
 
     elbows = [
         v.message for v in check_station_as_elbow(graph) if v.severity == Severity.ERROR

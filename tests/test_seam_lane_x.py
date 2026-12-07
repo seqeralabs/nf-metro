@@ -15,10 +15,10 @@ sign.
 
 from __future__ import annotations
 
-from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
@@ -158,29 +158,17 @@ def test_lane_x_collinear_continuation_keeps_lane(direction: str) -> None:
 # --------------------------------------------------------------------------- #
 
 
-@lru_cache(maxsize=None)
-def _seam_mismatches(name: str) -> tuple[str, ...]:
-    graph = parse_metro_mermaid((TOPOLOGIES / f"{name}.mmd").read_text())
-    compute_layout(graph, validate=False)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    return tuple(
+TOPOLOGY_FIXTURES = sorted(TOPOLOGIES.glob("*.mmd"))
+
+
+@corpus_check(TOPOLOGY_FIXTURES)
+def test_seam_approach_equals_departure(path: Path) -> None:
+    """Every continuation seam lands each line on its section's lane coordinate."""
+    graph, routes, offsets = corpus_routed(path)
+    mismatches = [
         m.message()
         for m in check_seam_approach_equals_departure(graph, routes, offsets)
-    )
-
-
-def _seam_params() -> list:
-    return [
-        pytest.param(path.stem, id=path.stem)
-        for path in sorted(TOPOLOGIES.glob("*.mmd"))
     ]
-
-
-@pytest.mark.parametrize("name", _seam_params())
-def test_seam_approach_equals_departure(name: str) -> None:
-    """Every continuation seam lands each line on its section's lane coordinate."""
-    mismatches = _seam_mismatches(name)
     assert not mismatches, "\n".join(mismatches)
 
 
@@ -199,10 +187,13 @@ def _port_discontinuities(path: Path) -> tuple[str, ...]:
     )
 
 
-@pytest.mark.parametrize("name", _seam_params())
-def test_seam_segments_meet_at_port(name: str) -> None:
+@corpus_check(TOPOLOGY_FIXTURES)
+def test_seam_segments_meet_at_port(path: Path) -> None:
     """No port parts a line's trunk from its outgoing/continuing bundle."""
-    discontinuities = _port_discontinuities(TOPOLOGIES / f"{name}.mmd")
+    graph, routes, offsets = corpus_routed(path)
+    discontinuities = [
+        d.message() for d in check_seam_segments_meet_at_port(graph, routes, offsets)
+    ]
     assert not discontinuities, "\n".join(discontinuities)
 
 

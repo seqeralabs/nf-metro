@@ -12,8 +12,9 @@ nf-metro render examples/topologies/wide_fan_out.mmd -o /tmp/wide_fan_out.svg
 
 The sweep tests glob this whole directory, so a fixture is exercised whether or
 not it is catalogued here: `tests/test_topology_validation.py` runs every
-validator check against every `.mmd`, and `tests/test_layout_invariants.py`
-sweeps the same set. `python scripts/list_topology_fixtures.py` prints the
+validator check against every `.mmd`, and the corpus checks in
+`tests/test_layout_invariants.py` sweep the same set inside
+`tests/test_corpus_sweep.py`. `python scripts/list_topology_fixtures.py` prints the
 fixtures on disk with their `%%metro title:` and names any that this file has
 missed.
 
@@ -344,8 +345,8 @@ A single-row long-read variant-calling map. The annotation section carries only 
 The 243 fixtures below are targeted regression guards: each was added to pin a
 specific routing or layout fix and is not individually gallery-illustrated.
 They participate in the full topology validation suite (`pytest
-tests/test_topology_validation.py`) alongside the illustrated fixtures
-above.
+tests/test_corpus_sweep.py --corpus-check test_topology_validation`) alongside
+the illustrated fixtures above.
 
 Entries are grouped by the theme each guard belongs to; a fixture that carries
 an issue number in its own header or in the commit that added it cites that

@@ -9,6 +9,11 @@ regressions where one section's trunk drifts from the row's anchor (the
 The fixtures exercise real pipeline graphs with multi-line bundles,
 fan-out columns, and off-track inputs (differentialabundance) plus a
 two-section grid with simpler topology (variant calling).
+
+Checks registered with ``@corpus_check`` run over the whole corpus, or a
+feature subset of it, inside ``test_corpus_sweep.py::test_corpus_map[<map>]``;
+focus on them with ``--corpus-check test_layout_invariants`` (or a single
+``test_layout_invariants::<check>``).  The rest are ordinary tests here.
 """
 
 from __future__ import annotations
@@ -25,6 +30,11 @@ from pathlib import Path
 
 import pytest
 from conftest import CONTENT_PLACEMENT_PHASES
+from corpus_sweep import (
+    corpus_check,
+    corpus_legacy_fixture_layout,
+    legacy_fixture_layout,
+)
 from layout_validator import (
     check_route_segment_crossings,
     check_station_as_elbow,
@@ -223,16 +233,6 @@ def _resolve_fixture(name: str) -> Path:
     )
 
 
-# Layout is deterministic, so the corpus-wide invariants share one computed
-# graph per (fixture, kwargs) rather than re-running the pipeline once per
-# invariant (~36 full-corpus invariants over 92 fixtures).  Each caller gets a
-# deep copy, so a test that mutates its graph (routing, label placement) cannot
-# leak into another.  A test that monkeypatches a layout phase must pass
-# ``_cache=False``: a cached graph would either return pre-patch geometry or, in
-# a probe-style test, skip the patched code entirely and pass vacuously.
-_LAYOUT_CACHE: dict[tuple[str, tuple], MetroGraph] = {}
-
-
 def _layout(fixture: str, *, _cache: bool = True, **kwargs) -> MetroGraph:
     """Parse a fixture file and run the full layout pipeline.
 
@@ -242,44 +242,22 @@ def _layout(fixture: str, *, _cache: bool = True, **kwargs) -> MetroGraph:
     that the older fixtures relied on; tests over the full example
     corpus should not override it because example files declare the
     directive directly.
+
+    The graph is a memoised layout shared per map; a test that monkeypatches
+    a layout phase must pass ``_cache=False``, or it reads pre-patch
+    geometry and can pass vacuously.
     """
     path = _resolve_fixture(fixture)
-    row_align = kwargs.pop("row_align", None)
-    key = (str(path), row_align, tuple(sorted(kwargs.items())))
-    if _cache and key in _LAYOUT_CACHE:
-        return copy.deepcopy(_LAYOUT_CACHE[key])
-    text = path.read_text()
-    graph = parse_metro_mermaid(text)
-    graph.source_dir = str(path.parent)
-    if row_align is not None:
-        graph.row_align = row_align
-    # Legacy fixtures under tests/fixtures/ were authored before the
-    # parser parsed center_ports directly; preserve their implicit
-    # center_ports=True default.  Examples set the directive in-file.
-    if path.is_relative_to(FIXTURES) and "center_ports" not in kwargs:
-        graph.center_ports = True
-    elif "center_ports" in kwargs:
-        graph.center_ports = kwargs.pop("center_ports")
-    compute_layout(graph, **kwargs)
-    if not _cache:
-        return graph
-    _LAYOUT_CACHE[key] = graph
-    return copy.deepcopy(graph)
+    if _cache:
+        return corpus_legacy_fixture_layout(path, **kwargs)
+    return legacy_fixture_layout(path, **kwargs)
 
 
 def _layout_example(name: str, *, _cache: bool = True, **kwargs) -> MetroGraph:
     """Parse an example file and run layout, honouring its own directives."""
-    path = EXAMPLES / name
-    key = (str(path), tuple(sorted(kwargs.items())))
-    if _cache and key in _LAYOUT_CACHE:
-        return copy.deepcopy(_LAYOUT_CACHE[key])
-    graph = parse_metro_mermaid(path.read_text())
-    graph.source_dir = str(path.parent)
-    compute_layout(graph, **kwargs)
-    if not _cache:
-        return graph
-    _LAYOUT_CACHE[key] = graph
-    return copy.deepcopy(graph)
+    if _cache:
+        return corpus_legacy_fixture_layout(EXAMPLES / name, **kwargs)
+    return legacy_fixture_layout(EXAMPLES / name, **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -683,10 +661,7 @@ def _line_runs_straight_into_reordered_bundle(
     return False
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    _FIXTURES_MULTI_SECTION,
-)
+@corpus_check(_FIXTURES_MULTI_SECTION, path_of=_resolve_fixture)
 def test_row_trunk_marker_cy_consistent(fixture):
     """All same-row LR sections must render their trunk marker at the
     same cy.  Inter-section bundles run horizontally between sections
@@ -960,7 +935,7 @@ def test_station_bundle_lanes_contiguous(fixture, station_id):
 _FIXTURES_WITH_SOLE_CONTINUATION = _FEATURE_MANIFEST["sole_continuation"]
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_SOLE_CONTINUATION)
+@corpus_check(_FIXTURES_WITH_SOLE_CONTINUATION, path_of=_resolve_fixture)
 def test_bundle_terminator_successor_stays_on_trunk(fixture):
     """A bundle terminator's sole successor shares its secondary track.
 
@@ -1097,7 +1072,7 @@ def _edge_derived_sole_continuations(
         yield pred, station_id
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_VERTICAL_PASSTHROUGH)
+@corpus_check(_FIXTURES_WITH_VERTICAL_PASSTHROUGH, path_of=_resolve_fixture)
 def test_vertical_passthrough_chain_holds_one_lane_column(fixture: str) -> None:
     """A vertical chain that changes no line keeps one lane column unaided.
 
@@ -1135,7 +1110,7 @@ def test_vertical_passthrough_chain_holds_one_lane_column(fixture: str) -> None:
     assert checked, f"{fixture}: no vertical line-preserving chain link found"
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_ICON_SOLE_CONTINUATION)
+@corpus_check(_FIXTURES_WITH_ICON_SOLE_CONTINUATION, path_of=_resolve_fixture)
 def test_file_icon_sole_continuation_holds_its_producer_track(fixture: str) -> None:
     """A file-icon station and its sole chain partner share one track.
 
@@ -1278,7 +1253,7 @@ def test_flat_frame_boundary_run_stays_level(fixture, src_sec, dst_sec, line_id)
 _FIXTURES_WITH_CORRIDOR_SOLO = _FEATURE_MANIFEST["corridor_solo"]
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_CORRIDOR_SOLO)
+@corpus_check(_FIXTURES_WITH_CORRIDOR_SOLO, path_of=_resolve_fixture)
 def test_single_line_corridor_section_rides_trunk(fixture):
     """A corridor-fed single-line section's lone consumer rides offset 0.
 
@@ -1401,7 +1376,7 @@ def _carrier_anchored_flow_exit_ports(
     return out
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_flow_exit_port_anchors_to_carrying_station(fixture):
     """A flow-aligned exit anchoring to a shared carrier row must sit on that
     row, whether one station feeds it or a parallel bundle shares the row.
@@ -1571,7 +1546,7 @@ def test_off_track_bump_gate_bumps_when_feeding_run_spans_icon_column():
     assert result != pytest.approx(100.0)
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_port_station_and_port_records_share_coords(fixture):
     """A port's Station record and Port record must hold the same coordinates.
 
@@ -2106,7 +2081,7 @@ def _declared_center_ports(fixture: str) -> bool:
     return parse_metro_mermaid(_resolve_fixture(fixture).read_text()).center_ports
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_wrap_exit_port_stays_on_carrier_row(fixture):
     """An exit that wraps to a same-side entry leaves at its carrier row (#1323).
 
@@ -2133,7 +2108,7 @@ def test_wrap_exit_port_stays_on_carrier_row(fixture):
         )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_perp_fed_entry_anchored_to_consumer(fixture):
     """A LEFT/RIGHT entry fed by a perpendicular-to-flow exit sits on its
     consumer's Y so the inter-section bundle rises in the column gap and turns
@@ -2210,7 +2185,7 @@ def _section_fan_columns(graph: MetroGraph, section) -> dict[float, list[str]]:
     return {x: sids for x, sids in cols.items() if len(sids) >= 2}
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_MERGE_FANOUT)
+@corpus_check(_FIXTURES_WITH_MERGE_FANOUT, path_of=_resolve_fixture)
 def test_merge_fanout_pivots_share_first_corner(fixture):
     """A merge fan-out's same-direction branches pivot through one shared corner.
 
@@ -2262,7 +2237,7 @@ def test_merge_fanout_shares_corner_by_construction(fixture, monkeypatch):
     assert not violations, "; ".join(v.message() for v in violations)
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_symfan_pairs_share_y(fixture):
     """When a section has exactly two full-bundle stations in the same
     column (a classic symmetric-fan pair such as Reporting's Shiny app
@@ -2410,7 +2385,7 @@ def _diamond_sibling_columns(graph: MetroGraph) -> list[list[str]]:
     return groups
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_fan_diamond_siblings_share_rendered_x(fixture):
     """Fan-diamond siblings in one column render at the same X.
 
@@ -2461,7 +2436,7 @@ def test_bottom_row_fan_branch_climbs_at_row_level_over_clear_corridor():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION)
+@corpus_check(_FIXTURES_MULTI_SECTION, path_of=_resolve_fixture)
 def test_grid_snap_keeps_columns_distinct(fixture):
     """Stage 6.4's grid snap must not pull two distinct same-column
     stations onto one slot.
@@ -2561,7 +2536,7 @@ def test_diagonal_overlay_check_detects_collapse():
 _TITLED_FIXTURES = _fixtures_with(lambda t: "%%metro title:" in t)
 
 
-@pytest.mark.parametrize("fixture", _TITLED_FIXTURES)
+@corpus_check(_TITLED_FIXTURES, path_of=_resolve_fixture)
 def test_titled_map_header_does_not_overlap_title(fixture):
     """A titled map's topmost drawn header must not overlap the title band.
 
@@ -2688,7 +2663,7 @@ def test_title_band_reserved_only_where_render_draws_it(fixture):
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_tb_top_entry_clean_drop_hugs_top(fixture):
     """A TB section whose TOP entry drops straight onto its first station
     must seat that station at the standard top padding, with no extra
@@ -2850,7 +2825,7 @@ def test_perp_entry_feed_collinear_guard_detects():
         _guard_perp_entry_feed_not_collinear(graph, "test")
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION)
+@corpus_check(_FIXTURES_MULTI_SECTION, path_of=_resolve_fixture)
 def test_distinct_trunk_not_hidden_behind_exempt(fixture):
     """A distinct-line bypass trunk must not sit within a bundle gap of an
     exempt trunk it overlaps in X.
@@ -3061,7 +3036,7 @@ def test_opposite_direction_trunks_on_separate_bands(fixture):
     assert sep_checked, f"{fixture}: no opposite-direction overlapping trunks found"
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_inter_row_trunk_bands_crossing_optimal(fixture):
     """Sibling corridors sharing one inter-row gap stack in the Y order that
     minimises crossings between their peel-off risers and trunk legs.
@@ -3625,7 +3600,7 @@ def test_fanout_bundle_plus_spurs_renders_cleanly():
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_top_entry_lead_corner_concentric(fixture):
     """A multi-line TOP-entry L-shape must turn its lead-in corner
     concentrically: co-routed lines share one bend centre.
@@ -3745,7 +3720,7 @@ def test_inter_section_bundle_corners_anchored_at_floor(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_OFF_TRACK_INPUT)
+@corpus_check(_FIXTURES_WITH_OFF_TRACK_INPUT, path_of=_resolve_fixture)
 def test_off_track_inputs_above_consumer(fixture):
     """Off-track input stations (declared via ``%%metro off_track:``)
     must sit at least one ``y_spacing`` slot above their on-track
@@ -3767,7 +3742,7 @@ def test_off_track_inputs_above_consumer(fixture):
         )
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_LINEAR_OFF_TRACK_CONSUMER)
+@corpus_check(_FIXTURES_WITH_LINEAR_OFF_TRACK_CONSUMER, path_of=_resolve_fixture)
 def test_off_track_consumer_on_section_trunk(fixture):
     """An off-track input's consumer that continues straight into the
     section trunk must share that successor's cross coordinate.
@@ -3847,7 +3822,7 @@ def _single_trunk_off_track_input_lifts(graph: MetroGraph):
         yield off_id, anc, cons_st.y - off_st.y, n, step
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_OFF_TRACK_INPUT)
+@corpus_check(_FIXTURES_WITH_OFF_TRACK_INPUT, path_of=_resolve_fixture)
 def test_off_track_input_lift_matches_column_stack_depth(fixture):
     """On a single-trunk section, an off-track input hugs its consumer by
     exactly its same-column stack depth, not the whole anchor group's size.
@@ -3898,7 +3873,7 @@ def test_off_track_input_column_stack_guard_catches_over_lift():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_ABOVE_OUTPUT)
+@corpus_check(_FIXTURES_WITH_ABOVE_OUTPUT, path_of=_resolve_fixture)
 def test_off_track_outputs_on_lift_side_and_adjacent_to_producer(fixture):
     """Off-track *output* stations (producer-fed sinks, declared via
     ``%%metro off_track:``) must hang clear of the trunk and adjacent to their
@@ -3995,7 +3970,7 @@ def test_off_track_output_seats_on_dead_end_producer_row(fixture):
         )
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_OFF_TRACK_OUTPUT)
+@corpus_check(_FIXTURES_WITH_OFF_TRACK_OUTPUT, path_of=_resolve_fixture)
 def test_off_track_output_peels_off_before_producer_successor(fixture):
     """An off-track output's icon sits before its producer's next on-track
     successor along the flow axis.
@@ -4070,7 +4045,7 @@ def test_off_track_output_baseline_ignores_lift_side_fork_branch():
     )
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_OFF_TRACK)
+@corpus_check(_FIXTURES_WITH_OFF_TRACK, path_of=_resolve_fixture)
 def test_off_track_connector_hangs_via_s_not_perpendicular(fixture):
     """An off-track station keeps a flow-axis lead off its anchor (#1384).
 
@@ -4160,7 +4135,7 @@ def test_single_trunk_off_track_step_not_inflated_by_diagonal_band():
         )
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_OFF_TRACK_OUTPUT)
+@corpus_check(_FIXTURES_WITH_OFF_TRACK_OUTPUT, path_of=_resolve_fixture)
 def test_off_track_output_icon_clears_on_track_markers(fixture):
     """An off-track output's icon must not overlap an on-track station's marker.
 
@@ -4225,7 +4200,7 @@ def test_off_track_placeholder_does_not_displace_on_track_rows():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_DOWNWARD_OUTPUT)
+@corpus_check(_FIXTURES_WITH_DOWNWARD_OUTPUT, path_of=_resolve_fixture)
 def test_off_track_outputs_below_downward_branch_producer(fixture):
     """An off-track output whose producer sits on a downward branch must
     drop *below* its producer and stay below the section's top trunk row,
@@ -4318,7 +4293,7 @@ def _label_glyph_strikes(fixture: str) -> list[tuple[str, str]]:
     return strikes
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_no_line_strikes_through_label(fixture):
     """No foreign line crosses a station label's glyph ink.
 
@@ -4455,7 +4430,7 @@ def _bypass_v_own_label_strikes(fixture: str) -> list[str]:
     return struck
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_bypass_v_does_not_strike_diverging_station_label(fixture):
     """A bypass V must not rake the label of the station it diverges from.
 
@@ -4687,7 +4662,7 @@ def test_multiline_ascent_to_exit_clears_sibling_label(fixture):
     assert not collinear, "collinear overlay"
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_DOWNWARD_OUTPUT)
+@corpus_check(_FIXTURES_WITH_DOWNWARD_OUTPUT, path_of=_resolve_fixture)
 def test_downward_off_track_output_route_clears_producer_label(fixture):
     """A downward off-track output's route clears its producer's name label
     and keeps a normal-slope diagonal.
@@ -4745,7 +4720,7 @@ def test_downward_off_track_output_route_clears_producer_label(fixture):
                 )
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_OFF_TRACK_OUTPUT)
+@corpus_check(_FIXTURES_WITH_OFF_TRACK_OUTPUT, path_of=_resolve_fixture)
 def test_off_track_output_routes_share_flat_tail(fixture):
     """Every off-track output in a section hangs off its producer with the
     same flat tail after the diagonal.
@@ -4845,7 +4820,7 @@ def test_leaf_file_icon_crossing_fixture_crosses_without_auto_lift(monkeypatch):
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_no_line_crosses_file_icon(fixture):
     """No routed line segment may pass through a file / terminus icon's drawn
     bbox, except the segment that terminates at (or originates from) that
@@ -4934,7 +4909,7 @@ def test_tb_exit_corridor_grazes_icon_without_clamp(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_OFF_TRACK_ANY)
+@corpus_check(_FIXTURES_WITH_OFF_TRACK_ANY, path_of=_resolve_fixture)
 def test_off_track_output_icons_do_not_overlap(fixture):
     """Two off-track output icon bboxes in one section never overlap.
 
@@ -5001,7 +4976,7 @@ def test_captioned_sibling_outputs_clear_caption_band():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_OFF_TRACK_OUTPUT)
+@corpus_check(_FIXTURES_WITH_OFF_TRACK_OUTPUT, path_of=_resolve_fixture)
 def test_off_track_output_route_clears_non_producer_markers(fixture):
     """An off-track output's S-curve must not cross a trunk station's marker.
 
@@ -5084,7 +5059,7 @@ def test_off_track_output_route_guard_catches_a_crossing():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_OFF_TRACK_ANY)
+@corpus_check(_FIXTURES_WITH_OFF_TRACK_ANY, path_of=_resolve_fixture)
 def test_off_track_output_clears_station_labels(fixture):
     """No on-track station label overlaps an off-track output icon.
 
@@ -5136,7 +5111,7 @@ _FIXTURES_WITH_BUBBLE_OUTPUT = _fixtures_with(
 )
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_BUBBLE_OUTPUT)
+@corpus_check(_FIXTURES_WITH_BUBBLE_OUTPUT, path_of=_resolve_fixture)
 def test_bubble_label_clears_convergence_diagonal(fixture):
     """A fork/join bubble station's label must not overlap a sibling branch's
     convergence (or divergence) diagonal.
@@ -5229,7 +5204,7 @@ def test_bubble_label_clears_convergence_diagonal(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_OFF_TRACK_ANY)
+@corpus_check(_FIXTURES_WITH_OFF_TRACK_ANY, path_of=_resolve_fixture)
 def test_reanchor_off_track_requires_snapped_consumers(fixture):
     """``_reanchor_off_track_to_consumer`` must refuse to run before the
     Stage 6.4 grid snap marks consumers final.
@@ -5265,7 +5240,7 @@ def _bake_bbox_edge(section, axis: str, *, is_min: bool, delta: float) -> None:
         section.bbox_w += delta
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_OFF_TRACK_ANY)
+@corpus_check(_FIXTURES_WITH_OFF_TRACK_ANY, path_of=_resolve_fixture)
 def test_reanchor_off_track_bbox_fit_is_reversible(fixture):
     """Re-running the reanchor is order-independent: it recomputes the
     section's lift-side edge to fit, growing **or** shrinking.
@@ -5664,10 +5639,7 @@ def test_off_track_icons_ordered_by_consumer_y(example):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    _FIXTURES_MULTI_SECTION,
-)
+@corpus_check(_FIXTURES_MULTI_SECTION, path_of=_resolve_fixture)
 def test_no_kink_at_section_boundary(fixture):
     """Adjacent same-row LR sections must agree on the rendered cy
     of the row bundle's pass-through stations.  This catches the
@@ -5788,7 +5760,7 @@ def _assert_flow_entry_lanes_held(fixture: str, **kwargs) -> None:
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_flow_entry_run_into_trunk_consumer_holds_one_lane(fixture):
     """No lane step on the run from a flow entry port to its first consumer."""
     _assert_flow_entry_lanes_held(fixture)
@@ -5839,7 +5811,7 @@ def test_middle_sink_labels_above_one_trunk_row_share_a_baseline():
     assert not placement["n5_0"].above
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_no_label_keeps_a_push_out_its_wrapped_block_has_outgrown(fixture):
     """No label sits at the collision push-out when the plain anchor is clear.
 
@@ -5918,7 +5890,7 @@ def test_entry_arrival_hands_over_on_one_flat_lane():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION)
+@corpus_check(_FIXTURES_MULTI_SECTION, path_of=_resolve_fixture)
 def test_fold_lr_exit_follows_settled_target(fixture):
     """A fold's LEFT/RIGHT exit must not end a sub-row above its entry target.
 
@@ -5935,7 +5907,7 @@ def test_fold_lr_exit_follows_settled_target(fixture):
     assert not short, f"{fixture}: fold exits short of their target: {short}"
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION)
+@corpus_check(_FIXTURES_MULTI_SECTION, path_of=_resolve_fixture)
 def test_fold_lr_exit_sections_share_bbox_bottom(fixture):
     """A straight folded LR/RL run's two sections end at the same bbox bottom.
 
@@ -6050,7 +6022,7 @@ def _fanout_junction_exit_ports(graph: MetroGraph):
         yield junction, exit_port
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION)
+@corpus_check(_FIXTURES_MULTI_SECTION, path_of=_resolve_fixture)
 def test_fanout_junction_shares_exit_port_y(fixture):
     """A fan-out junction fed by an LR/RL exit port must sit at the exit
     port's Y.
@@ -6071,7 +6043,7 @@ def test_fanout_junction_shares_exit_port_y(fixture):
         )
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION)
+@corpus_check(_FIXTURES_MULTI_SECTION, path_of=_resolve_fixture)
 def test_fanout_junction_resolves_via_upstream(fixture):
     """Every fan-out junction resolves to a section through an incoming edge.
 
@@ -6103,7 +6075,7 @@ def test_fanout_junction_resolves_via_upstream(fixture):
             ), f"{fixture}: resolve_section({jid}, prefer_upstream={prefer}) is None"
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION)
+@corpus_check(_FIXTURES_MULTI_SECTION, path_of=_resolve_fixture)
 def test_entry_port_fed_only_by_ports(fixture):
     """Every edge into a section entry port originates at a port station.
 
@@ -6124,7 +6096,7 @@ def test_entry_port_fed_only_by_ports(fixture):
                 )
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_COMPACT)
+@corpus_check(_FIXTURES_COMPACT, path_of=_resolve_fixture)
 def test_compact_multiline_entry_ports_pre_separated(fixture):
     """Multi-line entry ports already carry separated offsets before the
     entry-port pass runs.
@@ -6178,7 +6150,7 @@ def _route_exit_port_side(graph: MetroGraph, rp) -> PortSide | None:
     return None
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION)
+@corpus_check(_FIXTURES_MULTI_SECTION, path_of=_resolve_fixture)
 def test_inter_section_route_no_x_backtrack(fixture):
     """A forward-flowing inter-section route between two LR columns must be
     X-monotonic: no horizontal segment may reverse against its net
@@ -6237,9 +6209,8 @@ def test_inter_section_route_no_x_backtrack(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    sorted({*_FIXTURES_MULTI_SECTION, "genomic_pipeline.mmd"}),
+@corpus_check(
+    sorted({*_FIXTURES_MULTI_SECTION, "genomic_pipeline.mmd"}), path_of=_resolve_fixture
 )
 def test_merge_feeder_does_not_loop_below_target(fixture):
     """A merge-junction feeder reaching a target row *below* its source must
@@ -6352,9 +6323,8 @@ def test_corridor_viability_requires_full_clearance_band():
     )
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    sorted({*_FIXTURES_MULTI_SECTION, "genomic_pipeline.mmd"}),
+@corpus_check(
+    sorted({*_FIXTURES_MULTI_SECTION, "genomic_pipeline.mmd"}), path_of=_resolve_fixture
 )
 def test_junction_same_line_fans_coincide_or_separate(fixture):
     """Two routes carrying the SAME line out of a UNIFIED-FAN junction must
@@ -6442,7 +6412,7 @@ def _assert_no_backtrack_leg_over_40pc_of_canvas(fixture: str) -> None:
         )
 
 
-@pytest.mark.parametrize("fixture", sorted({*_FIXTURES_MULTI_SECTION_PLUS_STACK}))
+@corpus_check(sorted({*_FIXTURES_MULTI_SECTION_PLUS_STACK}), path_of=_resolve_fixture)
 def test_inter_section_route_no_full_width_dogleg_clean(fixture):
     """No merge feeder takes a full-width out-and-back dog-leg (#432).
 
@@ -6453,7 +6423,7 @@ def test_inter_section_route_no_full_width_dogleg_clean(fixture):
     _assert_no_backtrack_leg_over_40pc_of_canvas(fixture)
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_DOGLEG)
+@corpus_check(_FIXTURES_DOGLEG, path_of=_resolve_fixture)
 def test_inter_section_route_no_full_width_dogleg(fixture):
     """A forward inter-section route may reverse in X to reach a target
     column nested inside an oversized sibling, but no single backtrack leg
@@ -6474,7 +6444,7 @@ def test_inter_section_route_no_full_width_dogleg(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION_PLUS_STACK)
+@corpus_check(_FIXTURES_MULTI_SECTION_PLUS_STACK, path_of=_resolve_fixture)
 def test_routes_enter_sections_only_at_ports(fixture):
     """No routed segment may cross a section bbox boundary except within
     tolerance of a declared port (#432).
@@ -6499,7 +6469,7 @@ def test_routes_enter_sections_only_at_ports(fixture):
     )
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION_PLUS_STACK)
+@corpus_check(_FIXTURES_MULTI_SECTION_PLUS_STACK, path_of=_resolve_fixture)
 def test_no_route_passes_through_unrelated_section(fixture):
     """A line may only occupy a section's bbox where it connects to a
     station there (#484).
@@ -6523,7 +6493,7 @@ def test_no_route_passes_through_unrelated_section(fixture):
     )
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_MULTI_SECTION_PLUS_STACK)
+@corpus_check(_FIXTURES_MULTI_SECTION_PLUS_STACK, path_of=_resolve_fixture)
 def test_entry_approach_arrives_from_port_side(fixture):
     """A route's final approach to an entry port must arrive from the
     port's own outward side, not by crossing the target section interior
@@ -6550,7 +6520,7 @@ def test_entry_approach_arrives_from_port_side(fixture):
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_no_line_folds_back_over_its_track(fixture):
     """A line must not cover any stretch in opposing directions (#885).
 
@@ -6589,7 +6559,7 @@ def _section_bbox(sec) -> tuple[float, float, float, float]:
     return sec.bbox_x, sec.bbox_x + sec.bbox_w, sec.bbox_y, sec.bbox_y + sec.bbox_h
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_INTER_ROW_CLEARANCE)
+@corpus_check(_FIXTURES_INTER_ROW_CLEARANCE, path_of=_resolve_fixture)
 def test_inter_row_run_clears_source_section(fixture):
     """A horizontal leg of an inter-*row* route must not graze its source
     section's bbox edge.
@@ -6787,11 +6757,14 @@ _BBOX_PARAM_SETS = [
     pytest.param({}, id="default"),
 ]
 
-_BBOX_CONTAINMENT_FIXTURES = list(ALL_FIXTURES)
+_BBOX_CONTAINMENT_ITEMS = [
+    (fixture, params.values[0])
+    for params in _BBOX_PARAM_SETS
+    for fixture in ALL_FIXTURES
+]
 
 
-@pytest.mark.parametrize("fixture", _BBOX_CONTAINMENT_FIXTURES)
-@pytest.mark.parametrize("params", _BBOX_PARAM_SETS)
+@corpus_check(_BBOX_CONTAINMENT_ITEMS, path_of=lambda item: _resolve_fixture(item[0]))
 def test_section_bbox_contains_all_content(fixture, params):
     """Every section's bbox must contain its on-track stations and any
     off-track / terminus icons, on both axes.  Catches regressions where
@@ -7019,7 +6992,7 @@ def test_lr_perp_multiline_exit_routes_cleanly(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_no_label_overlap(fixture):
     """No station label may overlap another label or a non-owner marker.
 
@@ -7053,7 +7026,7 @@ def test_no_label_overlap(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_row_gap_between_adjacent_rows(fixture):
     """For every section pair in adjacent grid rows that share horizontal
     extent, the bbox-to-bbox vertical gap must be at least
@@ -7275,7 +7248,7 @@ def test_section1_input_above_trunk(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_terminus_not_directly_after_diagonal(fixture):
     """Routes terminating at an output terminus must arrive on an
     orthogonal (horizontal or vertical) final segment.
@@ -7322,7 +7295,7 @@ def test_terminus_not_directly_after_diagonal(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_no_station_or_icon_overlap(fixture):
     """No two station marker bboxes (including off-track file icons)
     may overlap; otherwise one station hides another in the rendered
@@ -7478,7 +7451,7 @@ def test_non_consumed_lines_route_via_virtual_station(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_BYPASS)
+@corpus_check(_FIXTURES_WITH_BYPASS, path_of=_resolve_fixture)
 def test_bypass_avoids_off_track_inputs(fixture):
     """Each ``__bypass_`` virtual station must sit at a Y that clears
     every off-track input icon in its section.
@@ -7851,9 +7824,9 @@ def test_sparse_loop_column_clearance_guard_catches_crowding():
 _XFAIL_NON_CONSUMER_CROSSING: dict[str, str] = {}
 
 
-@pytest.mark.parametrize(
-    "fixture",
+@corpus_check(
     _params_with_xfails(ALL_FIXTURES, _XFAIL_NON_CONSUMER_CROSSING),
+    path_of=_resolve_fixture,
 )
 def test_lines_dont_cross_non_consumer_markers(fixture):
     """No rendered line segment may pass through the marker bbox of
@@ -8084,7 +8057,7 @@ def _snap_to_grid_offenders(
     return offenders
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_all_stations_snap_to_grid(fixture):
     """Every on-track station's Y must be at ``trunk_y + k * y_spacing``
     for some integer ``k``.
@@ -8209,8 +8182,9 @@ _XFAIL_BYPASS_V_FLAT: dict[str, str] = {
 }
 
 
-@pytest.mark.parametrize(
-    "fixture", _params_with_xfails(_FIXTURES_WITH_BYPASS, _XFAIL_BYPASS_V_FLAT)
+@corpus_check(
+    _params_with_xfails(_FIXTURES_WITH_BYPASS, _XFAIL_BYPASS_V_FLAT),
+    path_of=_resolve_fixture,
 )
 def test_bypass_v_has_horizontal_segment(fixture):
     """Each hidden bypass V station must sit on a clearly visible flat run, not
@@ -8450,10 +8424,7 @@ def test_loop_column_stations_share_x(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    ALL_FIXTURES,
-)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_section_bbox_has_bottom_padding(fixture):
     """Each section's bbox bottom must sit at least ``section_y_padding``
     below the centre Y of its lowest internal station.
@@ -8509,7 +8480,7 @@ def test_section_bbox_has_bottom_padding(fixture):
 # pushed down to make room.
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_section_bbox_has_top_padding(fixture):
     """Each section's bbox top must sit at least ``section_y_padding``
     above the centre Y of its highest internal station.
@@ -8560,7 +8531,7 @@ def test_section_bbox_has_top_padding(fixture):
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_section_bbox_padding_clears_symmetric_fan_bundle_span(fixture):
     """A symmetric diamond's off-trunk branches must get equal, full padding.
 
@@ -8623,7 +8594,7 @@ def test_section_bbox_padding_clears_symmetric_fan_bundle_span(fixture):
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_section_bbox_padding_has_min_bundle_edge_clearance(fixture):
     """Every multi-line bundle keeps at least a minimum edge clearance,
     fan or not.
@@ -8711,7 +8682,7 @@ def test_section_bbox_padding_has_min_bundle_edge_clearance(fixture):
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_section_bbox_top_hugs_content(fixture):
     """Empty-band sections hug content to an EQUALITY, not just a floor.
 
@@ -8783,7 +8754,7 @@ def test_section_bbox_top_hugs_content(fixture):
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_side_entered_vertical_section_top_not_below_feeder_neighbour(fixture):
     """A TB/BT section entered from a perpendicular side keeps its bbox top
     no lower than the contiguous row-mate immediately to its left.
@@ -9081,7 +9052,7 @@ def _icon_x_extent(graph: MetroGraph, station, section) -> tuple[float, float]:
     return cx - icon_half_w, cx + icon_half_w
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_no_icon_overlaps_line_path(fixture):
     """A station's rendered file icon must not be crossed by routed line
     segments belonging to lines the station neither produces nor consumes.
@@ -9159,7 +9130,7 @@ def test_no_icon_overlaps_line_path(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_fanout_branches_at_distinct_y(fixture):
     """When a station fans out to multiple in-section successors at the
     same X column, each branch must land at a distinct Y row.
@@ -9199,7 +9170,7 @@ def test_fanout_branches_at_distinct_y(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_BYPASS)
+@corpus_check(_FIXTURES_WITH_BYPASS, path_of=_resolve_fixture)
 def test_bypass_clearance_from_lower_section(fixture):
     """A bypass virtual station that sits below its section's bbox bottom
     must leave at least ``SECTION_Y_GAP`` of clearance to the lower
@@ -9253,7 +9224,7 @@ def test_bypass_clearance_from_lower_section(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_routed_paths_clear_next_row_headers(fixture):
     """Every horizontal-or-near-horizontal segment of an inter-section
     routed path must stay clear of any next-row section header.
@@ -9331,7 +9302,7 @@ def test_routed_paths_clear_next_row_headers(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_section_entry_hub_on_grid(fixture):
     """Section entry/exit hub stations (``_hub`` suffix) must sit on the
     row's Y grid (integer or half-integer multiple of ``y_spacing``
@@ -9390,10 +9361,7 @@ def test_section_entry_hub_on_grid(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    ALL_FIXTURES,
-)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_inter_section_route_y_stays_within_row_band(fixture):
     """Inter-section routes whose endpoints both sit in grid row R must
     keep all waypoint Ys within a one-row vertical band centered on R.
@@ -9463,10 +9431,7 @@ def test_inter_section_route_y_stays_within_row_band(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    ALL_FIXTURES,
-)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_topological_siblings_share_y_or_symmetric(fixture):
     """Stations with identical ``(predecessor_set, successor_set,
     line_set)`` should share Y, or for >= 3 members be symmetrically
@@ -9527,7 +9492,7 @@ def test_topological_siblings_share_y_or_symmetric(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_grid_snap_does_not_mutate_x(fixture):
     """Re-running the full layout pipeline on the same fixture must
     produce identical station X coordinates.
@@ -9553,10 +9518,7 @@ def test_grid_snap_does_not_mutate_x(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    ALL_FIXTURES,
-)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_station_x_within_column_tolerance(fixture):
     """For each LR/RL section, every (non-loop-side-branch) station at
     layer L must sit within ``x_spacing`` of the median X of all
@@ -9655,9 +9617,9 @@ _XFAIL_LABEL_AT_STATION_X: dict[str, str] = {
 }
 
 
-@pytest.mark.parametrize(
-    "fixture",
+@corpus_check(
     _params_with_xfails(ALL_FIXTURES, _XFAIL_LABEL_AT_STATION_X),
+    path_of=_resolve_fixture,
 )
 def test_label_x_anchored_to_station_marker_on_horizontal_runs(fixture):
     """For non-port, non-junction, non-off-track LR/RL stations whose
@@ -9804,10 +9766,7 @@ def _dist_to_shared_reconvergence(
     return result
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    ALL_FIXTURES,
-)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_visual_stack_station_xs_share_column(fixture):
     """Stations forming a visual stack must agree in X within 1 px.
 
@@ -9925,7 +9884,7 @@ def test_visual_stack_station_xs_share_column(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_routes_dont_loop_backwards(fixture):
     """Cross-column routes must not contain a segment that reverses
     the route's overall X direction.  Catches issue #250's "pinwheel"
@@ -10022,7 +9981,7 @@ def test_routes_dont_loop_backwards(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_inter_section_routes_dont_reenter_source_section(fixture):
     """An inter-section route, after exiting through a port on one side
     of its source section's bbox, must not have any segment that crosses
@@ -10166,7 +10125,7 @@ def _resolve_section_col_for_station(graph, station):
     return None
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_debug_grid_overlay_boundaries_outside_section_bboxes(fixture):
     """Debug-overlay row/column separator segments must not cut through
     any section bbox.
@@ -10396,7 +10355,7 @@ def _real_in_section(graph: MetroGraph, sid: str, section_id: str) -> bool:
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_post_convergence_trunk_continues(fixture):
     """The single in-section successor of an in-section convergence station
     sits on that station's row.
@@ -10594,7 +10553,7 @@ def _layout_feature_names(graph: MetroGraph, fixture: str) -> set[str]:
     return features
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_layout_fixture_feature_manifest(fixture: str) -> None:
     """The lightweight parametrization manifest matches settled geometry."""
     expected = {
@@ -10612,7 +10571,7 @@ def test_layout_fixture_feature_manifest(fixture: str) -> None:
     )
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_WITH_MERGE_PORT)
+@corpus_check(_FIXTURES_WITH_MERGE_PORT, path_of=_resolve_fixture)
 def test_merge_port_rejoining_line_takes_approach_slot(fixture):
     """A line that re-joins a bundle perpendicular at a multi-feeder
     entry port must take the bundle slot nearest its approach side.
@@ -10690,7 +10649,7 @@ def test_bypass_fan_in_outer_slot(fixture):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", _FIXTURES_COMPACT)
+@corpus_check(_FIXTURES_COMPACT, path_of=_resolve_fixture)
 def test_partial_fan_branch_has_no_offset_gap(fixture):
     """Under ``compact_offsets``, an independent fan branch that carries
     only a subset of a bundle's lines must place those lines on
@@ -11043,7 +11002,7 @@ def test_genomeassembly_auto_layout_is_single_row():
     )
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_wrapped_label_clears_foreign_trunk(fixture):
     """No wrapped (multi-line) label's ink overruns a foreign metro trunk.
 
@@ -11729,7 +11688,7 @@ graph LR
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
 def test_half_grid_stations_straddle_in_pairs(fixture):
     """A station sitting half a pitch off the trunk must have a partner
     mirrored across it.

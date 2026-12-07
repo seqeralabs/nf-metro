@@ -900,7 +900,10 @@ def test_normal_api_and_cli_never_invoke_candidate_execution(
     assert "<svg" in output.read_text()
 
 
-def test_frozen_sources_are_results_not_frozen_stages_across_hash_seeds() -> None:
+@pytest.mark.parametrize("fixture", ("15", "41", "72", "77"))
+def test_frozen_sources_are_results_not_frozen_stages_across_hash_seeds(
+    fixture: str,
+) -> None:
     script = ROOT / "tests/candidate_executor_oracle.py"
     observations: list[dict[str, dict[str, str]]] = []
     for seed in ("0", "1", "2", "5", "43", "random"):
@@ -908,7 +911,7 @@ def test_frozen_sources_are_results_not_frozen_stages_across_hash_seeds() -> Non
         env["PYTHONHASHSEED"] = seed
         env["PYTHONPATH"] = str(ROOT / "src")
         completed = subprocess.run(
-            [sys.executable, str(script)],
+            [sys.executable, str(script), fixture],
             cwd=ROOT,
             env=env,
             check=True,
@@ -917,13 +920,13 @@ def test_frozen_sources_are_results_not_frozen_stages_across_hash_seeds() -> Non
             timeout=600,
         )
         run = json.loads(completed.stdout)
-        for fixture, record in run.items():
-            if CandidateStatus(record["status"]) is CandidateStatus.TIMEOUT:
-                pytest.skip(
-                    f"oracle run for PYTHONHASHSEED={seed} timed out on fixture "
-                    f"{fixture}; machine too loaded to measure determinism, "
-                    "not a determinism failure"
-                )
+        assert set(run) == {fixture}
+        if CandidateStatus(run[fixture]["status"]) is CandidateStatus.TIMEOUT:
+            pytest.skip(
+                f"oracle run for PYTHONHASHSEED={seed} timed out on fixture "
+                f"{fixture}; machine too loaded to measure determinism, "
+                "not a determinism failure"
+            )
         observations.append(run)
 
     assert all(item == observations[0] for item in observations[1:])
@@ -932,14 +935,7 @@ def test_frozen_sources_are_results_not_frozen_stages_across_hash_seeds() -> Non
 def test_hash_seed_determinism_skips_when_an_oracle_run_times_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    payload = json.dumps(
-        {
-            "15": {"status": CandidateStatus.ACCEPTED.value, "hash": "a"},
-            "41": {"status": CandidateStatus.TIMEOUT.value, "hash": "b"},
-            "72": {"status": CandidateStatus.ACCEPTED.value, "hash": "c"},
-            "77": {"status": CandidateStatus.ACCEPTED.value, "hash": "d"},
-        }
-    )
+    payload = json.dumps({"41": {"status": CandidateStatus.TIMEOUT.value, "hash": "b"}})
 
     def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
         del args, kwargs
@@ -948,7 +944,7 @@ def test_hash_seed_determinism_skips_when_an_oracle_run_times_out(
     monkeypatch.setattr(subprocess, "run", fake_run)
 
     with pytest.raises(pytest.skip.Exception, match="timed out on fixture 41"):
-        test_frozen_sources_are_results_not_frozen_stages_across_hash_seeds()
+        test_frozen_sources_are_results_not_frozen_stages_across_hash_seeds("41")
 
 
 def test_hash_seed_determinism_still_flags_a_real_cross_seed_divergence(
@@ -967,4 +963,4 @@ def test_hash_seed_determinism_still_flags_a_real_cross_seed_divergence(
     monkeypatch.setattr(subprocess, "run", fake_run)
 
     with pytest.raises(AssertionError):
-        test_frozen_sources_are_results_not_frozen_stages_across_hash_seeds()
+        test_frozen_sources_are_results_not_frozen_stages_across_hash_seeds("15")

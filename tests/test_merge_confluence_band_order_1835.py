@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
+from corpus_sweep import corpus_check, corpus_routed
 from riboseq_map import RIBOSEQ_MMD
 
 from nf_metro.layout.engine import compute_layout
@@ -30,9 +30,8 @@ EXAMPLES = REPO_ROOT / "examples"
 PORT = "orf_calling__entry_left"
 
 
-def _route(text: str, source_dir: str = ""):
+def _route(text: str):
     graph = parse_metro_mermaid(text)
-    graph.source_dir = source_dir
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     routes = route_edges_centred(graph, station_offsets=offsets)
@@ -126,7 +125,7 @@ def _corpus_fixtures() -> list[Path]:
     return paths
 
 
-@pytest.mark.parametrize("fixture", _corpus_fixtures(), ids=lambda p: p.stem)
+@corpus_check(_corpus_fixtures())
 def test_no_shipped_fixture_trips_the_confluence_oracle(fixture: Path) -> None:
-    graph, routes = _route(fixture.read_text(), str(fixture.parent))
+    graph, routes, offsets = corpus_routed(fixture, centred=True)
     assert check_merge_confluence_band_order(routes, graph) == []

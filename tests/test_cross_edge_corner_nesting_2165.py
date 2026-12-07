@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Callable
-from functools import lru_cache
 from pathlib import Path
 from unittest import mock
 
 import cohort_shadow_oracle
 import pytest
+from corpus_sweep import corpus_check, per_map_cache
 
 from nf_metro.api import render_string
 from nf_metro.layout.constants import COORD_TOLERANCE, CURVE_RADIUS, OFFSET_STEP
@@ -44,7 +44,7 @@ RATCHET_PATH = ROOT / "tests" / "data" / "cross_edge_corner_nesting_ratchet.txt"
 Point = tuple[float, float]
 
 
-@lru_cache(maxsize=4)
+@per_map_cache(copy_result=False)
 def _settled(relative_path: str) -> tuple[MetroGraph, list[RoutedPath], dict]:
     """The graph, routes and offsets the renderer draws for *relative_path*."""
     path = ROOT / relative_path
@@ -220,7 +220,7 @@ def _ordinary_render_fails(relative_path: str) -> bool:
     return False
 
 
-@pytest.mark.parametrize("relative_path", cohort_shadow_oracle.repository_maps())
+@corpus_check(cohort_shadow_oracle.repository_maps(), path_of=lambda rel: ROOT / rel)
 def test_non_nested_corner_maps_match_the_ratchet(relative_path: str) -> None:
     """Every repository map with a non-nested corner pair is listed, and no other.
 

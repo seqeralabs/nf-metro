@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.geometry import lanes_run_along_x
@@ -30,7 +30,6 @@ from nf_metro.parser.model import PortSide
 
 TOPOLOGIES_DIR = Path(__file__).parent.parent / "examples" / "topologies"
 TOPOLOGY_FILES = sorted(TOPOLOGIES_DIR.glob("*.mmd"))
-TOPOLOGY_IDS = [f.stem for f in TOPOLOGY_FILES]
 
 _AXIS_TOL = 0.5
 
@@ -78,11 +77,10 @@ def test_two_line_vert_seam_enters_level_then_drops() -> None:
             )
 
 
-@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=TOPOLOGY_IDS)
+@corpus_check(TOPOLOGY_FILES)
 def test_perp_entry_into_vertical_section_clears_trunk_head(path: Path) -> None:
     """No LEFT/RIGHT entry into a vertical-flow section sits on an internal row."""
-    graph = parse_metro_mermaid(path.read_text())
-    compute_layout(graph)
+    graph = corpus_layout(path)
     for pid, port in graph.ports.items():
         if not port.is_entry or port.side not in (PortSide.LEFT, PortSide.RIGHT):
             continue

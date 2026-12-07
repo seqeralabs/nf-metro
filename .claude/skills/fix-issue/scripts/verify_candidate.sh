@@ -14,7 +14,9 @@ usage() {
 usage: verify_candidate.sh --candidate SHA [--selector K] [--repo DIR] [--art DIR]
        verify_candidate.sh --self-test
 
---selector is passed to pytest -k; omit it to run the layout invariant suite.
+--selector names a test, a corpus check or a map of the layout invariant suite
+(pytest -k on its own tests and on the corpus sweep's maps, --corpus-check on
+its corpus checks); omit it to run the whole suite.
 USAGE
 }
 
@@ -73,13 +75,28 @@ ruff format --check --no-cache src/ tests/ || die "ruff format"
 # per-SHA dir so verification is not cold every time.
 mypy --cache-dir=/tmp/nf-metro-verify-mypy-cache || die "mypy"
 
+# The suite's corpus checks run inside test_corpus_sweep.py, one test per map,
+# so a selector may name an ordinary test, a corpus check or a map. Each step
+# tolerates selecting nothing (exit 5, or every map skipped); the selector as a
+# whole must still make something pass.
+passed_any=0
+pytest_step() {
+  local log="$ART/pytest-step.log" rc=0
+  PYTHONPATH=src python3 -m pytest "$@" -q --no-header -p no:cacheprovider \
+    -p no:warnings --basetemp="$ART/pytest-tmp" 2>&1 | tee "$log" || rc=$?
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ] || die "pytest $*"
+  if grep -Eq '[0-9]+ passed' "$log"; then passed_any=1; fi
+}
+
 if [ -n "$SELECTOR" ]; then
-  PYTHONPATH=src python3 -m pytest tests/test_layout_invariants.py -k "$SELECTOR" \
-    -q --no-header -p no:cacheprovider -p no:warnings --basetemp="$ART/pytest-tmp" || die "pytest"
+  pytest_step tests/test_layout_invariants.py -k "$SELECTOR"
+  pytest_step tests/test_corpus_sweep.py --corpus-check "test_layout_invariants and ($SELECTOR)"
+  pytest_step tests/test_corpus_sweep.py --corpus-check test_layout_invariants -k "$SELECTOR"
 else
-  PYTHONPATH=src python3 -m pytest tests/test_layout_invariants.py \
-    -q --no-header -p no:cacheprovider -p no:warnings --basetemp="$ART/pytest-tmp" || die "pytest"
+  pytest_step tests/test_layout_invariants.py
+  pytest_step tests/test_corpus_sweep.py --corpus-check test_layout_invariants
 fi
+[ "$passed_any" = 1 ] || die "pytest selected nothing for selector '$SELECTOR'"
 
 git diff --exit-code "$CANDIDATE" || die "checks modified tracked files"
 st=$(git status --porcelain) || die "git status failed"

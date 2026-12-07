@@ -21,9 +21,9 @@ The diff script returns exit code 2 on "no changes" and 0 on "changes detected" 
 
 `tests/test_layout_invariants.py` is the project's growing collection of programmatic layout invariants. Treat it as a ratchet:
 
-- Every visible layout regression that lands a fix should also land a generic invariant (parametrized over the fixture corpus) that would have caught it.
-- When you add an invariant that fires on a known-broken fixture, add the fixture to the relevant `_XFAIL_<NAME>` dict with a clear reason and a GitHub issue number. Do not skip the parametrization to make the test pass.
-- When you fix the underlying bug, drop the xfail; the test will turn green, and the regression won't silently reopen because the parametrization is strict.
+- Every visible layout regression that lands a fix should also land a generic invariant over the fixture corpus (registered with `@corpus_check`) that would have caught it.
+- When you add an invariant that fires on a known-broken fixture, add the fixture to the relevant `_XFAIL_<NAME>` dict with a clear reason and a GitHub issue number. Do not drop the fixture from the check's map list to make the test pass.
+- When you fix the underlying bug, drop the xfail; the test will turn green, and the regression won't silently reopen because known failures are strict: a listed map that passes fails its `test_corpus_map[<map>]`.
 
 `src/nf_metro/layout/CONTRACT.md` documents per-phase preconditions and postconditions for `_compute_section_layout`. If you add or modify a phase, update the contract in the same PR.
 
@@ -35,9 +35,10 @@ The diff script returns exit code 2 on "no changes" and 0 on "changes detected" 
 
 - `examples/` holds gallery fixtures (real nf-core pipelines and synthetic guide examples). Renders from this directory are included in the gallery and tracked by the PR-render workflow.
 - `examples/topologies/` holds synthetic structural-stress fixtures. Each fixture aims to trigger one specific topology class (multi-input convergence, U-turn fold, off-track convergence, etc.). Keep them small and single-purpose.
-- `tests/fixtures/` holds fixtures consumed by specific tests rather than by gallery rendering. They are not included in the gallery, but they do participate in invariant parametrization (see below).
+- `tests/fixtures/` holds fixtures consumed by specific tests rather than by gallery rendering. They are not included in the gallery, but they do participate in the corpus invariants (see below).
 
-`tests/test_layout_invariants.py` discovers all `%%metro`-format fixtures in `examples/` and `tests/fixtures/` automatically via `_discover_fixtures()`. New fixtures appear in every parametrized invariant by default.
+`tests/test_layout_invariants.py` discovers all `%%metro`-format fixtures in `examples/` and `tests/fixtures/` automatically via `_discover_fixtures()`. New fixtures join every corpus invariant by default.
+Those invariants run inside `tests/test_corpus_sweep.py`, one test per map: run them with `pytest tests/test_corpus_sweep.py --corpus-check test_layout_invariants` (or `--corpus-check <check name>` for one), and a failure shows as `test_corpus_map[<map>]` with every failing check named in its message.
 
 ## Git hygiene
 

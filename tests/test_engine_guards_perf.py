@@ -10,13 +10,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_legacy_fixture_layout
 
-from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.geometry import segment_intersects_bbox as _segment_intersects_bbox
 from nf_metro.layout.phases._common import _station_marker_bbox
 from nf_metro.layout.routing import compute_station_offsets, route_edges
-from nf_metro.parser.mermaid import parse_metro_mermaid_file
-from nf_metro.parser.model import MetroGraph
 from nf_metro.render.svg import apply_route_offsets
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -50,20 +48,6 @@ def _discover_fixtures() -> list[str]:
 ALL_FIXTURES = _discover_fixtures()
 
 
-def _layout(path_str: str, **kwargs) -> MetroGraph:
-    """Parse a fixture and run the full layout pipeline."""
-    path = Path(path_str)
-    graph = parse_metro_mermaid_file(path)
-    # Legacy fixtures under tests/fixtures/ preserve the implicit
-    # center_ports=True default (parsed in-file for examples/).
-    if path.is_relative_to(FIXTURES) and "center_ports" not in kwargs:
-        graph.center_ports = True
-    elif "center_ports" in kwargs:
-        graph.center_ports = kwargs.pop("center_ports")
-    compute_layout(graph, **kwargs)
-    return graph
-
-
 def _segment_crosses_bbox_sampled(
     p1: tuple[float, float],
     p2: tuple[float, float],
@@ -95,7 +79,7 @@ def _iter_guard_triplets(fixture: str):
     Skips fixtures whose ``route_edges`` raises (rare; matches the
     guard's own ``try/except`` fallback).
     """
-    graph = _layout(fixture)
+    graph = corpus_legacy_fixture_layout(fixture)
     offsets = compute_station_offsets(graph)
     try:
         routes = route_edges(graph, station_offsets=offsets)
@@ -116,7 +100,7 @@ def _iter_guard_triplets(fixture: str):
                 yield sid, bbox, r, k, pts[k], pts[k + 1]
 
 
-@pytest.mark.parametrize("fixture", ALL_FIXTURES)
+@corpus_check(ALL_FIXTURES)
 def test_closed_form_at_least_as_strict_as_sampled(fixture):
     """The closed-form clip must never miss an intersection that the
     21-sample loop catches.  ``sampled=False, closed=True`` is allowed
