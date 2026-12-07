@@ -21,6 +21,7 @@ from __future__ import annotations
 import copy
 import functools
 import importlib
+import warnings
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,7 +31,7 @@ import pytest
 from _pytest.mark.expression import Expression
 from conftest import compute_corpus_layout, route_graph
 
-from nf_metro.api import prepare_graph
+from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.route_plan import RouteObservation
 from nf_metro.layout.routing import (
@@ -41,11 +42,16 @@ from nf_metro.layout.routing import (
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import MetroGraph
-from nf_metro.render.svg import render_svg
+from nf_metro.render.svg import (
+    ObservedRenderPlan,
+    build_observed_render_plan,
+    render_svg,
+)
 from nf_metro.themes import DEFAULT_DARK_THEME
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TESTS_DIR = REPO_ROOT / "tests"
+FIXTURES_DIR = TESTS_DIR / "fixtures"
 
 F = TypeVar("F", bound=Callable[..., Any])
 Routed = tuple[MetroGraph, list[RoutedPath], dict[tuple[str, str], float]]
@@ -333,3 +339,77 @@ def corpus_observed(
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
     offsets = compute_station_offsets(graph)
     return graph, offsets, observe_route_edges(graph, station_offsets=offsets)
+
+
+@functools.cache
+def _declared_center_ports(path: Path) -> bool:
+    return parse_metro_mermaid_file(path).center_ports
+
+
+def _legacy_center_ports(path: Path, requested: bool | None) -> bool:
+    if requested is not None:
+        return requested
+    return path.resolve().is_relative_to(FIXTURES_DIR) or _declared_center_ports(path)
+
+
+def legacy_fixture_layout(
+    path: Path | str, *, row_align: str | None = None, **kwargs: Any
+) -> MetroGraph:
+    """The map at *path* laid out by ``compute_layout(graph, **kwargs)``.
+
+    A map under ``tests/fixtures/`` lays out with ``center_ports`` on unless
+    *kwargs* set it: those maps were authored to the centred geometry before
+    the directive existed. *row_align* overrides the map's row alignment.
+    """
+    path = Path(path)
+    graph = parse_metro_mermaid_file(path)
+    graph.center_ports = _legacy_center_ports(path, kwargs.pop("center_ports", None))
+    if row_align is not None:
+        graph.row_align = row_align
+    compute_layout(graph, **kwargs)
+    return graph
+
+
+@per_map_cache
+def _corpus_legacy_variant(
+    path: Path, center_ports: bool, row_align: str | None, **kwargs: Any
+) -> MetroGraph:
+    return legacy_fixture_layout(
+        path, center_ports=center_ports, row_align=row_align, **kwargs
+    )
+
+
+def corpus_legacy_fixture_layout(
+    path: Path | str, *, row_align: str | None = None, **kwargs: Any
+) -> MetroGraph:
+    """:func:`legacy_fixture_layout`, memoised per map.
+
+    A call that keeps the map's own ``center_ports`` and row alignment reads
+    :func:`corpus_layout`, or :func:`corpus_validated` under ``validate=True``,
+    so it shares their layout instead of computing its own.
+    """
+    path = Path(path)
+    center_ports = _legacy_center_ports(path, kwargs.pop("center_ports", None))
+    if row_align is None and center_ports == _declared_center_ports(path):
+        if not kwargs:
+            return corpus_layout(path)
+        if kwargs == {"validate": True}:
+            return corpus_validated(path, False)
+    return _corpus_legacy_variant(path, center_ports, row_align, **kwargs)
+
+
+@per_map_cache(copy_result=False)
+def corpus_observed_render(path: Path) -> ObservedRenderPlan | None:
+    """The observed render plan of the map at *path*, prepared as the public
+    API prepares it, or ``None`` when building it raises.
+
+    Warnings are silenced while it is built. The plan is shared, not copied,
+    so a reader must not mutate it.
+    """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+            return build_observed_render_plan(graph, resolve_theme(graph))
+    except Exception:  # noqa: BLE001 - a map that cannot render has no plan
+        return None

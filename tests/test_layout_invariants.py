@@ -30,7 +30,11 @@ from pathlib import Path
 
 import pytest
 from conftest import CONTENT_PLACEMENT_PHASES
-from corpus_sweep import corpus_check, register_cache
+from corpus_sweep import (
+    corpus_check,
+    corpus_legacy_fixture_layout,
+    legacy_fixture_layout,
+)
 from layout_validator import (
     check_route_segment_crossings,
     check_station_as_elbow,
@@ -230,16 +234,6 @@ def _resolve_fixture(name: str) -> Path:
     )
 
 
-# Layout is deterministic, so the checks share one computed graph per
-# (fixture, kwargs) rather than re-running the pipeline once per check; the
-# corpus sweep clears the memo between maps.  Each caller gets a deep copy, so
-# a test that mutates its graph (routing, label placement) cannot leak into
-# another.  A test that monkeypatches a layout phase must pass
-# ``_cache=False``: a cached graph would either return pre-patch geometry or, in
-# a probe-style test, skip the patched code entirely and pass vacuously.
-_LAYOUT_CACHE: dict[tuple[str, tuple], MetroGraph] = register_cache({})
-
-
 def _layout(fixture: str, *, _cache: bool = True, **kwargs) -> MetroGraph:
     """Parse a fixture file and run the full layout pipeline.
 
@@ -249,44 +243,22 @@ def _layout(fixture: str, *, _cache: bool = True, **kwargs) -> MetroGraph:
     that the older fixtures relied on; tests over the full example
     corpus should not override it because example files declare the
     directive directly.
+
+    The graph is a memoised layout shared per map; a test that monkeypatches
+    a layout phase must pass ``_cache=False``, or it reads pre-patch
+    geometry and can pass vacuously.
     """
     path = _resolve_fixture(fixture)
-    row_align = kwargs.pop("row_align", None)
-    key = (str(path), row_align, tuple(sorted(kwargs.items())))
-    if _cache and key in _LAYOUT_CACHE:
-        return copy.deepcopy(_LAYOUT_CACHE[key])
-    text = path.read_text()
-    graph = parse_metro_mermaid(text)
-    graph.source_dir = str(path.parent)
-    if row_align is not None:
-        graph.row_align = row_align
-    # Legacy fixtures under tests/fixtures/ were authored before the
-    # parser parsed center_ports directly; preserve their implicit
-    # center_ports=True default.  Examples set the directive in-file.
-    if path.is_relative_to(FIXTURES) and "center_ports" not in kwargs:
-        graph.center_ports = True
-    elif "center_ports" in kwargs:
-        graph.center_ports = kwargs.pop("center_ports")
-    compute_layout(graph, **kwargs)
-    if not _cache:
-        return graph
-    _LAYOUT_CACHE[key] = graph
-    return copy.deepcopy(graph)
+    if _cache:
+        return corpus_legacy_fixture_layout(path, **kwargs)
+    return legacy_fixture_layout(path, **kwargs)
 
 
 def _layout_example(name: str, *, _cache: bool = True, **kwargs) -> MetroGraph:
     """Parse an example file and run layout, honouring its own directives."""
-    path = EXAMPLES / name
-    key = (str(path), tuple(sorted(kwargs.items())))
-    if _cache and key in _LAYOUT_CACHE:
-        return copy.deepcopy(_LAYOUT_CACHE[key])
-    graph = parse_metro_mermaid(path.read_text())
-    graph.source_dir = str(path.parent)
-    compute_layout(graph, **kwargs)
-    if not _cache:
-        return graph
-    _LAYOUT_CACHE[key] = graph
-    return copy.deepcopy(graph)
+    if _cache:
+        return corpus_legacy_fixture_layout(EXAMPLES / name, **kwargs)
+    return legacy_fixture_layout(EXAMPLES / name, **kwargs)
 
 
 # ---------------------------------------------------------------------------

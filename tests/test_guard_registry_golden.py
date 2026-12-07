@@ -63,7 +63,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_engine_guards_perf import _discover_fixtures, _layout  # noqa: E402
+from corpus_sweep import legacy_fixture_layout  # noqa: E402
+from test_engine_guards_perf import _discover_fixtures  # noqa: E402
 
 from nf_metro.layout.phase_state import recording_guard_calls  # noqa: E402
 
@@ -113,7 +114,7 @@ def collect_guard_trace(fixture: str) -> dict[str, Any]:
     try:
         with warnings.catch_warnings(), recording_guard_calls(_record):
             warnings.simplefilter("ignore")
-            _layout(fixture, validate=True)
+            legacy_fixture_layout(fixture, validate=True)
     except Exception as exc:  # noqa: BLE001 - the raise is the thing under test
         raised = [type(exc).__name__, str(exc)]
 

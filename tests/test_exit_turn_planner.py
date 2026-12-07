@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import dataclasses
 import inspect
-import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from enum import Enum
@@ -14,13 +13,13 @@ from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import pytest
-from corpus_sweep import corpus_check
+from corpus_sweep import corpus_check, corpus_observed_render
 
 import nf_metro.layout.routing.core as routing_core
 import nf_metro.layout.routing.exit_turns as exit_turns
 import nf_metro.layout.routing.inter_section_handlers as inter_handlers
 import nf_metro.layout.routing.normalize as normalize
-from nf_metro.api import prepare_graph, render_string, resolve_theme
+from nf_metro.api import prepare_graph, render_string
 from nf_metro.layout.constants import CURVE_RADIUS, DIAGONAL_RUN, OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.geometry import AxisFrame
@@ -3223,14 +3222,8 @@ _DISPOSITION_OVERRIDE_CORPUS = (
 def _disposition_overrides(path: Path) -> int | None:
     """Count of ``exit-turn-disposition-adopted`` diagnostics on *path*'s
     observed render plan, or ``None`` when it does not render to a route plan."""
-    from nf_metro.render.svg import build_observed_render_plan
-
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-            observed = build_observed_render_plan(graph, resolve_theme(graph))
-    except Exception:  # noqa: BLE001 - erroring fixtures have their own tests
+    observed = corpus_observed_render(path)
+    if observed is None:
         return None
     plan = observed.route_plan
     if plan is None:
