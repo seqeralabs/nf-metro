@@ -181,6 +181,7 @@ SOURCE_ROOT = Path(__file__).resolve().parent.parent / "src" / "nf_metro"
 LAYOUT_ROOT = SOURCE_ROOT / "layout"
 RENDER_ROOT = SOURCE_ROOT / "render"
 RENDER_PREFIX = "render/"
+INACTIVE_PACKAGE = "inactive"
 
 # Modules by role.  ``routing`` is route planning and emission; ``placement`` is
 # section and station placement.  Every layout module has exactly one role.
@@ -450,10 +451,15 @@ def _parse(text: str) -> ast.Module:
 
 
 def parse_layout(root: Path = LAYOUT_ROOT) -> dict[str, ast.Module]:
-    """Parsed layout modules keyed by their path under *root*."""
+    """Parsed layout modules keyed by their path under *root*.
+
+    The ``inactive/`` package is not scanned: its modules are guarded once
+    they move out of it.
+    """
     return {
         path.relative_to(root).as_posix(): _parse(path.read_text())
         for path in sorted(root.rglob("*.py"))
+        if path.relative_to(root).parts[0] != INACTIVE_PACKAGE
     }
 
 
