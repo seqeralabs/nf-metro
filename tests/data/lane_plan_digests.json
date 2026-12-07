@@ -499,7 +499,7 @@
  "tests/fixtures/regressions/departure_order_rejoining_pair.mmd": "9995d9320d35e341",
  "tests/fixtures/regressions/departure_order_rejoining_pair_spaced.mmd": "9995d9320d35e341",
  "tests/fixtures/regressions/departure_order_rejoining_rotation.mmd": "97c4ab95ddf5e9c1",
- "tests/fixtures/regressions/departure_order_shared_run_no_record.mmd": "da69ba77fcf3214b",
+ "tests/fixtures/regressions/departure_order_shared_run_no_record.mmd": "0179da8dc949615b",
  "tests/fixtures/regressions/entry_slot_overlay_from_exit_forward.mmd": "4270d8aff7892fac",
  "tests/fixtures/regressions/entry_slot_overlay_tied_feeders.mmd": "7c5830cc360c8728",
  "tests/fixtures/regressions/entry_trunk_row_bow.mmd": "e6426c31a004f529",

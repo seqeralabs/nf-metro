@@ -248,10 +248,6 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
                 "tests/fixtures/regressions/departure_order_level_exit_feeder.mmd",
                 "marker_strike",
             ),
-            (
-                "tests/fixtures/regressions/departure_order_shared_run_no_record.mmd",
-                "marker_strike",
-            ),
         )
     },
     (
