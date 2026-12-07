@@ -3744,13 +3744,6 @@ def _is_adaptive_mode(graph: MetroGraph) -> bool:
     return bool(graph.logo_path_light) or bool(graph.logo_path_dark)
 
 
-def _has_adaptive_logos(graph: MetroGraph) -> bool:
-    """Return True when both logo variants are set and their files exist."""
-    return bool(resolve_logo_file(graph.logo_path_light, graph.source_dir)) and bool(
-        resolve_logo_file(graph.logo_path_dark, graph.source_dir)
-    )
-
-
 def _resolve_logo(
     graph: MetroGraph, adaptive: bool, mode: str
 ) -> tuple[bool, float, float, str]:

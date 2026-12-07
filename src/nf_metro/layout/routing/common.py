@@ -41,7 +41,6 @@ from nf_metro.layout.pass_metrics import (
 )
 from nf_metro.layout.route_topology import (
     convergence_junction_ids,
-    merge_fanout_junction_ids,
 )
 from nf_metro.layout.routing.reserved_bands import (
     ReservedBand,
@@ -3372,13 +3371,6 @@ def fan_corridor_band(
 def merge_junction_ids(graph: MetroGraph) -> set[str]:
     """Resolved convergence junctions selected by semantic route identity."""
     return set(convergence_junction_ids(graph))
-
-
-def merge_fanout_junctions(
-    graph: MetroGraph, merges: set[str] | None = None
-) -> set[str]:
-    """Resolved divergences feeding two or more same-line convergences."""
-    return set(merge_fanout_junction_ids(graph, convergence_ids=merges))
 
 
 def merge_fanout_pivot_reference(

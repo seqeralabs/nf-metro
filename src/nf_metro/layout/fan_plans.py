@@ -530,10 +530,6 @@ class FanPlanQuery:
 
     plans: tuple[FanPlan, ...]
     _by_id: Mapping[FanPlanId, FanPlan]
-    _by_fork: Mapping[str, FanPlan]
-    _by_authored_edge: Mapping[ConnectorId, FanPlan]
-    _structural_by_resolved_edge: Mapping[ResolvedEdge, FanPlan]
-    _structural_branch_by_resolved_edge: Mapping[ResolvedEdge, FanBranchPlan]
     _route_emission_by_resolved_edge: Mapping[
         ResolvedEdge, tuple[FanPlan, FanBranchPlan, FanRouteEmission]
     ]
@@ -542,14 +538,12 @@ class FanPlanQuery:
     def build(cls, plans: tuple[FanPlan, ...]) -> FanPlanQuery:
         by_id: dict[FanPlanId, FanPlan] = {}
         by_member: dict[EmissionMemberId, FanPlan] = {}
-        by_fork: dict[str, FanPlan] = {}
-        by_authored_edge: dict[ConnectorId, FanPlan] = {}
-        structural_by_resolved_edge: dict[ResolvedEdge, FanPlan] = {}
-        structural_branch_by_resolved_edge: dict[ResolvedEdge, FanBranchPlan] = {}
+        fork_station_ids: set[str] = set()
+        authored_edge_ids: set[ConnectorId] = set()
+        structural_edges: set[ResolvedEdge] = set()
         route_emission_by_resolved_edge: dict[
             ResolvedEdge, tuple[FanPlan, FanBranchPlan, FanRouteEmission]
         ] = {}
-        shared_branch_edges: set[ResolvedEdge] = set()
         by_station: dict[str, FanPlan] = {}
         for plan in plans:
             if plan.id in by_id:
@@ -561,31 +555,20 @@ class FanPlanQuery:
                 if member_id in by_member:
                     raise ValueError("two planned fans own one emission member")
                 by_member[member_id] = plan
-            if plan.fork_station_id in by_fork:
+            if plan.fork_station_id in fork_station_ids:
                 raise ValueError("two planned fans own one fork")
-            by_fork[plan.fork_station_id] = plan
+            fork_station_ids.add(plan.fork_station_id)
             for edge_id in plan.authored_edge_ids:
-                if edge_id in by_authored_edge:
+                if edge_id in authored_edge_ids:
                     raise ValueError("two planned fans own one authored edge")
-                by_authored_edge[edge_id] = plan
+                authored_edge_ids.add(edge_id)
             ceded_edges = set(plan.ceded_member_edges)
             for edge in plan.resolved_member_edges:
                 if edge in ceded_edges:
                     continue
-                if edge in structural_by_resolved_edge:
+                if edge in structural_edges:
                     raise ValueError("two planned fans own one resolved edge")
-                structural_by_resolved_edge[edge] = plan
-            for branch in plan.branches:
-                for path in branch.continuation_resolved_paths:
-                    for edge in path:
-                        if edge in shared_branch_edges:
-                            continue
-                        existing = structural_branch_by_resolved_edge.get(edge)
-                        if existing is not None and existing is not branch:
-                            del structural_branch_by_resolved_edge[edge]
-                            shared_branch_edges.add(edge)
-                        else:
-                            structural_branch_by_resolved_edge[edge] = branch
+                structural_edges.add(edge)
             branches_by_id = {branch.id: branch for branch in plan.branches}
             for emission in plan.route_emissions:
                 if emission.edge in route_emission_by_resolved_edge:
@@ -602,12 +585,6 @@ class FanPlanQuery:
         return cls(
             plans=plans,
             _by_id=MappingProxyType(by_id),
-            _by_fork=MappingProxyType(by_fork),
-            _by_authored_edge=MappingProxyType(by_authored_edge),
-            _structural_by_resolved_edge=MappingProxyType(structural_by_resolved_edge),
-            _structural_branch_by_resolved_edge=MappingProxyType(
-                structural_branch_by_resolved_edge
-            ),
             _route_emission_by_resolved_edge=MappingProxyType(
                 route_emission_by_resolved_edge
             ),
@@ -619,20 +596,6 @@ class FanPlanQuery:
     def __deepcopy__(self, memo: dict[int, object]) -> FanPlanQuery:
         del memo
         return self
-
-    def planned_for_fork(self, station_id: str) -> FanPlan | None:
-        return self._by_fork.get(station_id)
-
-    def owner_for_authored_edge(self, edge_id: ConnectorId) -> FanPlan | None:
-        return self._by_authored_edge.get(edge_id)
-
-    def structural_owner_for_resolved_edge(self, edge: ResolvedEdge) -> FanPlan | None:
-        return self._structural_by_resolved_edge.get(edge)
-
-    def structural_branch_for_resolved_edge(
-        self, edge: ResolvedEdge
-    ) -> FanBranchPlan | None:
-        return self._structural_branch_by_resolved_edge.get(edge)
 
     def route_emission_for_resolved_edge(
         self, edge: ResolvedEdge

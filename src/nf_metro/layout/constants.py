@@ -234,24 +234,6 @@ difference is absorbed by rounding elsewhere in the layout pipeline.
 """
 
 
-def resolve_offset_step(
-    track_gap: float | None, line_width: float = DEFAULT_LINE_WIDTH
-) -> float:
-    """Return the centre-to-centre bundle offset step for *track_gap*.
-
-    ``track_gap`` is the user-visible *visual* gap -- the empty space between
-    adjacent line stroke edges, not between their centres.  The centre-to-centre
-    offset is ``track_gap + line_width``.
-
-    ``None``  → built-in default (``OFFSET_STEP``, currently 4 px).
-    ``0``     → lines touch (zero gap between edges); offset = ``line_width``.
-    ``X > 0`` → ``X + line_width`` centre-to-centre.
-    """
-    if track_gap is None:
-        return OFFSET_STEP
-    return track_gap + line_width
-
-
 def graph_offset_step(
     graph: "MetroGraph", drawn_line_width: float | None = None
 ) -> float:

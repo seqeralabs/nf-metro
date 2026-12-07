@@ -486,7 +486,7 @@ _LAYOUT_DEFAULT_TEXT: dict[str, str] = {
     "diagonal_run": _trim_number(DIAGONAL_RUN),
     # OFFSET_STEP is the centre-to-centre pitch the None default resolves
     # to; the option itself is the visual edge-to-edge gap, offset minus
-    # the assumed stroke width (resolve_offset_step's inverse).
+    # the assumed stroke width (``graph_offset_step``'s inverse).
     "track_gap": _trim_number(OFFSET_STEP - DEFAULT_LINE_WIDTH),
     "fold_threshold": str(DEFAULT_FOLD_THRESHOLD),
     "label_angle": "from theme",

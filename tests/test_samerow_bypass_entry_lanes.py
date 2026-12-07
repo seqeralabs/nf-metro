@@ -28,8 +28,8 @@ from nf_metro.api import prepare_graph
 from nf_metro.layout.constants import CURVE_RADIUS, DIAGONAL_RUN, SAME_Y_TOLERANCE
 from nf_metro.layout.geometry import segment_intersects_bbox
 from nf_metro.layout.phases._common import (
+    _iter_solo_lr_entries,
     iter_corridor_fed_solo_entries,
-    iter_flat_seam_solo_entries,
 )
 from nf_metro.layout.route_plan import ExitTurnDisposition, RouteFamilyId
 from nf_metro.layout.routing import compute_station_offsets
@@ -189,7 +189,8 @@ def _solo_scopes(
     }
     flat = {
         (sec, port)
-        for sec, port, _ in iter_flat_seam_solo_entries(graph, SAME_Y_TOLERANCE)
+        for sec, port, _, feeders in _iter_solo_lr_entries(graph, SAME_Y_TOLERANCE)
+        if not any(feeders)
     }
     return corridor, flat
 

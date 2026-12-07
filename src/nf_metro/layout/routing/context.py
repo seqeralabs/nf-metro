@@ -757,21 +757,13 @@ def _resolve_section_col(graph: MetroGraph, station: Station) -> int | None:
     return None
 
 
-def _resolve_section_row(graph: MetroGraph, station: Station) -> int | None:
-    """Resolve the grid row for a port or junction station."""
-    sec = resolve_section(graph, station, prefer_upstream=False)
-    if sec and sec.grid_row >= 0:
-        return sec.grid_row
-    return None
-
-
 def _resolve_section_colrow(
     graph: MetroGraph, station: Station | None
 ) -> tuple[int | None, int | None]:
     """Resolve grid ``(col, row)`` for a port/junction station in one pass.
 
-    ``_resolve_section_col`` and ``_resolve_section_row`` each re-resolve the
-    section (an adjacency walk); callers needing both should resolve once.
+    Resolving the section is an adjacency walk, so this does it once for both
+    coordinates rather than once per coordinate.
     """
     return resolve_section_colrow(graph, station)
 

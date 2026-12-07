@@ -3032,12 +3032,8 @@ def _diagnostic_message(
 
 @dataclass(frozen=True, slots=True)
 class ReservationQueryIndexes:
-    references: dict[SharedReferenceId, SharedReference]
     demands: dict[DemandId, SymbolicDemand]
     reservations: dict[RouteReservationId, RouteReservation]
-    realisations: dict[RouteReservationId, RealisedRouteReservation]
-    by_system: dict[RouteSystemId, list[RouteReservation]]
-    by_member: dict[EmissionMemberId, list[RouteReservation]]
 
 
 def _same_measurement(first: float, second: float) -> bool:
@@ -3564,8 +3560,6 @@ def build_reservation_query_indexes(
     ):
         if len(index) != len(records):
             raise ValueError(f"route plan contains duplicate {label} ids")
-    by_system: dict[RouteSystemId, list[RouteReservation]] = defaultdict(list)
-    by_member: dict[EmissionMemberId, list[RouteReservation]] = defaultdict(list)
     for reservation in plan.reservations:
         _validate_reservation_record(
             plan,
@@ -3576,9 +3570,6 @@ def build_reservation_query_indexes(
             references,
             demands,
         )
-        by_system[reservation.system_id].append(reservation)
-        for member_id in reservation.claimant_member_ids:
-            by_member[member_id].append(reservation)
 
     system_rank = {system.id: rank for rank, system in enumerate(plan.systems)}
     member_rank = {member.id: rank for rank, member in enumerate(plan.members)}
@@ -3741,9 +3732,7 @@ def build_reservation_query_indexes(
     for reservation_id, realised in realisations.items():
         _validate_reservation_realisation(plan, reservations[reservation_id], realised)
     _validate_reservation_diagnostics(plan, reservations, realisations)
-    return ReservationQueryIndexes(
-        references, demands, reservations, realisations, by_system, by_member
-    )
+    return ReservationQueryIndexes(demands, reservations)
 
 
 def expected_exit_turn_foreign_references(

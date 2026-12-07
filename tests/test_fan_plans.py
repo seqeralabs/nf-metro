@@ -226,7 +226,6 @@ def test_branch_rank_comes_from_authored_order() -> None:
     assert plan.exit_runway == 24.0
     assert plan.centreline_reference_id is None
     assert plan.demand_ids == ()
-    assert execution.query.planned_for_fork("fork") is plan
 
 
 def test_centreline_anchor_uses_explicit_grid_before_section_placement() -> None:
@@ -615,8 +614,7 @@ def test_branches_keep_line_identity_after_partial_convergence() -> None:
         )
         for branch in plan.branches
     ) == (("b", "b", "b"), ("a", "a"), ("c", "c"))
-    assert execution.query.owner_for_authored_edge(facts[4].id) is plan
-    assert execution.query.owner_for_authored_edge(facts[5].id) is plan
+    assert {facts[4].id, facts[5].id} <= set(plan.authored_edge_ids)
 
 
 def test_shared_same_line_suffix_has_plan_but_no_unique_branch_owner() -> None:
@@ -640,8 +638,15 @@ def test_shared_same_line_suffix_has_plan_but_no_unique_branch_owner() -> None:
     plan = execution.plans[0]
     shared = ResolvedEdge("merge", "tail", "rna")
     assert plan.disposition is FanPlanDisposition.PLANNED
-    assert execution.query.structural_owner_for_resolved_edge(shared) is plan
-    assert execution.query.structural_branch_for_resolved_edge(shared) is None
+    assert shared in plan.resolved_member_edges
+    assert shared not in plan.ceded_member_edges
+    assert (
+        sum(
+            any(shared in path for path in branch.continuation_resolved_paths)
+            for branch in plan.branches
+        )
+        == 2
+    )
     assert plan.offset_line_order == ("rna", "qc")
 
 
@@ -986,7 +991,8 @@ def test_common_resolved_approach_is_owned_as_one_fan_seam() -> None:
     assert len(plan.resolved_seam_edges) == 4
     assert all(edge in plan.resolved_member_edges for edge in plan.resolved_seam_edges)
     assert all(
-        execution.query.structural_owner_for_resolved_edge(seam[-1]) is plan
+        seam[-1] in plan.resolved_member_edges
+        and seam[-1] not in plan.ceded_member_edges
         for seam in plan.entry_seam_paths
     )
 
@@ -1062,7 +1068,6 @@ def test_diamond_keeps_ports_handoffs_and_extra_output_in_one_plan() -> None:
     assert first.extra_output_edge_ids == (facts[4].id,)
     assert facts[4].id in plan.authored_edge_ids
     assert facts[0].id not in plan.authored_edge_ids
-    assert execution.query.owner_for_authored_edge(facts[4].id) is plan
 
 
 def test_missing_resolved_member_falls_back_as_one_complete_group() -> None:
@@ -1086,7 +1091,6 @@ def test_missing_resolved_member_falls_back_as_one_complete_group() -> None:
     assert plan.centreline_anchor is None
     assert plan.demand_ids == ()
     assert all(branch.lane_offset is None for branch in plan.branches)
-    assert execution.query.owner_for_authored_edge(facts[0].id) is None
 
 
 def test_off_track_member_falls_back_as_one_complete_group() -> None:
@@ -1114,7 +1118,6 @@ def test_off_track_member_falls_back_as_one_complete_group() -> None:
     assert plan.disposition is FanPlanDisposition.LEGACY
     assert plan.legacy_reason == "off-track-layout-owns-fan-geometry"
     assert plan.layout_station_ids == ()
-    assert execution.query.planned_for_fork("fork") is None
 
 
 def test_a_fan_that_states_no_geometry_does_not_veto_the_one_that_does() -> None:
@@ -1838,7 +1841,7 @@ def test_stacked_right_landing_route_emission_ownership_is_exact() -> None:
         for edge in plan.resolved_member_edges
         if edge not in {item.edge for item in plan.route_emissions}
     )
-    assert query.structural_owner_for_resolved_edge(downstream) is plan
+    assert downstream not in plan.ceded_member_edges
     assert query.route_emission_for_resolved_edge(downstream) is None
 
     assignments = {
@@ -2414,7 +2417,9 @@ def test_planned_fan_resources_resolve_through_final_route_plan() -> None:
         assert fan_plan.system_id is not None
         assert query.fan_plan(fan_plan.id) is fan_plan
         assert fan_plan.centreline_reference_id is not None
-        reference = query.shared_reference(fan_plan.centreline_reference_id)
+        reference = {item.id: item for item in observation.plan.shared_references}[
+            fan_plan.centreline_reference_id
+        ]
         demands = tuple(query.demand(item) for item in fan_plan.demand_ids)
         system = next(
             item for item in observation.plan.systems if item.id == reference.system_id
@@ -2424,7 +2429,7 @@ def test_planned_fan_resources_resolve_through_final_route_plan() -> None:
         assert reference.coordinate_regime is CoordinateRegime.RELATIVE_FRAME
         assert reference.id in system.shared_reference_ids
         assert fan_plan.id in system.fan_plan_ids
-        assert query.fan_plans_for_system(system.id) == (fan_plan,)
+        assert system.fan_plan_ids == (fan_plan.id,)
         assert (
             tuple(
                 item.member_id
@@ -2434,7 +2439,8 @@ def test_planned_fan_resources_resolve_through_final_route_plan() -> None:
             == fan_plan.member_ids
         )
         assert all(
-            query.fan_plans_for_member(member_id) == (fan_plan,)
+            tuple(item for item in planned if member_id in item.member_ids)
+            == (fan_plan,)
             for member_id in fan_plan.member_ids
         )
         assert all(

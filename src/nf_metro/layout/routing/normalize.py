@@ -2108,7 +2108,7 @@ def _coincide_merge_fanout_pivots(routes: list[RoutedPath], ctx: _RoutingCtx) ->
     """Fuse a merge fan-out's branch first corners onto one shared pivot column.
 
     A merge fan-out's branches leave one source together and each turns off its
-    lead-out through a first corner (:func:`merge_fanout_junctions`).  Handlers
+    lead-out through a first corner (:func:`merge_fanout_junction_ids`).  Handlers
     place those corners independently, so same-direction branches can open a few
     pixels apart -- the lead-out reads as forking into two columns.  Snap them
     onto the corner nearest the source so the fork pivots through one column and
