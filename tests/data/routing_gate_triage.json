@@ -19,10 +19,6 @@
     "note": "_at_one_slope declines a group holding a lane that steps the other way from the nearest member's, or not at all, since no one slope carries both. Reachable only in a group of three or more, where two other members still untangle (pinned by test_group_with_a_lane_stepping_the_other_way_is_declined); no swept fixture presents one.",
     "status": "needs-review"
   },
-  "co_row.py::if source_gap * target_gap < 0:::#1": {
-    "note": "_diagonal_separation skips a pair whose lanes swap sides between the source and target ends: across one shared window they cross once rather than run together, so there is no gap to keep. Reachable in a firing group that also holds a pair with a forced single crossing; no swept fixture presents one.",
-    "status": "needs-review"
-  },
   "common.py::elif (d1 > 0) == (d2 > 0) or (d3 > 0) == (d4 > 0):::#1": {
     "note": "The lenient sign test, reached only when reject_collinear_touch is False; see that gate's verdict. Its one caller is the validator module this matrix excludes, so no sweep fixture evaluates it.",
     "status": "defensive"
@@ -1907,10 +1903,6 @@
     "note": "Reachable. Its only known map, `tests/data/gate_witnesses/f8401189.mmd`, aborts before the arm under the lane plan: the #2192 source-row seat (`ordering.py`) trips the exit-turn plan (port-peeloff reconciliation changed planned exit-turn geometry). Open on #2094 until the source-row seat and the lane plan agree on that map, or a rendering witness is found.",
     "status": "needs-review"
   },
-  "co_row.py::if abs(own - step) < COORD_TOLERANCE_FINE:::#1": {
-    "note": "_at_one_slope: two co-row feeders step across the same lateral distance, so they share one window. No fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/fixtures/co_column_feeders_shared_diagonal_bt.mmd` in an order that misses it (counter-numbered ids take it), and f8403750 gets chained bypass helpers per edge (#2234) and raises in the lane plan on its loop riders. 111 ok-rendering generated maps take it, but none of the 18 smallest that render without a guard downgrade draws cleanly, so none is a witness: the smallest, 8k `realistic/f8404745.mmd`, has orange and purple rise across green out of index_report and Merge's bypass of bam cross both twice, all avoidable by lane order. Open until a cleanly drawn map is found.",
-    "status": "needs-review"
-  },
   "common.py::if abs(y4 - y3) > COORD_TOLERANCE or abs(x4 - x3) <= COORD_TOLERANCE:::#1": {
     "note": "port_peeloff_tail declines a tail whose trunk is not horizontal. Reachable, but no fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/data/gate_witnesses/f8401189.mmd` in an order that misses it (counter-numbered ids take it), and the map aborts at the same exit-turn snapshot assertion either way. 9 ok-rendering generated maps take it, none drawn cleanly, so none is a witness: 8k `wf2/w2_01398.mmd` draws m1 through non-consumer q2x0 (a downgraded marker-strike guard), and the 4 that render without a downgrade (`realistic/f8400407`, `f8401661`, `f8401955`, `f8404751`) show shallow off-45 lane jogs mid-run or avoidable crossings. Open until a cleanly drawn map is found.",
     "status": "needs-review"
@@ -1937,14 +1929,6 @@
   },
   "inter_section_handlers.py::if abs(tgt.x - src.x) <= ctx.curve_radius:::#1": {
     "note": "_top_entry_side_fan_traverse_is_clear declines the branch that is itself the aligned drop. Reachable, but no fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/data/gate_witnesses/f8401189.mmd` in an order that misses it (counter-numbered ids take it), and the map aborts at the same exit-turn snapshot assertion either way. 27 generated maps reach it, all abort; `rough/f8500031.mmd` is one. Open until an ok-rendering map takes it.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if band1_bottom <= band1_top or not _inter_row_band_fits(band1_top, band1_bottom):::#1": {
-    "note": "Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found.",
-    "status": "needs-review"
-  },
-  "inter_section_handlers.py::if geom is None:::#1": {
-    "note": "Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found.",
     "status": "needs-review"
   },
   "normalize.py::and crossed[0] < span[1]::#1": {
