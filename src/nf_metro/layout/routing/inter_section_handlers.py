@@ -1051,8 +1051,7 @@ def _left_exit_step_offsets(
         default=max(exit_offs.values()),
     )
     cx = src.x - ctx.curve_radius - fan_max
-    src_col, _src_row = _gridded_cell(graph, src)
-    wrap_clear = _stacked_wrap_clearance_x(ctx, src, PortSide.LEFT, src_col)
+    wrap_clear = _stacked_wrap_clearance_x(ctx, src, PortSide.LEFT)
     if wrap_clear is not None:
         cx = min(cx, wrap_clear - fan_max)
     return line_ids, exit_offs, entry_offs, cx
@@ -6548,7 +6547,7 @@ def _fan_corner_x(
         return stand_off
     rightward = horizontal is Direction.R
     if rightward:
-        wrap_clear = _stacked_wrap_clearance_x(ctx, src, PortSide.RIGHT, src_col)
+        wrap_clear = _stacked_wrap_clearance_x(ctx, src, PortSide.RIGHT)
         if wrap_clear is not None:
             stand_off = max(stand_off, wrap_clear + (pos_n - 1) * ctx.offset_step / 2)
     src_sec = resolve_section(ctx.graph, src, prefer_upstream=False)
@@ -6576,7 +6575,6 @@ def _stacked_wrap_clearance_x(
     ctx: _RoutingCtx,
     src: Station,
     side: PortSide,
-    src_col: int,
 ) -> float | None:
     """The X one offset step outside the stacked *side*-exit-to-*side*-entry
     wraps of *src*'s column that the branches leaving *src* pass, or ``None``.
@@ -6593,6 +6591,7 @@ def _stacked_wrap_clearance_x(
     column its drop stands on (:func:`_left_exit_left_entry_drop_column`).
     """
     graph = ctx.graph
+    src_col, _src_row = _gridded_cell(graph, src)
     target_ys = [
         graph.station_for_edge_target(edge).y for edge in graph.edges_from(src.id)
     ]
@@ -6600,7 +6599,11 @@ def _stacked_wrap_clearance_x(
     step = ctx.offset_step
     outward = 1.0 if side is PortSide.RIGHT else -1.0
     outer: list[float] = []
+    seen: set[tuple[str, str]] = set()
     for edge in graph.edges:
+        if (edge.source, edge.target) in seen:
+            continue
+        seen.add((edge.source, edge.target))
         exit_port = graph.ports.get(edge.source)
         entry_port = graph.ports.get(edge.target)
         if (

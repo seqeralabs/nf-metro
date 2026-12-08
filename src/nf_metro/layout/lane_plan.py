@@ -591,6 +591,7 @@ class _Reach(NamedTuple):
     ahead: float | None
     """Grid distance along the travel to an off-band consumer's cell."""
     consumer: str
+    """The node past the exit that takes the line in."""
 
 
 _Mates = tuple[str, ...]

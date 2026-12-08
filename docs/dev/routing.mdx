@@ -153,10 +153,10 @@ The base radius belongs to the render, not the engine: `active_curve_radius()` i
 A routing entry point binds the radius of the graph it routes, so a caller outside the layout pass routes at the radius the graph was laid out with.
 The runtime guard `check_bundle_order_preserved`, in `routing/invariants.py`, catches any regression where a line crosses over its bundle-mates.
 A bundle leaving a LEFT or RIGHT exit of a section whose lanes run along Y takes its corridor rank from those lines' station offsets at the exit, so the corridor index `compute_bundle_info` hands the inter-section handlers matches the lane order the lane plan fixed there.
-A junction fan that leaves its column rightward and passes a stacked RIGHT-exit-to-RIGHT-entry wrap in that column takes a fan column one offset step outside the wrap's outermost lane, so the fan nests around the wrap instead of sharing its lanes or crossing its lead-out and lead-in.
-`_fan_corner_x` reads that clearance from the wrap's own descent (`_right_entry_descent_x`) and bundle size, both known before any branch is emitted.
-The LEFT mirror holds for a staircase leaving its column leftward (`_left_exit_step_offsets`): every line descending from the source drops on one column, so a junction fan's branches step down as one bundle, and that column stands one offset step outside the outermost lane of a stacked LEFT-exit-to-LEFT-entry serpentine the branches pass, read from the column the serpentine's own drop stands on (`_left_exit_left_entry_drop_column`).
-`_stacked_wrap_clearance_x` serves both sides, and takes a fan to pass a wrap when the wrap's span between its ports meets the span from the fan's source to its branch targets, read from the placed stations: a column stacks its own sections, so grid rows in different columns need not share a Y.
+A junction fan that leaves its column sideways and passes a stacked same-side wrap in that column (a RIGHT exit dropping into a RIGHT entry below, or a LEFT exit's serpentine into a LEFT entry below) turns on a column one offset step outside the wrap's outermost lane, so the fan nests around the wrap instead of sharing its lanes or crossing its lead-out and lead-in.
+The wrap's lanes are read from where the wrap itself is placed, before any branch is emitted.
+A fan passes a wrap when the span between the wrap's ports meets the span from the fan's source to its branch targets, measured on the placed stations: a column stacks its own sections, so grid rows in different columns need not share a height.
+Leaving leftward into lower RIGHT entries, every line descending from the fan's source drops on that one column, so the branches step down as one bundle in their exit order.
 
 Immediately before emission, the exit-turn planner removes slots for lines that do not leave a supported exit group.
 It owns the exit port, any divergence and compatible continuation stations across the source seam.

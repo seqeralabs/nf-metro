@@ -76,6 +76,7 @@ def _on_segment(a: Point, b: Point, c: Point) -> bool:
 
 
 def _segments_meet(p1: Point, p2: Point, q1: Point, q2: Point) -> bool:
+    """Touching or collinear overlap counts as meeting."""
     d1, d2 = _orient(q1, q2, p1), _orient(q1, q2, p2)
     d3, d4 = _orient(p1, p2, q1), _orient(p1, p2, q2)
     if ((d1 > 0) != (d2 > 0) and d1 and d2) and ((d3 > 0) != (d4 > 0) and d3 and d4):

@@ -2615,6 +2615,7 @@ def compute_bundle_info(
         source_ids = {e[0].source for e in group}
         if len(source_ids) == 1:
             exit_port_id = group[0][0].source
+            port = graph.ports.get(exit_port_id)
             if bottom_exit_junctions and exit_port_id in bottom_exit_junctions:
                 # Vertical-first: longest drop (largest target Y) is
                 # outermost (i=0) to prevent crossings at corners.
@@ -2624,10 +2625,12 @@ def compute_bundle_info(
                         line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY),
                     )
                 )
+            elif port is None or port.is_entry:
+                group.sort(
+                    key=lambda e: line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY)
+                )
             elif (
-                (port := graph.ports.get(exit_port_id))
-                and not port.is_entry
-                and port.side in (PortSide.LEFT, PortSide.RIGHT)
+                port.side in (PortSide.LEFT, PortSide.RIGHT)
                 and lanes_run_along_y(graph.section_for_port(port).direction)
                 and station_offsets is not None
                 and all((exit_port_id, e[0].line_id) in station_offsets for e in group)
@@ -2638,17 +2641,13 @@ def compute_bundle_info(
                         line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY),
                     )
                 )
-            elif port and not port.is_entry:
+            else:
                 source_y = line_source_y_at_port(exit_port_id, graph)
                 group.sort(
                     key=lambda e: (
                         source_y.get(e[0].line_id, 0),
                         line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY),
                     )
-                )
-            else:
-                group.sort(
-                    key=lambda e: line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY)
                 )
         else:
             # Fan-in: edges from different source ports. Sort by
