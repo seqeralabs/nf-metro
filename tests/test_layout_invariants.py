@@ -7240,8 +7240,8 @@ def test_section1_input_above_trunk(fixture):
     assert top_band <= y_spacing + _Y_TOL, (
         f"data_prep: top input at y={top_input_y:.1f} leaves "
         f"top_band={top_band:.1f}px > {y_spacing:.1f} (bbox_y="
-        f"{section.bbox_y:.1f}); balance pass should lift another "
-        f"input into the top slot"
+        f"{section.bbox_y:.1f}); another input belongs in the top "
+        f"slot"
     )
 
 

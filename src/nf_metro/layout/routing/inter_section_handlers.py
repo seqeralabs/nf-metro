@@ -7238,7 +7238,6 @@ def _corridor_is_viable(ctx: _RoutingCtx, src: Station, entry_port: Station) -> 
     * the target section sits in a row strictly *below* the source's row
       (a downward cross-row feeder; same-row fan-ins U-route in the gap
       below the row and use their dedicated handler);
-    * an inter-row gap below the source row exists in the source's column;
     * a clear inter-column channel exists left of the target column.
     """
     if entry_port is None:
