@@ -3,7 +3,7 @@ stacked same-side wrap.
 
 In ``stacked_wrap_fan_nesting``, ``sec3``'s RIGHT exit drops into ``sec4``'s
 RIGHT entry stacked below it, on the lanes nearest the column's right face, and
-the fan leaving ``sec1``'s top exit descends past that wrap on the same face.
+the fan leaving ``sec1``'s right exit descends past that wrap on the same face.
 ``stacked_serpentine_fan_nesting`` is the LEFT form: ``m``'s LEFT exit drops
 into ``k``'s LEFT entry below it while the fan leaving ``t``'s LEFT exit
 staircases down past it to RIGHT entries further west. Each fan stands outside
@@ -42,7 +42,7 @@ def _declaration_swapped(text: str) -> str:
     return "".join(lines)
 
 
-_RIGHT = ("__junction_sec1__exit_top", ("sec3__exit_right", "sec4__entry_right"))
+_RIGHT = ("__junction_sec1__exit_right", ("sec3__exit_right", "sec4__entry_right"))
 _LEFT = ("__junction_t__exit_left", ("m__exit_left", "k__entry_left"))
 
 _VARIANTS = {
