@@ -155,6 +155,8 @@ The runtime guard `check_bundle_order_preserved`, in `routing/invariants.py`, ca
 A bundle leaving a LEFT or RIGHT exit of a section whose lanes run along Y takes its corridor rank from those lines' station offsets at the exit, so the corridor index `compute_bundle_info` hands the inter-section handlers matches the lane order the lane plan fixed there.
 A junction fan that leaves its column rightward and passes a stacked RIGHT-exit-to-RIGHT-entry wrap in that column takes a fan column one offset step outside the wrap's outermost lane, so the fan nests around the wrap instead of sharing its lanes or crossing its lead-out and lead-in.
 `_fan_corner_x` reads that clearance from the wrap's own descent (`_right_entry_descent_x`) and bundle size, both known before any branch is emitted.
+The LEFT mirror holds for a staircase leaving its column leftward (`_left_exit_step_offsets`): every line descending from the source drops on one column, so a junction fan's branches step down as one bundle, and that column stands one offset step outside the outermost lane of a stacked LEFT-exit-to-LEFT-entry serpentine the branches pass, read from the column the serpentine's own drop stands on (`_left_exit_left_entry_drop_column`).
+`_stacked_wrap_clearance_x` serves both sides.
 
 Immediately before emission, the exit-turn planner removes slots for lines that do not leave a supported exit group.
 It owns the exit port, any divergence and compatible continuation stations across the source seam.

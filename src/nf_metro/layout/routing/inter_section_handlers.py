@@ -1033,12 +1033,31 @@ def _left_exit_step_offsets(
     Returns the bundle's line ids, each line's source and target station offset,
     and the descent channel X.  Each line drops at ``cx + exit_off`` -- the same
     scalar that orders the port fan -- so the westmost leg carries the topmost
-    line and the eastmost leg lands ``curve_radius`` clear of the source port.
+    line.  ``cx`` is one column for every line descending from *src*, so a
+    junction fan's branches, each routed alone, step down as one bundle: its
+    eastmost leg lands ``curve_radius`` clear of the source, or one offset step
+    outside a stacked LEFT wrap the branches pass
+    (:func:`_stacked_wrap_clearance_x`).
     """
     _members, line_ids, _edge_by_line = gather_member_edges(graph, edge)
     exit_offs = {lid: _get_offset(ctx, edge.source, lid) for lid in line_ids}
     entry_offs = {lid: _get_offset(ctx, edge.target, lid) for lid in line_ids}
-    cx = src.x - ctx.curve_radius - max(exit_offs.values())
+    fan_max = max(
+        (
+            _get_offset(ctx, src.id, branch.line_id)
+            for branch in graph.edges_from(src.id)
+            if graph.station_for_edge_target(branch).y > src.y
+        ),
+        default=max(exit_offs.values()),
+    )
+    cx = src.x - ctx.curve_radius - fan_max
+    src_col, src_row = _resolve_section_colrow(graph, src)
+    if src_col is not None:
+        wrap_clear = _stacked_wrap_clearance_x(
+            ctx, src, PortSide.LEFT, src_col, src_row
+        )
+        if wrap_clear is not None:
+            cx = min(cx, wrap_clear - fan_max)
     return line_ids, exit_offs, entry_offs, cx
 
 
@@ -6297,10 +6316,11 @@ def _bottom_entry_below_channel_y(ctx: _RoutingCtx, tgt_sec: Section) -> float:
     )
 
 
-def _left_exit_left_entry_drop_channel_x(
+def _left_exit_left_entry_drop_column(
     edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
-) -> float:
-    """The descent column a LEFT-exit-to-LEFT-entry drop finally stands on.
+) -> tuple[float, list[float]]:
+    """The descent column a LEFT-exit-to-LEFT-entry drop finally stands on, and
+    the lane each of its lines takes down it.
 
     The column is derived from the leftmost of the two boxes' left edges, which
     over-states what the corridor crossing that margin actually charges, and
@@ -6319,14 +6339,16 @@ def _left_exit_left_entry_drop_channel_x(
     channel_x = min(left_edge, src.x, tgt.x) - ctx.curve_radius - ctx.offset_step
     members, _src_center, _tgt_center = gather_tapered_bundle(ctx, edge)
     sign = right_normal_axis_sign(Direction.D if tgt.y > src.y else Direction.U)
-    return channel_x + seat_bundle_in_corridor_clearance(
+    lanes = [channel_x + offset * sign for _e, _lid, _so, offset in members]
+    seat = seat_bundle_in_corridor_clearance(
         ctx.graph,
         axis=0,
         section_ids=section_ids_of_stations(ctx.graph, src, tgt),
-        lanes=[channel_x + offset * sign for _e, _lid, _so, offset in members],
+        lanes=lanes,
         run_start=min(src.y, tgt.y),
         run_end=max(src.y, tgt.y),
     )
+    return channel_x + seat, [lane + seat for lane in lanes]
 
 
 def _route_left_exit_left_entry_drop(
@@ -6345,7 +6367,7 @@ def _route_left_exit_left_entry_drop(
     particular it never claws back across the source box to reach a target that
     sits below and to the left (a folded TB bridge feeding a convergence sink).
     """
-    channel_x = _left_exit_left_entry_drop_channel_x(edge, src, tgt, ctx)
+    channel_x, _lanes = _left_exit_left_entry_drop_column(edge, src, tgt, ctx)
 
     route = route_hvh_tapered(
         ctx, edge, src, tgt, channel_x, base_radius=ctx.curve_radius
@@ -6529,9 +6551,11 @@ def _fan_corner_x(
         return stand_off
     rightward = horizontal is Direction.R
     if rightward:
-        wrap_clear = _stacked_wrap_clearance_x(ctx, src, pos_n, src_col, src_row)
+        wrap_clear = _stacked_wrap_clearance_x(
+            ctx, src, PortSide.RIGHT, src_col, src_row
+        )
         if wrap_clear is not None:
-            stand_off = max(stand_off, wrap_clear)
+            stand_off = max(stand_off, wrap_clear + (pos_n - 1) * ctx.offset_step / 2)
     src_sec = resolve_section(ctx.graph, src, prefer_upstream=False)
     slot = _gap_channel_base(
         ctx.graph,
@@ -6549,20 +6573,21 @@ def _fan_corner_x(
 def _stacked_wrap_clearance_x(
     ctx: _RoutingCtx,
     src: Station,
-    pos_n: int,
+    side: PortSide,
     src_col: int,
     src_row: int | None,
 ) -> float | None:
-    """The fan column that seats junction *src*'s rightward fan one offset
-    step outside the stacked RIGHT-exit-to-RIGHT-entry wraps of its column that
-    its branches pass, or ``None``.
+    """The X one offset step outside the stacked *side*-exit-to-*side*-entry
+    wraps of *src*'s column that the branches leaving *src* pass, or ``None``.
 
-    Such a wrap bows out past the column's right face on its own descent
-    (:func:`_right_entry_descent_x`), on the lanes nearest the boxes that a fan
-    leaving the column rightward would also take.  The fan passes it when the
-    wrap's rows meet those between the source's row and its branches' target
-    rows; it then nests outside the wrap's bundle, so it neither shares a lane
-    with it nor crosses the wrap's lead-out and lead-in runs.
+    Such a wrap bows out past the column's *side* face on its own descent, on
+    the lanes nearest the boxes that branches leaving the column on that side
+    would also take.  The branches pass it when the wrap's rows meet those
+    between the source's row and its branches' target rows; they then nest
+    outside the wrap's bundle, so they neither share a lane with it nor cross
+    the wrap's lead-out and lead-in runs.  A RIGHT wrap's outermost lane comes
+    from its descent (:func:`_right_entry_descent_x`), a LEFT one's from the
+    column its drop stands on (:func:`_left_exit_left_entry_drop_column`).
     """
     graph = ctx.graph
     target_rows = [
@@ -6578,6 +6603,7 @@ def _stacked_wrap_clearance_x(
         return None
     reach_lo, reach_hi = min(src_row, *target_rows), max(src_row, *target_rows)
     step = ctx.offset_step
+    outward = 1.0 if side is PortSide.RIGHT else -1.0
     outer: list[float] = []
     for edge in graph.edges:
         exit_port = graph.ports.get(edge.source)
@@ -6587,8 +6613,8 @@ def _stacked_wrap_clearance_x(
             or entry_port is None
             or exit_port.is_entry
             or not entry_port.is_entry
-            or exit_port.side is not PortSide.RIGHT
-            or entry_port.side is not PortSide.RIGHT
+            or exit_port.side is not side
+            or entry_port.side is not side
         ):
             continue
         wrap_src, wrap_tgt = graph.edge_endpoints(edge)
@@ -6604,11 +6630,18 @@ def _stacked_wrap_clearance_x(
             or min(exit_row, entry_row) > reach_hi
         ):
             continue
-        _i, n = ctx.bundle_info.get((edge.source, edge.target, edge.line_id), (0, 1))
-        outer.append(_right_entry_descent_x(ctx, wrap_tgt.x, n) + (n - 1) * step / 2)
+        if side is PortSide.RIGHT:
+            _i, n = ctx.bundle_info.get(
+                (edge.source, edge.target, edge.line_id), (0, 1)
+            )
+            lane = _right_entry_descent_x(ctx, wrap_tgt.x, n) + (n - 1) * step / 2
+        else:
+            _x, lanes = _left_exit_left_entry_drop_column(edge, wrap_src, wrap_tgt, ctx)
+            lane = min(lanes)
+        outer.append(outward * lane)
     if not outer:
         return None
-    return max(outer) + step + (pos_n - 1) * step / 2
+    return outward * (max(outer) + step)
 
 
 def _bypass_split_face(

@@ -431,6 +431,7 @@
  "tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd": "36918df629ef84a6",
  "tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd": "c0c7fa3061cd3dd5",
  "tests/fixtures/curve_invariant_repros/samerow_fan_bypass_under.mmd": "ba14bc6545568612",
+ "tests/fixtures/curve_invariant_repros/stacked_serpentine_fan_nesting.mmd": "bbd88d2160e57f46",
  "tests/fixtures/curve_invariant_repros/stacked_wrap_fan_nesting.mmd": "a8e79937ca57fcf1",
  "tests/fixtures/curve_invariant_repros/tb_lane_side_merge_lr.mmd": "535ee499cad076e9",
  "tests/fixtures/curve_invariant_repros/trunk_lane_taken_by_turning_line.mmd": "aebdf83d2bb184fd",

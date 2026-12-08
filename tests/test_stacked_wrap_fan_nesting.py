@@ -1,10 +1,14 @@
 """A junction fan descending beside a column nests outside the column's
 stacked same-side wrap.
 
-``sec3``'s RIGHT exit drops into ``sec4``'s RIGHT entry stacked below it, on
-the lanes nearest the column's right face. The fan leaving ``sec1``'s top exit
-descends past that wrap on the same face, so it stands outside the wrap's
-bundle: never on one of its lanes, and never across its lead-out or lead-in.
+In ``stacked_wrap_fan_nesting``, ``sec3``'s RIGHT exit drops into ``sec4``'s
+RIGHT entry stacked below it, on the lanes nearest the column's right face, and
+the fan leaving ``sec1``'s top exit descends past that wrap on the same face.
+``stacked_serpentine_fan_nesting`` is the LEFT form: ``m``'s LEFT exit drops
+into ``k``'s LEFT entry below it while the fan leaving ``t``'s LEFT exit
+staircases down past it to RIGHT entries further west. Each fan stands outside
+the wrap's bundle, never on one of its lanes and never across its lead-out or
+lead-in, and the LEFT fan clears it without its branches meeting.
 """
 
 from __future__ import annotations
@@ -18,15 +22,9 @@ from nf_metro.api import prepare_graph, render_string
 from nf_metro.render.svg import build_observed_render_plan
 from nf_metro.themes import resolve_theme
 
-FIXTURE = (
-    Path(__file__).parent
-    / "fixtures"
-    / "curve_invariant_repros"
-    / "stacked_wrap_fan_nesting.mmd"
-)
-
-_FAN_SOURCE = "__junction_sec1__exit_top"
-_WRAP = ("sec3__exit_right", "sec4__entry_right")
+REPROS = Path(__file__).parent / "fixtures" / "curve_invariant_repros"
+RIGHT_FIXTURE = REPROS / "stacked_wrap_fan_nesting.mmd"
+LEFT_FIXTURE = REPROS / "stacked_serpentine_fan_nesting.mmd"
 
 Point = tuple[float, float]
 
@@ -40,9 +38,16 @@ def _declaration_swapped(text: str) -> str:
     return "".join(lines)
 
 
+_RIGHT = ("__junction_sec1__exit_top", ("sec3__exit_right", "sec4__entry_right"))
+_LEFT = ("__junction_t__exit_left", ("m__exit_left", "k__entry_left"))
+
 _VARIANTS = {
-    "declared": FIXTURE.read_text(),
-    "declaration_swapped": _declaration_swapped(FIXTURE.read_text()),
+    "right_declared": (RIGHT_FIXTURE.read_text(), *_RIGHT),
+    "right_declaration_swapped": (
+        _declaration_swapped(RIGHT_FIXTURE.read_text()),
+        *_RIGHT,
+    ),
+    "left_serpentine": (LEFT_FIXTURE.read_text(), *_LEFT),
 }
 
 
@@ -80,24 +85,46 @@ def _polylines_meet(fan: tuple[Point, ...], wrap: tuple[Point, ...]) -> bool:
     )
 
 
-@pytest.mark.parametrize("text", _VARIANTS.values(), ids=_VARIANTS.keys())
-def test_fan_nests_outside_the_stacked_wrap(text: str) -> None:
+def _routes_from(
+    text: str, fan_source: str, wrap: tuple[str, str]
+) -> tuple[list[tuple[str, tuple[Point, ...]]], list[tuple[str, tuple[Point, ...]]]]:
     render_string(text)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = prepare_graph(text, source_dir=str(FIXTURE.parent))
+        graph = prepare_graph(text, source_dir=str(REPROS))
         plan = build_observed_render_plan(graph, resolve_theme(graph)).plan
     fans, wraps = [], []
     for route, points in zip(plan.routes, plan.route_polylines):
-        if route.edge.source == _FAN_SOURCE:
+        if route.edge.source == fan_source:
             fans.append((route.line_id, points))
-        elif (route.edge.source, route.edge.target) == _WRAP:
+        elif (route.edge.source, route.edge.target) == wrap:
             wraps.append((route.line_id, points))
     assert fans and wraps
+    return fans, wraps
+
+
+@pytest.mark.parametrize(
+    ("text", "fan_source", "wrap"), _VARIANTS.values(), ids=_VARIANTS.keys()
+)
+def test_fan_nests_outside_the_stacked_wrap(
+    text: str, fan_source: str, wrap: tuple[str, str]
+) -> None:
+    fans, wraps = _routes_from(text, fan_source, wrap)
     met = [
         (fan_line, wrap_line)
         for fan_line, fan in fans
-        for wrap_line, wrap in wraps
-        if _polylines_meet(fan, wrap)
+        for wrap_line, wrap_points in wraps
+        if _polylines_meet(fan, wrap_points)
     ]
     assert not met, f"fan lines meet stacked-wrap lines: {met}"
+
+
+def test_left_fan_clears_the_serpentine_as_one_unit() -> None:
+    fans, _wraps = _routes_from(LEFT_FIXTURE.read_text(), *_LEFT)
+    crossed = [
+        (line, other)
+        for i, (line, fan) in enumerate(fans)
+        for other, other_fan in fans[i + 1 :]
+        if _polylines_meet(fan, other_fan)
+    ]
+    assert not crossed, f"fan branches meet one another: {crossed}"
