@@ -6267,7 +6267,7 @@ def test_merge_feeder_does_not_loop_below_target(fixture):
 
 
 def test_corridor_viability_requires_full_clearance_band():
-    """The inter-row-gap corridor is chosen only when the gap fits its band.
+    """The inter-row-gap corridor is not chosen for a gap narrower than its band.
 
     The corridor's leftward traverse runs in a clamp band
     ``[gap_top + INTER_ROW_EDGE_CLEARANCE, gap_bottom - inter_row_header_clearance()]``;
@@ -6277,7 +6277,8 @@ def test_corridor_viability_requires_full_clearance_band():
     inverts and every line collapses onto one Y, producing a collinear
     overlay and a route through the source section's bottom edge (#722).
     Below that threshold the feeder must fall back to the around-below
-    route, so ``_corridor_is_viable`` must return ``False``.
+    route, so ``_corridor_is_viable`` must return ``False``: the grid topology
+    that decides viability refuses the corridor on such a map.
     """
     from nf_metro.layout.constants import (
         CURVE_RADIUS,
@@ -6321,7 +6322,7 @@ def test_corridor_viability_requires_full_clearance_band():
         for ep2 in g2.stations.values()
     ), (
         "genomic_pipeline should still route at least one feeder through the "
-        "corridor; the viability tightening over-constrained it"
+        "corridor; viability over-constrains it"
     )
 
 

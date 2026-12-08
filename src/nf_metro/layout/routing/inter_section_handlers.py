@@ -97,7 +97,6 @@ from nf_metro.layout.routing.common import (
     inter_column_channel_x,
     inter_row_channel_y,
     inter_row_gap_upper_row,
-    inter_row_wrap_band,
     iter_horizontal_trunks,
     iter_vertical_segments,
     junction_source_ports,
@@ -7253,30 +7252,7 @@ def _corridor_is_viable(ctx: _RoutingCtx, src: Station, entry_port: Station) -> 
         return False
     if ep_row <= src_row:
         return False
-    if _corridor_descent_x(ctx, ep_col, ep_row, 0.0) is None:
-        return False
-    # The leftward traverse runs in a band inter_row_edge_clearance() below the
-    # source-row bottom and inter_row_header_clearance() above the lower row's
-    # header badge, with the bundle's per-line stagger inside it.  A gap too
-    # narrow for that band collapses the stagger onto one Y (a collinear
-    # overlay) and forces the leftward run through the source box's bottom
-    # edge; below it the feeder routes around the section instead.
-    gap_top = row_bottom_edge(ctx.graph, src_row, col=src_col)
-    gap_bottom = row_top_edge(ctx.graph, src_row + 1, col=src_col, default=gap_top)
-    # The traverse carries only the bundle this source feeds into the entry
-    # port (its co-travelling lines), so size the band by that bundle's
-    # stagger - not by every line the port receives from other sources.
-    bundle_lines = {
-        e.line_id
-        for e in ctx.graph.edges_from(src.id)
-        if e.target == entry_port.id
-        or ctx.merge.entry_port_for.get(e.target) == entry_port.id
-    }
-    # Section placement reserves exactly this band for the wrap bundle, so a
-    # corridor sized for it sits right at the boundary; absorb float dust so
-    # an exactly-reserved gap stays viable.
-    required = inter_row_wrap_band(len(bundle_lines), ctx.offset_step)
-    return gap_bottom - gap_top >= required - COORD_TOLERANCE
+    return _corridor_descent_x(ctx, ep_col, ep_row, 0.0) is not None
 
 
 def _route_inter_row_gap_corridor(
