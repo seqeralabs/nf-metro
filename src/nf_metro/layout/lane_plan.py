@@ -129,7 +129,10 @@ bundle first parts, followed through sections each of them enters and leaves
 by single ports, unless one line forking right past that exit has sides
 straddling another's; of lines heading for one side, the one whose consumer
 lies further behind that exit turns further round and lies further to that
-side.  A line's *section slot* is one past the highest slot
+side.  Lines tied on both that head for one flow-side entry where a fan plan's
+carrier gives each a slot take the order of those slots, read across the
+exit's lanes; a tie no carrier orders keeps the section order.  A line's
+*section slot* is one past the highest slot
 of an earlier line it coexists with in the section.
 
 **Run order.**  The run's lines sort by their arrival key: zero for a line
@@ -587,6 +590,7 @@ class _Reach(NamedTuple):
     """Across the exit's travel, positive to the traveller's right."""
     ahead: float | None
     """Grid distance along the travel to an off-band consumer's cell."""
+    consumer: str
 
 
 _Mates = tuple[str, ...]
@@ -1333,7 +1337,7 @@ class _Tracks:
             if abs(lateral) > SAME_Y_TOLERANCE:
                 if entry and _far_side(builder, exit_id, node, lid, lateral):
                     lateral = -lateral
-                out.append(_Reach(lateral, _ahead(cell, here, travel)))
+                out.append(_Reach(lateral, _ahead(cell, here, travel), node))
                 continue
             lateral = -builder.approach(exit_id, node).lateral
             if entry:
@@ -1342,7 +1346,7 @@ class _Tracks:
                 parallel = _dot(port_travel(port), travel)
                 if own.kind is not ApproachKind.LEVEL and abs(parallel) > 0.5:
                     lateral = own.lateral * parallel
-            out.append(_Reach(lateral, None))
+            out.append(_Reach(lateral, None, node))
         return out or None
 
     def _nearest(self, exit_id: str, lid: str) -> float | None:
@@ -1401,16 +1405,43 @@ class _Tracks:
                 lid: order.index(lid) if lid in order else len(order) for lid in group
             }
 
-            def key(lid: str, sense: int = sense) -> tuple[float, float, int]:
+            def side(lid: str, sense: int = sense) -> tuple[float, float]:
                 head = heads[lid]
                 round_by = -(head.ahead or 0.0) * _sign(head.lateral)
-                return (
-                    round(sense * head.lateral, 3),
-                    round(sense * round_by, 3),
-                    position[lid],
-                )
+                return (round(sense * head.lateral, 3), round(sense * round_by, 3))
 
-            out.append(sorted(group, key=key))
+            chain = sorted(group, key=lambda lid: (*side(lid), position[lid]))
+            out.append(self._fan_landing(chain, heads, side, sense))
+        return out
+
+    def _fan_landing(
+        self,
+        chain: Sequence[str],
+        heads: Mapping[str, _Reach],
+        side: Callable[[str], tuple[float, float]],
+        sense: int,
+    ) -> list[str]:
+        """*chain* with the lines of each tie on *side* that land on one
+        flow-side entry's fan-plan carrier, in their places, in the carrier's
+        slot order read across the exit's lanes (*sense*)."""
+        graph = self.graph
+        landing: dict[tuple[tuple[float, float], str], list[tuple[int, str]]] = {}
+        for lid in chain:
+            entry_id = heads[lid].consumer
+            port = graph.ports.get(entry_id)
+            slot = self.fan_slots.get((entry_id, lid))
+            if (
+                port is None
+                or not port.is_entry
+                or self.perpendicular(entry_id)
+                or slot is None
+            ):
+                continue
+            rank = sense * self.senses[entry_id] * slot
+            landing.setdefault((side(lid), entry_id), []).append((rank, lid))
+        out = list(chain)
+        for ranked in landing.values():
+            out = _apply_chain(out, [lid for _rank, lid in sorted(ranked)])
         return out
 
     def _parting(self, exit_id: str, group: Sequence[str]) -> dict[str, _Reach] | None:

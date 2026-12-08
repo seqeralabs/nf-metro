@@ -111,6 +111,7 @@ ROTATION_FIXTURES = [
     FIXTURES / "regressions" / "approach_order_carry_sandwich.mmd",
     ROOT / "tests" / "data" / "canvas_placement" / "f8401678.mmd",
     TOPOLOGIES / "peeloff_extra_line_consumer.mmd",
+    FIXTURES / "regressions" / "born_exit_tied_heads_fan_order.mmd",
 ]
 
 
@@ -1271,6 +1272,7 @@ def _rotation_case(path: Path) -> _RotationCase:
 ORDER_TURN_EXCEPTIONS = frozenset(
     {
         ("approach_order_multi_line_feeder", "r270"),
+        ("born_exit_tied_heads_fan_order", "r180"),
         ("bottom_entry_two_feeders_own_lanes", "r180"),
         ("departure_order_carry_replay", "r90"),
         ("lr_perp_top_exit_perp_entry_diverging", "r180"),
@@ -1693,6 +1695,7 @@ BORN_AND_SEAM_SPIES = [
         lambda v, s, sid, _b: bool(v) and _lanes_run_along_x(s.graph, sid),
     ),
     (_TRACKS, "_forward_chains", "forward chain", lambda v, *_a: bool(v)),
+    (_TRACKS, "_fan_landing", "fan landing", lambda v, _s, c, *_a: v != list(c)),
     (_TRACKS, "_pins", "seam pin", lambda v, *_a: bool(v)),
     (
         _TRACKS,

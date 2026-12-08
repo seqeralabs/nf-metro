@@ -479,6 +479,7 @@
  "tests/fixtures/regressions/approach_order_tied_risers.mmd": "9757ca52686f341e",
  "tests/fixtures/regressions/away_exit_wrap_interior_left.mmd": "ab04fc2ea344bb5f",
  "tests/fixtures/regressions/away_exit_wrap_interior_right.mmd": "ab04fc2ea344bb5f",
+ "tests/fixtures/regressions/born_exit_tied_heads_fan_order.mmd": "fb90e17d64866f93",
  "tests/fixtures/regressions/cohort_corner_turn_order.mmd": "e55199bd255338b0",
  "tests/fixtures/regressions/cohort_fold_compressed.mmd": "c4f91cdbafce1ad7",
  "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": "4754175f32f446e6",
