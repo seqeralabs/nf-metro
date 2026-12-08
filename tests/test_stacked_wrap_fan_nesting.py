@@ -9,6 +9,10 @@ into ``k``'s LEFT entry below it while the fan leaving ``t``'s LEFT exit
 staircases down past it to RIGHT entries further west. Each fan stands outside
 the wrap's bundle, never on one of its lanes and never across its lead-out or
 lead-in, and the LEFT fan clears it without its branches meeting.
+
+The ``*_outside_reach`` maps stack such wraps in the fan's column above, and on
+the RIGHT also below, the span its branches descend through: they render
+strict and untouched by the fan.
 """
 
 from __future__ import annotations
@@ -48,6 +52,16 @@ _VARIANTS = {
         *_RIGHT,
     ),
     "left_serpentine": (LEFT_FIXTURE.read_text(), *_LEFT),
+    "right_wraps_outside_reach": (
+        (REPROS / "stacked_wrap_fan_outside_reach.mmd").read_text(),
+        "__junction_t__exit_right",
+        ("lo0__exit_right", "lo1__entry_right"),
+    ),
+    "left_serpentine_outside_reach": (
+        (REPROS / "stacked_serpentine_fan_outside_reach.mmd").read_text(),
+        "__junction_t__exit_left",
+        ("hi0__exit_left", "hi1__entry_left"),
+    ),
 }
 
 

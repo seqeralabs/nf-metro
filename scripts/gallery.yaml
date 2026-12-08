@@ -2726,6 +2726,8 @@ render_only:
     - regressions/born_exit_tied_heads_fan_order
     - curve_invariant_repros/stacked_wrap_fan_nesting
     - curve_invariant_repros/stacked_serpentine_fan_nesting
+    - curve_invariant_repros/stacked_wrap_fan_outside_reach
+    - curve_invariant_repros/stacked_serpentine_fan_outside_reach
     - curve_invariant_repros/bt_bottom_entry_bundle_rises_from_junction
     - curve_invariant_repros/bt_bottom_entry_source_beyond_channel_single_branch
     - curve_invariant_repros/fan_over_top_flow_feeder

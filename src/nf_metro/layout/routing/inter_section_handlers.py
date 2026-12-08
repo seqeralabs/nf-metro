@@ -1051,13 +1051,10 @@ def _left_exit_step_offsets(
         default=max(exit_offs.values()),
     )
     cx = src.x - ctx.curve_radius - fan_max
-    src_col, src_row = _resolve_section_colrow(graph, src)
-    if src_col is not None:
-        wrap_clear = _stacked_wrap_clearance_x(
-            ctx, src, PortSide.LEFT, src_col, src_row
-        )
-        if wrap_clear is not None:
-            cx = min(cx, wrap_clear - fan_max)
+    src_col, _src_row = _gridded_cell(graph, src)
+    wrap_clear = _stacked_wrap_clearance_x(ctx, src, PortSide.LEFT, src_col)
+    if wrap_clear is not None:
+        cx = min(cx, wrap_clear - fan_max)
     return line_ids, exit_offs, entry_offs, cx
 
 
@@ -6551,9 +6548,7 @@ def _fan_corner_x(
         return stand_off
     rightward = horizontal is Direction.R
     if rightward:
-        wrap_clear = _stacked_wrap_clearance_x(
-            ctx, src, PortSide.RIGHT, src_col, src_row
-        )
+        wrap_clear = _stacked_wrap_clearance_x(ctx, src, PortSide.RIGHT, src_col)
         if wrap_clear is not None:
             stand_off = max(stand_off, wrap_clear + (pos_n - 1) * ctx.offset_step / 2)
     src_sec = resolve_section(ctx.graph, src, prefer_upstream=False)
@@ -6570,38 +6565,38 @@ def _fan_corner_x(
     return max(stand_off, slot) if rightward else min(stand_off, slot)
 
 
+def _gridded_cell(graph: MetroGraph, station: Station) -> tuple[int, int]:
+    """*station*'s grid ``(col, row)``, for a port or junction of a placed section."""
+    col, row = _resolve_section_colrow(graph, station)
+    assert col is not None and row is not None, station.id
+    return col, row
+
+
 def _stacked_wrap_clearance_x(
     ctx: _RoutingCtx,
     src: Station,
     side: PortSide,
     src_col: int,
-    src_row: int | None,
 ) -> float | None:
     """The X one offset step outside the stacked *side*-exit-to-*side*-entry
     wraps of *src*'s column that the branches leaving *src* pass, or ``None``.
 
     Such a wrap bows out past the column's *side* face on its own descent, on
     the lanes nearest the boxes that branches leaving the column on that side
-    would also take.  The branches pass it when the wrap's rows meet those
-    between the source's row and its branches' target rows; they then nest
+    would also take.  The branches pass it when the wrap's span between its
+    ports meets the span from *src* to its branches' targets, read from the
+    placed stations: a column stacks its own sections, so grid rows in
+    different columns need not share a Y and cannot tell this.  They then nest
     outside the wrap's bundle, so they neither share a lane with it nor cross
     the wrap's lead-out and lead-in runs.  A RIGHT wrap's outermost lane comes
     from its descent (:func:`_right_entry_descent_x`), a LEFT one's from the
     column its drop stands on (:func:`_left_exit_left_entry_drop_column`).
     """
     graph = ctx.graph
-    target_rows = [
-        row
-        for edge in graph.edges
-        if edge.source == src.id
-        for _col, row in [
-            _resolve_section_colrow(graph, graph.station_for_edge_target(edge))
-        ]
-        if row is not None
+    target_ys = [
+        graph.station_for_edge_target(edge).y for edge in graph.edges_from(src.id)
     ]
-    if src_row is None or not target_rows:
-        return None
-    reach_lo, reach_hi = min(src_row, *target_rows), max(src_row, *target_rows)
+    reach_lo, reach_hi = min(src.y, *target_ys), max(src.y, *target_ys)
     step = ctx.offset_step
     outward = 1.0 if side is PortSide.RIGHT else -1.0
     outer: list[float] = []
@@ -6618,16 +6613,14 @@ def _stacked_wrap_clearance_x(
         ):
             continue
         wrap_src, wrap_tgt = graph.edge_endpoints(edge)
-        exit_col, exit_row = _resolve_section_colrow(graph, wrap_src)
-        entry_col, entry_row = _resolve_section_colrow(graph, wrap_tgt)
+        exit_col, exit_row = _gridded_cell(graph, wrap_src)
+        entry_col, entry_row = _gridded_cell(graph, wrap_tgt)
         if (
-            exit_row is None
-            or entry_row is None
-            or exit_row == entry_row
+            exit_row == entry_row
             or exit_col != src_col
             or entry_col != src_col
-            or max(exit_row, entry_row) < reach_lo
-            or min(exit_row, entry_row) > reach_hi
+            or max(wrap_src.y, wrap_tgt.y) < reach_lo
+            or min(wrap_src.y, wrap_tgt.y) > reach_hi
         ):
             continue
         if side is PortSide.RIGHT:

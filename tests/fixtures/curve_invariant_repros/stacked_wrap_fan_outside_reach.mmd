@@ -1,0 +1,72 @@
+%%metro title: Junction fan between stacked right-entry wraps it never passes
+%%metro line: a | A | #e6194b
+%%metro line: b | B | #3cb44b
+%%metro line: p | P | #4363d8
+%%metro line: q | Q | #f58231
+%%metro grid: hi0 | 0,0
+%%metro grid: hi1 | 0,1
+%%metro grid: t | 0,2
+%%metro grid: f3 | 0,3
+%%metro grid: f4 | 0,4
+%%metro grid: u | 1,3
+%%metro grid: w | 1,4
+%%metro grid: lo0 | 0,5
+%%metro grid: lo1 | 0,6
+
+graph LR
+    subgraph hi0 [Hi 0]
+        %%metro direction: LR
+        %%metro exit: right | p
+        h0[H0]
+        h1[H1]
+        h0 -->|p| h1
+    end
+    subgraph hi1 [Hi 1]
+        %%metro direction: RL
+        %%metro entry: right | p
+        h2[H2]
+        h3[H3]
+        h2 -->|p| h3
+    end
+    subgraph t [T]
+        %%metro direction: LR
+        %%metro exit: right | a, b
+        t0[T0]
+        t1[T1]
+        t0 -->|a,b| t1
+    end
+    subgraph u [U]
+        %%metro direction: LR
+        u0[U0]
+    end
+    subgraph w [W]
+        %%metro direction: RL
+        %%metro entry: right | b
+        w0[W0]
+    end
+    subgraph f3 [F3]
+        %%metro direction: LR
+        f30[F30]
+    end
+    subgraph f4 [F4]
+        %%metro direction: LR
+        f40[F40]
+    end
+    subgraph lo0 [Lo 0]
+        %%metro direction: LR
+        %%metro exit: right | q
+        l0[L0]
+        l1[L1]
+        l0 -->|q| l1
+    end
+    subgraph lo1 [Lo 1]
+        %%metro direction: RL
+        %%metro entry: right | q
+        l2[L2]
+        l3[L3]
+        l2 -->|q| l3
+    end
+    h1 -->|p| h2
+    l1 -->|q| l2
+    t1 -->|a| u0
+    t1 -->|b| w0
