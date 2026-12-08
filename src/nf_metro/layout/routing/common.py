@@ -2568,6 +2568,7 @@ def compute_bundle_info(
     junction_ids: set[str],
     line_priority: dict[str, int],
     bottom_exit_junctions: set[str] | None = None,
+    station_offsets: Mapping[tuple[str, str], float] | None = None,
 ) -> dict[tuple[str, str, str], tuple[int, int]]:
     """Pre-compute bundle assignments for inter-section edges.
 
@@ -2576,6 +2577,10 @@ def compute_bundle_info(
     per-line positions within each bundle. This ensures lines traveling
     between sections are visually parallel with proper spacing, rather
     than overlapping at the same X coordinate.
+
+    A bundle leaving one LEFT or RIGHT exit of a section whose lanes run
+    along Y takes the order of its lines' *station_offsets* at the exit, the
+    lane plan's order there.
 
     Returns dict mapping (source_id, target_id, line_id) -> (index, count).
     """
@@ -2619,7 +2624,21 @@ def compute_bundle_info(
                         line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY),
                     )
                 )
-            elif (port := graph.ports.get(exit_port_id)) and not port.is_entry:
+            elif (
+                (port := graph.ports.get(exit_port_id))
+                and not port.is_entry
+                and port.side in (PortSide.LEFT, PortSide.RIGHT)
+                and lanes_run_along_y(graph.section_for_port(port).direction)
+                and station_offsets is not None
+                and all((exit_port_id, e[0].line_id) in station_offsets for e in group)
+            ):
+                group.sort(
+                    key=lambda e: (
+                        station_offsets[(exit_port_id, e[0].line_id)],
+                        line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY),
+                    )
+                )
+            elif port and not port.is_entry:
                 source_y = line_source_y_at_port(exit_port_id, graph)
                 group.sort(
                     key=lambda e: (

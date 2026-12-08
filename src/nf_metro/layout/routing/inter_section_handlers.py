@@ -6513,7 +6513,9 @@ def _fan_corner_x(
     identically -- and one fan's branches are claimed by different handler
     families (U-bypass, entry wrap), which is why the column is resolved here
     rather than per family.  Centred on the inter-column gap the branches
-    descend in, but never nearer the source than its own stand-off.
+    descend in, but never nearer the source than its own stand-off, and for a
+    rightward fan outside every stacked RIGHT wrap the branches pass
+    (:func:`_stacked_wrap_clearance_x`).
     """
     if facts is not None:
         ctx, src = facts.ctx, facts.src
@@ -6526,6 +6528,10 @@ def _fan_corner_x(
     if src_col is None:
         return stand_off
     rightward = horizontal is Direction.R
+    if rightward:
+        wrap_clear = _stacked_wrap_clearance_x(ctx, src, pos_n, src_col, src_row)
+        if wrap_clear is not None:
+            stand_off = max(stand_off, wrap_clear)
     src_sec = resolve_section(ctx.graph, src, prefer_upstream=False)
     slot = _gap_channel_base(
         ctx.graph,
@@ -6538,6 +6544,71 @@ def _fan_corner_x(
         split_face=_fan_split_face(ctx, src, horizontal),
     )
     return max(stand_off, slot) if rightward else min(stand_off, slot)
+
+
+def _stacked_wrap_clearance_x(
+    ctx: _RoutingCtx,
+    src: Station,
+    pos_n: int,
+    src_col: int,
+    src_row: int | None,
+) -> float | None:
+    """The fan column that seats junction *src*'s rightward fan one offset
+    step outside the stacked RIGHT-exit-to-RIGHT-entry wraps of its column that
+    its branches pass, or ``None``.
+
+    Such a wrap bows out past the column's right face on its own descent
+    (:func:`_right_entry_descent_x`), on the lanes nearest the boxes that a fan
+    leaving the column rightward would also take.  The fan passes it when the
+    wrap's rows meet those between the source's row and its branches' target
+    rows; it then nests outside the wrap's bundle, so it neither shares a lane
+    with it nor crosses the wrap's lead-out and lead-in runs.
+    """
+    graph = ctx.graph
+    target_rows = [
+        row
+        for edge in graph.edges
+        if edge.source == src.id
+        for _col, row in [
+            _resolve_section_colrow(graph, graph.station_for_edge_target(edge))
+        ]
+        if row is not None
+    ]
+    if src_row is None or not target_rows:
+        return None
+    reach_lo, reach_hi = min(src_row, *target_rows), max(src_row, *target_rows)
+    step = ctx.offset_step
+    outer: list[float] = []
+    for edge in graph.edges:
+        exit_port = graph.ports.get(edge.source)
+        entry_port = graph.ports.get(edge.target)
+        if (
+            exit_port is None
+            or entry_port is None
+            or exit_port.is_entry
+            or not entry_port.is_entry
+            or exit_port.side is not PortSide.RIGHT
+            or entry_port.side is not PortSide.RIGHT
+        ):
+            continue
+        wrap_src, wrap_tgt = graph.edge_endpoints(edge)
+        exit_col, exit_row = _resolve_section_colrow(graph, wrap_src)
+        entry_col, entry_row = _resolve_section_colrow(graph, wrap_tgt)
+        if (
+            exit_row is None
+            or entry_row is None
+            or exit_row == entry_row
+            or exit_col != src_col
+            or entry_col != src_col
+            or max(exit_row, entry_row) < reach_lo
+            or min(exit_row, entry_row) > reach_hi
+        ):
+            continue
+        _i, n = ctx.bundle_info.get((edge.source, edge.target, edge.line_id), (0, 1))
+        outer.append(_right_entry_descent_x(ctx, wrap_tgt.x, n) + (n - 1) * step / 2)
+    if not outer:
+        return None
+    return max(outer) + step + (pos_n - 1) * step / 2
 
 
 def _bypass_split_face(

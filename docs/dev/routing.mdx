@@ -152,6 +152,9 @@ Handedness-aware offset propagation at each corner preserves bundle ordering acr
 The base radius belongs to the render, not the engine: `active_curve_radius()` in `layout/pass_metrics.py` reads it from the metrics the map was laid out with (a theme's `curve_radius_ratio` times its line width, or 10 px unset, either scaled by `stroke_scale`), and every clearance that exists to make room for a corner (inter-row and bypass clearance, merge margins, minimum gaps and straights) has an accessor there derived from it.
 A routing entry point binds the radius of the graph it routes, so a caller outside the layout pass routes at the radius the graph was laid out with.
 The runtime guard `check_bundle_order_preserved`, in `routing/invariants.py`, catches any regression where a line crosses over its bundle-mates.
+A bundle leaving a LEFT or RIGHT exit of a section whose lanes run along Y takes its corridor rank from those lines' station offsets at the exit, so the corridor index `compute_bundle_info` hands the inter-section handlers matches the lane order the lane plan fixed there.
+A junction fan that leaves its column rightward and passes a stacked RIGHT-exit-to-RIGHT-entry wrap in that column takes a fan column one offset step outside the wrap's outermost lane, so the fan nests around the wrap instead of sharing its lanes or crossing its lead-out and lead-in.
+`_fan_corner_x` reads that clearance from the wrap's own descent (`_right_entry_descent_x`) and bundle size, both known before any branch is emitted.
 
 Immediately before emission, the exit-turn planner removes slots for lines that do not leave a supported exit group.
 It owns the exit port, any divergence and compatible continuation stations across the source seam.
