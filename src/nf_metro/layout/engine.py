@@ -59,7 +59,6 @@ from nf_metro.layout.phases._common import (
     row_slot_spacing,
 )
 from nf_metro.layout.phases.balancing import (
-    _balance_section_content_around_trunk,
     _fan_free_content_upward,
     _fan_source_inputs_upward,
     _recenter_loop_side_stations,
@@ -1933,7 +1932,7 @@ def _place_pass_c_content(
     # The long settle: fan free / source content upward, half-grid
     # symfan, snap to grid, bbox-bottom and off-track-reanchor
     # post-snap fixups, full-bundle recenter + its invariant-restore
-    # sub-phases, terminus pin / auto-balance, loop-side X recenter,
+    # sub-phases, terminus pin, loop-side X recenter,
     # bbox shrink + row tighten / push, captioned-icon pad.  Most
     # phases here run unconditionally; a few are gated on
     # ``center_ports`` or on a specific topology (see each comment).
@@ -2024,7 +2023,7 @@ def _place_pass_c_content(
     # docstring for why anchoring on the final row trunk is correct even
     # without an earlier guess to correct.
     #
-    # Stage 6.8 and Stage 6.9 below restore invariants the recenter
+    # Stage 6.8 below restores the off-track invariant the recenter
     # breaks.
     if graph.center_ports or graph.diamond_style == "symmetric":
         _run_placement_per_row(
@@ -2057,15 +2056,6 @@ def _place_pass_c_content(
         _reanchor_off_track_to_consumer(graph, y_spacing, section_y_padding)
         _snap(graph, "6.8")
 
-        # Stage 6.9: Re-run row top-align.  A Stage 6.8 reanchor-
-        # driven bbox grow leaves the section's bbox above its row
-        # mates'; pull row mates' bbox tops up to match so the section
-        # row stays flush along its top edge.
-        _top_align_row_bboxes_only(graph)
-        _snap(graph, "6.9")
-        if validate:
-            _run_pass_c_guards(graph, "after Stage 6.9")
-
     # Stage 6.10: After fan-re-centering, single-station downstream
     # columns (e.g. terminus file icons) may have stayed at their
     # pre-fan Y while their sole upstream moved to the trunk.  Pin
@@ -2074,26 +2064,6 @@ def _place_pass_c_content(
     _snap(graph, "6.10")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.10")
-
-    # Stage 6.11: Auto-balance pass.  For sections whose final layout
-    # still leaves an empty band above the trunk while more siblings
-    # sit below than above, lift bottommost movable siblings into the
-    # empty top band so content sits symmetrically around the trunk.
-    # Runs after re-centering and terminus-Y pinning so it sees the
-    # final trunk Y.  U-turn-safe and bbox-bounded.
-    # Frozen reference for Stage 6.11 (see _snapshot_placement_refs).
-    _snapshot_placement_refs(graph)
-    _run_placement_per_row(
-        graph,
-        validate,
-        "6.11",
-        _balance_section_content_around_trunk,
-        section_y_padding,
-        y_spacing,
-    )
-    _snap(graph, "6.11")
-    if validate:
-        _run_pass_c_guards(graph, "after Stage 6.11")
 
     # Stage 6.12: Recenter fan-out side stations on their loop midpoint.
     # The layer-based X assignment places off-trunk siblings (e.g. propd,
@@ -2193,7 +2163,7 @@ def _finalize_layout(
     re-snap the canvas to the grid, re-align perpendicular entry ports with
     their feeders, and run the closing Pass C invariant checks."""
     # Stage 6.15a: Restore top padding symmetric with the bottom.  Fan
-    # re-distribution (Stages 4.9 / 4.10 / 6.7 / 6.11) can lift a branch
+    # re-distribution (Stages 4.9 / 4.10 / 6.7) can lift a branch
     # above the content-top line the bbox was sized for, crowding the
     # topmost marker against the bbox top while the bottom keeps its full
     # band.  Grow each bbox top to a full ``section_y_padding`` above the

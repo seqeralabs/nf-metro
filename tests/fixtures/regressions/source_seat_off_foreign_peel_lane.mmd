@@ -1,0 +1,24 @@
+%%metro title: Source Seat Off a Foreign Peel Lane
+%%metro line: report | Report | #e6194b
+%%metro line: pca | PCA | #3cb44b
+%%metro line: cluster | Cluster | #4363d8
+%%metro line: filter | Filter | #f58231
+%%metro line: trim | Trim | #911eb4
+
+graph LR
+    subgraph calling [Call]
+        call[call]
+    end
+    subgraph clustering [Cluster]
+        trim[trim]
+        gather[gather]
+        fastqc[fastqc]
+        classify[filter]
+        trim -->|report| gather
+        gather -->|report| fastqc
+        fastqc -->|report| classify
+        trim -->|filter| fastqc
+        gather -->|trim| classify
+    end
+    call -->|pca| trim
+    call -->|cluster| classify

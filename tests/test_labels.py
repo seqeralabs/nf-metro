@@ -22,7 +22,6 @@ from nf_metro.layout.labels import (
     _find_clear_reflow_candidate,
     _intrusion,
     _label_bbox,
-    _lift_wrapped_labels_off_foreign_trunks,
     _make_obstacle_placements,
     _places_label_beside_pill,
     _station_marker_boxes,
@@ -251,20 +250,16 @@ class TestAvoidDiagonalRoutes:
         assert placement.y == 195
 
 
-class TestWrappedLabelTrunkLift:
-    """The wrapped-label lift pulls a two-line name off a foreign trunk.
+class TestWrappedLabelTrunkStrike:
+    """A wrapped label pushed across a foreign trunk is reported as struck.
 
     A wrapped label pushed out toward a neighbouring track can grow its ink
     block across a metro line the station does not serve.
-    :func:`_lift_wrapped_labels_off_foreign_trunks` restores it to its
-    un-pushed anchor beside its own pill, clearing the line off the name. This
-    exercises both halves of that guarantee on constructed geometry,
-    independent of any parsed fixture's settled coordinates.
+    :func:`find_wrapped_label_trunk_strikes` reports it, on constructed
+    geometry independent of any parsed fixture's settled coordinates.
     """
 
-    def _struck_wrapped_setup(self):
-        """A two-line 'sort' label pushed above its pill onto a foreign 'qc'
-        trunk, plus the strike's trunk Y taken from the pushed ink block."""
+    def test_pushed_wrapped_label_strikes_foreign_trunk(self):
         graph = MetroGraph()
         graph.add_station(Station(id="sort", label="Samtools sort", x=100, y=200))
         graph.add_station(Station(id="star", label="STAR", x=40, y=200))
@@ -279,21 +274,9 @@ class TestWrappedLabelTrunkLift:
         route = _FakeRoute(
             line_id="qc", points=[(x0 - 20, trunk_y), (x1 + 20, trunk_y)]
         )
-        return graph, placement, route, base_y
-
-    def test_pushed_wrapped_label_strikes_foreign_trunk(self):
-        graph, placement, route, _ = self._struck_wrapped_setup()
         strikes = find_wrapped_label_trunk_strikes(graph, [placement], [route], None)
         assert [sid for sid, _y, _lid in strikes] == ["sort"]
         assert strikes[0][2] == "qc"
-
-    def test_lift_clears_the_foreign_trunk_strike(self):
-        graph, placement, route, base_y = self._struck_wrapped_setup()
-        _lift_wrapped_labels_off_foreign_trunks(
-            [placement], graph, [route], None, {}, LABEL_OFFSET
-        )
-        assert placement.y == base_y
-        assert not find_wrapped_label_trunk_strikes(graph, [placement], [route], None)
 
 
 # A wide-label section beside a narrow one, so the narrow section's labels are

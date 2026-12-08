@@ -521,6 +521,7 @@
  "tests/fixtures/regressions/riboseq_row_trunk_subrun.mmd": "b2b816061fd26eb2",
  "tests/fixtures/regressions/rnaseq_branch_fold_wrap.mmd": "2b63484108f6bb54",
  "tests/fixtures/regressions/row_trunk_interior_break.mmd": "4807f00b4837769f",
+ "tests/fixtures/regressions/source_seat_off_foreign_peel_lane.mmd": "9c5f9855ca6323cb",
  "tests/fixtures/regressions/stacked_collector_fanin.mmd": "908c966896bcbdea",
  "tests/fixtures/regressions/tb_offtrack_fork_branch_collision_1390.mmd": "defdf5286e13f2d4",
  "tests/fixtures/rnaseq_sections.mmd": "c9ee46eec0458c6b",

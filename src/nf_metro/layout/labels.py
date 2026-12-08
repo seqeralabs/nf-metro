@@ -775,8 +775,8 @@ def find_wrapped_label_trunk_strikes(
 
     Routes are measured at their drawn Y (``station_offsets`` applied) so this
     sees the same geometry as ``_guard_no_line_strikes_label``.  Returns
-    ``(station_id, trunk_y, line_id)`` for each strike, shared by the
-    render-time lift, that guard, and the layout invariant test so all agree
+    ``(station_id, trunk_y, line_id)`` for each strike, shared by that guard
+    and the layout invariant test so both agree
     on what "a line strikes a wrapped label" means.
     """
     if not routes:
@@ -857,48 +857,6 @@ def _label_anchor_ys(
         station.y + max_off + safe_below,
         station.y + max_off + safe_below * COLLISION_MULTIPLIER,
     )
-
-
-def _lift_wrapped_labels_off_foreign_trunks(
-    placements: list[LabelPlacement],
-    graph: MetroGraph,
-    routes: list["RoutedPath"] | None,
-    station_offsets: dict[tuple[str, str], float] | None,
-    safe_offsets: dict[str, tuple[float, float]],
-    label_offset: float,
-) -> None:
-    """Pull a wrapped label back to its un-pushed anchor when its block
-    overruns a foreign trunk.
-
-    place_labels settles each label's side and any both-sides-collision
-    push-out from single-line geometry; ``_wrap_overlapping_labels`` then
-    stacks crowded labels onto extra lines that grow the block toward the row
-    above (above placement) or below.  A label the push-out drove toward a
-    neighbouring track can then overrun a metro line the station does not
-    serve.  Restoring the label to its un-pushed anchor (the closest it
-    naturally sits to its own pill) keeps the grown block clear; a graze with a
-    neighbouring label is preferable to a line drawn through the name.
-    """
-    struck = {
-        sid
-        for sid, _y, _lid in find_wrapped_label_trunk_strikes(
-            graph, placements, routes, station_offsets
-        )
-    }
-    if not struck:
-        return
-    for p in placements:
-        if p.station_id not in struck:
-            continue
-        st = graph.stations.get(p.station_id)
-        if st is None:
-            continue
-        base_y, _pushed_y = _label_anchor_ys(
-            graph, p, st, station_offsets, safe_offsets, label_offset
-        )
-        # Move only inward: the base sits closer to the pill than the push-out.
-        if (base_y > p.y) if p.above else (base_y < p.y):
-            p.y = base_y
 
 
 def _relax_collision_pushed_labels(
@@ -1878,7 +1836,7 @@ def place_labels(
     icon_obstacles: list[tuple[float, float, float, float]] | None = None,
     routes: list["RoutedPath"] | None = None,
     label_angle: float = 0.0,
-    lift_wrapped_off_trunks: bool = True,
+    lift_wrapped_labels: bool = True,
 ) -> list[LabelPlacement]:
     """Place station labels, alternating above/below stations.
 
@@ -1895,13 +1853,13 @@ def place_labels(
     anchored at the pill and tilted (transit-map style); they hang on one
     side and pack by their narrow rotated footprint.
 
-    ``lift_wrapped_off_trunks`` runs the final render-time passes that pull a
-    wrapped label back to its un-pushed anchor: one when the wrapped block no
-    longer needs the both-sides-collision push-out
-    (:func:`_relax_collision_pushed_labels`), one when the grown block overruns
-    a foreign trunk.  Callers measuring overlaps for the layout (the spacing
-    search probe) pass False so the engine sees the pre-lift geometry and the
-    deliberate neighbour graze never trips the label-overlap guard.
+    ``lift_wrapped_labels`` runs the final render-time pass that pulls a
+    wrapped label back to its un-pushed anchor when the wrapped block does not
+    need the both-sides-collision push-out
+    (:func:`_relax_collision_pushed_labels`).  Callers measuring overlaps for
+    the layout (the spacing search probe) pass False so the engine sees the
+    pre-lift geometry and the deliberate neighbour graze never trips the
+    label-overlap guard.
     """
     if label_offset is None:
         label_offset = active_metrics().label_offset
@@ -1928,12 +1886,9 @@ def place_labels(
 
     _wrap_overlapping_labels(ctx, placements)
 
-    if lift_wrapped_off_trunks:
+    if lift_wrapped_labels:
         _relax_collision_pushed_labels(
             placements, graph, station_offsets, ctx.safe_offsets, label_offset
-        )
-        _lift_wrapped_labels_off_foreign_trunks(
-            placements, graph, routes, station_offsets, ctx.safe_offsets, label_offset
         )
 
     if graph.label_angle:

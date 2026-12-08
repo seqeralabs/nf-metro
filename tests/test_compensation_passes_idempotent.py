@@ -52,7 +52,7 @@ CORPUS = content_corpus()
 
 _HELPER_NAMES = sorted({name for _, names in COMPENSATION_PASSES for name in names})
 
-# Stages 6.7 through 6.9 in engine.py execute only when
+# Stages 6.7 and 6.8 in engine.py execute only when
 # ``graph.center_ports or graph.diamond_style == "symmetric"``. A stage
 # gated here is skipped for a fixture where that block never runs, so a
 # helper's most-recently-recorded call -- from an earlier, unconditional
@@ -60,7 +60,6 @@ _HELPER_NAMES = sorted({name for _, names in COMPENSATION_PASSES for name in nam
 # for this stage's own execution.
 _CONDITIONAL_STAGES: dict[str, Callable[[MetroGraph], bool]] = {
     "6.8": lambda graph: graph.center_ports or graph.diamond_style == "symmetric",
-    "6.9": lambda graph: graph.center_ports or graph.diamond_style == "symmetric",
 }
 
 # Fixtures where a stage's compensation pass is not a no-op when replayed

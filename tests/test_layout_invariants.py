@@ -60,7 +60,6 @@ from nf_metro.layout.constants import (
     SECTION_Y_GAP,
     SECTION_Y_PADDING,
     TITLE_BAND_BOTTOM,
-    TITLE_BAND_OVERLAP_FLOOR,
     X_SPACING,
     graph_offset_step,
 )
@@ -2555,6 +2554,9 @@ def test_titled_map_header_does_not_overlap_title(fixture):
         f"bottom {TITLE_BAND_BOTTOM:.1f}; box top y={top:.1f}"
     )
 
+
+# The box top below which a drawn section's header badge overlaps the title.
+TITLE_BAND_OVERLAP_FLOOR = TITLE_BAND_BOTTOM + SECTION_HEADER_PROTRUSION
 
 _TITLE_TOGGLE_FIXTURES = [
     "topologies/rowmate_tb_side_entry_top_align.mmd",
@@ -6265,7 +6267,7 @@ def test_merge_feeder_does_not_loop_below_target(fixture):
 
 
 def test_corridor_viability_requires_full_clearance_band():
-    """The inter-row-gap corridor is chosen only when the gap fits its band.
+    """The inter-row-gap corridor is not chosen for a gap narrower than its band.
 
     The corridor's leftward traverse runs in a clamp band
     ``[gap_top + INTER_ROW_EDGE_CLEARANCE, gap_bottom - inter_row_header_clearance()]``;
@@ -6275,7 +6277,8 @@ def test_corridor_viability_requires_full_clearance_band():
     inverts and every line collapses onto one Y, producing a collinear
     overlay and a route through the source section's bottom edge (#722).
     Below that threshold the feeder must fall back to the around-below
-    route, so ``_corridor_is_viable`` must return ``False``.
+    route, so ``_corridor_is_viable`` must return ``False``: the grid topology
+    that decides viability refuses the corridor on such a map.
     """
     from nf_metro.layout.constants import (
         CURVE_RADIUS,
@@ -6319,7 +6322,7 @@ def test_corridor_viability_requires_full_clearance_band():
         for ep2 in g2.stations.values()
     ), (
         "genomic_pipeline should still route at least one feeder through the "
-        "corridor; the viability tightening over-constrained it"
+        "corridor; viability over-constrains it"
     )
 
 
@@ -7090,8 +7093,8 @@ def test_disconnected_component_grid_rows_match_stack_order(fold):
 
 
 # ---------------------------------------------------------------------------
-# Sections with empty above-trunk bands but multiple movable siblings below
-# should auto-balance so the top band shrinks to one y_spacing
+# Sections with empty above-trunk bands and several movable siblings below
+# keep the top band to one y_spacing
 # ---------------------------------------------------------------------------
 
 
@@ -7189,8 +7192,7 @@ def test_section_top_band_filled(fixture):
             f"Section {section.id}: top band {top_band:.1f}px > "
             f"{y_spacing:.1f} while {len(movable_below_candidates)} "
             f"movable siblings sit below trunk and only "
-            f"{movable_above} above; balance pass should lift one "
-            f"into the top slot"
+            f"{movable_above} above; one of them fits the top slot"
         )
 
 
@@ -7238,8 +7240,8 @@ def test_section1_input_above_trunk(fixture):
     assert top_band <= y_spacing + _Y_TOL, (
         f"data_prep: top input at y={top_input_y:.1f} leaves "
         f"top_band={top_band:.1f}px > {y_spacing:.1f} (bbox_y="
-        f"{section.bbox_y:.1f}); balance pass should lift another "
-        f"input into the top slot"
+        f"{section.bbox_y:.1f}); another input belongs in the top "
+        f"slot"
     )
 
 
@@ -8490,7 +8492,7 @@ def test_section_bbox_has_top_padding(fixture):
     Y, so the invariant is ``bbox_top <= min(station.y) -
     section_y_padding``.
 
-    Fan-redistribution passes (Stages 4.9 / 4.10 / 6.7 / 6.11) lift a
+    Fan-redistribution passes (Stages 4.9 / 4.10 / 6.7) lift a
     branch station above the trunk after the section bbox was sized for
     the pre-fan content extent.  Without a top-padding restore the
     topmost marker sits ~10px from the bbox top while the bottom keeps
@@ -10731,16 +10733,17 @@ def test_content_placement_leaves_port_anchors_frozen(fixture, monkeypatch):
 def test_anchor_guard_catches_a_displaced_port(monkeypatch, example, sides, axis):
     """The guard is meaningful, not vacuous: if a content-placement phase
     moves any port anchor, ``compute_layout(validate=True)`` raises.
-    Monkeypatch the balance phase to shove the first matching port (by side
-    and axis) after it runs and assert the guard catches it.  Parametrised
-    across port sides and both axes to exercise the widened snapshot."""
+    Monkeypatch the loop-side recenter phase to shove the first matching port
+    (by side and axis) after it runs and assert the guard catches it.
+    Parametrised across port sides and both axes to exercise the widened
+    snapshot."""
     from nf_metro.layout import engine
     from nf_metro.layout.phases.balancing import (
-        _balance_section_content_around_trunk as _orig_balance,
+        _recenter_loop_side_stations as _orig_recenter,
     )
 
     def _evil(graph, *args):
-        _orig_balance(graph, *args)
+        _orig_recenter(graph, *args)
         for pid, st in graph.stations.items():
             port = graph.ports.get(pid)
             if st.is_port and port is not None and port.side in sides:
@@ -10750,7 +10753,7 @@ def test_anchor_guard_catches_a_displaced_port(monkeypatch, example, sides, axis
                     st.x += 50.0
                 break
 
-    monkeypatch.setattr(engine, "_balance_section_content_around_trunk", _evil)
+    monkeypatch.setattr(engine, "_recenter_loop_side_stations", _evil)
     with pytest.raises(PhaseInvariantError, match="port anchor"):
         _layout_example(example, validate=True, _cache=False)
 

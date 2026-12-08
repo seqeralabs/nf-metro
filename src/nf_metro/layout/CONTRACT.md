@@ -210,7 +210,7 @@ uniform canvas/row translation.
 
 The **content-placement** phases - fan-out / full-bundle redistribution (4.9,
 4.10), band-fill (6.1, 6.2), the 2-branch symfan half-grid (6.3), full-bundle
-recenter (6.7), balance-around-trunk (6.11) and loop-side recenter (6.12) -
+recenter (6.7) and loop-side recenter (6.12) -
 position content *around* the resolved anchors and must never move one. Each
 runs through the `_run_placement` wrapper in `_compute_section_layout`, which
 under `validate=True` calls `_guard_anchors_frozen_during_placement` to assert
@@ -238,7 +238,7 @@ non-anchor state before each phase and asserts the governed stations land
 identically, the test-time counterpart to the anchor-frozen guard.
 
 The phases that genuinely need an intermediate quantity - the empty-band slack
-in 6.1 / 6.2, the balance arrangement in 6.11 - read it from a frozen *placement
+in 6.1 / 6.2 - read it from a frozen *placement
 reference* (`_snapshot_placement_refs` populates `graph._placement_ref_y` /
 `_placement_ref_bbox_top`; phases read it via `_ref_y` / `_ref_bbox_top`)
 captured once right before the consumer, rather than from live geometry. The
@@ -297,7 +297,7 @@ fall back to live geometry or a `None`/empty default), so they are documented in
 the registry but carry no runtime check: `graph._struct_height_below_top`
 (snapshotted after 6.15a and retaken after a 6.18a planned-fan refit, read by
 the 6.13 cascade), `graph._placement_ref_y` /
-`graph._placement_ref_bbox_top` (frozen before 6.1/6.11, read via `_ref_y` /
+`graph._placement_ref_bbox_top` (frozen before 6.1, read via `_ref_y` /
 `_ref_bbox_top`), `graph._base_y_spacing` (recorded before the spread loop
 when `y_spacing` is auto-resolved), `graph._resolved_x_spacing` (the
 resolved column pitch, refreshed on every spread-loop pass so it tracks the
@@ -926,8 +926,8 @@ in pipeline order.
 - **Purity**: semantic plans read a centreline frozen immediately after
   structural settlement; legacy fans centre on the frozen port anchor. Neither
   path depends on a governed station's live Y (#491).
-- **Lifecycle:** transient - superseded by Stage 6.7 / 6.11, which
-  re-fan the siblings against the final trunk Y (this fan uses the early
+- **Lifecycle:** transient - superseded by Stage 6.7, which
+  re-fans the siblings against the final trunk Y (this fan uses the early
   trunk Y).
 
 ### Stage 4.10: redistribute full-bundle columns (engine.py)
@@ -1091,14 +1091,9 @@ in pipeline order.
   (sections with off-track band are skipped).
 - **Purity**: top slack and anchor are read from the frozen placement
   reference (see Content-placement purity), not live geometry (#491).
-- **Related tests**: `test_section_top_band_filled`,
-  `test_section1_input_above_trunk`.
+- **Related tests**: `test_section1_input_above_trunk`.
 - **Lifecycle:** invariant - the filled top band / content balanced
-  around the trunk holds at the final boundary
-  (`test_section_top_band_filled`). Stage 6.11 can fill the same band on
-  the same section, but moves a *disjoint* station set (strict-subset,
-  non-trunk siblings; this stage moves only full-bundle trunk
-  candidates), so it does not override this placement.
+  around the trunk holds at the final boundary.
 
 ### Stage 6.2: fan source inputs upward
 - **Purpose**: Companion to Stage 6.1 for source-stack sections (single
@@ -1223,10 +1218,8 @@ in pipeline order.
 - **Postcondition**: Full-bundle columns are symmetric around the
   row's final trunk Y; a flow-aligned port bounding a two-way fork or join
   sits on one of its branches' tracks or on their midpoint.
-- **Invariants preserved**: Off-track Y anchoring (re-established by
-  Stage 6.8) and bbox-top alignment (re-established by Stage 6.9)
-  are temporarily broken; both are restored before leaving the
-  `if center_ports:` block.
+- **Invariants preserved**: Off-track Y anchoring is temporarily broken;
+  Stage 6.8 restores it before leaving the `if center_ports:` block.
 - **Lifecycle:** invariant - full-bundle columns are symmetric around
   the row's final trunk Y at the boundary; no later stage re-fans them,
   though the Stage 6.12 orphan expansion seats a half-pitch member on a full
@@ -1332,7 +1325,7 @@ in pipeline order.
   their post-recenter consumer. Section tops are recomputed to fit the
   off-track band (grow or shrink), so re-running is order-independent.
 - **Invariants preserved**: Row top-alignment may be broken when a
-  bbox top moved; Stage 6.9 restores it.
+  bbox top moved; Stage 6.15a refits the tops.
 - **Lifecycle:** invariant - off-track inputs sit a pitch above their
   post-recenter consumer at the final boundary. *liftable:* as a
   **precondition-gated** invariant (#463): reversible bbox fit, but the
@@ -1340,18 +1333,6 @@ in pipeline order.
   `maintain()` pass must check that flag and skip until consumers are
   snapped rather than call-and-catch. Registry integration deferred to
   #459.
-
-### Stage 6.9: re-run row top-align (engine.py)
-- **Purpose**: A Stage 6.8 bbox grow can leave the grown section's
-  bbox top above its row mates'. Pull row mates' bbox tops up to
-  match so the section row stays flush along its top edge. Gated on
-  `center_ports`.
-- **Helper**: `_top_align_row_bboxes_only` (same helper as Stage 5.3).
-- **Precondition**: Stage 6.8 has re-anchored off-track inputs.
-- **Postcondition**: Row bboxes flush at the top across all row mates.
-- **Invariants preserved**: Station Ys (only bbox tops move).
-- **Lifecycle:** transient - superseded by Stage 6.15a (flush row tops,
-  as Stage 4.7).
 
 ### Stage 6.10: align terminus to upstream
 - **Purpose**: After Stage 6.7 re-pitched fanned columns, a single-station
@@ -1365,29 +1346,6 @@ in pipeline order.
 - **Related tests**: `test_terminus_not_directly_after_diagonal`.
 - **Lifecycle:** invariant - single-station downstream columns share Y
   with their unique upstream at the final boundary.
-
-### Stage 6.11: balance section content around trunk
-- **Purpose**: Auto-balance pass. For sections whose final layout
-  still has an empty band above the trunk while more siblings sit
-  below than above, lift bottommost movable siblings into the empty
-  top band. U-turn-safe and bbox-bounded.
-- **Gating**: Early-returns unless `graph.layout_provenance` contains at least
-  one author-owned grid decision and `graph.center_ports` is set (scoped to
-  explicit-`%%metro grid:` + centre-ports pipelines), so it is a no-op on
-  auto-laid graphs.
-- **Helper**: `_balance_section_content_around_trunk` (`phases/balancing.py`).
-- **Precondition**: All earlier 13-phase reshuffles done.
-- **Postcondition**: Sibling count above trunk >= sibling count below
-  trunk (where movable), inside bbox.
-- **Invariants preserved**: Trunk station Y. Sections that already
-  balance are left alone.
-- **Purity**: an in-scope reset restores every station to its frozen
-  placement-reference Y before the lift/swap loop, and the band gates /
-  feeder check read the reference, so the balance decision does not depend
-  on live geometry (#491).
-- **Related tests**: `test_section_top_band_filled`.
-- **Lifecycle:** invariant - section content is balanced around the
-  trunk (siblings above >= below, where movable) at the final boundary.
 
 ### Stage 6.12: recenter loop side stations, then settle in-row half-pitch offsets
 - **Purpose**: The last in-row placement, four movers in this order, each
@@ -1526,7 +1484,7 @@ in pipeline order.
 - **Purpose**: Give column mates that start their content at one X a
   common bbox edge on that side, so the runway between that edge and the
   shared content column is the same width in each. The X half of the same
-  levelling primitive the row top-align uses (Stages 5.3 / 6.9), narrowed:
+  levelling primitive the row top-align uses (Stage 5.3), narrowed:
   a grid row's sections share a trunk Y, so their tops are always
   comparable, whereas a grid column's sections share no trunk X, and
   levelling boxes whose content starts at different X moves an edge
@@ -1654,7 +1612,7 @@ in pipeline order.
 ### Stage 6.15a: fit bbox tops to content (grow and shrink)
 - **Purpose**: Size each bbox top to `section_y_padding` above its highest
   marker, bounded by the row above. Grows when fan re-distribution (Stages
-  4.9 / 4.10 / 6.7 / 6.11) lifted a branch above the line the bbox was sized
+  4.9 / 4.10 / 6.7) lifted a branch above the line the bbox was sized
   for, crowding the topmost marker (issue #406). Shrinks when the transient
   row-top flush left an empty band above content with nothing in it (no port
   or bypass helper); a band holding a port or bypass helper is left intact.

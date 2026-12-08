@@ -2869,13 +2869,11 @@ def _guard_no_wrapped_label_trunk_strike(
 
     A label that wraps stacks its extra lines toward a neighbouring track, so a
     label a collision push-out drove toward that track can grow across a metro
-    line its station does not carry, drawing the name through the line.  The
-    render-time lift in ``place_labels`` pulls such a label back to its
-    un-pushed anchor; this asserts the settled render leaves none striking.
+    line its station does not carry, drawing the name through the line.  This
+    asserts the settled render leaves none striking.
 
     Narrower than :func:`_guard_no_line_strikes_label`: it covers only the
-    horizontal-trunk overrun the lift resolves, reported against the unlifted
-    geometry the render-time lift then clears.
+    horizontal-trunk overrun of a wrapped label.
     """
     from nf_metro.layout.labels import (
         find_wrapped_label_trunk_strikes,
@@ -5039,9 +5037,7 @@ _PASS_C_BISECTION_ORDER: tuple[str, ...] = (
     "after Stage 6.3",
     "after Stage 6.4",
     "after Stage 6.6",
-    "after Stage 6.9",
     "after Stage 6.10",
-    "after Stage 6.11",
     "after Stage 6.12",
     "after Stage 6.12c",
     "after Stage 6.13",
