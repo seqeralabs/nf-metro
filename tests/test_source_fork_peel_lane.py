@@ -24,14 +24,19 @@ from typing import NamedTuple
 
 import networkx as nx
 import pytest
-from conftest import render_with_downgrades
+from conftest import render_with_downgrades, route_graph
 from layout_validator import _segments_cross, validate_layout
 from orientation_transform import Orientation, all_orientations, transform_source
 
+from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.geometry import lanes_run_along_y, segment_intersects_bbox
 from nf_metro.layout.ordering import _claimed_peel_lane, _seat_contender
 from nf_metro.layout.phases._common import _station_marker_bbox
 from nf_metro.layout.routing import compute_station_offsets
+from nf_metro.layout.routing.invariants import (
+    BypassClause,
+    check_bypass_is_one_whole_lane_detour,
+)
 from nf_metro.parser import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph, is_bypass_v
 from nf_metro.render.validate import drawn_segments, parse_route_polylines
@@ -668,3 +673,26 @@ def test_contender_edge_shapes_render(shape: str, orientation: Orientation) -> N
     if spec.no_crossings:
         crossings = _ink_crossings(svg)
         assert not crossings, f"lines cross: {crossings}"
+
+
+def test_a_source_seats_off_a_neighbour_forks_peel_lane() -> None:
+    """A source sharing a column with a fork seats clear of the fork's peel lane.
+
+    Seated on the claimed lane, the lines the source and the fork's branch feed
+    run through the markers of stations on the trunk they do not stop at.
+    """
+    path = (
+        Path(__file__).parent
+        / "fixtures"
+        / "regressions"
+        / "source_seat_off_foreign_peel_lane.mmd"
+    )
+    graph = parse_metro_mermaid(path.read_text())
+    compute_layout(graph)
+    routes, offsets = route_graph(graph)
+    strikes = {
+        (v.line_id, v.station_id)
+        for v in check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
+        if v.clause == BypassClause.MARKER_STRIKE
+    }
+    assert not strikes & {("filter", "gather"), ("trim", "fastqc")}, strikes
