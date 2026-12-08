@@ -797,8 +797,8 @@ in pipeline order.
 - **Precondition**: Section geometry final (Pass A complete).
 - **Postcondition**: Each non-fold LR/RL exit-entry pair Y sits near
   the downstream section's connected station Y.
-- **Invariants preserved**: Section bboxes (movement is bbox-bounded).
-  Real stations.
+- **Invariants preserved**: Section bboxes (movement is bbox-bounded,
+  Stage 4.6/c recompute bboxes where needed). Real stations.
 - **Related tests**: `test_no_kink_at_section_boundary`.
 - **Lifecycle:** invariant - exit/entry pairs flow to the downstream
   section (no-kink) at the final boundary (refined, not undone, by Stage
@@ -854,12 +854,24 @@ in pipeline order.
 - **Lifecycle:** invariant - the port-to-terminus clearance holds at the
   final boundary.
 
+### Stage 4.6: recompute grid-group bboxes
+- **Purpose**: Reset grid-group bboxes to symmetric `max_y_pad`
+  padding around final non-port station Y range, then expand for any
+  ports outside.
+- **Helper**: `_recompute_grid_group_bboxes` (`phases/row_align.py`).
+- **Precondition**: Port Ys final (Stage 4.5).
+- **Postcondition**: Each grid-group section bbox snugly bounds its
+  content with consistent top/bottom padding.
+- **Invariants preserved**: Station and port Ys.
+- **Lifecycle:** transient - the snug grid-group bbox is superseded by
+  the final bbox sizing in Stage 6.13 (bottom) and Stage 6.15a (top).
+
 ### Stage 4.7: re-run top-align
 - **Purpose**: Re-flush row tops after Stage 4.5 expanded bboxes via
   `_expand_bbox_for_y` (the same row-top alignment Stage 3.4 applies to
   the rows it pushes, here run over every row).
 - **Helper**: `_top_align_row_sections` (`phases/row_align.py`).
-- **Precondition**: Stage 4.5 complete.
+- **Precondition**: Stages 4.5 / 4.6 complete.
 - **Postcondition**: Same-row contiguous-column sections share
   `bbox_y` (station/port Ys shift by the same delta).
 - **Invariants preserved**: Relative station-to-section position inside

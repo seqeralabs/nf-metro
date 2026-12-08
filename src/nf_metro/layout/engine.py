@@ -183,6 +183,7 @@ from nf_metro.layout.phases.row_align import (
     _align_row_y_grids,
     _compact_row_content_to_bbox_top,
     _distribute_stacked_rows_in_rowspan_band,
+    _recompute_grid_group_bboxes,
     _reserve_side_entry_carrier_clearance,
     _top_align_packed_row_bboxes,
     _top_align_row_bboxes_only,
@@ -1746,6 +1747,14 @@ def _compute_section_layout(
     # stations in their section so file icons don't overlap routed lines.
     _space_ports_from_termini(graph, y_spacing)
     _snap(graph, "4.5")
+
+    # Stage 4.6: Recompute bboxes for grid-aligned sections.  Earlier
+    # stages (3.2, 3.4, 4.5) may have expanded bboxes for temporary port
+    # positions that were later corrected (e.g. Stage 4.1 pulls ports
+    # back toward downstream stations).  Recompute with symmetric
+    # padding around the final non-port station range.
+    _recompute_grid_group_bboxes(graph)
+    _snap(graph, "4.6")
 
     # Stage 4.7: Re-run top-align after Stage 4.5 may have shifted
     # individual section bbox_y values (via _expand_bbox_for_y) so

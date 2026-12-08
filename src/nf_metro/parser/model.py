@@ -35,6 +35,7 @@ class RowGridInfo(TypedDict):
     section_ids: list[str]
     slot_count: int
     slot_spacing: float
+    max_y_pad: float
 
 
 class LayoutGeometryWarning(UserWarning):

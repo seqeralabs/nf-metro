@@ -140,7 +140,7 @@ Consolidate the inter-section trunk Y across each row, then redistribute fan-out
 - **Stages 4.2 to 4.4**: Snap port pairs to grid-group and sole-layer station Ys so port-to-station connections are horizontal.
 - **Stage 4.5**: Keep ports at least `y_spacing` from terminus stations so file icons do not overlap routed lines.
   This may expand bboxes.
-- **Stage 4.7**: Re-run row top-align after the Stage 4.5 expansions.
+- **Stages 4.6 to 4.7**: Recompute grid-group bboxes, then re-run row top-align after the Stage 4.5 expansions.
 - **Stage 4.8**: Align trunk Ys across same-row sections.
   Shifts shallower sections' content down so the inter-section bundle passes through at a single Y per row, then restores carrier-owned exits to their internal row while leaving downstream entries on their consumer row.
   Any level change therefore happens in the inter-section corridor.

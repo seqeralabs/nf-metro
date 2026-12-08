@@ -449,6 +449,7 @@ def _align_row_y_grids(
             "section_ids": list(sec_ids),
             "slot_count": grid_slots,
             "slot_spacing": effective_y_spacing,
+            "max_y_pad": max_y_pad,
         }
 
         for sec_id in sec_ids:
@@ -463,6 +464,49 @@ def _align_row_y_grids(
             )
 
     graph._row_y_grid_info = grid_info
+
+
+def _recompute_grid_group_bboxes(graph: MetroGraph) -> None:
+    """Recompute bboxes for sections in grid groups after port finalisation.
+
+    Earlier phases may temporarily expand bboxes for port positions that
+    are later corrected.  This step resets each grid-group section's bbox
+    to symmetric ``max_y_pad`` padding around the final non-port station
+    Y range, then expands for any ports that fall outside.
+    """
+    grid_info = graph._row_y_grid_info
+    for _row, info in grid_info.items():
+        max_y_pad = info["max_y_pad"]
+        for sec_id in info["section_ids"]:
+            section = graph.sections.get(sec_id)
+            if not section:
+                continue
+            non_port_ys = [
+                graph.stations[sid].y
+                for sid in section.station_ids
+                if sid in graph.stations and not graph.stations[sid].is_port
+            ]
+            if not non_port_ys:
+                continue
+            min_y = min(non_port_ys)
+            max_y = max(non_port_ys)
+            section.bbox_y = min_y - max_y_pad
+            section.bbox_h = (max_y - min_y) + max_y_pad * 2
+            # Expand for ports that landed outside the symmetric bbox.
+            # Use bare containment (no extra padding) to avoid
+            # inflating the bbox asymmetrically for off-grid ports.
+            top = section.bbox_y
+            bot = section.bbox_y + section.bbox_h
+            for sid in section.station_ids:
+                st = graph.stations.get(sid)
+                if st and st.is_port:
+                    if st.y < top:
+                        section.bbox_h += top - st.y
+                        section.bbox_y = st.y
+                    elif st.y > bot:
+                        section.bbox_h = st.y - section.bbox_y
+                    top = section.bbox_y
+                    bot = section.bbox_y + section.bbox_h
 
 
 def _top_align_row_sections(graph: MetroGraph, rows: set[int] | None = None) -> None:
