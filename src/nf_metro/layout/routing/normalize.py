@@ -5910,14 +5910,10 @@ def _restack_htrunk(
     """Move one horizontal trunk to *new_y* and resize its two flanking corners.
 
     Shifts both trunk endpoints (which share Y) to *new_y*; the flanking
-    vertical legs stretch to meet them.  At each end, the same-end corners of
-    *band* (each trunk paired with its seated Y) whose legs leave to the same
-    side are grouped along the trunk, splitting wherever adjacent corners lie
-    more than *reach* apart, so every trunk of a group sees the same group.
-    The group's track nearest that side is the innermost and takes
-    *base_radius*; every other track adds its distance from it, so the corners
-    stay concentric through a dip and a step alike and a corner turning alone
-    keeps the base radius.
+    vertical legs stretch to meet them.  At each end, the same-side corners of
+    *band* (each trunk paired with its seated Y) chained within *reach* along
+    the trunk form a group; its innermost track takes *base_radius* and the
+    others add their distance from it, keeping the arcs concentric.
     """
     rp = t.route
     pts = rp.points
@@ -5945,17 +5941,16 @@ def _corner_group_ys(
     corners: list[tuple[float, float]], own: tuple[float, float], reach: float
 ) -> list[float]:
     """Seated Ys of the run of *corners* holding *own*, X gaps within *reach*."""
-    ordered = sorted(corners)
-    i = ordered.index(own)
-    lo = hi = i
-    while lo > 0 and ordered[lo][0] - ordered[lo - 1][0] <= reach + COORD_TOLERANCE:
-        lo -= 1
-    while (
-        hi + 1 < len(ordered)
-        and ordered[hi + 1][0] - ordered[hi][0] <= reach + COORD_TOLERANCE
-    ):
-        hi += 1
-    return [y for _x, y in ordered[lo : hi + 1]]
+    run: list[tuple[float, float]] = []
+    holds_own = False
+    for corner in sorted(corners):
+        if run and corner[0] - run[-1][0] > reach + COORD_TOLERANCE:
+            if holds_own:
+                break
+            run = []
+        run.append(corner)
+        holds_own = holds_own or corner == own
+    return [y for _x, y in run]
 
 
 def _join_fanout_upstream_tails(routes: list[RoutedPath], ctx: _RoutingCtx) -> None:

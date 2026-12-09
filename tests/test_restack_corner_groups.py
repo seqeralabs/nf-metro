@@ -1,11 +1,4 @@
-"""Restacked trunks that turn together share one concentric corner.
-
-:func:`_restack_htrunk` sizes each corner of a restacked horizontal trunk from
-the band's other corners turning the same way near it.  Corners whose spacing
-along the trunk chains within the reach form one group, and every trunk of a
-group sizes its corner from the same innermost track, so the group's arcs keep
-one centre even when its two outermost corners lie further apart than the reach.
-"""
+"""Restacked trunks whose corners chain within the reach share one concentric corner."""
 
 from __future__ import annotations
 
@@ -31,22 +24,25 @@ def _trunk(x: float) -> SimpleNamespace:
     return SimpleNamespace(route=route, idx=1)
 
 
-def test_chained_corners_size_from_one_innermost_track() -> None:
-    xs = (0.0, 4.0, 11.0)
-    trunks = [_trunk(x) for x in xs]
-    seated = [(t, 100.0 + 5.0 * i) for i, t in enumerate(trunks)]
+def _restack_all(xs: tuple[float, ...]) -> list[tuple[SimpleNamespace, float]]:
+    """Seat a trunk per start-corner X one step deeper each and restack them all."""
+    seated = [(_trunk(x), 100.0 + 5.0 * i) for i, x in enumerate(xs)]
     for t, y in seated:
         _restack_htrunk(t, y, BASE_RADIUS, seated, REACH)
+    return seated
+
+
+def test_chained_corners_size_from_one_innermost_track() -> None:
+    # Gaps of 4 and 7 each chain within REACH, though 0 to 11 exceeds it.
+    xs = (0.0, 4.0, 11.0)
+    seated = _restack_all(xs)
     centres = {t.route.curve_radii[0] - y for t, y in seated}
     assert len(centres) == 1, f"start corners are not concentric: {centres}"
 
 
 def test_corners_beyond_the_reach_turn_alone() -> None:
-    trunks = [_trunk(0.0), _trunk(4.0 + REACH + 1.0)]
-    seated = [(t, 100.0 + 5.0 * i) for i, t in enumerate(trunks)]
-    for t, y in seated:
-        _restack_htrunk(t, y, BASE_RADIUS, seated, REACH)
-    assert [t.route.curve_radii[0] for t in trunks] == [BASE_RADIUS, BASE_RADIUS]
+    seated = _restack_all((0.0, 4.0 + REACH + 1.0))
+    assert [t.route.curve_radii[0] for t, _y in seated] == [BASE_RADIUS, BASE_RADIUS]
 
 
 def test_chained_trunk_corners_render_strict() -> None:
