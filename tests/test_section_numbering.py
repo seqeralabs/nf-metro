@@ -233,35 +233,23 @@ class TestSectionNumberingOrder:
         graph = _load(name)
         assert _ordered_section_ids(graph) == expected
 
-    @pytest.mark.parametrize("prefix", ["", "%%metro line_spread: rails\n"])
+    @pytest.mark.parametrize("rail_mode", [False, True], ids=["default", "rails"])
     @pytest.mark.parametrize("number", [0, 3])
     def test_authored_number_is_reserved_while_automatic_numbers_fill_gaps(
-        self, prefix, number
+        self, rail_mode, number
     ):
-        text = (
-            "%%metro line: main | Main | #ff0000\n"
-            "graph LR\n"
-            "    subgraph first [First]\n"
-            "        a[A]\n"
-            "    end\n"
-            "    subgraph second [Second]\n"
-            f"        %%metro number: {number}\n"
-            "        b[B]\n"
-            "    end\n"
-            "    subgraph third [Third]\n"
-            "        c[C]\n"
-            "    end\n"
-            "    a -->|main| b\n"
-            "    b -->|main| c\n"
-        )
-        graph = parse_metro_mermaid(prefix + text)
+        text = (FIXTURES / "rail_section_badge_overrides.mmd").read_text()
+        text = text.replace("%%metro number: 3", f"%%metro number: {number}")
+        if not rail_mode:
+            text = text.replace("%%metro line_spread: rails\n", "")
+        graph = parse_metro_mermaid(text)
         compute_layout(graph)
         assert {sid: section.number for sid, section in graph.sections.items()} == {
-            "first": 1,
-            "second": number,
+            "first": number,
+            "second": 1,
             "third": 2,
         }
-        svg = ElementTree.fromstring(render_string(prefix + text))
+        svg = ElementTree.fromstring(render_string(text))
         badge_numbers = {
             el.get("data-section-id"): el.text
             for el in svg.iter()
@@ -270,11 +258,12 @@ class TestSectionNumberingOrder:
             and el.text
             and "nf-metro-section-label" not in (el.get("class") or "").split()
         }
-        expected_badges = {"first": "1", "third": "2"}
+        expected_badges = {"second": "1", "third": "2"}
         if number:
-            expected_badges["second"] = str(number)
+            expected_badges["first"] = str(number)
         assert badge_numbers == expected_badges
-        if prefix:
+
+        if rail_mode:
             for section in graph.sections.values():
                 section.grid_row = section.grid_col = 0
             compute_layout(graph)
