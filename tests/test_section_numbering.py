@@ -21,6 +21,20 @@ EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "examples"
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+@corpus_check(
+    sorted(
+        path
+        for root in (EXAMPLES_DIR, FIXTURES)
+        for path in root.rglob("*.mmd")
+        if "%%metro number:" in path.read_text(encoding="utf-8")
+    )
+)
+def test_layout_preserves_authored_section_numbers(mmd_path: Path) -> None:
+    for section in corpus_layout(mmd_path).sections.values():
+        if section.number_override is not None:
+            assert section.number == section.number_override, section.id
+
+
 def _load(name: str) -> MetroGraph:
     """Parse and lay out an example pipeline."""
     text = (EXAMPLES_DIR / f"{name}.mmd").read_text()
@@ -41,6 +55,16 @@ def _ordered_section_ids(graph: MetroGraph, *, row: int | None = None) -> list[s
             key=lambda section: section.number,
         )
     ]
+
+
+def _badge_texts(svg: ElementTree.Element) -> dict[str, str]:
+    return {
+        section_id: element.text or ""
+        for element in svg.iter()
+        if (section_id := element.get("data-section-id")) is not None
+        and element.tag.endswith("}text")
+        and "nf-metro-section-label" not in (element.get("class") or "").split()
+    }
 
 
 # Module-scoped fixtures to avoid redundant compute_layout calls.
@@ -218,30 +242,78 @@ class TestSectionNumberingOrder:
         graph = _load(name)
         assert _ordered_section_ids(graph) == expected
 
-    def test_authored_number_is_reserved_while_automatic_numbers_fill_gaps(self):
-        text = (
-            "%%metro line: main | Main | #ff0000\n"
-            "graph LR\n"
-            "    subgraph first [First]\n"
-            "        a[A]\n"
-            "    end\n"
-            "    subgraph second [Second]\n"
-            "        %%metro number: 7\n"
-            "        b[B]\n"
-            "    end\n"
-            "    subgraph third [Third]\n"
-            "        c[C]\n"
-            "    end\n"
-            "    a -->|main| b\n"
-            "    b -->|main| c\n"
-        )
+    @pytest.mark.parametrize("rail_mode", [False, True], ids=["default", "rails"])
+    @pytest.mark.parametrize(
+        ("position", "number", "expected"),
+        [
+            ("first", 0, {"first": 0, "second": 1, "third": 2}),
+            ("first", 3, {"first": 3, "second": 1, "third": 2}),
+            ("second", 7, {"first": 1, "second": 7, "third": 2}),
+        ],
+    )
+    def test_authored_number_is_reserved_while_automatic_numbers_fill_gaps(
+        self, rail_mode: bool, position: str, number: int, expected: dict[str, int]
+    ) -> None:
+        text = (FIXTURES / "rail_section_badge_overrides.mmd").read_text()
+        text = text.replace("        %%metro number: 3\n", "")
+        heading = f"    subgraph {position} [{position.title()}]\n"
+        text = text.replace(heading, f"{heading}        %%metro number: {number}\n")
+        if not rail_mode:
+            text = text.replace("%%metro line_spread: rails\n", "")
         graph = parse_metro_mermaid(text)
         compute_layout(graph)
-        assert {sid: section.number for sid, section in graph.sections.items()} == {
-            "first": 1,
-            "second": 7,
-            "third": 2,
+        assert {
+            sid: section.number for sid, section in graph.sections.items()
+        } == expected
+        svg = ElementTree.fromstring(render_string(text))
+        assert _badge_texts(svg) == {
+            sid: str(value) for sid, value in expected.items() if value
         }
+
+        if rail_mode:
+            # Force a grid tie so repeat layouts must use declaration order.
+            for section in graph.sections.values():
+                section.grid_row = section.grid_col = 0
+            compute_layout(graph)
+            section_tops = [section.bbox_y for section in graph.sections.values()]
+            assert section_tops == sorted(section_tops)
+            compute_layout(graph)
+            assert [s.bbox_y for s in graph.sections.values()] == section_tops
+
+    @pytest.mark.parametrize(
+        ("override", "expected"),
+        [
+            ("", {"alpha": "1", "beta": "2", "gamma": "3"}),
+            ("        %%metro number: 2\n", {"alpha": "2", "beta": "1", "gamma": "3"}),
+        ],
+        ids=["automatic", "authored"],
+    )
+    def test_rail_badges_follow_panel_order(
+        self, override: str, expected: dict[str, str]
+    ) -> None:
+        text = f"""%%metro line: main | Main | #1f77b4
+graph LR
+    subgraph gamma [Gamma]
+        c[C]
+    end
+    subgraph alpha [Alpha]
+{override}        a[A]
+    end
+    subgraph beta [Beta]
+        b[B]
+    end
+    a -->|main| b
+    b -->|main| c
+"""
+        rail_text = "%%metro line_spread: rails\n" + text
+        rail_graph = parse_metro_mermaid(rail_text)
+        compute_layout(rail_graph)
+        rail_panels = sorted(rail_graph.sections.values(), key=lambda s: s.bbox_y)
+        assert [section.id for section in rail_panels] == ["alpha", "beta", "gamma"]
+        assert _badge_texts(ElementTree.fromstring(render_string(text))) == expected
+        assert (
+            _badge_texts(ElementTree.fromstring(render_string(rail_text))) == expected
+        )
 
     def test_fold_return_row_numbered_after_forward_row(self, rnaseq_auto):
         """RL sections after a fold should have higher numbers than all
@@ -307,20 +379,15 @@ def test_zero_section_number_overrides_never_conflict(recwarn):
 
 
 def test_number_zero_section_draws_no_badge_while_numbered_sections_do():
-    svg = render_string((FIXTURES / "section_number_zero.mmd").read_text())
-
-    circles: set[str] = set()
-    badge_text: dict[str, str] = {}
-    for element in ElementTree.fromstring(svg).iter():
-        section_id = element.get("data-section-id")
-        if section_id is None:
-            continue
-        tag = element.tag.rsplit("}", 1)[-1]
-        classes = (element.get("class") or "").split()
-        if tag == "circle" and "nf-metro-section-num-circle" in classes:
-            circles.add(section_id)
-        elif tag == "text" and "nf-metro-section-label" not in classes:
-            badge_text[section_id] = element.text or ""
+    svg = ElementTree.fromstring(
+        render_string((FIXTURES / "section_number_zero.mmd").read_text())
+    )
+    circles = {
+        element.get("data-section-id")
+        for element in svg.iter()
+        if element.tag.endswith("}circle")
+        and "nf-metro-section-num-circle" in (element.get("class") or "").split()
+    }
 
     assert circles == {"second", "fourth"}
-    assert badge_text == {"second": "1", "fourth": "2"}
+    assert _badge_texts(svg) == {"second": "1", "fourth": "2"}

@@ -468,6 +468,7 @@
  "tests/fixtures/rail_marker_fill.mmd": null,
  "tests/fixtures/rail_marker_subset_interchange.mmd": null,
  "tests/fixtures/rail_pitch_vs_labels.mmd": "4a2206a08f5dd819",
+ "tests/fixtures/rail_section_badge_overrides.mmd": null,
  "tests/fixtures/rail_single_line_callers.mmd": null,
  "tests/fixtures/regressions/approach_order_bottom_entry_refused.mmd": "fe72149cc862eee0",
  "tests/fixtures/regressions/approach_order_carry_crossing.mmd": "179cfed9356510db",
