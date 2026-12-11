@@ -497,3 +497,77 @@ class TestTBConsumerEntryClearance:
         assert g.stations["picard"].y > carrier_y + 1.0, (
             f"picard y={g.stations['picard'].y} not below carrier y={carrier_y}"
         )
+
+    def test_same_row_bottom_entry_regression_keeps_carrier_row(self):
+        text = (
+            Path(__file__).resolve().parent
+            / "fixtures"
+            / "regressions"
+            / "approach_order_bottom_entry_refused.mmd"
+        ).read_text()
+        g = parse_metro_mermaid(text)
+        compute_layout(g)
+        assert g._carrier_clearance_shifted == {"sec4"}
+        exit_y = g.stations["sec3__exit_right"].y
+        entry_y = next(
+            g.stations[pid].y
+            for pid in g.sections["sec4"].entry_ports
+            if g.ports[pid].side.value in ("left", "right")
+        )
+        assert abs(entry_y - exit_y) < 1.0, f"entry y={entry_y} off exit y={exit_y}"
+
+
+def _cross_row_side_entry(direction: str, feeder_cell: str, consumer_cell: str):
+    return (
+        "%%metro line: l1 | Green | #3cb44b\n"
+        f"%%metro grid: mid | {feeder_cell}\n"
+        f"%%metro grid: dst | {consumer_cell}\n"
+        "graph LR\n"
+        "    subgraph mid [Merge]\n"
+        "        %%metro exit: right | l1\n"
+        "        m2[m2]\n"
+        "        m3[m3]\n"
+        "        m2 -->|l1| m3\n"
+        "    end\n"
+        "    subgraph dst [Count]\n"
+        f"        %%metro direction: {direction}\n"
+        "        %%metro entry: left | l1\n"
+        "        stats[stats]\n"
+        "    end\n"
+        "    m3 -->|l1| stats\n"
+    )
+
+
+class TestCrossRowSideEntryNoCarrierClearance:
+    """A side-entered vertical consumer on a different grid row from its
+    feeder cannot put its entry port on the feeder's carrier row, so the
+    carrier-row clearance must not stretch it toward that row."""
+
+    @pytest.mark.parametrize(
+        ("direction", "feeder_cell", "consumer_cell"),
+        [
+            ("BT", "1,0", "0,1"),
+            ("TB", "1,1", "0,0"),
+        ],
+        ids=["bt_below_feeder", "tb_above_feeder"],
+    )
+    def test_consumer_keeps_its_own_row_band(
+        self, direction, feeder_cell, consumer_cell
+    ):
+        g = parse_metro_mermaid(
+            _cross_row_side_entry(direction, feeder_cell, consumer_cell)
+        )
+        compute_layout(g, validate=True)
+        assert "dst" not in g._carrier_clearance_shifted
+        mid, dst = g.sections["mid"], g.sections["dst"]
+        if dst.grid_row > mid.grid_row:
+            assert dst.bbox_y >= mid.bbox_y + mid.bbox_h, (
+                f"dst top {dst.bbox_y} rises into feeder row ending at "
+                f"{mid.bbox_y + mid.bbox_h}"
+            )
+        else:
+            assert dst.bbox_y + dst.bbox_h <= mid.bbox_y, (
+                f"dst bottom {dst.bbox_y + dst.bbox_h} sinks into feeder row "
+                f"starting at {mid.bbox_y}"
+            )
+        assert dst.bbox_h < 220, f"dst height {dst.bbox_h} stretched"

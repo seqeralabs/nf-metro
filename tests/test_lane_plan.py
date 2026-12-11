@@ -11,7 +11,8 @@ rotated or reflected record; no seam changes a bundle's order, outside the
 listed seams where a straight-seam entry reverses one, or steps a line that
 crosses it straight; the planner's seam lanes are the track plan's, outside a
 listed entry; and a line born on an exit's level run leaves the exit on its
-consumers' side.
+consumers' side, or, heading with its bundle for one entry, on the side it
+turns off that entry to.
 """
 
 from __future__ import annotations
@@ -41,7 +42,11 @@ import nf_metro.layout.port_order_plan as port_order_plan_module
 from nf_metro.api import render_string
 from nf_metro.layout import engine as engine_module
 from nf_metro.layout import fan_ordering
-from nf_metro.layout.constants import SAME_Y_TOLERANCE, graph_offset_step
+from nf_metro.layout.constants import (
+    SAME_COORD_TOLERANCE,
+    SAME_Y_TOLERANCE,
+    graph_offset_step,
+)
 from nf_metro.layout.geometry import (
     packed_section_visual_rank,
     perpendicular_port_sides,
@@ -92,6 +97,8 @@ ROTATION_FIXTURES = [
     TOPOLOGIES / "disconnected_components_fold.mmd",
     TOPOLOGIES / "entry_cohort_interleaved_fixed_lane.mmd",
     TOPOLOGIES / "junction_entry_lane_step.mmd",
+    TOPOLOGIES / "born_line_turns_off_first_perp_entry.mmd",
+    TOPOLOGIES / "born_line_level_past_departing_bundle.mmd",
     TOPOLOGIES / "lr_perp_top_exit_perp_entry_diverging.mmd",
     TOPOLOGIES / "right_entry_wrap_bundle.mmd",
     TOPOLOGIES / "tb_right_entry_stack.mmd",
@@ -820,6 +827,155 @@ def _a_born_line_leaves_on_its_consumers_side(path: Path) -> None:
     assert wrong == []
 
 
+_UNDECIDED = "undecided"
+
+
+def _turn_off(
+    graph: MetroGraph, entry_id: str, line_id: str
+) -> tuple[float, int] | str | None:
+    """Where *line_id*, walked from *entry_id* one in-section edge at a time,
+    first steps off the line through the port along its travel: how far along
+    that travel it turns (at the consumer it turns into from a perpendicular
+    entry, else at the last node on that line), and to which side (``+1`` the
+    traveller's right).  A line ending on that line turns off level, side
+    ``0``, at the node it ends at.  ``None`` where it never steps off and
+    leaves the section; ``_UNDECIDED`` where it forks first, or turns off a
+    perpendicular entry at a consumer level with the port."""
+    port = graph.ports[entry_id]
+    vx, vy = direction_vector(port_travel(port))
+    here = graph.stations[entry_id]
+    node, seen = entry_id, set()
+    while node not in seen:
+        seen.add(node)
+        onward = [e.target for e in graph.edges_from(node) if e.line_id == line_id]
+        if not onward:
+            end = graph.stations[node]
+            return (end.x - here.x) * vx + (end.y - here.y) * vy, 0
+        targets = {t for t in onward if graph.stations[t].section_id == port.section_id}
+        if len(targets) != 1:
+            return None if not targets else _UNDECIDED
+        last, node = graph.stations[node], targets.pop()
+        at = graph.stations[node]
+        dx, dy = at.x - here.x, at.y - here.y
+        across = dy * vx - dx * vy
+        if abs(across) > SAME_Y_TOLERANCE:
+            turn = at if _perpendicular(graph, entry_id) else last
+            along = (turn.x - here.x) * vx + (turn.y - here.y) * vy
+            return along, 1 if across > 0 else -1
+        if _perpendicular(graph, entry_id):
+            return _UNDECIDED
+    return None
+
+
+def _side_of(mine: tuple[float, int] | None, theirs: tuple[float, int] | None) -> int:
+    """The side a line turning off at *mine* lies of one turning off at
+    *theirs* so the two do not cross: the side the nearer one turns to, a
+    line that runs on (``None``) never being nearer, so two turning to
+    opposite sides give *mine*'s own side whichever is nearer; ``0`` where
+    the nearer one turns off level (it ends there), neither turns to a side,
+    or they turn off level with each other."""
+    if mine is None and theirs is None:
+        return 0
+    if mine is None:
+        assert theirs is not None
+        return -theirs[1]
+    if theirs is None:
+        return mine[1]
+    (at, side), (their_at, their_side) = mine, theirs
+    if abs(at - their_at) <= SAME_COORD_TOLERANCE:
+        return 0
+    return side if at < their_at else -their_side
+
+
+def _feeding_nodes(graph: MetroGraph, entry_id: str) -> set[str]:
+    """The non-junction nodes feeding *entry_id*, read back through
+    junctions."""
+    found: set[str] = set()
+    seen: set[str] = set()
+    frontier = [e.source for e in graph.edges_to(entry_id)]
+    while frontier:
+        node = frontier.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        if node in graph.junction_ids:
+            frontier.extend(e.source for e in graph.edges_to(node))
+        else:
+            found.add(node)
+    return found
+
+
+def _born_turn_sides(
+    graph: MetroGraph, plan: LanePlan
+) -> tuple[int, list[tuple[str, str, int]]]:
+    """Per born line leaving a flow-side exit beside lines that entered its
+    section and no other line, all of them heading for one entry and nothing
+    else, the exit alone feeding it: where the entry's turn-offs give it one
+    side of every such line, whether the exit's order (read across its
+    travel) puts it there.  The count of sides held, and those not."""
+    orders = plan.port_orders.orders
+    checked, wrong = 0, []
+    for section_id, section in sorted(graph.sections.items()):
+        entered = {
+            lid
+            for port_id in section.entry_ports
+            if port_id in graph.ports
+            for lid in graph.station_lines(port_id)
+        }
+        for exit_id in sorted(section.exit_ports):
+            if exit_id not in graph.ports or _perpendicular(graph, exit_id):
+                continue
+            lines = orders[exit_id].lines
+            if lines is None:
+                continue
+            kept = [m for m in lines if m in entered]
+            run = _level_run(graph, section_id, exit_id)
+            for born in lines:
+                if (
+                    born in entered
+                    or not kept
+                    or set(lines) != {born, *kept}
+                    or not _born_on(graph, run, born)
+                ):
+                    continue
+                ends = {frozenset(_reached(graph, exit_id, m)) for m in (born, *kept)}
+                if len(ends) != 1 or len(end := ends.pop()) != 1:
+                    continue
+                (entry_id,) = end
+                if (
+                    entry_id not in graph.ports
+                    or not graph.ports[entry_id].is_entry
+                    or _feeding_nodes(graph, entry_id) != {exit_id}
+                ):
+                    continue
+                found = {m: _turn_off(graph, entry_id, m) for m in (born, *kept)}
+                off = {m: v for m, v in found.items() if not isinstance(v, str)}
+                if len(off) < len(found):
+                    continue
+                sides = {_side_of(off[born], off[m]) for m in kept}
+                if len(sides) != 1 or 0 in sides:
+                    continue
+                side = sides.pop()
+                checked += 1
+                at = lines.index(born)
+                places = [lines.index(m) for m in kept]
+                if (side > 0 and at < max(places)) or (side < 0 and at > min(places)):
+                    wrong.append((exit_id, born, side))
+    return checked, wrong
+
+
+def _a_born_line_takes_the_side_it_turns_off_to(path: Path) -> None:
+    """A line born on an exit's level run, leaving it beside lines that
+    entered the section for one entry they all reach, leaves the exit on the
+    side of them it turns off the entry's travel to, where it turns off
+    nearer than they do or they run on, and on the other side where they
+    turn off nearer: so it crosses none of them where they part."""
+    graph = _laid_out(path).graph
+    if graph is None or graph._lane_plan is None:
+        return
+    assert _born_turn_sides(graph, graph._lane_plan)[1] == []
+
+
 def _origin(graph: MetroGraph, node: str, line_id: str) -> str:
     seen: set[str] = set()
     while node in graph.junction_ids and node not in seen:
@@ -1273,6 +1429,8 @@ ORDER_TURN_EXCEPTIONS = frozenset(
     {
         ("approach_order_multi_line_feeder", "r270"),
         ("born_exit_tied_heads_fan_order", "r180"),
+        ("born_line_level_past_departing_bundle", "r180"),
+        ("born_line_turns_off_first_perp_entry", "r180"),
         ("bottom_entry_two_feeders_own_lanes", "r180"),
         ("departure_order_carry_replay", "r90"),
         ("lr_perp_top_exit_perp_entry_diverging", "r180"),
@@ -1457,6 +1615,257 @@ def test_lane_turn_exceptions_are_live(stem: str, turn_name: str) -> None:
         and turned[key].side != flip * approach.side
         for key, approach in read.items()
     )
+
+
+BORN_TURN_FIXTURES = [
+    *(
+        TOPOLOGIES / f"born_line_{stem}.mmd"
+        for stem in (
+            "turns_off_first_perp_entry",
+            "turns_off_first_perp_entry_declared_last",
+            "level_past_departing_bundle",
+            "steps_off_level_bundle_declared_last",
+        )
+    ),
+    FIXTURES / "regressions" / "born_line_runs_on_level_fed_from_below.mmd",
+]
+
+
+@pytest.mark.parametrize(
+    ("path", "turn"),
+    [(p, t) for p in BORN_TURN_FIXTURES for t in [None, *TURNS]],
+    ids=lambda v: v.stem if isinstance(v, Path) else getattr(v, "name", "r0"),
+)
+def test_a_born_line_takes_the_side_it_turns_off_to(
+    path: Path, turn: _Turn | None
+) -> None:
+    """A born line heading with the bundle it leaves its section beside for
+    one entry takes the side of it that the entry's turn-offs give it, in
+    every turn and reflection of the placement: through a perpendicular entry
+    the line turning off first lies on the turn's side, through a flow-side
+    one a line running on level lies away from the bundle stepping off, and
+    a line stepping off lies on its side of a bundle running on.  Fed from
+    below, Merge's entry is no straight seam, so the section order alone
+    decides it."""
+    graph = _laid_out(path).graph
+    assert graph is not None
+    if turn is not None:
+        graph = _turned(graph, turn)
+    checked, wrong = _born_turn_sides(graph, _plan(graph))
+    assert checked == 1
+    assert wrong == []
+
+
+def _assert_turn_offs_decide_nothing(
+    graph: MetroGraph, turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """*graph*, in *turn*, plans as if no turn-off gave a born line a side."""
+    if turn is not None:
+        graph = _turned(graph, turn)
+    planned = _plan(graph).port_orders.orders
+    monkeypatch.setattr(_TRACKS, "_turn_side", lambda *_args: 0)
+    assert _plan(graph).port_orders.orders == planned
+
+
+def _laid_out_text(text: str) -> MetroGraph:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = parse_metro_mermaid(text)
+        engine_module.compute_layout(graph)
+    return graph
+
+
+_ENTRY_FED_TWICE = """\
+%%metro line: l0 | Red | #e6194b
+%%metro line: l1 | Green | #3cb44b
+%%metro line: l2 | Blue | #4363d8
+%%metro line: l3 | Orange | #f58231
+%%metro grid: src | 0,0
+%%metro grid: mid | 1,0
+%%metro grid: dst | 0,1
+
+graph LR
+    subgraph src [Source]
+        a[a]
+    end
+    subgraph side [Side]
+        b[b]
+    end
+    subgraph mid [Merge]
+        %%metro exit: right | l0, l1, l2
+        m2[m2]
+        m3[m3]
+        m2 -->|l0,l1,l2| m3
+    end
+    subgraph dst [Count]
+        %%metro direction: BT
+        %%metro entry: left | l0, l1, l2, l3
+        stats[stats]
+        bam[bam]
+        stats -->|l1,l2| bam
+    end
+    a -->|l1,l2| m2
+    m3 -->|l0| bam
+    m3 -->|l1,l2| stats
+    b -->|l3| bam
+"""
+
+_BORN_LINES_SHARE_AN_EXIT = """\
+%%metro line: l0 | Red | #e6194b
+%%metro line: l1 | Green | #3cb44b
+%%metro line: l2 | Blue | #4363d8
+%%metro line: l3 | Orange | #f58231
+%%metro line: l4 | Purple | #911eb4
+
+graph LR
+    subgraph src [Source]
+        a[a]
+    end
+    subgraph mid [Merge]
+        m0[m0]
+        m1[m1]
+        m3[m3]
+        m4[m4]
+        m0 -->|l4| m1
+        m1 -->|l1| m3
+        m1 -->|l3| m4
+    end
+    subgraph dst [Count]
+        %%metro entry: bottom | l0, l2, l4
+        d0[d0]
+        d2[d2]
+        d3[d3]
+        d4[d4]
+        d0 -->|l2| d2
+        d3 -->|l2| d4
+    end
+    a -->|l4| m0
+    m4 -->|l0| d4
+    m4 -->|l2| d0
+    m4 -->|l4| d2
+"""
+
+_PAIRINGS_DISAGREE = """\
+%%metro line: l0 | Red | #e6194b
+%%metro line: l1 | Green | #3cb44b
+%%metro line: l2 | Blue | #4363d8
+%%metro line: l3 | Orange | #f58231
+%%metro grid: src | 0,0
+%%metro grid: mid | 1,0
+%%metro grid: dst | 1,1
+
+graph LR
+    subgraph src [Source]
+        a[a]
+    end
+    subgraph mid [Merge]
+        %%metro exit: right | l0, l1, l2, l3
+        m2[m2]
+        m3[m3]
+        m2 -->|l0,l1,l2,l3| m3
+    end
+    subgraph dst [Count]
+        %%metro entry: left | l0, l1, l2, l3
+        stats[stats]
+        qc[qc]
+        bam[bam]
+        stats -->|l0,l1,l2| qc
+        qc -->|l1,l2| bam
+    end
+    a -->|l1,l2,l3| m2
+    m3 -->|l3| bam
+    m3 -->|l0,l1,l2| stats
+"""
+
+
+@pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
+def test_turn_offs_give_no_side_at_an_entry_another_bundle_feeds(
+    turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A born line heading with its bundle for one entry that a second bundle
+    also feeds takes no side from where it turns off that entry: the entry
+    merges the two bundles, so the side it lies of its own bundle there says
+    nothing of the side it lies of the other's.  The plan is the one the
+    turn-offs never decide."""
+    _assert_turn_offs_decide_nothing(
+        _laid_out_text(_ENTRY_FED_TWICE), turn, monkeypatch
+    )
+
+
+@pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
+def test_turn_offs_give_no_side_at_an_exit_two_born_lines_share(
+    turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two born lines leaving one exit with the bundle they are born beside,
+    all heading for one entry, take no side of it from where they turn off
+    that entry: each takes its own side of the bundle, so the turn-offs of a
+    part of the exit's lines say nothing of where the whole bundle turns
+    off.  The plan is the one the turn-offs never decide."""
+    _assert_turn_offs_decide_nothing(
+        _laid_out_text(_BORN_LINES_SHARE_AN_EXIT), turn, monkeypatch
+    )
+
+
+@pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
+def test_turn_offs_give_no_side_of_lines_turning_off_where_it_ends(
+    turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A born line heading with its bundle for one entry, ending on the
+    entry's level at the station where the bundle steps off it, takes no
+    side of the bundle from where they turn off: the bundle leaves it there
+    to either side without crossing it.  The plan is the one the turn-offs
+    never decide."""
+    path = FIXTURES / "regressions" / "born_line_ends_where_bundle_turns_off.mmd"
+    graph = _laid_out(path).graph
+    assert graph is not None
+    _assert_turn_offs_decide_nothing(graph, turn, monkeypatch)
+
+
+@pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
+def test_turn_offs_give_no_side_where_pairings_disagree(
+    turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A born line ending where two of its bundle step off, after a third
+    steps off at the entry, pairs away from the third and to no side of the
+    other two: the pairings disagree, so it takes no side.  The plan is the
+    one the turn-offs never decide."""
+    _assert_turn_offs_decide_nothing(
+        _laid_out_text(_PAIRINGS_DISAGREE), turn, monkeypatch
+    )
+
+
+@pytest.mark.parametrize(
+    ("mine", "theirs", "side"),
+    [
+        ((50.0, 1), (120.0, 1), 1),
+        ((120.0, 1), (50.0, 1), -1),
+        ((50.0, 1), (float("inf"), 0), 1),
+        ((float("inf"), 0), (50.0, -1), 1),
+        ((50.0, 0), (120.0, 1), 0),
+        ((120.0, 0), (50.0, 1), -1),
+        ((50.0, 1), (50.0, 1), 0),
+        ((50.0, 1), (120.0, -1), 1),
+        ((120.0, 1), (50.0, -1), 1),
+    ],
+    ids=[
+        "nearer",
+        "farther",
+        "other_runs_on",
+        "runs_on",
+        "ends_nearer",
+        "ends_farther",
+        "level",
+        "opposite_nearer",
+        "opposite_farther",
+    ],
+)
+def test_a_pairing_of_turn_offs_gives_the_side_that_crosses_neither(
+    mine: tuple[float, int], theirs: tuple[float, int], side: int
+) -> None:
+    """The side a line turning off at *mine* takes of one turning off at
+    *theirs*: the nearer one's turn, a line ending nearer giving none, and
+    its own turn either way where the two turn to opposite sides."""
+    assert lane_plan_module._turn_order(mine, theirs) == side
 
 
 def test_rotation_fixtures_cover_every_rule() -> None:
@@ -1687,6 +2096,7 @@ _TRACKS = lane_plan_module._Tracks
 BORN_AND_SEAM_SPIES = [
     (_TRACKS, "_born_order", "born placed", lambda v, _s, _sec, o, _b: v != list(o)),
     (_TRACKS, "_joined_side", "joined side", lambda v, *_a: v != 0),
+    (_TRACKS, "_turn_side", "turn side", lambda v, *_a: v != 0),
     (_TRACKS, "_peel_chains", "peel chain", lambda v, *_a: bool(v)),
     (
         _TRACKS,
@@ -2397,6 +2807,7 @@ RECORD_PROPERTIES: list[Callable[[Path], None]] = [
     _a_straight_seam_keeps_its_lines_level,
     _the_seam_lanes_are_the_track_lanes,
     _a_born_line_leaves_on_its_consumers_side,
+    _a_born_line_takes_the_side_it_turns_off_to,
     _a_perpendicular_port_carries_its_column,
     _a_multi_consumer_perpendicular_entry_keeps_each_turn_side,
     _a_bypass_parting_at_its_entry_lies_outermost,
