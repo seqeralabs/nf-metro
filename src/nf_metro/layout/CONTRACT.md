@@ -651,9 +651,8 @@ in pipeline order.
   predecessor routes. A secondary cross-row route may rejoin a section already
   numbered on a dominant row. Authored numbers are preserved (an authored 0 stays 0, meaning
   no badge), and automatic sections take the lowest unused positive numbers.
-  Whole-graph rail mode uses the same allocation in declaration order when
-  the graph includes an authored number. Tied rail grid cells also follow
-  declaration order in that case.
+  Whole-graph rail mode allocates badges in panel order (grid row, then grid
+  column, then declaration order), with authored numbers reserved as above.
 - **Invariants preserved**: Section IDs, station coords, bboxes,
   edges. Pure metadata pass.
 - **Related tests**: `tests/test_section_numbering.py`.

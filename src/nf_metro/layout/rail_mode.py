@@ -212,33 +212,24 @@ def compute_rail_layout(
     Writes ``x``/``y`` onto every station, ``rail_top_y``/``rail_bottom_y``
     onto multi-line stations, port/junction Ys onto their connecting rail,
     and section bboxes.  Sections stack top-to-bottom in grid-row order
-    (then by grid-col, then by section number) so the result is a vertically
-    stacked set of parallel-rail panels. With authored badge overrides, tied
-    grid cells use declaration order and badges are allocated in that order.
+    (then by grid column and declaration order). Badges are allocated in
+    that same order, with authored overrides reserved.
     """
     if section_x_padding is None:
         section_x_padding = active_metrics().section_x_padding
     if section_y_padding is None:
         section_y_padding = active_metrics().section_y_padding
-    # Sort sections into a stable top-to-bottom reading order.  When the
-    # auto-layout / explicit grid set grid_row, honour it. Use declaration order
-    # directly when badges are overridden so repeated layouts keep the same ties.
-    has_badge_overrides = any(
-        section.number_override is not None for section in graph.sections.values()
-    )
-    sections = [
-        s for s in graph.sections.values() if not s.is_implicit or s.station_ids
-    ]
-    ordered = sorted(
-        sections,
+    declaration_index = {sid: i for i, sid in enumerate(graph.sections)}
+    sections = sorted(
+        graph.sections.values(),
         key=lambda s: (
             s.grid_row if s.grid_row >= 0 else 0,
             s.grid_col if s.grid_col >= 0 else 0,
-            0 if has_badge_overrides else s.number,
+            declaration_index[s.id],
         ),
     )
-    if has_badge_overrides:
-        _assign_section_badge_numbers(graph.sections.values())
+    _assign_section_badge_numbers(sections)
+    ordered = [s for s in sections if not s.is_implicit or s.station_ids]
 
     # Per-section rail Y maps, keyed by section id then line id.
     rail_y: dict[str, dict[str, float]] = {}
