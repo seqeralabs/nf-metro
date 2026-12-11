@@ -906,12 +906,10 @@ def _born_turn_sides(
     graph: MetroGraph, plan: LanePlan
 ) -> tuple[int, list[tuple[str, str, int]]]:
     """Per born line leaving a flow-side exit beside lines that entered its
-    section, all of them heading for one entry and nothing else, the exit
-    alone feeding it: where the entry's turn-offs give it one side of every
-    such line, whether the exit's order (read across its travel) puts it
-    there; and of two born lines given one such side, whether the exit puts
-    each on the side of the other their turn-offs give.  The count of
-    sides held, and those not."""
+    section and no other line, all of them heading for one entry and nothing
+    else, the exit alone feeding it: where the entry's turn-offs give it one
+    side of every such line, whether the exit's order (read across its
+    travel) puts it there.  The count of sides held, and those not."""
     orders = plan.port_orders.orders
     checked, wrong = 0, []
     for section_id, section in sorted(graph.sections.items()):
@@ -929,9 +927,13 @@ def _born_turn_sides(
                 continue
             kept = [m for m in lines if m in entered]
             run = _level_run(graph, section_id, exit_id)
-            held: dict[str, tuple[int, tuple[float, int] | None]] = {}
             for born in lines:
-                if born in entered or not kept or not _born_on(graph, run, born):
+                if (
+                    born in entered
+                    or not kept
+                    or set(lines) != {born, *kept}
+                    or not _born_on(graph, run, born)
+                ):
                     continue
                 ends = {frozenset(_reached(graph, exit_id, m)) for m in (born, *kept)}
                 if len(ends) != 1 or len(end := ends.pop()) != 1:
@@ -951,20 +953,11 @@ def _born_turn_sides(
                 if len(sides) != 1 or 0 in sides:
                     continue
                 side = sides.pop()
-                held[born] = (side, off[born])
                 checked += 1
                 at = lines.index(born)
                 places = [lines.index(m) for m in kept]
                 if (side > 0 and at < max(places)) or (side < 0 and at > min(places)):
                     wrong.append((exit_id, born, side))
-            for a, (side, mine) in held.items():
-                for b, (other, theirs) in held.items():
-                    pair = _side_of(mine, theirs)
-                    if a >= b or other != side or not pair:
-                        continue
-                    checked += 1
-                    if (lines.index(a) > lines.index(b)) != (pair > 0):
-                        wrong.append((exit_id, a, pair))
     return checked, wrong
 
 
@@ -1656,25 +1649,6 @@ def test_a_born_line_takes_the_side_it_turns_off_to(
 
 
 @pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
-def test_born_lines_leaving_one_exit_take_their_turn_off_order(
-    turn: _Turn | None,
-) -> None:
-    """Two born lines heading with the bundle they leave their section beside
-    for one entry, both turning off it before the bundle does, leave the exit
-    in the order of their own turn-offs, the first to turn off outermost: so
-    neither crosses the other where it turns off."""
-    graph = _laid_out(
-        FIXTURES / "regressions" / "born_lines_turn_off_in_order.mmd"
-    ).graph
-    assert graph is not None
-    if turn is not None:
-        graph = _turned(graph, turn)
-    checked, wrong = _born_turn_sides(graph, _plan(graph))
-    assert checked == 3
-    assert wrong == []
-
-
-@pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
 def test_turn_offs_give_no_side_at_an_entry_another_bundle_feeds(
     turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1684,6 +1658,24 @@ def test_turn_offs_give_no_side_at_an_entry_another_bundle_feeds(
     nothing of the side it lies of the other's.  The plan is the one the
     turn-offs never decide."""
     graph = _laid_out(FIXTURES / "regressions" / "born_line_entry_fed_twice.mmd").graph
+    assert graph is not None
+    if turn is not None:
+        graph = _turned(graph, turn)
+    planned = _plan(graph).port_orders.orders
+    monkeypatch.setattr(_TRACKS, "_turn_side", lambda *_args: 0)
+    assert _plan(graph).port_orders.orders == planned
+
+
+@pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
+def test_turn_offs_give_no_side_at_an_exit_two_born_lines_share(
+    turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two born lines leaving one exit with the bundle they are born beside,
+    all heading for one entry, take no side of it from where they turn off
+    that entry: each takes its own side of the bundle, so the turn-offs of a
+    part of the exit's lines say nothing of where the whole bundle turns
+    off.  The plan is the one the turn-offs never decide."""
+    graph = _laid_out(FIXTURES / "regressions" / "born_lines_share_an_exit.mmd").graph
     assert graph is not None
     if turn is not None:
         graph = _turned(graph, turn)
