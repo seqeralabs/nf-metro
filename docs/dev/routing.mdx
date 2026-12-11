@@ -152,6 +152,11 @@ Handedness-aware offset propagation at each corner preserves bundle ordering acr
 The base radius belongs to the render, not the engine: `active_curve_radius()` in `layout/pass_metrics.py` reads it from the metrics the map was laid out with (a theme's `curve_radius_ratio` times its line width, or 10 px unset, either scaled by `stroke_scale`), and every clearance that exists to make room for a corner (inter-row and bypass clearance, merge margins, minimum gaps and straights) has an accessor there derived from it.
 A routing entry point binds the radius of the graph it routes, so a caller outside the layout pass routes at the radius the graph was laid out with.
 The runtime guard `check_bundle_order_preserved`, in `routing/invariants.py`, catches any regression where a line crosses over its bundle-mates.
+A bundle leaving a LEFT or RIGHT exit of a section whose lanes run along Y takes its corridor rank from those lines' station offsets at the exit, so the corridor index `compute_bundle_info` hands the inter-section handlers matches the lane order the lane plan fixed there.
+A junction fan that leaves its column sideways and passes a stacked same-side wrap in that column (a RIGHT exit dropping into a RIGHT entry below, or a LEFT exit's serpentine into a LEFT entry below) turns on a column one offset step outside the wrap's outermost lane, so the fan nests around the wrap instead of sharing its lanes or crossing its lead-out and lead-in.
+The wrap's lanes are read from where the wrap itself is placed, before any branch is emitted.
+A fan passes a wrap when the span between the wrap's ports meets the span from the fan's source to its branch targets, measured on the placed stations: a column stacks its own sections, so grid rows in different columns need not share a height.
+Leaving leftward into lower RIGHT entries, every line descending from the fan's source drops on that one column, so the branches step down as one bundle in their exit order.
 
 Immediately before emission, the exit-turn planner removes slots for lines that do not leave a supported exit group.
 It owns the exit port, any divergence and compatible continuation stations across the source seam.

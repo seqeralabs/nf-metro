@@ -462,7 +462,7 @@ def _build_routing_context(
     # Bundle assignments and bypass gap indices
     line_priority = {lid: i for i, lid in enumerate(graph.lines.keys())}
     bundle_info = compute_bundle_info(
-        graph, junction_ids, line_priority, bottom_exit_junctions
+        graph, junction_ids, line_priority, bottom_exit_junctions, station_offsets
     )
     all_exclude = merge.skip_edges | merge.index_exclude
     bypass_gap_idx = _compute_bypass_gap_indices(

@@ -1,0 +1,84 @@
+%%metro title: Fuzz 8402303
+%%metro style: nfcore
+%%metro line: l0 | Bam_Merge | #e6194b
+%%metro line: l1 | Count_Align | #3cb44b
+%%metro line: l2 | Bam_Bam_Polish | #4363d8
+%%metro line: l3 | Assemble_Index | #f58231
+%%metro grid: sec0 | 0,0
+%%metro grid: sec1 | 3,0
+%%metro grid: sec2 | 2,0
+%%metro grid: sec3 | 1,0
+%%metro grid: sec4 | 3,1
+%%metro grid: sec5 | 2,1
+
+graph LR
+    subgraph sec0 [Cluster 0]
+        s0n0[assemble_index]
+        s0n1[qc_dedup]
+        s0n2[index_bin_export]
+        s0n3[count]
+        s0n0 -->|l1| s0n3
+        s0n0 -->|l2| s0n1
+        s0n1 -->|l2| s0n3
+        s0n0 -->|l3| s0n2
+        s0n2 -->|l3| s0n3
+    end
+    subgraph sec1 [Bin_Dedup 1]
+        %%metro direction: RL
+        s1n0[assemble_call]
+        s1n1[qc]
+        s1n2[fastqc_merge]
+        s1n3[normalize]
+        s1n0 -->|l2,l3| s1n1
+        s1n1 -->|l2| s1n2
+        s1n2 -->|l2| s1n3
+    end
+    subgraph sec2 [Bin 2]
+        %%metro direction: RL
+        s2n0[index_sort_summarise]
+        s2n1[classify]
+        s2n2[normalize_bin]
+        s2n3[export]
+        s2n0 -->|l2| s2n1
+        s2n1 -->|l2| s2n2
+        s2n2 -->|l2| s2n3
+    end
+    subgraph sec3 [Bam 3]
+        %%metro entry: bottom | l0
+        %%metro entry: top | l2
+        s3n0[summarise]
+        s3n1[fastqc_merge]
+        s3n0 -->|l0,l2| s3n1
+    end
+    subgraph sec4 [Index_Export 4]
+        %%metro direction: RL
+        s4n0[annotate]
+        s4n1[classify_filter_dedup]
+        s4n2[align_annotate]
+        s4n3[merge]
+        s4n4[summarise_polish]
+        s4n1 -->|l0| s4n3
+        s4n3 -->|l0| s4n4
+        s4n0 -->|l1| s4n1
+        s4n0 -->|l2| s4n2
+        s4n2 -->|l2| s4n3
+    end
+    subgraph sec5 [Fastqc 5]
+        %%metro direction: RL
+        %%metro entry: bottom | l0, l1, l2
+        s5n0[quant]
+        s5n1[bam]
+        s5n2[stats_index]
+        s5n0 -->|l0| s5n2
+        s5n0 -->|l1| s5n1
+        s5n1 -->|l1,l2| s5n2
+    end
+    s2n3 -->|l0,l2| s3n0
+    s3n1 -->|l0| s4n1
+    s4n4 -->|l0| s5n0
+    s0n3 -->|l1| s4n0
+    s4n1 -->|l1| s5n0
+    s0n3 -->|l2,l3| s1n0
+    s1n3 -->|l2| s2n0
+    s3n1 -->|l2| s4n0
+    s1n3 -->|l2| s5n1
