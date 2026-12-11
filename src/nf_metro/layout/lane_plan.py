@@ -122,17 +122,27 @@ entry's own when it states a side across a parallel travel.  Where no
 consumer separates them, the born line lies on the side it joins its
 consumer entries from (level from the exit, else each other source's side in
 the entry's travel), when all its sides lie at or past all of theirs and
-differ.  The born lines of an exit opening one divergence fan take the fan's
-peel order, read in the section flow's frame; two or more other born lines
-leaving one exit take the order of the sides they head for where their
-bundle first parts, followed through sections each of them enters and leaves
-by single ports, unless one line forking right past that exit has sides
-straddling another's; of lines heading for one side, the one whose consumer
-lies further behind that exit turns further round and lies further to that
-side.  Lines tied on both that head for one flow-side entry where a fan plan's
-carrier gives each a slot take the order of those slots, read across the
-exit's lanes; a tie no carrier orders keeps the section order.  A line's
-*section slot* is one past the highest slot
+differ; else, where it and they head for one entry and nothing else, on the
+side it *turns off* that entry's travel to, as the bundle keeps its sides from
+the exit to the entry.  A line turns off a perpendicular entry where it turns
+into its consumer, toward that turn, and a flow-side entry where it first
+leaves the port's lane coordinate, toward that side; one running on level
+turns off nowhere.  It lies on the side it turns to where it turns off nearer
+than every one of them or they all run on, and away from theirs where they all
+turn off nearer or it runs on; on neither where they lie on both sides of it,
+two turn to opposite sides or level, or a turn-off is unknown (it forks,
+reaches a consumer level with a perpendicular entry, or a perpendicular exit
+first).  With no side it keeps its place in the order.  The born lines of an
+exit opening one divergence fan take the fan's peel order, read in the section
+flow's frame; two or more other born lines leaving one exit take the order of
+the sides they head for where their bundle first parts, followed through
+sections each of them enters and leaves by single ports, unless one line
+forking right past that exit has sides straddling another's; of lines heading
+for one side, the one whose consumer lies further behind that exit turns
+further round and lies further to that side.  Lines tied on both that head for
+one flow-side entry where a fan plan's carrier gives each a slot take the
+order of those slots, read across the exit's lanes; a tie no carrier orders
+keeps the section order.  A line's *section slot* is one past the highest slot
 of an earlier line it coexists with in the section.
 
 **Run order.**  The run's lines sort by their arrival key: zero for a line
@@ -222,12 +232,15 @@ leaves the run's coordinate; at a flow-side exit, its nearest consumer's side,
 a consumer level with the exit no side).  Where it or one of them forks
 right past an exit, within the exit's first grid step, it heads for every
 branch's side and lies past them only when all its sides lie at or past all
-of each one's and differ.  With no side, a line joining the run from an
-in-section source on one side takes that side of the fixed lines at the
+of each one's and differ.  Where it and all of them head for one side
+through one flow-side exit, it lies on the side it turns off the entry
+beyond, as in the section order.  With no side, a line joining the run from
+an in-section source on one side takes that side of the fixed lines at the
 station it joins.  It then takes the first lane, past those lines on that
 side (below them, a lane left for each later line placed below the same
-lines), else up from the lowest fixed lane, that no line it coexists with
-holds, stepping away from a breeze to the first free lane clear of it.
+lines), else, with no side at all, up from the lowest fixed lane, that no
+line it coexists with holds, stepping away from a breeze to the first free
+lane clear of it.
 
 Two lines *coexist* on a run when the flow spans of their connected pieces
 overlap; touching at one coordinate is a hand-over when one terminates
@@ -595,6 +608,9 @@ class _Reach(NamedTuple):
 
 
 _Mates = tuple[str, ...]
+_TurnOff = tuple[float, int]
+"""Where a line turns off an entry's travel: how far along it, and the side
+across it (``+1`` the traveller's right)."""
 
 
 class _Rider(NamedTuple):
@@ -756,25 +772,17 @@ class _Tracks:
         that lies, at the port, on the turn's side of lines turning the same
         way into a nearer one: it crosses them where they turn."""
         graph = self.graph
-        port = graph.stations[port_id]
-        travel = port_travel(graph.ports[port_id])
-        (vx, vy), sign = direction_vector(travel), right_normal_axis_sign(travel)
-
-        def along(turn: ConsumerTurn) -> float:
-            at = graph.stations[turn.consumer_id]
-            return (at.x - port.x) * vx + (at.y - port.y) * vy
-
+        reach = {t.consumer_id: self._turn_reach(port_id, t) for t in consumers}
         for far in consumers:
             if far.turn is None:
                 continue
-            tx, ty = direction_vector(far.turn)
-            side = sign * (tx if vx == 0 else ty)
+            far_along, side = reach[far.consumer_id]
             for lid in far.lines:
                 crossed = sorted(
                     other
                     for near in consumers
                     if near.turn is far.turn
-                    and along(near) < along(far) - SAME_COORD_TOLERANCE
+                    and reach[near.consumer_id][0] < far_along - SAME_COORD_TOLERANCE
                     for other in near.lines
                     if side * (own[lid] - own[other]) > 0
                 )
@@ -788,6 +796,46 @@ class _Tracks:
                             turn=far.consumer_id,
                         )
                     )
+
+    def _along_travel(self, port_id: str, node: str) -> float:
+        """How far *node* lies from *port_id* along the port's travel."""
+        graph = self.graph
+        port, at = graph.stations[port_id], graph.stations[node]
+        vx, vy = direction_vector(port_travel(graph.ports[port_id]))
+        return (at.x - port.x) * vx + (at.y - port.y) * vy
+
+    def _turn_reach(self, port_id: str, turn: ConsumerTurn) -> _TurnOff:
+        """Where *turn*'s lines turn off perpendicular entry *port_id*'s
+        travel: how far along it its consumer lies, and the side across it
+        they turn to (``+1`` the traveller's right, ``0`` for a consumer level
+        with the port)."""
+        travel = port_travel(self.graph.ports[port_id])
+        along = self._along_travel(port_id, turn.consumer_id)
+        if turn.turn is None:
+            return along, 0
+        (vx, _vy), (tx, ty) = direction_vector(travel), direction_vector(turn.turn)
+        return along, right_normal_axis_sign(travel) * (tx if vx == 0 else ty)
+
+    def _turn_off(self, entry_id: str, lid: str) -> _TurnOff | None:
+        """Where *lid* first turns off entry *entry_id*'s travel inside its
+        section (see :meth:`_turn_reach`); ``(inf, 0)`` where it runs on
+        level, ``None`` where that is unknown: it forks, turns into a
+        consumer level with a perpendicular entry, or leaves by a
+        perpendicular exit first."""
+        if self.perpendicular(entry_id):
+            turns = [t for t in self.turns.get(entry_id, ()) if lid in t.lines]
+            if len(turns) != 1 or turns[0].turn is None:
+                return None
+            return self._turn_reach(entry_id, turns[0])
+        sid = self.graph.ports[entry_id].section_id
+        found = self._leaving(lid, entry_id, sid, self.lateral(entry_id, sid))
+        if found is None:
+            return None
+        node, offset = found
+        if not offset:
+            return float("inf"), 0
+        side = _sign(offset) * self.senses[entry_id]
+        return self._along_travel(entry_id, node), side
 
     def _drops(
         self, port_id: str, lid: str, across: Mapping[str, Mapping[str, int]]
@@ -1285,15 +1333,48 @@ class _Tracks:
 
     def _joined_side(self, exit_id: str, lid: str, kept: Sequence[str]) -> int:
         """The side, across *exit_id*'s travel, *lid* takes of *kept* by the
-        sides each also joins its consumers from; ``0`` when that gives none."""
+        sides each also joins its consumers from, else by the side it turns
+        off the entry they reach (:meth:`_turn_side`); ``0`` when that gives
+        none."""
         mine = self._join_sides(exit_id, lid)
         theirs = [self._join_sides(exit_id, m) for m in kept]
         known = [t for t in theirs if t is not None]
-        if mine is None or len(known) < len(theirs):
+        if (
+            mine is not None
+            and len(known) == len(theirs)
+            and (len(mine) >= 2 or any(len(t) >= 2 for t in known))
+            and (side := _past(mine, known))
+        ):
+            return side
+        return self._turn_side(exit_id, lid, kept)
+
+    def _turn_side(self, exit_id: str, lid: str, mates: Sequence[str]) -> int:
+        """The side, across *exit_id*'s travel, *lid* takes of *mates* where
+        they all leave it for one entry and nothing else, so it crosses none
+        of them where they turn off the entry's travel (a bundle keeps its
+        sides from the exit to the entry): the side it turns to where it
+        turns off nearer than every mate, or runs on where they turn off, and
+        the side away from theirs where every mate turns off nearer or runs
+        on where it turns off.  ``0`` where the mates lie on both sides of
+        it, any two turn to opposite sides or turn off level, or any turn-off
+        is unknown (:meth:`_turn_off`)."""
+        graph = self.graph
+        ends = {tuple(_consumers(self.builder, exit_id, m)) for m in (lid, *mates)}
+        if len(ends) != 1 or len(end := ends.pop()) != 1:
             return 0
-        if len(mine) < 2 and all(len(t) < 2 for t in known):
+        port = graph.ports.get(end[0])
+        if port is None or not port.is_entry:
             return 0
-        return _past(mine, known)
+        mine = self._turn_off(end[0], lid)
+        if mine is None:
+            return 0
+        sides = set()
+        for m in mates:
+            theirs = self._turn_off(end[0], m)
+            if theirs is None:
+                return 0
+            sides.add(_turn_order(mine, theirs))
+        return sides.pop() if len(sides) == 1 else 0
 
     def _join_sides(self, exit_id: str, lid: str) -> set[int] | None:
         """The sides, across *exit_id*'s travel, *lid* joins its consumer
@@ -2936,7 +3017,11 @@ class _Tracks:
             return 1, mates
         if all(_sign(heading) < other for other in theirs):
             return -1, mates
-        return 0, ()
+        found = self._departure(lid, start, run)
+        if found is None or found[1] is None or set(theirs) != {_sign(heading)}:
+            return 0, ()
+        side = self._turn_side(found[1], lid, mates) * self.senses[found[1]]
+        return side, (mates if side else ())
 
     def _fork_side(
         self, run: _Run, lid: str, start: str, mates: _Mates
@@ -2972,25 +3057,44 @@ class _Tracks:
         coordinate, or the flow-side exit it reaches on that coordinate;
         ``None`` where it forks, leaves the section or reaches a perpendicular
         exit first."""
+        found = self._leaving(lid, node, run.sec.id, run.lateral)
+        if found is None:
+            return None
+        end, offset = found
+        if offset:
+            return offset, None
+        port = self.graph.ports.get(end)
+        return (0.0, end) if port is not None and not port.is_entry else None
+
+    def _leaving(
+        self, lid: str, node: str, sid: str, lateral: float
+    ) -> tuple[str, float] | None:
+        """Walking *lid* downstream from *node* one edge at a time inside
+        section *sid*: the node where it first leaves lane coordinate
+        *lateral*, with its lane offset there, else the flow-side exit it
+        reaches or the node it ends at on that coordinate, with offset ``0``;
+        ``None`` where it forks, leaves the section or reaches a
+        perpendicular exit first."""
         graph = self.graph
-        sid = run.sec.id
         seen: set[str] = set()
         while node not in seen:
             seen.add(node)
             targets = sorted(
                 {e.target for e in graph.edges_from(node) if e.line_id == lid}
             )
+            if not targets:
+                return node, 0.0
             if len(targets) != 1:
                 return None
             node = targets[0]
             if graph.stations[node].section_id != sid:
                 return None
-            offset = self.lateral(node, sid) - run.lateral
+            offset = self.lateral(node, sid) - lateral
             if abs(offset) > SAME_Y_TOLERANCE:
-                return offset * self.frames(sid).secondary_sign, None
+                return node, offset * self.frames(sid).secondary_sign
             port = graph.ports.get(node)
             if port is not None and not port.is_entry:
-                return None if self.perpendicular(node) else (0.0, node)
+                return None if self.perpendicular(node) else (node, 0.0)
         return None
 
     def _heading(self, lid: str, node: str, run: _Run) -> float | None:
@@ -3265,6 +3369,17 @@ def _past(mine: set[int], theirs: Sequence[set[int]]) -> int:
     if all(max(mine) <= min(t) and mine != t for t in theirs):
         return -1
     return 0
+
+
+def _turn_order(mine: _TurnOff, theirs: _TurnOff) -> int:
+    """The side a line turning off at *mine* lies of one turning off at
+    *theirs* so the two do not cross: the nearer turn-off's side, which a
+    line running on (side ``0``) never has; ``0`` where both run on, they
+    turn to opposite sides, or turn off level."""
+    (a, s), (b, t) = mine, theirs
+    if s == t == 0 or (s and t and s != t) or abs(a - b) <= SAME_COORD_TOLERANCE:
+        return 0
+    return s if a < b else -t
 
 
 def _closest(laterals: Iterable[float]) -> float:

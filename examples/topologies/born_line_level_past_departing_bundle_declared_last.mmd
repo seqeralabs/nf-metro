@@ -1,0 +1,29 @@
+%%metro title: Born Line Runs On Level, Declared Last
+%%metro line: l1 | Green | #3cb44b
+%%metro line: l2 | Blue | #4363d8
+%%metro line: l0 | Red | #e6194b
+%%metro grid: src | 0,0
+%%metro grid: mid | 1,0
+%%metro grid: dst | 2,0
+
+graph LR
+    subgraph src [Source]
+        a[a]
+    end
+    subgraph mid [Merge]
+        %%metro exit: right | l0, l1, l2
+        m2[m2]
+        m3[m3]
+        m2 -->|l0,l1,l2| m3
+    end
+    subgraph dst [Count]
+        %%metro entry: left | l0, l1, l2
+        stats[stats]
+        qc[qc]
+        bam[bam]
+        stats -->|l1,l2| qc
+        qc -->|l1,l2| bam
+    end
+    a -->|l1,l2| m2
+    m3 -->|l0| bam
+    m3 -->|l1,l2| stats

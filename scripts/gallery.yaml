@@ -857,6 +857,36 @@ gallery:
       The prelude remains part of the same atomic update even though its source section sits
       outside the horizontal frame.
 
+  - id: born_line_turns_off_first_perp_entry
+    source_dir: examples/topologies
+    category: Multi-line Bundles
+    description:
+      Red is born in Merge and leaves beside Green and Blue for Count's perpendicular left entry.
+      Red turns off first, into `bam`, so it takes the turn's side of the bundle from Merge's exit
+      onward and the lines carrying on to `stats` cross nothing.
+
+  - id: born_line_turns_off_first_perp_entry_declared_last
+    source_dir: examples/topologies
+    category: Multi-line Bundles
+    description:
+      The same map with Red declared last, which places `bam` farther along the entry than
+      `stats`. Red turns off last, so it keeps the side away from the turn.
+
+  - id: born_line_level_past_departing_bundle
+    source_dir: examples/topologies
+    category: Multi-line Bundles
+    description:
+      Red is born in Merge and runs level through Count to `bam`, while Green and Blue step down to
+      `stats` and `qc` and climb back. Red leaves Merge on the side away from the row they step to,
+      so neither crosses it.
+
+  - id: born_line_level_past_departing_bundle_declared_last
+    source_dir: examples/topologies
+    category: Multi-line Bundles
+    description:
+      The same map with Red declared last, which places the row Green and Blue step to above Count's
+      entry. Red keeps the lower side.
+
   # ── TB / BT Sections ───────────────────────────────────────────────────────
   - id: bt_chain
     source_dir: examples/topologies
