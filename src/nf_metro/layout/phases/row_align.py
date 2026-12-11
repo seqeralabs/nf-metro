@@ -46,6 +46,7 @@ from nf_metro.layout.phases.single_section import (
     _terminus_y_overhang,
 )
 from nf_metro.layout.route_topology import divergence_junction_sources
+from nf_metro.layout.section_placement import _rows_overlap
 from nf_metro.parser.model import (
     MetroGraph,
     PortSide,
@@ -1136,8 +1137,15 @@ def _reserve_side_entry_carrier_clearance(graph: MetroGraph, y_spacing: float) -
         consumer = _perp_entered_consumer(graph, pid, junction_ids)
         # A fold consumer spans several rows and takes each feeder on its own
         # row, so its first station never shares a single carrier row -- leave
-        # its row-spanning geometry to the fold path.
-        if consumer is None or consumer.grid_row_span != 1 or consumer.id in shifted:
+        # its row-spanning geometry to the fold path.  A consumer on a grid row
+        # the feeder does not occupy takes the carrier through an inter-row
+        # riser, so its entry port can never sit on the carrier row.
+        if (
+            consumer is None
+            or consumer.grid_row_span != 1
+            or consumer.id in shifted
+            or not _rows_overlap(consumer, section)
+        ):
             continue
         internal_ys = _internal_station_ys(graph, consumer)
         if not internal_ys:
