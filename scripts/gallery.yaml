@@ -2757,6 +2757,7 @@ render_only:
     - regressions/born_exit_tied_heads_fan_order
     - regressions/born_lines_share_an_exit
     - regressions/born_line_entry_fed_twice
+    - regressions/born_line_ends_where_bundle_turns_off
     - curve_invariant_repros/stacked_wrap_fan_nesting
     - curve_invariant_repros/stacked_serpentine_fan_nesting
     - curve_invariant_repros/stacked_wrap_fan_outside_reach

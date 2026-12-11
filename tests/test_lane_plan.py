@@ -837,21 +837,21 @@ def _turn_off(
     first steps off the line through the port along its travel: how far along
     that travel it turns (at the consumer it turns into from a perpendicular
     entry, else at the last node on that line), and to which side (``+1`` the
-    traveller's right).  ``None`` where it never steps off; ``_UNDECIDED``
-    where it forks first, or turns off a perpendicular entry at a consumer
-    level with the port."""
+    traveller's right).  A line ending on that line turns off level, side
+    ``0``, at the node it ends at.  ``None`` where it never steps off and
+    leaves the section; ``_UNDECIDED`` where it forks first, or turns off a
+    perpendicular entry at a consumer level with the port."""
     port = graph.ports[entry_id]
     vx, vy = direction_vector(port_travel(port))
     here = graph.stations[entry_id]
     node, seen = entry_id, set()
     while node not in seen:
         seen.add(node)
-        targets = {
-            e.target
-            for e in graph.edges_from(node)
-            if e.line_id == line_id
-            and graph.stations[e.target].section_id == port.section_id
-        }
+        onward = [e.target for e in graph.edges_from(node) if e.line_id == line_id]
+        if not onward:
+            end = graph.stations[node]
+            return (end.x - here.x) * vx + (end.y - here.y) * vy, 0
+        targets = {t for t in onward if graph.stations[t].section_id == port.section_id}
         if len(targets) != 1:
             return None if not targets else _UNDECIDED
         last, node = graph.stations[node], targets.pop()
@@ -869,9 +869,10 @@ def _turn_off(
 
 def _side_of(mine: tuple[float, int] | None, theirs: tuple[float, int] | None) -> int:
     """The side a line turning off at *mine* lies of one turning off at
-    *theirs* so the two do not cross: a line turning off nearer, or where the
-    other runs on, lies on the side it turns to; ``0`` where both run on,
-    they turn to opposite sides, or turn off level with each other."""
+    *theirs* so the two do not cross: the side the nearer one turns to, a
+    line that runs on (``None``) never being nearer; ``0`` where the nearer
+    one turns off level (it ends there), neither turns to a side, they turn
+    to opposite sides, or turn off level with each other."""
     if mine is None and theirs is None:
         return 0
     if mine is None:
@@ -879,9 +880,12 @@ def _side_of(mine: tuple[float, int] | None, theirs: tuple[float, int] | None) -
         return -theirs[1]
     if theirs is None:
         return mine[1]
-    if mine[1] != theirs[1] or abs(mine[0] - theirs[0]) <= SAME_COORD_TOLERANCE:
+    (at, side), (their_at, their_side) = mine, theirs
+    if side and their_side and side != their_side:
         return 0
-    return mine[1] if mine[0] < theirs[0] else -mine[1]
+    if abs(at - their_at) <= SAME_COORD_TOLERANCE:
+        return 0
+    return side if at < their_at else -their_side
 
 
 def _feeding_nodes(graph: MetroGraph, entry_id: str) -> set[str]:
@@ -1648,6 +1652,20 @@ def test_a_born_line_takes_the_side_it_turns_off_to(
     assert wrong == []
 
 
+def _assert_turn_offs_decide_nothing(
+    stem: str, turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression map *stem*, in *turn*, plans as if no turn-off gave a born
+    line a side."""
+    graph = _laid_out(FIXTURES / "regressions" / f"{stem}.mmd").graph
+    assert graph is not None
+    if turn is not None:
+        graph = _turned(graph, turn)
+    planned = _plan(graph).port_orders.orders
+    monkeypatch.setattr(_TRACKS, "_turn_side", lambda *_args: 0)
+    assert _plan(graph).port_orders.orders == planned
+
+
 @pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
 def test_turn_offs_give_no_side_at_an_entry_another_bundle_feeds(
     turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
@@ -1657,13 +1675,7 @@ def test_turn_offs_give_no_side_at_an_entry_another_bundle_feeds(
     merges the two bundles, so the side it lies of its own bundle there says
     nothing of the side it lies of the other's.  The plan is the one the
     turn-offs never decide."""
-    graph = _laid_out(FIXTURES / "regressions" / "born_line_entry_fed_twice.mmd").graph
-    assert graph is not None
-    if turn is not None:
-        graph = _turned(graph, turn)
-    planned = _plan(graph).port_orders.orders
-    monkeypatch.setattr(_TRACKS, "_turn_side", lambda *_args: 0)
-    assert _plan(graph).port_orders.orders == planned
+    _assert_turn_offs_decide_nothing("born_line_entry_fed_twice", turn, monkeypatch)
 
 
 @pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
@@ -1675,13 +1687,21 @@ def test_turn_offs_give_no_side_at_an_exit_two_born_lines_share(
     that entry: each takes its own side of the bundle, so the turn-offs of a
     part of the exit's lines say nothing of where the whole bundle turns
     off.  The plan is the one the turn-offs never decide."""
-    graph = _laid_out(FIXTURES / "regressions" / "born_lines_share_an_exit.mmd").graph
-    assert graph is not None
-    if turn is not None:
-        graph = _turned(graph, turn)
-    planned = _plan(graph).port_orders.orders
-    monkeypatch.setattr(_TRACKS, "_turn_side", lambda *_args: 0)
-    assert _plan(graph).port_orders.orders == planned
+    _assert_turn_offs_decide_nothing("born_lines_share_an_exit", turn, monkeypatch)
+
+
+@pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
+def test_turn_offs_give_no_side_of_lines_turning_off_where_it_ends(
+    turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A born line heading with its bundle for one entry, ending on the
+    entry's level at the station where the bundle steps off it, takes no
+    side of the bundle from where they turn off: the bundle leaves it there
+    to either side without crossing it.  The plan is the one the turn-offs
+    never decide."""
+    _assert_turn_offs_decide_nothing(
+        "born_line_ends_where_bundle_turns_off", turn, monkeypatch
+    )
 
 
 def test_rotation_fixtures_cover_every_rule() -> None:
