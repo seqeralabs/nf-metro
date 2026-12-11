@@ -20,7 +20,6 @@ strict and untouched by the fan.
 
 from __future__ import annotations
 
-import warnings
 from pathlib import Path
 
 import pytest
@@ -30,6 +29,8 @@ from nf_metro.layout.engine import compute_layout
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.render.svg import build_observed_render_plan
 from nf_metro.themes import resolve_theme
+
+pytestmark = pytest.mark.filterwarnings("ignore")
 
 REPROS = Path(__file__).parent / "fixtures" / "curve_invariant_repros"
 WRAP_LOCKS = Path(__file__).parent / "data" / "stacked_wrap_fan"
@@ -114,10 +115,8 @@ def _routes_from(
     text: str, fan_source: str, wrap: tuple[str, str]
 ) -> tuple[list[tuple[str, tuple[Point, ...]]], list[tuple[str, tuple[Point, ...]]]]:
     render_string(text)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        graph = prepare_graph(text, source_dir=str(REPROS))
-        plan = build_observed_render_plan(graph, resolve_theme(graph)).plan
+    graph = prepare_graph(text, source_dir=str(REPROS))
+    plan = build_observed_render_plan(graph, resolve_theme(graph)).plan
     fans, wraps = [], []
     for route, points in zip(plan.routes, plan.route_polylines):
         if route.edge.source == fan_source:
@@ -155,17 +154,14 @@ def test_left_fan_clears_the_serpentine_as_one_unit() -> None:
     assert not crossed, f"fan branches meet one another: {crossed}"
 
 
-def _validates(text: str) -> None:
-    graph = parse_metro_mermaid(text)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        compute_layout(graph, validate=True)
+def _assert_layout_validates(text: str) -> None:
+    compute_layout(parse_metro_mermaid(text), validate=True)
 
 
 @pytest.mark.parametrize("swapped", [False, True], ids=["declared", "swapped"])
 def test_fan_past_the_stacked_wrap_validates(swapped: bool) -> None:
     text = RIGHT_FIXTURE.read_text()
-    _validates(_declaration_swapped(text, "a", "b") if swapped else text)
+    _assert_layout_validates(_declaration_swapped(text, "a", "b") if swapped else text)
 
 
 @pytest.mark.parametrize(
@@ -175,7 +171,5 @@ def test_fan_past_a_wide_stacked_wrap_renders_strict(path: Path) -> None:
     """Each branch of the fan turns through the column outside the wrap, whichever
     handler family draws it."""
     text = path.read_text()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        render_string(text, source_dir=str(path.parent))
-    _validates(text)
+    render_string(text, source_dir=str(path.parent))
+    _assert_layout_validates(text)

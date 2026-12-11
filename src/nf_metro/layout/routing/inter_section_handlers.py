@@ -6054,7 +6054,7 @@ def _perp_entry_l_geometry(
         )
         if not straight_drop:
             riser = segment_direction((sx, sy), (sx, mid_y)) or lead
-            if _fan_split_face(ctx, src, lead) is not None:
+            if _fan_column_is_shared(ctx, src, lead):
                 # The member draws its riser off the centreline by its source
                 # offset, so the centreline sits that far back from the lane
                 # the fan's shared column gives this branch.
@@ -6588,10 +6588,11 @@ def _stacked_wrap_clearance_x(
     outside the wrap's bundle, so they neither share a lane with it nor cross
     the wrap's lead-out and lead-in runs.  A RIGHT wrap's outermost lane comes
     from its descent (:func:`_right_entry_descent_x`), a LEFT one's from the
-    column its drop stands on (:func:`_left_exit_left_entry_drop_column`).
+    column its drop stands on (:func:`_left_exit_left_entry_drop_column`).  A
+    source with no grid column stacks with no wrap.
     """
     graph = ctx.graph
-    src_col, _src_row = _gridded_cell(graph, src)
+    src_col, _src_row = _resolve_section_colrow(graph, src)
     target_ys = [
         graph.station_for_edge_target(edge).y for edge in graph.edges_from(src.id)
     ]
@@ -6696,13 +6697,13 @@ def _bypass_split_face(
 
 def _fan_column_is_shared(ctx: _RoutingCtx, src: Station, travel: Direction) -> bool:
     """Whether junction *src*'s fan turns through :func:`_fan_corner_x` rather
-    than beside its source: when it splits beside a section it goes round, or
-    when it leaves rightward past a stacked RIGHT wrap, every branch has to take
-    the one column that clears it.
+    than beside its source.
+
+    Every branch of one fan has to resolve the same column, and a stacked RIGHT
+    wrap the fan passes forces that column even where no split face does.
     """
     return _fan_split_face(ctx, src, travel) is not None or (
         travel is Direction.R
-        and _resolve_section_colrow(ctx.graph, src)[0] is not None
         and _stacked_wrap_clearance_x(ctx, src, PortSide.RIGHT) is not None
     )
 
@@ -7724,7 +7725,7 @@ def _right_entry_over_top_geometry(
     offset = next(off for _member, line_id, off in members if line_id == edge.line_id)
     lead_x = sx + ctx.curve_radius + ctx.offset_step
     fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
-    if fan is not None and _fan_split_face(ctx, src, Direction.R) is not None:
+    if fan is not None and _fan_column_is_shared(ctx, src, Direction.R):
         rise = _leg_direction((sx, mid_sy), (sx, channel_y))
         lead_x = (
             _fan_corner_x(ctx, src, fan[1], Direction.R)
