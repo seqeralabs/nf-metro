@@ -1033,12 +1033,27 @@ def _left_exit_step_offsets(
     Returns the bundle's line ids, each line's source and target station offset,
     and the descent channel X.  Each line drops at ``cx + exit_off`` -- the same
     scalar that orders the port fan -- so the westmost leg carries the topmost
-    line and the eastmost leg lands ``curve_radius`` clear of the source port.
+    line.  ``cx`` is one column for every line descending from *src*, so a
+    junction fan's branches, each routed alone, step down as one bundle: its
+    eastmost leg lands ``curve_radius`` clear of the source, or one offset step
+    outside a stacked LEFT wrap the branches pass
+    (:func:`_stacked_wrap_clearance_x`).
     """
     _members, line_ids, _edge_by_line = gather_member_edges(graph, edge)
     exit_offs = {lid: _get_offset(ctx, edge.source, lid) for lid in line_ids}
     entry_offs = {lid: _get_offset(ctx, edge.target, lid) for lid in line_ids}
-    cx = src.x - ctx.curve_radius - max(exit_offs.values())
+    fan_max = max(
+        (
+            _get_offset(ctx, src.id, branch.line_id)
+            for branch in graph.edges_from(src.id)
+            if graph.station_for_edge_target(branch).y > src.y
+        ),
+        default=max(exit_offs.values()),
+    )
+    cx = src.x - ctx.curve_radius - fan_max
+    wrap_clear = _stacked_wrap_clearance_x(ctx, src, PortSide.LEFT)
+    if wrap_clear is not None:
+        cx = min(cx, wrap_clear - fan_max)
     return line_ids, exit_offs, entry_offs, cx
 
 
@@ -4662,7 +4677,7 @@ def _l_shape_fan_source_turn(
     turn_direction = vertical_direction(ty - sy)
     _rank, size = fan
     half_width = (size - 1) * ctx.offset_step / 2
-    if _fan_split_face(ctx, src, run_direction) is not None:
+    if _fan_column_is_shared(ctx, src, run_direction):
         axis_x = _fan_corner_x(ctx, src, size, run_direction)
     else:
         axis_x = sx + run_direction.sign * (ctx.curve_radius + half_width)
@@ -6039,7 +6054,7 @@ def _perp_entry_l_geometry(
         )
         if not straight_drop:
             riser = segment_direction((sx, sy), (sx, mid_y)) or lead
-            if _fan_split_face(ctx, src, lead) is not None:
+            if _fan_column_is_shared(ctx, src, lead):
                 # The member draws its riser off the centreline by its source
                 # offset, so the centreline sits that far back from the lane
                 # the fan's shared column gives this branch.
@@ -6297,10 +6312,11 @@ def _bottom_entry_below_channel_y(ctx: _RoutingCtx, tgt_sec: Section) -> float:
     )
 
 
-def _left_exit_left_entry_drop_channel_x(
+def _left_exit_left_entry_drop_column(
     edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
-) -> float:
-    """The descent column a LEFT-exit-to-LEFT-entry drop finally stands on.
+) -> tuple[float, list[float]]:
+    """The descent column a LEFT-exit-to-LEFT-entry drop finally stands on, and
+    the lane each of its lines takes down it.
 
     The column is derived from the leftmost of the two boxes' left edges, which
     over-states what the corridor crossing that margin actually charges, and
@@ -6319,14 +6335,16 @@ def _left_exit_left_entry_drop_channel_x(
     channel_x = min(left_edge, src.x, tgt.x) - ctx.curve_radius - ctx.offset_step
     members, _src_center, _tgt_center = gather_tapered_bundle(ctx, edge)
     sign = right_normal_axis_sign(Direction.D if tgt.y > src.y else Direction.U)
-    return channel_x + seat_bundle_in_corridor_clearance(
+    lanes = [channel_x + offset * sign for _e, _lid, _so, offset in members]
+    seat = seat_bundle_in_corridor_clearance(
         ctx.graph,
         axis=0,
         section_ids=section_ids_of_stations(ctx.graph, src, tgt),
-        lanes=[channel_x + offset * sign for _e, _lid, _so, offset in members],
+        lanes=lanes,
         run_start=min(src.y, tgt.y),
         run_end=max(src.y, tgt.y),
     )
+    return channel_x + seat, [lane + seat for lane in lanes]
 
 
 def _route_left_exit_left_entry_drop(
@@ -6345,7 +6363,7 @@ def _route_left_exit_left_entry_drop(
     particular it never claws back across the source box to reach a target that
     sits below and to the left (a folded TB bridge feeding a convergence sink).
     """
-    channel_x = _left_exit_left_entry_drop_channel_x(edge, src, tgt, ctx)
+    channel_x, _lanes = _left_exit_left_entry_drop_column(edge, src, tgt, ctx)
 
     route = route_hvh_tapered(
         ctx, edge, src, tgt, channel_x, base_radius=ctx.curve_radius
@@ -6513,7 +6531,9 @@ def _fan_corner_x(
     identically -- and one fan's branches are claimed by different handler
     families (U-bypass, entry wrap), which is why the column is resolved here
     rather than per family.  Centred on the inter-column gap the branches
-    descend in, but never nearer the source than its own stand-off.
+    descend in, but never nearer the source than its own stand-off, and for a
+    rightward fan outside every stacked RIGHT wrap the branches pass
+    (:func:`_stacked_wrap_clearance_x`).
     """
     if facts is not None:
         ctx, src = facts.ctx, facts.src
@@ -6526,6 +6546,10 @@ def _fan_corner_x(
     if src_col is None:
         return stand_off
     rightward = horizontal is Direction.R
+    if rightward:
+        wrap_clear = _stacked_wrap_clearance_x(ctx, src, PortSide.RIGHT)
+        if wrap_clear is not None:
+            stand_off = max(stand_off, wrap_clear + (pos_n - 1) * ctx.offset_step / 2)
     src_sec = resolve_section(ctx.graph, src, prefer_upstream=False)
     slot = _gap_channel_base(
         ctx.graph,
@@ -6538,6 +6562,83 @@ def _fan_corner_x(
         split_face=_fan_split_face(ctx, src, horizontal),
     )
     return max(stand_off, slot) if rightward else min(stand_off, slot)
+
+
+def _gridded_cell(graph: MetroGraph, station: Station) -> tuple[int, int]:
+    """*station*'s grid ``(col, row)``, for a port or junction of a placed section."""
+    col, row = _resolve_section_colrow(graph, station)
+    assert col is not None and row is not None, station.id
+    return col, row
+
+
+def _stacked_wrap_clearance_x(
+    ctx: _RoutingCtx,
+    src: Station,
+    side: PortSide,
+) -> float | None:
+    """The X one offset step outside the stacked *side*-exit-to-*side*-entry
+    wraps of *src*'s column that the branches leaving *src* pass, or ``None``.
+
+    Such a wrap bows out past the column's *side* face on its own descent, on
+    the lanes nearest the boxes that branches leaving the column on that side
+    would also take.  The branches pass it when the wrap's span between its
+    ports meets the span from *src* to its branches' targets, read from the
+    placed stations: a column stacks its own sections, so grid rows in
+    different columns need not share a Y and cannot tell this.  They then nest
+    outside the wrap's bundle, so they neither share a lane with it nor cross
+    the wrap's lead-out and lead-in runs.  A RIGHT wrap's outermost lane comes
+    from its descent (:func:`_right_entry_descent_x`), a LEFT one's from the
+    column its drop stands on (:func:`_left_exit_left_entry_drop_column`).  A
+    source with no grid column stacks with no wrap.
+    """
+    graph = ctx.graph
+    src_col, _src_row = _resolve_section_colrow(graph, src)
+    target_ys = [
+        graph.station_for_edge_target(edge).y for edge in graph.edges_from(src.id)
+    ]
+    reach_lo, reach_hi = min(src.y, *target_ys), max(src.y, *target_ys)
+    step = ctx.offset_step
+    outward = 1.0 if side is PortSide.RIGHT else -1.0
+    outer: list[float] = []
+    seen: set[tuple[str, str]] = set()
+    for edge in graph.edges:
+        if (edge.source, edge.target) in seen:
+            continue
+        seen.add((edge.source, edge.target))
+        exit_port = graph.ports.get(edge.source)
+        entry_port = graph.ports.get(edge.target)
+        if (
+            exit_port is None
+            or entry_port is None
+            or exit_port.is_entry
+            or not entry_port.is_entry
+            or exit_port.side is not side
+            or entry_port.side is not side
+        ):
+            continue
+        wrap_src, wrap_tgt = graph.edge_endpoints(edge)
+        exit_col, exit_row = _gridded_cell(graph, wrap_src)
+        entry_col, entry_row = _gridded_cell(graph, wrap_tgt)
+        if (
+            exit_row == entry_row
+            or exit_col != src_col
+            or entry_col != src_col
+            or max(wrap_src.y, wrap_tgt.y) < reach_lo
+            or min(wrap_src.y, wrap_tgt.y) > reach_hi
+        ):
+            continue
+        if side is PortSide.RIGHT:
+            _i, n = ctx.bundle_info.get(
+                (edge.source, edge.target, edge.line_id), (0, 1)
+            )
+            lane = _right_entry_descent_x(ctx, wrap_tgt.x, n) + (n - 1) * step / 2
+        else:
+            _x, lanes = _left_exit_left_entry_drop_column(edge, wrap_src, wrap_tgt, ctx)
+            lane = min(lanes)
+        outer.append(outward * lane)
+    if not outer:
+        return None
+    return outward * (max(outer) + step)
 
 
 def _bypass_split_face(
@@ -6592,6 +6693,19 @@ def _bypass_split_face(
     if any(sign * (face - start) <= 0 for start in starts):
         return None
     return face
+
+
+def _fan_column_is_shared(ctx: _RoutingCtx, src: Station, travel: Direction) -> bool:
+    """Whether junction *src*'s fan turns through :func:`_fan_corner_x` rather
+    than beside its source.
+
+    Every branch of one fan has to resolve the same column, and a stacked RIGHT
+    wrap the fan passes forces that column even where no split face does.
+    """
+    return _fan_split_face(ctx, src, travel) is not None or (
+        travel is Direction.R
+        and _stacked_wrap_clearance_x(ctx, src, PortSide.RIGHT) is not None
+    )
 
 
 def _fan_split_face(ctx: _RoutingCtx, src: Station, travel: Direction) -> float | None:
@@ -7611,7 +7725,7 @@ def _right_entry_over_top_geometry(
     offset = next(off for _member, line_id, off in members if line_id == edge.line_id)
     lead_x = sx + ctx.curve_radius + ctx.offset_step
     fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
-    if fan is not None and _fan_split_face(ctx, src, Direction.R) is not None:
+    if fan is not None and _fan_column_is_shared(ctx, src, Direction.R):
         rise = _leg_direction((sx, mid_sy), (sx, channel_y))
         lead_x = (
             _fan_corner_x(ctx, src, fan[1], Direction.R)
