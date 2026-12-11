@@ -42,7 +42,6 @@ from nf_metro.layout.pass_metrics import (
 from nf_metro.layout.route_topology import (
     convergence_junction_ids,
 )
-from nf_metro.layout.routing.families import LANDING_POINT_SETTLED_LATER_FAMILY_VALUES
 from nf_metro.layout.routing.reserved_bands import (
     ReservedBand,
     ReservedBands,
@@ -1801,9 +1800,8 @@ def feasible_same_destination_approach_proposals(
         """Whether some frozen decision forbids moving this tail's riser.
 
         Held by the caller's own movable set, by an exit-turn plan that no
-        replan may disturb (on the riser, or on the leg landing at its first
-        point where the plan fixes that landing), by the route system's segment
-        ownership, by a reservation, or by the caller's own veto.
+        replan may disturb, by the route system's segment ownership, by a
+        reservation, or by the caller's own veto.
         """
         return (
             (movable_route_ids is not None and id(route) not in movable_route_ids)
@@ -1815,13 +1813,6 @@ def feasible_same_destination_approach_proposals(
                     or route.fan_route_emitter is not None
                     or segment_rank in route.route_system_owned_segment_ranks
                 )
-            )
-            or (
-                route.exit_turn_axis_id is not None
-                and route.exit_turn_segment_rank == segment_rank - 1
-                and route.exit_turn_plan_id not in replannable_exit_turn_plan_ids
-                and route.exit_turn_family_id
-                not in LANDING_POINT_SETTLED_LATER_FAMILY_VALUES
             )
             or route_system_owns_segment_boundary(route, segment_rank)
             or bool(route.route_reservation_ids)

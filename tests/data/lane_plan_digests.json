@@ -517,7 +517,6 @@
  "tests/fixtures/regressions/entry_trunk_row_bow.mmd": "e6426c31a004f529",
  "tests/fixtures/regressions/exit_side_wrap_bottom_entry.mmd": "5364e43701af3584",
  "tests/fixtures/regressions/exit_side_wrap_top_entry.mmd": "745528c6d0f1a186",
- "tests/fixtures/regressions/exit_turn_leg_ends_at_approach_riser.mmd": "ed900914b775892a",
  "tests/fixtures/regressions/fanout_repeat_reach_sorted_depth_span.mmd": "976cc095f6ad6ef8",
  "tests/fixtures/regressions/fanout_repeat_same_row_continuation.mmd": "94aad615e4d02b02",
  "tests/fixtures/regressions/outward_loop_bottom_left_entry.mmd": "e4a7eac26e022cbc",
