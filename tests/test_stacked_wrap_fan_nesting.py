@@ -1,14 +1,17 @@
 """A junction fan descending beside a column nests outside the column's
 stacked same-side wrap.
 
-In ``stacked_wrap_fan_nesting``, ``sec3``'s RIGHT exit drops into ``sec4``'s
-RIGHT entry stacked below it, on the lanes nearest the column's right face, and
-the fan leaving ``sec1``'s right exit descends past that wrap on the same face.
-``stacked_serpentine_fan_nesting`` is the LEFT form: ``m``'s LEFT exit drops
-into ``k``'s LEFT entry below it while the fan leaving ``t``'s LEFT exit
-staircases down past it to RIGHT entries further west. Each fan stands outside
-the wrap's bundle, never on one of its lanes and never across its lead-out or
-lead-in, and the LEFT fan clears it without its branches meeting.
+In ``stacked_wrap_fan_nesting``, ``P0``'s RIGHT exit drops into ``P1``'s RIGHT
+entry stacked below it, on the lanes nearest the column's right face, and the
+fan leaving ``T``'s right exit descends past that wrap on the same face: ``a``
+to ``U``'s left entry and ``b`` round to ``W``'s right entry.  Both branches
+turn through the one column outside the wrap's bundle, so the validated layout
+is clean in either declaration order.  ``stacked_serpentine_fan_nesting`` is the
+LEFT form: ``m``'s LEFT exit drops into ``k``'s LEFT entry below it while the
+fan leaving ``t``'s LEFT exit staircases down past it to RIGHT entries further
+west. Each fan stands outside the wrap's bundle, never on one of its lanes and
+never across its lead-out or lead-in, and the LEFT fan clears it without its
+branches meeting.
 
 The ``*_outside_reach`` maps stack such wraps in the fan's column above, and on
 the RIGHT also below, the span its branches descend through: they render
@@ -23,32 +26,39 @@ from pathlib import Path
 import pytest
 
 from nf_metro.api import prepare_graph, render_string
+from nf_metro.layout.engine import compute_layout
+from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.render.svg import build_observed_render_plan
 from nf_metro.themes import resolve_theme
 
 REPROS = Path(__file__).parent / "fixtures" / "curve_invariant_repros"
+WRAP_LOCKS = Path(__file__).parent / "data" / "stacked_wrap_fan"
 RIGHT_FIXTURE = REPROS / "stacked_wrap_fan_nesting.mmd"
 LEFT_FIXTURE = REPROS / "stacked_serpentine_fan_nesting.mmd"
 
 Point = tuple[float, float]
 
 
-def _declaration_swapped(text: str) -> str:
-    """*text* with line ``l1`` declared after ``l2``."""
+def _declaration_swapped(text: str, first: str, second: str) -> str:
+    """*text* with line *first* declared after line *second*."""
     lines = text.splitlines(keepends=True)
-    l1 = next(i for i, line in enumerate(lines) if line.startswith("%%metro line: l1"))
-    l2 = next(i for i, line in enumerate(lines) if line.startswith("%%metro line: l2"))
-    lines.insert(l2, lines.pop(l1))
+    i = next(
+        n for n, line in enumerate(lines) if line.startswith(f"%%metro line: {first} ")
+    )
+    j = next(
+        n for n, line in enumerate(lines) if line.startswith(f"%%metro line: {second} ")
+    )
+    lines.insert(j, lines.pop(i))
     return "".join(lines)
 
 
-_RIGHT = ("__junction_sec1__exit_right", ("sec3__exit_right", "sec4__entry_right"))
+_RIGHT = ("__junction_t__exit_right", ("p0__exit_right", "p1__entry_right"))
 _LEFT = ("__junction_t__exit_left", ("m__exit_left", "k__entry_left"))
 
 _VARIANTS = {
     "right_declared": (RIGHT_FIXTURE.read_text(), *_RIGHT),
     "right_declaration_swapped": (
-        _declaration_swapped(RIGHT_FIXTURE.read_text()),
+        _declaration_swapped(RIGHT_FIXTURE.read_text(), "a", "b"),
         *_RIGHT,
     ),
     "left_serpentine": (LEFT_FIXTURE.read_text(), *_LEFT),
@@ -143,3 +153,29 @@ def test_left_fan_clears_the_serpentine_as_one_unit() -> None:
         if _polylines_meet(fan, other_fan)
     ]
     assert not crossed, f"fan branches meet one another: {crossed}"
+
+
+def _validates(text: str) -> None:
+    graph = parse_metro_mermaid(text)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        compute_layout(graph, validate=True)
+
+
+@pytest.mark.parametrize("swapped", [False, True], ids=["declared", "swapped"])
+def test_fan_past_the_stacked_wrap_validates(swapped: bool) -> None:
+    text = RIGHT_FIXTURE.read_text()
+    _validates(_declaration_swapped(text, "a", "b") if swapped else text)
+
+
+@pytest.mark.parametrize(
+    "path", sorted(WRAP_LOCKS.glob("*.mmd")), ids=lambda path: path.stem
+)
+def test_fan_past_a_wide_stacked_wrap_renders_strict(path: Path) -> None:
+    """Each branch of the fan turns through the column outside the wrap, whichever
+    handler family draws it."""
+    text = path.read_text()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        render_string(text, source_dir=str(path.parent))
+    _validates(text)

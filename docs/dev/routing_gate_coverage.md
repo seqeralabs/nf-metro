@@ -803,46 +803,46 @@ Gates with an un-exercised arm:
 | 6433 | `if src_section and src_section.bbox_w > 0:` | `->L6434` |  |
 | 6546 | `if src_col is None:` | `->L6547` |  |
 | 6673 | `if src_sec is None or tgt_sec is None:` | `->L6674` | **defensive** -- _bypass_split_face reads the section of every branch of a bypass group or junction fan; a fan junction and the port or junction it feeds always resolve to a section, so the unresolved-section return never fires on the corpus. |
-| 7005 | `if src_sec is not None:` | `->L7036` | **defensive** -- Defensive guard in the fanned entry-wrap source-clearance lift: a fan-out junction always resolves to its source section, so the None arm is unreachable in practice. |
-| 7042 | `if tgt_col is not None:` | `->L7050` | **defensive** -- tgt_col from _resolve_section_col on a valid LEFT entry port is always non-None (sections get grid_col>=0 after auto-layout). |
-| 7044 | `if shared_vx is not None:` | `->L7050` | **defensive** -- _fan_left_entry_descent_x returns None only when col_left<=0; col_left_edge for the target's own column is always >0. |
-| 7176 | `if entry_side is PortSide.LEFT:` | `->L7179` |  |
-| 7244 | `if entry_port is None:` | `->L7245` | **defensive** -- _route_around_section_below is always called with a non-None entry_port (both dispatch sites pass a checked station). |
-| 7255 | `if trunk_src is None or trunk_src == edge.source:` | `->L7257` | **needs-review** -- Reachable only via a defective render (merge-junction tangle); see #721. |
-| 7307 | `if not _sections_in_col(ctx.graph, tgt_col):` | `->L7308` | **defensive** -- In _fan_left_entry_descent_x: the column has no measurable left edge only when it holds no section, and the target's own column always holds its section. |
-| 7343 | `if entry_port is None:` | `->L7344` | **defensive** -- Every caller of _corridor_is_viable passes a non-None entry_port. |
-| 7350 | `if src_row is None or ep_row is None or src_col is None or ep_col is None:` | `->L7351` | **defensive** -- _resolve_section_colrow returns (None,None) only for a station with no section; valid entry ports always have a section with non-negative grid coords. |
-| 7414 | `if fan is not None and corridor is not None and corridor.band_y is not None:` | `->L7418` | **needs-review** -- Corridor-feeder shared inter-row band gate: the corpus's corridor feeders belong to fans whose corridor carries a band_y, so the short-circuit past it (no corridor or bypass-only) is unexercised; it falls to the elif fan-is-not-None global-band branch. |
-| 7418 | `elif fan is not None:` | `->L7422`, `->L7427` | **needs-review** -- Corridor-feeder fallback for a fan whose junction earned no corridor (its in-column gap below does not fit the bundle); the corpus's fans all earn a corridor, so this global-band branch is unexercised. |
-| 7427 | `elif gap_bottom > gap_top:` | `->L7428`, `->L7432` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
-| 7437 | `if fan is None and gap_bottom > gap_top:` | `->L7438` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
-| 7451 | `if fan is not None and ep_col is not None:` | `->L7453` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
-| 7453 | `if vx is None:` | `->L7454` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
-| 7555 | `if ep_section and ep_section.bbox_w > 0:` | `->L7558` | **defensive** -- entry_port.section_id is always set and the section has bbox_w>0 after layout; the else arm never fires. |
-| 7864 | `for claim in ctx.convergences.prior_channel_claims_for_edge(edge):` | `->L7865` |  |
-| 7865 | `if claim.line_id != edge.line_id or claim.owner_source == edge.source:` | `->L7866`, `->L7867` |  |
-| 7867 | `if not (corner_x - COORD_TOLERANCE <= claim.x <= gap_right + COORD_TOLERANCE):` | `->L7868`, `->L7869` |  |
-| 7869 | `if min(hi, claim.y_hi) - max(lo, claim.y_lo) > COORD_TOLERANCE:` | `->L7864`, `->L7870` |  |
-| 7943 | `if _leadout_self_meets_sibling_descent(ctx, edge, corner_x, f.sy, hy, gap_right):` | `->L7944` |  |
-| 8124 | `if not fits(f):` | `->L8125` | **needs-review** -- In _takes_gap_above: the fail-closed raise for a connector recorded round above whose wrap cannot traverse the band above its target row. Reachable: the 6.12 side owner's clear-corridor test checks the legs against section boxes but has no term for the leaf's band test, so a ranked hop held above (by its bundle, a single clear side, or the neither-clear turn-round side) can reach a leaf whose band is negative. 8k map w2_01944 does: (z4__entry_right, z2__exit_right) is held above by its sibling z3__exit_right, its source z2 spans rows 0-1, gap_above_row(g, 1) is the negative band (298, 220), and routing raises rather than drawing over the record. No swept fixture reaches it. |
-| 8130 | `if side == "below":` | `->L8131` | **needs-review** -- In _takes_gap_above: a connector the approach record sends round below reaching a gap-above predicate. tests/data/canvas_placement/f8401267.mmd and tests/fixtures/regressions/outward_loop_bottom_right_entry.mmd reach it (a RIGHT entry's bypass U-turn recorded below), but the sweep's corpus roots include neither. |
-| 8158 | `if not _gap_above_holds_run(graph, tgt_row):` | `->L8159` | **needs-review** -- In _right_entry_gap_above_fits: the canvas headroom above the topmost row always holds the run, and below another row the band is the inter-row gap, which the row-gap enforcer widens to fit an inter-row bundle; no fixture leaves it too narrow. Not proven unreachable. |
-| 8265 | `or section is None` | `->L8270` |  |
-| 8266 | `or section.bbox_w <= 0` | `->L8270` |  |
-| 8267 | `or src.x > _section_left_edge(graph, src) + COORD_TOLERANCE` | `->L8270` |  |
-| 8268 | `or corner_x < _section_right_edge(graph, src)` | `->L8270` |  |
-| 8279 | `if (` | `->L8284` |  |
-| 8352 | `if f.v_segment_crosses_other_section(vx, gy, tgt.y):` | `->L8353` |  |
-| 8443 | `if source is None or source.bbox_w <= 0:` | `->L8444` |  |
-| 8456 | `if cellmate_left is None or other.bbox_x < cellmate_left:` | `->L8450` |  |
-| 8496 | `if band0_bottom <= band0_top or not _inter_row_band_fits(band0_top, band0_bottom):` | `->L8497` |  |
-| 8498 | `if band1_bottom <= band1_top or not _inter_row_band_fits(band1_top, band1_bottom):` | `->L8499` | **needs-review** -- Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found. |
-| 8500 | `if band1_top <= band0_bottom + COORD_TOLERANCE:` | `->L8501` |  |
-| 8516 | `if f.v_segment_crosses_other_section(corner_x, band0_y, band1_y, exclude):` | `->L8517` |  |
-| 8573 | `if geom is None:` | `->L8574` | **needs-review** -- Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found. |
-| 8576 | `if f.v_segment_crosses_other_section(geom.lead_x, src.y, geom.band0_y):` | `->L8577` |  |
-| 8578 | `if f.h_segment_crosses_other_section(geom.lead_x, geom.corner_x, geom.band0_y):` | `->L8579` |  |
-| 8580 | `if f.h_segment_crosses_other_section(geom.corner_x, geom.vx, geom.band1_y):` | `->L8581` |  |
+| 7018 | `if src_sec is not None:` | `->L7049` | **defensive** -- Defensive guard in the fanned entry-wrap source-clearance lift: a fan-out junction always resolves to its source section, so the None arm is unreachable in practice. |
+| 7055 | `if tgt_col is not None:` | `->L7063` | **defensive** -- tgt_col from _resolve_section_col on a valid LEFT entry port is always non-None (sections get grid_col>=0 after auto-layout). |
+| 7057 | `if shared_vx is not None:` | `->L7063` | **defensive** -- _fan_left_entry_descent_x returns None only when col_left<=0; col_left_edge for the target's own column is always >0. |
+| 7189 | `if entry_side is PortSide.LEFT:` | `->L7192` |  |
+| 7257 | `if entry_port is None:` | `->L7258` | **defensive** -- _route_around_section_below is always called with a non-None entry_port (both dispatch sites pass a checked station). |
+| 7268 | `if trunk_src is None or trunk_src == edge.source:` | `->L7270` | **needs-review** -- Reachable only via a defective render (merge-junction tangle); see #721. |
+| 7320 | `if not _sections_in_col(ctx.graph, tgt_col):` | `->L7321` | **defensive** -- In _fan_left_entry_descent_x: the column has no measurable left edge only when it holds no section, and the target's own column always holds its section. |
+| 7356 | `if entry_port is None:` | `->L7357` | **defensive** -- Every caller of _corridor_is_viable passes a non-None entry_port. |
+| 7363 | `if src_row is None or ep_row is None or src_col is None or ep_col is None:` | `->L7364` | **defensive** -- _resolve_section_colrow returns (None,None) only for a station with no section; valid entry ports always have a section with non-negative grid coords. |
+| 7427 | `if fan is not None and corridor is not None and corridor.band_y is not None:` | `->L7431` | **needs-review** -- Corridor-feeder shared inter-row band gate: the corpus's corridor feeders belong to fans whose corridor carries a band_y, so the short-circuit past it (no corridor or bypass-only) is unexercised; it falls to the elif fan-is-not-None global-band branch. |
+| 7431 | `elif fan is not None:` | `->L7435`, `->L7440` | **needs-review** -- Corridor-feeder fallback for a fan whose junction earned no corridor (its in-column gap below does not fit the bundle); the corpus's fans all earn a corridor, so this global-band branch is unexercised. |
+| 7440 | `elif gap_bottom > gap_top:` | `->L7441`, `->L7445` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
+| 7450 | `if fan is None and gap_bottom > gap_top:` | `->L7451` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
+| 7464 | `if fan is not None and ep_col is not None:` | `->L7466` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
+| 7466 | `if vx is None:` | `->L7467` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
+| 7568 | `if ep_section and ep_section.bbox_w > 0:` | `->L7571` | **defensive** -- entry_port.section_id is always set and the section has bbox_w>0 after layout; the else arm never fires. |
+| 7877 | `for claim in ctx.convergences.prior_channel_claims_for_edge(edge):` | `->L7878` |  |
+| 7878 | `if claim.line_id != edge.line_id or claim.owner_source == edge.source:` | `->L7879`, `->L7880` |  |
+| 7880 | `if not (corner_x - COORD_TOLERANCE <= claim.x <= gap_right + COORD_TOLERANCE):` | `->L7881`, `->L7882` |  |
+| 7882 | `if min(hi, claim.y_hi) - max(lo, claim.y_lo) > COORD_TOLERANCE:` | `->L7877`, `->L7883` |  |
+| 7956 | `if _leadout_self_meets_sibling_descent(ctx, edge, corner_x, f.sy, hy, gap_right):` | `->L7957` |  |
+| 8137 | `if not fits(f):` | `->L8138` | **needs-review** -- In _takes_gap_above: the fail-closed raise for a connector recorded round above whose wrap cannot traverse the band above its target row. Reachable: the 6.12 side owner's clear-corridor test checks the legs against section boxes but has no term for the leaf's band test, so a ranked hop held above (by its bundle, a single clear side, or the neither-clear turn-round side) can reach a leaf whose band is negative. 8k map w2_01944 does: (z4__entry_right, z2__exit_right) is held above by its sibling z3__exit_right, its source z2 spans rows 0-1, gap_above_row(g, 1) is the negative band (298, 220), and routing raises rather than drawing over the record. No swept fixture reaches it. |
+| 8143 | `if side == "below":` | `->L8144` | **needs-review** -- In _takes_gap_above: a connector the approach record sends round below reaching a gap-above predicate. tests/data/canvas_placement/f8401267.mmd and tests/fixtures/regressions/outward_loop_bottom_right_entry.mmd reach it (a RIGHT entry's bypass U-turn recorded below), but the sweep's corpus roots include neither. |
+| 8171 | `if not _gap_above_holds_run(graph, tgt_row):` | `->L8172` | **needs-review** -- In _right_entry_gap_above_fits: the canvas headroom above the topmost row always holds the run, and below another row the band is the inter-row gap, which the row-gap enforcer widens to fit an inter-row bundle; no fixture leaves it too narrow. Not proven unreachable. |
+| 8278 | `or section is None` | `->L8283` |  |
+| 8279 | `or section.bbox_w <= 0` | `->L8283` |  |
+| 8280 | `or src.x > _section_left_edge(graph, src) + COORD_TOLERANCE` | `->L8283` |  |
+| 8281 | `or corner_x < _section_right_edge(graph, src)` | `->L8283` |  |
+| 8292 | `if (` | `->L8297` |  |
+| 8365 | `if f.v_segment_crosses_other_section(vx, gy, tgt.y):` | `->L8366` |  |
+| 8456 | `if source is None or source.bbox_w <= 0:` | `->L8457` |  |
+| 8469 | `if cellmate_left is None or other.bbox_x < cellmate_left:` | `->L8463` |  |
+| 8509 | `if band0_bottom <= band0_top or not _inter_row_band_fits(band0_top, band0_bottom):` | `->L8510` |  |
+| 8511 | `if band1_bottom <= band1_top or not _inter_row_band_fits(band1_top, band1_bottom):` | `->L8512` | **needs-review** -- Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found. |
+| 8513 | `if band1_top <= band0_bottom + COORD_TOLERANCE:` | `->L8514` |  |
+| 8529 | `if f.v_segment_crosses_other_section(corner_x, band0_y, band1_y, exclude):` | `->L8530` |  |
+| 8586 | `if geom is None:` | `->L8587` | **needs-review** -- Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found. |
+| 8589 | `if f.v_segment_crosses_other_section(geom.lead_x, src.y, geom.band0_y):` | `->L8590` |  |
+| 8591 | `if f.h_segment_crosses_other_section(geom.lead_x, geom.corner_x, geom.band0_y):` | `->L8592` |  |
+| 8593 | `if f.h_segment_crosses_other_section(geom.corner_x, geom.vx, geom.band1_y):` | `->L8594` |  |
 
 ## `intra_handlers.py`
 

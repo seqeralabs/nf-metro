@@ -4677,7 +4677,7 @@ def _l_shape_fan_source_turn(
     turn_direction = vertical_direction(ty - sy)
     _rank, size = fan
     half_width = (size - 1) * ctx.offset_step / 2
-    if _fan_split_face(ctx, src, run_direction) is not None:
+    if _fan_column_is_shared(ctx, src, run_direction):
         axis_x = _fan_corner_x(ctx, src, size, run_direction)
     else:
         axis_x = sx + run_direction.sign * (ctx.curve_radius + half_width)
@@ -6692,6 +6692,19 @@ def _bypass_split_face(
     if any(sign * (face - start) <= 0 for start in starts):
         return None
     return face
+
+
+def _fan_column_is_shared(ctx: _RoutingCtx, src: Station, travel: Direction) -> bool:
+    """Whether junction *src*'s fan turns through :func:`_fan_corner_x` rather
+    than beside its source: when it splits beside a section it goes round, or
+    when it leaves rightward past a stacked RIGHT wrap, every branch has to take
+    the one column that clears it.
+    """
+    return _fan_split_face(ctx, src, travel) is not None or (
+        travel is Direction.R
+        and _resolve_section_colrow(ctx.graph, src)[0] is not None
+        and _stacked_wrap_clearance_x(ctx, src, PortSide.RIGHT) is not None
+    )
 
 
 def _fan_split_face(ctx: _RoutingCtx, src: Station, travel: Direction) -> float | None:
