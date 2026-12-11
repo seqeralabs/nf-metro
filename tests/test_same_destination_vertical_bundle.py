@@ -21,6 +21,10 @@ from nf_metro.layout.routing import compute_station_offsets, normalize, route_ed
 from nf_metro.layout.routing import invariants as routing_invariants
 from nf_metro.layout.routing.common import OffsetRegime, RoutedPath
 from nf_metro.layout.routing.corners import resolve_curve_radii
+from nf_metro.layout.routing.families import (
+    LANDING_POINT_SETTLED_LATER_FAMILY_VALUES,
+    RouteFamilyId,
+)
 from nf_metro.layout.routing.reserved_bands import ReservedCorridors
 from nf_metro.parser.model import (
     Edge,
@@ -580,3 +584,70 @@ def test_tighter_pitch_guard_inspects_the_bundle(
     peels = sorted(slot.peel_x for slot in slots.values())
     assert [round(b - a, 6) for a, b in zip(peels, peels[1:])] == [step]
     assert sorted(tail.peel_x for _route, tail in bundle.entries) == peels
+
+
+EXIT_TURN_INTO_RISER = (
+    ROOT
+    / "tests"
+    / "fixtures"
+    / "regressions"
+    / "exit_turn_leg_ends_at_approach_riser.mmd"
+)
+
+
+def test_approach_settlement_holds_a_riser_a_planned_exit_turn_leg_ends_at() -> None:
+    """A same-destination tail whose riser starts where a planned exit-turn
+    leg lands is held where the plan put it.
+
+    The exit-turn plan fixes the leg's landing point, which is the riser's
+    first point, so seating the riser on its approach slot would move a corner
+    the plan owns.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(
+            EXIT_TURN_INTO_RISER.read_text(),
+            source_dir=str(EXIT_TURN_INTO_RISER.parent),
+        )
+        routes = route_edges(graph, station_offsets=compute_station_offsets(graph))
+
+    landing_on_riser = [
+        route
+        for route in routes
+        if route.exit_turn_axis_id is not None
+        and route.exit_turn_segment_rank == len(route.points) - 4
+        and route.exit_turn_family_id not in LANDING_POINT_SETTLED_LATER_FAMILY_VALUES
+    ]
+    assert landing_on_riser
+
+
+@pytest.mark.parametrize(
+    ("family", "replannable", "held"),
+    [
+        (RouteFamilyId.TB_PERP_EXIT_OVER, False, True),
+        (RouteFamilyId.TB_PERP_EXIT_OVER, True, False),
+        (RouteFamilyId.MERGE_BRANCH, False, False),
+    ],
+)
+def test_a_planned_exit_turn_landing_holds_the_riser_it_starts(
+    family: RouteFamilyId, replannable: bool, held: bool
+) -> None:
+    """The riser a planned exit-turn leg lands on is held unless the plan
+    leaves that landing to a later pass or may itself be replanned."""
+    graph, routes, ctx = _synthetic(PortSide.LEFT, -1)
+    bundle, slots = _proposal_inputs(graph, routes, ctx)
+    route = next(route for route in routes if route.line_id == "a")
+    route.exit_turn_plan_id = "plan"
+    route.exit_turn_family_id = family.value
+    route.exit_turn_axis_id = "axis"
+    route.exit_turn_segment_rank = len(route.points) - 4
+
+    proposals = routing_common.feasible_same_destination_approach_proposals(
+        graph,
+        routes,
+        bundle,
+        slots,
+        replannable_exit_turn_plan_ids=frozenset({"plan"} if replannable else ()),
+    )
+
+    assert (proposals is None) is held

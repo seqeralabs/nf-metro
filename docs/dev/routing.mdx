@@ -143,6 +143,7 @@ A pass asking whether it may move a coordinate reads one of two predicates in `c
 A pass that moves a whole segment reads both, and the guards that close on the result read them the same way.
 `check_no_fused_cotravelling_lines` attributes a lane to exactly the plan kinds `planner_owns_segment` names.
 A caller that wants the widening on one side only says which side, as `_corridor_run_band` does for the leg whose length a planned turn's runway fixes.
+The same-destination approach settlement also holds a riser whose first point a planned exit-turn leg lands on, since the plan fixes that landing; families whose landing a later pass settles (`LANDING_POINT_SETTLED_LATER_FAMILIES`) leave it free.
 
 ## Bundles and offsets
 
