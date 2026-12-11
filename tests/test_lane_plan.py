@@ -870,9 +870,10 @@ def _turn_off(
 def _side_of(mine: tuple[float, int] | None, theirs: tuple[float, int] | None) -> int:
     """The side a line turning off at *mine* lies of one turning off at
     *theirs* so the two do not cross: the side the nearer one turns to, a
-    line that runs on (``None``) never being nearer; ``0`` where the nearer
-    one turns off level (it ends there), neither turns to a side, they turn
-    to opposite sides, or turn off level with each other."""
+    line that runs on (``None``) never being nearer, so two turning to
+    opposite sides give *mine*'s own side whichever is nearer; ``0`` where
+    the nearer one turns off level (it ends there), neither turns to a side,
+    or they turn off level with each other."""
     if mine is None and theirs is None:
         return 0
     if mine is None:
@@ -881,8 +882,6 @@ def _side_of(mine: tuple[float, int] | None, theirs: tuple[float, int] | None) -
     if theirs is None:
         return mine[1]
     (at, side), (their_at, their_side) = mine, theirs
-    if side and their_side and side != their_side:
-        return 0
     if abs(at - their_at) <= SAME_COORD_TOLERANCE:
         return 0
     return side if at < their_at else -their_side
