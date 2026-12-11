@@ -1358,22 +1358,21 @@ class _Tracks:
         on where it turns off.  ``0`` where the mates lie on both sides of
         it, any two turn to opposite sides or turn off level, or any turn-off
         is unknown (:meth:`_turn_off`)."""
-        graph = self.graph
         ends = {tuple(_consumers(self.builder, exit_id, m)) for m in (lid, *mates)}
-        if len(ends) != 1 or len(end := ends.pop()) != 1:
+        if len(ends) != 1:
             return 0
-        port = graph.ports.get(end[0])
+        (end,) = ends
+        if len(end) != 1:
+            return 0
+        entry_id = end[0]
+        port = self.graph.ports.get(entry_id)
         if port is None or not port.is_entry:
             return 0
-        mine = self._turn_off(end[0], lid)
-        if mine is None:
+        offs = [self._turn_off(entry_id, m) for m in (lid, *mates)]
+        if None in offs:
             return 0
-        sides = set()
-        for m in mates:
-            theirs = self._turn_off(end[0], m)
-            if theirs is None:
-                return 0
-            sides.add(_turn_order(mine, theirs))
+        mine, *theirs = (off for off in offs if off is not None)
+        sides = {_turn_order(mine, off) for off in theirs}
         return sides.pop() if len(sides) == 1 else 0
 
     def _join_sides(self, exit_id: str, lid: str) -> set[int] | None:
@@ -3373,9 +3372,9 @@ def _past(mine: set[int], theirs: Sequence[set[int]]) -> int:
 
 def _turn_order(mine: _TurnOff, theirs: _TurnOff) -> int:
     """The side a line turning off at *mine* lies of one turning off at
-    *theirs* so the two do not cross: the nearer turn-off's side, which a
-    line running on (side ``0``) never has; ``0`` where both run on, they
-    turn to opposite sides, or turn off level."""
+    *theirs* so the two do not cross: the side of the nearer turn-off; a
+    line that runs on turns off at infinity and is never nearer.  ``0``
+    where both run on, they turn to opposite sides, or turn off level."""
     (a, s), (b, t) = mine, theirs
     if s == t == 0 or (s and t and s != t) or abs(a - b) <= SAME_COORD_TOLERANCE:
         return 0

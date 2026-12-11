@@ -42,7 +42,11 @@ import nf_metro.layout.port_order_plan as port_order_plan_module
 from nf_metro.api import render_string
 from nf_metro.layout import engine as engine_module
 from nf_metro.layout import fan_ordering
-from nf_metro.layout.constants import SAME_Y_TOLERANCE, graph_offset_step
+from nf_metro.layout.constants import (
+    SAME_COORD_TOLERANCE,
+    SAME_Y_TOLERANCE,
+    graph_offset_step,
+)
 from nf_metro.layout.geometry import (
     packed_section_visual_rank,
     perpendicular_port_sides,
@@ -871,7 +875,7 @@ def _side_of(mine: tuple[float, int] | None, theirs: tuple[float, int] | None) -
         return -theirs[1]
     if theirs is None:
         return mine[1]
-    if mine[1] != theirs[1] or abs(mine[0] - theirs[0]) <= SAME_Y_TOLERANCE:
+    if mine[1] != theirs[1] or abs(mine[0] - theirs[0]) <= SAME_COORD_TOLERANCE:
         return 0
     return mine[1] if mine[0] < theirs[0] else -mine[1]
 
