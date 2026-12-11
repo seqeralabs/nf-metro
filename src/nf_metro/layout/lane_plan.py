@@ -134,10 +134,11 @@ coordinate, toward the side it then steps to; one ending on that coordinate
 turns off to no side at the node it ends at, and one leaving by a flow-side
 exit on it turns off nowhere, never nearer than another.  Paired with one of
 them, it lies on the side it turns to where it turns off nearer, and away
-from that line's turn where that line turns off nearer; the pair gives no
+from that line's turn where that line turns off nearer, so on its own turn's
+side of a line turning the other way whichever is nearer; the pair gives no
 side where the nearer of the two turns off to no side (one ending there is
-not crossed by the other turning off past it), it and that line turn to
-opposite sides, or they turn off level.  It lies on the side every pairing
+not crossed by the other turning off past it), or they turn off level.  It
+lies on the side every pairing
 gives where all agree, so a line turning off between two of them can still
 take a side; on neither where two pairings differ or one gives no side, or a
 turn-off is unknown (it forks, leaves the section, reaches a consumer level
@@ -1371,8 +1372,8 @@ class _Tracks:
         gives (:func:`_turn_order`), where all agree, so a line turning off
         nearer than one mate and farther than another can still take a side.
         ``0`` where two pairings differ, or one gives none: the nearer of it
-        and the mate turns off to no side, it and the mate turn to opposite
-        sides or turn off level; or where any turn-off is unknown
+        and the mate turns off to no side, or they turn off level; or where
+        any turn-off is unknown
         (:meth:`_turn_off`)."""
         if set(self.graph.station_lines(exit_id)) != {lid, *mates}:
             return 0
@@ -3401,12 +3402,13 @@ def _past(mine: set[int], theirs: Sequence[set[int]]) -> int:
 
 def _turn_order(mine: _TurnOff, theirs: _TurnOff) -> int:
     """The side a line turning off at *mine* lies of one turning off at
-    *theirs* so the two do not cross: the side of the nearer turn-off; a
+    *theirs* so the two do not cross: the side of the nearer turn-off, which
+    for two turning to opposite sides is the line's own turn either way; a
     line that runs on turns off at infinity and is never nearer.  ``0``
     where the nearer turns off to no side (a line ending there), neither
-    turns to a side, they turn to opposite sides, or turn off level."""
+    turns to a side, or they turn off level."""
     (a, s), (b, t) = mine, theirs
-    if (s and t and s != t) or abs(a - b) <= SAME_COORD_TOLERANCE:
+    if abs(a - b) <= SAME_COORD_TOLERANCE:
         return 0
     return s if a < b else -t
 

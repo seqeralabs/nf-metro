@@ -1619,13 +1619,16 @@ def test_lane_turn_exceptions_are_live(stem: str, turn_name: str) -> None:
 
 
 BORN_TURN_FIXTURES = [
-    TOPOLOGIES / f"born_line_{stem}.mmd"
-    for stem in (
-        "turns_off_first_perp_entry",
-        "turns_off_first_perp_entry_declared_last",
-        "level_past_departing_bundle",
-        "steps_off_level_bundle_declared_last",
-    )
+    *(
+        TOPOLOGIES / f"born_line_{stem}.mmd"
+        for stem in (
+            "turns_off_first_perp_entry",
+            "turns_off_first_perp_entry_declared_last",
+            "level_past_departing_bundle",
+            "steps_off_level_bundle_declared_last",
+        )
+    ),
+    FIXTURES / "regressions" / "born_line_runs_on_level_fed_from_below.mmd",
 ]
 
 
@@ -1642,7 +1645,9 @@ def test_a_born_line_takes_the_side_it_turns_off_to(
     every turn and reflection of the placement: through a perpendicular entry
     the line turning off first lies on the turn's side, through a flow-side
     one a line running on level lies away from the bundle stepping off, and
-    a line stepping off lies on its side of a bundle running on."""
+    a line stepping off lies on its side of a bundle running on.  Fed from
+    below, Merge's entry is no straight seam, so the section order alone
+    decides it."""
     graph = _laid_out(path).graph
     assert graph is not None
     if turn is not None:
@@ -1653,17 +1658,125 @@ def test_a_born_line_takes_the_side_it_turns_off_to(
 
 
 def _assert_turn_offs_decide_nothing(
-    stem: str, turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
+    graph: MetroGraph, turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Regression map *stem*, in *turn*, plans as if no turn-off gave a born
-    line a side."""
-    graph = _laid_out(FIXTURES / "regressions" / f"{stem}.mmd").graph
-    assert graph is not None
+    """*graph*, in *turn*, plans as if no turn-off gave a born line a side."""
     if turn is not None:
         graph = _turned(graph, turn)
     planned = _plan(graph).port_orders.orders
     monkeypatch.setattr(_TRACKS, "_turn_side", lambda *_args: 0)
     assert _plan(graph).port_orders.orders == planned
+
+
+def _laid_out_text(text: str) -> MetroGraph:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = parse_metro_mermaid(text)
+        engine_module.compute_layout(graph)
+    return graph
+
+
+_ENTRY_FED_TWICE = """\
+%%metro line: l0 | Red | #e6194b
+%%metro line: l1 | Green | #3cb44b
+%%metro line: l2 | Blue | #4363d8
+%%metro line: l3 | Orange | #f58231
+%%metro grid: src | 0,0
+%%metro grid: mid | 1,0
+%%metro grid: dst | 0,1
+
+graph LR
+    subgraph src [Source]
+        a[a]
+    end
+    subgraph side [Side]
+        b[b]
+    end
+    subgraph mid [Merge]
+        %%metro exit: right | l0, l1, l2
+        m2[m2]
+        m3[m3]
+        m2 -->|l0,l1,l2| m3
+    end
+    subgraph dst [Count]
+        %%metro direction: BT
+        %%metro entry: left | l0, l1, l2, l3
+        stats[stats]
+        bam[bam]
+        stats -->|l1,l2| bam
+    end
+    a -->|l1,l2| m2
+    m3 -->|l0| bam
+    m3 -->|l1,l2| stats
+    b -->|l3| bam
+"""
+
+_BORN_LINES_SHARE_AN_EXIT = """\
+%%metro line: l0 | Red | #e6194b
+%%metro line: l1 | Green | #3cb44b
+%%metro line: l2 | Blue | #4363d8
+%%metro line: l3 | Orange | #f58231
+%%metro line: l4 | Purple | #911eb4
+
+graph LR
+    subgraph src [Source]
+        a[a]
+    end
+    subgraph mid [Merge]
+        m0[m0]
+        m1[m1]
+        m3[m3]
+        m4[m4]
+        m0 -->|l4| m1
+        m1 -->|l1| m3
+        m1 -->|l3| m4
+    end
+    subgraph dst [Count]
+        %%metro entry: bottom | l0, l2, l4
+        d0[d0]
+        d2[d2]
+        d3[d3]
+        d4[d4]
+        d0 -->|l2| d2
+        d3 -->|l2| d4
+    end
+    a -->|l4| m0
+    m4 -->|l0| d4
+    m4 -->|l2| d0
+    m4 -->|l4| d2
+"""
+
+_PAIRINGS_DISAGREE = """\
+%%metro line: l0 | Red | #e6194b
+%%metro line: l1 | Green | #3cb44b
+%%metro line: l2 | Blue | #4363d8
+%%metro line: l3 | Orange | #f58231
+%%metro grid: src | 0,0
+%%metro grid: mid | 1,0
+%%metro grid: dst | 1,1
+
+graph LR
+    subgraph src [Source]
+        a[a]
+    end
+    subgraph mid [Merge]
+        %%metro exit: right | l0, l1, l2, l3
+        m2[m2]
+        m3[m3]
+        m2 -->|l0,l1,l2,l3| m3
+    end
+    subgraph dst [Count]
+        %%metro entry: left | l0, l1, l2, l3
+        stats[stats]
+        qc[qc]
+        bam[bam]
+        stats -->|l0,l1,l2| qc
+        qc -->|l1,l2| bam
+    end
+    a -->|l1,l2,l3| m2
+    m3 -->|l3| bam
+    m3 -->|l0,l1,l2| stats
+"""
 
 
 @pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
@@ -1675,7 +1788,9 @@ def test_turn_offs_give_no_side_at_an_entry_another_bundle_feeds(
     merges the two bundles, so the side it lies of its own bundle there says
     nothing of the side it lies of the other's.  The plan is the one the
     turn-offs never decide."""
-    _assert_turn_offs_decide_nothing("born_line_entry_fed_twice", turn, monkeypatch)
+    _assert_turn_offs_decide_nothing(
+        _laid_out_text(_ENTRY_FED_TWICE), turn, monkeypatch
+    )
 
 
 @pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
@@ -1687,7 +1802,9 @@ def test_turn_offs_give_no_side_at_an_exit_two_born_lines_share(
     that entry: each takes its own side of the bundle, so the turn-offs of a
     part of the exit's lines say nothing of where the whole bundle turns
     off.  The plan is the one the turn-offs never decide."""
-    _assert_turn_offs_decide_nothing("born_lines_share_an_exit", turn, monkeypatch)
+    _assert_turn_offs_decide_nothing(
+        _laid_out_text(_BORN_LINES_SHARE_AN_EXIT), turn, monkeypatch
+    )
 
 
 @pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
@@ -1699,9 +1816,57 @@ def test_turn_offs_give_no_side_of_lines_turning_off_where_it_ends(
     side of the bundle from where they turn off: the bundle leaves it there
     to either side without crossing it.  The plan is the one the turn-offs
     never decide."""
+    path = FIXTURES / "regressions" / "born_line_ends_where_bundle_turns_off.mmd"
+    graph = _laid_out(path).graph
+    assert graph is not None
+    _assert_turn_offs_decide_nothing(graph, turn, monkeypatch)
+
+
+@pytest.mark.parametrize("turn", [None, *TURNS], ids=lambda v: getattr(v, "name", "r0"))
+def test_turn_offs_give_no_side_where_pairings_disagree(
+    turn: _Turn | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A born line ending where two of its bundle step off, after a third
+    steps off at the entry, pairs away from the third and to no side of the
+    other two: the pairings disagree, so it takes no side.  The plan is the
+    one the turn-offs never decide."""
     _assert_turn_offs_decide_nothing(
-        "born_line_ends_where_bundle_turns_off", turn, monkeypatch
+        _laid_out_text(_PAIRINGS_DISAGREE), turn, monkeypatch
     )
+
+
+@pytest.mark.parametrize(
+    ("mine", "theirs", "side"),
+    [
+        ((50.0, 1), (120.0, 1), 1),
+        ((120.0, 1), (50.0, 1), -1),
+        ((50.0, 1), (float("inf"), 0), 1),
+        ((float("inf"), 0), (50.0, -1), 1),
+        ((50.0, 0), (120.0, 1), 0),
+        ((120.0, 0), (50.0, 1), -1),
+        ((50.0, 1), (50.0, 1), 0),
+        ((50.0, 1), (120.0, -1), 1),
+        ((120.0, 1), (50.0, -1), 1),
+    ],
+    ids=[
+        "nearer",
+        "farther",
+        "other_runs_on",
+        "runs_on",
+        "ends_nearer",
+        "ends_farther",
+        "level",
+        "opposite_nearer",
+        "opposite_farther",
+    ],
+)
+def test_a_pairing_of_turn_offs_gives_the_side_that_crosses_neither(
+    mine: tuple[float, int], theirs: tuple[float, int], side: int
+) -> None:
+    """The side a line turning off at *mine* takes of one turning off at
+    *theirs*: the nearer one's turn, a line ending nearer giving none, and
+    its own turn either way where the two turn to opposite sides."""
+    assert lane_plan_module._turn_order(mine, theirs) == side
 
 
 def test_rotation_fixtures_cover_every_rule() -> None:
