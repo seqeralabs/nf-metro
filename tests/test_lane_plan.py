@@ -835,9 +835,11 @@ def _turn_off(
 ) -> tuple[float, int] | str | None:
     """Where *line_id*, walked from *entry_id* one in-section edge at a time,
     first steps off the line through the port along its travel: how far along
-    that travel, and to which side (``+1`` the traveller's right).  ``None``
-    where it never steps off; ``_UNDECIDED`` where it forks first, or turns
-    off a perpendicular entry at a consumer level with the port."""
+    that travel it turns (at the consumer it turns into from a perpendicular
+    entry, else at the last node on that line), and to which side (``+1`` the
+    traveller's right).  ``None`` where it never steps off; ``_UNDECIDED``
+    where it forks first, or turns off a perpendicular entry at a consumer
+    level with the port."""
     port = graph.ports[entry_id]
     vx, vy = direction_vector(port_travel(port))
     here = graph.stations[entry_id]
@@ -852,12 +854,14 @@ def _turn_off(
         }
         if len(targets) != 1:
             return None if not targets else _UNDECIDED
-        node = targets.pop()
+        last, node = graph.stations[node], targets.pop()
         at = graph.stations[node]
         dx, dy = at.x - here.x, at.y - here.y
         across = dy * vx - dx * vy
         if abs(across) > SAME_Y_TOLERANCE:
-            return dx * vx + dy * vy, 1 if across > 0 else -1
+            turn = at if _perpendicular(graph, entry_id) else last
+            along = (turn.x - here.x) * vx + (turn.y - here.y) * vy
+            return along, 1 if across > 0 else -1
         if _perpendicular(graph, entry_id):
             return _UNDECIDED
     return None
@@ -1589,7 +1593,7 @@ BORN_TURN_FIXTURES = [
         "turns_off_first_perp_entry",
         "turns_off_first_perp_entry_declared_last",
         "level_past_departing_bundle",
-        "level_past_departing_bundle_declared_last",
+        "steps_off_level_bundle_declared_last",
     )
 ]
 
@@ -1606,7 +1610,8 @@ def test_a_born_line_takes_the_side_it_turns_off_to(
     one entry takes the side of it that the entry's turn-offs give it, in
     every turn and reflection of the placement: through a perpendicular entry
     the line turning off first lies on the turn's side, through a flow-side
-    one a line running on level lies away from the bundle stepping off."""
+    one a line running on level lies away from the bundle stepping off, and
+    a line stepping off lies on its side of a bundle running on."""
     graph = _laid_out(path).graph
     assert graph is not None
     if turn is not None:

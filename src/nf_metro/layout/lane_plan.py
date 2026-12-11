@@ -125,25 +125,25 @@ the entry's travel), when all its sides lie at or past all of theirs and
 differ; else, where it and they head for one entry and nothing else, on the
 side it *turns off* that entry's travel to, as the bundle keeps its sides from
 the exit to the entry.  A line turns off a perpendicular entry where it turns
-into its consumer, toward that turn, and a flow-side entry where it first
-leaves the port's lane coordinate, toward that side; one running on level
-turns off nowhere.  It lies on the side it turns to where it turns off nearer
-than every one of them or they all run on, and away from theirs where they all
-turn off nearer or it runs on; on neither where they lie on both sides of it,
-two turn to opposite sides or level, or a turn-off is unknown (it forks,
-reaches a consumer level with a perpendicular entry, or a perpendicular exit
-first).  With no side it keeps its place in the order.  The born lines of an
-exit opening one divergence fan take the fan's peel order, read in the section
-flow's frame; two or more other born lines leaving one exit take the order of
-the sides they head for where their bundle first parts, followed through
-sections each of them enters and leaves by single ports, unless one line
-forking right past that exit has sides straddling another's; of lines heading
-for one side, the one whose consumer lies further behind that exit turns
-further round and lies further to that side.  Lines tied on both that head for
-one flow-side entry where a fan plan's carrier gives each a slot take the
-order of those slots, read across the exit's lanes; a tie no carrier orders
-keeps the section order.  A line's *section slot* is one past the highest slot
-of an earlier line it coexists with in the section.
+into its consumer, toward that turn, and a flow-side entry at the last node
+it reaches on the port's lane coordinate, toward the side it then steps to;
+one running on level turns off nowhere.  It lies on the side it turns to where
+it turns off nearer than every one of them or they all run on, and away from
+theirs where they all turn off nearer or it runs on; on neither where they lie
+on both sides of it, two turn to opposite sides or level, or a turn-off is
+unknown (it forks, reaches a consumer level with a perpendicular entry, or a
+perpendicular exit first).  With no side it keeps its place in the order.  The
+born lines of an exit opening one divergence fan take the fan's peel order,
+read in the section flow's frame; two or more other born lines leaving one
+exit take the order of the sides they head for where their bundle first parts,
+followed through sections each of them enters and leaves by single ports,
+unless one line forking right past that exit has sides straddling another's;
+of lines heading for one side, the one whose consumer lies further behind that
+exit turns further round and lies further to that side.  Lines tied on both
+that head for one flow-side entry where a fan plan's carrier gives each a slot
+take the order of those slots, read across the exit's lanes; a tie no carrier
+orders keeps the section order.  A line's *section slot* is one past the
+highest slot of an earlier line it coexists with in the section.
 
 **Run order.**  The run's lines sort by their arrival key: zero for a line
 riding an entry of the run or fed by nothing off it, else the lane-frame
@@ -3069,11 +3069,11 @@ class _Tracks:
         self, lid: str, node: str, sid: str, lateral: float
     ) -> tuple[str, float] | None:
         """Walking *lid* downstream from *node* one edge at a time inside
-        section *sid*: the node where it first leaves lane coordinate
-        *lateral*, with its lane offset there, else the flow-side exit it
-        reaches or the node it ends at on that coordinate, with offset ``0``;
-        ``None`` where it forks, leaves the section or reaches a
-        perpendicular exit first."""
+        section *sid*: the last node it reaches on lane coordinate
+        *lateral* before it first leaves it, with the lane offset of the node
+        it steps to, else the flow-side exit it reaches or the node it ends at
+        on that coordinate, with offset ``0``; ``None`` where it forks, leaves
+        the section or reaches a perpendicular exit first."""
         graph = self.graph
         seen: set[str] = set()
         while node not in seen:
@@ -3085,12 +3085,12 @@ class _Tracks:
                 return node, 0.0
             if len(targets) != 1:
                 return None
-            node = targets[0]
+            last, node = node, targets[0]
             if graph.stations[node].section_id != sid:
                 return None
             offset = self.lateral(node, sid) - lateral
             if abs(offset) > SAME_Y_TOLERANCE:
-                return node, offset * self.frames(sid).secondary_sign
+                return last, offset * self.frames(sid).secondary_sign
             port = graph.ports.get(node)
             if port is not None and not port.is_entry:
                 return None if self.perpendicular(node) else (node, 0.0)

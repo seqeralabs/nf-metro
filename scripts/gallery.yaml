@@ -880,12 +880,13 @@ gallery:
       `stats` and `qc` and climb back. Red leaves Merge on the side away from the row they step to,
       so neither crosses it.
 
-  - id: born_line_level_past_departing_bundle_declared_last
+  - id: born_line_steps_off_level_bundle_declared_last
     source_dir: examples/topologies
     category: Multi-line Bundles
     description:
-      The same map with Red declared last, which places the row Green and Blue step to above Count's
-      entry. Red keeps the lower side.
+      Count sits a row below Merge and Red is declared last. Green and Blue run on level through
+      Count's left entry to `stats` and `qc`, while Red steps down off the entry at once to `bam`, so
+      Red leaves Merge on the side it steps to and crosses neither.
 
   # ── TB / BT Sections ───────────────────────────────────────────────────────
   - id: bt_chain
