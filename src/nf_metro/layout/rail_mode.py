@@ -61,6 +61,7 @@ from nf_metro.layout.pass_metrics import (
     inter_row_header_clearance,
     min_straight_edge,
 )
+from nf_metro.layout.phases.canvas import _assign_section_badge_numbers
 from nf_metro.parser.model import MetroGraph, PortSide, Section, Station
 from nf_metro.text_metrics import TextRole
 
@@ -212,15 +213,19 @@ def compute_rail_layout(
     onto multi-line stations, port/junction Ys onto their connecting rail,
     and section bboxes.  Sections stack top-to-bottom in grid-row order
     (then by grid-col, then by section number) so the result is a vertically
-    stacked set of parallel-rail panels.
+    stacked set of parallel-rail panels. With authored badge overrides, tied
+    grid cells use declaration order and badges are allocated in that order.
     """
     if section_x_padding is None:
         section_x_padding = active_metrics().section_x_padding
     if section_y_padding is None:
         section_y_padding = active_metrics().section_y_padding
     # Sort sections into a stable top-to-bottom reading order.  When the
-    # auto-layout / explicit grid set grid_row, honour it; otherwise fall
-    # back to declaration order via the section number.
+    # auto-layout / explicit grid set grid_row, honour it. Use declaration order
+    # directly when badges are overridden so repeated layouts keep the same ties.
+    has_badge_overrides = any(
+        section.number_override is not None for section in graph.sections.values()
+    )
     sections = [
         s for s in graph.sections.values() if not s.is_implicit or s.station_ids
     ]
@@ -229,9 +234,11 @@ def compute_rail_layout(
         key=lambda s: (
             s.grid_row if s.grid_row >= 0 else 0,
             s.grid_col if s.grid_col >= 0 else 0,
-            s.number,
+            0 if has_badge_overrides else s.number,
         ),
     )
+    if has_badge_overrides:
+        _assign_section_badge_numbers(graph.sections.values())
 
     # Per-section rail Y maps, keyed by section id then line id.
     rail_y: dict[str, dict[str, float]] = {}

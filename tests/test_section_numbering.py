@@ -21,6 +21,21 @@ EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "examples"
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+@corpus_check(
+    sorted(
+        path
+        for root in (EXAMPLES_DIR, FIXTURES)
+        for path in root.rglob("*.mmd")
+        if "%%metro number:" in path.read_text(encoding="utf-8")
+    )
+)
+def test_layout_preserves_authored_section_numbers(mmd_path: Path) -> None:
+    sections = corpus_layout(mmd_path).sections.values()
+    for section in sections:
+        if section.number_override is not None:
+            assert section.number == section.number_override, section.id
+
+
 def _load(name: str) -> MetroGraph:
     """Parse and lay out an example pipeline."""
     text = (EXAMPLES_DIR / f"{name}.mmd").read_text()
@@ -218,7 +233,11 @@ class TestSectionNumberingOrder:
         graph = _load(name)
         assert _ordered_section_ids(graph) == expected
 
-    def test_authored_number_is_reserved_while_automatic_numbers_fill_gaps(self):
+    @pytest.mark.parametrize("prefix", ["", "%%metro line_spread: rails\n"])
+    @pytest.mark.parametrize("number", [0, 3])
+    def test_authored_number_is_reserved_while_automatic_numbers_fill_gaps(
+        self, prefix, number
+    ):
         text = (
             "%%metro line: main | Main | #ff0000\n"
             "graph LR\n"
@@ -226,7 +245,7 @@ class TestSectionNumberingOrder:
             "        a[A]\n"
             "    end\n"
             "    subgraph second [Second]\n"
-            "        %%metro number: 7\n"
+            f"        %%metro number: {number}\n"
             "        b[B]\n"
             "    end\n"
             "    subgraph third [Third]\n"
@@ -235,13 +254,34 @@ class TestSectionNumberingOrder:
             "    a -->|main| b\n"
             "    b -->|main| c\n"
         )
-        graph = parse_metro_mermaid(text)
+        graph = parse_metro_mermaid(prefix + text)
         compute_layout(graph)
         assert {sid: section.number for sid, section in graph.sections.items()} == {
             "first": 1,
-            "second": 7,
+            "second": number,
             "third": 2,
         }
+        svg = ElementTree.fromstring(render_string(prefix + text))
+        badge_numbers = {
+            el.get("data-section-id"): el.text
+            for el in svg.iter()
+            if el.tag.endswith("}text")
+            and el.get("data-section-id")
+            and el.text
+            and "nf-metro-section-label" not in (el.get("class") or "").split()
+        }
+        expected_badges = {"first": "1", "third": "2"}
+        if number:
+            expected_badges["second"] = str(number)
+        assert badge_numbers == expected_badges
+        if prefix:
+            for section in graph.sections.values():
+                section.grid_row = section.grid_col = 0
+            compute_layout(graph)
+            section_tops = [section.bbox_y for section in graph.sections.values()]
+            assert section_tops == sorted(section_tops)
+            compute_layout(graph)
+            assert [s.bbox_y for s in graph.sections.values()] == section_tops
 
     def test_fold_return_row_numbered_after_forward_row(self, rnaseq_auto):
         """RL sections after a fold should have higher numbers than all

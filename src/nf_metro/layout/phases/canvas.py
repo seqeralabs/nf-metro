@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from functools import cache
 
 from nf_metro.layout.auto_layout import _transitive_successors
 from nf_metro.layout.geometry import shift_section_rails
 from nf_metro.layout.phases.bbox import _min_section_bbox_top
-from nf_metro.parser.model import MetroGraph
+from nf_metro.parser.model import MetroGraph, Section
 
 
 def _section_row_directions(
@@ -230,14 +230,19 @@ def _renumber_sections_by_route(graph: MetroGraph) -> None:
             ]
             current = min(remaining_roots or remaining, key=visual_key)
 
+    _assign_section_badge_numbers(graph.sections[sid] for sid in ordered_ids)
+
+
+def _assign_section_badge_numbers(sections: Iterable[Section]) -> None:
+    """Preserve authored numbers and fill gaps, numbering drawn sections first."""
+    ordered_sections = sorted(sections, key=lambda section: not section.draws_box)
     reserved = {
         section.number_override
-        for section in graph.sections.values()
+        for section in ordered_sections
         if section.number_override is not None and section.number_override > 0
     }
     next_number = 1
-    for sid in sorted(ordered_ids, key=lambda sid: not graph.sections[sid].draws_box):
-        section = graph.sections[sid]
+    for section in ordered_sections:
         if section.number_override is not None:
             # The parser treats a number of 0 as unassigned, so this pass must
             # run after that assignment.
