@@ -61,7 +61,7 @@ from nf_metro.layout.pass_metrics import (
     inter_row_header_clearance,
     min_straight_edge,
 )
-from nf_metro.layout.phases.canvas import _assign_section_badge_numbers
+from nf_metro.layout.phases.canvas import assign_section_badge_numbers
 from nf_metro.parser.model import MetroGraph, PortSide, Section, Station
 from nf_metro.text_metrics import TextRole
 
@@ -228,7 +228,7 @@ def compute_rail_layout(
             declaration_index[s.id],
         ),
     )
-    _assign_section_badge_numbers(sections)
+    assign_section_badge_numbers(sections)
     ordered = [s for s in sections if not s.is_implicit or s.station_ids]
 
     # Per-section rail Y maps, keyed by section id then line id.

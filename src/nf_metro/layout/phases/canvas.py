@@ -230,10 +230,10 @@ def _renumber_sections_by_route(graph: MetroGraph) -> None:
             ]
             current = min(remaining_roots or remaining, key=visual_key)
 
-    _assign_section_badge_numbers(graph.sections[sid] for sid in ordered_ids)
+    assign_section_badge_numbers(graph.sections[sid] for sid in ordered_ids)
 
 
-def _assign_section_badge_numbers(sections: Iterable[Section]) -> None:
+def assign_section_badge_numbers(sections: Iterable[Section]) -> None:
     """Preserve authored numbers and fill gaps, numbering drawn sections first."""
     ordered_sections = sorted(sections, key=lambda section: not section.draws_box)
     reserved = {

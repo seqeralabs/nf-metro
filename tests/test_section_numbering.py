@@ -30,8 +30,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
     )
 )
 def test_layout_preserves_authored_section_numbers(mmd_path: Path) -> None:
-    sections = corpus_layout(mmd_path).sections.values()
-    for section in sections:
+    for section in corpus_layout(mmd_path).sections.values():
         if section.number_override is not None:
             assert section.number == section.number_override, section.id
 
