@@ -132,13 +132,16 @@ turns off a perpendicular entry where it turns into its consumer, toward that
 turn, and a flow-side entry at the last node it reaches on the port's lane
 coordinate, toward the side it then steps to; one ending on that coordinate
 turns off to no side at the node it ends at, and one leaving by a flow-side
-exit on it turns off nowhere, never nearer than another.  It lies on the side
-it turns to where it turns off nearer than every one of them, and away from
-theirs where they all turn off nearer; on neither where they lie on both
-sides of it, the nearer of two turns off to no side (one ending there is not
-crossed by the other turning off past it), two turn to opposite sides or
-level, or a turn-off is unknown (it forks, reaches a consumer level with a
-perpendicular entry, or a perpendicular exit first).
+exit on it turns off nowhere, never nearer than another.  Paired with one of
+them, it lies on the side it turns to where it turns off nearer, and away
+from that line's turn where that line turns off nearer; the pair gives no
+side where the nearer of the two turns off to no side (one ending there is
+not crossed by the other turning off past it), it and that line turn to
+opposite sides, or they turn off level.  It lies on the side every pairing
+gives where all agree, so a line turning off between two of them can still
+take a side; on neither where two pairings differ or one gives no side, or a
+turn-off is unknown (it forks, leaves the section, reaches a consumer level
+with a perpendicular entry, or a perpendicular exit first).
 With no side it keeps its place in the order.  The born lines of an exit
 opening one divergence fan take the fan's peel order, read in the section
 flow's frame; two or more other born lines leaving one exit take the order of
@@ -808,8 +811,7 @@ class _Tracks:
         """How far *node* lies from *port_id* along the port's travel."""
         graph = self.graph
         port, at = graph.stations[port_id], graph.stations[node]
-        vx, vy = direction_vector(port_travel(graph.ports[port_id]))
-        return (at.x - port.x) * vx + (at.y - port.y) * vy
+        return _ahead((at.x, at.y), (port.x, port.y), port_travel(graph.ports[port_id]))
 
     def _turn_reach(self, port_id: str, turn: ConsumerTurn) -> _TurnOff:
         """Where *turn*'s lines turn off perpendicular entry *port_id*'s
@@ -828,8 +830,8 @@ class _Tracks:
         section (see :meth:`_turn_reach`); ``(inf, 0)`` where it runs on
         level out of a flow-side exit, the node it ends at with side ``0``
         where it ends on level, ``None`` where that is unknown: it forks,
-        turns into a consumer level with a perpendicular entry, or leaves by
-        a perpendicular exit first."""
+        leaves the section, turns into a consumer level with a perpendicular
+        entry, or leaves by a perpendicular exit first."""
         if self.perpendicular(entry_id):
             turns = [t for t in self.turns.get(entry_id, ()) if lid in t.lines]
             if len(turns) != 1 or turns[0].turn is None:
@@ -1365,11 +1367,12 @@ class _Tracks:
         entry and nothing else, and that entry is fed by *exit_id* alone, so
         it crosses none of them where they turn off the entry's travel (a
         bundle keeps its sides from the exit to the entry, and no other line
-        joins it on the way): the side it turns to where it turns off nearer
-        than every mate, and the side away from theirs where every mate
-        turns off nearer.  ``0`` where the mates lie on both sides of it, the
-        nearer of it and a mate turns off to no side, any two turn to
-        opposite sides or turn off level, or any turn-off is unknown
+        joins it on the way): the side every pairing of it with one mate
+        gives (:func:`_turn_order`), where all agree, so a line turning off
+        nearer than one mate and farther than another can still take a side.
+        ``0`` where two pairings differ, or one gives none: the nearer of it
+        and the mate turns off to no side, it and the mate turn to opposite
+        sides or turn off level; or where any turn-off is unknown
         (:meth:`_turn_off`)."""
         if set(self.graph.station_lines(exit_id)) != {lid, *mates}:
             return 0
@@ -1388,9 +1391,10 @@ class _Tracks:
         ):
             return 0
         offs = [self._turn_off(entry_id, m) for m in (lid, *mates)]
-        if None in offs:
+        known = [off for off in offs if off is not None]
+        if len(known) < len(offs):
             return 0
-        mine, *theirs = (off for off in offs if off is not None)
+        mine, *theirs = known
         sides = {_turn_order(mine, off) for off in theirs}
         return sides.pop() if len(sides) == 1 else 0
 
@@ -3007,7 +3011,10 @@ class _Tracks:
         self, run: _Run, lid: str, fixed: Mapping[str, int]
     ) -> tuple[int, _Mates]:
         """The side, in lanes, *lid* takes of the fixed lines it is born
-        beside and parts from, with those lines; ``0`` when undecided."""
+        beside and parts from, with those lines: past them where it heads
+        for a side beyond theirs, else, where it and they all head for one
+        side through one flow-side exit, the side it turns off the entry
+        beyond to (:meth:`_turn_side`); ``0`` when undecided."""
         graph = self.graph
         start = min(
             (n for n in run.members if lid in graph.station_lines(n)),
@@ -3036,9 +3043,12 @@ class _Tracks:
         if all(_sign(heading) < other for other in theirs):
             return -1, mates
         found = self._departure(lid, start, run)
-        if found is None or found[1] is None or set(theirs) != {_sign(heading)}:
+        if found is None or set(theirs) != {_sign(heading)}:
             return 0, ()
-        side = self._turn_side(found[1], lid, mates) * self.senses[found[1]]
+        _offset, exit_id = found
+        if exit_id is None:
+            return 0, ()
+        side = self._turn_side(exit_id, lid, mates) * self.senses[exit_id]
         return side, (mates if side else ())
 
     def _fork_side(
@@ -3396,7 +3406,7 @@ def _turn_order(mine: _TurnOff, theirs: _TurnOff) -> int:
     where the nearer turns off to no side (a line ending there), neither
     turns to a side, they turn to opposite sides, or turn off level."""
     (a, s), (b, t) = mine, theirs
-    if s == t == 0 or (s and t and s != t) or abs(a - b) <= SAME_COORD_TOLERANCE:
+    if (s and t and s != t) or abs(a - b) <= SAME_COORD_TOLERANCE:
         return 0
     return s if a < b else -t
 
