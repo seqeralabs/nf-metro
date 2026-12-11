@@ -119,31 +119,36 @@ them on one side, else just past the last it lies beyond.  A consumer's side
 is its grid cell's lateral from the exit (reversed for a far-side approach);
 one on the exit's band takes the approach the exit records to it, or the
 entry's own when it states a side across a parallel travel.  Where no
-consumer separates them, the born line lies on the side it joins its
-consumer entries from (level from the exit, else each other source's side in
-the entry's travel), when all its sides lie at or past all of theirs and
-differ; else, where it and they head for one entry and nothing else, on the
-side it *turns off* that entry's travel to, as the bundle keeps its sides from
-the exit to the entry.  A line turns off a perpendicular entry where it turns
-into its consumer, toward that turn, and a flow-side entry at the last node
-it reaches on the port's lane coordinate, toward the side it then steps to;
-one running on level turns off nowhere.  It lies on the side it turns to where
-it turns off nearer than every one of them or they all run on, and away from
-theirs where they all turn off nearer or it runs on; on neither where they lie
-on both sides of it, two turn to opposite sides or level, or a turn-off is
-unknown (it forks, reaches a consumer level with a perpendicular entry, or a
-perpendicular exit first).  With no side it keeps its place in the order.  The
-born lines of an exit opening one divergence fan take the fan's peel order,
-read in the section flow's frame; two or more other born lines leaving one
-exit take the order of the sides they head for where their bundle first parts,
-followed through sections each of them enters and leaves by single ports,
-unless one line forking right past that exit has sides straddling another's;
-of lines heading for one side, the one whose consumer lies further behind that
-exit turns further round and lies further to that side.  Lines tied on both
-that head for one flow-side entry where a fan plan's carrier gives each a slot
-take the order of those slots, read across the exit's lanes; a tie no carrier
-orders keeps the section order.  A line's *section slot* is one past the
-highest slot of an earlier line it coexists with in the section.
+consumer separates them, the born line lies on the side it joins its consumer
+entries from (level from the exit, else each other source's side in the
+entry's travel), when all its sides lie at or past all of theirs and differ;
+else, where it and they head for one entry and nothing else and no other node
+feeds that entry, on the side it *turns off* that entry's travel to, as the
+bundle keeps its sides from the exit to the entry (a second feeding bundle
+merges into the entry's order, so the exit's bundle alone says nothing of the
+side the line lies of that bundle's lines there).  A line turns off a
+perpendicular entry where it turns into its consumer, toward that turn, and a
+flow-side entry at the last node it reaches on the port's lane coordinate,
+toward the side it then steps to; one running on level turns off nowhere.  It
+lies on the side it turns to where it turns off nearer than every one of them
+or they all run on, and away from theirs where they all turn off nearer or it
+runs on; on neither where they lie on both sides of it, two turn to opposite
+sides or level, or a turn-off is unknown (it forks, reaches a consumer level
+with a perpendicular entry, or a perpendicular exit first).  With no side it
+keeps its place in the order.  Born lines moved to one end of one exit's lines,
+taken in line id order, each go outermost there, except inside each of them
+the same turn-offs put outside it.  The born lines of an exit opening one
+divergence fan take the fan's peel order, read in the section flow's frame;
+two or more other born lines leaving one exit take the order of the sides they
+head for where their bundle first parts, followed through sections each of
+them enters and leaves by single ports, unless one line forking right past
+that exit has sides straddling another's; of lines heading for one side, the
+one whose consumer lies further behind that exit turns further round and lies
+further to that side.  Lines tied on both that head for one flow-side entry
+where a fan plan's carrier gives each a slot take the order of those slots,
+read across the exit's lanes; a tie no carrier orders keeps the section
+order.  A line's *section slot* is one past the highest slot of an earlier line
+it coexists with in the section.
 
 **Run order.**  The run's lines sort by their arrival key: zero for a line
 riding an entry of the run or fed by nothing off it, else the lane-frame
@@ -1278,6 +1283,7 @@ class _Tracks:
             for x in sorted(graph.sections[sec.id].exit_ports)
             if x in graph.ports and not self.perpendicular(x)
         ]
+        ends: dict[tuple[str, bool], set[str]] = {}
         for lid in sorted(born):
             for exit_id in exits:
                 if lid not in graph.station_lines(exit_id) or not self._born_beside(
@@ -1309,14 +1315,36 @@ class _Tracks:
                         continue
                     higher, lower = (kept, []) if side < 0 else ([], kept)
                 out.remove(lid)
-                if not lower:
-                    out.insert(0, lid)
-                elif not higher:
-                    out.append(lid)
-                else:
+                if lower and higher:
                     out.insert(max(out.index(m) for m in lower) + 1, lid)
+                    break
+                first = not lower
+                at = self._end_place(
+                    out, exit_id, lid, ends.get((exit_id, first), set()), first
+                )
+                out.insert(at, lid)
+                ends.setdefault((exit_id, first), set()).add(lid)
                 break
         return out
+
+    def _end_place(
+        self, out: Sequence[str], exit_id: str, lid: str, placed: set[str], first: bool
+    ) -> int:
+        """Where in *out* born line *lid* goes at its *first* (else last) end:
+        inside each of *placed*, the born lines already moved to that end of
+        *exit_id*'s lines, that their turn-offs at the entry they reach put
+        outside it (:meth:`_turn_side`), else outermost."""
+        step = 1 if first else -1
+        at = 0 if first else len(out)
+        while 0 <= (beside := at if first else at - 1) < len(out) and (
+            out[beside] in placed
+            and step
+            * self.senses[exit_id]
+            * self._turn_side(exit_id, lid, [out[beside]])
+            > 0
+        ):
+            at += step
+        return at
 
     def _born_beside(self, sec: _Section, exit_id: str, lid: str) -> bool:
         """Whether *lid* is born on the run of *exit_id*."""
@@ -1350,14 +1378,15 @@ class _Tracks:
 
     def _turn_side(self, exit_id: str, lid: str, mates: Sequence[str]) -> int:
         """The side, across *exit_id*'s travel, *lid* takes of *mates* where
-        they all leave it for one entry and nothing else, so it crosses none
-        of them where they turn off the entry's travel (a bundle keeps its
-        sides from the exit to the entry): the side it turns to where it
-        turns off nearer than every mate, or runs on where they turn off, and
-        the side away from theirs where every mate turns off nearer or runs
-        on where it turns off.  ``0`` where the mates lie on both sides of
-        it, any two turn to opposite sides or turn off level, or any turn-off
-        is unknown (:meth:`_turn_off`)."""
+        they all leave it for one entry and nothing else, and that entry is
+        fed by *exit_id* alone, so it crosses none of them where they turn
+        off the entry's travel (a bundle keeps its sides from the exit to the
+        entry, and no other bundle merges into it there): the side it turns
+        to where it turns off nearer than every mate, or runs on where they
+        turn off, and the side away from theirs where every mate turns off
+        nearer or runs on where it turns off.  ``0`` where the mates lie on
+        both sides of it, any two turn to opposite sides or turn off level,
+        or any turn-off is unknown (:meth:`_turn_off`)."""
         ends = {tuple(_consumers(self.builder, exit_id, m)) for m in (lid, *mates)}
         if len(ends) != 1:
             return 0
@@ -1366,7 +1395,11 @@ class _Tracks:
             return 0
         entry_id = end[0]
         port = self.graph.ports.get(entry_id)
-        if port is None or not port.is_entry:
+        if (
+            port is None
+            or not port.is_entry
+            or list(self._feeders(entry_id)) != [exit_id]
+        ):
             return 0
         offs = [self._turn_off(entry_id, m) for m in (lid, *mates)]
         if None in offs:
