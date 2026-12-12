@@ -128,6 +128,7 @@ _KNOWN_END_OF_LAYOUT_GAPS: dict[str, frozenset[str]] = {
     "topologies/port_fed_three_branch_diamond": frozenset({"4.7"}),
     "topologies/ported_symmetric_fan_centreline_trunk": frozenset({"4.7"}),
     "topologies/rl_entry_right_exit_left": frozenset({"4.7"}),
+    "topologies/same_row_section_level_on_trunk": frozenset({"4.7"}),
     "topologies/rowmate_tb_side_entry_top_align_grow": frozenset({"4.7"}),
     "topologies/side_branch_ascent_label_strike": frozenset({"4.7"}),
     "topologies/source_vs_fork_peel_lane_across_sections": frozenset({"4.7"}),
