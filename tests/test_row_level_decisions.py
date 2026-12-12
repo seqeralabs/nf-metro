@@ -250,10 +250,12 @@ def test_inter_section_pairs_never_move_a_perpendicular_fed_entry(
         )
 
     with _stage_5_5_port_writes(monkeypatch, record) as writes:
-        _layout("planned_centreline_seam.mmd", PLANNED_SEAM_OPTIONS)
+        graph = _layout("planned_centreline_seam.mmd", PLANNED_SEAM_OPTIONS)
 
     assert "sec2__entry_left" in perp_fed
     assert not perp_fed.intersection(writes)
+    assert {e.target for e in graph.edges_from("sec2__entry_left")} == {"s2n0"}
+    assert graph.stations["sec2__entry_left"].y == graph.stations["s2n0"].y
 
 
 def _station_ys(graph: MetroGraph, section_id: str) -> list[float]:
@@ -352,6 +354,30 @@ def test_dropped_consumer_trailing_edge_port_stays_on_its_box(
         graph = _layout("trailing_edge_port_follows_drop.mmd")
 
     assert "sec2" in seen["shifted"]
+    assert seen["exit"] == pytest.approx(seen["edge"])
+    _render(graph)
+
+
+def test_dropped_bt_consumer_trailing_edge_port_stays_on_its_box(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stage 4.8a moves a BT consumer's TOP ports with the edge its drop grows.
+
+    sec1 (BT) runs upward, so its drop lifts the content and grows the box at
+    the top; its TOP exit rides that edge rather than staying inside the box.
+    """
+    seen: dict[str, object] = {}
+
+    def probe(graph: MetroGraph) -> None:
+        section = graph.sections["sec1"]
+        seen["shifted"] = set(graph._carrier_clearance_shifted)
+        seen["edge"] = section.bbox_y
+        seen["exit"] = graph.stations["sec1__exit_top"].y
+
+    with _at_snap(monkeypatch, "4.8", probe):
+        graph = _layout("bt_trailing_edge_port_follows_drop.mmd")
+
+    assert "sec1" in seen["shifted"]
     assert seen["exit"] == pytest.approx(seen["edge"])
     _render(graph)
 

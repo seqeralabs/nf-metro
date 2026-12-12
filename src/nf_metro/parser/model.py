@@ -868,8 +868,8 @@ class MetroGraph:
     _carrier_clearance_shifted: set[str] = field(default_factory=set, repr=False)
     # Ports whose level Stage 4.8's row alignment decided: each levelled
     # planned-fan seam's exit and entry, and each decided plan's anchor it
-    # moved onto its continuation level.  Stage 5.5's entry levelling must not
-    # move a port in this set.
+    # moved onto its continuation level.  Stage 5.5 must not move a port in
+    # this set.
     _row_decided_port_ids: set[str] = field(default_factory=set, repr=False)
     # Precondition flag for the off-track reanchor: set True right after the
     # Stage 6.4 grid snap so on-track consumer Ys are final.  The reanchor

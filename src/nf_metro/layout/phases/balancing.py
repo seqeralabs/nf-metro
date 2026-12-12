@@ -67,8 +67,8 @@ def _snap_inter_section_port_pairs(graph: MetroGraph) -> None:
     Fan-in exits (two or more distinct internal source Ys) are skipped
     so the visual convergence into a single port stays meaningful.
 
-    An entry is levelled only through :func:`_write_undecided_pair_port`, so
-    an entry Stage 4.8 decided, or one fed by a perpendicular exit, keeps its Y.
+    No port Stage 4.8 decided moves here, and an entry fed by a perpendicular
+    exit keeps its Y (:func:`_write_undecided_pair_port`).
 
     Returns True when at least one port was moved (caller may need to
     re-run junction positioning to pick up the new exit-port Y).
@@ -153,7 +153,7 @@ def _snap_inter_section_port_pairs(graph: MetroGraph) -> None:
                     _write_undecided_pair_port(graph, eid, carrier_y)
             continue
 
-        if not explicit_grid:
+        if not explicit_grid or port_id in graph._row_decided_port_ids:
             continue
         _set_port_y(graph, port_id, target_y)
 

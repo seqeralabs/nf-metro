@@ -57,10 +57,13 @@ def _carry_continuation_tracks(
     heads it moved.  A station in *skip* is never written (a planned fan's
     layout station has its own owner).
 
-    Deliberately outside :func:`~nf_metro.layout.engine._run_placement`: reading
-    a predecessor's *current* coordinate is the whole operation, and a
-    content-placement phase registered in ``CONTENT_PLACEMENT_PHASES`` must
-    derive its answer from frozen anchors and structure alone.
+    Stages 4.8 and 6.7a call it bare, outside
+    :func:`~nf_metro.layout.engine._run_placement`: reading a predecessor's
+    *current* coordinate is the whole operation, and a phase registered in
+    ``CONTENT_PLACEMENT_PHASES`` must derive its answer from frozen anchors and
+    structure alone.  Stage 4.10's content-placement phase calls it scoped to
+    the *heads* it wrote, so every coordinate it copies is one that phase
+    derived.
     """
     relation = continuation_track_predecessors(graph)
     slots = continuation_track_slots(graph)

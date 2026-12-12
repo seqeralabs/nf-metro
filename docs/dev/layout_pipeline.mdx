@@ -166,7 +166,7 @@ Position junctions for the first time, lift off-track file inputs above their co
 - **Stage 5.2**: Lift off-track stations, meaning file inputs that should sit above the trunk rather than on it, to the row above their consumer, growing bboxes upward.
 - **Stages 5.3 to 5.4**: Re-align row bbox tops to match the lifted sections, then compact each row's content to its bbox top.
 - **Stage 5.5**: Snap inter-section LR and RL port pairs back to a shared Y, because the compaction in Stage 5.4 may have drifted them, then re-position junctions to follow.
-  It leaves an entry alone when Stage 4.8 decided its level or a perpendicular exit feeds it.
+  It never moves a port whose level Stage 4.8 decided, nor an entry a perpendicular exit feeds.
 
 ### Stage 6 - Pass C: vertical settling & finishing
 

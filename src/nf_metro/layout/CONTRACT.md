@@ -314,8 +314,8 @@ side-entered vertical consumer's entry clearance, reassigned in full each pass;
 Stage 6.16 unions them into its top-refit set and reads the empty default as a
 no-op), and `graph._row_decided_port_ids` (the ports whose level the Stage 4.8
 row alignment decided: each levelled planned-fan seam's exit and entry and each
-decided plan's anchor it moved, reassigned in full each pass; Stage 5.5's entry
-levelling must not move a port in this set).
+decided plan's anchor it moved, reassigned in full each pass; Stage 5.5 must
+not move a port in this set).
 
 A further group crosses a subsystem boundary rather than two numbered stages,
 so their `PhaseFieldSpec` names a lifecycle phase (`pre-layout`, `post-layout`,
@@ -890,9 +890,10 @@ in pipeline order.
   eligible flow exit on its internal carrier row so the level change occurs
   in the inter-section corridor. Each alignment group's offsets come from
   one difference-constraint solve, read from the geometry at the stage open.
-- **Helpers**: `_carry_continuation_tracks` (`phases/fan_bundles.py`, called
-  directly: it copies a predecessor's current lane, so it is outside
-  `CONTENT_PLACEMENT_PHASES`), `_align_row_trunk_ys` (`phases/row_align.py`),
+- **Helpers**: `_carry_continuation_tracks` (`phases/fan_bundles.py`; it
+  copies a predecessor's current lane, so Stages 4.8 and 6.7a call it bare,
+  outside `_run_placement`, and Stage 4.10's content-placement phase calls it
+  scoped to the heads it wrote), `_align_row_trunk_ys` (`phases/row_align.py`),
   then `_reconcile_flow_exit_carrier_anchors` (`phases/ports.py`).
 - **Continuation lanes**: before the alignment, every station the continuation
   relation names takes its predecessor's lane where that lane is free (never a
@@ -939,8 +940,12 @@ in pipeline order.
   through one junction, is the facing LEFT/RIGHT entry of the grid-adjacent
   section on its side); it keeps its Stage 3.4 gap past the trailing station.
   Any other exit keeps its Y.
-- **Invariants preserved**: Bbox tops, downstream entry coordinates,
-  perpendicular exits, and row-spanning sections.
+- **Invariants preserved**: The alignment solve keeps every bbox top and
+  leaves row-spanning sections alone; the carrier-anchor reconcile moves only
+  flow-axis exits, never a downstream entry or a perpendicular exit. Stage
+  4.8a is the exception: a dropped consumer's flow-trailing edge moves with
+  the ports on it (for a BT consumer that edge is the box top), and so does
+  its same-row seam exit, a LEFT/RIGHT port perpendicular to its flow.
 - **Related tests**: `test_bundle_terminator_successor_stays_on_trunk`,
   `test_carry_moves_a_chain_from_its_root_down`.
 - **Lifecycle:** invariant - the per-row trunk Y is consistent at the
@@ -1089,11 +1094,11 @@ in pipeline order.
   `_position_junctions`.
 - **Precondition**: Row compaction done; port pair Ys may have drifted.
 - **Postcondition**: Within each row, every LEFT/RIGHT exit port and
-  its connected LEFT/RIGHT entry port share a Y, except where the entry is
-  in `graph._row_decided_port_ids` (Stage 4.8 decided its level) or is fed by
-  a perpendicular exit and anchored to its consumer
-  (`_perp_fed_entry_consumer_y`): the entry levelling leaves both where they
-  are. Junctions back at exit-port Y.
+  its connected LEFT/RIGHT entry port share a Y. Stage 5.5 moves no port in
+  `graph._row_decided_port_ids` (Stage 4.8 decided its level) and no entry fed
+  by a perpendicular exit and anchored to its consumer
+  (`_perp_fed_entry_consumer_y`); a pair holding such a port can keep two Ys.
+  Junctions back at exit-port Y.
 - **Invariants preserved**: Internal station Y in each section.
 - **Related tests**: `test_no_kink_at_section_boundary`,
   `test_inter_section_route_y_stays_within_row_band`.

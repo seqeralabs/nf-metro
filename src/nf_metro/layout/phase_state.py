@@ -242,8 +242,8 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "ports whose level the Stage 4.8 row alignment decided (each "
             "levelled planned-fan seam's exit and entry, and each decided "
             "plan's anchor it moved onto its continuation level), reassigned "
-            "in full each pass; Stage 5.5's entry levelling must not move a "
-            "port in this set, and reads the empty default as nothing decided"
+            "in full each pass; Stage 5.5 must not move a port in this set, "
+            "and reads the empty default as nothing decided"
         ),
     ),
     "_struct_height_below_top": PhaseFieldSpec(
