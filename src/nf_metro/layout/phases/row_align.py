@@ -1118,7 +1118,8 @@ def _align_row_trunk_ys(graph: MetroGraph, section_y_padding: float) -> None:
     it, the levelled seams' ports take the run level, and each decided plan's
     anchor takes its continuation level (:func:`planned_anchor_levels`), read
     again once the sections have moved so the level is where the chain now
-    sits.
+    sits.  The seam and anchor ports this step decides are recorded in
+    ``graph._row_decided_port_ids``, whether or not their Y changed.
     """
     from nf_metro.layout.phases.planned_fans import planned_anchor_levels
 
@@ -1201,13 +1202,16 @@ def _align_row_trunk_ys(graph: MetroGraph, section_y_padding: float) -> None:
             and abs(graph.stations[pid].y - level) > COORD_TOLERANCE_FINE
         ):
             writes[pid] = level
+    decided: set[str] = set()
     for pid, y in writes.items():
+        decided.add(pid)
         # A centreline port other than its plan's anchor is placed from the
         # anchor by the planned-fan port geometry at the Stage 4.8 close.
         if pid in levels and pid != levels[pid][2] and levels[pid][2] in writes:
             continue
         if abs(graph.stations[pid].y - y) > COORD_TOLERANCE_FINE:
             _set_port_y(graph, pid, y)
+    graph._row_decided_port_ids = decided
 
 
 def _exit_is_seam_upstream_end(

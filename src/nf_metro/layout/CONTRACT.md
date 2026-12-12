@@ -312,7 +312,10 @@ invariants as a union with `half_grid_station_ids`), and
 `graph._carrier_clearance_shifted` (section ids Stage 4.8a dropped to open a
 side-entered vertical consumer's entry clearance, reassigned in full each pass;
 Stage 6.16 unions them into its top-refit set and reads the empty default as a
-no-op).
+no-op), and `graph._row_decided_port_ids` (the ports whose level the Stage 4.8
+row alignment decided: each levelled planned-fan seam's exit and entry and each
+decided plan's anchor it moved, reassigned in full each pass; Stage 5.5's entry
+levelling must not move a port in this set).
 
 A further group crosses a subsystem boundary rather than two numbered stages,
 so their `PhaseFieldSpec` names a lifecycle phase (`pre-layout`, `post-layout`,
@@ -925,6 +928,8 @@ in pipeline order.
   component keeps its trunk offsets and drops its seam equalities. Each
   decided plan's anchor port then takes the continuation level, read after
   the sections have moved; Stages 4.9 and 6.17 materialise the plan from it.
+  The seam and anchor ports decided here are recorded in
+  `graph._row_decided_port_ids` for Stage 5.5.
 - **Stage 4.8a** (`_reserve_side_entry_carrier_clearance`,
   `phases/row_align.py`): a side-entered vertical consumer whose feeding
   carrier now sits within `MIN_PORT_STATION_GAP` of its first station drops
@@ -1084,8 +1089,11 @@ in pipeline order.
   `_position_junctions`.
 - **Precondition**: Row compaction done; port pair Ys may have drifted.
 - **Postcondition**: Within each row, every LEFT/RIGHT exit port and
-  its connected LEFT/RIGHT entry port share a Y. Junctions back at
-  exit-port Y.
+  its connected LEFT/RIGHT entry port share a Y, except where the entry is
+  in `graph._row_decided_port_ids` (Stage 4.8 decided its level) or is fed by
+  a perpendicular exit and anchored to its consumer
+  (`_perp_fed_entry_consumer_y`): the entry levelling leaves both where they
+  are. Junctions back at exit-port Y.
 - **Invariants preserved**: Internal station Y in each section.
 - **Related tests**: `test_no_kink_at_section_boundary`,
   `test_inter_section_route_y_stays_within_row_band`.
