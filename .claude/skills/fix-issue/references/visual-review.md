@@ -138,6 +138,13 @@ Two traps this closes:
   verified. That committed map is also what makes a later PR that breaks the
   fix show up in its own diff. Add a `gallery.yaml` row only when the map
   belongs on the Gallery page.
+- **A new fixture shows no other known defect.** Every map a PR adds to the
+  visible corpus (`examples/`, `examples/topologies/`, `tests/fixtures/`, the
+  gallery) must render clean apart from the defect it exists to show, whatever
+  caused the other one. An orthogonal defect found on the way need not be fixed
+  in this PR (track it on its issue), but the PR must not put it on display:
+  minimise the fixture or pick another witness that avoids it, or fix it. The
+  HIGH visual reviewer checks each added map for this.
 
 Do not present a prototype as an improvement before independent review and the
 user's judgment where needed. If the render has problems, revise the writer's

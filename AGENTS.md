@@ -123,7 +123,7 @@ https://seqeralabs.github.io/nf-metro/_pr/<PR_NUMBER>/
 
 This is the authoritative visual review and should be used for all layout or rendering changes.
 
-A fix for a visible defect must show in that diff. Either an existing render changes, or the PR commits a fixture that reproduces the defect (`examples/topologies/` for layout and routing), which the diff then shows before and after. A committed fixture needs no registration to be rendered, and it is what makes a later PR that breaks the fix visible in its own diff.
+A fix for a visible defect must show in that diff. Either an existing render changes, or the PR commits a fixture that reproduces the defect (`examples/topologies/` for layout and routing), which the diff then shows before and after. A committed fixture needs no registration to be rendered, and it is what makes a later PR that breaks the fix visible in its own diff. A fixture a PR adds must not show any other known defect, even an unrelated one: an orthogonal problem need not be fixed there, but choose or minimise the fixture so it does not display it.
 
 **Quick local render** (for fast iteration before pushing):
 

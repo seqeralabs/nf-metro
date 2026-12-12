@@ -218,6 +218,9 @@ This step edits the repo, so work in a **worktree** per the repo conventions
      after adding it; if it reds on a check *other* than the one you're locking, either
      reduce the fixture so it only exhibits the target defect, or add matching
      xfail locks. Don't let a new fixture red CI on an unrelated check.
+   - A new fixture must not visibly show any known defect besides its target,
+     even one the validator misses: reduce it until the render is clean apart
+     from that defect.
 6. Open the PR (additive; per repo PR hygiene). The render-diff preview lets the
    user see every new fixture render and confirm the issues in context.
 

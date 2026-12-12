@@ -123,7 +123,8 @@ Then, from #2094's "Verification":
 - the inactive import test passes;
 - a step that changes how any map draws shows it in the render diff before
   merge approval is asked for. If the diff is empty, commit a fixture that
-  shows the change (fix-issue's visual-review rule).
+  shows the change and no other known defect (fix-issue's visual-review
+  rules).
 
 The PR body uses fix-issue's template with `Refs #2094`, not a closing
 keyword, plus the step id, what it activates and deletes, the ceilings before
