@@ -104,6 +104,15 @@ Lines support an optional inactive state (5th field): the literal `inactive` mar
 
 When fixing routing or alignment issues, do NOT "solve" a kink by moving a port to match a station's coordinate. That creates a station-as-elbow violation where the line visually passes through the station marker. Instead, accept small offsets between ports and stations and handle them via routing (near-vertical drops, gentle curves, etc.).
 
+## Acceptance Corpus
+
+A change is judged on two sets of renders and nothing else:
+
+- **User-visible renders**: the gallery and nf-core pipeline pages, maps embedded in the docs, and real pipeline maps.
+- **Static test renders**: `examples/`, `examples/topologies/`, `tests/fixtures/` and the static test suite.
+
+Randomly generated maps (option fuzz, the 8,000-map stress corpus, fresh random draws, `seed_*` maps) are not part of it. Do not sweep them, review their renders, draw holdout samples from them, or file issues from them, and do not treat a defect that only such a map shows as a blocker. A random-map finding becomes work only once it is minimised into a topology fixture.
+
 ## Visual Review
 
 **Primary method**: Push to a PR. The CI workflow (`.github/workflows/pr-renders.yml`) renders all gallery examples on both the PR branch and base, generates a before/after visual diff, and posts a preview link:

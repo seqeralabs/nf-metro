@@ -137,7 +137,7 @@ git worktree add ~/projects/nf-metro-fix-<N> -b fix/<N>-<slug> --no-track origin
 The worktree lives beside the checkout, not under `/tmp`: the OS reclaims
 `/tmp` on reboot, and a multi-day run with its ledger there has lost its tree
 mid-session more than once. Durable notes for the run (ledger, resume note,
-fuzz results) go in `~/nf-metro-scratch/<N>/`, never in `/tmp` or the
+sweep results) go in `~/nf-metro-scratch/<N>/`, never in `/tmp` or the
 session scratchpad.
 
 `--no-track` matters: without it the branch takes `main` as upstream, and a bare
