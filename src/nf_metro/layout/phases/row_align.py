@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Iterator
+from typing import NamedTuple
 
 from nf_metro.layout.bypass_requests import row_helpers
 from nf_metro.layout.constants import (
@@ -960,15 +961,44 @@ def _partial_rises_onto_trunk(
 
 
 def _one_lane(ys: list[float]) -> float | None:
-    ys = sorted(ys)
-    return ys[0] if ys and ys[-1] - ys[0] < COORD_TOLERANCE_FINE else None
+    """The shared Y of *ys* when they all sit on one lane, else ``None``."""
+    if not ys:
+        return None
+    low, high = min(ys), max(ys)
+    return low if high - low < COORD_TOLERANCE_FINE else None
+
+
+class _PlannedSeam(NamedTuple):
+    """A decided plan's centreline crossing a same-row seam, with both run levels."""
+
+    up: Section
+    dn: Section
+    exit_id: str
+    entry_id: str
+    upstream_level: float
+    downstream_level: float
+
+
+def _seam_lines(
+    graph: MetroGraph, exit_id: str, entry_id: str, junction_ids: set[str]
+) -> set[str]:
+    """Lines running from *exit_id* to *entry_id*, directly or through one junction."""
+    lines = {e.line_id for e in graph.edges_from(exit_id) if e.target == entry_id}
+    lines.update(
+        e.line_id
+        for e in graph.edges_from(exit_id)
+        if e.target in junction_ids
+        for e2 in graph.edges_from(e.target)
+        if e2.target == entry_id and e2.line_id == e.line_id
+    )
+    return lines
 
 
 def _planned_seams(
     graph: MetroGraph,
     group: list[Section],
     levels: dict[str, tuple[float, str, str]],
-) -> list[tuple[Section, Section, str, str, float, float]]:
+) -> list[_PlannedSeam]:
     """The seams one decided plan's centreline crosses, with both run levels.
 
     A facing LEFT/RIGHT exit -> entry pair (direct or one junction) between
@@ -978,16 +1008,19 @@ def _planned_seams(
     """
     from nf_metro.layout.phases.balancing import _downstream_same_row_entry_ports
 
+    if not levels:
+        return []
     junction_ids = graph.junction_ids
     ordered = sorted(group, key=lambda s: s.bbox_x)
-    seams: list[tuple[Section, Section, str, str, float, float]] = []
+    seams: list[_PlannedSeam] = []
     seen: set[tuple[str, str]] = set()
     for a, b in zip(ordered, ordered[1:]):
         for up, dn in ((a, b), (b, a)):
             for exit_id in sorted(up.port_ids):
                 exit_port = graph.ports.get(exit_id)
                 if (
-                    exit_port is None
+                    exit_id not in levels
+                    or exit_port is None
                     or exit_port.is_entry
                     or exit_port.side not in (PortSide.LEFT, PortSide.RIGHT)
                 ):
@@ -1005,24 +1038,14 @@ def _planned_seams(
                         else (ahead >= 0)
                     ):
                         continue
-                    lines = {
-                        e.line_id
-                        for e in graph.edges_from(exit_id)
-                        if e.target == entry_id
-                    } | {
-                        e.line_id
-                        for e in graph.edges_from(exit_id)
-                        if e.target in junction_ids
-                        for e2 in graph.edges_from(e.target)
-                        if e2.target == entry_id and e2.line_id == e.line_id
-                    }
                     if (
-                        not lines
-                        or exit_id not in levels
-                        or entry_id not in levels
+                        entry_id not in levels
                         or levels[exit_id][1] != levels[entry_id][1]
                         or (exit_id, entry_id) in seen
                     ):
+                        continue
+                    lines = _seam_lines(graph, exit_id, entry_id, junction_ids)
+                    if not lines:
                         continue
                     seen.add((exit_id, entry_id))
                     entry_level = _one_lane(
@@ -1036,7 +1059,14 @@ def _planned_seams(
                     )
                     if entry_level is not None:
                         seams.append(
-                            (up, dn, exit_id, entry_id, levels[exit_id][0], entry_level)
+                            _PlannedSeam(
+                                up,
+                                dn,
+                                exit_id,
+                                entry_id,
+                                levels[exit_id][0],
+                                entry_level,
+                            )
                         )
     return seams
 
@@ -1044,22 +1074,22 @@ def _planned_seams(
 def _solve_group_offsets(
     group: list[Section],
     pins: dict[str, float],
-    seams: list[tuple[Section, Section, str, str, float, float]],
+    seams: list[tuple[str, str, float, float]],
 ) -> tuple[dict[str, float], set[str]]:
     """One rigid Y offset per section from the group's equalities, solved once.
 
     Pins (trunk equalities against the fixed trunk level) and seam equalities
-    ``off[dn] - off[up] = u - d`` form one difference-constraint set.  A
-    component holding a pin takes its offsets from the pins; one without
-    normalises to a minimum of 0 (content moves down, box tops kept).  An
-    inconsistent component, or one that would move a seam-only member up,
-    keeps its pins and drops its seam equalities.  Returns the offsets and the
-    sections whose seams hold.
+    ``off[dn] - off[up] = u - d``, given as ``(up_id, dn_id, u, d)``, form one
+    difference-constraint set.  A component holding a pin takes its offsets
+    from the pins; one without normalises to a minimum of 0 (content moves
+    down, box tops kept).  An inconsistent component, or one that would move a
+    seam-only member up, keeps its pins and drops its seam equalities.  Returns
+    the offsets and the sections whose seams hold.
     """
     adjacency: dict[str, list[tuple[str, float]]] = {s.id: [] for s in group}
-    for up, dn, _exit, _entry, u, d in seams:
-        adjacency[up.id].append((dn.id, u - d))
-        adjacency[dn.id].append((up.id, d - u))
+    for up_id, dn_id, u, d in seams:
+        adjacency[up_id].append((dn_id, u - d))
+        adjacency[dn_id].append((up_id, d - u))
     offsets: dict[str, float] = {}
     accepted: set[str] = set()
     seen: set[str] = set()
@@ -1102,98 +1132,100 @@ def _solve_group_offsets(
     return offsets, accepted
 
 
-def _align_row_trunk_ys(graph: MetroGraph, section_y_padding: float) -> None:
-    """Decide every same-row trunk and seam level once, as one solve per group.
+def _pin_offset(delta: float, rises: bool) -> float:
+    """A trunk pin's offset: a down-shift, or a lift the rise rule allows, else 0."""
+    return delta if rises or delta >= SAME_COORD_TOLERANCE else 0.0
 
-    Each alignment group's sections move rigidly by one Y offset each, solved
-    from one constraint set: trunk equalities seat each member's trunk on the
-    row's carrier trunk (a shallower one shifts down; a deeper partial rises
-    only when :func:`_partial_rises_onto_trunk` holds, else stays; with no
-    row-wide trunk, each stretch of neighbours sharing a through-trunk seats on
-    its deepest), and seam equalities level the run a decided plan's centreline
-    carries across a seam.  The solve's inputs (trunk Ys, lift feeders, seam
-    levels) are read from the geometry at the open, before any section moves.
-    Box tops are preserved (heights grow downward).  Then each trunk-shifted
-    section's LR ports re-snap to the trunk where their own neighbours support
-    it, the levelled seams' ports take the run level, and each decided plan's
-    anchor takes its continuation level (:func:`planned_anchor_levels`), read
-    again once the sections have moved so the level is where the chain now
-    sits.  The seam and anchor ports this step decides are recorded in
-    ``graph._row_decided_port_ids``, whether or not their Y changed.
+
+def _group_pins_and_targets(
+    graph: MetroGraph,
+    group: list[Section],
+    section_y_padding: float,
+    before: dict[str, float],
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Each trunk-aligned member's pinned offset and the trunk Y it aligns to."""
+    pins: dict[str, float] = {}
+    targets: dict[str, float] = {}
+    alignment = _row_trunk_alignment(graph, group)
+    if alignment is None:
+        for stretch in _row_trunk_alignment_stretches(graph, group):
+            trunks = {
+                s.id: t
+                for s in stretch
+                if (t := _section_trunk_y(graph, s)) is not None
+            }
+            if len(trunks) < 2:
+                continue
+            stretch_y = max(trunks.values())
+            for sid, trunk_y in trunks.items():
+                pins[sid] = _pin_offset(stretch_y - trunk_y, rises=False)
+                targets[sid] = stretch_y
+        return pins, targets
+    target_y, trunks = alignment
+    for section in group:
+        section_trunk_y = trunks.get(section.id)
+        if section_trunk_y is None:
+            continue
+        delta = target_y - section_trunk_y
+        rises = delta <= -SAME_COORD_TOLERANCE and _partial_rises_onto_trunk(
+            graph, section, delta, target_y, section_y_padding, before
+        )
+        pins[section.id] = _pin_offset(delta, rises)
+        targets[section.id] = target_y
+    return pins, targets
+
+
+def _shift_group(
+    graph: MetroGraph, group: list[Section], offsets: dict[str, float]
+) -> list[Section]:
+    """Move each member's stations and ports by its offset; return those moved.
+
+    A down-shift grows the box downward (top kept); a lift leaves the box.
+    """
+    moved: list[Section] = []
+    for section in group:
+        delta = offsets.get(section.id, 0.0)
+        if abs(delta) < COORD_TOLERANCE_FINE:
+            continue
+        for sid in section.station_ids:
+            st = graph.stations.get(sid)
+            if st:
+                st.y += delta
+            port = graph.ports.get(sid)
+            if port:
+                port.y += delta
+        if delta > 0:
+            section.bbox_h += delta
+        moved.append(section)
+    return moved
+
+
+def _resnap_trunk_ports(graph: MetroGraph, section: Section, target_y: float) -> None:
+    """Re-snap a shifted section's LR ports to the trunk where neighbours allow."""
+    bundle = _section_bundle_lines(graph, section)
+    internal_ids = set(section.station_ids) - section.port_ids
+    for pid in section.port_ids:
+        port = graph.ports.get(pid)
+        port_st = graph.stations.get(pid)
+        if (
+            port is None
+            or port_st is None
+            or port.side not in (PortSide.LEFT, PortSide.RIGHT)
+            or abs(port_st.y - target_y) < SAME_COORD_TOLERANCE
+        ):
+            continue
+        if _port_should_snap_to_trunk(graph, pid, internal_ids, bundle, target_y):
+            _set_port_y(graph, pid, target_y)
+
+
+def _commit_level_writes(graph: MetroGraph, writes: dict[str, float]) -> None:
+    """Add each decided plan's anchor level to *writes*, then write the ports.
+
+    The anchor levels are read here, after the sections have moved, so each
+    is its continuation chain's level after the shifts.
     """
     from nf_metro.layout.phases.planned_fans import planned_anchor_levels
 
-    before = {sid: st.y for sid, st in graph.stations.items()}
-    levels = planned_anchor_levels(graph)
-    writes: dict[str, float] = {}
-    resnap: list[tuple[Section, float]] = []
-    for group in _row_alignment_groups(graph):
-        pins: dict[str, float] = {}
-        targets: dict[str, float] = {}
-        alignment = _row_trunk_alignment(graph, group)
-        if alignment is None:
-            for stretch in _row_trunk_alignment_stretches(graph, group):
-                trunks = {
-                    s.id: t
-                    for s in stretch
-                    if (t := _section_trunk_y(graph, s)) is not None
-                }
-                if len(trunks) < 2:
-                    continue
-                stretch_y = max(trunks.values())
-                for sid, trunk_y in trunks.items():
-                    delta = stretch_y - trunk_y
-                    pins[sid] = delta if delta >= SAME_COORD_TOLERANCE else 0.0
-                    targets[sid] = stretch_y
-        else:
-            target_y, trunks = alignment
-            for section in group:
-                section_trunk_y = trunks.get(section.id)
-                if section_trunk_y is None:
-                    continue
-                delta = target_y - section_trunk_y
-                rises = delta <= -SAME_COORD_TOLERANCE and _partial_rises_onto_trunk(
-                    graph, section, delta, target_y, section_y_padding, before
-                )
-                pins[section.id] = (
-                    delta if rises or delta >= SAME_COORD_TOLERANCE else 0.0
-                )
-                targets[section.id] = target_y
-        seams = _planned_seams(graph, group, levels)
-        offsets, accepted = _solve_group_offsets(group, pins, seams)
-        for section in group:
-            delta = offsets.get(section.id, 0.0)
-            if abs(delta) < COORD_TOLERANCE_FINE:
-                continue
-            for sid in section.station_ids:
-                st = graph.stations.get(sid)
-                if st:
-                    st.y += delta
-                port = graph.ports.get(sid)
-                if port:
-                    port.y += delta
-            if delta > 0:
-                section.bbox_h += delta
-            if section.id in pins:
-                resnap.append((section, targets[section.id]))
-        for up, _dn, exit_id, entry_id, u, _d in seams:
-            if up.id in accepted:
-                writes[exit_id] = writes[entry_id] = u + offsets.get(up.id, 0.0)
-    for section, target_y in resnap:
-        bundle = _section_bundle_lines(graph, section)
-        internal_ids = set(section.station_ids) - section.port_ids
-        for pid in section.port_ids:
-            port = graph.ports.get(pid)
-            port_st = graph.stations.get(pid)
-            if (
-                port is None
-                or port_st is None
-                or port.side not in (PortSide.LEFT, PortSide.RIGHT)
-                or abs(port_st.y - target_y) < SAME_COORD_TOLERANCE
-            ):
-                continue
-            if _port_should_snap_to_trunk(graph, pid, internal_ids, bundle, target_y):
-                _set_port_y(graph, pid, target_y)
     levels = planned_anchor_levels(graph)
     for pid, (level, _plan, anchor_id) in levels.items():
         if (
@@ -1202,16 +1234,55 @@ def _align_row_trunk_ys(graph: MetroGraph, section_y_padding: float) -> None:
             and abs(graph.stations[pid].y - level) > COORD_TOLERANCE_FINE
         ):
             writes[pid] = level
-    decided: set[str] = set()
     for pid, y in writes.items():
-        decided.add(pid)
         # A centreline port other than its plan's anchor is placed from the
         # anchor by the planned-fan port geometry at the Stage 4.8 close.
         if pid in levels and pid != levels[pid][2] and levels[pid][2] in writes:
             continue
         if abs(graph.stations[pid].y - y) > COORD_TOLERANCE_FINE:
             _set_port_y(graph, pid, y)
-    graph._row_decided_port_ids = decided
+
+
+def _align_row_trunk_ys(graph: MetroGraph, section_y_padding: float) -> None:
+    """Decide every same-row trunk and seam level once, as one solve per group.
+
+    Each alignment group's sections move rigidly by one Y offset each, from
+    one difference-constraint set read at the open: trunk pins seat each
+    member's trunk on the row's carrier trunk (a deeper partial rises only
+    when :func:`_partial_rises_onto_trunk` holds), and seam equalities level
+    the run a decided plan's centreline carries across a seam.  Box tops are
+    kept.  Shifted sections' LR ports re-snap to the trunk, levelled seams'
+    ports take the run level, and each decided plan's anchor takes its
+    continuation level (:func:`planned_anchor_levels`).  Those seam and anchor
+    ports are recorded in ``graph._row_decided_port_ids``.
+    """
+    from nf_metro.layout.phases.planned_fans import planned_anchor_levels
+
+    before = {sid: st.y for sid, st in graph.stations.items()}
+    levels = planned_anchor_levels(graph)
+    writes: dict[str, float] = {}
+    resnap: list[tuple[Section, float]] = []
+    for group in _row_alignment_groups(graph):
+        pins, targets = _group_pins_and_targets(graph, group, section_y_padding, before)
+        seams = _planned_seams(graph, group, levels)
+        offsets, accepted = _solve_group_offsets(
+            group,
+            pins,
+            [(s.up.id, s.dn.id, s.upstream_level, s.downstream_level) for s in seams],
+        )
+        resnap.extend(
+            (section, targets[section.id])
+            for section in _shift_group(graph, group, offsets)
+            if section.id in pins
+        )
+        for seam in seams:
+            if seam.up.id in accepted:
+                level = seam.upstream_level + offsets.get(seam.up.id, 0.0)
+                writes[seam.exit_id] = writes[seam.entry_id] = level
+    for section, target_y in resnap:
+        _resnap_trunk_ports(graph, section, target_y)
+    _commit_level_writes(graph, writes)
+    graph._row_decided_port_ids = set(writes)
 
 
 def _exit_is_seam_upstream_end(
@@ -1249,14 +1320,12 @@ def _exit_is_seam_upstream_end(
             or entry.side == exit_port.side
         ):
             return False
-        if exit_port.side == PortSide.RIGHT:
-            if downstream.grid_col != consumer.grid_col + max(
-                1, consumer.grid_col_span
-            ):
-                return False
-        elif (
-            downstream.grid_col + max(1, downstream.grid_col_span) != consumer.grid_col
-        ):
+        left, right = (
+            (consumer, downstream)
+            if exit_port.side == PortSide.RIGHT
+            else (downstream, consumer)
+        )
+        if right.grid_col != left.grid_col + max(1, left.grid_col_span):
             return False
     return True
 

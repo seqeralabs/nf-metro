@@ -24,6 +24,7 @@ from nf_metro.layout.geometry import (
     AxisFrame,
     lanes_run_along_x,
     lanes_run_along_y,
+    perpendicular_port_sides,
     quantize_coord,
 )
 from nf_metro.layout.pass_metrics import active_metrics, perp_port_edge_clearance
@@ -46,19 +47,6 @@ from nf_metro.parser.model import (
 
 if TYPE_CHECKING:
     from nf_metro.layout.routing.common import RoutedPath
-
-
-# Sides that lie along a section's internal flow axis: an LR/RL section
-# flows horizontally, so its flow-aligned ports are on the left/right; a
-# TB/BT section flows vertically, so its flow-aligned ports are on the
-# top/bottom.  A section with at least one flow-aligned port has an edge
-# to anchor the start (or end) of its run to the bbox boundary.
-_FLOW_ALIGNED_SIDES = {
-    "LR": {PortSide.LEFT, PortSide.RIGHT},
-    "RL": {PortSide.LEFT, PortSide.RIGHT},
-    "TB": {PortSide.TOP, PortSide.BOTTOM},
-    "BT": {PortSide.TOP, PortSide.BOTTOM},
-}
 
 
 def dominant_value(values: Iterable[float]) -> float:
@@ -110,29 +98,46 @@ def iter_sole_trunk_continuations(
         yield section_id, predecessor, node
 
 
+def continuation_track_slots(graph: MetroGraph) -> dict[tuple[str, int], list[str]]:
+    """Visible non-port station ids grouped by (section, layer), in graph order.
+
+    Membership is structural, so one index serves every pair a carry checks;
+    :func:`continuation_track_is_realizable` reads the stations' Ys live.
+    """
+    slots: dict[tuple[str, int], list[str]] = defaultdict(list)
+    for station_id, station in graph.stations.items():
+        if station.section_id is None or station.is_port or station.is_hidden:
+            continue
+        slots[station.section_id, station.layer].append(station_id)
+    return slots
+
+
 def continuation_track_is_realizable(
-    graph: MetroGraph, node: str, predecessor: str
+    graph: MetroGraph,
+    node: str,
+    predecessor: str,
+    slots: Mapping[tuple[str, int], Sequence[str]] | None = None,
 ) -> bool:
     """Whether a continuation can occupy its predecessor's track at its layer.
 
     The track must be free of another station at the node's layer, and a node
     off the track may not move onto it while another line into the node runs
     along it through the predecessor (:func:`_joining_run_passes_predecessor`).
+    *slots* is :func:`continuation_track_slots` for a caller checking many
+    pairs.
     """
     station = graph.stations[node]
     predecessor_station = graph.stations[predecessor]
     section_id = station.section_id
     if section_id is None or predecessor_station.section_id != section_id:
         return False
+    if slots is None:
+        slots = continuation_track_slots(graph)
     target = predecessor_station.y
     if any(
-        other_id not in {node, predecessor}
-        and other.section_id == section_id
-        and other.layer == station.layer
-        and not other.is_port
-        and not other.is_hidden
-        and abs(other.y - target) < SAME_COORD_TOLERANCE
-        for other_id, other in graph.stations.items()
+        other_id not in (node, predecessor)
+        and abs(graph.stations[other_id].y - target) < SAME_COORD_TOLERANCE
+        for other_id in slots.get((section_id, station.layer), ())
     ):
         return False
     if abs(station.y - target) < COORD_TOLERANCE_FINE:
@@ -151,18 +156,18 @@ def _joining_run_passes_predecessor(
     takes it (an entry port's lane is its consumers' lane).
     """
     section = graph.sections.get(graph.stations[node].section_id or "")
-    if section is None or (section.direction or "LR") not in ("LR", "RL"):
+    if section is None or not lanes_run_along_y(section.direction):
         return False
-    sign = -1.0 if section.direction == "RL" else 1.0
+    sign = AxisFrame.flow_sign(section.direction)
     pred_at = sign * graph.stations[predecessor].x
-    if not pred_at < sign * graph.stations[node].x - COORD_TOLERANCE_FINE:
+    if pred_at >= sign * graph.stations[node].x - COORD_TOLERANCE_FINE:
         return False
     lane = graph.stations[predecessor].y
     for edge in graph.edges_to(node):
         source = edge.source
         if source == predecessor or source not in graph.stations:
             continue
-        if not sign * graph.stations[source].x < pred_at - COORD_TOLERANCE_FINE:
+        if sign * graph.stations[source].x >= pred_at - COORD_TOLERANCE_FINE:
             continue
         port = graph.ports.get(source)
         if port is None:
@@ -187,13 +192,14 @@ def _joining_run_passes_predecessor(
 def _exit_perp_to_flow(src_port: Port, src_section: Section) -> bool:
     """Whether an exit port sits on a side perpendicular to its section's flow.
 
-    The complement of :data:`_FLOW_ALIGNED_SIDES`: a perpendicular exit lies on
-    a boundary edge rather than on a trunk (a TB section's exit dips below its
-    last station), so its Y is a structural boundary, not a row that aligns
-    with the downstream consumer.
+    A perpendicular exit lies on a boundary edge rather than on a trunk (a TB
+    section's exit dips below its last station), so its Y is a structural
+    boundary, not a row that aligns with the downstream consumer.  A section
+    with no recognised flow direction has no perpendicular side.
     """
-    flow_sides = _FLOW_ALIGNED_SIDES.get(src_section.direction)
-    return flow_sides is not None and src_port.side not in flow_sides
+    return src_section.direction in FLOW_DIRECTIONS and (
+        src_port.side in perpendicular_port_sides(src_section.direction)
+    )
 
 
 def _perp_fed_entry_consumer_y(
@@ -218,18 +224,14 @@ def _perp_fed_entry_consumer_y(
     entry_section = graph.sections.get(port.section_id)
     if entry_section is None or lanes_run_along_x(entry_section.direction):
         return None
-    fed_by_perp_exit = False
-    for edge in graph.edges_to(port_id):
-        src_port = graph.ports.get(edge.source)
-        if src_port is None or src_port.is_entry:
-            continue
-        src_section = graph.sections.get(src_port.section_id)
-        if src_section is None or src_section.grid_row != entry_section.grid_row:
-            continue
-        if _exit_perp_to_flow(src_port, src_section):
-            fed_by_perp_exit = True
-            break
-    if not fed_by_perp_exit:
+    if not any(
+        not src_port.is_entry
+        and (src_section := graph.sections.get(src_port.section_id)) is not None
+        and src_section.grid_row == entry_section.grid_row
+        and _exit_perp_to_flow(src_port, src_section)
+        for edge in graph.edges_to(port_id)
+        if (src_port := graph.ports.get(edge.source)) is not None
+    ):
         return None
     consumer_ys = {
         round(st.y, 1)

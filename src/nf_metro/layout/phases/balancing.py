@@ -43,16 +43,11 @@ from nf_metro.parser.model import (
 
 
 def _write_undecided_pair_port(graph: MetroGraph, port_id: str, y: float) -> None:
-    """Level one pair entry unless Stage 4.8 decided it or its consumer anchors it.
-
-    A port in ``graph._row_decided_port_ids`` holds the level the row alignment
-    gave it.  A LEFT/RIGHT entry fed by a perpendicular exit keeps its
-    consumer's Y (:func:`_perp_fed_entry_consumer_y`), so the climb into it
-    stays a riser in the gap rather than a diagonal into the consumer.
-    """
-    if _perp_fed_entry_consumer_y(graph, port_id, graph.ports[port_id]) is not None:
-        return
-    if port_id in graph._row_decided_port_ids:
+    """Level one pair entry unless Stage 4.8 decided it or its consumer anchors it."""
+    if (
+        port_id in graph._row_decided_port_ids
+        or _perp_fed_entry_consumer_y(graph, port_id, graph.ports[port_id]) is not None
+    ):
         return
     _set_port_y(graph, port_id, y)
 

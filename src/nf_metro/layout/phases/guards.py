@@ -50,6 +50,7 @@ from nf_metro.layout.geometry import (
     iter_stations_outside_bbox,
     lanes_run_along_x,
     lanes_run_along_y,
+    perpendicular_port_sides,
     section_lane_sign,
     segment_intersects_bbox,
 )
@@ -69,7 +70,6 @@ from nf_metro.layout.pass_metrics import (
 )
 from nf_metro.layout.phase_state import GuardSpec, call_guard
 from nf_metro.layout.phases._common import (
-    _FLOW_ALIGNED_SIDES,
     _bbox_cols_overlap,
     _canvas_width,
     _column_contiguous_row_groups,
@@ -127,6 +127,7 @@ from nf_metro.layout.phases.spacing import (
 from nf_metro.layout.port_order_plan import ApproachKind, approach_source
 from nf_metro.layout.title_band import title_band_floors
 from nf_metro.parser.model import (
+    FLOW_DIRECTIONS,
     LineSpread,
     MetroGraph,
     PermissiveGuardWarning,
@@ -342,11 +343,11 @@ def _section_lacks_flow_aligned_port(graph: MetroGraph, section: Section) -> boo
     bbox-containment guard reaches for when one nonetheless spills, because
     that combination is where the run has nothing anchoring it.
     """
-    flow_sides = _FLOW_ALIGNED_SIDES.get(section.direction)
-    if flow_sides is None:
+    if section.direction not in FLOW_DIRECTIONS:
         return False
+    perpendicular = perpendicular_port_sides(section.direction)
     sides = [graph.ports[pid].side for pid in section.port_ids if pid in graph.ports]
-    return bool(sides) and not any(s in flow_sides for s in sides)
+    return bool(sides) and all(s in perpendicular for s in sides)
 
 
 def _guard_stations_within_bbox(graph: MetroGraph, phase: str) -> None:

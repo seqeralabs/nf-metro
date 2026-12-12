@@ -403,7 +403,7 @@ def test_group_offsets_solved_once_from_pins_and_seams() -> None:
     offset of 0, so content only moves down.
     """
     a, b, c, d = _sections("a", "b", "c", "d")
-    seams = [(a, b, "a_x", "b_e", 100.0, 90.0), (c, d, "c_x", "d_e", 80.0, 100.0)]
+    seams = [("a", "b", 100.0, 90.0), ("c", "d", 80.0, 100.0)]
 
     offsets, accepted = _solve_group_offsets([a, b, c, d], {"a": 40.0}, seams)
 
@@ -414,7 +414,7 @@ def test_group_offsets_solved_once_from_pins_and_seams() -> None:
 def test_group_offsets_drop_an_inconsistent_seam() -> None:
     """A component whose seams contradict its pins keeps its pins alone."""
     a, b = _sections("a", "b")
-    seams = [(a, b, "a_x", "b_e", 100.0, 90.0)]
+    seams = [("a", "b", 100.0, 90.0)]
 
     offsets, accepted = _solve_group_offsets([a, b], {"a": 40.0, "b": 0.0}, seams)
 

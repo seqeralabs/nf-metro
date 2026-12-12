@@ -29,6 +29,7 @@ from nf_metro.layout.phases._common import (
     _section_lr_port_anchor_y,
     continuation_track_is_realizable,
     continuation_track_predecessors,
+    continuation_track_slots,
     grow_section_bbox_max_edge,
     grow_section_bbox_min_edge,
     row_slot_spacing,
@@ -62,6 +63,7 @@ def _carry_continuation_tracks(
     derive its answer from frozen anchors and structure alone.
     """
     relation = continuation_track_predecessors(graph)
+    slots = continuation_track_slots(graph)
     carried = None if heads is None else set(heads)
     for node in _predecessor_first(relation):
         predecessor = relation[node]
@@ -69,7 +71,7 @@ def _carry_continuation_tracks(
             continue
         if carried is not None and predecessor not in carried:
             continue
-        if not continuation_track_is_realizable(graph, node, predecessor):
+        if not continuation_track_is_realizable(graph, node, predecessor, slots):
             continue
         graph.stations[node].y = graph.stations[predecessor].y
         if carried is not None:
@@ -77,14 +79,7 @@ def _carry_continuation_tracks(
 
 
 def _predecessor_first(relation: Mapping[str, str]) -> list[str]:
-    """The relation's nodes ordered so each follows its own predecessor.
-
-    A carry copies the predecessor's lane as it stands, so a chain is carried
-    from its root down. Independent chains keep the relation's order. The
-    relation is a subgraph of the acyclic station graph; the *placed* check
-    also ends a walk that would revisit a node, so the order is total and
-    deterministic for any mapping.
-    """
+    """The relation's nodes, each after its predecessor, in a deterministic order."""
     order: list[str] = []
     placed: set[str] = set()
     for start in relation:
