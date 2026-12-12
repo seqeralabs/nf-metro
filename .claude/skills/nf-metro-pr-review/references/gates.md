@@ -25,7 +25,7 @@ yes.
 | Anything | ruff check, ruff format --check, full `mypy` (not a file subset), `test_layout_invariants.py` and its corpus checks (`test_corpus_sweep.py --corpus-check test_layout_invariants`) | [`verify_candidate.sh`](../../fix-issue/scripts/verify_candidate.sh), [environment.md, "Verifier environment"](../../fix-issue/references/environment.md) |
 | Layout or routing geometry | An invariant test that fails at `$BASE` (check the test file out onto the base worktree and run it), a runtime validator, guard golden, topology validation, determinism | [tests-and-validators.md, Steps 4 and 5](../../fix-issue/references/tests-and-validators.md), [gate-ratchet.md](../../fix-issue/references/gate-ratchet.md) |
 | `layout/routing/` | Gate-coverage ratchet on Python 3.11 | [gate-ratchet.md](../../fix-issue/references/gate-ratchet.md) |
-| A new fixture or example | Guard golden, corpus digest, `gallery.yaml` row, glob-swept modules with `-k` | [gate-ratchet.md](../../fix-issue/references/gate-ratchet.md), [writer-steps.md, "Generated-artifact gates"](../../fix-issue/references/writer-steps.md) |
+| A new fixture or example | Guard golden, corpus digest, an entry in the render-diff, glob-swept modules with `-k` | [gate-ratchet.md](../../fix-issue/references/gate-ratchet.md), [writer-steps.md, "Generated-artifact gates"](../../fix-issue/references/writer-steps.md) |
 | Parser model, shared orchestration | The full suite: confirm the head-SHA CI run covered it, rather than rerunning it locally | [writer-steps.md, Step 7](../../fix-issue/references/writer-steps.md) |
 | Any visual change | CI render-diff with a verdict per changed stem; evidence for "fixed" | [visual-review.md](../../fix-issue/references/visual-review.md) |
 
@@ -38,7 +38,8 @@ yes.
   variants for each option or output mode the PR touches (for example
   `--format html`, `--animate`, `--bare`, dark mode).
 - **A clean render-diff on a fix** is not success if the corpus has no case of
-  the bug. Ask for a gallery fixture that shows it.
+  the bug. Ask for a committed fixture that shows it; the diff renders every
+  `.mmd` under `examples/` and `tests/fixtures/`.
 - **Options and CLI** (if the PR adds one). A bad value should warn as a directive and error as a
   CLI flag. Check precedence too (`tests/test_options_parity.py`).
 - **Chrome and CSS.** A PNG bakes colours and drops the `<style>` block, so it
