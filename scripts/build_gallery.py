@@ -60,8 +60,18 @@ def _parse_changed_list(argv: list[str]) -> set[Path] | None:
 ONLY_CHANGED = _parse_changed_list(sys.argv)
 
 
+# Every map source an entry in gallery.yaml or a per-directory section renders.
+# render_unlisted_fixtures() renders whatever is left over.
+_claimed_sources: set[Path] = set()
+
+
 def _skip_render(mmd_path: Path) -> bool:
-    """True when an incremental build can reuse *mmd_path*'s pre-seeded base SVG."""
+    """True when an incremental build can reuse *mmd_path*'s pre-seeded base SVG.
+
+    Every section asks this of each map it owns, so the call also claims the
+    map for that section.
+    """
+    _claimed_sources.add(mmd_path.resolve())
     return ONLY_CHANGED is not None and mmd_path.resolve() not in ONLY_CHANGED
 
 
@@ -573,6 +583,51 @@ def render_test_fixtures() -> None:
     print()
 
 
+def _unlisted_fixtures() -> list[Path]:
+    """Every map source under ``fixture_roots`` that no other section claimed."""
+    excluded = [project_root / d for d in _RENDER_ONLY["fixture_excludes"]]
+    return [
+        path
+        for root in _RENDER_ONLY["fixture_roots"]
+        for path in sorted((project_root / root).rglob("*.mmd"))
+        if path.resolve() not in _claimed_sources
+        and not any(path.is_relative_to(d) for d in excluded)
+    ]
+
+
+def render_unlisted_fixtures() -> None:
+    """Render every committed map that no gallery.yaml entry names.
+
+    A fixture added beside a fix reaches the render-diff by being committed,
+    with no registration step to forget. The SVG is named after the source path
+    so it cannot land on a registered map's name. A map that aborts gets no
+    entry and does not fail the build: reproducers of open defects live in
+    these directories, and one that starts rendering appears in the diff as new.
+
+    Runs after every other section so their claims are complete.
+    """
+    RENDERS_DIR.mkdir(parents=True, exist_ok=True)
+    section = "Unlisted Fixtures"
+    print("Unlisted fixtures:")
+    for mmd_path in _unlisted_fixtures():
+        name = "__".join(mmd_path.relative_to(project_root).with_suffix("").parts)
+        svg_path = RENDERS_DIR / f"{name}.svg"
+        if _skip_render(mmd_path):
+            if svg_path.exists():
+                _manifest[svg_path.name] = section
+            continue
+        svg_path.unlink(missing_ok=True)
+        _manifest.pop(svg_path.name, None)
+        try:
+            render_mmd(mmd_path, svg_path)
+        except Exception as e:
+            print(f"  {name}: ABORTS ({type(e).__name__}) - no render-diff entry")
+            continue
+        _manifest[svg_path.name] = section
+        print(f"  {name}: OK")
+    print()
+
+
 def write_manifest() -> None:
     """Write render manifest mapping SVG filenames to sections."""
     manifest_path = RENDERS_DIR / "manifest.json"
@@ -610,6 +665,7 @@ if __name__ == "__main__":
     build_pipelines_page()
     render_test_fixtures()
     build_gallery()
+    render_unlisted_fixtures()
     build_gallery_manifest()
     build_pipelines_manifest()
     write_manifest()

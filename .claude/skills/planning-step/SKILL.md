@@ -120,7 +120,10 @@ Then, from #2094's "Verification":
   the PR's merge-base, run in the background on the nf-dev VM. A
   byte-identical step gets it too. The review tier follows its result;
 - the iteration guard passes at the lowered ceiling, and no ceiling rose;
-- the inactive import test passes.
+- the inactive import test passes;
+- a step that changes how any map draws shows it in the render diff before
+  merge approval is asked for. If the diff is empty, commit a fixture that
+  shows the change (fix-issue's visual-review rule).
 
 The PR body uses fix-issue's template with `Refs #2094`, not a closing
 keyword, plus the step id, what it activates and deletes, the ceilings before
