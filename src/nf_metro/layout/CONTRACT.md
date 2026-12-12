@@ -882,10 +882,11 @@ in pipeline order.
   fanned section's bbox top above the flush line.
 
 ### Stage 4.8: align row trunk Ys
-- **Purpose**: Within each row, shift content downward in shallower
-  sections so the inter-section trunk bundle passes through at a
-  single Y, then seat each eligible flow exit on its internal carrier
-  row so the level change occurs in the inter-section corridor.
+- **Purpose**: Within each row, move whole sections so the
+  inter-section trunk bundle passes through at a single Y, then seat each
+  eligible flow exit on its internal carrier row so the level change occurs
+  in the inter-section corridor. Each alignment group's offsets come from
+  one difference-constraint solve, read from the geometry at the stage open.
 - **Helpers**: `_carry_continuation_tracks` (`phases/fan_bundles.py`, called
   directly: it copies a predecessor's current lane, so it is outside
   `CONTENT_PLACEMENT_PHASES`), `_align_row_trunk_ys` (`phases/row_align.py`),
@@ -903,9 +904,12 @@ in pipeline order.
   pre-pass trunk Y. Where a row-mate carries only part of the row's
   through-trunk, the target is instead the Y the full-bundle carriers
   already share, so a partial member follows the trunk without
-  redefining it and anything deeper than that Y stays put. In both
-  cases the target is a Y at which some carrier's LEFT/RIGHT port
-  already sits. When no one section carries the whole row trunk (no
+  redefining it. A partial deeper than that Y rises onto it only when its
+  content stays at least `section_y_padding` below its box top, it has no
+  TOP/BOTTOM port, and every feeder of its LEFT/RIGHT entries (one junction
+  hop) is a LEFT/RIGHT port of a same-row section already at that Y; any
+  other deeper member stays put. In both cases the target is a Y at which
+  some carrier's LEFT/RIGHT port already sits. When no one section carries the whole row trunk (no
   carrier consensus), the run instead levels each sub-run of `bbox_x`-adjacent
   sections carrying identical through-lines whose facing ports split their
   shared lane, and only where one member's own through-line arrives and leaves
@@ -913,6 +917,14 @@ in pipeline order.
   LR/RL exit selected by `flow_exit_carrier_anchor` shares its carrier Y; its
   downstream entry remains on the consumer row. Row-spanning sections are
   skipped.
+  A planned fan is decided when the continuation chains crossing its boundary
+  imply one centreline and its anchor is a port at lane offset 0
+  (`planned_anchor_levels`). Where a decided plan's centreline crosses a
+  facing same-row seam, a seam equality joins the two sections in the same
+  solve so the entry's consumer run meets the centreline; an inconsistent
+  component keeps its trunk offsets and drops its seam equalities. Each
+  decided plan's anchor port then takes the continuation level, read after
+  the sections have moved; Stages 4.9 and 6.17 materialise the plan from it.
 - **Invariants preserved**: Bbox tops, downstream entry coordinates,
   perpendicular exits, and row-spanning sections.
 - **Related tests**: `test_bundle_terminator_successor_stays_on_trunk`,

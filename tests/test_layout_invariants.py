@@ -2009,11 +2009,11 @@ def test_row_trunk_alignment_is_inert_on_an_interior_through_set_break(monkeypat
     calls = 0
     moved: list[tuple[str, float, float]] = []
 
-    def spy(g: MetroGraph) -> None:
+    def spy(g: MetroGraph, *args: object) -> None:
         nonlocal calls
         calls += 1
         before = {sid: st.y for sid, st in g.stations.items()}
-        real(g)
+        real(g, *args)
         moved.extend(
             (sid, before[sid], st.y)
             for sid, st in g.stations.items()

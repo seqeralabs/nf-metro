@@ -1763,16 +1763,18 @@ def _compute_section_layout(
     _top_align_row_sections(graph)
     _snap(graph, "4.7")
 
-    # Stage 4.8: Align trunk Ys across same-row sections.  Shifts
-    # content downward in shallower sections so the inter-section bundle
-    # passes through at a single Y per row.  Bbox tops are preserved.
+    # Stage 4.8: Align trunk Ys across same-row sections, one solve per row
+    # group: shallower sections shift down, a deeper partial fed only from the
+    # trunk rises onto it, and a planned fan's centreline is levelled across
+    # its seam, so the inter-section bundle passes through at a single Y per
+    # row.  Bbox tops are preserved.
     # Every continuation chain first takes its head's lane, from the section
     # layout and the Stage 4.2 snap; the alignment then moves whole sections,
     # so the chains stay level through it.  Stage 4.10 carries the chains of
     # the heads it fans and Stage 6.7a re-runs the carry after the Stage 6.7
     # recenter.  A planned fan's layout stations are its plan's to place.
     _carry_continuation_tracks(graph, skip=planned_fan_layout_station_ids(graph))
-    _align_row_trunk_ys(graph)
+    _align_row_trunk_ys(graph, section_y_padding)
     # Stage 4.8a: A carrier trunk the alignment just pulled down can land on the
     # first station of a vertical section it feeds through a perpendicular entry
     # port.  Drop that consumer a grid step so the shared exit/entry port keeps
