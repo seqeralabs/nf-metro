@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="nf-metro-render-run" content="48986244417">
+<title>Render diff - PR #2298</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f5f5f7, #1e1e2e);
+    --surface: light-dark(#eaeaef, #2a2a3c);
+    --border: light-dark(#c9c9d4, #3a3a4c);
+    --text: light-dark(#1e1e2e, #e0e0e0);
+    --muted: light-dark(#666, #888);
+    --accent: light-dark(#1a8575, #4ec9b0);
+    --added: light-dark(rgba(46,160,67,.25), rgba(46,160,67,.44));
+    --removed: light-dark(rgba(218,54,52,.25), rgba(218,54,52,.44));
+  }
+  [data-scheme="dark"] { color-scheme: dark; }
+  [data-scheme="light"] { color-scheme: light; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 2rem;
+    line-height: 1.5;
+  }
+  .page-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+  }
+  h1 {
+    font-size: 1.5rem;
+    color: var(--accent);
+  }
+  .scheme-btn {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 0.35rem 0.75rem;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+  .scheme-btn:hover { background: var(--border); }
+  .summary {
+    color: var(--muted);
+    margin-bottom: 2rem;
+    font-size: 0.95rem;
+  }
+  .toc {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .toc h2 {
+    font-size: 1rem;
+    margin-bottom: 0.5rem;
+    color: var(--accent);
+  }
+  .toc h3 {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-top: 0.5rem;
+    margin-bottom: 0.25rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .toc ul {
+    list-style: none;
+    columns: 2;
+    column-gap: 2rem;
+  }
+  .toc li {
+    margin-bottom: 0.25rem;
+  }
+  .toc a {
+    color: var(--text);
+    text-decoration: none;
+  }
+  .toc a:hover {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 0.7rem;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    margin-left: 0.4rem;
+    vertical-align: middle;
+  }
+  .badge-changed { background: var(--border); }
+  .badge-added { background: var(--added); }
+  .badge-removed { background: var(--removed); }
+  .section-header {
+    font-size: 1.3rem;
+    color: var(--accent);
+    margin-top: 2.5rem;
+    margin-bottom: 1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 2px solid var(--border);
+  }
+  .diff-entry {
+    margin-bottom: 3rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .diff-entry h3 {
+    font-size: 1.1rem;
+    padding: 0.75rem 1rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .comparison {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+  }
+  .side {
+    padding: 1rem;
+    overflow-x: auto;
+  }
+  .side:first-child {
+    border-right: 1px solid var(--border);
+  }
+  .side h4 {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-bottom: 0.5rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .svg-wrapper { overflow-x: auto; }
+  .svg-wrapper svg, .side img, .side-only img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    border-radius: 4px;
+  }
+  .side-only {
+    padding: 1rem;
+  }
+  .empty {
+    color: var(--muted);
+    font-style: italic;
+    padding: 2rem;
+    text-align: center;
+  }
+  .toggle-bar {
+    display: flex;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .toggle-bar button {
+    background: var(--border);
+    color: var(--text);
+    border: none;
+    padding: 0.3rem 0.8rem;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.8rem;
+  }
+  .toggle-bar button.active {
+    background: var(--accent);
+    color: var(--bg);
+  }
+  .intro {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    font-size: 0.9rem;
+    line-height: 1.6;
+  }
+  .intro summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .intro p {
+    margin-top: 0.75rem;
+  }
+  .intro ul {
+    margin-top: 0.5rem;
+    padding-left: 1.5rem;
+  }
+  .intro li {
+    margin-bottom: 0.25rem;
+  }
+  .intro code {
+    background: var(--border);
+    padding: 0.1rem 0.3rem;
+    border-radius: 3px;
+    font-size: 0.85em;
+  }
+  .intro a {
+    color: var(--accent);
+  }
+  .metrics {
+    margin-bottom: 2rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .metrics h2 {
+    font-size: 1rem;
+    margin-bottom: 0.25rem;
+    color: var(--accent);
+  }
+  .metrics .caption {
+    color: var(--muted);
+    font-size: 0.8rem;
+    margin-bottom: 0.75rem;
+  }
+  .metrics table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.82rem;
+  }
+  .metrics th, .metrics td {
+    padding: 0.3rem 0.6rem;
+    text-align: right;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .metrics th:first-child, .metrics td:first-child {
+    text-align: left;
+  }
+  .metrics th {
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 0.7rem;
+  }
+  .metrics td a { color: var(--text); text-decoration: none; }
+  .metrics td a:hover { color: var(--accent); }
+  .m-flat { color: var(--muted); }
+  .m-better { color: light-dark(#1a8575, #4ec9b0); font-weight: 600; }
+  .m-worse { color: light-dark(#c0392b, #f38ba8); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="page-header">
+  <h1>Render diff - PR #2298</h1>
+  <button id="scheme-toggle" class="scheme-btn">System</button>
+</div>
+<p class="summary">1 changed out of 407 total renders. Generated 2026-12-12 14:37 UTC.</p>
+<details class="intro">
+<summary>What is this page?</summary>
+<p>
+<a href="https://github.com/seqeralabs/nf-metro">nf-metro</a>
+generates metro-map-style SVG diagrams from Mermaid graph definitions.
+This page is automatically generated for every pull request and shows
+<strong>only the renders that changed</strong> compared to the
+<code>main</code> branch.
+</p>
+<p>
+Use it to check that code changes produce the intended visual result
+without unexpected side-effects on other diagrams. Each entry shows
+the <strong>base</strong> (main) render on the left and the
+<strong>PR</strong> render on the right. Use the toggle buttons to
+switch between side-by-side, base-only, and PR-only views.
+</p>
+<p><strong>What to look for:</strong></p>
+<ul>
+<li>Intended improvements in the PR column</li>
+<li>Unintended regressions (overlapping lines, shifted labels,
+    broken routing) in diagrams you did not mean to change</li>
+<li>New renders (green <em>added</em> badge), shown against what the base
+    code makes of the same file, or against the abort it raises there; or
+    removed renders (red <em>removed</em> badge)</li>
+</ul>
+</details>
+<div class="metrics">
+<h2>Layout-quality metrics</h2>
+<p class="caption">Advisory only &mdash; nothing gates on these. <span class="m-better">green</span> improved, <span class="m-worse">red</span> regressed. Lower is better except in the &uarr; column.</p>
+<table>
+<tr><th>Render</th><th>Crossings</th><th>Near-horiz.</th><th>Lone diag.</th><th>Bends/route</th><th>Corners</th><th>Turn/route (rad)</th><th>Label strikes</th><th>Marker gap ↑</th><th>Excess gaps</th><th>Wasted canvas</th></tr>
+<tr><td><a href="#fanout_hub_two_line_trunk">fanout_hub_two_line_trunk</a></td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0.7</td><td class="m-flat">18</td><td class="m-flat">0.7</td><td class="m-flat">0</td><td class="m-flat">44.5</td><td class="m-flat">0</td><td class="m-flat">23%</td></tr>
+</table>
+</div>
+<div class="toc">
+<h2>Changed renders</h2>
+<h3><a href="#section-multi-line-bundles">Multi-line Bundles</a></h3>
+<ul>
+<li><a href="#fanout_hub_two_line_trunk">fanout_hub_two_line_trunk</a><span class="badge badge-changed">changed</span></li>
+</ul>
+</div>
+<h2 class="section-header" id="section-multi-line-bundles">Multi-line Bundles</h2>
+
+<div class="diff-entry" id="fanout_hub_two_line_trunk">
+<h3>Fanout Hub Two Line Trunk <span class="badge badge-changed">changed</span></h3>
+<div class="toggle-bar"><button class="active" data-mode="side-by-side">Side by side</button><button data-mode="base">Base only</button><button data-mode="pr">PR only</button></div>
+<div class="comparison">
+<div class="side side-base"><h4>Base (main)</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="967" height="574" viewBox="0 0 967 574">
+<defs>
+</defs>
+<style>.nf-metro-bg--fanout_hub_two_line_trunk-base { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
+.nf-metro-title--fanout_hub_two_line_trunk-base { fill: var(--nfm-map-title-color, light-dark(#111111, #ffffff)); }
+.nf-metro-station-label--fanout_hub_two_line_trunk-base { fill: var(--nfm-map-label-color, light-dark(#333333, #e0e0e0)); }
+.nf-metro-section-box--fanout_hub_two_line_trunk-base { fill: var(--nfm-map-section-fill, light-dark(#ededed, #373737)); stroke: var(--nfm-map-section-stroke, light-dark(#e6e6e6, #595959)); }
+.nf-metro-section-label--fanout_hub_two_line_trunk-base { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-group-label--fanout_hub_two_line_trunk-base { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-group-underline--fanout_hub_two_line_trunk-base { stroke: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-legend-bg--fanout_hub_two_line_trunk-base { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.8), rgba(0, 0, 0, 0.3))); }
+.nf-metro-legend-text--fanout_hub_two_line_trunk-base { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
+.nf-metro-marker-stroke--fanout_hub_two_line_trunk-base { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
+.nf-metro-label-halo--fanout_hub_two_line_trunk-base { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
+.nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base { stroke: light-dark(#0570b0, #0579BF); }
+.nf-metro-line-paint-b-fill--fanout_hub_two_line_trunk-base { fill: light-dark(#0570b0, #0579BF); }</style>
+<rect x="0" y="0" width="967" height="574" fill="#2b2b2b" class="nf-metro-bg--fanout_hub_two_line_trunk-base" />
+<text x="21.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--fanout_hub_two_line_trunk-base">Fan-out hub, two-line trunk</text>
+<rect x="22.0" y="69.99999999999999" width="511.0" height="275.2" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--fanout_hub_two_line_trunk-base" data-section-id="sec_main" data-section-lines="a,b" />
+<circle cx="33.0" cy="54.999999999999986" r="11" fill="#333333" class="nf-metro-section-num-circle--fanout_hub_two_line_trunk-base" data-section-id="sec_main" />
+<text x="33.0" y="54.999999999999986" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec_main">1</text>
+<text x="49.0" y="54.999999999999986" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--fanout_hub_two_line_trunk-base" data-section-id="sec_main">Stage 1</text>
+<rect x="583.0" y="157.60000000000002" width="264.0" height="158.39999999999998" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--fanout_hub_two_line_trunk-base" data-section-id="sec_x" data-section-lines="a" />
+<circle cx="594.0" cy="142.60000000000002" r="11" fill="#333333" class="nf-metro-section-num-circle--fanout_hub_two_line_trunk-base" data-section-id="sec_x" />
+<text x="594.0" y="142.60000000000002" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec_x">2</text>
+<text x="610.0" y="142.60000000000002" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--fanout_hub_two_line_trunk-base" data-section-id="sec_x">Stage 2</text>
+<rect x="583.0" y="392.0" width="324.0" height="158.39999999999992" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--fanout_hub_two_line_trunk-base" data-section-id="sec_y" data-section-lines="b" />
+<circle cx="594.0" cy="377.0" r="11" fill="#333333" class="nf-metro-section-num-circle--fanout_hub_two_line_trunk-base" data-section-id="sec_y" />
+<text x="594.0" y="377.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec_y">3</text>
+<text x="610.0" y="377.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--fanout_hub_two_line_trunk-base" data-section-id="sec_y">Stage 3</text>
+<path d="M80.0,123.99999999999999 L140.0,123.99999999999999" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="in_0->s1:b" />
+<path d="M140.0,123.99999999999999 L200.0,123.99999999999999" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="s1->s2:b" />
+<path d="M200.0,123.99999999999999 L260.0,123.99999999999999" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="s2->hub:b" />
+<path d="M260.0,123.99999999999999 L356.0,123.99999999999999" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="hub->out_main:b" />
+<path d="M260.0,123.99999999999999 L278.7277239636871,123.99999999999999 C284.6130239110061,123.99999999999999,289.7513557962246,127.98533993467917,291.21546746730047,133.68561470740136 L316.2399804600737,231.11438529259866 C317.7040921311496,236.81466006532082,322.84242401636806,240.8,328.7277239636871,240.8 L356.0,240.8" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="hub->s3:b" />
+<path d="M356.0,240.8 L377.0,240.8 C383.1397475506595,240.8,388.76388438112724,244.2336949285944,391.5693498139703,249.69500097119555 L412.4306501860297,290.30499902880445 C415.23611561887276,295.7663050714056,420.8602524493405,299.2,427.0,299.2 L447.0,299.2" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="s3->out_a:b" />
+<path d="M633.0,471.2 L693.0,471.2" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="y1->y2:b" />
+<path d="M693.0,471.2 L714.5,471.2 C720.9121181010355,471.2,727.0710648688806,468.69749686095616,731.6659685053255,464.22512398814985 L747.3340314946745,448.97487601185014 C751.9289351311194,444.5025031390438,758.0878818989645,442.0,764.5,442.0 L789.0,442.0" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="y2->out_y1:b" />
+<path d="M693.0,471.2 L714.5,471.2 C720.9121181010355,471.2,727.0710648688806,473.7025031390438,731.6659685053255,478.17487601185013 L747.3340314946745,493.42512398814983 C751.9289351311194,497.89749686095615,758.0878818989645,500.4,764.5,500.4 L789.0,500.4" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="y2->y3:b" />
+<path d="M789.0,500.4 L849.0,500.4" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="y3->out_y2:b" />
+<path d="M356.0,240.8 L533.0,240.8" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="s3->sec_main__exit_right:b" />
+<path d="M583.0,471.2 L633.0,471.2" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="sec_y__entry_left->y1:b" />
+<path d="M533.0,240.8 L543.0,240.8" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="sec_main__exit_right->__junction_sec_main__exit_right:b" />
+<path d="M543.0,240.8 L548.0,240.8 C553.5228474983079,240.8,558.0,245.2771525016921,558.0,250.8 L558.0,461.2 C558.0,466.72284749830794,562.4771525016921,471.2,568.0,471.2 L583.0,471.2" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--fanout_hub_two_line_trunk-base nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" data-line-id="b" data-route-id="__junction_sec_main__exit_right->sec_y__entry_left:b" />
+<path d="M80.0,119.99999999999999 L140.0,119.99999999999999" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="in_0->s1:a" />
+<path d="M140.0,119.99999999999999 L200.0,119.99999999999999" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="s1->s2:a" />
+<path d="M200.0,119.99999999999999 L260.0,119.99999999999999" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="s2->hub:a" />
+<path d="M260.0,119.99999999999999 L356.0,119.99999999999999" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="hub->out_main:a" />
+<path d="M669.0,207.60000000000002 L729.0,207.60000000000002" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="x1->out_x1:a" />
+<path d="M669.0,266.0 L729.0,266.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="x2->x3:a" />
+<path d="M729.0,266.0 L789.0,266.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="x3->out_x2:a" />
+<path d="M583.0,236.8 L588.0,236.8 C594.4121181010355,236.8,600.5710648688806,234.29749686095616,605.1659685053255,229.82512398814984 L620.8340314946745,214.5748760118502 C625.4289351311194,210.10250313904388,631.5878818989645,207.60000000000002,638.0,207.60000000000002 L669.0,207.60000000000002" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="sec_x__entry_left->x1:a" />
+<path d="M583.0,236.8 L588.0,236.8 C594.4121181010355,236.8,600.5710648688806,239.30250313904386,605.1659685053255,243.77487601185018 L620.8340314946745,259.02512398814986 C625.4289351311194,263.4974968609562,631.5878818989645,266.0,638.0,266.0 L669.0,266.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="sec_x__entry_left->x2:a" />
+<path d="M533.0,236.8 L543.0,236.8" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="sec_main__exit_right->__junction_sec_main__exit_right:a" />
+<path d="M543.0,236.8 L583.0,236.8" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="__junction_sec_main__exit_right->sec_x__entry_left:a" />
+<path d="M260.0,119.99999999999999 L296.0,119.99999999999999 C302.1397475506595,119.99999999999999,307.76388438112724,123.43369492859438,310.5693498139703,128.89500097119551 L331.4306501860297,169.50499902880446 C334.23611561887276,174.96630507140563,339.8602524493405,178.4,346.0,178.4 L356.0,178.4" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="hub->__bypass_s3__hub:a" />
+<path d="M356.0,178.4 L366.0,178.4 C372.1397475506595,178.4,377.76388438112724,181.83369492859438,380.5693498139703,187.29500097119555 L401.4306501860297,227.90499902880447 C404.23611561887276,233.36630507140563,409.8602524493405,236.8,416.0,236.8 L533.0,236.8" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--fanout_hub_two_line_trunk-base" data-line-id="a" data-route-id="__bypass_s3__hub->sec_main__exit_right:a" />
+<rect x="75.0" y="114.99999999999999" width="10.0" height="14.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="in_0" data-station-lines="a,b" data-station-label="in_0" data-section-id="sec_main" data-section-name="Stage 1" />
+<g data-station-id="in_0">
+<path d="M38.8,101.79999999999998 L56.8,101.79999999999998 L64.8,109.79999999999998 L64.8,131.79999999999998 Q64.8,133.79999999999998,62.8,133.79999999999998 L38.8,133.79999999999998 Q36.8,133.79999999999998,36.8,131.79999999999998 L36.8,103.79999999999998 Q36.8,101.79999999999998,38.8,101.79999999999998 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M56.8,101.79999999999998 L56.8,109.79999999999998 L64.8,109.79999999999998 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M56.8,101.79999999999998 L56.8,109.79999999999998 L64.8,109.79999999999998" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<path d="M43.0,105.99999999999999 L61.0,105.99999999999999 L69.0,113.99999999999999 L69.0,136.0 Q69.0,138.0,67.0,138.0 L43.0,138.0 Q41.0,138.0,41.0,136.0 L41.0,107.99999999999999 Q41.0,105.99999999999999,43.0,105.99999999999999 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M61.0,105.99999999999999 L61.0,113.99999999999999 L69.0,113.99999999999999 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M61.0,105.99999999999999 L61.0,113.99999999999999 L69.0,113.99999999999999" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="55.0" y="123.19999999999999" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">IN</text>
+<text x="55.0" y="142.0" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Input</text>
+</g>
+<rect x="135.0" y="114.99999999999999" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="s1" data-station-lines="a,b" data-station-label="Step 1" data-section-id="sec_main" data-section-name="Stage 1" />
+<rect x="195.0" y="114.99999999999999" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="s2" data-station-lines="a,b" data-station-label="Step 2" data-section-id="sec_main" data-section-name="Stage 1" />
+<rect x="255.0" y="114.99999999999999" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="hub" data-station-lines="a,b" data-station-label="Fan-out
+hub" data-section-id="sec_main" data-section-name="Stage 1" />
+<rect x="351.0" y="235.8" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="s3" data-station-lines="b" data-station-label="Branch
+step" data-section-id="sec_main" data-section-name="Stage 1" />
+<rect x="351.0" y="114.99999999999999" width="10.0" height="14.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="out_main" data-station-lines="a,b" data-station-label="out_main" data-section-id="sec_main" data-section-name="Stage 1" />
+<g data-station-id="out_main">
+<path d="M373.2,101.79999999999998 L391.2,101.79999999999998 L399.2,109.79999999999998 L399.2,131.79999999999998 Q399.2,133.79999999999998,397.2,133.79999999999998 L373.2,133.79999999999998 Q371.2,133.79999999999998,371.2,131.79999999999998 L371.2,103.79999999999998 Q371.2,101.79999999999998,373.2,101.79999999999998 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M391.2,101.79999999999998 L391.2,109.79999999999998 L399.2,109.79999999999998 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M391.2,101.79999999999998 L391.2,109.79999999999998 L399.2,109.79999999999998" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<path d="M369.0,105.99999999999999 L387.0,105.99999999999999 L395.0,113.99999999999999 L395.0,136.0 Q395.0,138.0,393.0,138.0 L369.0,138.0 Q367.0,138.0,367.0,136.0 L367.0,107.99999999999999 Q367.0,105.99999999999999,369.0,105.99999999999999 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M387.0,105.99999999999999 L387.0,113.99999999999999 L395.0,113.99999999999999 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M387.0,105.99999999999999 L387.0,113.99999999999999 L395.0,113.99999999999999" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="381.0" y="123.19999999999999" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">OUT</text>
+<text x="381.0" y="142.0" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Main output</text>
+</g>
+<rect x="442.0" y="294.2" width="10.0" height="10.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="out_a" data-station-lines="b" data-station-label="out_a" data-section-id="sec_main" data-section-name="Stage 1" />
+<g data-station-id="out_a">
+<path d="M460.0,283.2 L478.0,283.2 L486.0,291.2 L486.0,313.2 Q486.0,315.2,484.0,315.2 L460.0,315.2 Q458.0,315.2,458.0,313.2 L458.0,285.2 Q458.0,283.2,460.0,283.2 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M478.0,283.2 L478.0,291.2 L486.0,291.2 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M478.0,283.2 L478.0,291.2 L486.0,291.2" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="472.0" y="300.4" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">AUX</text>
+<text x="472.0" y="319.2" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Branch output</text>
+</g>
+<rect x="664.0" y="202.60000000000002" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="x1" data-station-lines="a" data-station-label="Step X1" data-section-id="sec_x" data-section-name="Stage 2" />
+<rect x="664.0" y="261.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="x2" data-station-lines="a" data-station-label="Step X2" data-section-id="sec_x" data-section-name="Stage 2" />
+<rect x="724.0" y="261.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="x3" data-station-lines="a" data-station-label="Step X3" data-section-id="sec_x" data-section-name="Stage 2" />
+<rect x="724.0" y="202.60000000000002" width="10.0" height="10.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="out_x1" data-station-lines="a" data-station-label="out_x1" data-section-id="sec_x" data-section-name="Stage 2" />
+<g data-station-id="out_x1">
+<path d="M742.0,191.60000000000002 L760.0,191.60000000000002 L768.0,199.60000000000002 L768.0,221.60000000000002 Q768.0,223.60000000000002,766.0,223.60000000000002 L742.0,223.60000000000002 Q740.0,223.60000000000002,740.0,221.60000000000002 L740.0,193.60000000000002 Q740.0,191.60000000000002,742.0,191.60000000000002 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M760.0,191.60000000000002 L760.0,199.60000000000002 L768.0,199.60000000000002 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M760.0,191.60000000000002 L760.0,199.60000000000002 L768.0,199.60000000000002" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="754.0" y="208.8" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">AUX</text>
+<text x="754.0" y="227.60000000000002" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Output X1</text>
+</g>
+<rect x="784.0" y="261.0" width="10.0" height="10.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="out_x2" data-station-lines="a" data-station-label="out_x2" data-section-id="sec_x" data-section-name="Stage 2" />
+<g data-station-id="out_x2">
+<path d="M802.0,250.0 L809.2,250.0 Q811.2,250.0,811.2,252.0 L811.2,256.4 L800.0,256.4 L800.0,252.0 Q800.0,250.0,802.0,250.0 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M800.0,256.4 L826.0,256.4 Q828.0,256.4,828.0,258.4 L828.0,280.0 Q828.0,282.0,826.0,282.0 L802.0,282.0 Q800.0,282.0,800.0,280.0 L800.0,256.4 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<text x="814.0" y="269.2" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">Out</text>
+</g>
+<rect x="628.0" y="466.2" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="y1" data-station-lines="b" data-station-label="Step Y1" data-section-id="sec_y" data-section-name="Stage 3" />
+<rect x="688.0" y="466.2" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="y2" data-station-lines="b" data-station-label="Step Y2" data-section-id="sec_y" data-section-name="Stage 3" />
+<rect x="784.0" y="495.4" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="y3" data-station-lines="b" data-station-label="Step Y3" data-section-id="sec_y" data-section-name="Stage 3" />
+<rect x="784.0" y="437.0" width="10.0" height="10.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="out_y1" data-station-lines="b" data-station-label="out_y1" data-section-id="sec_y" data-section-name="Stage 3" />
+<g data-station-id="out_y1">
+<path d="M806.2,421.8 L824.2,421.8 L832.2,429.8 L832.2,451.8 Q832.2,453.8,830.2,453.8 L806.2,453.8 Q804.2,453.8,804.2,451.8 L804.2,423.8 Q804.2,421.8,806.2,421.8 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M824.2,421.8 L824.2,429.8 L832.2,429.8 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M824.2,421.8 L824.2,429.8 L832.2,429.8" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<path d="M802.0,426.0 L820.0,426.0 L828.0,434.0 L828.0,456.0 Q828.0,458.0,826.0,458.0 L802.0,458.0 Q800.0,458.0,800.0,456.0 L800.0,428.0 Q800.0,426.0,802.0,426.0 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M820.0,426.0 L820.0,434.0 L828.0,434.0 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M820.0,426.0 L820.0,434.0 L828.0,434.0" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="814.0" y="443.2" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">OUT</text>
+<text x="814.0" y="462.0" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Output Y1</text>
+</g>
+<rect x="844.0" y="495.4" width="10.0" height="10.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-base" data-station-id="out_y2" data-station-lines="b" data-station-label="out_y2" data-section-id="sec_y" data-section-name="Stage 3" />
+<g data-station-id="out_y2">
+<path d="M862.0,484.4 L880.0,484.4 L888.0,492.4 L888.0,514.4 Q888.0,516.4,886.0,516.4 L862.0,516.4 Q860.0,516.4,860.0,514.4 L860.0,486.4 Q860.0,484.4,862.0,484.4 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M880.0,484.4 L880.0,492.4 L888.0,492.4 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M880.0,484.4 L880.0,492.4 L888.0,492.4" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="874.0" y="501.59999999999997" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">OUT</text>
+<text x="874.0" y="520.4" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Output Y2</text>
+</g>
+<text x="669.0" y="193.60000000000002" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-base" text-anchor="middle" dominant-baseline="auto">Step X1</text>
+<text x="669.0" y="193.60000000000002" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="x1" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Step X1</text>
+<text x="669.0" y="252.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-base" text-anchor="middle" dominant-baseline="auto">Step X2</text>
+<text x="669.0" y="252.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="x2" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Step X2</text>
+<text x="633.0" y="482.2" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-base" text-anchor="middle" dominant-baseline="hanging">Step Y1</text>
+<text x="633.0" y="482.2" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="y1" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Step Y1</text>
+<text x="140.0" y="105.99999999999999" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-base" text-anchor="middle" dominant-baseline="auto">Step 1</text>
+<text x="140.0" y="105.99999999999999" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="s1" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Step 1</text>
+<text x="729.0" y="277.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-base" text-anchor="middle" dominant-baseline="hanging">Step X3</text>
+<text x="729.0" y="277.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="x3" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Step X3</text>
+<text x="693.0" y="457.2" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-base" text-anchor="middle" dominant-baseline="auto">Step Y2</text>
+<text x="693.0" y="457.2" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="y2" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Step Y2</text>
+<text x="200.0" y="135.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-base" text-anchor="middle" dominant-baseline="hanging">Step 2</text>
+<text x="200.0" y="135.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Step 2</text>
+<text x="789.0" y="511.4" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-base" text-anchor="middle" dominant-baseline="hanging">Step Y3</text>
+<text x="789.0" y="511.4" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="y3" class="nf-metro-station-label--fanout_hub_two_line_trunk-base">Step Y3</text>
+<text x="260.0" y="90.39999999999999" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-base" text-anchor="middle" dominant-baseline="auto"><tspan x="260.0" dy="0em">Fan-out</tspan><tspan x="260.0" dy="1.2em">hub</tspan></text>
+<text x="260.0" y="90.39999999999999" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="hub" class="nf-metro-station-label--fanout_hub_two_line_trunk-base"><tspan x="260.0" dy="0em">Fan-out</tspan><tspan x="260.0" dy="1.2em">hub</tspan></text>
+<text x="356.0" y="251.8" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-base" text-anchor="middle" dominant-baseline="hanging"><tspan x="356.0" dy="0em">Branch</tspan><tspan x="356.0" dy="1.2em">step</tspan></text>
+<text x="356.0" y="251.8" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s3" class="nf-metro-station-label--fanout_hub_two_line_trunk-base"><tspan x="356.0" dy="0em">Branch</tspan><tspan x="356.0" dy="1.2em">step</tspan></text>
+<circle cx="288.7277239636871" cy="123.99999999999999" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="318.7277239636871" cy="240.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="387.0" cy="240.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="417.0" cy="299.2" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="724.5" cy="471.2" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="754.5" cy="442.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="724.5" cy="471.2" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="754.5" cy="500.4" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="598.0" cy="236.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="628.0" cy="207.60000000000002" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="598.0" cy="236.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="628.0" cy="266.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="558.0" cy="240.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="558.0" cy="471.2" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="306.0" cy="119.99999999999999" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="336.0" cy="178.4" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="376.0" cy="178.4" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="406.0" cy="236.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<path d="M533.0,231.8 L538.0,236.8 L533.0,241.8 L528.0,236.8 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="533.0" y="228.8" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec_main__exit_right (right)</text>
+<path d="M583.0,231.8 L588.0,236.8 L583.0,241.8 L578.0,236.8 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="583.0" y="228.8" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec_x__entry_left (left)</text>
+<path d="M583.0,466.2 L588.0,471.2 L583.0,476.2 L578.0,471.2 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="583.0" y="463.2" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec_y__entry_left (left)</text>
+<path d="M543.0,231.8 L548.0,236.8 L543.0,241.8 L538.0,236.8 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="543.0" y="228.8" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_sec_main__exit_right (?)</text>
+<path d="M558.0,49.999999999999986 L558.0,570.3999999999999" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="558.0" y="45.999999999999986" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
+<path d="M2.0,368.6 L927.0,368.6" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="-2.0" y="368.6" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0|1</text>
+<path d="M12.0,120.0 L857.0,120.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="8.0" y="120.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M12.0,178.4 L857.0,178.4" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M12.0,207.6 L857.0,207.6" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M12.0,236.8 L857.0,236.8" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M12.0,266.0 L857.0,266.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M12.0,295.2 L857.0,295.2" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M573.0,442.0 L917.0,442.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="569.0" y="442.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1 grid</text>
+<path d="M573.0,471.2 L917.0,471.2" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M573.0,500.4 L917.0,500.4" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<circle cx="356.0" cy="178.4" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="356.0" y="170.4" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s3__hub</text>
+<rect x="22.0" y="478.39999999999986" width="106.2" height="72.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--fanout_hub_two_line_trunk-base" />
+<path d="M34.0,502.39999999999986 L58.0,502.39999999999986" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" />
+<text x="70.0" y="502.39999999999986" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--fanout_hub_two_line_trunk-base">Line A</text>
+<path d="M34.0,526.3999999999999 L58.0,526.3999999999999" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" />
+<text x="70.0" y="526.3999999999999" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--fanout_hub_two_line_trunk-base">Line B</text>
+<text x="937.0" y="566.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
+</svg></div></div>
+<div class="side side-pr"><h4>PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="967" height="574" viewBox="0 0 967 574">
+<defs>
+</defs>
+<style>.nf-metro-bg--fanout_hub_two_line_trunk-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
+.nf-metro-title--fanout_hub_two_line_trunk-pr { fill: var(--nfm-map-title-color, light-dark(#111111, #ffffff)); }
+.nf-metro-station-label--fanout_hub_two_line_trunk-pr { fill: var(--nfm-map-label-color, light-dark(#333333, #e0e0e0)); }
+.nf-metro-section-box--fanout_hub_two_line_trunk-pr { fill: var(--nfm-map-section-fill, light-dark(#ededed, #373737)); stroke: var(--nfm-map-section-stroke, light-dark(#e6e6e6, #595959)); }
+.nf-metro-section-label--fanout_hub_two_line_trunk-pr { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-group-label--fanout_hub_two_line_trunk-pr { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-group-underline--fanout_hub_two_line_trunk-pr { stroke: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-legend-bg--fanout_hub_two_line_trunk-pr { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.8), rgba(0, 0, 0, 0.3))); }
+.nf-metro-legend-text--fanout_hub_two_line_trunk-pr { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
+.nf-metro-marker-stroke--fanout_hub_two_line_trunk-pr { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
+.nf-metro-label-halo--fanout_hub_two_line_trunk-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
+.nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr { stroke: light-dark(#0570b0, #0579BF); }
+.nf-metro-line-paint-b-fill--fanout_hub_two_line_trunk-pr { fill: light-dark(#0570b0, #0579BF); }</style>
+<rect x="0" y="0" width="967" height="574" fill="#2b2b2b" class="nf-metro-bg--fanout_hub_two_line_trunk-pr" />
+<text x="21.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--fanout_hub_two_line_trunk-pr">Fan-out hub, two-line trunk</text>
+<rect x="22.0" y="69.99999999999999" width="511.0" height="275.2" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--fanout_hub_two_line_trunk-pr" data-section-id="sec_main" data-section-lines="a,b" />
+<circle cx="33.0" cy="54.999999999999986" r="11" fill="#333333" class="nf-metro-section-num-circle--fanout_hub_two_line_trunk-pr" data-section-id="sec_main" />
+<text x="33.0" y="54.999999999999986" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec_main">1</text>
+<text x="49.0" y="54.999999999999986" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--fanout_hub_two_line_trunk-pr" data-section-id="sec_main">Stage 1</text>
+<rect x="583.0" y="157.60000000000002" width="264.0" height="158.39999999999998" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--fanout_hub_two_line_trunk-pr" data-section-id="sec_x" data-section-lines="a" />
+<circle cx="594.0" cy="142.60000000000002" r="11" fill="#333333" class="nf-metro-section-num-circle--fanout_hub_two_line_trunk-pr" data-section-id="sec_x" />
+<text x="594.0" y="142.60000000000002" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec_x">2</text>
+<text x="610.0" y="142.60000000000002" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--fanout_hub_two_line_trunk-pr" data-section-id="sec_x">Stage 2</text>
+<rect x="583.0" y="392.0" width="324.0" height="158.39999999999992" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--fanout_hub_two_line_trunk-pr" data-section-id="sec_y" data-section-lines="b" />
+<circle cx="594.0" cy="377.0" r="11" fill="#333333" class="nf-metro-section-num-circle--fanout_hub_two_line_trunk-pr" data-section-id="sec_y" />
+<text x="594.0" y="377.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec_y">3</text>
+<text x="610.0" y="377.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--fanout_hub_two_line_trunk-pr" data-section-id="sec_y">Stage 3</text>
+<path d="M80.0,123.99999999999999 L140.0,123.99999999999999" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="in_0->s1:b" />
+<path d="M140.0,123.99999999999999 L200.0,124.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="s1->s2:b" />
+<path d="M200.0,124.0 L260.0,124.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="s2->hub:b" />
+<path d="M260.0,124.0 L356.0,124.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="hub->out_main:b" />
+<path d="M260.0,124.0 L278.7277239636871,124.0 C284.6130239110061,124.0,289.7513557962246,127.98533993467917,291.21546746730047,133.68561470740136 L316.2399804600737,231.11438529259866 C317.7040921311496,236.81466006532082,322.84242401636806,240.8,328.7277239636871,240.8 L356.0,240.8" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="hub->s3:b" />
+<path d="M356.0,240.8 L377.0,240.8 C383.1397475506595,240.8,388.76388438112724,244.2336949285944,391.5693498139703,249.69500097119555 L412.4306501860297,290.30499902880445 C415.23611561887276,295.7663050714056,420.8602524493405,299.2,427.0,299.2 L447.0,299.2" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="s3->out_a:b" />
+<path d="M633.0,471.2 L693.0,471.2" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="y1->y2:b" />
+<path d="M693.0,471.2 L714.5,471.2 C720.9121181010355,471.2,727.0710648688806,468.69749686095616,731.6659685053255,464.22512398814985 L747.3340314946745,448.97487601185014 C751.9289351311194,444.5025031390438,758.0878818989645,442.0,764.5,442.0 L789.0,442.0" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="y2->out_y1:b" />
+<path d="M693.0,471.2 L714.5,471.2 C720.9121181010355,471.2,727.0710648688806,473.7025031390438,731.6659685053255,478.17487601185013 L747.3340314946745,493.42512398814983 C751.9289351311194,497.89749686095615,758.0878818989645,500.4,764.5,500.4 L789.0,500.4" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="y2->y3:b" />
+<path d="M789.0,500.4 L849.0,500.4" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="y3->out_y2:b" />
+<path d="M356.0,240.8 L533.0,240.8" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="s3->sec_main__exit_right:b" />
+<path d="M583.0,471.2 L633.0,471.2" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="sec_y__entry_left->y1:b" />
+<path d="M533.0,240.8 L543.0,240.8" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="sec_main__exit_right->__junction_sec_main__exit_right:b" />
+<path d="M543.0,240.8 L548.0,240.8 C553.5228474983079,240.8,558.0,245.2771525016921,558.0,250.8 L558.0,461.2 C558.0,466.72284749830794,562.4771525016921,471.2,568.0,471.2 L583.0,471.2" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--fanout_hub_two_line_trunk-pr nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" data-line-id="b" data-route-id="__junction_sec_main__exit_right->sec_y__entry_left:b" />
+<path d="M80.0,119.99999999999999 L140.0,119.99999999999999" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="in_0->s1:a" />
+<path d="M140.0,119.99999999999999 L200.0,120.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="s1->s2:a" />
+<path d="M200.0,120.0 L260.0,120.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="s2->hub:a" />
+<path d="M260.0,120.0 L356.0,120.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="hub->out_main:a" />
+<path d="M669.0,207.60000000000002 L729.0,207.60000000000002" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="x1->out_x1:a" />
+<path d="M669.0,266.0 L729.0,266.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="x2->x3:a" />
+<path d="M729.0,266.0 L789.0,266.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="x3->out_x2:a" />
+<path d="M583.0,236.8 L588.0,236.8 C594.4121181010355,236.8,600.5710648688806,234.29749686095616,605.1659685053255,229.82512398814984 L620.8340314946745,214.5748760118502 C625.4289351311194,210.10250313904388,631.5878818989645,207.60000000000002,638.0,207.60000000000002 L669.0,207.60000000000002" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="sec_x__entry_left->x1:a" />
+<path d="M583.0,236.8 L588.0,236.8 C594.4121181010355,236.8,600.5710648688806,239.30250313904386,605.1659685053255,243.77487601185018 L620.8340314946745,259.02512398814986 C625.4289351311194,263.4974968609562,631.5878818989645,266.0,638.0,266.0 L669.0,266.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="sec_x__entry_left->x2:a" />
+<path d="M533.0,236.8 L543.0,236.8" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="sec_main__exit_right->__junction_sec_main__exit_right:a" />
+<path d="M543.0,236.8 L583.0,236.8" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="__junction_sec_main__exit_right->sec_x__entry_left:a" />
+<path d="M260.0,120.0 L296.0,120.0 C302.1397475506595,120.0,307.76388438112724,123.43369492859439,310.5693498139703,128.89500097119554 L331.4306501860297,169.50499902880446 C334.23611561887276,174.96630507140563,339.8602524493405,178.4,346.0,178.4 L356.0,178.4" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="hub->__bypass_s3__hub:a" />
+<path d="M356.0,178.4 L366.0,178.4 C372.1397475506595,178.4,377.76388438112724,181.83369492859438,380.5693498139703,187.29500097119555 L401.4306501860297,227.90499902880447 C404.23611561887276,233.36630507140563,409.8602524493405,236.8,416.0,236.8 L533.0,236.8" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--fanout_hub_two_line_trunk-pr" data-line-id="a" data-route-id="__bypass_s3__hub->sec_main__exit_right:a" />
+<rect x="75.0" y="114.99999999999999" width="10.0" height="14.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="in_0" data-station-lines="a,b" data-station-label="in_0" data-section-id="sec_main" data-section-name="Stage 1" />
+<g data-station-id="in_0">
+<path d="M38.8,101.79999999999998 L56.8,101.79999999999998 L64.8,109.79999999999998 L64.8,131.79999999999998 Q64.8,133.79999999999998,62.8,133.79999999999998 L38.8,133.79999999999998 Q36.8,133.79999999999998,36.8,131.79999999999998 L36.8,103.79999999999998 Q36.8,101.79999999999998,38.8,101.79999999999998 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M56.8,101.79999999999998 L56.8,109.79999999999998 L64.8,109.79999999999998 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M56.8,101.79999999999998 L56.8,109.79999999999998 L64.8,109.79999999999998" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<path d="M43.0,105.99999999999999 L61.0,105.99999999999999 L69.0,113.99999999999999 L69.0,136.0 Q69.0,138.0,67.0,138.0 L43.0,138.0 Q41.0,138.0,41.0,136.0 L41.0,107.99999999999999 Q41.0,105.99999999999999,43.0,105.99999999999999 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M61.0,105.99999999999999 L61.0,113.99999999999999 L69.0,113.99999999999999 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M61.0,105.99999999999999 L61.0,113.99999999999999 L69.0,113.99999999999999" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="55.0" y="123.19999999999999" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">IN</text>
+<text x="55.0" y="142.0" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Input</text>
+</g>
+<rect x="135.0" y="114.99999999999999" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="s1" data-station-lines="a,b" data-station-label="Step 1" data-section-id="sec_main" data-section-name="Stage 1" />
+<rect x="195.0" y="115.0" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="s2" data-station-lines="a,b" data-station-label="Step 2" data-section-id="sec_main" data-section-name="Stage 1" />
+<rect x="255.0" y="115.0" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="hub" data-station-lines="a,b" data-station-label="Fan-out
+hub" data-section-id="sec_main" data-section-name="Stage 1" />
+<rect x="351.0" y="235.8" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="s3" data-station-lines="b" data-station-label="Branch
+step" data-section-id="sec_main" data-section-name="Stage 1" />
+<rect x="351.0" y="115.0" width="10.0" height="14.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="out_main" data-station-lines="a,b" data-station-label="out_main" data-section-id="sec_main" data-section-name="Stage 1" />
+<g data-station-id="out_main">
+<path d="M373.2,101.8 L391.2,101.8 L399.2,109.8 L399.2,131.8 Q399.2,133.8,397.2,133.8 L373.2,133.8 Q371.2,133.8,371.2,131.8 L371.2,103.8 Q371.2,101.8,373.2,101.8 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M391.2,101.8 L391.2,109.8 L399.2,109.8 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M391.2,101.8 L391.2,109.8 L399.2,109.8" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<path d="M369.0,106.0 L387.0,106.0 L395.0,114.0 L395.0,136.0 Q395.0,138.0,393.0,138.0 L369.0,138.0 Q367.0,138.0,367.0,136.0 L367.0,108.0 Q367.0,106.0,369.0,106.0 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M387.0,106.0 L387.0,114.0 L395.0,114.0 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M387.0,106.0 L387.0,114.0 L395.0,114.0" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="381.0" y="123.2" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">OUT</text>
+<text x="381.0" y="142.0" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Main output</text>
+</g>
+<rect x="442.0" y="294.2" width="10.0" height="10.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="out_a" data-station-lines="b" data-station-label="out_a" data-section-id="sec_main" data-section-name="Stage 1" />
+<g data-station-id="out_a">
+<path d="M460.0,283.2 L478.0,283.2 L486.0,291.2 L486.0,313.2 Q486.0,315.2,484.0,315.2 L460.0,315.2 Q458.0,315.2,458.0,313.2 L458.0,285.2 Q458.0,283.2,460.0,283.2 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M478.0,283.2 L478.0,291.2 L486.0,291.2 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M478.0,283.2 L478.0,291.2 L486.0,291.2" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="472.0" y="300.4" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">AUX</text>
+<text x="472.0" y="319.2" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Branch output</text>
+</g>
+<rect x="664.0" y="202.60000000000002" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="x1" data-station-lines="a" data-station-label="Step X1" data-section-id="sec_x" data-section-name="Stage 2" />
+<rect x="664.0" y="261.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="x2" data-station-lines="a" data-station-label="Step X2" data-section-id="sec_x" data-section-name="Stage 2" />
+<rect x="724.0" y="261.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="x3" data-station-lines="a" data-station-label="Step X3" data-section-id="sec_x" data-section-name="Stage 2" />
+<rect x="724.0" y="202.60000000000002" width="10.0" height="10.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="out_x1" data-station-lines="a" data-station-label="out_x1" data-section-id="sec_x" data-section-name="Stage 2" />
+<g data-station-id="out_x1">
+<path d="M742.0,191.60000000000002 L760.0,191.60000000000002 L768.0,199.60000000000002 L768.0,221.60000000000002 Q768.0,223.60000000000002,766.0,223.60000000000002 L742.0,223.60000000000002 Q740.0,223.60000000000002,740.0,221.60000000000002 L740.0,193.60000000000002 Q740.0,191.60000000000002,742.0,191.60000000000002 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M760.0,191.60000000000002 L760.0,199.60000000000002 L768.0,199.60000000000002 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M760.0,191.60000000000002 L760.0,199.60000000000002 L768.0,199.60000000000002" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="754.0" y="208.8" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">AUX</text>
+<text x="754.0" y="227.60000000000002" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Output X1</text>
+</g>
+<rect x="784.0" y="261.0" width="10.0" height="10.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="out_x2" data-station-lines="a" data-station-label="out_x2" data-section-id="sec_x" data-section-name="Stage 2" />
+<g data-station-id="out_x2">
+<path d="M802.0,250.0 L809.2,250.0 Q811.2,250.0,811.2,252.0 L811.2,256.4 L800.0,256.4 L800.0,252.0 Q800.0,250.0,802.0,250.0 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M800.0,256.4 L826.0,256.4 Q828.0,256.4,828.0,258.4 L828.0,280.0 Q828.0,282.0,826.0,282.0 L802.0,282.0 Q800.0,282.0,800.0,280.0 L800.0,256.4 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<text x="814.0" y="269.2" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">Out</text>
+</g>
+<rect x="628.0" y="466.2" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="y1" data-station-lines="b" data-station-label="Step Y1" data-section-id="sec_y" data-section-name="Stage 3" />
+<rect x="688.0" y="466.2" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="y2" data-station-lines="b" data-station-label="Step Y2" data-section-id="sec_y" data-section-name="Stage 3" />
+<rect x="784.0" y="495.4" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="y3" data-station-lines="b" data-station-label="Step Y3" data-section-id="sec_y" data-section-name="Stage 3" />
+<rect x="784.0" y="437.0" width="10.0" height="10.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="out_y1" data-station-lines="b" data-station-label="out_y1" data-section-id="sec_y" data-section-name="Stage 3" />
+<g data-station-id="out_y1">
+<path d="M806.2,421.8 L824.2,421.8 L832.2,429.8 L832.2,451.8 Q832.2,453.8,830.2,453.8 L806.2,453.8 Q804.2,453.8,804.2,451.8 L804.2,423.8 Q804.2,421.8,806.2,421.8 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M824.2,421.8 L824.2,429.8 L832.2,429.8 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M824.2,421.8 L824.2,429.8 L832.2,429.8" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<path d="M802.0,426.0 L820.0,426.0 L828.0,434.0 L828.0,456.0 Q828.0,458.0,826.0,458.0 L802.0,458.0 Q800.0,458.0,800.0,456.0 L800.0,428.0 Q800.0,426.0,802.0,426.0 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M820.0,426.0 L820.0,434.0 L828.0,434.0 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M820.0,426.0 L820.0,434.0 L828.0,434.0" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="814.0" y="443.2" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">OUT</text>
+<text x="814.0" y="462.0" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Output Y1</text>
+</g>
+<rect x="844.0" y="495.4" width="10.0" height="10.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--fanout_hub_two_line_trunk-pr" data-station-id="out_y2" data-station-lines="b" data-station-label="out_y2" data-section-id="sec_y" data-section-name="Stage 3" />
+<g data-station-id="out_y2">
+<path d="M862.0,484.4 L880.0,484.4 L888.0,492.4 L888.0,514.4 Q888.0,516.4,886.0,516.4 L862.0,516.4 Q860.0,516.4,860.0,514.4 L860.0,486.4 Q860.0,484.4,862.0,484.4 Z" fill="#ffffff" stroke="#333333" stroke-width="1.5" stroke-linejoin="round" />
+<path d="M880.0,484.4 L880.0,492.4 L888.0,492.4 Z" fill="#333333" opacity="0.15" stroke="none" />
+<path d="M880.0,484.4 L880.0,492.4 L888.0,492.4" fill="none" stroke="#333333" stroke-width="0.8999999999999999" />
+<text x="874.0" y="501.59999999999997" font-size="7.5" fill="#000000" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em">OUT</text>
+<text x="874.0" y="520.4" font-size="7.8" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Output Y2</text>
+</g>
+<text x="669.0" y="193.60000000000002" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-pr" text-anchor="middle" dominant-baseline="auto">Step X1</text>
+<text x="669.0" y="193.60000000000002" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="x1" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Step X1</text>
+<text x="669.0" y="252.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-pr" text-anchor="middle" dominant-baseline="auto">Step X2</text>
+<text x="669.0" y="252.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="x2" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Step X2</text>
+<text x="633.0" y="482.2" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-pr" text-anchor="middle" dominant-baseline="hanging">Step Y1</text>
+<text x="633.0" y="482.2" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="y1" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Step Y1</text>
+<text x="140.0" y="105.99999999999999" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-pr" text-anchor="middle" dominant-baseline="auto">Step 1</text>
+<text x="140.0" y="105.99999999999999" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="s1" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Step 1</text>
+<text x="729.0" y="277.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-pr" text-anchor="middle" dominant-baseline="hanging">Step X3</text>
+<text x="729.0" y="277.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="x3" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Step X3</text>
+<text x="693.0" y="457.2" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-pr" text-anchor="middle" dominant-baseline="auto">Step Y2</text>
+<text x="693.0" y="457.2" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="y2" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Step Y2</text>
+<text x="200.0" y="135.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-pr" text-anchor="middle" dominant-baseline="hanging">Step 2</text>
+<text x="200.0" y="135.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Step 2</text>
+<text x="789.0" y="511.4" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-pr" text-anchor="middle" dominant-baseline="hanging">Step Y3</text>
+<text x="789.0" y="511.4" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="y3" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr">Step Y3</text>
+<text x="260.0" y="90.4" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-pr" text-anchor="middle" dominant-baseline="auto"><tspan x="260.0" dy="0em">Fan-out</tspan><tspan x="260.0" dy="1.2em">hub</tspan></text>
+<text x="260.0" y="90.4" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="hub" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr"><tspan x="260.0" dy="0em">Fan-out</tspan><tspan x="260.0" dy="1.2em">hub</tspan></text>
+<text x="356.0" y="251.8" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--fanout_hub_two_line_trunk-pr" text-anchor="middle" dominant-baseline="hanging"><tspan x="356.0" dy="0em">Branch</tspan><tspan x="356.0" dy="1.2em">step</tspan></text>
+<text x="356.0" y="251.8" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s3" class="nf-metro-station-label--fanout_hub_two_line_trunk-pr"><tspan x="356.0" dy="0em">Branch</tspan><tspan x="356.0" dy="1.2em">step</tspan></text>
+<circle cx="288.7277239636871" cy="124.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="318.7277239636871" cy="240.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="387.0" cy="240.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="417.0" cy="299.2" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="724.5" cy="471.2" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="754.5" cy="442.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="724.5" cy="471.2" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="754.5" cy="500.4" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="598.0" cy="236.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="628.0" cy="207.60000000000002" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="598.0" cy="236.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="628.0" cy="266.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="558.0" cy="240.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="558.0" cy="471.2" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="306.0" cy="120.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="336.0" cy="178.4" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="376.0" cy="178.4" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="406.0" cy="236.8" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<path d="M533.0,231.8 L538.0,236.8 L533.0,241.8 L528.0,236.8 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="533.0" y="228.8" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec_main__exit_right (right)</text>
+<path d="M583.0,231.8 L588.0,236.8 L583.0,241.8 L578.0,236.8 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="583.0" y="228.8" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec_x__entry_left (left)</text>
+<path d="M583.0,466.2 L588.0,471.2 L583.0,476.2 L578.0,471.2 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="583.0" y="463.2" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec_y__entry_left (left)</text>
+<path d="M543.0,231.8 L548.0,236.8 L543.0,241.8 L538.0,236.8 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="543.0" y="228.8" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_sec_main__exit_right (?)</text>
+<path d="M558.0,49.999999999999986 L558.0,570.3999999999999" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="558.0" y="45.999999999999986" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
+<path d="M2.0,368.6 L927.0,368.6" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="-2.0" y="368.6" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0|1</text>
+<path d="M12.0,120.0 L857.0,120.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="8.0" y="120.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M12.0,178.4 L857.0,178.4" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M12.0,207.6 L857.0,207.6" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M12.0,236.8 L857.0,236.8" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M12.0,266.0 L857.0,266.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M12.0,295.2 L857.0,295.2" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M573.0,442.0 L917.0,442.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="569.0" y="442.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1 grid</text>
+<path d="M573.0,471.2 L917.0,471.2" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M573.0,500.4 L917.0,500.4" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<circle cx="356.0" cy="178.4" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
+<text x="356.0" y="170.4" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s3__hub</text>
+<rect x="22.0" y="478.39999999999986" width="106.2" height="72.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--fanout_hub_two_line_trunk-pr" />
+<path d="M34.0,502.39999999999986 L58.0,502.39999999999986" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" />
+<text x="70.0" y="502.39999999999986" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--fanout_hub_two_line_trunk-pr">Line A</text>
+<path d="M34.0,526.3999999999999 L58.0,526.3999999999999" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" />
+<text x="70.0" y="526.3999999999999" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--fanout_hub_two_line_trunk-pr">Line B</text>
+<text x="937.0" y="566.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
+</svg></div></div>
+</div>
+</div>
+<script>
+(function() {
+  const root = document.documentElement;
+  const btn = document.getElementById('scheme-toggle');
+  const schemes = ['auto', 'dark', 'light'];
+  const labels = {'auto': 'System', 'dark': 'Dark', 'light': 'Light'};
+  let idx = 0;
+  function apply() {
+    const s = schemes[idx];
+    if (s === 'auto') {
+      root.removeAttribute('data-scheme');
+    } else {
+      root.setAttribute('data-scheme', s);
+    }
+    btn.textContent = labels[s];
+  }
+  apply();
+  btn.addEventListener('click', function() {
+    idx = (idx + 1) % schemes.length;
+    apply();
+  });
+})();
+document.querySelectorAll('.toggle-bar button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const entry = btn.closest('.diff-entry');
+    const mode = btn.dataset.mode;
+    const buttons = entry.querySelectorAll('.toggle-bar button');
+    buttons.forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const comp = entry.querySelector('.comparison');
+    const sideBase = comp.querySelector('.side-base');
+    const sidePr = comp.querySelector('.side-pr');
+    if (mode === 'side-by-side') {
+      comp.style.gridTemplateColumns = '1fr 1fr';
+      sideBase.style.display = '';
+      sidePr.style.display = '';
+    } else if (mode === 'base') {
+      comp.style.gridTemplateColumns = '1fr';
+      sideBase.style.display = '';
+      sidePr.style.display = 'none';
+    } else if (mode === 'pr') {
+      comp.style.gridTemplateColumns = '1fr';
+      sideBase.style.display = 'none';
+      sidePr.style.display = '';
+    }
+  });
+});
+</script>
+</body>
+</html>
