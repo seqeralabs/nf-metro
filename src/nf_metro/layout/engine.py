@@ -86,7 +86,7 @@ from nf_metro.layout.phases.fan_bundles import (
     _align_symfan_section_to_row_feeder,
     _apply_half_grid_2branch_symfan,
     _apply_half_grid_symmetric_diamonds,
-    _carry_full_bundle_continuations,
+    _carry_continuation_tracks,
     _carry_symmetric_branch_continuations,
     _center_lr_entry_ports_on_fork,
     _center_lr_exit_ports_on_join,
@@ -164,6 +164,7 @@ from nf_metro.layout.phases.planned_fans import (
     _fit_planned_fan_bboxes,
     _snapshot_planned_fan_centrelines,
     planned_fan_layout_section_ids,
+    planned_fan_layout_station_ids,
 )
 from nf_metro.layout.phases.ports import (
     _align_entry_ports,
@@ -1395,8 +1396,8 @@ def _compute_flat_layout(
 # left unregistered -- hence outside the purity / anchor-frozen guards -- fails
 # CI.  See CONTRACT.md (anchor invariant) and #503.
 #
-# Coordinate-inheritance passes (Stage 6.7a's ``_carry_full_bundle_continuations``
-# and its 6.7b/6.7c/6.7d siblings) copy or centre on a coordinate an earlier
+# Coordinate-inheritance passes (Stages 4.8 and 6.7a's ``_carry_continuation_tracks``
+# and Stages 6.7b/6.7c/6.7d) copy or centre on a coordinate an earlier
 # phase settled, so purity cannot hold for them by construction; they are called
 # directly and CONTRACT.md documents each one's stage instead.
 _PLACEMENT_PHASES_RUN: set[str] = set()
@@ -1762,10 +1763,11 @@ def _compute_section_layout(
     _top_align_row_sections(graph)
     _snap(graph, "4.7")
 
-    # Stage 4.8: Align trunk Ys across same-row sections.  Shifts
-    # content downward in shallower sections so the inter-section bundle
-    # passes through at a single Y per row.  Bbox tops are preserved.
-    _align_row_trunk_ys(graph)
+    # Stage 4.8: carry every continuation chain onto its head's lane, then
+    # align trunk Ys across same-row sections so the inter-section bundle
+    # passes through at a single Y per row (CONTRACT.md, Stage 4.8).
+    _carry_continuation_tracks(graph, skip=planned_fan_layout_station_ids(graph))
+    _align_row_trunk_ys(graph, section_y_padding)
     # Stage 4.8a: A carrier trunk the alignment just pulled down can land on the
     # first station of a vertical section it feeds through a perpendicular entry
     # port.  Drop that consumer a grid step so the shared exit/entry port keeps
@@ -1812,9 +1814,6 @@ def _compute_section_layout(
     _run_placement(
         graph, validate, "4.10", _redistribute_full_bundle_columns, y_spacing
     )
-    # Stage 4.10a: carry each fanned column's sole successor back onto its
-    # predecessor's lane, which the fan just moved out from under it.
-    _carry_full_bundle_continuations(graph)
     _snap(graph, "4.10")
 
     _settle_pass_c(
@@ -2034,8 +2033,8 @@ def _place_pass_c_content(
             y_spacing,
         )
         # Stage 6.7a: re-carry the sole successors of the columns the recenter
-        # just re-fanned; the Stage 4.10a carry ran against the earlier guess.
-        _carry_full_bundle_continuations(graph)
+        # re-fanned.
+        _carry_continuation_tracks(graph, skip=planned_fan_layout_station_ids(graph))
         # Stage 6.7b: carry each symmetric fork's dead-end continuation onto its
         # branch track.  Stage 6.7c/6.7d then pin the section, its entry port and
         # the reconvergence spine that port feeds to the incoming bundle -- all

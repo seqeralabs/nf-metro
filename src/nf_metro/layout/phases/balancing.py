@@ -17,6 +17,7 @@ from nf_metro.layout.pass_metrics import (
     station_radius_approx,
 )
 from nf_metro.layout.phases._common import (
+    _perp_fed_entry_consumer_y,
     _ref_bbox_top,
     _ref_y,
     _section_bundle_lines,
@@ -41,6 +42,16 @@ from nf_metro.parser.model import (
 )
 
 
+def _write_undecided_pair_port(graph: MetroGraph, port_id: str, y: float) -> None:
+    """Level one pair entry unless Stage 4.8 decided it or its consumer anchors it."""
+    if (
+        port_id in graph._row_decided_port_ids
+        or _perp_fed_entry_consumer_y(graph, port_id, graph.ports[port_id]) is not None
+    ):
+        return
+    _set_port_y(graph, port_id, y)
+
+
 def _snap_inter_section_port_pairs(graph: MetroGraph) -> None:
     """Snap exit/entry port pairs in the same row to a shared Y.
 
@@ -55,6 +66,9 @@ def _snap_inter_section_port_pairs(graph: MetroGraph) -> None:
 
     Fan-in exits (two or more distinct internal source Ys) are skipped
     so the visual convergence into a single port stays meaningful.
+
+    No port Stage 4.8 decided moves here, and an entry fed by a perpendicular
+    exit keeps its Y (:func:`_write_undecided_pair_port`).
 
     Returns True when at least one port was moved (caller may need to
     re-run junction positioning to pick up the new exit-port Y).
@@ -115,7 +129,7 @@ def _snap_inter_section_port_pairs(graph: MetroGraph) -> None:
                     ahead < 0 if port.side == PortSide.RIGHT else ahead > 0
                 ):
                     continue
-                _set_port_y(graph, eid, port_st.y)
+                _write_undecided_pair_port(graph, eid, port_st.y)
             continue
 
         # Carriers already sitting on their shared row anchor the exit there:
@@ -136,10 +150,10 @@ def _snap_inter_section_port_pairs(graph: MetroGraph) -> None:
                 if consumer_ys and all(
                     abs(cy - carrier_y) < SAME_COORD_TOLERANCE for cy in consumer_ys
                 ):
-                    _set_port_y(graph, eid, carrier_y)
+                    _write_undecided_pair_port(graph, eid, carrier_y)
             continue
 
-        if not explicit_grid:
+        if not explicit_grid or port_id in graph._row_decided_port_ids:
             continue
         _set_port_y(graph, port_id, target_y)
 

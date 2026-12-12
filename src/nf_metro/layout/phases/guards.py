@@ -50,6 +50,7 @@ from nf_metro.layout.geometry import (
     iter_stations_outside_bbox,
     lanes_run_along_x,
     lanes_run_along_y,
+    perpendicular_port_sides,
     section_lane_sign,
     segment_intersects_bbox,
 )
@@ -72,6 +73,8 @@ from nf_metro.layout.phases._common import (
     _bbox_cols_overlap,
     _canvas_width,
     _column_contiguous_row_groups,
+    _exit_perp_to_flow,
+    _perp_fed_entry_consumer_y,
     _restoring_layout_geometry,
     _route_crosses_section_boundary,
     _section_bundle_lines,
@@ -124,6 +127,7 @@ from nf_metro.layout.phases.spacing import (
 from nf_metro.layout.port_order_plan import ApproachKind, approach_source
 from nf_metro.layout.title_band import title_band_floors
 from nf_metro.parser.model import (
+    FLOW_DIRECTIONS,
     LineSpread,
     MetroGraph,
     PermissiveGuardWarning,
@@ -328,19 +332,6 @@ def _guard_stations_in_sections(graph: MetroGraph, phase: str) -> None:
             )
 
 
-# Sides that lie along a section's internal flow axis: an LR/RL section
-# flows horizontally, so its flow-aligned ports are on the left/right; a
-# TB/BT section flows vertically, so its flow-aligned ports are on the
-# top/bottom.  A section with at least one flow-aligned port has an edge
-# to anchor the start (or end) of its run to the bbox boundary.
-_FLOW_ALIGNED_SIDES = {
-    "LR": {PortSide.LEFT, PortSide.RIGHT},
-    "RL": {PortSide.LEFT, PortSide.RIGHT},
-    "TB": {PortSide.TOP, PortSide.BOTTOM},
-    "BT": {PortSide.TOP, PortSide.BOTTOM},
-}
-
-
 def _section_lacks_flow_aligned_port(graph: MetroGraph, section: Section) -> bool:
     """True when *section* has ports but none on its flow axis.
 
@@ -352,11 +343,11 @@ def _section_lacks_flow_aligned_port(graph: MetroGraph, section: Section) -> boo
     bbox-containment guard reaches for when one nonetheless spills, because
     that combination is where the run has nothing anchoring it.
     """
-    flow_sides = _FLOW_ALIGNED_SIDES.get(section.direction)
-    if flow_sides is None:
+    if section.direction not in FLOW_DIRECTIONS:
         return False
+    perpendicular = perpendicular_port_sides(section.direction)
     sides = [graph.ports[pid].side for pid in section.port_ids if pid in graph.ports]
-    return bool(sides) and not any(s in flow_sides for s in sides)
+    return bool(sides) and all(s in perpendicular for s in sides)
 
 
 def _guard_stations_within_bbox(graph: MetroGraph, phase: str) -> None:
@@ -1455,18 +1446,6 @@ def _guard_stacked_rows_fill_rowspan_band(graph: MetroGraph, phase: str) -> None
             )
 
 
-def _exit_perp_to_flow(src_port: Port, src_section: Section) -> bool:
-    """Whether an exit port sits on a side perpendicular to its section's flow.
-
-    The complement of :data:`_FLOW_ALIGNED_SIDES`: a perpendicular exit lies on
-    a boundary edge rather than on a trunk (a TB section's exit dips below its
-    last station), so its Y is a structural boundary, not a row that aligns
-    with the downstream consumer.
-    """
-    flow_sides = _FLOW_ALIGNED_SIDES.get(src_section.direction)
-    return flow_sides is not None and src_port.side not in flow_sides
-
-
 def _exit_off_consumer_trunk(src_port: Port, src_section: Section) -> bool:
     """Whether a side (LEFT/RIGHT) entry fed by this exit must anchor to its
     consumer rather than the source.
@@ -1484,52 +1463,6 @@ def _exit_off_consumer_trunk(src_port: Port, src_section: Section) -> bool:
     return _exit_perp_to_flow(src_port, src_section) or lanes_run_along_x(
         src_section.direction
     )
-
-
-def _perp_fed_entry_consumer_y(
-    graph: MetroGraph, port_id: str, port: Port
-) -> float | None:
-    """Consumer Y a LEFT/RIGHT entry fed by a perpendicular exit must anchor to.
-
-    Returns the Y of the single internal consumer station when *port* is a
-    LEFT/RIGHT entry whose sole feed is a same-row exit port sitting
-    perpendicular to its section's flow, and whose consumers share one Y.
-    Anchoring the entry there keeps the inter-section climb a riser in the
-    column gap with a horizontal turn-in, rather than a diagonal into the
-    first station (#908).  Returns ``None`` when the port is out of scope.
-
-    A vertical-flow (TB/BT) entry section is exempt: a LEFT/RIGHT entry is
-    perpendicular to its trunk, so it must sit a station gap above the trunk
-    head, not on the consumer's own row -- pinning it there leaves no drop room
-    and slants a multi-line bundle into the trunk.
-    """
-    if not port.is_entry or port.side not in (PortSide.LEFT, PortSide.RIGHT):
-        return None
-    entry_section = graph.sections.get(port.section_id)
-    if entry_section is None or lanes_run_along_x(entry_section.direction):
-        return None
-    fed_by_perp_exit = False
-    for edge in graph.edges_to(port_id):
-        src_port = graph.ports.get(edge.source)
-        if src_port is None or src_port.is_entry:
-            continue
-        src_section = graph.sections.get(src_port.section_id)
-        if src_section is None or src_section.grid_row != entry_section.grid_row:
-            continue
-        if _exit_perp_to_flow(src_port, src_section):
-            fed_by_perp_exit = True
-            break
-    if not fed_by_perp_exit:
-        return None
-    consumer_ys = {
-        round(st.y, 1)
-        for edge in graph.edges_from(port_id)
-        if not (st := graph.station_for_edge_target(edge)).is_port
-        and st.section_id == entry_section.id
-    }
-    if len(consumer_ys) != 1:
-        return None
-    return consumer_ys.pop()
 
 
 def _guard_perp_fed_entry_anchored_to_consumer(graph: MetroGraph, phase: str) -> None:

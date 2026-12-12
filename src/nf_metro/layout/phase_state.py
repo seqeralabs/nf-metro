@@ -233,6 +233,19 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "default as a no-op"
         ),
     ),
+    "_row_decided_port_ids": PhaseFieldSpec(
+        name="_row_decided_port_ids",
+        writer_stage="4.8",
+        reader_stages=("5.5",),
+        enforcement=FieldEnforcement.FALLBACK,
+        why=(
+            "ports whose level the Stage 4.8 row alignment decided (each "
+            "levelled planned-fan seam's exit and entry, and each decided "
+            "plan's anchor it moved onto its continuation level), reassigned "
+            "in full each pass; Stage 5.5 must not move a port in this set, "
+            "and reads the empty default as nothing decided"
+        ),
+    ),
     "_struct_height_below_top": PhaseFieldSpec(
         name="_struct_height_below_top",
         writer_stage="6.15a",

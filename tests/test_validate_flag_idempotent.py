@@ -113,10 +113,6 @@ VALIDATE_ABORTS: dict[str, Abort] = {
         "final: foreign fan diagonal strikes horizontal label(s): 's1n2' "
         "('merge_export')",
     ),
-    "regressions/approach_order_coincident_corners": (
-        PhaseInvariantError,
-        "after final: exit port 'z2__exit_right' at y=120.0 is off its carrier row",
-    ),
     "regressions/approach_order_feeders_not_interleaved": (
         PhaseInvariantError,
         "final: foreign fan diagonal strikes horizontal label(s): 's3n1'",

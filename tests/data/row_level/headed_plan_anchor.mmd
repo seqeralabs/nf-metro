@@ -1,0 +1,52 @@
+%%metro title: Headed_plan
+%%metro style: seqera
+%%metro line: l0 | Report_Cluster | #e6194b
+%%metro line: l1 | Markdup | #3cb44b
+%%metro grid: sec0 | 0,0
+%%metro grid: sec1 | 1,0
+%%metro grid: sec2 | 2,0
+%%metro grid: sec3 | 3,0
+
+graph LR
+    subgraph sec0 [Qc 0]
+        %%metro exit: right | l0, l1
+        s0n0[index_report]
+        s0n1[bin_classify]
+        s0n2[sort]
+        s0n3[count]
+        s0n4[STATS]
+        s0n0 -->|l0,l1| s0n1
+        s0n1 -->|l0,l1| s0n2
+        s0n2 -->|l0| s0n4
+        s0n2 -->|l1| s0n3
+    end
+    subgraph sec1 [Bin_Quant 1]
+        %%metro direction: RL
+        s1n0[qc_classify]
+        s1n1[fastqc_vcf]
+        s1n2[fastqc_markdup_fastqc]
+        s1n0 -->|l1| s1n1
+        s1n1 -->|l1| s1n2
+    end
+    subgraph sec2 [Fastqc 2]
+        %%metro entry: bottom | l0
+        s2n0[summarise_export_export]
+        s2n1[summarise_report]
+        s2n2[bin]
+        s2n3[quant_normalize]
+        s2n0 -->|l0| s2n1
+        s2n1 -->|l0| s2n2
+        s2n2 -->|l0| s2n3
+    end
+    subgraph sec3 [Report 3]
+        s3n0[quant_align]
+        s3n1[report_normalize_annotate]
+        s3n2[sort_dedup]
+        s3n3[bin_merge]
+        s3n0 -->|l0| s3n1
+        s3n1 -->|l0| s3n2
+        s3n2 -->|l0| s3n3
+    end
+    s0n4 -->|l0| s2n0
+    s2n3 -->|l0| s3n0
+    s0n3 -->|l1| s1n0

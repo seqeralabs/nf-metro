@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 
 from nf_metro.layout.bypass_requests import (
     SeatKind,
@@ -29,6 +29,7 @@ from nf_metro.layout.phases._common import (
     _section_lr_port_anchor_y,
     continuation_track_is_realizable,
     continuation_track_predecessors,
+    continuation_track_slots,
     grow_section_bbox_max_edge,
     grow_section_bbox_min_edge,
     row_slot_spacing,
@@ -41,27 +42,58 @@ from nf_metro.layout.phases.ports import _entry_fan_trunk_station, _set_port_y
 from nf_metro.parser.model import MetroGraph, PortSide, Section, Station
 
 
-def _carry_full_bundle_continuations(graph: MetroGraph) -> None:
-    """Restore sole-successor tracks moved by full-bundle column fanning.
+def _carry_continuation_tracks(
+    graph: MetroGraph,
+    heads: Iterable[str] | None = None,
+    skip: Collection[str] = frozenset(),
+) -> None:
+    """Put each continuation station on its predecessor's lane where the lane is free.
 
-    Fanning a full-bundle column spreads its members off the trunk row.  A
-    station whose only predecessor is one of those members, and which is that
-    member's only target, has no branch to peel off to, so leaving it on its own
-    line's base track paints the in-section V-kink #977 forbids.  This copies
-    the predecessor's settled lane back onto it wherever the target track is
-    free.
+    A station whose only predecessor is a sole-successor chain member has no
+    branch to peel off to, so leaving it on its own line's base track paints the
+    in-section V-kink #977 forbids.  With *heads* the carry is scoped to chains
+    rooted at those stations: a pair carries only when its predecessor is a head
+    or was carried in this call, so a writer carries exactly the chains whose
+    heads it moved.  A station in *skip* is never written (a planned fan's
+    layout station has its own owner).
 
-    Deliberately outside :func:`~nf_metro.layout.engine._run_placement`: reading
-    a predecessor's *current* coordinate is the whole operation, and a
-    content-placement phase registered in ``CONTENT_PLACEMENT_PHASES`` must
-    derive its answer from frozen anchors and structure alone.  It sits with the
-    other coordinate-inheritance passes of Stage 6.7 (6.7b's symmetric-branch
-    carry, 6.7c/6.7d's port centring), which are bare for the same reason.
+    Stages 4.8 and 6.7a call it bare, outside
+    :func:`~nf_metro.layout.engine._run_placement`: reading a predecessor's
+    *current* coordinate is the whole operation, and a phase registered in
+    ``CONTENT_PLACEMENT_PHASES`` must derive its answer from frozen anchors and
+    structure alone.  Stage 4.10's content-placement phase calls it scoped to
+    the *heads* it wrote, so every coordinate it copies is one that phase
+    derived.
     """
-    for node, predecessor in continuation_track_predecessors(graph).items():
-        if not continuation_track_is_realizable(graph, node, predecessor):
+    relation = continuation_track_predecessors(graph)
+    slots = continuation_track_slots(graph)
+    carried = None if heads is None else set(heads)
+    for node in _predecessor_first(relation):
+        predecessor = relation[node]
+        if node in skip:
+            continue
+        if carried is not None and predecessor not in carried:
+            continue
+        if not continuation_track_is_realizable(graph, node, predecessor, slots):
             continue
         graph.stations[node].y = graph.stations[predecessor].y
+        if carried is not None:
+            carried.add(node)
+
+
+def _predecessor_first(relation: Mapping[str, str]) -> list[str]:
+    """The relation's nodes, each after its predecessor, in a deterministic order."""
+    order: list[str] = []
+    placed: set[str] = set()
+    for start in relation:
+        chain: list[str] = []
+        node = start
+        while node in relation and node not in placed:
+            placed.add(node)
+            chain.append(node)
+            node = relation[node]
+        order.extend(reversed(chain))
+    return order
 
 
 def _convergence_source_ys(graph: MetroGraph) -> dict[str, list[str]]:
@@ -1237,6 +1269,7 @@ def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> No
     grid_sec_ids = _grid_group_section_ids(graph)
     if not grid_sec_ids:
         return
+    written: list[str] = []
     planned_ids = planned_fan_layout_station_ids(graph)
 
     for section in graph.sections.values():
@@ -1340,6 +1373,9 @@ def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> No
             offsets = _column_fan_offsets(graph, participants)
             for sid, off in zip(participants, offsets):
                 graph.stations[sid].y = trunk_y + off * y_spacing
+                written.append(sid)
+    # The chains rooted at the stations this fan moved ride them, in this write.
+    _carry_continuation_tracks(graph, written, skip=planned_ids)
 
 
 def _column_fan_offsets(graph: MetroGraph, participants: list[str]) -> list[int]:

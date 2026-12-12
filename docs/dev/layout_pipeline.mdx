@@ -142,12 +142,17 @@ Consolidate the inter-section trunk Y across each row, then redistribute fan-out
   This may expand bboxes.
 - **Stages 4.6 to 4.7**: Recompute grid-group bboxes, then re-run row top-align after the Stage 4.5 expansions.
 - **Stage 4.8**: Align trunk Ys across same-row sections.
-  Shifts shallower sections' content down so the inter-section bundle passes through at a single Y per row, then restores carrier-owned exits to their internal row while leaving downstream entries on their consumer row.
+  It opens by carrying every continuation chain onto its predecessor's lane, so the row is levelled against final lanes.
+  Each row group then moves whole sections by offsets from one solve: shallower sections shift down, and a deeper partial rises onto the trunk only when its content stays inside its box, it has no TOP / BOTTOM port, and every feeder of its side entries already sits on the trunk.
+  Where a planned fan's centreline crosses a same-row seam, the same solve levels that run, and each decided plan's anchor port takes its continuation level.
+  It then restores carrier-owned exits to their internal row while leaving downstream entries on their consumer row.
   Any level change therefore happens in the inter-section corridor.
   When no one section carries the whole row trunk, the row levels the sub-runs whose neighbors agree on their through-lines rather than the whole row, and only where a section is caught between two lanes (its own through-line arriving and leaving at different Ys).
+- **Stage 4.8a**: Drop a side-entered vertical consumer a grid step when the alignment pulled its feeding carrier onto its first station.
+  The ports on its grown trailing edge move with the drop, and so does a side exit feeding the facing entry of its grid-adjacent row-mate; every other exit keeps its Y.
 - **Stages 4.9 to 4.10**: Redistribute fan-out siblings and full-bundle columns around the trunk.
   Stage 4.9 first materializes complete semantic fan plans, then applies the ordinary redistribution to legacy fans.
-  Stage 4.10 handles full-bundle columns.
+  Stage 4.10 handles full-bundle columns and carries the continuation chains of the stations it fans.
   Both placements are gated on `center_ports`.
 
 By the end of Pass B, all port Ys are final.
@@ -161,6 +166,7 @@ Position junctions for the first time, lift off-track file inputs above their co
 - **Stage 5.2**: Lift off-track stations, meaning file inputs that should sit above the trunk rather than on it, to the row above their consumer, growing bboxes upward.
 - **Stages 5.3 to 5.4**: Re-align row bbox tops to match the lifted sections, then compact each row's content to its bbox top.
 - **Stage 5.5**: Snap inter-section LR and RL port pairs back to a shared Y, because the compaction in Stage 5.4 may have drifted them, then re-position junctions to follow.
+  It never moves a port whose level Stage 4.8 decided, nor an entry a perpendicular exit feeds.
 
 ### Stage 6 - Pass C: vertical settling & finishing
 

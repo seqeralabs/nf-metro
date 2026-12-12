@@ -312,7 +312,10 @@ invariants as a union with `half_grid_station_ids`), and
 `graph._carrier_clearance_shifted` (section ids Stage 4.8a dropped to open a
 side-entered vertical consumer's entry clearance, reassigned in full each pass;
 Stage 6.16 unions them into its top-refit set and reads the empty default as a
-no-op).
+no-op), and `graph._row_decided_port_ids` (the ports whose level the Stage 4.8
+row alignment decided: each levelled planned-fan seam's exit and entry and each
+decided plan's anchor it moved, reassigned in full each pass; Stage 5.5 must
+not move a port in this set).
 
 A further group crosses a subsystem boundary rather than two numbered stages,
 so their `PhaseFieldSpec` names a lifecycle phase (`pre-layout`, `post-layout`,
@@ -882,21 +885,35 @@ in pipeline order.
   fanned section's bbox top above the flush line.
 
 ### Stage 4.8: align row trunk Ys
-- **Purpose**: Within each row, shift content downward in shallower
-  sections so the inter-section trunk bundle passes through at a
-  single Y, then seat each eligible flow exit on its internal carrier
-  row so the level change occurs in the inter-section corridor.
-- **Helpers**: `_align_row_trunk_ys` (`phases/row_align.py`), then
-  `_reconcile_flow_exit_carrier_anchors` (`phases/ports.py`).
+- **Purpose**: Within each row, move whole sections so the
+  inter-section trunk bundle passes through at a single Y, then seat each
+  eligible flow exit on its internal carrier row so the level change occurs
+  in the inter-section corridor. Each alignment group's offsets come from
+  one difference-constraint solve, read from the geometry at the stage open.
+- **Helpers**: `_carry_continuation_tracks` (`phases/fan_bundles.py`; it
+  copies a predecessor's current lane, so Stages 4.8 and 6.7a call it bare,
+  outside `_run_placement`, and Stage 4.10's content-placement phase calls it
+  scoped to the heads it wrote), `_align_row_trunk_ys` (`phases/row_align.py`),
+  then `_reconcile_flow_exit_carrier_anchors` (`phases/ports.py`).
+- **Continuation lanes**: before the alignment, every station the continuation
+  relation names takes its predecessor's lane where that lane is free (never a
+  planned fan's layout station), each chain walked from its root so a station
+  copies its predecessor's carried lane. The alignment moves whole sections, so
+  the chains stay level through it. Stage 4.10 carries the chains rooted at the
+  stations it fans in the same write, and Stage 6.7a re-runs the carry after
+  the Stage 6.7 recenter.
 - **Precondition**: Stage 4.7 done.
 - **Postcondition**: For sections in a row's contiguous column run that
   all carry the same through-lines, the trunk Y is the row's deepest
   pre-pass trunk Y. Where a row-mate carries only part of the row's
   through-trunk, the target is instead the Y the full-bundle carriers
   already share, so a partial member follows the trunk without
-  redefining it and anything deeper than that Y stays put. In both
-  cases the target is a Y at which some carrier's LEFT/RIGHT port
-  already sits. When no one section carries the whole row trunk (no
+  redefining it. A partial deeper than that Y rises onto it only when its
+  content stays at least `section_y_padding` below its box top, it has no
+  TOP/BOTTOM port, and every feeder of its LEFT/RIGHT entries (one junction
+  hop) is a LEFT/RIGHT port of a same-row section already at that Y; any
+  other deeper member stays put. In both cases the target is a Y at which
+  some carrier's LEFT/RIGHT port already sits. When no one section carries the whole row trunk (no
   carrier consensus), the run instead levels each sub-run of `bbox_x`-adjacent
   sections carrying identical through-lines whose facing ports split their
   shared lane, and only where one member's own through-line arrives and leaves
@@ -904,8 +921,33 @@ in pipeline order.
   LR/RL exit selected by `flow_exit_carrier_anchor` shares its carrier Y; its
   downstream entry remains on the consumer row. Row-spanning sections are
   skipped.
-- **Invariants preserved**: Bbox tops, downstream entry coordinates,
-  perpendicular exits, and row-spanning sections.
+  A planned fan is decided when the continuation chains crossing its boundary
+  imply one centreline and its anchor is a port at lane offset 0
+  (`planned_anchor_levels`). Where a decided plan's centreline crosses a
+  facing same-row seam, a seam equality joins the two sections in the same
+  solve so the entry's consumer run meets the centreline; an inconsistent
+  component keeps its trunk offsets and drops its seam equalities. Each
+  decided plan's anchor port then takes the continuation level, read after
+  the sections have moved; Stages 4.9 and 6.17 materialise the plan from it.
+  The seam and anchor ports decided here are recorded in
+  `graph._row_decided_port_ids` for Stage 5.5.
+- **Stage 4.8a** (`_reserve_side_entry_carrier_clearance`,
+  `phases/row_align.py`): a side-entered vertical consumer whose feeding
+  carrier now sits within `MIN_PORT_STATION_GAP` of its first station drops
+  whole grid steps along its flow, growing its box at the flow-trailing edge.
+  The ports on that edge move with it, and so does a LEFT/RIGHT exit that is
+  the upstream end of a same-row seam (every entry it feeds, directly or
+  through one junction, is the facing LEFT/RIGHT entry of the grid-adjacent
+  section on its side); it keeps its Stage 3.4 gap past the trailing station.
+  Any other exit keeps its Y.
+- **Invariants preserved**: The alignment solve keeps every bbox top and
+  leaves row-spanning sections alone; the carrier-anchor reconcile moves only
+  flow-axis exits, never a downstream entry or a perpendicular exit. Stage
+  4.8a is the exception: a dropped consumer's flow-trailing edge moves with
+  the ports on it (for a BT consumer that edge is the box top), and so does
+  its same-row seam exit, a LEFT/RIGHT port perpendicular to its flow.
+- **Related tests**: `test_bundle_terminator_successor_stays_on_trunk`,
+  `test_carry_moves_a_chain_from_its_root_down`.
 - **Lifecycle:** invariant - the per-row trunk Y is consistent at the
   final boundary (`test_row_trunk_marker_cy_consistent`).
 
@@ -937,7 +979,10 @@ in pipeline order.
   carries the full bundle - e.g. Reporting's Shiny + Quarto),
   symmetrically fan stations around the local LR port Y. No-op unless
   `center_ports` (guard inside the helper, not at the call site).
-- **Helper**: `_redistribute_full_bundle_columns` (`phases/fan_bundles.py`).
+- **Helper**: `_redistribute_full_bundle_columns` (`phases/fan_bundles.py`); it
+  carries the continuation chains rooted at the stations it moves in the same
+  write (`_carry_continuation_tracks` scoped to those heads), never a planned
+  fan's layout station.
 - **Precondition**: Stage 4.9 ran.
 - **Postcondition**: Full-bundle columns sit symmetric around the
   LR port Y.
@@ -954,29 +999,6 @@ in pipeline order.
 - **Lifecycle:** transient - superseded by Stage 6.7, which re-fans the
   full-bundle columns against the final trunk Y (this fan uses the local
   port Y).
-
-### Stage 4.10a: carry full-bundle continuations (engine.py)
-- **Purpose**: Stage 4.10 fans a full-bundle column off the trunk row. A
-  station whose only predecessor is one of those fanned members, and which is
-  that member's only target, has no branch to peel off to, so leaving it on its
-  own line's base track paints the in-section V-kink #977 forbids. Copy the
-  predecessor's settled lane onto it.
-- **Helper**: `_carry_full_bundle_continuations` (`phases/fan_bundles.py`),
-  called directly rather than through `_run_placement`: reading a predecessor's
-  *current* coordinate is the whole operation, so the purity and anchor-frozen
-  guards of the "Anchor invariant" section cannot apply to it and it is absent
-  from `CONTENT_PLACEMENT_PHASES`.
-- **Precondition**: Stage 4.10 has fanned the full-bundle columns of this pass
-  (against the local port Y).
-- **Postcondition**: In every section whose lanes run along Y, each station the
-  continuation relation names - a visible one-in/one-out chain proven against
-  the whole graph - sits on its predecessor's Y wherever that track is free of
-  another station at the same layer.
-- **Invariants preserved**: Port anchors, section bboxes, stations the relation
-  declines to name, and sections whose lanes run along X.
-- **Related tests**: `test_bundle_terminator_successor_stays_on_trunk`.
-- **Lifecycle:** transient - superseded by Stage 6.7a, which re-runs the same
-  carry once Stage 6.7 has re-fanned those columns against the final trunk Y.
 
 ### Stage 5.1: position junctions
 - **Purpose**: Place each junction station in the inter-section gap
@@ -1072,8 +1094,11 @@ in pipeline order.
   `_position_junctions`.
 - **Precondition**: Row compaction done; port pair Ys may have drifted.
 - **Postcondition**: Within each row, every LEFT/RIGHT exit port and
-  its connected LEFT/RIGHT entry port share a Y. Junctions back at
-  exit-port Y.
+  its connected LEFT/RIGHT entry port share a Y. Stage 5.5 moves no port in
+  `graph._row_decided_port_ids` (Stage 4.8 decided its level) and no entry fed
+  by a perpendicular exit and anchored to its consumer
+  (`_perp_fed_entry_consumer_y`); a pair holding such a port can keep two Ys.
+  Junctions back at exit-port Y.
 - **Invariants preserved**: Internal station Y in each section.
 - **Related tests**: `test_no_kink_at_section_boundary`,
   `test_inter_section_route_y_stays_within_row_band`.
@@ -1230,11 +1255,12 @@ in pipeline order.
   trunk Y, so a premature run is wrong).
 
 ### Stage 6.7a: re-carry full-bundle continuations (engine.py)
-- **Purpose**: Re-run the Stage 4.10a carry over the columns Stage 6.7 has just
-  re-fanned, so a sole successor follows its predecessor onto the final
+- **Purpose**: Re-run the Stage 4.8 continuation carry after Stage 6.7 has
+  re-fanned its columns, so a sole successor follows its predecessor onto the final
   trunk-anchored lane instead of the earlier port-Y guess.
-- **Helper**: `_carry_full_bundle_continuations` (`phases/fan_bundles.py`); the
-  same helper Stage 4.10a calls, bare here for the same reason.
+- **Helper**: `_carry_continuation_tracks` (`phases/fan_bundles.py`); the same
+  helper Stage 4.8 calls, bare here for the same reason; it never writes a
+  planned fan's layout station.
 - **Precondition**: Stage 6.7 has re-centred full-bundle columns against the
   row's final trunk Y.
 - **Postcondition**: Each station the continuation relation names sits on its

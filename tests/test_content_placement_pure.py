@@ -207,7 +207,7 @@ def test_content_placement_phases_complete():
     ``_run_placement`` is the chokepoint for every *pure* content-placement
     phase, and it records each ``fn.__name__`` into
     ``engine._PLACEMENT_PHASES_RUN``.  Coordinate-inheritance passes (Stage
-    6.7a's ``_carry_full_bundle_continuations`` and its 6.7b/6.7c/6.7d siblings)
+    4.8's and 6.7a's ``_carry_continuation_tracks`` and the 6.7b/6.7c/6.7d passes)
     read a coordinate an earlier phase settled, so purity cannot hold for them
     and they are called directly; CONTRACT.md carries their stage entries.
 

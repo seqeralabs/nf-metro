@@ -1266,6 +1266,17 @@ gallery:
       section still carries part of the row's trunk, so its interior sits on the
       row's trunk Y and its hybrid-GTF output peels one lane above, rather than
       the whole trunk being recentred in the shorter box (issue #1844)."
+  - id: same_row_section_level_on_trunk
+    source_dir: examples/topologies
+    category: Inter-section Routing
+    description:
+      "A vertical Alignment section feeds QC into the Quality control section
+      beside it and sends the germline and somatic lines under it to Variant
+      calling, in the same grid row. Quality control sits level on the trunk
+      leaving Alignment, so the QC line runs flat through it and rises into
+      Variant calling alongside the bundle that went underneath, rather than
+      the section being drawn below the row and the QC line climbing a steep
+      diagonal across it."
   - id: tail_peel_at_through_station
     source_dir: examples/topologies
     category: Inter-section Routing

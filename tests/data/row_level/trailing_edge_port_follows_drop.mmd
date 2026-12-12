@@ -1,0 +1,48 @@
+%%metro title: Trailing_edge
+%%metro style: nfcore
+%%metro line: l0 | Trim_Vcf | #e6194b
+%%metro line: l1 | Align_Assemble | #3cb44b
+
+graph LR
+    subgraph sec0 [Qc 0]
+        %%metro exit: top | l0, l1
+        s0n0[align_summarise]
+        s0n1[fastqc]
+        s0n0 -->|l0,l1| s0n1
+    end
+    subgraph sec1 [Bin 1]
+        s1n0[count]
+        s1n1[summarise]
+        s1n2[normalize_qc]
+        s1n3[bin_report]
+        s1n4[call_merge]
+        s1n0 -->|l0| s1n2
+        s1n2 -->|l0,l1| s1n3
+        s1n3 -->|l0,l1| s1n4
+        s1n0 -->|l1| s1n1
+        s1n1 -->|l1| s1n2
+    end
+    subgraph sec2 [Dedup_Dedup_Call 2]
+        %%metro direction: TB
+        %%metro exit: bottom | l0, l1
+        s2n0[report_align_dedup]
+        s2n1[normalize_count]
+        s2n0 -->|l1| s2n1
+    end
+    subgraph sec3 [Merge 3]
+        s3n0[bam]
+        s3n1[markdup_classify]
+        s3n2[dedup]
+        s3n3[pca_filter]
+        s3n4[polish]
+        s3n0 -->|l0,l1| s3n1
+        s3n1 -->|l0| s3n3
+        s3n3 -->|l0| s3n4
+        s3n1 -->|l1| s3n2
+        s3n2 -->|l1| s3n4
+    end
+    s0n1 -->|l0,l1| s1n0
+    s1n4 -->|l0| s2n1
+    s2n1 -->|l0,l1| s3n0
+    s1n4 -->|l1| s2n0
+    s0n1 -->|l1| s3n2
