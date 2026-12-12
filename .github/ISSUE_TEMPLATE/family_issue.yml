@@ -45,7 +45,7 @@ body:
         diagnosis shows the machinery cannot hold the rule; the proposal is a design record,
         the maintainer decides, and an approved rewrite becomes further steps here.
       value: |
-        - [ ] S1 oracle: add the check as Tier C, sweep corpus and fuzz, commit the witness list; no render change (base: main)
+        - [ ] S1 oracle: add the check as Tier C, sweep the acceptance corpus, commit the witness list; no render change (base: main)
         - [ ] S2  (base: main, after: S1)
     validations:
       required: true
@@ -86,7 +86,7 @@ body:
     attributes:
       label: Done
       value: |
-        - Every step ticked; the oracle holds on every witness, the whole corpus and the fuzz set, and is promoted to Tier A (or Tier B with a stated reason).
+        - Every step ticked; the oracle holds on every witness, the whole acceptance corpus, and is promoted to Tier A (or Tier B with a stated reason).
         - Every witness renders correctly by eye in a merged PR's render diff.
         - 0 new aborts against `main` on the default `render_string` path; nothing in the gallery renders worse.
         - The hot-spot functions implement the rule once or are deleted; no per-fixture precondition was added.
