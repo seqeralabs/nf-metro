@@ -105,7 +105,9 @@ The writer brief carries these rules on top of fix-issue's:
   xfail of any witness the step fixes.
 
 Fallout follows #2094's rule: fix what the step causes; a defect it did not
-cause and no published render shows goes to its owner in Track B.
+cause and no published render shows goes to its owner in Track B. Random and
+fuzz-generated maps are outside the acceptance corpus: sweep or review them
+only when the user asks for it in the session.
 
 ## Step 4: Gates
 
@@ -113,7 +115,8 @@ All of fix-issue's gates, including the `pinin4fjords:simplify` pass on every
 step, the CI render diff and HIGH visual review of every changed render.
 Then, from #2094's "Verification":
 
-- one full three-corpus sweep on the frozen candidate SHA, against `main` at
+- one full sweep of the acceptance corpus (see AGENTS.md) on the frozen
+  candidate SHA, against `main` at
   the PR's merge-base, run in the background on the nf-dev VM. A
   byte-identical step gets it too. The review tier follows its result;
 - the iteration guard passes at the lowered ceiling, and no ceiling rose;

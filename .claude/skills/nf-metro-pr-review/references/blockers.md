@@ -25,7 +25,7 @@ Not written down elsewhere in the repo:
   instead of using the corner machinery (`routing/corners.py`,
   `build_concentric_bundle`) is a blocker. Curves must be correct by
   construction.
-- **Tightening a live Tier-A guard without a fuzz abort-rate measurement.** A
+- **Tightening a live Tier-A guard on the strength of a clean corpus.** A
   clean corpus does not prove novel input won't abort. The strict bar belongs
   in a corpus-wide test instead.
 - **History-narrating comments, docstrings, test names and living docs**

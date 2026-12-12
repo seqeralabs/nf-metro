@@ -346,7 +346,7 @@ def _encode(
             stream = cast("av.VideoStream", container.add_stream(spec.codec, rate=rate))
             stream.width, stream.height = canvas
             stream.pix_fmt = spec.pix_fmt
-            stream.codec_context.options = spec.codec_options
+            stream.codec_context.options = dict(spec.codec_options)
             if ticks is not None:
                 # The codec context is what the encoder reads timestamps
                 # against; setting it on the stream instead leaves the muxer
