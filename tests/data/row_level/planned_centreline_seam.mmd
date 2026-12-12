@@ -1,0 +1,52 @@
+%%metro title: Planned_seam
+%%metro line: l0 | Summarise | #e6194b
+%%metro line: l1 | Assemble_Filter | #3cb44b
+%%metro line: l2 | Sort_Assemble | #4363d8
+%%metro grid: sec0 | 0,0
+%%metro grid: sec1 | 1,0
+%%metro grid: sec2 | 2,0
+%%metro grid: sec3 | 3,0
+
+graph LR
+    subgraph sec0 [Index 0]
+        %%metro exit: right | l0, l2
+        s0n0[filter]
+        s0n1[bam]
+        s0n2[trim]
+        s0n3[align_dedup]
+        s0n0 -->|l0,l2| s0n1
+        s0n1 -->|l0| s0n2
+        s0n2 -->|l0| s0n3
+    end
+    subgraph sec1 [Quant 1]
+        %%metro direction: BT
+        %%metro exit: right | l1
+        s1n0[trim_index_markdup]
+        s1n1[assemble_classify_bin]
+        s1n0 -->|l1,l2| s1n1
+    end
+    subgraph sec2 [Trim_Filter 2]
+        %%metro exit: right | l0, l1
+        s2n0[bam]
+        s2n1[stats_cluster_normalize]
+        s2n2[MARKDUP_VCF]
+        s2n3[QC]
+        s2n4[count_dedup]
+        s2n0 -->|l0,l1| s2n1
+        s2n1 -->|l0,l1| s2n2
+        s2n2 -->|l0| s2n3
+        s2n2 -->|l1| s2n4
+    end
+    subgraph sec3 [Trim 3]
+        s3n0[index]
+        s3n1[bam]
+        s3n2[REPORT]
+        s3n0 -->|l0,l1| s3n1
+        s3n1 -->|l0,l1| s3n2
+    end
+    s0n3 -->|l0| s2n0
+    s2n3 -->|l0| s3n0
+    s1n1 -->|l1| s2n0
+    s2n4 -->|l1| s3n0
+    s0n1 -->|l2| s1n0
+    s0n1 -->|l2| s3n2
