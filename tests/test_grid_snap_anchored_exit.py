@@ -25,9 +25,9 @@ FIXTURE = (
     Path(__file__).parent
     / "fixtures"
     / "regressions"
-    / "approach_order_coincident_corners.mmd"
+    / "approach_order_junction_gap.mmd"
 )
-EXIT = "z2__exit_right"
+EXIT = "sec0__exit_right"
 # Whole and fractional pitches of the 40 px row grid, so each move renumbers
 # the slots and shifts the exit's own grid residue against its consumer's.
 OFFSETS = (0.0, 40.0, -80.0, 13.0, 20.0, -7.5, 100 / 7)

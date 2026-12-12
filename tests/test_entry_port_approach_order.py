@@ -25,7 +25,7 @@ _APPROACH_ORDERED = [
     pytest.param(
         "approach_order_coincident_corners.mmd",
         "z3__entry_left",
-        ("m0", "m2", "m1"),
+        ("m2", "m0", "m1"),
         id="coincident-corner-cohort",
     ),
 ]
@@ -122,9 +122,10 @@ def test_junction_feeder_lanes_are_not_narrowed(
 
 
 def test_coincident_corner_cohort_is_drawn_as_planned() -> None:
-    """Zone 2's exit runs level into Zone 3 while junction 6's m0 and m1 rise
-    beside it into the same entry; the corridor-cohort patch that moves those
-    two risers is drawn exactly as planned, every owned point and sized radius."""
+    """Zone 2's exit sits on its carrier and rises into Zone 3 in the seam while
+    junction 6's m0 and m1 rise beside it into the same entry; the
+    corridor-cohort patch that moves those risers is drawn exactly as planned,
+    every owned point and sized radius."""
     path = REGRESSIONS / "approach_order_coincident_corners.mmd"
 
     assert cohort_shadow_oracle.shadow_failure(path) is None

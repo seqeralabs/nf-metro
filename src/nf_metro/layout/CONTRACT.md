@@ -886,8 +886,17 @@ in pipeline order.
   sections so the inter-section trunk bundle passes through at a
   single Y, then seat each eligible flow exit on its internal carrier
   row so the level change occurs in the inter-section corridor.
-- **Helpers**: `_align_row_trunk_ys` (`phases/row_align.py`), then
-  `_reconcile_flow_exit_carrier_anchors` (`phases/ports.py`).
+- **Helpers**: `_carry_continuation_tracks` (`phases/fan_bundles.py`, called
+  directly: it copies a predecessor's current lane, so it is outside
+  `CONTENT_PLACEMENT_PHASES`), `_align_row_trunk_ys` (`phases/row_align.py`),
+  then `_reconcile_flow_exit_carrier_anchors` (`phases/ports.py`).
+- **Continuation lanes**: before the alignment, every station the continuation
+  relation names takes its predecessor's lane where that lane is free (never a
+  planned fan's layout station), each chain walked from its root so a station
+  copies its predecessor's carried lane. The alignment moves whole sections, so
+  the chains stay level through it. Stage 4.10 carries the chains rooted at the
+  stations it fans in the same write, and Stage 6.7a re-runs the carry after
+  the Stage 6.7 recenter.
 - **Precondition**: Stage 4.7 done.
 - **Postcondition**: For sections in a row's contiguous column run that
   all carry the same through-lines, the trunk Y is the row's deepest
@@ -906,6 +915,8 @@ in pipeline order.
   skipped.
 - **Invariants preserved**: Bbox tops, downstream entry coordinates,
   perpendicular exits, and row-spanning sections.
+- **Related tests**: `test_bundle_terminator_successor_stays_on_trunk`,
+  `test_carry_moves_a_chain_from_its_root_down`.
 - **Lifecycle:** invariant - the per-row trunk Y is consistent at the
   final boundary (`test_row_trunk_marker_cy_consistent`).
 
@@ -937,7 +948,10 @@ in pipeline order.
   carries the full bundle - e.g. Reporting's Shiny + Quarto),
   symmetrically fan stations around the local LR port Y. No-op unless
   `center_ports` (guard inside the helper, not at the call site).
-- **Helper**: `_redistribute_full_bundle_columns` (`phases/fan_bundles.py`).
+- **Helper**: `_redistribute_full_bundle_columns` (`phases/fan_bundles.py`); it
+  carries the continuation chains rooted at the stations it moves in the same
+  write (`_carry_continuation_tracks` scoped to those heads), never a planned
+  fan's layout station.
 - **Precondition**: Stage 4.9 ran.
 - **Postcondition**: Full-bundle columns sit symmetric around the
   LR port Y.
@@ -954,29 +968,6 @@ in pipeline order.
 - **Lifecycle:** transient - superseded by Stage 6.7, which re-fans the
   full-bundle columns against the final trunk Y (this fan uses the local
   port Y).
-
-### Stage 4.10a: carry full-bundle continuations (engine.py)
-- **Purpose**: Stage 4.10 fans a full-bundle column off the trunk row. A
-  station whose only predecessor is one of those fanned members, and which is
-  that member's only target, has no branch to peel off to, so leaving it on its
-  own line's base track paints the in-section V-kink #977 forbids. Copy the
-  predecessor's settled lane onto it.
-- **Helper**: `_carry_full_bundle_continuations` (`phases/fan_bundles.py`),
-  called directly rather than through `_run_placement`: reading a predecessor's
-  *current* coordinate is the whole operation, so the purity and anchor-frozen
-  guards of the "Anchor invariant" section cannot apply to it and it is absent
-  from `CONTENT_PLACEMENT_PHASES`.
-- **Precondition**: Stage 4.10 has fanned the full-bundle columns of this pass
-  (against the local port Y).
-- **Postcondition**: In every section whose lanes run along Y, each station the
-  continuation relation names - a visible one-in/one-out chain proven against
-  the whole graph - sits on its predecessor's Y wherever that track is free of
-  another station at the same layer.
-- **Invariants preserved**: Port anchors, section bboxes, stations the relation
-  declines to name, and sections whose lanes run along X.
-- **Related tests**: `test_bundle_terminator_successor_stays_on_trunk`.
-- **Lifecycle:** transient - superseded by Stage 6.7a, which re-runs the same
-  carry once Stage 6.7 has re-fanned those columns against the final trunk Y.
 
 ### Stage 5.1: position junctions
 - **Purpose**: Place each junction station in the inter-section gap
@@ -1230,11 +1221,12 @@ in pipeline order.
   trunk Y, so a premature run is wrong).
 
 ### Stage 6.7a: re-carry full-bundle continuations (engine.py)
-- **Purpose**: Re-run the Stage 4.10a carry over the columns Stage 6.7 has just
-  re-fanned, so a sole successor follows its predecessor onto the final
+- **Purpose**: Re-run the Stage 4.8 continuation carry after Stage 6.7 has
+  re-fanned its columns, so a sole successor follows its predecessor onto the final
   trunk-anchored lane instead of the earlier port-Y guess.
-- **Helper**: `_carry_full_bundle_continuations` (`phases/fan_bundles.py`); the
-  same helper Stage 4.10a calls, bare here for the same reason.
+- **Helper**: `_carry_continuation_tracks` (`phases/fan_bundles.py`); the same
+  helper Stage 4.8 calls, bare here for the same reason; it never writes a
+  planned fan's layout station.
 - **Precondition**: Stage 6.7 has re-centred full-bundle columns against the
   row's final trunk Y.
 - **Postcondition**: Each station the continuation relation names sits on its
