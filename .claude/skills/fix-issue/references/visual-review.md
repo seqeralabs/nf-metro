@@ -21,8 +21,8 @@ ratchets skip off Python 3.11, so they surface only in CI; if the diff touches
 failure lands before the push rather than after it. When CI still reveals a
 gate failure the local run could not, fixing it earns a second push - that is
 not a violation of the rule, it is the rule's stated exception. The CI workflow
-(`.github/workflows/pr-renders.yml`) automatically renders all gallery
-examples on both the PR branch and base, generates a before/after visual
+(`.github/workflows/pr-renders.yml`) automatically renders every committed map
+on both the PR branch and base, generates a before/after visual
 diff page, and posts a sticky comment on the PR with the preview link:
 
 ```
@@ -127,12 +127,17 @@ Two traps this closes:
   judgment. Do not ask a LIGHT worker to assess a render - the after-state counterpart to
   Step 3's before-state reading, not a repeat of it - for the whole-layout picture (crossings, port alignment,
   column gaps), not only the targeted invariant.
-- **A clean render-diff verdict only covers the gallery corpus.** It says
-  nothing about a NEW fixture that isn't in the gallery yet. Add new regression
-  fixtures to `scripts/gallery.yaml` (`GALLERY_ENTRIES` in
-  `scripts/build_gallery.py` is derived from it), not only `examples/topologies/`, so CI's render-diff makes them visible to a
-  human. A topologies-only or tests-only fixture is invisible in the PR
-  preview.
+- **A visible fix must show in the render-diff.** The diff renders every
+  `.mmd` under `examples/` and `tests/fixtures/`: the ones `scripts/gallery.yaml`
+  names under their own section, the rest under "Unlisted Fixtures". A map the
+  PR adds is shown against what the base code makes of it. So a fix for a
+  visible defect either changes an existing render or commits a fixture that
+  reproduces the defect, and the diff shows the before and the after. A diff
+  with no entry for the defect means no committed map has it: add the fixture
+  (`examples/topologies/` for a layout or routing case) before calling the fix
+  verified. That committed map is also what makes a later PR that breaks the
+  fix show up in its own diff. Add a `gallery.yaml` row only when the map
+  belongs on the Gallery page.
 
 Do not present a prototype as an improvement before independent review and the
 user's judgment where needed. If the render has problems, revise the writer's

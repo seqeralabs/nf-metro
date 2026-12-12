@@ -6,7 +6,7 @@ description: >-
 
 # Fix Issue
 
-Structured workflow for fixing nf-metro GitHub issues in an isolated worktree.
+Workflow for fixing nf-metro GitHub issues in an isolated worktree.
 Emphasises diagnostic-first investigation, invariant tests before code, and
 additive-only PR hygiene so a fix never silently regresses the gallery.
 
@@ -95,9 +95,10 @@ because its detail is not inline.
    verifier re-runs the fixed block against the frozen SHA. CI owns the full
    suite. [`writer-steps.md`](references/writer-steps.md),
    [`gate-ratchet.md`](references/gate-ratchet.md)
-8. **Visual review via the CI render preview.** The coordinator's single push
-   and draft-PR creation happens here. Any delta at all gets HIGH eyes on every
-   changed render. [`visual-review.md`](references/visual-review.md)
+8. **Visual review via the CI render preview.** The coordinator's one push
+   and draft PR happen here. HIGH eyes on every changed render; a visible
+   fix the diff lacks owes a fixture.
+   [`visual-review.md`](references/visual-review.md)
 9. **Narrow an over-applying fix.** Every D-delta gets a precondition that
    separates the helped case from the hurt one.
    [`visual-review.md`](references/visual-review.md)

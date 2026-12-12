@@ -202,7 +202,7 @@ They cannot verify that the result _looks_ right.
 Review layout and rendering changes by eye.
 
 **Via CI (preferred):** push to a PR.
-Once lint and format pass, CI invokes `.github/workflows/pr-renders.yml`, which renders the gallery on both the PR branch and the base, builds a side-by-side before/after for every SVG that changed, and publishes the diff.
+Once lint and format pass, CI invokes `.github/workflows/pr-renders.yml`, which renders every map under `examples/` and `tests/fixtures/` on both the PR branch and the base, builds a side-by-side before/after for every SVG that changed, and publishes the diff.
 The comment on your PR links to it.
 Scroll through and confirm nothing regressed.
 

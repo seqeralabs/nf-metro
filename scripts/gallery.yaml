@@ -2739,6 +2739,16 @@ render_only:
     hash_seed_determinism/seed_15: nf_metro.layout.routing.invariants.CurveInvariantError
     hash_seed_determinism/seed_41: nf_metro.layout.routing.convergences.ConvergenceInvariantError
     hash_seed_determinism/seed_77: nf_metro.layout.routing.invariants.CurveInvariantError
+  # Every .mmd under these roots that nothing else in this file renders goes
+  # into the "Unlisted Fixtures" render-diff section, so a committed fixture
+  # needs no entry here to be covered. The excluded directories hold maps that
+  # are not Mermaid sources or are meant to fail parsing.
+  fixture_roots:
+    - examples
+    - tests/fixtures
+  fixture_excludes:
+    - tests/fixtures/invalid
+    - tests/fixtures/nextflow
   # Stems from tests/fixtures/ rendered into the "Test Fixtures" render-diff section.
   test_fixtures:
     - multiline_labels
