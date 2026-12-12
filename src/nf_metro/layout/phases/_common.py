@@ -14,6 +14,7 @@ from nf_metro.layout.constants import (
     COORD_GROUP_DIGITS_COARSE,
     COORD_GROUP_DIGITS_FINE,
     COORD_TOLERANCE,
+    COORD_TOLERANCE_FINE,
     MIN_BUNDLE_EDGE_CLEARANCE,
     PERP_PORT_EDGE_INSET,
     PORT_BOUNDARY_CROSSING_TOL,
@@ -45,6 +46,19 @@ from nf_metro.parser.model import (
 
 if TYPE_CHECKING:
     from nf_metro.layout.routing.common import RoutedPath
+
+
+# Sides that lie along a section's internal flow axis: an LR/RL section
+# flows horizontally, so its flow-aligned ports are on the left/right; a
+# TB/BT section flows vertically, so its flow-aligned ports are on the
+# top/bottom.  A section with at least one flow-aligned port has an edge
+# to anchor the start (or end) of its run to the bbox boundary.
+_FLOW_ALIGNED_SIDES = {
+    "LR": {PortSide.LEFT, PortSide.RIGHT},
+    "RL": {PortSide.LEFT, PortSide.RIGHT},
+    "TB": {PortSide.TOP, PortSide.BOTTOM},
+    "BT": {PortSide.TOP, PortSide.BOTTOM},
+}
 
 
 def dominant_value(values: Iterable[float]) -> float:
@@ -99,14 +113,19 @@ def iter_sole_trunk_continuations(
 def continuation_track_is_realizable(
     graph: MetroGraph, node: str, predecessor: str
 ) -> bool:
-    """Whether a continuation can occupy its predecessor's track at its layer."""
+    """Whether a continuation can occupy its predecessor's track at its layer.
+
+    The track must be free of another station at the node's layer, and a node
+    off the track may not move onto it while another line into the node runs
+    along it through the predecessor (:func:`_joining_run_passes_predecessor`).
+    """
     station = graph.stations[node]
     predecessor_station = graph.stations[predecessor]
     section_id = station.section_id
     if section_id is None or predecessor_station.section_id != section_id:
         return False
     target = predecessor_station.y
-    return not any(
+    if any(
         other_id not in {node, predecessor}
         and other.section_id == section_id
         and other.layer == station.layer
@@ -114,7 +133,113 @@ def continuation_track_is_realizable(
         and not other.is_hidden
         and abs(other.y - target) < SAME_COORD_TOLERANCE
         for other_id, other in graph.stations.items()
-    )
+    ):
+        return False
+    if abs(station.y - target) < COORD_TOLERANCE_FINE:
+        return True
+    return not _joining_run_passes_predecessor(graph, node, predecessor)
+
+
+def _joining_run_passes_predecessor(
+    graph: MetroGraph, node: str, predecessor: str
+) -> bool:
+    """Whether another line into *node* would run along the lane through *predecessor*.
+
+    The line starts on the far side of the predecessor along the section's flow
+    and already sits on the predecessor's lane: a station source on it, or a
+    LEFT/RIGHT entry port all of whose internal consumers sit on it once *node*
+    takes it (an entry port's lane is its consumers' lane).
+    """
+    section = graph.sections.get(graph.stations[node].section_id or "")
+    if section is None or (section.direction or "LR") not in ("LR", "RL"):
+        return False
+    sign = -1.0 if section.direction == "RL" else 1.0
+    pred_at = sign * graph.stations[predecessor].x
+    if not pred_at < sign * graph.stations[node].x - COORD_TOLERANCE_FINE:
+        return False
+    lane = graph.stations[predecessor].y
+    for edge in graph.edges_to(node):
+        source = edge.source
+        if source == predecessor or source not in graph.stations:
+            continue
+        if not sign * graph.stations[source].x < pred_at - COORD_TOLERANCE_FINE:
+            continue
+        port = graph.ports.get(source)
+        if port is None:
+            if abs(graph.stations[source].y - lane) < COORD_TOLERANCE_FINE:
+                return True
+            continue
+        if not port.is_entry or port.side not in (PortSide.LEFT, PortSide.RIGHT):
+            continue
+        consumer_ys = {
+            lane if out.target == node else graph.stations[out.target].y
+            for out in graph.edges_from(source)
+            if out.target in section.station_ids
+            and not graph.stations[out.target].is_port
+        }
+        if consumer_ys and all(
+            abs(y - lane) < COORD_TOLERANCE_FINE for y in consumer_ys
+        ):
+            return True
+    return False
+
+
+def _exit_perp_to_flow(src_port: Port, src_section: Section) -> bool:
+    """Whether an exit port sits on a side perpendicular to its section's flow.
+
+    The complement of :data:`_FLOW_ALIGNED_SIDES`: a perpendicular exit lies on
+    a boundary edge rather than on a trunk (a TB section's exit dips below its
+    last station), so its Y is a structural boundary, not a row that aligns
+    with the downstream consumer.
+    """
+    flow_sides = _FLOW_ALIGNED_SIDES.get(src_section.direction)
+    return flow_sides is not None and src_port.side not in flow_sides
+
+
+def _perp_fed_entry_consumer_y(
+    graph: MetroGraph, port_id: str, port: Port
+) -> float | None:
+    """Consumer Y a LEFT/RIGHT entry fed by a perpendicular exit must anchor to.
+
+    Returns the Y of the single internal consumer station when *port* is a
+    LEFT/RIGHT entry whose sole feed is a same-row exit port sitting
+    perpendicular to its section's flow, and whose consumers share one Y.
+    Anchoring the entry there keeps the inter-section climb a riser in the
+    column gap with a horizontal turn-in, rather than a diagonal into the
+    first station (#908).  Returns ``None`` when the port is out of scope.
+
+    A vertical-flow (TB/BT) entry section is exempt: a LEFT/RIGHT entry is
+    perpendicular to its trunk, so it must sit a station gap above the trunk
+    head, not on the consumer's own row -- pinning it there leaves no drop room
+    and slants a multi-line bundle into the trunk.
+    """
+    if not port.is_entry or port.side not in (PortSide.LEFT, PortSide.RIGHT):
+        return None
+    entry_section = graph.sections.get(port.section_id)
+    if entry_section is None or lanes_run_along_x(entry_section.direction):
+        return None
+    fed_by_perp_exit = False
+    for edge in graph.edges_to(port_id):
+        src_port = graph.ports.get(edge.source)
+        if src_port is None or src_port.is_entry:
+            continue
+        src_section = graph.sections.get(src_port.section_id)
+        if src_section is None or src_section.grid_row != entry_section.grid_row:
+            continue
+        if _exit_perp_to_flow(src_port, src_section):
+            fed_by_perp_exit = True
+            break
+    if not fed_by_perp_exit:
+        return None
+    consumer_ys = {
+        round(st.y, 1)
+        for edge in graph.edges_from(port_id)
+        if not (st := graph.station_for_edge_target(edge)).is_port
+        and st.section_id == entry_section.id
+    }
+    if len(consumer_ys) != 1:
+        return None
+    return consumer_ys.pop()
 
 
 def _topological_station_order(
