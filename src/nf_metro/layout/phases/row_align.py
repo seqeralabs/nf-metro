@@ -49,6 +49,7 @@ from nf_metro.layout.route_topology import divergence_junction_sources
 from nf_metro.layout.section_placement import _rows_overlap
 from nf_metro.parser.model import (
     MetroGraph,
+    Port,
     PortSide,
     RowGridInfo,
     Section,
@@ -1209,6 +1210,53 @@ def _align_row_trunk_ys(graph: MetroGraph, section_y_padding: float) -> None:
             _set_port_y(graph, pid, y)
 
 
+def _exit_is_seam_upstream_end(
+    graph: MetroGraph, consumer: Section, exit_id: str, exit_port: Port
+) -> bool:
+    """Whether a LEFT/RIGHT exit feeds only the facing entry of its row-mate.
+
+    Every entry it feeds (direct or one junction) is a LEFT/RIGHT entry on the
+    facing side of the grid-adjacent section on the exit's side, in the
+    consumer's grid row.
+    """
+    if exit_port.side not in (PortSide.LEFT, PortSide.RIGHT):
+        return False
+    entries: list[Port] = []
+    for edge in graph.edges_from(exit_id):
+        target = graph.ports.get(edge.target)
+        if target is not None and target.is_entry:
+            entries.append(target)
+        elif edge.target in graph.junction_ids:
+            entries.extend(
+                p
+                for e2 in graph.edges_from(edge.target)
+                if (p := graph.ports.get(e2.target)) is not None and p.is_entry
+            )
+        else:
+            return False
+    if not entries:
+        return False
+    for entry in entries:
+        downstream = graph.sections.get(entry.section_id)
+        if (
+            downstream is None
+            or downstream.grid_row != consumer.grid_row
+            or entry.side not in (PortSide.LEFT, PortSide.RIGHT)
+            or entry.side == exit_port.side
+        ):
+            return False
+        if exit_port.side == PortSide.RIGHT:
+            if downstream.grid_col != consumer.grid_col + max(
+                1, consumer.grid_col_span
+            ):
+                return False
+        elif (
+            downstream.grid_col + max(1, downstream.grid_col_span) != consumer.grid_col
+        ):
+            return False
+    return True
+
+
 def _port_should_snap_to_trunk(
     graph: MetroGraph,
     pid: str,
@@ -1298,6 +1346,13 @@ def _reserve_side_entry_carrier_clearance(graph: MetroGraph, y_spacing: float) -
     shift the consumer's content whole grid steps along the flow to open the gap,
     so the entry clamp early-returns and the port rides the carrier.
 
+    The box grows at its flow-trailing edge, so the consumer's ports on that
+    edge move with the drop.  A LEFT/RIGHT exit that is the upstream end of a
+    same-row seam (:func:`_exit_is_seam_upstream_end`) was placed from the
+    content (Stage 3.4) and keeps its gap past the trailing station; any other
+    exit keeps its Y, since a cross-row exit is aligned to its target and a
+    far-side exit's row is read by the bypass under-run.
+
     Records the shifted sections on ``graph`` so Stage 6.16 refits their tops:
     the content drops but the box top does not, and the entry-port re-snap refit
     that would hug it only fires for sections whose port moved.  A section here
@@ -1352,6 +1407,18 @@ def _reserve_side_entry_carrier_clearance(graph: MetroGraph, y_spacing: float) -
         consumer.bbox_h += abs(delta)
         if delta < 0:
             consumer.bbox_y += delta
+        trailing = PortSide.BOTTOM if delta > 0 else PortSide.TOP
+        for consumer_pid in sorted(port_ids):
+            consumer_port = graph.ports.get(consumer_pid)
+            if consumer_port is None or consumer_pid not in graph.stations:
+                continue
+            if consumer_port.side is trailing or (
+                not consumer_port.is_entry
+                and _exit_is_seam_upstream_end(
+                    graph, consumer, consumer_pid, consumer_port
+                )
+            ):
+                _set_port_y(graph, consumer_pid, graph.stations[consumer_pid].y + delta)
         shifted.add(consumer.id)
     graph._carrier_clearance_shifted = shifted
 

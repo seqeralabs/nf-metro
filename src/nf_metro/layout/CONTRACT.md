@@ -925,6 +925,15 @@ in pipeline order.
   component keeps its trunk offsets and drops its seam equalities. Each
   decided plan's anchor port then takes the continuation level, read after
   the sections have moved; Stages 4.9 and 6.17 materialise the plan from it.
+- **Stage 4.8a** (`_reserve_side_entry_carrier_clearance`,
+  `phases/row_align.py`): a side-entered vertical consumer whose feeding
+  carrier now sits within `MIN_PORT_STATION_GAP` of its first station drops
+  whole grid steps along its flow, growing its box at the flow-trailing edge.
+  The ports on that edge move with it, and so does a LEFT/RIGHT exit that is
+  the upstream end of a same-row seam (every entry it feeds, directly or
+  through one junction, is the facing LEFT/RIGHT entry of the grid-adjacent
+  section on its side); it keeps its Stage 3.4 gap past the trailing station.
+  Any other exit keeps its Y.
 - **Invariants preserved**: Bbox tops, downstream entry coordinates,
   perpendicular exits, and row-spanning sections.
 - **Related tests**: `test_bundle_terminator_successor_stays_on_trunk`,
