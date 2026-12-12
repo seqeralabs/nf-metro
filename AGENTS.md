@@ -111,7 +111,7 @@ A change is judged on two sets of renders and nothing else:
 - **User-visible renders**: the gallery and nf-core pipeline pages, maps embedded in the docs, and real pipeline maps.
 - **Static test renders**: `examples/`, `examples/topologies/`, `tests/fixtures/` and the static test suite.
 
-Randomly generated maps (option fuzz, the 8,000-map stress corpus, fresh random draws, `seed_*` maps) are not part of it. Do not sweep them, review their renders, draw holdout samples from them, or file issues from them, and do not treat a defect that only such a map shows as a blocker. A random-map finding becomes work only once it is minimised into a topology fixture.
+Randomly generated maps (option fuzz, the 8,000-map stress corpus, fresh random draws, `seed_*` maps) are not part of it. They are an on-request tool: run a random-map sweep, review its renders or draw a holdout sample only when the user asks for one in that session, and scope it to what they asked. Never start one on your own initiative, as a default gate, or because a skill step or an issue's bar mentions one. Outside such a request, do not file issues from random maps or treat a defect that only a random map shows as a blocker. A random-map finding becomes standing work once it is minimised into a topology fixture.
 
 ## Visual Review
 

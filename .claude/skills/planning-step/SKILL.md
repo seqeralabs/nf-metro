@@ -106,8 +106,8 @@ The writer brief carries these rules on top of fix-issue's:
 
 Fallout follows #2094's rule: fix what the step causes; a defect it did not
 cause and no published render shows goes to its owner in Track B. Random and
-fuzz-generated maps are outside the acceptance corpus: do not sweep them,
-review them or file issues from them.
+fuzz-generated maps are outside the acceptance corpus: sweep or review them
+only when the user asks for it in the session.
 
 ## Step 4: Gates
 
