@@ -21,6 +21,14 @@
           "means": "riboseq_metro section 6 loses its mirror symmetry: the joining station shifts off-centre. Expect another design round before this PR can ship."
         }
       ],
+      "why": {
+        "reasons": [
+          "**No map moves.** Every render stays exactly as on main, so this PR can be judged on its code alone.",
+          "**The right owner.** The later step that settles station positions in one place (7rp-2) can replace the centring code properly instead of twice."
+        ],
+        "caveat": "The old centring code lives on until that later step lands, so the cleanup is only partly done here.",
+        "pick_other_if": "you would rather finish the cleanup now and accept another design round and an off-centre section 6 in riboseq_metro."
+      },
       "look": "Flip the riboseq_metro map between the two options: section 6 loses its mirror symmetry under \"No, change it in this PR\".",
       "pairs": [
         {
@@ -57,6 +65,14 @@
           "means": "04_directions fails to draw at all. Fixing that needs more design work before this PR."
         }
       ],
+      "why": {
+        "reasons": [
+          "**Nothing breaks.** 04_directions and every other map draw as they do on main.",
+          "**The cost is visible.** The extra recalculation is listed with the step that removes it (7rp-2), so it cannot be forgotten."
+        ],
+        "caveat": "One map still has its entry height worked out twice until 7rp-2.",
+        "pick_other_if": "you prefer the simpler code now and accept that 04_directions fails to draw until a redesign."
+      },
       "look": "Flip the 04_directions map to \"No, set it only once\": there is no image because the map fails to draw.",
       "pairs": [
         {

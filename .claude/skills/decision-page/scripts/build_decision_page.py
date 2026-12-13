@@ -228,6 +228,37 @@ def render_options(options: dict[str, dict[str, Any]], shown: set[str]) -> str:
     return f'<div class="opts">{"".join(cards)}</div>'
 
 
+def render_why(why: object, options: dict[str, dict[str, Any]], where: str) -> str:
+    recommended = [label for label, o in options.items() if o.get("recommended")]
+    if len(recommended) > 1:
+        raise SpecError(f"{where}: at most one option may be recommended")
+    if not recommended:
+        if why is not None:
+            raise SpecError(f"{where}: 'why' given but no option is recommended")
+        return ""
+    if not isinstance(why, dict):
+        raise SpecError(f"{where}: a recommended option needs a 'why' object")
+    reasons = why.get("reasons")
+    if (
+        not isinstance(reasons, list)
+        or not reasons
+        or not all(str(r).strip() for r in reasons)
+    ):
+        raise SpecError(f"{where}: 'why.reasons' needs at least one non-empty reason")
+    rec = recommended[0]
+    items = "".join(f"<li>{inline(str(r))}</li>" for r in reasons)
+    out = f"<h4>Why we recommend &quot;{inline(rec)}&quot;</h4><ul>{items}</ul>"
+    caveat = str(why.get("caveat") or "").strip()
+    if caveat:
+        out += f"<p><b>The honest caveat:</b> {inline(caveat)}</p>"
+    other_if = re.sub(r"^if\s+", "", str(why.get("pick_other_if") or "").strip())
+    others = [label for label in options if label != rec]
+    if other_if and others:
+        names = " or ".join(f"&quot;{inline(o)}&quot;" for o in others)
+        out += f"<p><b>Pick {names} if</b> {inline(other_if)}</p>"
+    return f'<div class="why">{out}</div>'
+
+
 def decision_id(d: object, i: int) -> str:
     where = f"decision {i}"
     if not isinstance(d, dict):
@@ -241,6 +272,7 @@ def decision_id(d: object, i: int) -> str:
 def render_decision(d: dict[str, Any], did: str, store: ImageStore) -> str:
     where = f"decision '{did}'"
     options = parse_options(d.get("options") or [], where)
+    why_html = render_why(d.get("why"), options, where)
     settled = not options
     label = str(d.get("label") or ("Settled" if settled else ""))
     num = inline(label)
@@ -254,7 +286,7 @@ def render_decision(d: dict[str, Any], did: str, store: ImageStore) -> str:
         shown |= labels
     vote = (
         f'<div class="vote">'
-        f"{render_options(options, shown) if options else ''}"
+        f"{render_options(options, shown) if options else ''}{why_html}"
         f'<label for="c-{did}">Comment for Claude (optional)</label>'
         f'<textarea id="c-{did}" placeholder="Optional"></textarea>'
         f'<div class="status" id="s-{did}"></div></div>'

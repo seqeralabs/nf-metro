@@ -34,6 +34,10 @@ means nothing on its own and is not acceptable. Each decision carries:
    and what it costs or defers. One question per decision, a plain yes or no
    in substance; mark exactly one option `recommended`.
 4. **`look`**: which render shows it, and exactly where on it to look.
+5. **`why`**, whenever an option is recommended: the reasons for it, each
+   opening with a bold lead (`**Smallest change.** ...`), the honest caveat,
+   and when to pick the other option instead. A recommendation without
+   reasons is a guess the maintainer cannot check.
 
 Stage numbers, pass names and step ids go in brackets after the plain words,
 never instead of them: "keeps a station halfway between its branches (the
@@ -57,7 +61,11 @@ e.g. `~/nf-metro-scratch/<N>/page-src/`. Then write a JSON spec beside them;
   `id` is `[A-Za-z0-9_-]+` and becomes the database document id.
 - `options`: list of `{label, means, recommended?, is_main?}`. `is_main`
   marks the option that leaves the map as on main; its card and tab say
-  "(as on main)".
+  "(as on main)". At most one option is `recommended`.
+- `why`: required when an option is recommended, `{reasons, caveat?,
+  pick_other_if?}`. `reasons` is a non-empty list; `pick_other_if` reads on
+  from "Pick "<other option>" if". It shows below the option cards under
+  `Why we recommend "<option>"`.
 - `pairs`: list of `{heading, note?, views}`, one per map, with at least two
   `views`. A view is `{option, image, note?}`, where `option` is exactly one
   of the decision's option labels, or `{main: true, image}` for main when no
@@ -98,10 +106,10 @@ prints a JSON listing: `title`, `out_dir`, and `files`, which is the
 path>}` per file (`index.html` and each `img/*.png` separately). It exits 1
 with a message on an unreadable spec, bad JSON, a spec or decision that is not
 an object, a missing field, an empty `what` or `intro`, a duplicate or unsafe
-id, a duplicate option label, a view naming an option the decision does not
-have, a pair with fewer than two views, or a missing image. Open `index.html`
-locally to check it: the status line reads "Saving is unavailable in this
-view" because there is no database there.
+id, a duplicate option label, a recommendation without `why.reasons`, a view
+naming an option the decision does not have, a pair with fewer than two views,
+or a missing image. Open `index.html` locally to check it: the status line
+reads "Saving is unavailable in this view" because there is no database there.
 
 ## Step 3: Publish
 
