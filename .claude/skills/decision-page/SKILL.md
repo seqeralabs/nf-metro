@@ -53,8 +53,9 @@ python .claude/skills/decision-page/scripts/build_decision_page.py \
 ```
 
 It writes `index.html` plus `img/` (each render copied once, unique names)
-and prints a JSON listing: `title`, `out_dir`, and `files` as
-`{path, source}` pairs, where `path` is the name inside the artifact. It
+and prints a JSON listing: `title`, `out_dir`, and `files`, which is the
+`publish_files` argument as is: `{"as": <served path>, "path": <absolute
+path>}` per file (`index.html` and each `img/*.png` separately). It
 exits 1 with a message on a missing field, a duplicate or unsafe id, or a
 missing image. Open `index.html` locally to check it: the status line reads
 "Saving is unavailable in this view" because there is no database there.
@@ -64,12 +65,16 @@ missing image. Open `index.html` locally to check it: the status line reads
 Using the claude-artifacts MCP server (call its `guide` first if you have not
 published this session):
 
-1. `publish_files` with every file from the listing, `index.html` and each
-   `img/*.png` as separate files at their `path`, plus a title and an icon.
-2. `declare_capabilities` with `{db: {}}` on that artifact.
-3. Publish the same files again. The page calls `claude.use('db')`, which
-   only resolves once the capability is declared. On an existing artifact
-   that already declares `db`, one publish is enough.
+1. Create: `publish_files(title, icon, files)` with the listing's `files`.
+   Note the `slug` and version it returns.
+2. `declare_capabilities(slug, base_version, {db: {}})`, with the version
+   from step 1 as `base_version`.
+3. Republish: `publish_files(slug, base_version, files)`, with the version
+   from step 2. The page calls `claude.use('db')`, which only resolves once
+   the capability is declared.
+
+To update an existing page that already declares `db`, rebuild and run step 3
+alone against its latest version.
 
 Give the user the link in one line, with the number of decisions and what
 you need back. Do not paste the questions into chat as well.

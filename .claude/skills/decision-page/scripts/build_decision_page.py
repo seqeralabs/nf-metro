@@ -7,7 +7,9 @@ Usage:
 
 Writes ``OUT_DIR/index.html`` and copies every referenced render into
 ``OUT_DIR/img/``. Relative image paths in the spec resolve against the spec
-file's directory. Prints the files to publish as JSON on stdout.
+file's directory. Prints JSON on stdout whose ``files`` list is the
+``publish_files`` argument as is: ``{"as": <served path>, "path": <absolute
+path on disk>}`` per file.
 
 Spec text is HTML-escaped. Inside it, `backticks` become code and **double
 stars** become bold; nothing else is interpreted.
@@ -224,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
         "title": spec["title"],
         "out_dir": str(out_dir),
         "files": [
-            {"path": f.relative_to(out_dir).as_posix(), "source": str(f)} for f in files
+            {"as": f.relative_to(out_dir).as_posix(), "path": str(f)} for f in files
         ],
     }
     print(json.dumps(listing, indent=2))
