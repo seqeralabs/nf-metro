@@ -1,29 +1,30 @@
 {
-  "title": "Step X: two decisions before a writer starts",
-  "description": "Decision page for one layout step: two decisions with whole before and after renders, plus one settled change shown for completeness.",
-  "intro": "**What this step is:** one sentence a non-specialist can follow.\n\nFor each decision, pick one option (the recommended one is marked) and add a comment if you want. Click a map to flip between before and after, or switch to side by side. Answers save as you go and Claude reads them.",
+  "title": "Two decisions before the next layout change starts",
+  "description": "Decision page for one layout change: two plain questions with whole before and after map renders to flip between, plus one settled change shown for completeness.",
+  "intro": "**What this step is:** the layout engine moves some stations a second time after it has already placed them. This step makes it decide those positions once, earlier, so maps come out the same but the code is simpler (planning step 7rp-4a).\n\nFor each decision, pick one option (the recommended one is marked) and add a comment if you want. Click a map to flip between before and after, or switch to side by side. Answers save as you go and Claude reads them.",
   "decisions": [
     {
       "id": "d1",
       "label": "D1",
-      "title": "Should this PR leave the hold pass for the next step?",
-      "context": "Why the question exists, in plain words. Name code like `_clamp_tb_entry_port` in backticks.",
+      "title": "Should this PR keep stations centred between branches the way main does, and leave the code that does it for a later step?",
+      "what": "Keeps a station exactly halfway between the two branches it joins (the 6.4 'hold').",
+      "context": "On main, wherever a line splits into two branches that meet again, the station where they meet sits exactly in the middle, so the shape comes out mirror-symmetric. Section 6 of riboseq_metro is one example.",
       "options": [
         {
-          "label": "Leave it for the next step",
+          "label": "Yes, keep it as main does",
           "recommended": true,
-          "means": "This PR stays small and redraws 4 maps. The pass keeps running until the next step takes it on."
+          "means": "No map changes from this. The centring code keeps running as it does today, and a later step that settles station positions in one place removes it (7rp-2)."
         },
         {
-          "label": "Do it in this PR",
-          "means": "One more map redraws (pair below). Expect another design round before any PR."
+          "label": "No, change it in this PR",
+          "means": "riboseq_metro section 6 loses its mirror symmetry: the joining station shifts off-centre. Expect another design round before this PR can ship."
         }
       ],
-      "look": "Flip the pair and watch where the line enters the second section.",
+      "look": "Flip the riboseq_metro pair: section 6 loses its mirror symmetry in the After image.",
       "pairs": [
         {
-          "heading": "riboseq_metro: the option not recommended",
-          "note": "Before = main, After = the hold decided early.",
+          "heading": "riboseq_metro: what changing it in this PR would do",
+          "note": "Before = main. After = the option not recommended.",
           "before": "/path/to/renders/riboseq_metro__before.png",
           "after": "/path/to/renders/riboseq_metro__after.png"
         }
@@ -32,24 +33,25 @@
     {
       "id": "d2",
       "label": "D2",
-      "title": "Accept the abort on 04_directions to remove the rerun?",
-      "context": "What changes, what it costs, and which issue owns any follow-up.",
+      "title": "When a line enters a top-to-bottom section from the side, should its entry height be set twice (a first guess, then the final value) so that no map fails to draw?",
+      "what": "Decides how high a line enters a top-to-bottom section when it comes in from the side (the side-entry aligner, Stages 3.2 and 4.8).",
+      "context": "On main that height is set three times as layout goes on. Some maps, such as 04_directions, need a first value in place before the final one is known.",
       "options": [
         {
-          "label": "Keep the rerun",
+          "label": "Yes, set it twice",
           "recommended": true,
-          "means": "No map aborts; one allowlist row stays until the owning step removes it."
+          "means": "04_directions and every other map draw as they do on main. One extra recalculation stays allowed, listed for removal in a later step (7rp-2)."
         },
         {
-          "label": "Remove the rerun",
-          "means": "04_directions aborts and needs more design work first."
+          "label": "No, set it only once",
+          "means": "04_directions fails to draw at all. Fixing that needs more design work before this PR."
         }
       ],
-      "look": "The After side has no render because the map aborts.",
+      "look": "Flip the 04_directions pair: the After side is empty because the map fails to draw.",
       "pairs": [
         {
-          "heading": "04_directions",
-          "note": "Aborts (envelope settlement changed route topology).",
+          "heading": "04_directions: what setting it only once would do",
+          "note": "Before = main. After = the option not recommended, which fails to draw.",
           "before": "/path/to/renders/04_directions__before.png",
           "after": null
         }
@@ -57,12 +59,14 @@
     },
     {
       "id": "settled",
-      "title": "Already decided: fan frames placed before the seal",
-      "context": "Ruled earlier on the owning issue; shown for completeness.",
+      "title": "Already decided: size the space around fanned-out branches before the final tidy-up",
+      "what": "Sets the space around a group of branches that fan out from one station (the fan frame, Stages 6.17 and 6.18a).",
+      "context": "Ruled earlier on the owning issue and shown for completeness. Gaps and section boxes only get tighter.",
+      "look": "Flip fanout_hub_two_line_trunk: the gap between Stage 2 and Stage 3 closes by 26 px.",
       "pairs": [
         {
           "heading": "fanout_hub_two_line_trunk",
-          "note": "Gap between Stage 2 and Stage 3 closes by 26 px.",
+          "note": "Before = main. After = this change.",
           "before": "/path/to/renders/fanout_hub_two_line_trunk__before.png",
           "after": "/path/to/renders/fanout_hub_two_line_trunk__after.png"
         }

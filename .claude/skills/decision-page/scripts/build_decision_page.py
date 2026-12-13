@@ -57,6 +57,13 @@ def require(obj: dict[str, Any], key: str, where: str) -> object:
     return obj[key]
 
 
+def require_text(obj: dict[str, Any], key: str, where: str) -> str:
+    text = str(require(obj, key, where)).strip()
+    if not text:
+        raise SpecError(f"{where}: field '{key}' must not be empty")
+    return text
+
+
 class ImageStore:
     """Copies renders into ``img/`` once each, under unique file names."""
 
@@ -160,6 +167,7 @@ def render_decision(d: dict[str, Any], did: str, store: ImageStore) -> str:
     label = str(d.get("label") or ("Settled" if settled else ""))
     num = inline(label)
     nav_label = label or did
+    what = require_text(d, "what", where)
     vote = (
         f'<div class="vote" data-id="{did}">'
         f"{render_options(options, where) if options else ''}"
@@ -179,6 +187,7 @@ def render_decision(d: dict[str, Any], did: str, store: ImageStore) -> str:
         f'<section id="{did}" data-label="{attr(nav_label)}">'
         f'<div class="num">{num}</div><div>'
         f"<h2>{inline(str(require(d, 'title', where)))}</h2>"
+        f'<p class="what">{inline(what)}</p>'
         f"{paragraphs(str(d.get('context', '')))}{vote}"
         f"{look_html}{body}</div></section>"
     )
@@ -209,7 +218,7 @@ def build(spec: object, spec_dir: Path, out_dir: Path) -> list[Path]:
     slots = {
         "TITLE": attr(title),
         "DESCRIPTION": attr(str(description)),
-        "INTRO": paragraphs(str(spec.get("intro", "")), "lead"),
+        "INTRO": paragraphs(require_text(spec, "intro", "spec"), "lead"),
         "SECTIONS": sections,
     }
     page = Template(TEMPLATE.read_text(encoding="utf-8")).substitute(slots)
