@@ -190,10 +190,10 @@ def _align_entry_ports(graph: MetroGraph, vertical_only: bool = False) -> None:
     TOP/BOTTOM ports: align X for vertical drops or Y for cross-column.
 
     With ``vertical_only`` set, only ports on vertical-flow (TB/BT) sections
-    are re-aligned -- used by the late re-alignment pass (Stage 6.16), which
-    targets the perpendicular-entry drift that the vertical-settling phases
-    introduce in vertical-flow sections.  Re-aligning the horizontal-flow
-    (LR/RL) sections there would instead drag their ports off the positions
+    are re-aligned -- used by the alignment before Stage 5.1, which targets
+    the perpendicular-entry drift that the Stage 4.8 close introduces in
+    vertical-flow sections.  Re-aligning the horizontal-flow (LR/RL)
+    sections there would instead drag their ports off the positions
     those same phases deliberately settled them into.
     """
     junction_ids = graph.junction_ids

@@ -1548,11 +1548,10 @@ def _section_lr_port_anchor_y(graph: MetroGraph, section: Section) -> float | No
     content placement does not move, so content phases can centre on the
     trunk without depending on mutable station positions.  An entry port
     keeps its place relative to its section for the rest of the layout; an
-    exit port does not where Stage 6.16's TB-entry clamp
-    (``_clamp_tb_entry_port``) later pulls it onto the topmost station
-    feeding a downstream TB section's entry, so a reader before that stage
-    sees an interim value there.  Returns ``None`` when the section has no
-    LR/RL port.
+    exit port does not where the TB-entry clamp (``_clamp_tb_entry_port``) in
+    the alignment before Stage 5.1 pulls it onto the topmost station feeding a
+    downstream TB section's entry, so a reader before that stage sees an
+    interim value there.  Returns ``None`` when the section has no LR/RL port.
     """
     for ports in (section.entry_ports, section.exit_ports):
         for pid in ports:

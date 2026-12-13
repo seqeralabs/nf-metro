@@ -574,20 +574,6 @@
         "replacement": "row tops follow content in the one placement; no refit after the entry resnap"
       },
       {
-        "rule": "repair-named",
-        "site": "engine.py:_finalize_layout",
-        "callee": "refit_empty_section_tops_to_content",
-        "removed_by": "#2171",
-        "replacement": "row tops follow content in the one placement; no refit of empty sections"
-      },
-      {
-        "rule": "rerun",
-        "site": "engine.py:_finalize_layout",
-        "callee": "_reserve_row_gap_for_top_padding",
-        "removed_by": "#2171",
-        "replacement": "row gaps follow content in the one placement; no second reservation"
-      },
-      {
         "rule": "rerun",
         "site": "engine.py:_finalize_layout",
         "callee": "push_lower_rows_after_bbox_grow",

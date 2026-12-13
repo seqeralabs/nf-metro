@@ -84,7 +84,7 @@ TWO_SECTION_TEXT = (
 # on a coordinate an earlier phase settled (Stages 6.7b-6.7d) cannot satisfy that
 # and is deliberately absent -- see CONTRACT.md for those stages.
 CONTENT_PLACEMENT_PHASES = (
-    "_apply_planned_fan_geometry",  # Stages 4.9 and 6.17
+    "_apply_planned_fan_geometry",  # Stages 4.9 and 6.12
     "_redistribute_fanout_siblings",  # Stage 4.9
     "_fan_free_content_upward",  # Stage 6.1
     "_fan_source_inputs_upward",  # Stage 6.2
@@ -102,15 +102,11 @@ CONTENT_PLACEMENT_PHASES = (
 # ``graph.center_ports or graph.diamond_style == "symmetric"`` -- see the
 # test's ``_CONDITIONAL_STAGES`` gate, which keeps a fixture that never
 # reaches the 6.8 block from having a finding misattributed to it.
-# 6.16 is a composite: ``_position_junctions`` reads the entry-port Ys
-# ``_align_entry_ports`` just settled, so the pair is applied together, in
-# order, as a single unit.
 COMPENSATION_PASSES = (
     ("4.7", ("_top_align_row_sections",)),
     ("5.3", ("_top_align_row_bboxes_only",)),
     ("6.6", ("_reanchor_off_track_to_consumer",)),
     ("6.8", ("_reanchor_off_track_to_consumer",)),
-    ("6.16", ("_align_entry_ports", "_position_junctions")),
 )
 
 

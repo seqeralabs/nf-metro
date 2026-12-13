@@ -54,7 +54,6 @@ from nf_metro.layout.phases._common import (
     port_edge_inset,
     section_anchor_edge,
 )
-from nf_metro.layout.phases.junctions import _position_junctions
 from nf_metro.layout.phases.single_section import (
     _terminus_y_overhang,
     angled_label_reach,
@@ -166,8 +165,6 @@ def _shift_rows_from(
     graph: MetroGraph,
     from_row: int,
     deficit: float,
-    *,
-    reposition_junctions: bool = True,
 ) -> None:
     """Shift every section at or below *from_row* down by *deficit*.
 
@@ -176,19 +173,12 @@ def _shift_rows_from(
     per-boundary amount locally and then hands it here, so what those passes
     write outside their own boxes is exactly the calls to this function.
 
-    Moves the sections' bboxes and their stations/ports together.  With
-    *reposition_junctions*, junction placement is re-derived from the moved
-    ports: a junction's coordinates are a function of the ports it joins (a
-    fan-out junction is pinned to its exit port's Y, a merge junction to its
-    entry port's Y), so a translation that left junctions behind would strand
-    them off the bundle they belong to.  A caller running before any routing
-    pass reads a junction coordinate can leave them for routing to recompute.
+    Moves the sections' bboxes and their stations/ports together.  Junctions
+    are derived from ports and follow at the stage close.
     """
     for s in graph.sections.values():
         if s.grid_row >= from_row:
             shift_section(graph, s, dy=deficit)
-    if reposition_junctions:
-        _position_junctions(graph)
 
 
 def measure_row_gap_clearance(
@@ -1171,9 +1161,8 @@ def _section_band_is_empty(graph: MetroGraph, section: Section) -> bool:
     content_min_ys = _content_station_ys(graph, section)
     if not content_min_ys:
         return False
-    # The side entry's approach occupies the band above the first station, and
-    # Stage 6.16 has not yet lifted the entry port off that station when this
-    # shrink runs at Stage 6.15a, so key off structure rather than the port Y.
+    # The side entry's approach occupies the band above the first station
+    # whatever the port's Y, so key off structure.
     if _is_side_entered_vertical_section(graph, section):
         return False
     topmost = min(content_min_ys)
@@ -1307,86 +1296,17 @@ def _fit_bboxes_to_content_top(
             move_section_bbox_min_edge(graph, section, "y", hug)
 
 
-def refit_empty_section_tops_to_content(
-    graph: MetroGraph,
-    section_ids: set[str],
-    section_y_padding: float,
-    offsets: dict[tuple[str, str], float] | None = None,
-) -> None:
-    """Remove empty top slack after a scoped late content placement.
-
-    A late semantic owner may move section content after the corpus-wide bbox
-    fit.  Only sections named by that owner are eligible here, and only when the
-    band above their highest content carries no port or bypass approach.
-    """
-    if offsets is None:
-        from nf_metro.layout.routing import compute_station_offsets
-
-        offsets = compute_station_offsets(graph)
-
-    for section_id in section_ids:
-        section = graph.sections.get(section_id)
-        if (
-            section is None
-            or section.bbox_h <= 0
-            or not _section_band_is_empty(graph, section)
-        ):
-            continue
-        hug = _section_content_hug_top(graph, section, section_y_padding, offsets)
-        if hug is not None and hug > section.bbox_y + SAME_COORD_TOLERANCE:
-            move_section_bbox_min_edge(graph, section, "y", hug)
-
-
-def grow_section_bands_to_content(
-    graph: MetroGraph,
-    section_ids: set[str],
-    section_y_padding: float,
-    section_y_gap: float,
-    offsets: dict[tuple[str, str], float] | None = None,
-) -> None:
-    """Restore the padding band of sections a late content placement resized.
-
-    The corpus-wide top fit and bottom shrink size each box around where the
-    content stood when they ran.  A later owner that re-seats content inside a
-    named section leaves the box stating the old band, so the marker it moved
-    outward crowds an edge.  Growing each named box back to the same two
-    targets the padding contract is written in -- the row-bounded content top
-    and the pill-aware content bottom -- restores the band without moving
-    anything the placement decided.
-    """
-    if offsets is None:
-        from nf_metro.layout.routing import compute_station_offsets
-
-        offsets = compute_station_offsets(graph)
-
-    for section_id in section_ids:
-        section = graph.sections.get(section_id)
-        if section is None or section.bbox_h <= 0:
-            continue
-        top = _section_fit_top(
-            graph, section, section_y_padding, section_y_gap, offsets
-        )
-        if top is not None:
-            grow_section_bbox_min_edge(graph, section, "y", top)
-        bottom = _predict_section_content_bottom(
-            graph, section, section_y_padding, offsets
-        )
-        if bottom is not None:
-            grow_section_bbox_max_edge(graph, section, "y", bottom)
-
-
 def refit_tops_after_entry_resnap(
     graph: MetroGraph,
     section_ids: set[str],
     section_y_padding: float,
     offsets: dict[tuple[str, str], float] | None = None,
 ) -> None:
-    """Give back top slack a re-snapped perpendicular entry port no longer needs.
+    """Give back top slack a section's lowered content no longer needs.
 
-    Stage 6.16 is the last mover of these ports.  A section whose port it shifts
-    *down* keeps the taller top it was given while the port sat higher, so it ends
-    up carrying more space above its content than a mirror-image row-mate whose
-    port -- being an exit -- that stage never touches.
+    A section whose content the Stage 4.8a drop lowered keeps the taller top it
+    had while the content sat higher, so it ends up carrying more space above
+    its content than a mirror-image row-mate the drop never touched.
 
     Lowers the top to :func:`_section_content_hug_top`, which reserves
     ``PERP_PORT_EDGE_INSET`` beyond the port itself, so this cannot shrink into
@@ -1572,7 +1492,7 @@ def _tighten_lower_rows_after_shrink(graph: MetroGraph, section_y_gap: float) ->
         if slack <= SAME_COORD_TOLERANCE:
             continue
 
-        _shift_rows_from(graph, r, -slack, reposition_junctions=False)
+        _shift_rows_from(graph, r, -slack)
 
 
 def _min_section_bbox_top(graph: MetroGraph, default: float) -> float:

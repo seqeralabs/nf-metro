@@ -5,14 +5,12 @@ its section's content: a rigid row or canvas translation moves both by one dy,
 and a box refit moves neither.  A port that moves while its content stays, or
 by a different amount, means a later stage re-decided a level the close owns.
 
-Three writers keep a port of their own, each keyed by stage and structure:
+Two writers keep a port of their own, each keyed by stage and structure:
 
 * Stage 6.4 rounds the divergence-restore group the seat left to it
   (``graph._row_seat_refs["hold"]``).
 * Stage 6.7's symmetric writers (the symmetric-fork recentre and Stages 6.7b
   to 6.7d) re-centre a port on the fork they settled.
-* Stages 5.1 and 6.16 re-align a port joined, directly or through one
-  junction, to a vertical-flow section's port (the TB/BT entry seam).
 """
 
 from __future__ import annotations
@@ -44,7 +42,6 @@ SYMMETRIC_67_WRITERS = (
     "_center_lr_entry_ports_on_fork",
     "_center_lr_exit_ports_on_join",
 )
-SEAM_STAGES = ("5.1", "6.16")
 FUZZ_WITNESS = re.compile(r"^(seed_|f84|f85|w2_)")
 
 
@@ -110,33 +107,10 @@ def _positions(graph: MetroGraph) -> tuple[dict[str, float], dict[str, float]]:
     )
 
 
-def _vertical_section_port(graph: MetroGraph, station_id: str) -> bool:
-    port = graph.ports.get(station_id)
-    if port is None:
-        return False
-    section = graph.sections.get(port.section_id)
-    return section is not None and not lanes_run_along_y(section.direction)
-
-
-def _joins_vertical_port(graph: MetroGraph, port_id: str) -> bool:
-    """Whether *port_id* reaches a TB/BT section's port directly or via a junction."""
-    junctions = graph.junction_ids
-    neighbours: set[str] = set()
-    for edge in [*graph.edges_from(port_id), *graph.edges_to(port_id)]:
-        other = edge.target if edge.source == port_id else edge.source
-        neighbours.add(other)
-        if other in junctions:
-            neighbours |= {e.target for e in graph.edges_from(other)}
-            neighbours |= {e.source for e in graph.edges_to(other)}
-    return any(_vertical_section_port(graph, n) for n in neighbours)
-
-
 def _exempt(graph: MetroGraph, stage: str, port_id: str, state: _PassState) -> bool:
     if stage == "6.4" and port_id in _hold(graph):
         return True
-    if stage == "6.7" and port_id in state.symmetric_moves:
-        return True
-    return stage in SEAM_STAGES and _joins_vertical_port(graph, port_id)
+    return stage == "6.7" and port_id in state.symmetric_moves
 
 
 def _record_stage(
@@ -245,7 +219,6 @@ def _recording_port_write(
             state.in_grid_snap
             and port_id in graph.ports
             and port_id not in _hold(graph)
-            and not _vertical_section_port(graph, port_id)
         ):
             recorder.failures.append(
                 f"pass {state.pass_no} Stage 6.4 wrote {port_id}, which the "
@@ -306,17 +279,17 @@ def test_no_stage_after_the_close_moves_a_port_off_its_content(path: Path) -> No
 
 
 def test_the_frame_catches_a_late_port_write() -> None:
-    """A port write at Stage 6.16 that leaves the trunkless entry fan's content
+    """A port write at Stage 6.15a that leaves the trunkless entry fan's content
     behind is reported against that stage."""
     path = REPO_ROOT / "examples/topologies/trunkless_entry_fan_reconverge_centre.mmd"
     real_position = engine._position_junctions
     port = "calling__entry_left"
 
     def position_junctions(graph: MetroGraph) -> None:
-        if graph._stages_completed and graph._stages_completed[-1] == "6.15":
+        if graph._stages_completed and graph._stages_completed[-1] == "6.15a":
             grid_snap._set_port_y(graph, port, graph.stations[port].y + 40.0)
         real_position(graph)
 
     with mock.patch.object(engine, "_position_junctions", position_junctions):
         failures = port_frame_failures(path)
-    assert any("Stage 6.16" in f and port in f for f in failures)
+    assert any("Stage 6.15a" in f and port in f for f in failures)

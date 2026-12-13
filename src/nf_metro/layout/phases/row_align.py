@@ -1621,11 +1621,8 @@ def _reserve_side_entry_carrier_clearance(graph: MetroGraph, y_spacing: float) -
     exit keeps its Y, since a cross-row exit is aligned to its target and a
     far-side exit's row is read by the bypass under-run.
 
-    Records the shifted sections on ``graph`` so Stage 6.16 refits their tops:
-    the content drops but the box top does not, and the entry-port re-snap refit
-    that would hug it only fires for sections whose port moved.  A section here
-    holds its port on the carrier, so it needs flagging into that refit set
-    directly.
+    Records the shifted sections on ``graph`` so Stage 6.15a refits their tops:
+    the content drops but the box top does not.
     """
     junction_ids = graph.junction_ids
     divergence_sources = divergence_junction_sources(graph)

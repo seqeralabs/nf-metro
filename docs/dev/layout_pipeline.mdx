@@ -70,7 +70,7 @@ Each supported fan gets one immutable relative plan covering its branches, openi
 The authored straight or symmetric appearance is frozen separately from the structural question of whether the branches reconverge.
 
 The plan also names the station or port that supplies its absolute centerline.
-Stages 4.9 and 6.17 read that fixed source after structural anchors settle.
+Stages 4.9 and 6.12 read that fixed source after structural anchors settle.
 They do not search the live grid or port topology for a different source, and the placement phase never derives its frame from a station it is about to move.
 
 The plan freezes station-track handedness separately from line-offset chirality.
@@ -182,7 +182,7 @@ The remaining geometric details follow: loop-side X recenter, bbox shrink and gr
   Stage 6.12 then settles the in-row half-pitch offsets, reading the X the re-center settled.
   It shifts a sparse loop-side station onto a half-pitch Y where a busier sibling's inbound bundle would pass through its marker, and compacts symmetric legacy diamonds onto half-pitch offsets under `diamond_style='symmetric'`.
   Last, it seats a half-pitch branch on a full row when its mirrored partner has gone, which keeps an isolated branch from sitting between grid rows.
-  Stage 6.12 is the last stage that moves a station within its section, except the Stage 6.17 planned-fan re-apply, so the lane plan is decided at its close.
+  Stage 6.12 is the last stage that moves a station within its section, so the lane plan is decided at its close.
 - **Stage 6.12a**: Grow an LR or RL section's left and right bbox edges so its perpendicular TOP and BOTTOM ports keep the designed inset from them.
   It reaches each port's outermost lane in the lane plan, so it runs after the plan is decided.
   This is the X-axis rotation of the clearance the Y sizing keeps for a TB or BT section's LEFT and RIGHT ports.
@@ -201,14 +201,6 @@ The remaining geometric details follow: loop-side X recenter, bbox shrink and gr
 - **Stage 6.15**: Snap the whole canvas back onto the `y_spacing` grid.
   Stage 6.4 snapped per-row, but the Stage 6.15a re-fit can shift everything by a non-grid amount.
   When every station shares one residue, shift back to integer multiples.
-- **Stage 6.16**: Re-align LEFT and RIGHT entry ports on TB and BT sections with their feeders.
-  The late vertical settling drags a perpendicular entry port off the feeder Y it was snapped to in Stage 3.2, which re-introduces an inter-section S-kink.
-  Re-run the alignment, for TB and BT only, and re-anchor junctions to the settled port Ys.
-- **Stage 6.17**: Re-materialize complete semantic fan frames on their settled centerlines without resizing their sections or row mates.
-  Two-way plans under `diamond_style='symmetric'` keep mirrored half-pitch lanes even when one branch is the topology's unique continuation.
-- **Stage 6.18a**: Refit the top of each planned fan section after its final content placement.
-  The refit only removes empty space.
-  It leaves intact any top band used by a port or bypass route, and never aligns unrelated sections.
 
 Stage 6 is where most of the historical organic-suffix sprawl lived, under the old names 13d, 13d2, 13h.1 and 13k2.
 The flat Stage.N scheme makes the sequence walkable, and the per-sub-stage CONTRACT.md entries explain why each one is necessary.
@@ -267,7 +259,7 @@ Common scenarios and where to start looking:
 
 ## Why so many sub-stages
 
-The Pass C tail, Stages 6.1 to 6.18a, looks excessive.
+The Pass C tail, Stages 6.1 to 6.15, looks excessive.
 Each sub-stage exists because:
 
 1. A real-world fixture exposed a bug.

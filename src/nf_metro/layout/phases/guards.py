@@ -872,7 +872,7 @@ def _guard_symmetric_diamond_branches_half_pitch(graph: MetroGraph, phase: str) 
     """Final: in ``diamond_style='symmetric'`` a clean 2-way diamond straddles
     its trunk symmetrically at half pitch, so its bubble is one grid unit tall.
 
-    Stage 6.17 compacts each symmetric fork-join diamond onto
+    Stage 6.7 compacts each symmetric fork-join diamond onto
     ``trunk_y +/- 0.5 * pitch``.  Two failure modes this catches:
 
     - asymmetry: the two branches sit at unequal distances from the trunk
@@ -6376,7 +6376,8 @@ def assert_junctions_on_their_anchors(graph: MetroGraph) -> None:
 
     A junction's coordinates are a function of the ports it joins
     (:func:`~nf_metro.layout.phases.junctions.derived_junction_positions`), and
-    layout leaves every junction on that derivation, so the router reads the
+    every stage close from Stage 5.1 on re-derives them (``engine._snap``), so
+    layout leaves every junction on that derivation and the router reads the
     junctions as laid out.  One off its anchor is an engine defect rather than a
     layout an author can ask for, so it is refused under every strictness.
     """
