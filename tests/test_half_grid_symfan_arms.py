@@ -1,8 +1,9 @@
 """Where a 2-branch symfan centres under ``center_ports`` (Stage 6.3).
 
-A section with no exit port whose entry already runs straight into one of two
-arms a row pitch apart keeps its arms: the entry stays level with that arm.  A
-section with an exit port centres the arms on its ports.  A fan whose branches
+A hubless fan in a section with no exit port, whose entry feeds both branches
+and whose branches never reconverge, keeps its arms: the entry stays level with
+the arm it runs into.  A section with an exit port centres the arms on its
+ports.  A fan whose branches
 form a full-bundle column the Stage 4.8 close centred keeps the close's
 placement.
 """

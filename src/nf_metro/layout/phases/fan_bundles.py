@@ -925,18 +925,23 @@ def _close_owns_symfan_column(
     )
 
 
-def _symfan_arm_midpoint(
-    graph: MetroGraph, section: Section, branches: list[Station], y_spacing: float
-) -> float | None:
-    """The arms' midpoint when a 2-branch fan keeps its arms, else None.
+def _symfan_keeps_arms(
+    graph: MetroGraph, section: Section, branches: list[Station], hub: Station | None
+) -> bool:
+    """Whether a 2-branch fan keeps its arms where the layout put them.
 
-    A ``center_ports`` section with no exit port whose first LR port sits on
-    the trunk, on one of two arms one row pitch apart, and feeds both branches
-    (through junctions) keeps the arms where they are: its trunk is their
-    midpoint, not the port.
+    A hubless ``center_ports`` fan in a section with no exit port, whose first
+    LR entry port feeds both branches (through junctions) and whose branches
+    never reconverge in the section, is two separate runs leaving one entry:
+    the entry runs into an arm, so the arms are not re-centred on it.
     """
-    if not graph.center_ports or len(branches) != 2 or section.exit_ports:
-        return None
+    if (
+        not graph.center_ports
+        or hub is not None
+        or len(branches) != 2
+        or section.exit_ports
+    ):
+        return False
     port_id = next(
         (
             pid
@@ -948,15 +953,7 @@ def _symfan_arm_midpoint(
         None,
     )
     if port_id is None:
-        return None
-    port_y = graph.stations[port_id].y
-    low, high = sorted(b.y for b in branches)
-    pitch = _section_row_pitch(graph, section.id, y_spacing)
-    if (
-        abs((high - low) - pitch) > SAME_COORD_TOLERANCE
-        or min(abs(port_y - low), abs(port_y - high)) > SAME_COORD_TOLERANCE
-    ):
-        return None
+        return False
     junction_ids = graph.junction_ids
     fed: set[str] = set()
     frontier, seen = [port_id], {port_id}
@@ -970,8 +967,8 @@ def _symfan_arm_midpoint(
             else:
                 fed.add(edge.target)
     if not {b.id for b in branches} <= fed:
-        return None
-    return (low + high) / 2.0
+        return False
+    return not _branches_reconverge(graph, section, branches[0].id, branches[1].id)
 
 
 def _apply_half_grid_2branch_symfan(
@@ -992,9 +989,8 @@ def _apply_half_grid_2branch_symfan(
     symfan case is well-defined regardless of row membership, so this
     phase fires on the section directly.  A grid-group fan whose branches
     both carry the fan trunk is a column the close already centred
-    (:func:`_close_owns_symfan_column`), so its branches stay put; a fan that
-    keeps its arms (:func:`_symfan_arm_midpoint`) centres its hub between
-    them.
+    (:func:`_close_owns_symfan_column`), so its branches stay put, as do
+    the arms of a fan that keeps them (:func:`_symfan_keeps_arms`).
 
     Trunk anchor preference (in order):
       1. LR/RL entry port Y (the inter-section bundle line).
@@ -1044,15 +1040,14 @@ def _apply_half_grid_2branch_symfan(
                     break
         if trunk_y is None:
             trunk_y = (branches[0].y + branches[1].y) / 2.0
-        arm_midpoint = _symfan_arm_midpoint(graph, section, branches, y_spacing)
-        if arm_midpoint is not None:
-            trunk_y = arm_midpoint
+        keeps_arms = _symfan_keeps_arms(graph, section, branches, hub)
 
         branches.sort(key=lambda s: s.y)
         if not column_owned:
-            half = 0.5 * _section_row_pitch(graph, section.id, y_spacing)
-            branches[0].y = trunk_y - half
-            branches[1].y = trunk_y + half
+            if not keeps_arms:
+                half = 0.5 * _section_row_pitch(graph, section.id, y_spacing)
+                branches[0].y = trunk_y - half
+                branches[1].y = trunk_y + half
             graph.half_grid_station_ids.update(b.id for b in branches)
 
         # The fan's source hub (the station feeding both branches) sits on this

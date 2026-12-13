@@ -1157,15 +1157,16 @@ in pipeline order.
   Gated on `center_ports`. A grid-group fan whose branches both carry the
   section's fan trunk lines is a column the Stage 4.8 close centred
   (`_close_owns_symfan_column`): its branches keep that Y and are not marked.
-  A fan in a section with no exit port whose first LR entry sits on one of two
-  arms one row pitch apart and feeds both branches keeps its arms, and its
-  trunk (and hub) is their midpoint (`_symfan_arm_midpoint`).
+  A hubless fan in a section with no exit port, whose first LR entry feeds both
+  branches (through junctions) and whose branches never reconverge in the
+  section, keeps its arms where the layout put them (`_symfan_keeps_arms`):
+  its branches are not moved but are still marked half-grid.
 - **Helper**: `_apply_half_grid_2branch_symfan`
   (classification via `_symfan_branches_hub`).
 - **Precondition**: Stages 6.1 / 6.2 done; symfan classification stable
   (`_symfan_branches_hub`).
-- **Postcondition**: Eligible symfan pairs share half-pitch offsets
-  from the trunk Y; an in-section equal-sibling source hub sits on the
+- **Postcondition**: Eligible symfan pairs that do not keep their arms
+  share half-pitch offsets from the trunk Y; an in-section equal-sibling source hub sits on the
   trunk Y, centred between them. `graph.half_grid_station_ids` contains
   the branch IDs; `graph.symfan_trunk_station_ids` contains the fan's
   source/trunk IDs.
