@@ -569,9 +569,9 @@
       {
         "rule": "repair-named",
         "site": "engine.py:_finalize_layout",
-        "callee": "refit_tops_after_carrier_drop",
+        "callee": "refit_tops_after_entry_resnap",
         "removed_by": "#2171",
-        "replacement": "no refit after the carrier-clearance drop"
+        "replacement": "row tops follow content in the one placement; no refit after the entry resnap"
       },
       {
         "rule": "rerun",

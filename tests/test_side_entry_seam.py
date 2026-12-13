@@ -1,6 +1,6 @@
 """A vertical-flow section's side entry holds its seam at the end of layout.
 
-A TB/BT section's LEFT/RIGHT entry port is last aligned before Stage 5.1.
+A TB/BT section's LEFT/RIGHT entry port is last aligned at Stage 6.16.
 At the final boundary a port fed along its own row from a horizontal trunk
 shares its feeder's Y, every such port keeps the turn gap to its
 section's first station, and seating the seam again moves nothing.
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from corpus_sweep import corpus_check, corpus_layout
-from test_lane_plan import CURATED
+from test_lane_plan import CURATED, ROOT
 
 from nf_metro.layout.constants import MIN_PORT_STATION_GAP
 from nf_metro.layout.geometry import AxisFrame, lanes_run_along_y
@@ -25,6 +25,7 @@ from nf_metro.layout.phases.ports import _align_entry_ports, _internal_station_y
 from nf_metro.parser.model import MetroGraph, PortSide
 
 TOLERANCE = 0.5
+DATA_MAPS = sorted((ROOT / "tests" / "data").rglob("*.mmd"))
 
 
 def _laid_out(path: Path) -> MetroGraph:
@@ -101,7 +102,7 @@ def seam_failures(graph: MetroGraph) -> list[str]:
     return failures
 
 
-@corpus_check(CURATED)
+@corpus_check(CURATED + DATA_MAPS)
 def test_side_entry_seam_holds_at_the_end_of_layout(path: Path) -> None:
     failures = seam_failures(_laid_out(path))
     assert not failures, "\n".join(failures)

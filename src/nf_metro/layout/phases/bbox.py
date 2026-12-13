@@ -1161,8 +1161,9 @@ def _section_band_is_empty(graph: MetroGraph, section: Section) -> bool:
     content_min_ys = _content_station_ys(graph, section)
     if not content_min_ys:
         return False
-    # The side entry's approach occupies the band above the first station
-    # whatever the port's Y, so key off structure.
+    # The side entry's approach occupies the band above the first station, and
+    # Stage 6.16 has not yet lifted the entry port off that station when this
+    # shrink runs at Stage 6.15a, so key off structure rather than the port Y.
     if _is_side_entered_vertical_section(graph, section):
         return False
     topmost = min(content_min_ys)
@@ -1288,16 +1289,18 @@ def _fit_bboxes_to_content_top(
             move_section_bbox_min_edge(graph, section, "y", hug)
 
 
-def refit_tops_after_carrier_drop(
+def refit_tops_after_entry_resnap(
     graph: MetroGraph,
     section_ids: set[str],
     section_y_padding: float,
+    offsets: dict[tuple[str, str], float] | None = None,
 ) -> None:
-    """Give back top slack a section's lowered content no longer needs.
+    """Give back top slack a re-snapped perpendicular entry port no longer needs.
 
-    A section whose content the Stage 4.8a drop lowered keeps the taller top it
-    had while the content sat higher, so it ends up carrying more space above
-    its content than a mirror-image row-mate the drop never touched.
+    Stage 6.16 is the last mover of these ports.  A section whose port it shifts
+    *down* keeps the taller top it was given while the port sat higher, so it ends
+    up carrying more space above its content than a mirror-image row-mate whose
+    port -- being an exit -- that stage never touches.
 
     Lowers the top to :func:`_section_content_hug_top`, which reserves
     ``PERP_PORT_EDGE_INSET`` beyond the port itself, so this cannot shrink into
@@ -1306,9 +1309,11 @@ def refit_tops_after_carrier_drop(
     (:func:`_guard_side_entered_vertical_top_not_below_feeder`), and never raises
     the top: growing is Stage 6.15a's job, bounded there by the row above.
     """
-    from nf_metro.layout.routing import compute_station_offsets
+    if offsets is None:
+        from nf_metro.layout.routing import compute_station_offsets
 
-    offsets = compute_station_offsets(graph)
+        offsets = compute_station_offsets(graph)
+
     feeder_tops = {
         section.id: neighbour.bbox_y
         for section, neighbour in _side_entered_vertical_feeder_pairs(graph)

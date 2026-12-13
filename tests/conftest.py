@@ -102,11 +102,15 @@ CONTENT_PLACEMENT_PHASES = (
 # ``graph.center_ports or graph.diamond_style == "symmetric"`` -- see the
 # test's ``_CONDITIONAL_STAGES`` gate, which keeps a fixture that never
 # reaches the 6.8 block from having a finding misattributed to it.
+# 6.16 is a composite: ``_position_junctions`` reads the entry-port Ys
+# ``_align_entry_ports`` just settled, so the pair is applied together, in
+# order, as a single unit.
 COMPENSATION_PASSES = (
     ("4.7", ("_top_align_row_sections",)),
     ("5.3", ("_top_align_row_bboxes_only",)),
     ("6.6", ("_reanchor_off_track_to_consumer",)),
     ("6.8", ("_reanchor_off_track_to_consumer",)),
+    ("6.16", ("_align_entry_ports", "_position_junctions")),
 )
 
 

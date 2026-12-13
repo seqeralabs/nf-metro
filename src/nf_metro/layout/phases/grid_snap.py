@@ -116,7 +116,11 @@ def _snap_all_y_to_grid(graph: MetroGraph, y_spacing: float) -> None:
     refs = graph._row_seat_refs["refs"]
 
     def may_write(station_id: str) -> bool:
-        return station_id not in graph.ports or station_id in hold
+        return (
+            station_id not in graph.ports
+            or station_id in hold
+            or _x_lane_section_port(graph, station_id)
+        )
 
     groups = _snap_groups(graph, y_spacing)
     for sec_ids, pitch in groups:
@@ -138,6 +142,13 @@ def _snap_all_y_to_grid(graph: MetroGraph, y_spacing: float) -> None:
         anchor = _find_downstream_bundle_y(pid, section, graph)
         if anchor is not None and may_write(pid):
             _set_port_y(graph, pid, anchor)
+
+
+def _x_lane_section_port(graph: MetroGraph, station_id: str) -> bool:
+    """True when *station_id* is a port of a section whose lanes run along X."""
+    port = graph.ports.get(station_id)
+    section = graph.sections.get(port.section_id) if port is not None else None
+    return section is not None and not lanes_run_along_y(section.direction)
 
 
 def _snap_groups(graph: MetroGraph, y_spacing: float) -> list[tuple[list[str], float]]:

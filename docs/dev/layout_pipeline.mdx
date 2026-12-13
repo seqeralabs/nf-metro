@@ -201,6 +201,9 @@ The remaining geometric details follow: loop-side X recenter, bbox shrink and gr
 - **Stage 6.15**: Snap the whole canvas back onto the `y_spacing` grid.
   Stage 6.4 snapped per-row, but the Stage 6.15a re-fit can shift everything by a non-grid amount.
   When every station shares one residue, shift back to integer multiples.
+- **Stage 6.16**: Re-align LEFT and RIGHT entry ports on TB and BT sections with their feeders.
+  The late vertical settling drags a perpendicular entry port off the feeder Y it was snapped to in Stage 3.2, which re-introduces an inter-section S-kink.
+  Re-run the alignment, for TB and BT only; the stage close re-derives junctions from the settled port Ys.
 
 Stage 6 is where most of the historical organic-suffix sprawl lived, under the old names 13d, 13d2, 13h.1 and 13k2.
 The flat Stage.N scheme makes the sequence walkable, and the per-sub-stage CONTRACT.md entries explain why each one is necessary.
@@ -259,7 +262,7 @@ Common scenarios and where to start looking:
 
 ## Why so many sub-stages
 
-The Pass C tail, Stages 6.1 to 6.15, looks excessive.
+The Pass C tail, Stages 6.1 to 6.16, looks excessive.
 Each sub-stage exists because:
 
 1. A real-world fixture exposed a bug.

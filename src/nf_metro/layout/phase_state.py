@@ -84,7 +84,7 @@ CANONICAL_STAGE_ORDER: tuple[str, ...] = (
     "5.1", "5.2", "5.3", "5.4",
     "6.1", "6.2", "6.3", "6.4", "6.6", "6.7", "6.8", "6.10",
     "6.12", "6.12a", "6.12b", "6.12c",
-    "6.13", "6.14", "6.15a", "6.15",
+    "6.13", "6.14", "6.15a", "6.15", "6.16",
 )  # fmt: skip
 
 
@@ -224,13 +224,14 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
     "_carrier_clearance_shifted": PhaseFieldSpec(
         name="_carrier_clearance_shifted",
         writer_stage="4.8",
-        reader_stages=("6.15a",),
+        reader_stages=("6.16",),
         enforcement=FieldEnforcement.FALLBACK,
         why=(
             "section ids Stage 4.8a dropped to open a side-entered vertical "
             "consumer's entry clearance, reassigned in full each pass (empty "
-            "when nothing shifted); Stage 6.15a refits their tops so each box "
-            "hugs the dropped content, reading the empty default as a no-op"
+            "when nothing shifted); Stage 6.16 unions them into its top-refit "
+            "set so their box tops hug the dropped content, reading the empty "
+            "default as a no-op"
         ),
     ),
     "_row_seat_refs": PhaseFieldSpec(

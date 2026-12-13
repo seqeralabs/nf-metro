@@ -552,7 +552,7 @@ class TestTbFileTerminiRegression:
             )
 
     def test_entry_port_aligned_with_feeder_no_kink(self, tb_graph):
-        """The TB entry port shares its feeder's Y (aligned before Stage 5.1)."""
+        """The TB entry port shares its feeder's Y (Stage 6.16 re-align)."""
         entry_ports = tb_graph.sections["reporting"].entry_ports
         assert entry_ports
         for pid in entry_ports:

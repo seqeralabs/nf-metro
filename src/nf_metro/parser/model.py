@@ -864,7 +864,7 @@ class MetroGraph:
     downstream_anchored_exit_ids: set[str] = field(default_factory=set, repr=False)
     # Sections whose content Stage 4.8a dropped to reserve a side-entered
     # vertical consumer's entry clearance.  Their box top stayed put while the
-    # content moved, so Stage 6.15a refits their tops.
+    # content moved, so Stage 6.16 folds them into its top-refit set.
     _carrier_clearance_shifted: set[str] = field(default_factory=set, repr=False)
     # The Stage 4.8 seat's hand-off to Stage 6.4, port ids only: "hold" is the
     # divergence-restore group's ports (the only LR/RL ports Stage 6.4 may

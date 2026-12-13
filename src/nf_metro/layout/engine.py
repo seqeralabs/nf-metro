@@ -27,6 +27,7 @@ from nf_metro.layout.constants import (
     ICON_STACK_LABEL_CLEARANCE,
     LABEL_OVERLAP_TOL,
     MIN_Y_SPACING_FLOOR,
+    SAME_COORD_TOLERANCE,
     SECTION_X_GAP,
     SECTION_Y_GAP,
     X_OFFSET,
@@ -35,7 +36,7 @@ from nf_metro.layout.constants import (
     Y_SPACING,
     graph_offset_step,
 )
-from nf_metro.layout.geometry import lanes_run_along_x
+from nf_metro.layout.geometry import lanes_run_along_x, perpendicular_port_sides
 from nf_metro.layout.pass_metrics import (
     LayoutMetrics,
     active_curve_radius,
@@ -73,7 +74,7 @@ from nf_metro.layout.phases.bbox import (
     _snapshot_struct_heights_below_top,
     _top_align_side_entered_vertical_to_feeder,
     push_lower_rows_after_bbox_grow,
-    refit_tops_after_carrier_drop,
+    refit_tops_after_entry_resnap,
 )
 from nf_metro.layout.phases.canvas import (
     _renumber_sections_by_route,
@@ -1494,7 +1495,7 @@ def _compute_section_layout(
        Position junctions, lift off-track stations, re-align row bbox
        tops, compact.
     6. **Pass C - vertical settling & finishing** (Stages 6.1 to
-       6.15).  Fan content upward, snap to grid, re-anchor off-track,
+       6.16).  Fan content upward, snap to grid, re-anchor off-track,
        compact symmetric two-way forks and restore their invariants,
        balance content around trunk, loop-side X recenter, seat the
        MARGIN request helpers, decide the lane plan, reserve the
@@ -1878,7 +1879,8 @@ def _place_pass_c_content(
     # A vertical-flow (TB/BT) section's perpendicular entry port is pinned a
     # fixed offset above its first station; the bbox growth between Stage 3.2's
     # alignment and here can lift the section top past it, leaving the port off
-    # its boundary edge.  Re-align before the pass-C guards check boundaries.
+    # its boundary edge.  Re-align before the pass-C guards check boundaries
+    # (Stage 6.16 re-aligns again after the late vertical settling).
     _align_entry_ports(graph, vertical_only=True)
 
     # Stage 5.1: Position junction stations in the inter-section gap.  The
@@ -2115,7 +2117,8 @@ def _finalize_layout(
 ) -> None:
     """Stage 6.13 through the final guards: the inter-row stacking (shrink and
     tighten row-mate boxes, push lower rows clear of a grown box), symmetric
-    top padding, and the canvas grid snap."""
+    top padding, the canvas grid snap, and the re-alignment of perpendicular
+    entry ports with their feeders."""
     # Stage 6.13: Shrink rowspan / row-mate bboxes whose content moved
     # up after compact (e.g. ``_fan_source_inputs_upward`` lifted the
     # bottom rows away from the bbox bottom), then pull lower rows up
@@ -2157,12 +2160,6 @@ def _finalize_layout(
     # Must precede the structural snapshot: the extent counts the exit port and
     # the next relay's inter-row cascade reads it, so both need the lowered Y.
     _realign_fold_lr_exit_ports(graph)
-    # A consumer the Stage 4.8a seam drop lowered keeps the top it had before
-    # the drop; its box hugs the content it ends with.
-    if graph._carrier_clearance_shifted:
-        refit_tops_after_carrier_drop(
-            graph, graph._carrier_clearance_shifted, section_y_padding
-        )
     _snap(graph, "6.15a")
     # Refresh the structural extent snapshot to reflect Stage 6.15a's bbox
     # adjustments.  The cascade (Stage 6.13) already ran using Phase 1's
@@ -2184,6 +2181,43 @@ def _finalize_layout(
     _snap(graph, "6.15")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.15")
+
+    # Stage 6.16: Re-align entry ports with their now-settled feeders.
+    # A vertical-flow (TB/BT) section's perpendicular entry port is
+    # pinned a fixed offset above its first internal station, so the late
+    # vertical settling (Stages 6.13-6.15) that shifts the section's content
+    # also drags the entry port off the upstream feeder Y it was snapped to in
+    # Stage 3.2, re-introducing an inter-section S-kink.  Re-running the
+    # alignment for vertical-flow sections only re-snaps the port to its
+    # now-settled feeder, while leaving the horizontal-flow (LR/RL) ports on
+    # the positions the settling deliberately gave them.  The stage close then
+    # re-derives every junction from the re-snapped ports.
+    perp_entry_ys_before_resnap = {
+        pid: graph.stations[pid].y
+        for sec in graph.sections.values()
+        for pid in sec.entry_ports
+        if pid in graph.stations
+        and pid in graph.ports
+        and graph.ports[pid].side in perpendicular_port_sides(sec.direction or "LR")
+    }
+    _align_entry_ports(graph, vertical_only=True)
+    # The re-snap above is the last mover of these ports, so a top sized while
+    # one sat higher may be lowered.  Scoped to the sections
+    # that actually moved: replaying the fit corpus-wide re-opens the transient
+    # row-flush the content-hug pass is entitled to undo.
+    resnapped = {
+        graph.stations[pid].section_id or ""
+        for pid, was in perp_entry_ys_before_resnap.items()
+        if abs(graph.stations[pid].y - was) > SAME_COORD_TOLERANCE
+    }
+    # Stage 4.8a dropped these consumers' content without lowering their box top,
+    # leaving the same top slack a re-snapped port would; hug them here too.
+    resnapped |= graph._carrier_clearance_shifted
+    if resnapped:
+        refit_tops_after_entry_resnap(graph, resnapped, section_y_padding)
+    _snap(graph, "6.16")
+    if validate:
+        _run_pass_c_guards(graph, "after Stage 6.16")
 
     if validate:
         graph._after_final_deferred = True

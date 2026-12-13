@@ -794,7 +794,7 @@ def route_edges_for_placement_guards(
 ) -> list[RoutedPath]:
     """Route transient placement geometry for Pass C bisection guards.
 
-    Fan and convergence endpoint frames become final at the end of layout. The
+    Fan and convergence endpoint frames become final after Stage 6.16. The
     earlier Pass C checkpoints need routed paths for their own geometric
     guards, so they retain semantic emission validation without asserting
     those later frames.
