@@ -52,12 +52,14 @@ python .claude/skills/decision-page/scripts/build_decision_page.py \
   ~/nf-metro-scratch/<N>/page-src/spec.json ~/nf-metro-scratch/<N>/page
 ```
 
+Use a fresh `out_dir` for each build, so no stale image is left in `img/`.
 It writes `index.html` plus `img/` (each render copied once, unique names)
 and prints a JSON listing: `title`, `out_dir`, and `files`, which is the
 `publish_files` argument as is: `{"as": <served path>, "path": <absolute
-path>}` per file (`index.html` and each `img/*.png` separately). It
-exits 1 with a message on a missing field, a duplicate or unsafe id, or a
-missing image. Open `index.html` locally to check it: the status line reads
+path>}` per file (`index.html` and each `img/*.png` separately). It exits 1
+with a message on an unreadable spec, bad JSON, a spec or decision that is
+not an object, a missing field, a duplicate or unsafe id, a duplicate option
+label, or a missing image. Open `index.html` locally to check it: the status line reads
 "Saving is unavailable in this view" because there is no database there.
 
 ## Step 3: Publish

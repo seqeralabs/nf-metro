@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{TITLE}}</title>
-<meta name="claude:search" content="{{DESCRIPTION}}">
+<title>$TITLE</title>
+<meta name="claude:search" content="$DESCRIPTION">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Archivo:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -34,10 +34,10 @@ p,li{max-width:75ch}
 .hint{font-size:13px;color:var(--mute);align-self:center}
 .stage{display:grid;cursor:pointer}
 .stage figure{grid-area:1/1}
-.flip[data-side=b] .stage figure:nth-child(2),.flip[data-side=a] .stage figure:nth-child(1){visibility:hidden}
+.flip[data-side=before] .stage figure:nth-child(2),.flip[data-side=after] .stage figure:nth-child(1){visibility:hidden}
 .flip[data-side=both] .stage{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;cursor:default}
 .flip[data-side=both] .stage figure{grid-area:auto}
-.flip[data-side=a] figcaption{color:var(--red)}
+.flip[data-side=after] figcaption{color:var(--red)}
 figure{margin:0;background:var(--card);padding:8px}
 figure img{width:100%;height:auto;display:block;background:#fff}
 figcaption{font-size:13px;font-weight:600;margin-top:6px;color:var(--mute)}
@@ -57,11 +57,11 @@ textarea{width:100%;min-height:80px;font:16px/1.4 Archivo,sans-serif;padding:8px
 </head>
 <body>
 <main>
-<h1>{{TITLE}}</h1>
-{{INTRO}}
+<h1>$TITLE</h1>
+$INTRO
 <nav id="nav"></nav><p class="status" id="dbs">Connecting to saved decisions…</p>
 <div id="sections">
-{{SECTIONS}}
+$SECTIONS
 </div>
 </main>
 <script>
@@ -72,7 +72,7 @@ const nav=document.getElementById('nav'),dbs=document.getElementById('dbs');
 const setSide=(f,v)=>{f.dataset.side=v;f.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.s===v)))};
 document.querySelectorAll('.flip').forEach(f=>{
  f.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>setSide(f,b.dataset.s)));
- const st=f.querySelector('.stage');const tog=()=>{if(f.dataset.side!=='both')setSide(f,f.dataset.side==='b'?'a':'b')};
+ const st=f.querySelector('.stage');const tog=()=>{if(f.dataset.side!=='both')setSide(f,f.dataset.side==='before'?'after':'before')};
  st.addEventListener('click',tog);st.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();tog()}});
 });
 
@@ -82,7 +82,7 @@ const drawNav=st=>{nav.replaceChildren(...secs.map(s=>{
   b.className='badge'+(on?' on':'');b.textContent=on?'decided':'open';a.append(b)}
  return a}))};
 const state={};drawNav(state);
-const setUI=(id,v)=>{const box=document.querySelector(`.vote[data-id="${id}"]`);if(!box)return;
+const setUI=(id,v)=>{const box=document.querySelector('.vote[data-id="'+id+'"]');if(!box)return;
  box.querySelectorAll('.opts button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.o===v.choice)));
  const ta=box.querySelector('textarea');if(document.activeElement!==ta&&typeof v.comment==='string')ta.value=v.comment;
  const s=document.getElementById('s-'+id);s.textContent=v.updatedAt?'Saved '+new Date(v.updatedAt).toLocaleString():''};
@@ -94,13 +94,14 @@ const setUI=(id,v)=>{const box=document.querySelector(`.vote[data-id="${id}"]`);
  db.collection('decisions').onSnapshot(q=>{clearTimeout(t);dbs.textContent='Decisions save automatically; Claude reads them.';
   q.docs.forEach(d=>{const v=d.data();state[d.id]={...v};setUI(d.id,v)});drawNav(state)},
   e=>{clearTimeout(t);dbs.textContent='Could not load saved decisions.'});
- const save=async(id,patch)=>{const s=document.getElementById('s-'+id);s.textContent='Saving…';
+ const save=async(id,patch)=>{const cur=state[id]||{};if(Object.keys(patch).every(k=>(cur[k]||'')===patch[k]))return;
+  const s=document.getElementById('s-'+id);s.textContent='Saving…';
   const v={choice:'',comment:'',...(state[id]||{}),...patch,updatedAt:Date.now()};
-  try{await db.doc('decisions/'+id).set(v);state[id]=v;s.textContent='Saved '+new Date(v.updatedAt).toLocaleString();drawNav(state)}catch(e){s.textContent='Save failed: '+(e&&e.message||e)}};
+  try{await db.doc('decisions/'+id).set(v);state[id]=v;s.textContent='Saved '+new Date(v.updatedAt).toLocaleString()}catch(e){s.textContent='Save failed: '+(e&&e.message||e)}};
  document.querySelectorAll('.vote').forEach(box=>{const id=box.dataset.id;
   box.querySelectorAll('.opts button').forEach(b=>b.addEventListener('click',()=>{const cur=state[id]&&state[id].choice;save(id,{choice:cur===b.dataset.o?'':b.dataset.o})}));
   const ta=box.querySelector('textarea');let tm;ta.addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(()=>save(id,{comment:ta.value}),800)});
-  ta.addEventListener('blur',()=>{clearTimeout(tm);if((state[id]&&state[id].comment||'')!==ta.value)save(id,{comment:ta.value})})});
+  ta.addEventListener('blur',()=>{clearTimeout(tm);save(id,{comment:ta.value})})});
 })();
 }
 </script>

@@ -24,12 +24,11 @@ import re
 import shutil
 import sys
 from pathlib import Path
+from string import Template
 from typing import Any
 
 TEMPLATE = Path(__file__).with_name("page_template.html")
 ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-BEFORE_CAPTION = "Before (main)"
-AFTER_CAPTION = "After"
 
 
 class SpecError(ValueError):
@@ -72,8 +71,6 @@ class ImageStore:
         if not src.is_absolute():
             src = self.spec_dir / src
         src = src.resolve()
-        if not src.is_file():
-            raise SpecError(f"{where}: image not found: {src}")
         if src in self.by_source:
             return self.by_source[src]
         stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", src.stem) or "img"
@@ -82,9 +79,12 @@ class ImageStore:
         while name in self.taken:
             name = f"{stem}_{n}{src.suffix.lower()}"
             n += 1
+        try:
+            shutil.copyfile(src, self.img_dir / name)
+        except FileNotFoundError:
+            raise SpecError(f"{where}: image not found: {src}") from None
         self.taken.add(name)
         self.by_source[src] = name
-        shutil.copyfile(src, self.img_dir / name)
         return name
 
 
@@ -105,9 +105,9 @@ def render_pair(pair: dict[str, Any], where: str, store: ImageStore) -> str:
     note = paragraphs(str(pair.get("note", "")))
     tabs = (
         '<div class="tabs">'
-        f'<button type="button" data-s="b" aria-pressed="true">{BEFORE_CAPTION}'
+        '<button type="button" data-s="before" aria-pressed="true">Before (main)'
         "</button>"
-        f'<button type="button" data-s="a" aria-pressed="false">{AFTER_CAPTION}'
+        '<button type="button" data-s="after" aria-pressed="false">After'
         "</button>"
         '<button type="button" data-s="both" aria-pressed="false">Side by side'
         "</button>"
@@ -116,12 +116,12 @@ def render_pair(pair: dict[str, Any], where: str, store: ImageStore) -> str:
     stage = (
         '<div class="stage" tabindex="0" role="button"'
         ' aria-label="Flip between before and after">'
-        f"{figure(before, BEFORE_CAPTION, heading)}"
-        f"{figure(after, AFTER_CAPTION, heading)}</div>"
+        f"{figure(before, 'Before (main)', heading)}"
+        f"{figure(after, 'After', heading)}</div>"
     )
     return (
         f'<div class="pair"><h3>{inline(heading)}</h3>{note}'
-        f'<div class="flip" data-side="b">{tabs}{stage}</div></div>'
+        f'<div class="flip" data-side="before">{tabs}{stage}</div></div>'
     )
 
 
@@ -143,16 +143,23 @@ def render_options(options: list[dict[str, Any]], where: str) -> str:
     return f'<div class="opts">{"".join(cards)}</div>'
 
 
-def render_decision(d: dict[str, Any], i: int, store: ImageStore) -> str:
+def decision_id(d: object, i: int) -> str:
     where = f"decision {i}"
+    if not isinstance(d, dict):
+        raise SpecError(f"{where}: must be a JSON object")
     did = str(require(d, "id", where))
     if not ID_RE.match(did):
         raise SpecError(f"{where}: id '{did}' must match {ID_RE.pattern}")
+    return did
+
+
+def render_decision(d: dict[str, Any], did: str, store: ImageStore) -> str:
     where = f"decision '{did}'"
     options = d.get("options") or []
-    label = str(d.get("label") or ("" if options else "Settled"))
+    settled = not options
+    label = str(d.get("label") or ("Settled" if settled else ""))
+    num = inline(label)
     nav_label = label or did
-    num = "" if not options and label == "Settled" else inline(label)
     vote = (
         f'<div class="vote" data-id="{did}">'
         f"{render_options(options, where) if options else ''}"
@@ -161,7 +168,9 @@ def render_decision(d: dict[str, Any], i: int, store: ImageStore) -> str:
         f'<div class="status" id="s-{did}"></div></div>'
     )
     look = str(d.get("look", "")).strip()
-    look_html = f'<p class="look"><b>What to look at:</b> {inline(look)}</p>'
+    look_html = (
+        f'<p class="look"><b>What to look at:</b> {inline(look)}</p>' if look else ""
+    )
     pairs = d.get("pairs") or []
     body = "".join(
         render_pair(p, f"{where} pair {k}", store) for k, p in enumerate(pairs, 1)
@@ -171,16 +180,18 @@ def render_decision(d: dict[str, Any], i: int, store: ImageStore) -> str:
         f'<div class="num">{num}</div><div>'
         f"<h2>{inline(str(require(d, 'title', where)))}</h2>"
         f"{paragraphs(str(d.get('context', '')))}{vote}"
-        f"{look_html if look else ''}{body}</div></section>"
+        f"{look_html}{body}</div></section>"
     )
 
 
-def build(spec: dict[str, Any], spec_dir: Path, out_dir: Path) -> list[Path]:
+def build(spec: object, spec_dir: Path, out_dir: Path) -> list[Path]:
+    if not isinstance(spec, dict):
+        raise SpecError("spec: top level must be a JSON object")
     title = str(require(spec, "title", "spec"))
     decisions = require(spec, "decisions", "spec")
     if not isinstance(decisions, list) or not decisions:
         raise SpecError("spec: 'decisions' must be a non-empty list")
-    ids = [str(d.get("id")) for d in decisions]
+    ids = [decision_id(d, i) for i, d in enumerate(decisions, 1)]
     dupes = sorted({x for x in ids if ids.count(x) > 1})
     if dupes:
         raise SpecError(f"spec: duplicate decision ids {dupes}")
@@ -189,7 +200,7 @@ def build(spec: dict[str, Any], spec_dir: Path, out_dir: Path) -> list[Path]:
     img_dir.mkdir(parents=True, exist_ok=True)
     store = ImageStore(spec_dir, img_dir)
     sections = "\n".join(
-        render_decision(d, i, store) for i, d in enumerate(decisions, 1)
+        render_decision(d, did, store) for d, did in zip(decisions, ids, strict=True)
     )
     description = spec.get("description") or (
         f"{title}: maintainer decision page with whole before and after map "
@@ -201,11 +212,9 @@ def build(spec: dict[str, Any], spec_dir: Path, out_dir: Path) -> list[Path]:
         "INTRO": paragraphs(str(spec.get("intro", "")), "lead"),
         "SECTIONS": sections,
     }
-    page = re.sub(
-        r"\{\{([A-Z]+)\}\}", lambda m: slots[m.group(1)], TEMPLATE.read_text()
-    )
+    page = Template(TEMPLATE.read_text(encoding="utf-8")).substitute(slots)
     index = out_dir / "index.html"
-    index.write_text(page)
+    index.write_text(page, encoding="utf-8")
     return [index, *(img_dir / n for n in sorted(store.taken))]
 
 
@@ -217,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     spec_path = args.spec.expanduser().resolve()
     out_dir = args.out_dir.expanduser().resolve()
     try:
-        spec = json.loads(spec_path.read_text())
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
         files = build(spec, spec_path.parent, out_dir)
     except (OSError, json.JSONDecodeError, SpecError) as exc:
         print(f"error: {exc}", file=sys.stderr)
