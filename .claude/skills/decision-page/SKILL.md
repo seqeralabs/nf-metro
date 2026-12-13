@@ -79,10 +79,18 @@ lists them in: tabs, the click order and "Side by side" alike, with the first
 option's view shown by default. A main view goes last (main that equals an
 option takes that option's place). A settled entry keeps its spec order.
 
-On the page a pair's tabs are its views, then "Side by side"; clicking the
-map steps through them. "Show on all maps" on an option card, or choosing
-the option, switches every map in the decision to it; the chosen option's
-tab is marked.
+Each decision reads top to bottom: question, `what`, `context`, `look`, the
+maps, then the ruling box (option cards, `why`, comment). The maps use the
+shared comparison viewer (`scripts/compare_viewer.py`, also behind the CI
+render-diff page): one tab per view, then "Side by side" and "Difference"
+(a blend of the first view against the last other one shown, black where
+they match). Every view of a map is drawn at one scale, top-left aligned, so
+a flip shows only what really moved; "Fit", "2×" and "4×" (or Ctrl/⌘ +
+scroll) zoom every view together. Clicking the map or pressing Space steps
+through the views. "Show on all maps" on an option card, or choosing the
+option, switches every map in the decision to it; the chosen option's tab is
+marked. A view with `image: null` fills the map's space with a striped "No
+render: this map fails to draw" panel.
 
 All text is HTML-escaped. Inside it, `` `code` `` and `**bold**` are the only
 markup; blank lines split paragraphs. Relative image paths resolve against
@@ -99,7 +107,8 @@ python .claude/skills/decision-page/scripts/build_decision_page.py \
   ~/nf-metro-scratch/<N>/page-src/spec.json ~/nf-metro-scratch/<N>/page
 ```
 
-Use a fresh `out_dir` for each build, so no stale image is left in `img/`. It
+`out_dir` must be new or empty (the build refuses otherwise, so no stale
+image is left in `img/`), and a failed build leaves nothing behind. It
 writes `index.html` plus `img/` (each render copied once, unique names) and
 prints a JSON listing: `title`, `out_dir`, and `files`, which is the
 `publish_files` argument as is: `{"as": <served path>, "path": <absolute
@@ -108,8 +117,9 @@ with a message on an unreadable spec, bad JSON, a spec or decision that is not
 an object, a missing field, an empty `what` or `intro`, a duplicate or unsafe
 id, a duplicate option label, a recommendation without `why.reasons`, a view
 naming an option the decision does not have, a pair with fewer than two views,
-or a missing image. Open `index.html` locally to check it: the status line
-reads "Saving is unavailable in this view" because there is no database there.
+or a missing image. Open `index.html` locally to check it: a red banner says answers are not
+being saved for Claude, because there is no database there. Choices still
+work and are kept in that browser.
 
 ## Step 3: Publish
 
@@ -131,6 +141,11 @@ Give the user the link in one line, with the number of decisions and what
 you need back. Do not paste the questions into chat as well.
 
 ## Step 4: Read the answers
+
+The page keeps every answer in the browser as well. When the database is
+unreachable it says so in a red banner, and it sends answers it held back
+once a connection loads; a failed save shows in red with a Retry button. The
+nav counts decisions made and marks one with only a comment "question".
 
 `db_list` on the artifact, collection `decisions`. One document per decision
 id: `{choice, comment, updatedAt}`. `choice` is the chosen option's label, or

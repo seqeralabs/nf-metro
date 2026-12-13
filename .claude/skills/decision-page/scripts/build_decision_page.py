@@ -23,6 +23,7 @@ import json
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from string import Template
 from typing import Any
@@ -34,6 +35,12 @@ if sys.version_info < (3, 10):
     )
 
 TEMPLATE = Path(__file__).with_name("page_template.html")
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
+
+from compare_viewer import CSS as VIEWER_CSS  # noqa: E402
+from compare_viewer import JS as VIEWER_JS  # noqa: E402
+from compare_viewer import View, image_size, viewer  # noqa: E402
+
 ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
@@ -77,6 +84,7 @@ class ImageStore:
         self.spec_dir = spec_dir
         self.img_dir = img_dir
         self.by_source: dict[Path, str] = {}
+        self.sizes: dict[str, tuple[float, float] | None] = {}
         self.taken: set[str] = set()
 
     def add(self, ref: str, where: str) -> str:
@@ -98,6 +106,7 @@ class ImageStore:
             raise SpecError(f"{where}: image not found: {src}") from None
         self.taken.add(name)
         self.by_source[src] = name
+        self.sizes[name] = image_size(src)
         return name
 
 
@@ -153,17 +162,6 @@ def resolve_view(
     return f"o:{label}", inline(label) + option_tags(opt), caption
 
 
-def figure(name: str | None, key: str, caption: str, note: str, heading: str) -> str:
-    extra = f" <span>{inline(note)}</span>" if note else ""
-    cap = f"<figcaption>{attr(caption)}{extra}</figcaption>"
-    if name is None:
-        body = '<div class="none">No render: aborts</div>'
-    else:
-        alt = attr(f"{heading}: {caption}")
-        body = f'<img loading="lazy" src="img/{attr(name)}" alt="{alt}">'
-    return f'<figure data-v="{attr(key)}">{body}{cap}</figure>'
-
-
 def render_pair(
     pair: object, where: str, store: ImageStore, options: dict[str, dict[str, Any]]
 ) -> tuple[str, set[str]]:
@@ -182,36 +180,34 @@ def render_pair(
         if any(key == r[2] for r in resolved):
             raise SpecError(f"{vwhere}: a second view of '{caption}'")
         resolved.append((rank.get(key, len(options)), k, key, tab, caption, view))
-    tabs, figs, keys = [], [], []
+    views_out, keys = [], []
     for _, k, key, tab, caption, view in sorted(resolved, key=lambda r: r[:2]):
         vwhere = f"{where} view {k}"
         keys.append(key)
         ref = require(view, "image", vwhere)
-        name = None if ref is None else store.add(str(ref), vwhere)
         note = str(view.get("note", ""))
-        tabs.append(
-            f'<button type="button" data-v="{attr(key)}" aria-pressed="false">'
-            f"{tab}</button>"
+        cap = attr(caption) + (f" <span>{inline(note)}</span>" if note else "")
+        if ref is None:
+            body, size = None, None
+        else:
+            name = store.add(str(ref), vwhere)
+            alt = attr(f"{heading}: {caption}")
+            body = f'<img loading="lazy" src="img/{attr(name)}" alt="{alt}">'
+            size = store.sizes[name]
+        views_out.append(
+            View(key, tab, cap, body, size, "No render: this map fails to draw")
         )
-        figs.append(figure(name, key, caption, note, heading))
-    tabs_html = (
-        f'<div class="tabs">{"".join(tabs)}'
-        '<button type="button" data-v="both" aria-pressed="false">Side by side'
-        '</button><span class="hint">Click the map to see the next one</span></div>'
-    )
-    stage = (
-        '<div class="stage" tabindex="0" role="button"'
-        f' aria-label="Show the next view">{"".join(figs)}</div>'
-    )
     markup = (
         f'<div class="pair"><h3>{inline(heading)}</h3>'
         f"{paragraphs(str(pair.get('note', '')))}"
-        f'<div class="flip">{tabs_html}{stage}</div></div>'
+        f"{viewer(views_out, label=heading)}</div>"
     )
     return markup, {key[2:] for key in keys if key.startswith("o:")}
 
 
-def render_options(options: dict[str, dict[str, Any]], shown: set[str]) -> str:
+def render_options(
+    options: dict[str, dict[str, Any]], shown: set[str], did: str
+) -> str:
     cards = []
     for label, opt in options.items():
         show = (
@@ -221,11 +217,15 @@ def render_options(options: dict[str, dict[str, Any]], shown: set[str]) -> str:
             else ""
         )
         cards.append(
-            f'<div class="opt"><button type="button" aria-pressed="false"'
-            f' data-o="{attr(label)}">{inline(label)}{option_tags(opt)}</button>'
+            f'<div class="opt"><button type="button" role="radio"'
+            f' aria-checked="false" data-o="{attr(label)}">'
+            f"{inline(label)}{option_tags(opt)}</button>"
             f"{paragraphs(str(opt['means']))}{show}</div>"
         )
-    return f'<div class="opts">{"".join(cards)}</div>'
+    return (
+        f'<div class="opts" role="radiogroup" aria-labelledby="v-{did}">'
+        f"{''.join(cards)}</div>"
+    )
 
 
 def render_why(why: object, options: dict[str, dict[str, Any]], where: str) -> str:
@@ -274,9 +274,14 @@ def render_decision(d: dict[str, Any], did: str, store: ImageStore) -> str:
     options = parse_options(d.get("options") or [], where)
     why_html = render_why(d.get("why"), options, where)
     settled = not options
+    title = require_text(d, "title", where)
     label = str(d.get("label") or ("Settled" if settled else ""))
     num = inline(label)
-    nav_label = label or did
+    nav_label = (
+        f"Settled: {title[:40].rstrip()}{'…' if len(title) > 40 else ''}"
+        if settled and not d.get("label")
+        else label or did
+    )
     what = require_text(d, "what", where)
     shown: set[str] = set()
     bodies = []
@@ -284,12 +289,14 @@ def render_decision(d: dict[str, Any], did: str, store: ImageStore) -> str:
         markup, labels = render_pair(pair, f"{where} pair {k}", store, options)
         bodies.append(markup)
         shown |= labels
+    opts_html = render_options(options, shown, did) if options else ""
     vote = (
-        f'<div class="vote">'
-        f"{render_options(options, shown) if options else ''}{why_html}"
-        f'<label for="c-{did}">Comment for Claude (optional)</label>'
+        f'<div class="vote"><h3 id="v-{did}">Your ruling</h3>'
+        f"{opts_html}{why_html}"
+        f'<label for="c-{did}">Comment for Claude (optional; a comment with no'
+        " choice reads as a question)</label>"
         f'<textarea id="c-{did}" placeholder="Optional"></textarea>'
-        f'<div class="status" id="s-{did}"></div></div>'
+        f'<div class="status" id="s-{did}" role="status"></div></div>'
     )
     look = str(d.get("look", "")).strip()
     look_html = (
@@ -299,10 +306,10 @@ def render_decision(d: dict[str, Any], did: str, store: ImageStore) -> str:
     return (
         f'<section id="dec-{did}" data-id="{did}" data-label="{attr(nav_label)}">'
         f'<div class="num">{num}</div><div>'
-        f"<h2>{inline(str(require(d, 'title', where)))}</h2>"
+        f"<h2>{inline(title)}</h2>"
         f'<p class="what">{inline(what)}</p>'
-        f"{paragraphs(str(d.get('context', '')))}{vote}"
-        f"{look_html}{body}</div></section>"
+        f"{paragraphs(str(d.get('context', '')))}"
+        f"{look_html}{body}{vote}</div></section>"
     )
 
 
@@ -319,7 +326,7 @@ def build(spec: object, spec_dir: Path, out_dir: Path) -> list[Path]:
         raise SpecError(f"spec: duplicate decision ids {dupes}")
 
     img_dir = out_dir / "img"
-    img_dir.mkdir(parents=True, exist_ok=True)
+    img_dir.mkdir(parents=True)
     store = ImageStore(spec_dir, img_dir)
     sections = "\n".join(
         render_decision(d, did, store) for d, did in zip(decisions, ids, strict=True)
@@ -333,6 +340,8 @@ def build(spec: object, spec_dir: Path, out_dir: Path) -> list[Path]:
         "DESCRIPTION": attr(str(description)),
         "INTRO": paragraphs(require_text(spec, "intro", "spec"), "lead"),
         "SECTIONS": sections,
+        "VIEWER_CSS": VIEWER_CSS,
+        "VIEWER_JS": VIEWER_JS,
     }
     page = Template(TEMPLATE.read_text(encoding="utf-8")).substitute(slots)
     index = out_dir / "index.html"
@@ -347,12 +356,25 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     spec_path = args.spec.expanduser().resolve()
     out_dir = args.out_dir.expanduser().resolve()
+    if out_dir.exists() and any(out_dir.iterdir()):
+        print(
+            f"error: {out_dir} is not empty; build into a new directory",
+            file=sys.stderr,
+        )
+        return 1
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=".decision-page-", dir=out_dir.parent))
     try:
         spec = json.loads(spec_path.read_text(encoding="utf-8"))
-        files = build(spec, spec_path.parent, out_dir)
+        built = build(spec, spec_path.parent, stage)
+        if out_dir.exists():
+            out_dir.rmdir()
+        stage.rename(out_dir)
     except (OSError, json.JSONDecodeError, SpecError) as exc:
+        shutil.rmtree(stage, ignore_errors=True)
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    files = [out_dir / f.relative_to(stage) for f in built]
     listing = {
         "title": spec["title"],
         "out_dir": str(out_dir),

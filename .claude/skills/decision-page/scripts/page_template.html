@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Archivo:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#eee);--mute:light-dark(#666,#999);--red:#e4002b;--line:light-dark(#ddd,#333);--card:light-dark(#f6f6f6,#181818)}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#eee);--mute:light-dark(#595959,#a6a6a6);--red:#e4002b;--red-ink:light-dark(#c4001f,#ff6b80);--line:light-dark(#ddd,#333);--card:light-dark(#f6f6f6,#181818)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
@@ -21,41 +21,35 @@ nav{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 8px}
 nav a{color:var(--ink);text-decoration:none;border:2px solid var(--ink);padding:8px 14px;font-weight:600;min-height:44px;display:inline-flex;align-items:center}
 nav a:hover,nav a:focus-visible{background:var(--red);border-color:var(--red);color:#fff}
 section{display:grid;grid-template-columns:minmax(0,180px) minmax(0,1fr);gap:0 24px;border-top:3px solid var(--ink);padding-top:20px;margin-top:48px}
-.num{font-family:Archivo;font-stretch:112%;font-weight:800;font-size:clamp(36px,6vw,64px);line-height:.9;color:var(--red);overflow-wrap:anywhere}
+.num{font-family:Archivo;font-stretch:112%;font-weight:800;font-size:clamp(36px,6vw,64px);line-height:.9;color:var(--red-ink);overflow-wrap:anywhere}
 h2{font-size:clamp(24px,3.5vw,34px);margin-bottom:10px}
 .what{font-size:19px;font-weight:600;max-width:70ch;border-left:6px solid var(--red);padding-left:12px;margin:0 0 12px}
 p,li{max-width:75ch}
 .pair{margin:22px 0 0;border-top:1px solid var(--line);padding-top:12px}
 .pair h3{margin:0 0 4px;font-size:17px}
 .pair p{margin:0 0 10px;color:var(--mute)}
-.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
-.tabs button{font:600 14px Archivo,sans-serif;min-height:40px;padding:6px 12px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
-.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-.tabs button:focus-visible,.stage:focus-visible{outline:3px solid var(--red);outline-offset:2px}
-.hint{font-size:13px;color:var(--mute);align-self:center}
-.stage{display:grid;cursor:pointer}
-.stage figure{grid-area:1/1;visibility:hidden}
-.stage figure.on{visibility:visible}
-.flip.both .stage{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;cursor:default}
-.flip.both .stage figure{grid-area:auto;visibility:visible}
-.tabs small{font-weight:400}
-.tabs button.chosen{border-color:var(--red);box-shadow:inset 0 -4px 0 var(--red)}
-.tabs button.chosen::after{content:"chosen";margin-left:8px;font-size:11px;background:var(--red);color:#fff;padding:1px 6px}
-figure{margin:0;background:var(--card);padding:8px}
-figure img{width:100%;height:auto;display:block;background:#fff}
-figcaption{font-size:14px;font-weight:600;margin-top:6px;color:var(--ink)}
-figcaption span{font-weight:400;color:var(--mute)}
-.none{display:flex;align-items:center;justify-content:center;min-height:120px;color:var(--red);font-weight:600}
-.vote{margin:14px 0 4px;padding:14px;border:2px solid var(--ink);background:var(--card)}
+.cv{--cv-ink:var(--ink);--cv-bg:var(--bg);--cv-card:var(--card);--cv-mute:var(--mute);--cv-accent:var(--red);--cv-warn:var(--red-ink)}
+.cv-media img{background:#fff}
+.cv-bar button small{font-weight:400}
+.cv-bar button.chosen{border-color:var(--red);box-shadow:inset 0 -4px 0 var(--red)}
+.cv-bar button.chosen::after{content:"chosen";margin-left:8px;font-size:11px;background:var(--red);color:#fff;padding:1px 6px}
+$VIEWER_CSS
+.vote{margin:28px 0 4px;padding:14px;border:2px solid var(--ink);background:var(--card)}
 .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-bottom:12px}
 .opt p{margin:6px 0 0;font-size:15px}.opt button{width:100%;text-align:left}.opts small{font-weight:400}.look{margin-top:16px}
 .opts button{font:600 15px Archivo,sans-serif;min-height:44px;padding:8px 14px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
-.opts button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
+.vote h3{margin:0 0 10px;font-size:19px}
+.opts button[aria-checked=true]{background:var(--red);border-color:var(--red);color:#fff}
 .opt .show{width:auto;min-height:34px;margin-top:8px;padding:4px 10px;font-size:13px;border-width:1px}
 .why{border-left:6px solid var(--red);padding:2px 0 2px 14px;margin:0 0 14px}.why h4{margin:0 0 6px;font-size:17px}.why ul{margin:0 0 8px;padding-left:20px}.why li{margin:0 0 4px}.why p{margin:6px 0 0}
 .opts button:focus-visible,textarea:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 textarea{width:100%;min-height:80px;font:16px/1.4 Archivo,sans-serif;padding:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
-.status{font-size:13px;color:var(--mute);margin-top:6px}
+.status{font-size:14px;color:var(--mute);margin-top:6px}
+.status.bad{color:var(--red-ink);font-weight:700}
+.status button{font:600 14px Archivo,sans-serif;margin-left:8px;padding:2px 10px;min-height:32px;border:2px solid currentColor;background:var(--bg);color:inherit;cursor:pointer}
+.banner{border:3px solid var(--red-ink);color:var(--red-ink);background:var(--card);padding:10px 14px;font-weight:700;margin:8px 0}
+.banner[hidden]{display:none}
+.progress{font-weight:700;margin:16px 0 0}
 .badge{display:inline-block;margin-left:6px;font-size:13px;padding:2px 8px;border:1px solid var(--ink)}
 .badge.on{background:var(--ink);color:var(--bg)}
 @media(max-width:700px){section{grid-template-columns:minmax(0,1fr)}.num{margin-bottom:8px}}
@@ -65,51 +59,70 @@ textarea{width:100%;min-height:80px;font:16px/1.4 Archivo,sans-serif;padding:8px
 <main>
 <h1>$TITLE</h1>
 $INTRO
-<nav id="nav"></nav><p class="status" id="dbs">Connecting to saved decisions…</p>
+<p class="progress" id="progress"></p><nav id="nav"></nav><p class="status" id="dbs" role="status">Connecting to saved decisions…</p>
+<div class="banner" id="banner" role="alert" hidden></div>
 <div id="sections">
 $SECTIONS
 </div>
 </main>
 <script>
+$VIEWER_JS
+</script>
+<script>
 {
 const secs=[...document.querySelectorAll('#sections > section')];
+const byId=id=>secs.find(s=>s.dataset.id===id);
+const voted=secs.filter(s=>s.querySelector('.opts'));
 const nav=document.getElementById('nav'),dbs=document.getElementById('dbs');
-const state={};
+const banner=document.getElementById('banner'),progress=document.getElementById('progress');
+const CV=window.CompareViewer;
+const state={},chain={};
+const LS='decision-page:'+location.pathname+':';
+const local={
+ get:id=>{try{return JSON.parse(localStorage.getItem(LS+id))}catch(e){return null}},
+ set:(id,v)=>{try{localStorage.setItem(LS+id,JSON.stringify(v))}catch(e){}}};
+const when=t=>new Date(t).toLocaleString();
+const warn=text=>{banner.textContent=text;banner.hidden=!text};
 
-const keys=f=>[...f.querySelectorAll('.stage figure')].map(x=>x.dataset.v);
-const setView=(f,v)=>{f.dataset.view=v;f.classList.toggle('both',v==='both');
- f.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));
- f.querySelectorAll('.stage figure').forEach(x=>x.classList.toggle('on',x.dataset.v===v))};
-document.querySelectorAll('.flip').forEach(f=>{
- f.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>setView(f,b.dataset.v)));
- const step=()=>{if(f.dataset.view==='both')return;const k=keys(f);setView(f,k[(k.indexOf(f.dataset.view)+1)%k.length])};
- const st=f.querySelector('.stage');st.addEventListener('click',step);
- st.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();step()}});
- setView(f,keys(f)[0])});
-const showAll=(sec,v)=>sec.querySelectorAll('.flip').forEach(f=>{if(keys(f).includes(v))setView(f,v)});
-
-const drawNav=()=>{nav.replaceChildren(...secs.map(s=>{
- const a=document.createElement('a');a.href='#'+s.id;a.textContent=s.dataset.label;
- if(s.querySelector('.opts')){const on=!!(state[s.dataset.id]||{}).choice;const b=document.createElement('span');
-  b.className='badge'+(on?' on':'');b.textContent=on?'decided':'open';a.append(b)}
- return a}))};
+const drawNav=()=>{
+ let n=0;
+ nav.replaceChildren(...secs.map(s=>{
+  const a=document.createElement('a');a.href='#'+s.id;a.textContent=s.dataset.label;
+  if(s.querySelector('.opts')){const v=state[s.dataset.id]||{};const b=document.createElement('span');
+   const word=v.choice?'decided':(v.comment||'').trim()?'question':'open';if(v.choice)n++;
+   b.className='badge'+(v.choice?' on':'');b.textContent=word;a.append(b)}
+  return a}));
+ progress.textContent=voted.length?n+' of '+voted.length+' decided':''};
 const markChoice=sec=>{const c=(state[sec.dataset.id]||{}).choice||'';
- sec.querySelectorAll('.opts button[data-o]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.o===c)));
- sec.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('chosen',!!c&&b.dataset.v==='o:'+c))};
-const setUI=(id,v)=>{const sec=secs.find(s=>s.dataset.id===id);if(!sec)return;state[id]={...v};markChoice(sec);
- const ta=sec.querySelector('textarea');if(document.activeElement!==ta&&typeof v.comment==='string')ta.value=v.comment;
- sec.querySelector('.status').textContent=v.updatedAt?'Saved '+new Date(v.updatedAt).toLocaleString():''};
+ sec.querySelectorAll('.opts [role=radio]').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.o===c)));
+ sec.querySelectorAll('.cv-views [role=radio]').forEach(b=>b.classList.toggle('chosen',!!c&&b.dataset.v==='o:'+c));
+ const g=sec.querySelector('.opts');if(g&&g.syncRadios)g.syncRadios()};
+const status=(sec,text,bad,retry)=>{const s=sec.querySelector('.status');s.textContent=text;s.classList.toggle('bad',!!bad);
+ if(retry){const b=document.createElement('button');b.type='button';b.textContent='Retry';b.addEventListener('click',retry);s.append(b)}};
+const setUI=(sec,v)=>{const id=sec.dataset.id;const {unsaved,...doc}=v;state[id]=doc;markChoice(sec);
+ const ta=sec.querySelector('textarea');if(document.activeElement!==ta&&typeof doc.comment==='string')ta.value=doc.comment;
+ if(doc.updatedAt)status(sec,unsaved?'Kept in this browser only (not yet saved for Claude)':'Saved '+when(doc.updatedAt),!!unsaved)};
+const showAll=(sec,key)=>sec.querySelectorAll('.cv').forEach(cv=>CV.setView(cv,key));
 
-const dbp=(async()=>{try{return typeof claude!=='undefined'&&claude.use?await claude.use('db'):null}catch(e){return null}})();
-const save=async(sec,patch)=>{const id=sec.dataset.id,cur=state[id]||{};
+let db=null,ready;
+const loaded=new Promise(r=>{ready=r});
+const write=sec=>{const id=sec.dataset.id;
+ chain[id]=(chain[id]||Promise.resolve()).then(async()=>{
+  if(!await loaded){status(sec,'Kept in this browser only: not saved for Claude.',true);return}
+  const v=state[id];status(sec,'Saving…');
+  try{await db.doc('decisions/'+id).set(v);
+   if(state[id]===v){local.set(id,v);status(sec,'Saved '+when(v.updatedAt))}}
+  catch(e){status(sec,'Save failed: '+(e&&e.message||e),true,()=>write(sec))}});
+ return chain[id]};
+const save=(sec,patch)=>{const id=sec.dataset.id,cur=state[id]||{};
  if(Object.keys(patch).every(k=>(cur[k]||'')===patch[k]))return;
- const v={choice:'',comment:'',...cur,...patch,updatedAt:Date.now()};state[id]=v;markChoice(sec);drawNav();
- const s=sec.querySelector('.status');const db=await dbp;
- if(!db){s.textContent='Not saved: saving is unavailable in this view.';return}
- s.textContent='Saving…';
- try{await db.doc('decisions/'+id).set(v);s.textContent='Saved '+new Date(v.updatedAt).toLocaleString()}catch(e){s.textContent='Save failed: '+(e&&e.message||e)}};
+ const v={choice:'',comment:'',...cur,...patch,updatedAt:Date.now()};
+ setUI(sec,v);local.set(id,{...v,unsaved:true});drawNav();write(sec)};
+
+secs.forEach(sec=>{const v=local.get(sec.dataset.id);if(v)setUI(sec,v)});
 secs.forEach(sec=>{
- sec.querySelectorAll('.opts button[data-o]').forEach(b=>b.addEventListener('click',()=>{
+ const g=sec.querySelector('.opts');if(g)g.syncRadios=CV.radios(g);
+ sec.querySelectorAll('.opts [role=radio]').forEach(b=>b.addEventListener('click',()=>{
   const next=(state[sec.dataset.id]||{}).choice===b.dataset.o?'':b.dataset.o;
   if(next)showAll(sec,'o:'+next);save(sec,{choice:next})}));
  sec.querySelectorAll('.opts button[data-show]').forEach(b=>b.addEventListener('click',()=>showAll(sec,'o:'+b.dataset.show)));
@@ -118,12 +131,22 @@ secs.forEach(sec=>{
  ta.addEventListener('blur',()=>{clearTimeout(tm);save(sec,{comment:ta.value})})});
 drawNav();
 
-dbp.then(db=>{
- if(!db){dbs.textContent='Saving is unavailable in this view.';return}
- const t=setTimeout(()=>{dbs.textContent='Still connecting…'},10000);
- db.collection('decisions').onSnapshot(q=>{clearTimeout(t);dbs.textContent='Decisions save automatically; Claude reads them.';
-  q.docs.forEach(d=>setUI(d.id,d.data()));drawNav()},
-  e=>{clearTimeout(t);dbs.textContent='Could not load saved decisions.'})});
+const offline=(line,why)=>{dbs.textContent=line;warn(why+' Your answers are kept in this browser only; Claude cannot see them yet.');ready(false)};
+const slow=setTimeout(()=>{dbs.textContent='Still connecting to saved decisions…';
+ warn('Not connected yet. Answers are kept in this browser and sent once the connection comes back.')},10000);
+(async()=>{
+ try{db=typeof claude!=='undefined'&&claude.use?await claude.use('db'):null}catch(e){db=null}
+ if(!db){clearTimeout(slow);offline('Saving is unavailable in this view.','Answers are NOT being saved for Claude.');return}
+ let first=true;
+ db.collection('decisions').onSnapshot(q=>{
+  clearTimeout(slow);warn('');dbs.textContent='Decisions save automatically; Claude reads them.';
+  q.docs.forEach(d=>{const sec=byId(d.id);if(!sec)return;const v=d.data();const cur=state[d.id];
+   if(!cur||(v.updatedAt||0)>=(cur.updatedAt||0)){setUI(sec,v);local.set(d.id,v)}});
+  drawNav();
+  if(first){first=false;ready(true);
+   secs.forEach(sec=>{const l=local.get(sec.dataset.id);if(l&&l.unsaved)write(sec)})}},
+  e=>{clearTimeout(slow);offline('Could not load saved decisions.','Could not reach the saved decisions.')});
+})();
 }
 </script>
 </body>

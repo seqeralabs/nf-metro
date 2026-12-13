@@ -28,11 +28,13 @@ import re
 import sys
 from collections import defaultdict
 from datetime import datetime, timezone
-from html import escape
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
 
+from compare_viewer import CSS as VIEWER_CSS  # noqa: E402
+from compare_viewer import JS as VIEWER_JS  # noqa: E402
+from compare_viewer import View, svg_size, viewer  # noqa: E402
 from layout_metrics import (  # noqa: E402
     METRICS,
     delta_direction,
@@ -163,61 +165,16 @@ HTML_TEMPLATE = """\
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }}
-  .comparison {{
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0;
+  .diff-entry .cv {{ padding: 0.75rem 1rem 1rem; }}
+  .cv {{
+    --cv-ink: var(--text);
+    --cv-bg: var(--bg);
+    --cv-card: var(--bg);
+    --cv-mute: var(--muted);
+    --cv-accent: var(--accent);
+    --cv-warn: light-dark(#b3261e, #f38ba8);
   }}
-  .side {{
-    padding: 1rem;
-    overflow-x: auto;
-  }}
-  .side:first-child {{
-    border-right: 1px solid var(--border);
-  }}
-  .side h4 {{
-    font-size: 0.85rem;
-    color: var(--muted);
-    margin-bottom: 0.5rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }}
-  .svg-wrapper {{ overflow-x: auto; }}
-  .svg-wrapper svg, .side img, .side-only img {{
-    max-width: 100%;
-    height: auto;
-    display: block;
-    border-radius: 4px;
-  }}
-  .side-only {{
-    padding: 1rem;
-  }}
-  .empty {{
-    color: var(--muted);
-    font-style: italic;
-    padding: 2rem;
-    text-align: center;
-  }}
-  .toggle-bar {{
-    display: flex;
-    gap: 0.5rem;
-    padding: 0.5rem 1rem;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }}
-  .toggle-bar button {{
-    background: var(--border);
-    color: var(--text);
-    border: none;
-    padding: 0.3rem 0.8rem;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 0.8rem;
-  }}
-  .toggle-bar button.active {{
-    background: var(--accent);
-    color: var(--bg);
-  }}
+{viewer_css}
   .intro {{
     margin-bottom: 2rem;
     padding: 1rem 1.5rem;
@@ -314,8 +271,10 @@ This page is automatically generated for every pull request and shows
 Use it to check that code changes produce the intended visual result
 without unexpected side-effects on other diagrams. Each entry shows
 the <strong>base</strong> (main) render on the left and the
-<strong>PR</strong> render on the right. Use the toggle buttons to
-switch between side-by-side, base-only, and PR-only views.
+<strong>PR</strong> render beside it. Use the buttons above each map to
+flip between them in place (click the map to flip), or to see a difference
+blend where only what changed lights up. Every view is drawn at one scale,
+and the zoom buttons (or Ctrl/&#8984; + scroll) enlarge both together.
 </p>
 <p><strong>What to look for:</strong></p>
 <ul>
@@ -352,31 +311,7 @@ switch between side-by-side, base-only, and PR-only views.
     apply();
   }});
 }})();
-document.querySelectorAll('.toggle-bar button').forEach(btn => {{
-  btn.addEventListener('click', () => {{
-    const entry = btn.closest('.diff-entry');
-    const mode = btn.dataset.mode;
-    const buttons = entry.querySelectorAll('.toggle-bar button');
-    buttons.forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const comp = entry.querySelector('.comparison');
-    const sideBase = comp.querySelector('.side-base');
-    const sidePr = comp.querySelector('.side-pr');
-    if (mode === 'side-by-side') {{
-      comp.style.gridTemplateColumns = '1fr 1fr';
-      sideBase.style.display = '';
-      sidePr.style.display = '';
-    }} else if (mode === 'base') {{
-      comp.style.gridTemplateColumns = '1fr';
-      sideBase.style.display = '';
-      sidePr.style.display = 'none';
-    }} else if (mode === 'pr') {{
-      comp.style.gridTemplateColumns = '1fr';
-      sideBase.style.display = 'none';
-      sidePr.style.display = '';
-    }}
-  }});
-}});
+{viewer_js}
 </script>
 </body>
 </html>
@@ -609,23 +544,13 @@ def _comparable_bytes(path: Path) -> bytes:
     return _DEBUG_HIDDEN_ID_RE.sub(rb"\1\2", content)
 
 
-_TOGGLE_BAR = (
-    '<div class="toggle-bar">'
-    '<button class="active" data-mode="side-by-side">Side by side</button>'
-    '<button data-mode="base">Base only</button>'
-    '<button data-mode="pr">PR only</button>'
-    "</div>"
-)
+def _svg_view(key: str, label: str, path: Path, stem: str, side: str) -> View:
+    svg = _inline_svg(path, _panel_namespace(stem, side))
+    return View(key, label, label, svg, svg_size(svg))
 
 
-def _before_panel(stem: str, before: Path | None, abort: str | None) -> str:
-    """The "before" panel body for a new map: its base-code render or the abort."""
-    if abort is not None:
-        text = escape(abort)
-        return f'<div class="empty">Aborts on base: {text}</div>'
-    assert before is not None
-    svg = _inline_svg(before, _panel_namespace(stem, "base"))
-    return f'<div class="svg-wrapper">{svg}</div>'
+def _entry_viewer(stem: str, views: list[View], default: str | None = None) -> str:
+    return viewer(views, label=f"{stem} render", default=default)
 
 
 def build_diff(
@@ -741,17 +666,11 @@ def build_diff(
             div_open = f'<div class="diff-entry" id="{stem}">'
 
             if kind == "changed":
-                base_svg = _inline_svg(base_dir / name, _panel_namespace(stem, "base"))
-                pr_svg = _inline_svg(pr_dir / name, _panel_namespace(stem, "pr"))
-                entry = (
-                    f"{div_open}\n{h3}\n{_TOGGLE_BAR}\n"
-                    f'<div class="comparison">\n'
-                    f'<div class="side side-base"><h4>Base (main)</h4>'
-                    f'<div class="svg-wrapper">{base_svg}</div></div>\n'
-                    f'<div class="side side-pr"><h4>PR</h4>'
-                    f'<div class="svg-wrapper">{pr_svg}</div></div>\n'
-                    f"</div>\n</div>"
-                )
+                views = [
+                    _svg_view("base", "Base (main)", base_dir / name, stem, "base"),
+                    _svg_view("pr", "PR", pr_dir / name, stem, "pr"),
+                ]
+                entry = f"{div_open}\n{h3}\n{_entry_viewer(stem, views, 'both')}</div>"
             elif kind == "added" and (
                 name in added_aborts
                 or (
@@ -760,41 +679,34 @@ def build_diff(
                     != _comparable_bytes(pr_dir / name)
                 )
             ):
-                pr_svg = _inline_svg(pr_dir / name, _panel_namespace(stem, "pr"))
-                before = _before_panel(
-                    stem, added_before.get(name), added_aborts.get(name)
-                )
-                entry = (
-                    f"{div_open}\n{h3}\n{_TOGGLE_BAR}\n"
-                    f'<div class="comparison">\n'
-                    f'<div class="side side-base"><h4>Base code (map new in PR)</h4>'
-                    f"{before}</div>\n"
-                    f'<div class="side side-pr"><h4>PR</h4>'
-                    f'<div class="svg-wrapper">{pr_svg}</div></div>\n'
-                    f"</div>\n</div>"
-                )
+                base_label = "Base code (map new in PR)"
+                if name in added_aborts:
+                    before = View(
+                        "base",
+                        base_label,
+                        base_label,
+                        None,
+                        missing=f"Aborts on base: {added_aborts[name]}",
+                    )
+                else:
+                    before = _svg_view(
+                        "base", base_label, added_before[name], stem, "base"
+                    )
+                views = [before, _svg_view("pr", "PR", pr_dir / name, stem, "pr")]
+                entry = f"{div_open}\n{h3}\n{_entry_viewer(stem, views, 'both')}</div>"
             elif kind == "added":
-                pr_svg = _inline_svg(pr_dir / name, _panel_namespace(stem, "pr"))
-                same_on_base = name in added_before
                 title = (
                     "New in PR (identical on base code)"
-                    if same_on_base
+                    if name in added_before
                     else "New in PR"
                 )
-                entry = (
-                    f"{div_open}\n{h3}\n"
-                    f'<div class="side-only"><h4>{title}</h4>'
-                    f'<div class="svg-wrapper">{pr_svg}</div></div>\n'
-                    f"</div>"
-                )
+                view = _svg_view("pr", title, pr_dir / name, stem, "pr")
+                entry = f"{div_open}\n{h3}\n{_entry_viewer(stem, [view])}</div>"
             else:  # removed
-                base_svg = _inline_svg(base_dir / name, _panel_namespace(stem, "base"))
-                entry = (
-                    f"{div_open}\n{h3}\n"
-                    f'<div class="side-only"><h4>Removed (was in base)</h4>'
-                    f'<div class="svg-wrapper">{base_svg}</div></div>\n'
-                    f"</div>"
+                view = _svg_view(
+                    "base", "Removed (was in base)", base_dir / name, stem, "base"
                 )
+                entry = f"{div_open}\n{h3}\n{_entry_viewer(stem, [view])}</div>"
             entries_html.append(entry)
 
     ordered_changed = [
@@ -809,6 +721,8 @@ def build_diff(
         toc=toc,
         entries="\n\n".join(entries_html),
         marker=marker,
+        viewer_css=VIEWER_CSS,
+        viewer_js=VIEWER_JS,
     )
     (output_dir / "index.html").write_text(html)
     return True
