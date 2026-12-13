@@ -890,7 +890,7 @@ in pipeline order.
 - **Lifecycle:** transient - superseded by Stage 6.15a, which grows a
   fanned section's bbox top above the flush line.
 
-### Stage 4.8: align row trunk Ys and close every port level
+### Stage 4.8: align trunk Ys across same-row sections and seat every side port's level once
 - **Purpose**: Decide every LR/RL port level once, in one close: move whole
   sections so each row's inter-section trunk bundle passes through at a single
   Y, seat each eligible flow exit on its internal carrier row, centre

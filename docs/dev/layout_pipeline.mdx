@@ -141,7 +141,7 @@ Consolidate the inter-section trunk Y across each row, then redistribute fan-out
 - **Stage 4.5**: Keep ports at least `y_spacing` from terminus stations so file icons do not overlap routed lines.
   This may expand bboxes.
 - **Stages 4.6 to 4.7**: Recompute grid-group bboxes, then re-run row top-align after the Stage 4.5 expansions.
-- **Stage 4.8**: Align trunk Ys across same-row sections.
+- **Stage 4.8**: Align trunk Ys across same-row sections and seat every side port's level once.
   It opens by carrying every continuation chain onto its predecessor's lane, so the row is levelled against final lanes.
   Each row group then moves whole sections by offsets from one solve: shallower sections shift down, and a deeper partial rises onto the trunk only when its content stays inside its box, it has no TOP / BOTTOM port, and every feeder of its side entries already sits on the trunk.
   Where a planned fan's centreline crosses a same-row seam, the same solve levels that run, and each decided plan's anchor port takes its continuation level.
