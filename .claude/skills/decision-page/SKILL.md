@@ -1,13 +1,14 @@
 ---
 name: decision-page
-description: Build and publish a maintainer decision page as a Claude artifact, then read the rulings back. Each decision is one plain question with option cards (meaning of each, recommended marked), a comment box, and whole before/after map renders the maintainer flips between by clicking. Use when the user says "put the decisions on a page", "decision page", "verdicts via artifact", "let me rule on these in a page", or whenever a layout ruling, design-round A/B or render verdict needs the maintainer to pick between options with renders in front of them. Not for a single quick yes/no with no renders (ask in chat).
+description: Build and publish a maintainer decision page as a Claude artifact, then read the rulings back. Each decision is one plain question with option cards (meaning of each, recommended marked), a comment box, and whole map renders, one per option and labelled by it, that the maintainer flips between by clicking. Use when the user says "put the decisions on a page", "decision page", "verdicts via artifact", "let me rule on these in a page", or whenever a layout ruling, design-round A/B or render verdict needs the maintainer to pick between options with renders in front of them. Not for a single quick yes/no with no renders (ask in chat).
 ---
 
 # Decision page
 
 Turns a set of open decisions into one review page. The maintainer reads each
-question, flips between whole renders, picks an option and comments; answers
-save to the artifact's database, and Claude reads them back with `db_list`.
+question, flips between whole renders of each option, picks one and comments;
+answers save to the artifact's database, and Claude reads them back with
+`db_list`.
 
 ## When to use
 
@@ -15,10 +16,10 @@ Any maintainer ruling that has renders behind it: a design round, a planning
 step's open questions, a batch of render verdicts small enough to judge in one
 pass (up to a few dozen pairs). It replaces a run of one-question chat rounds.
 
-Renders are whole maps, never crops. Before is always `main`; after is the
-candidate. An aborting candidate gets `"after": null` and shows "No render:
-aborts". A ruling already made can go in as a decision with no `options`: it
-renders as "Settled" with its pairs and a comment box, and no badge.
+Renders are whole maps, never crops. **Every image is labelled by the option
+it shows, never "before" or "after"**, so the maintainer always knows which
+option they are looking at. A ruling already made can go in as a decision
+with no `options`: it shows as "Settled", with no badge.
 
 ## Writing a question that stands alone
 
@@ -45,17 +46,35 @@ it.
 
 ## Step 1: Render and write the spec
 
-Render the before (from `main`) and after PNGs into a scratch directory, e.g.
-`~/nf-metro-scratch/<N>/page-src/`. Then write a JSON spec beside them;
+Render each map once per option (and on `main`) into a scratch directory,
+e.g. `~/nf-metro-scratch/<N>/page-src/`. Then write a JSON spec beside them;
 `examples/example_spec.json` shows every field:
 
 - `title`, `intro` (required), optional `description` (the artifact's
   search summary).
 - `decisions`: list of `{id, label, title, what, context, options, look,
   pairs}`; `what` is required and shown prominently above `context`.
-  `id` is `[A-Za-z0-9_-]+` and becomes the database document id. `options`
-  is a list of `{label, means, recommended?}`. `pairs` is a list of
-  `{heading, note, before, after}`; `after` may be `null`.
+  `id` is `[A-Za-z0-9_-]+` and becomes the database document id.
+- `options`: list of `{label, means, recommended?, is_main?}`. `is_main`
+  marks the option that leaves the map as on main; its card and tab say
+  "(as on main)".
+- `pairs`: list of `{heading, note?, views}`, one per map, with at least two
+  `views`. A view is `{option, image, note?}`, where `option` is exactly one
+  of the decision's option labels, or `{main: true, image}` for main when no
+  option sets `is_main`. `image` is a path, or `null` for an option under
+  which the map fails to draw ("No render: aborts"). A settled entry labels
+  its views directly: `{label: "Main", image}` and `{label: "This PR",
+  image}`.
+
+Views always appear in the decision's option order, whatever order the spec
+lists them in: tabs, the click order and "Side by side" alike, with the first
+option's view shown by default. A main view goes last (main that equals an
+option takes that option's place). A settled entry keeps its spec order.
+
+On the page a pair's tabs are its views, then "Side by side"; clicking the
+map steps through them. "Show on all maps" on an option card, or choosing
+the option, switches every map in the decision to it; the chosen option's
+tab is marked.
 
 All text is HTML-escaped. Inside it, `` `code` `` and `**bold**` are the only
 markup; blank lines split paragraphs. Relative image paths resolve against
@@ -63,19 +82,24 @@ the spec's directory.
 
 ## Step 2: Build
 
+The builder needs Python >= 3.10. macOS system `python3` is too old (the
+script exits saying so), so use the project env:
+
 ```bash
+source ~/.local/bin/mm-activate nf-metro
 python .claude/skills/decision-page/scripts/build_decision_page.py \
   ~/nf-metro-scratch/<N>/page-src/spec.json ~/nf-metro-scratch/<N>/page
 ```
 
-Use a fresh `out_dir` for each build, so no stale image is left in `img/`.
-It writes `index.html` plus `img/` (each render copied once, unique names)
-and prints a JSON listing: `title`, `out_dir`, and `files`, which is the
+Use a fresh `out_dir` for each build, so no stale image is left in `img/`. It
+writes `index.html` plus `img/` (each render copied once, unique names) and
+prints a JSON listing: `title`, `out_dir`, and `files`, which is the
 `publish_files` argument as is: `{"as": <served path>, "path": <absolute
 path>}` per file (`index.html` and each `img/*.png` separately). It exits 1
-with a message on an unreadable spec, bad JSON, a spec or decision that is
-not an object, a missing field, an empty `what` or `intro`, a duplicate or
-unsafe id, a duplicate option label, or a missing image. Open `index.html`
+with a message on an unreadable spec, bad JSON, a spec or decision that is not
+an object, a missing field, an empty `what` or `intro`, a duplicate or unsafe
+id, a duplicate option label, a view naming an option the decision does not
+have, a pair with fewer than two views, or a missing image. Open `index.html`
 locally to check it: the status line reads "Saving is unavailable in this
 view" because there is no database there.
 

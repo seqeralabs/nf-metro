@@ -34,20 +34,24 @@ p,li{max-width:75ch}
 .tabs button:focus-visible,.stage:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 .hint{font-size:13px;color:var(--mute);align-self:center}
 .stage{display:grid;cursor:pointer}
-.stage figure{grid-area:1/1}
-.flip[data-side=before] .stage figure:nth-child(2),.flip[data-side=after] .stage figure:nth-child(1){visibility:hidden}
-.flip[data-side=both] .stage{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;cursor:default}
-.flip[data-side=both] .stage figure{grid-area:auto}
-.flip[data-side=after] figcaption{color:var(--red)}
+.stage figure{grid-area:1/1;visibility:hidden}
+.stage figure.on{visibility:visible}
+.flip.both .stage{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;cursor:default}
+.flip.both .stage figure{grid-area:auto;visibility:visible}
+.tabs small{font-weight:400}
+.tabs button.chosen{border-color:var(--red);box-shadow:inset 0 -4px 0 var(--red)}
+.tabs button.chosen::after{content:"chosen";margin-left:8px;font-size:11px;background:var(--red);color:#fff;padding:1px 6px}
 figure{margin:0;background:var(--card);padding:8px}
 figure img{width:100%;height:auto;display:block;background:#fff}
-figcaption{font-size:13px;font-weight:600;margin-top:6px;color:var(--mute)}
+figcaption{font-size:14px;font-weight:600;margin-top:6px;color:var(--ink)}
+figcaption span{font-weight:400;color:var(--mute)}
 .none{display:flex;align-items:center;justify-content:center;min-height:120px;color:var(--red);font-weight:600}
 .vote{margin:14px 0 4px;padding:14px;border:2px solid var(--ink);background:var(--card)}
 .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-bottom:12px}
 .opt p{margin:6px 0 0;font-size:15px}.opt button{width:100%;text-align:left}.opts small{font-weight:400}.look{margin-top:16px}
 .opts button{font:600 15px Archivo,sans-serif;min-height:44px;padding:8px 14px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
 .opts button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
+.opt .show{width:auto;min-height:34px;margin-top:8px;padding:4px 10px;font-size:13px;border-width:1px}
 .opts button:focus-visible,textarea:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 textarea{width:100%;min-height:80px;font:16px/1.4 Archivo,sans-serif;padding:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 .status{font-size:13px;color:var(--mute);margin-top:6px}
@@ -69,41 +73,56 @@ $SECTIONS
 {
 const secs=[...document.querySelectorAll('#sections > section')];
 const nav=document.getElementById('nav'),dbs=document.getElementById('dbs');
+const state={};
 
-const setSide=(f,v)=>{f.dataset.side=v;f.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.s===v)))};
+const keys=f=>[...f.querySelectorAll('.stage figure')].map(x=>x.dataset.v);
+const setView=(f,v)=>{f.dataset.view=v;f.classList.toggle('both',v==='both');
+ f.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));
+ f.querySelectorAll('.stage figure').forEach(x=>x.classList.toggle('on',x.dataset.v===v))};
 document.querySelectorAll('.flip').forEach(f=>{
- f.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>setSide(f,b.dataset.s)));
- const st=f.querySelector('.stage');const tog=()=>{if(f.dataset.side!=='both')setSide(f,f.dataset.side==='before'?'after':'before')};
- st.addEventListener('click',tog);st.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();tog()}});
-});
+ f.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>setView(f,b.dataset.v)));
+ const step=()=>{if(f.dataset.view==='both')return;const k=keys(f);setView(f,k[(k.indexOf(f.dataset.view)+1)%k.length])};
+ const st=f.querySelector('.stage');st.addEventListener('click',step);
+ st.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();step()}});
+ setView(f,keys(f)[0])});
+const showAll=(sec,v)=>sec.querySelectorAll('.flip').forEach(f=>{if(keys(f).includes(v))setView(f,v)});
 
-const drawNav=st=>{nav.replaceChildren(...secs.map(s=>{
+const drawNav=()=>{nav.replaceChildren(...secs.map(s=>{
  const a=document.createElement('a');a.href='#'+s.id;a.textContent=s.dataset.label;
- if(s.querySelector('.opts')){const on=!!(st[s.id]&&st[s.id].choice);const b=document.createElement('span');
+ if(s.querySelector('.opts')){const on=!!(state[s.dataset.id]||{}).choice;const b=document.createElement('span');
   b.className='badge'+(on?' on':'');b.textContent=on?'decided':'open';a.append(b)}
  return a}))};
-const state={};drawNav(state);
-const setUI=(id,v)=>{const box=document.querySelector('.vote[data-id="'+id+'"]');if(!box)return;
- box.querySelectorAll('.opts button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.o===v.choice)));
- const ta=box.querySelector('textarea');if(document.activeElement!==ta&&typeof v.comment==='string')ta.value=v.comment;
- const s=document.getElementById('s-'+id);s.textContent=v.updatedAt?'Saved '+new Date(v.updatedAt).toLocaleString():''};
-(async()=>{
- let db=null;
- try{db=typeof claude!=='undefined'&&claude.use?await claude.use('db'):null}catch(e){db=null}
+const markChoice=sec=>{const c=(state[sec.dataset.id]||{}).choice||'';
+ sec.querySelectorAll('.opts button[data-o]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.o===c)));
+ sec.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('chosen',!!c&&b.dataset.v==='o:'+c))};
+const setUI=(id,v)=>{const sec=secs.find(s=>s.dataset.id===id);if(!sec)return;state[id]={...v};markChoice(sec);
+ const ta=sec.querySelector('textarea');if(document.activeElement!==ta&&typeof v.comment==='string')ta.value=v.comment;
+ sec.querySelector('.status').textContent=v.updatedAt?'Saved '+new Date(v.updatedAt).toLocaleString():''};
+
+const dbp=(async()=>{try{return typeof claude!=='undefined'&&claude.use?await claude.use('db'):null}catch(e){return null}})();
+const save=async(sec,patch)=>{const id=sec.dataset.id,cur=state[id]||{};
+ if(Object.keys(patch).every(k=>(cur[k]||'')===patch[k]))return;
+ const v={choice:'',comment:'',...cur,...patch,updatedAt:Date.now()};state[id]=v;markChoice(sec);drawNav();
+ const s=sec.querySelector('.status');const db=await dbp;
+ if(!db){s.textContent='Not saved: saving is unavailable in this view.';return}
+ s.textContent='Saving…';
+ try{await db.doc('decisions/'+id).set(v);s.textContent='Saved '+new Date(v.updatedAt).toLocaleString()}catch(e){s.textContent='Save failed: '+(e&&e.message||e)}};
+secs.forEach(sec=>{
+ sec.querySelectorAll('.opts button[data-o]').forEach(b=>b.addEventListener('click',()=>{
+  const next=(state[sec.dataset.id]||{}).choice===b.dataset.o?'':b.dataset.o;
+  if(next)showAll(sec,'o:'+next);save(sec,{choice:next})}));
+ sec.querySelectorAll('.opts button[data-show]').forEach(b=>b.addEventListener('click',()=>showAll(sec,'o:'+b.dataset.show)));
+ const ta=sec.querySelector('textarea');let tm;
+ ta.addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(()=>save(sec,{comment:ta.value}),800)});
+ ta.addEventListener('blur',()=>{clearTimeout(tm);save(sec,{comment:ta.value})})});
+drawNav();
+
+dbp.then(db=>{
  if(!db){dbs.textContent='Saving is unavailable in this view.';return}
  const t=setTimeout(()=>{dbs.textContent='Still connecting…'},10000);
  db.collection('decisions').onSnapshot(q=>{clearTimeout(t);dbs.textContent='Decisions save automatically; Claude reads them.';
-  q.docs.forEach(d=>{const v=d.data();state[d.id]={...v};setUI(d.id,v)});drawNav(state)},
-  e=>{clearTimeout(t);dbs.textContent='Could not load saved decisions.'});
- const save=async(id,patch)=>{const cur=state[id]||{};if(Object.keys(patch).every(k=>(cur[k]||'')===patch[k]))return;
-  const s=document.getElementById('s-'+id);s.textContent='Saving…';
-  const v={choice:'',comment:'',...(state[id]||{}),...patch,updatedAt:Date.now()};
-  try{await db.doc('decisions/'+id).set(v);state[id]=v;s.textContent='Saved '+new Date(v.updatedAt).toLocaleString()}catch(e){s.textContent='Save failed: '+(e&&e.message||e)}};
- document.querySelectorAll('.vote').forEach(box=>{const id=box.dataset.id;
-  box.querySelectorAll('.opts button').forEach(b=>b.addEventListener('click',()=>{const cur=state[id]&&state[id].choice;save(id,{choice:cur===b.dataset.o?'':b.dataset.o})}));
-  const ta=box.querySelector('textarea');let tm;ta.addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(()=>save(id,{comment:ta.value}),800)});
-  ta.addEventListener('blur',()=>{clearTimeout(tm);save(id,{comment:ta.value})})});
-})();
+  q.docs.forEach(d=>setUI(d.id,d.data()));drawNav()},
+  e=>{clearTimeout(t);dbs.textContent='Could not load saved decisions.'})});
 }
 </script>
 </body>

@@ -27,6 +27,12 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
+if sys.version_info < (3, 10):
+    sys.exit(
+        "build_decision_page.py needs Python >= 3.10; macOS system python3 is too"
+        " old. Use the project env: source ~/.local/bin/mm-activate nf-metro"
+    )
+
 TEMPLATE = Path(__file__).with_name("page_template.html")
 ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -95,57 +101,129 @@ class ImageStore:
         return name
 
 
-def figure(name: str | None, caption: str, heading: str) -> str:
-    cap = f"<figcaption>{attr(caption)}</figcaption>"
+def option_tags(opt: dict[str, Any]) -> str:
+    tags = [("recommended", opt.get("recommended")), ("as on main", opt.get("is_main"))]
+    return "".join(f" <small>({tag})</small>" for tag, on in tags if on)
+
+
+def parse_options(options: object, where: str) -> dict[str, dict[str, Any]]:
+    if not isinstance(options, list):
+        raise SpecError(f"{where}: 'options' must be a list")
+    by_label: dict[str, dict[str, Any]] = {}
+    for j, opt in enumerate(options, 1):
+        owhere = f"{where} option {j}"
+        if not isinstance(opt, dict):
+            raise SpecError(f"{owhere}: must be a JSON object")
+        label = require_text(opt, "label", owhere)
+        if label in by_label:
+            raise SpecError(f"{owhere}: duplicate option label '{label}'")
+        require_text(opt, "means", owhere)
+        by_label[label] = opt
+    if sum(bool(o.get("is_main")) for o in by_label.values()) > 1:
+        raise SpecError(f"{where}: at most one option may set is_main")
+    return by_label
+
+
+def resolve_view(
+    view: object, where: str, options: dict[str, dict[str, Any]]
+) -> tuple[str, str, str]:
+    """Return the view's key, its tab markup and its caption text."""
+    if not isinstance(view, dict):
+        raise SpecError(f"{where}: must be a JSON object")
+    if view.get("main"):
+        if any(o.get("is_main") for o in options.values()):
+            raise SpecError(
+                f"{where}: an option already sets is_main; show main through"
+                " that option's view instead of a main view"
+            )
+        return "main", "Main", "Main"
+    if not options:
+        if "option" in view:
+            raise SpecError(f"{where}: a settled entry has no options; use 'label'")
+        label = require_text(view, "label", where)
+        return f"l:{label}", inline(label), label
+    label = str(require(view, "option", where))
+    if label not in options:
+        raise SpecError(
+            f"{where}: option '{label}' is not one of this decision's option"
+            f" labels {sorted(options)}"
+        )
+    opt = options[label]
+    caption = label + (" (as on main)" if opt.get("is_main") else "")
+    return f"o:{label}", inline(label) + option_tags(opt), caption
+
+
+def figure(name: str | None, key: str, caption: str, note: str, heading: str) -> str:
+    extra = f" <span>{inline(note)}</span>" if note else ""
+    cap = f"<figcaption>{attr(caption)}{extra}</figcaption>"
     if name is None:
-        return f'<figure><div class="none">No render: aborts</div>{cap}</figure>'
-    alt = attr(f"{heading}: {caption}")
-    img = f'<img loading="lazy" src="img/{attr(name)}" alt="{alt}">'
-    return f"<figure>{img}{cap}</figure>"
+        body = '<div class="none">No render: aborts</div>'
+    else:
+        alt = attr(f"{heading}: {caption}")
+        body = f'<img loading="lazy" src="img/{attr(name)}" alt="{alt}">'
+    return f'<figure data-v="{attr(key)}">{body}{cap}</figure>'
 
 
-def render_pair(pair: dict[str, Any], where: str, store: ImageStore) -> str:
-    heading = str(require(pair, "heading", where))
-    before = store.add(str(require(pair, "before", where)), where)
-    after_ref = require(pair, "after", where)
-    after = None if after_ref is None else store.add(str(after_ref), where)
-    note = paragraphs(str(pair.get("note", "")))
-    tabs = (
-        '<div class="tabs">'
-        '<button type="button" data-s="before" aria-pressed="true">Before (main)'
-        "</button>"
-        '<button type="button" data-s="after" aria-pressed="false">After'
-        "</button>"
-        '<button type="button" data-s="both" aria-pressed="false">Side by side'
-        "</button>"
-        '<span class="hint">Click the map to flip</span></div>'
+def render_pair(
+    pair: object, where: str, store: ImageStore, options: dict[str, dict[str, Any]]
+) -> tuple[str, set[str]]:
+    """Return the pair's markup and the option labels it has a view for."""
+    if not isinstance(pair, dict):
+        raise SpecError(f"{where}: must be a JSON object")
+    heading = require_text(pair, "heading", where)
+    views = require(pair, "views", where)
+    if not isinstance(views, list) or len(views) < 2:
+        raise SpecError(f"{where}: 'views' must be a list of at least 2 views")
+    rank = {f"o:{label}": i for i, label in enumerate(options)}
+    resolved = []
+    for k, view in enumerate(views, 1):
+        vwhere = f"{where} view {k}"
+        key, tab, caption = resolve_view(view, vwhere, options)
+        if any(key == r[2] for r in resolved):
+            raise SpecError(f"{vwhere}: a second view of '{caption}'")
+        resolved.append((rank.get(key, len(options)), k, key, tab, caption, view))
+    tabs, figs, keys = [], [], []
+    for _, k, key, tab, caption, view in sorted(resolved, key=lambda r: r[:2]):
+        vwhere = f"{where} view {k}"
+        keys.append(key)
+        ref = require(view, "image", vwhere)
+        name = None if ref is None else store.add(str(ref), vwhere)
+        note = str(view.get("note", ""))
+        tabs.append(
+            f'<button type="button" data-v="{attr(key)}" aria-pressed="false">'
+            f"{tab}</button>"
+        )
+        figs.append(figure(name, key, caption, note, heading))
+    tabs_html = (
+        f'<div class="tabs">{"".join(tabs)}'
+        '<button type="button" data-v="both" aria-pressed="false">Side by side'
+        '</button><span class="hint">Click the map to see the next one</span></div>'
     )
     stage = (
         '<div class="stage" tabindex="0" role="button"'
-        ' aria-label="Flip between before and after">'
-        f"{figure(before, 'Before (main)', heading)}"
-        f"{figure(after, 'After', heading)}</div>"
+        f' aria-label="Show the next view">{"".join(figs)}</div>'
     )
-    return (
-        f'<div class="pair"><h3>{inline(heading)}</h3>{note}'
-        f'<div class="flip" data-side="before">{tabs}{stage}</div></div>'
+    markup = (
+        f'<div class="pair"><h3>{inline(heading)}</h3>'
+        f"{paragraphs(str(pair.get('note', '')))}"
+        f'<div class="flip">{tabs_html}{stage}</div></div>'
     )
+    return markup, {key[2:] for key in keys if key.startswith("o:")}
 
 
-def render_options(options: list[dict[str, Any]], where: str) -> str:
+def render_options(options: dict[str, dict[str, Any]], shown: set[str]) -> str:
     cards = []
-    seen: set[str] = set()
-    for j, opt in enumerate(options, 1):
-        owhere = f"{where} option {j}"
-        label = str(require(opt, "label", owhere))
-        if label in seen:
-            raise SpecError(f"{owhere}: duplicate option label '{label}'")
-        seen.add(label)
-        rec = " <small>(recommended)</small>" if opt.get("recommended") else ""
+    for label, opt in options.items():
+        show = (
+            f'<button type="button" class="show" data-show="{attr(label)}">'
+            "Show on all maps</button>"
+            if label in shown
+            else ""
+        )
         cards.append(
             f'<div class="opt"><button type="button" aria-pressed="false"'
-            f' data-o="{attr(label)}">{inline(label)}{rec}</button>'
-            f"{paragraphs(str(require(opt, 'means', owhere)))}</div>"
+            f' data-o="{attr(label)}">{inline(label)}{option_tags(opt)}</button>'
+            f"{paragraphs(str(opt['means']))}{show}</div>"
         )
     return f'<div class="opts">{"".join(cards)}</div>'
 
@@ -162,15 +240,21 @@ def decision_id(d: object, i: int) -> str:
 
 def render_decision(d: dict[str, Any], did: str, store: ImageStore) -> str:
     where = f"decision '{did}'"
-    options = d.get("options") or []
+    options = parse_options(d.get("options") or [], where)
     settled = not options
     label = str(d.get("label") or ("Settled" if settled else ""))
     num = inline(label)
     nav_label = label or did
     what = require_text(d, "what", where)
+    shown: set[str] = set()
+    bodies = []
+    for k, pair in enumerate(d.get("pairs") or [], 1):
+        markup, labels = render_pair(pair, f"{where} pair {k}", store, options)
+        bodies.append(markup)
+        shown |= labels
     vote = (
-        f'<div class="vote" data-id="{did}">'
-        f"{render_options(options, where) if options else ''}"
+        f'<div class="vote">'
+        f"{render_options(options, shown) if options else ''}"
         f'<label for="c-{did}">Comment for Claude (optional)</label>'
         f'<textarea id="c-{did}" placeholder="Optional"></textarea>'
         f'<div class="status" id="s-{did}"></div></div>'
@@ -179,12 +263,9 @@ def render_decision(d: dict[str, Any], did: str, store: ImageStore) -> str:
     look_html = (
         f'<p class="look"><b>What to look at:</b> {inline(look)}</p>' if look else ""
     )
-    pairs = d.get("pairs") or []
-    body = "".join(
-        render_pair(p, f"{where} pair {k}", store) for k, p in enumerate(pairs, 1)
-    )
+    body = "".join(bodies)
     return (
-        f'<section id="{did}" data-label="{attr(nav_label)}">'
+        f'<section id="dec-{did}" data-id="{did}" data-label="{attr(nav_label)}">'
         f'<div class="num">{num}</div><div>'
         f"<h2>{inline(str(require(d, 'title', where)))}</h2>"
         f'<p class="what">{inline(what)}</p>'
@@ -212,8 +293,8 @@ def build(spec: object, spec_dir: Path, out_dir: Path) -> list[Path]:
         render_decision(d, did, store) for d, did in zip(decisions, ids, strict=True)
     )
     description = spec.get("description") or (
-        f"{title}: maintainer decision page with whole before and after map "
-        "renders to flip between, one option and comment saved per decision."
+        f"{title}: maintainer decision page with a whole map render for each "
+        "option to flip between, one choice and comment saved per decision."
     )
     slots = {
         "TITLE": attr(title),

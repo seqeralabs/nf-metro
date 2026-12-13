@@ -1,7 +1,7 @@
 {
   "title": "Two decisions before the next layout change starts",
-  "description": "Decision page for one layout change: two plain questions with whole before and after map renders to flip between, plus one settled change shown for completeness.",
-  "intro": "**What this step is:** the layout engine moves some stations a second time after it has already placed them. This step makes it decide those positions once, earlier, so maps come out the same but the code is simpler (planning step 7rp-4a).\n\nFor each decision, pick one option (the recommended one is marked) and add a comment if you want. Click a map to flip between before and after, or switch to side by side. Answers save as you go and Claude reads them.",
+  "description": "Decision page for one layout change: two plain questions with a whole map render for each option to flip between, plus one settled change shown for completeness.",
+  "intro": "**What this step is:** the layout engine moves some stations a second time after it has already placed them. This step makes it decide those positions once, earlier, so maps come out the same but the code is simpler (planning step 7rp-4a).\n\nFor each decision, pick one option (the recommended one is marked) and add a comment if you want. Each map is shown once per option, labelled by the option; click it to step through them, or use \"Show on all maps\" on an option. Answers save as you go and Claude reads them.",
   "decisions": [
     {
       "id": "d1",
@@ -13,20 +13,29 @@
         {
           "label": "Yes, keep it as main does",
           "recommended": true,
-          "means": "No map changes from this. The centring code keeps running as it does today, and a later step that settles station positions in one place removes it (7rp-2)."
+          "means": "No map changes from this. The centring code keeps running as it does today, and a later step that settles station positions in one place removes it (7rp-2).",
+          "is_main": true
         },
         {
           "label": "No, change it in this PR",
           "means": "riboseq_metro section 6 loses its mirror symmetry: the joining station shifts off-centre. Expect another design round before this PR can ship."
         }
       ],
-      "look": "Flip the riboseq_metro pair: section 6 loses its mirror symmetry in the After image.",
+      "look": "Flip the riboseq_metro map between the two options: section 6 loses its mirror symmetry under \"No, change it in this PR\".",
       "pairs": [
         {
-          "heading": "riboseq_metro: what changing it in this PR would do",
-          "note": "Before = main. After = the option not recommended.",
-          "before": "/path/to/renders/riboseq_metro__before.png",
-          "after": "/path/to/renders/riboseq_metro__after.png"
+          "heading": "riboseq_metro",
+          "views": [
+            {
+              "option": "Yes, keep it as main does",
+              "image": "/path/to/renders/riboseq_metro__main.png"
+            },
+            {
+              "option": "No, change it in this PR",
+              "image": "/path/to/renders/riboseq_metro__hold_moved.png",
+              "note": "section 6 off-centre"
+            }
+          ]
         }
       ]
     },
@@ -40,20 +49,29 @@
         {
           "label": "Yes, set it twice",
           "recommended": true,
-          "means": "04_directions and every other map draw as they do on main. One extra recalculation stays allowed, listed for removal in a later step (7rp-2)."
+          "means": "04_directions and every other map draw as they do on main. One extra recalculation stays allowed, listed for removal in a later step (7rp-2).",
+          "is_main": true
         },
         {
           "label": "No, set it only once",
           "means": "04_directions fails to draw at all. Fixing that needs more design work before this PR."
         }
       ],
-      "look": "Flip the 04_directions pair: the After side is empty because the map fails to draw.",
+      "look": "Flip the 04_directions map to \"No, set it only once\": there is no image because the map fails to draw.",
       "pairs": [
         {
-          "heading": "04_directions: what setting it only once would do",
-          "note": "Before = main. After = the option not recommended, which fails to draw.",
-          "before": "/path/to/renders/04_directions__before.png",
-          "after": null
+          "heading": "04_directions",
+          "views": [
+            {
+              "option": "Yes, set it twice",
+              "image": "/path/to/renders/04_directions__main.png"
+            },
+            {
+              "option": "No, set it only once",
+              "image": null,
+              "note": "the map fails to draw"
+            }
+          ]
         }
       ]
     },
@@ -62,13 +80,20 @@
       "title": "Already decided: size the space around fanned-out branches before the final tidy-up",
       "what": "Sets the space around a group of branches that fan out from one station (the fan frame, Stages 6.17 and 6.18a).",
       "context": "Ruled earlier on the owning issue and shown for completeness. Gaps and section boxes only get tighter.",
-      "look": "Flip fanout_hub_two_line_trunk: the gap between Stage 2 and Stage 3 closes by 26 px.",
+      "look": "Flip fanout_hub_two_line_trunk from Main to This PR: the gap between Stage 2 and Stage 3 closes by 26 px.",
       "pairs": [
         {
           "heading": "fanout_hub_two_line_trunk",
-          "note": "Before = main. After = this change.",
-          "before": "/path/to/renders/fanout_hub_two_line_trunk__before.png",
-          "after": "/path/to/renders/fanout_hub_two_line_trunk__after.png"
+          "views": [
+            {
+              "label": "Main",
+              "image": "/path/to/renders/fanout_hub_two_line_trunk__main.png"
+            },
+            {
+              "label": "This PR",
+              "image": "/path/to/renders/fanout_hub_two_line_trunk__pr.png"
+            }
+          ]
         }
       ]
     }
