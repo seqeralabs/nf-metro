@@ -1182,7 +1182,6 @@ def _reserve_row_gap_for_top_padding(
     graph: MetroGraph,
     section_y_padding: float,
     section_y_gap: float,
-    section_ids: set[str] | None = None,
 ) -> None:
     """Push a stacked row down when the row above blocks its top padding.
 
@@ -1202,11 +1201,6 @@ def _reserve_row_gap_for_top_padding(
     against the box top.  The full-band target and its row-above ceiling both come
     from :func:`_section_fit_top` (``fit_top - hug`` is the shortfall the ceiling
     imposed), so the ceiling formula lives in one place.
-
-    ``section_ids`` narrows which sections may raise a deficit, so a caller
-    downstream of a scoped late placement widens a row only for the content
-    that placement owns.  The shift stays whole-row either way: the widened gap
-    belongs to the row boundary, not to one box.
     """
     from nf_metro.layout.routing import compute_station_offsets
 
@@ -1219,8 +1213,6 @@ def _reserve_row_gap_for_top_padding(
         deficit = 0.0
         for sec in graph.sections.values():
             if sec.grid_row != r or sec.bbox_h <= 0:
-                continue
-            if section_ids is not None and sec.id not in section_ids:
                 continue
             port_ids = set(sec.entry_ports) | set(sec.exit_ports)
             marker_ys = [
@@ -1296,11 +1288,10 @@ def _fit_bboxes_to_content_top(
             move_section_bbox_min_edge(graph, section, "y", hug)
 
 
-def refit_tops_after_entry_resnap(
+def refit_tops_after_carrier_drop(
     graph: MetroGraph,
     section_ids: set[str],
     section_y_padding: float,
-    offsets: dict[tuple[str, str], float] | None = None,
 ) -> None:
     """Give back top slack a section's lowered content no longer needs.
 
@@ -1315,11 +1306,9 @@ def refit_tops_after_entry_resnap(
     (:func:`_guard_side_entered_vertical_top_not_below_feeder`), and never raises
     the top: growing is Stage 6.15a's job, bounded there by the row above.
     """
-    if offsets is None:
-        from nf_metro.layout.routing import compute_station_offsets
+    from nf_metro.layout.routing import compute_station_offsets
 
-        offsets = compute_station_offsets(graph)
-
+    offsets = compute_station_offsets(graph)
     feeder_tops = {
         section.id: neighbour.bbox_y
         for section, neighbour in _side_entered_vertical_feeder_pairs(graph)

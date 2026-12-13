@@ -2,7 +2,7 @@
 
 A TB/BT section's LEFT/RIGHT entry port is last aligned before Stage 5.1.
 At the final boundary a port fed along its own row from a horizontal trunk
-still shares that feeder's Y, every such port keeps the turn gap to its
+shares its feeder's Y, every such port keeps the turn gap to its
 section's first station, and seating the seam again moves nothing.
 """
 
@@ -35,6 +35,10 @@ def _laid_out(path: Path) -> MetroGraph:
 
 
 def seam_failures(graph: MetroGraph) -> list[str]:
+    """Each side entry's seam defect on *graph*.
+
+    Re-seats the seam through ``_align_entry_ports``, so *graph* is mutated.
+    """
     failures: list[str] = []
     junctions = graph.junction_ids
     for pid, port in graph.ports.items():
@@ -76,11 +80,10 @@ def seam_failures(graph: MetroGraph) -> list[str]:
         ys = _internal_station_ys(graph, section)
         flow = AxisFrame.flow_sign(section.direction)
         first = (min(ys) if flow > 0 else max(ys)) if ys else None
-        if level_feed and first is not None:
+        if level_feed and first is not None and feeder_xy is not None:
             gap = (first - port_y) * flow
             if gap < MIN_PORT_STATION_GAP - TOLERANCE:
                 failures.append(f"{pid}: {gap:.1f} px before its first station")
-            assert feeder_xy is not None
             on_feeder = abs(port_y - feeder_xy[1]) <= TOLERANCE
             feeder_gap = (first - feeder_xy[1]) * flow
             if not on_feeder and feeder_gap >= MIN_PORT_STATION_GAP - TOLERANCE:

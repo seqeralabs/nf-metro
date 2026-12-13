@@ -73,7 +73,7 @@ from nf_metro.layout.phases.bbox import (
     _snapshot_struct_heights_below_top,
     _top_align_side_entered_vertical_to_feeder,
     push_lower_rows_after_bbox_grow,
-    refit_tops_after_entry_resnap,
+    refit_tops_after_carrier_drop,
 )
 from nf_metro.layout.phases.canvas import (
     _renumber_sections_by_route,
@@ -1258,7 +1258,9 @@ def _snap(graph: MetroGraph, phase_id: str) -> None:
 
     A junction's coordinates are a function of the ports it joins, so from
     Stage 5.1 on every stage close re-derives them and no stage places one
-    itself.  The per-phase coordinate snapshot (issue #363) and the
+    itself.  It does so under every line-spread mode, rails included; the
+    render-side ``reanchor_junctions`` is the one that leaves a rail layout's
+    junctions alone.  The per-phase coordinate snapshot (issue #363) and the
     bisection guards then see the stage as it closed.  The snapshot's enable
     flag is read once in ``compute_layout`` and stashed on the graph so the
     per-stage call sites stay signature-free.
@@ -1695,8 +1697,9 @@ def _compute_section_layout(
 
     # Stage 3.2: Align LEFT/RIGHT entry ports with their incoming
     # connection's Y so inter-section horizontal runs are straight.
-    # Uses _resolve_source_xy() to derive junction coordinates
-    # on-the-fly, removing the dependency on pre-positioned junctions.
+    # Junctions are not placed until Stage 5.1, so a feeder that is a
+    # junction is read through _resolve_source_xy(), which derives it from
+    # its ports.
     _align_entry_ports(graph)
     _snap(graph, "3.2")
 
@@ -1866,8 +1869,8 @@ def _place_pass_c_content(
     from nf_metro.layout.section_placement import reenforce_column_gaps
 
     # ---- Stage 5 - Pass C: Junctions & off-track lift ------------------
-    # All port positions are now final; Stage 5.1 positions junctions
-    # once.  Stage 5.2 lifts off-track stations; Stages 5.3 and 5.4
+    # From Stage 5.1 every stage close derives the junctions from the ports
+    # it leaves.  Stage 5.2 lifts off-track stations; Stages 5.3 and 5.4
     # then re-align row bbox tops and compact.  Stage 6 below handles the
     # rest of Pass C.
 
@@ -2156,7 +2159,7 @@ def _finalize_layout(
     # A consumer the Stage 4.8a seam drop lowered keeps the top it had before
     # the drop; its box hugs the content it ends with.
     if graph._carrier_clearance_shifted:
-        refit_tops_after_entry_resnap(
+        refit_tops_after_carrier_drop(
             graph, graph._carrier_clearance_shifted, section_y_padding
         )
     _snap(graph, "6.15a")

@@ -77,7 +77,7 @@ _CONDITIONAL_STAGES: dict[str, Callable[[MetroGraph], bool]] = {
 # cause: its box extends past its content to keep ``PERP_PORT_EDGE_INSET``
 # beyond a perpendicular port (#1540), and with two such ports one of them
 # stands off the hug line
-# ``refit_tops_after_entry_resnap`` settles the other against.
+# ``refit_tops_after_carrier_drop`` settles the other against.
 #
 # ``topologies/tb_off_track_inputs``'s "6.6" entry is an open defect, not an
 # intended divergence: replaying ``_reanchor_off_track_to_consumer`` swaps the

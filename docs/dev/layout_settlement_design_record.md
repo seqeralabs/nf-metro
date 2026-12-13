@@ -179,12 +179,11 @@ With bare binary64 deficit subtraction, `differentialabundance_default.mmd` and 
 Both satisfied the 90px reservation, but the result depended on canvas origin.
 `measured_distance` removed that coupling.
 
-## Late vertical port alignment
+## Vertical port alignment before Stage 5.1
 
-The Stage 6.16 scope experiment found that applying full entry-port alignment would move nine horizontal-flow ports, including longread `small_variants` by 86px.
-Removing the vertical-only pass restored two S-kinks: longread `phasing` by 16.8px and `tb_file_termini` reporting by -14px.
-Repositioning junctions after settlement moved 17 junctions across the snapshot corpus, some by hundreds of pixels.
-That evidence supports the stage's vertical-only alignment followed by axis-generic junction positioning.
+Full entry-port alignment moves nine horizontal-flow ports, including longread `small_variants` by 86px.
+Without the vertical-only alignment two S-kinks return: longread `phasing` by 16.8px and `tb_file_termini` reporting by -14px.
+The alignment is therefore vertical-only.
 
 ## Other provenance removed from the specification
 
