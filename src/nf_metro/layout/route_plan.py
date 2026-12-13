@@ -1549,10 +1549,15 @@ class FanCentrelineAnchor:
             raise ValueError("fan centreline anchor offset must be finite")
 
     def coordinate(
-        self, frame: AxisFrame, station: Station, *, lane_sign: float
+        self,
+        frame: AxisFrame,
+        station: Station,
+        *,
+        lane_sign: float,
+        lane_scale: float = 1.0,
     ) -> float:
         """Resolve the centreline from the anchor station in ``frame``."""
-        return frame.secondary.get(station) - lane_sign * self.lane_offset
+        return frame.secondary.get(station) - lane_sign * self.lane_offset * lane_scale
 
 
 def fan_has_vacant_trunk(
@@ -1919,14 +1924,20 @@ class FanPlan:
             ):
                 raise ValueError("fan frame lane sign disagrees with its direction")
 
-    def appearance_coordinate(self, centreline: float, lane_offset: float) -> float:
-        """Map one canonical appearance offset onto the section's track axis."""
+    def appearance_coordinate(
+        self, centreline: float, lane_offset: float, lane_scale: float = 1.0
+    ) -> float:
+        """Map one canonical appearance offset onto the section's track axis.
+
+        *lane_scale* stretches the canonical lane pitch onto the pitch the
+        settled layout seats the fan's lanes on.
+        """
         if self.appearance_lane_sign is None:
             raise ValueError("legacy fan has no appearance coordinate")
-        return centreline + self.appearance_lane_sign * lane_offset
+        return centreline + self.appearance_lane_sign * lane_offset * lane_scale
 
     def appearance_centreline_coordinate(
-        self, anchor: FanCentrelineAnchor, station: Station
+        self, anchor: FanCentrelineAnchor, station: Station, lane_scale: float = 1.0
     ) -> float:
         """Resolve the fan centreline from an appearance-owned anchor."""
         if self.frame is None or self.appearance_lane_sign is None:
@@ -1935,6 +1946,7 @@ class FanPlan:
             self.frame,
             station,
             lane_sign=self.appearance_lane_sign,
+            lane_scale=lane_scale,
         )
 
     def _validate_layout_ownership(self, planned: bool) -> None:

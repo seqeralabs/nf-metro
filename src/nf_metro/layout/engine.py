@@ -90,15 +90,17 @@ from nf_metro.layout.phases.fan_bundles import (
     _carry_symmetric_branch_continuations,
     _center_lr_entry_ports_on_fork,
     _center_lr_exit_ports_on_join,
+    _centre_full_bundle_columns,
     _expand_orphaned_half_grid_stations,
     _recenter_full_bundle_columns,
     _redistribute_fanout_siblings,
-    _redistribute_full_bundle_columns,
 )
 from nf_metro.layout.phases.grid_snap import (
     _register_half_grid_reconvergence_branches,
+    _seat_row_anchors,
     _snap_all_y_to_grid,
     _snap_canvas_y_to_grid,
+    row_seat_refs,
 )
 from nf_metro.layout.phases.guards import (
     BackwardFlowError,
@@ -172,7 +174,7 @@ from nf_metro.layout.phases.ports import (
     _align_ports_to_downstream,
     _align_tb_section_bbox_bottoms,
     _realign_fold_lr_exit_ports,
-    _reconcile_flow_exit_carrier_anchors,
+    _seat_flow_exit_carriers,
     _snap_grid_group_entry_ports,
     _snap_grid_group_exit_ports,
     _snap_sole_layer_stations_to_ports,
@@ -1396,8 +1398,8 @@ def _compute_flat_layout(
 # left unregistered -- hence outside the purity / anchor-frozen guards -- fails
 # CI.  See CONTRACT.md (anchor invariant) and #503.
 #
-# Coordinate-inheritance passes (Stages 4.8 and 6.7a's ``_carry_continuation_tracks``
-# and Stages 6.7b/6.7c/6.7d) copy or centre on a coordinate an earlier
+# Coordinate-inheritance passes (Stage 4.8's ``_carry_continuation_tracks`` and
+# Stages 6.7b/6.7c/6.7d) copy or centre on a coordinate an earlier
 # phase settled, so purity cannot hold for them by construction; they are called
 # directly and CONTRACT.md documents each one's stage instead.
 _PLACEMENT_PHASES_RUN: set[str] = set()
@@ -1476,16 +1478,17 @@ def _compute_section_layout(
        stations, align fold-section exit ports (re-flushing the rows the
        exit move pushes down).
     4. **Pass B - downstream alignment & trunk-Y consolidation**
-       (Stages 4.1 to 4.10).  Pull ports toward downstream content,
+       (Stages 4.1 to 4.9).  Pull ports toward downstream content,
        snap to grid-group stations, space from termini, recompute
-       bboxes, align trunk Ys, redistribute fan-out and full-bundle
-       columns.
-    5. **Pass C - junctions & off-track lift** (Stages 5.1 to 5.5).
+       bboxes, close every LR/RL port level once (trunk Ys, carrier
+       exits, full-bundle column centring, port pairs, the grid seat),
+       redistribute fan-out columns.
+    5. **Pass C - junctions & off-track lift** (Stages 5.1 to 5.4).
        Position junctions, lift off-track stations, re-align row bbox
-       tops, compact, snap inter-section port pairs.
+       tops, compact.
     6. **Pass C - vertical settling & finishing** (Stages 6.1 to
        6.18a).  Fan content upward, snap to grid, re-anchor off-track,
-       recenter full-bundle columns and restore their invariants,
+       compact symmetric two-way forks and restore their invariants,
        balance content around trunk, loop-side X recenter, seat the
        MARGIN request helpers, decide the lane plan, reserve the
        perpendicular-port edge inset on X, level a grid column's
@@ -1517,8 +1520,11 @@ def _compute_section_layout(
     graph._consumers_grid_snapped = False
     # Fresh inter-phase bookkeeping for this pass: _snap appends each stage id
     # to _stages_completed, and phase_state's write-before-read checks consult
-    # both this list and _validate_active.
+    # both this list and _validate_active.  The half-grid and symfan marks are
+    # this pass's own, so no stage reads a mark an earlier pass made.
     graph._stages_completed = []
+    graph.half_grid_station_ids.clear()
+    graph.symfan_trunk_station_ids.clear()
     graph._validate_active = validate
     graph._rail_lay = {}
     graph._rail_y = {}
@@ -1717,8 +1723,7 @@ def _compute_section_layout(
     # ---- Stage 4 - Pass B: Downstream alignment & trunk-Y consolidation -
     # Stage 4.5's port-terminus spacing can expand bboxes via
     # ``_expand_bbox_for_y``; Stage 4.7 re-runs row top-align to undo
-    # the resulting bbox-top drift.  Stages 4.9 / 4.10 run only on
-    # ``center_ports`` graphs.
+    # the resulting bbox-top drift.
 
     # Stage 4.1: For non-fold LR/RL sections, pull exit-entry port pairs
     # toward the downstream section's stations so lines flow directly.
@@ -1764,19 +1769,28 @@ def _compute_section_layout(
     _snap(graph, "4.7")
 
     # Stage 4.8: carry every continuation chain onto its head's lane, then
-    # align trunk Ys across same-row sections so the inter-section bundle
-    # passes through at a single Y per row (CONTRACT.md, Stage 4.8).
+    # close every LR/RL port level once (CONTRACT.md, Stage 4.8).  Each step
+    # below writes only ports no earlier step decided; nothing after the close
+    # re-decides one.
     _carry_continuation_tracks(graph, skip=planned_fan_layout_station_ids(graph))
-    _align_row_trunk_ys(graph, section_y_padding)
+    # Same-row trunk and seam levels, one solve per group.
+    decided = _align_row_trunk_ys(graph, section_y_padding, y_spacing)
+    # Carrier-owned exits take their carrier's row; the seat moves each carrier
+    # with its exit.
+    carriers = _seat_flow_exit_carriers(graph)
+    _apply_planned_fan_port_geometry(graph)
+    centred = (
+        _centre_full_bundle_columns(graph, y_spacing) if graph.center_ports else {}
+    )
+    # Same-row exit/entry pairs no step above decided share one Y.
+    _snap_inter_section_port_pairs(graph, decided | carriers.keys())
+    seat = _seat_row_anchors(graph, y_spacing, carriers, centred)
     # Stage 4.8a: A carrier trunk the alignment just pulled down can land on the
     # first station of a vertical section it feeds through a perpendicular entry
     # port.  Drop that consumer a grid step so the shared exit/entry port keeps
     # its carrier row instead of being clamped off it into a diagonal.
     _reserve_side_entry_carrier_clearance(graph, y_spacing)
-    _apply_planned_fan_port_geometry(graph)
-    # Carrier eligibility needs final boundary X coordinates for its corridor
-    # check and final carrier Ys after row-trunk alignment.
-    _reconcile_flow_exit_carrier_anchors(graph)
+    graph._row_seat_refs = row_seat_refs(graph, seat)
     _snap(graph, "4.8")
 
     # The trunk anchors (LR/RL port Ys) are now resolved.  The phases below
@@ -1797,24 +1811,6 @@ def _compute_section_layout(
     if _fit_planned_fan_bboxes(graph, section_x_padding, section_y_padding):
         reenforce_column_gaps(graph)
     _snap(graph, "4.9")
-
-    # Stage 4.10: Symmetrically fan a column of full-bundle stations
-    # around the trunk Y when no unique trunk exists (e.g. Reporting's
-    # Shiny app + Quarto report, both carrying the full bundle).
-    #
-    # Why both Stage 4.10 and Stage 6.7's recenter: Stage 4.10's
-    # symmetric layout is read by Stage 5.2's bbox-growth, compaction,
-    # and snap-to-grid passes (an empty trunk row in fanned columns
-    # lets Stages 5.4 / 6.13 shrink the section bbox to the compact
-    # extent).  Stage 6.7 then re-fans the same columns using the
-    # post-row-alignment trunk Y, which can have drifted from Stage
-    # 4.10's port-Y anchor.  Skipping Stage 4.10 changes intermediate
-    # bbox sizes and is not empty-render-diff; the two passes are
-    # load-bearing in combination.
-    _run_placement(
-        graph, validate, "4.10", _redistribute_full_bundle_columns, y_spacing
-    )
-    _snap(graph, "4.10")
 
     _settle_pass_c(
         graph,
@@ -1873,9 +1869,9 @@ def _place_pass_c_content(
 
     # ---- Stage 5 - Pass C: Junctions & off-track lift ------------------
     # All port positions are now final; Stage 5.1 positions junctions
-    # once.  Stage 5.2 lifts off-track stations; Stages 5.3 to 5.5
-    # then re-align row bbox tops, compact, and re-snap inter-section
-    # port pairs.  Stage 6 below handles the rest of Pass C.
+    # once.  Stage 5.2 lifts off-track stations; Stages 5.3 and 5.4
+    # then re-align row bbox tops and compact.  Stage 6 below handles the
+    # rest of Pass C.
 
     # A vertical-flow (TB/BT) section's perpendicular entry port is pinned a
     # fixed offset above its first station; the bbox growth between Stage 3.2's
@@ -1917,15 +1913,6 @@ def _place_pass_c_content(
     _snap(graph, "5.4")
     if validate:
         _run_pass_c_guards(graph, "after Stage 5.4")
-
-    # Stage 5.5: Snap inter-section LR/RL port pairs to a common Y so
-    # the trunk bundle stays perfectly horizontal across boundaries.
-    # Picks the downstream entry port's Y as the anchor since it sits
-    # on the row's aligned trunk grid.
-    _snap_inter_section_port_pairs(graph)
-    _snap(graph, "5.5")
-    if validate:
-        _run_pass_c_guards(graph, "after Stage 5.5")
 
     # ---- Stage 6 - Pass C: Vertical settling & finishing ---------------
     # The long settle: fan free / source content upward, half-grid
@@ -2008,19 +1995,10 @@ def _place_pass_c_content(
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.6")
 
-    # Stage 6.7: Re-center full-bundle columns around the row's final
-    # trunk Y.  Under ``center_ports``, ``_redistribute_full_bundle_columns``
-    # runs early when only local port Ys are available; for terminal
-    # sections whose port Y differs from the row's eventual trunk Y, the
-    # symmetric fan ends up offset from the trunk row (e.g. Reporting's
-    # Shiny at the trunk row, Quarto two slots below, instead of one above
-    # and one below).  This re-center uses the final inter-section bundle
-    # Y as the anchor so the trunk row stays empty in each fanned column.
-    #
-    # Under ``diamond_style: symmetric`` this is the sole pass (no early
-    # Stage 4.10 companion runs) -- see ``_recenter_full_bundle_columns``'s
-    # docstring for why anchoring on the final row trunk is correct even
-    # without an earlier guess to correct.
+    # Stage 6.7: Under ``diamond_style: symmetric`` without ``center_ports``,
+    # compact each two-way symmetric entry fork onto half-pitch offsets about
+    # the row's final trunk Y (a ``center_ports`` map centred its full-bundle
+    # columns in the Stage 4.8 close).
     #
     # Stage 6.8 below restores the off-track invariant the recenter
     # breaks.
@@ -2032,9 +2010,6 @@ def _place_pass_c_content(
             _recenter_full_bundle_columns,
             y_spacing,
         )
-        # Stage 6.7a: re-carry the sole successors of the columns the recenter
-        # re-fanned.
-        _carry_continuation_tracks(graph, skip=planned_fan_layout_station_ids(graph))
         # Stage 6.7b: carry each symmetric fork's dead-end continuation onto its
         # branch track.  Stage 6.7c/6.7d then pin the section, its entry port and
         # the reconvergence spine that port feeds to the incoming bundle -- all
@@ -2162,7 +2137,7 @@ def _finalize_layout(
     re-snap the canvas to the grid, re-align perpendicular entry ports with
     their feeders, and run the closing Pass C invariant checks."""
     # Stage 6.15a: Restore top padding symmetric with the bottom.  Fan
-    # re-distribution (Stages 4.9 / 4.10 / 6.7) can lift a branch
+    # re-distribution (Stages 4.9, the 4.8 close centring and 6.7) can lift a branch
     # above the content-top line the bbox was sized for, crowding the
     # topmost marker against the bbox top while the bottom keeps its full
     # band.  Grow each bbox top to a full ``section_y_padding`` above the
@@ -2240,7 +2215,6 @@ def _finalize_layout(
     resnapped |= graph._carrier_clearance_shifted
     if resnapped:
         refit_tops_after_entry_resnap(graph, resnapped, section_y_padding)
-    _apply_planned_fan_port_geometry(graph)
     _position_junctions(graph)
     _snap(graph, "6.16")
     if validate:

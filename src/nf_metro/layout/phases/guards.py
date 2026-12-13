@@ -296,12 +296,13 @@ def _guard_stations_in_sections(graph: MetroGraph, phase: str) -> None:
     height, more under an active ``font_scale``) spill above the bbox top
     while still being technically "in" the section.
 
-    A Stage 4.10 on-track fan-lift can raise a station above its section's
-    bbox top, reconciled only by a later stage and not guaranteed to be
-    enclosed on a superseded intermediate ``_layout_once`` pass.  Deferring
-    the raise while ``_defer_final_guards`` is set (as the sibling
-    settled-geometry guards do) reports only a spill that survives to the
-    ``after final`` checkpoint.
+    A station can sit outside its box on a superseded intermediate
+    ``_layout_once`` pass and be enclosed by a later stage: a Stage 5.2/5.3
+    off-track lift that Stage 5.3 or 6.15a encloses, a Stage 6.12 bypass
+    helper on a pass the settle supersedes, or a Stage 6.4 snap of a drafted
+    off-lane approach.  Deferring the raise while ``_defer_final_guards`` is
+    set (as the sibling settled-geometry guards do) reports only a spill that
+    survives to the ``after final`` checkpoint.
     """
     tol = GUARD_TOLERANCE
     for sid, st, sec in iter_bbox_checkable_stations(graph):
@@ -4964,7 +4965,6 @@ _PASS_C_BISECTION_ORDER: tuple[str, ...] = (
     "after Stage 5.2",
     "after Stage 5.3",
     "after Stage 5.4",
-    "after Stage 5.5",
     "after Stage 6.1",
     "after Stage 6.2",
     "after Stage 6.3",
@@ -5267,6 +5267,7 @@ def _guard_planned_fan_frame_realised(
         fan_lane_sign,
         vertical_fan_label_lane_pitch,
     )
+    from nf_metro.layout.phases.planned_fans import planned_fan_lane_scale
     from nf_metro.layout.route_plan import FanAppearancePolicy, fan_lane_seat_keys
 
     contract_fault = _fan_plan_contract_fault(graph)
@@ -5363,9 +5364,12 @@ def _guard_planned_fan_frame_realised(
         anchor = graph.stations.get(
             local_anchor.station_id if local_anchor is not None else ""
         )
+        lane_scale = planned_fan_lane_scale(graph, plan)
         centreline = None
         if anchor is not None and local_anchor is not None:
-            centreline = plan.appearance_centreline_coordinate(local_anchor, anchor)
+            centreline = plan.appearance_centreline_coordinate(
+                local_anchor, anchor, lane_scale
+            )
         expected_coordinates: dict[str, float] = {}
         if centreline is not None:
             expected_coordinates.update(
@@ -5374,7 +5378,9 @@ def _guard_planned_fan_frame_realised(
             expected_coordinates.update(
                 (
                     station_id,
-                    plan.appearance_coordinate(centreline, branch.lane_offset),
+                    plan.appearance_coordinate(
+                        centreline, branch.lane_offset, lane_scale
+                    ),
                 )
                 for branch in plan.branches
                 if branch.lane_offset is not None
@@ -5473,8 +5479,8 @@ GUARD_REGISTRY: tuple[GuardSpec, ...] = (
     GuardSpec(_guard_section_bboxes_positive, "A", bisection_safe=True),
     # Stage 5.2 lifts off-track stations above their section's pre-grow bbox
     # top; Stage 5.3's row top-align grows the bbox upward to enclose them.
-    # A Stage 4.10 on-track fan-lift is a second case that can leave a station
-    # above the bbox top, reconciled later (Stage 6.15a) and only guaranteed
+    # A Stage 6.12 bypass helper on a pass the settle supersedes is a second
+    # case that can leave a station outside its box, only guaranteed enclosed
     # on the final settled pass, so this guard (and its sparse-loop sibling)
     # defers via _defer_final_guards rather than firing on a superseded
     # intermediate pass.

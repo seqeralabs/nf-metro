@@ -80,8 +80,8 @@ CANONICAL_STAGE_ORDER: tuple[str, ...] = (
     "1.1", "1.2", "1.3", "1.4", "1.5",
     "2.1",
     "3.1", "3.2", "3.3", "3.4",
-    "4.1", "4.2", "4.3", "4.4", "4.5", "4.6", "4.7", "4.8", "4.9", "4.10",
-    "5.1", "5.2", "5.3", "5.4", "5.5",
+    "4.1", "4.2", "4.3", "4.4", "4.5", "4.6", "4.7", "4.8", "4.9",
+    "5.1", "5.2", "5.3", "5.4",
     "6.1", "6.2", "6.3", "6.4", "6.6", "6.7", "6.8", "6.10",
     "6.12", "6.12a", "6.12b", "6.12c",
     "6.13", "6.14", "6.15a", "6.15", "6.16", "6.17", "6.18a",
@@ -144,7 +144,10 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "2-branch symfan stations Stage 6.3 places at half-pitch; Stage 6.4's "
             "grid snap must skip them or it snaps their intentional half-grid Y to "
             "the full grid, and Stage 6.12's orphan expansion reads the set to "
-            "find members whose pair partner moved to a full row"
+            "find members whose pair partner moved to a full row.  Cleared at the "
+            "start of every pass; Stages 4.9, 6.4 and 6.7 and the Stage 4.8 close "
+            "(its centring and its seat) also mark half-pitch members, and no "
+            "reader before Stage 6.3 reads it"
         ),
         run_condition_attr="center_ports",
     ),
@@ -194,7 +197,6 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "4.7",
             "4.8",
             "5.3",
-            "5.5",
             "6.7",
             "6.12",
             "6.13",
@@ -233,17 +235,16 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "default as a no-op"
         ),
     ),
-    "_row_decided_port_ids": PhaseFieldSpec(
-        name="_row_decided_port_ids",
+    "_row_seat_refs": PhaseFieldSpec(
+        name="_row_seat_refs",
         writer_stage="4.8",
-        reader_stages=("5.5",),
-        enforcement=FieldEnforcement.FALLBACK,
+        reader_stages=("6.4",),
+        enforcement=FieldEnforcement.REQUIRE_WRITER,
         why=(
-            "ports whose level the Stage 4.8 row alignment decided (each "
-            "levelled planned-fan seam's exit and entry, and each decided "
-            "plan's anchor it moved onto its continuation level), reassigned "
-            "in full each pass; Stage 5.5 must not move a port in this set, "
-            "and reads the empty default as nothing decided"
+            "the Stage 4.8 seat's hand-off, port ids only, reassigned in full each "
+            "pass: 'hold' names the divergence-restore group's ports, the only "
+            "LR/RL ports Stage 6.4 may still write, and 'refs' maps each seated "
+            "snap group to the port whose Y carries its grid origin"
         ),
     ),
     "_struct_height_below_top": PhaseFieldSpec(

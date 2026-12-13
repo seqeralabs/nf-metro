@@ -41,6 +41,7 @@ from nf_metro.layout.phases._common import (
     iter_stacked_rows_in_rowspan_band,
 )
 from nf_metro.layout.phases.bbox import level_group_anchor_edges, row_flush_tops
+from nf_metro.layout.phases.fan_bundles import _section_row_pitch
 from nf_metro.layout.phases.ports import _internal_station_ys, _set_port_y
 from nf_metro.layout.phases.single_section import (
     _multiline_label_padding,
@@ -1178,10 +1179,7 @@ def _group_pins_and_targets(
 def _shift_group(
     graph: MetroGraph, group: list[Section], offsets: dict[str, float]
 ) -> list[Section]:
-    """Move each member's stations and ports by its offset; return those moved.
-
-    A down-shift grows the box downward (top kept); a lift leaves the box.
-    """
+    """Move each member's stations, ports and box by its offset; return those moved."""
     moved: list[Section] = []
     for section in group:
         delta = offsets.get(section.id, 0.0)
@@ -1194,8 +1192,7 @@ def _shift_group(
             port = graph.ports.get(sid)
             if port:
                 port.y += delta
-        if delta > 0:
-            section.bbox_h += delta
+        section.bbox_y += delta
         moved.append(section)
     return moved
 
@@ -1243,18 +1240,184 @@ def _commit_level_writes(graph: MetroGraph, writes: dict[str, float]) -> None:
             _set_port_y(graph, pid, y)
 
 
-def _align_row_trunk_ys(graph: MetroGraph, section_y_padding: float) -> None:
+class _ThroughStretch(NamedTuple):
+    """A ``center_ports`` row's run of sections one through-trunk crosses.
+
+    ``ports`` holds each member's seam ports (the facing RIGHT/LEFT pairs that
+    share a through line) and ``trunks`` each member's trunk stations: a seam
+    port's sole in-section neighbour on the run's lines.
+    """
+
+    section_ids: tuple[str, ...]
+    ports: dict[str, tuple[str, ...]]
+    trunks: dict[str, tuple[str, ...]]
+    pitch: float
+
+
+def _side_ports(graph: MetroGraph, section: Section) -> list[str]:
+    return sorted(
+        pid
+        for pid in section.port_ids
+        if (port := graph.ports.get(pid)) is not None
+        and pid in graph.stations
+        and port.side in (PortSide.LEFT, PortSide.RIGHT)
+    )
+
+
+def _facing_seam_ports(
+    graph: MetroGraph, left: Section, right: Section, lines: set[str]
+) -> set[str]:
+    """``left``'s RIGHT ports and ``right``'s LEFT ports that share one of *lines*."""
+    ports: set[str] = set()
+    for a in _side_ports(graph, left):
+        if graph.ports[a].side is not PortSide.RIGHT:
+            continue
+        for b in _side_ports(graph, right):
+            if graph.ports[b].side is PortSide.LEFT and (
+                set(graph.station_lines(a)) & set(graph.station_lines(b)) & lines
+            ):
+                ports |= {a, b}
+    return ports
+
+
+def _through_stretches(graph: MetroGraph, y_spacing: float) -> list[_ThroughStretch]:
+    """Every ``center_ports`` row's through-trunk stretches, read at the solve open.
+
+    Single-row LR/RL sections join a run in ``bbox_x`` order when their grid
+    columns are adjacent, they share a row through line, and a facing
+    RIGHT->LEFT port pair carries one of those lines.
+    """
+    if not graph.center_ports:
+        return []
+    rows: dict[int, list[Section]] = defaultdict(list)
+    for section in graph.sections.values():
+        if (
+            section.bbox_h <= 0
+            or section.grid_row < 0
+            or section.grid_row_span > 1
+            or not lanes_run_along_y(section.direction)
+            or graph.is_rail_section(section.id)
+        ):
+            continue
+        rows[section.grid_row].append(section)
+    stretches: list[_ThroughStretch] = []
+    for sections in rows.values():
+        if len(sections) < 2:
+            continue
+        order = sorted(sections, key=lambda s: s.bbox_x)
+        through = {s.id: set(_section_row_through_lines(graph, s)) for s in order}
+        runs: list[list[Section]] = []
+        for section in order:
+            if runs:
+                prev = runs[-1][-1]
+                shared = through[prev.id] & through[section.id]
+                if (
+                    shared
+                    and section.grid_col - prev.grid_col <= 1
+                    and _facing_seam_ports(graph, prev, section, shared)
+                ):
+                    runs[-1].append(section)
+                    continue
+            runs.append([section])
+        for run in runs:
+            if len(run) < 2:
+                continue
+            lines = set.intersection(*(through[s.id] for s in run)) or set.union(
+                *(through[s.id] for s in run)
+            )
+            seam: set[str] = set()
+            for left, right in zip(run, run[1:]):
+                seam |= _facing_seam_ports(graph, left, right, lines)
+            ports = {
+                s.id: tuple(p for p in _side_ports(graph, s) if p in seam) for s in run
+            }
+            trunks: dict[str, tuple[str, ...]] = {}
+            for s in run:
+                internal = set(s.station_ids) - s.port_ids
+                found: list[str] = []
+                for pid in ports[s.id]:
+                    neighbours = {
+                        e.target
+                        for e in graph.edges_from(pid)
+                        if e.target in internal
+                        and set(graph.station_lines(e.target)) & lines
+                    } | {
+                        e.source
+                        for e in graph.edges_to(pid)
+                        if e.source in internal
+                        and set(graph.station_lines(e.source)) & lines
+                    }
+                    if len(neighbours) == 1:
+                        found.append(next(iter(neighbours)))
+                trunks[s.id] = tuple(found)
+            stretches.append(
+                _ThroughStretch(
+                    tuple(s.id for s in run),
+                    ports,
+                    trunks,
+                    _section_row_pitch(graph, run[0].id, y_spacing),
+                )
+            )
+    return stretches
+
+
+def _through_stretch_pins(
+    graph: MetroGraph, stretch: _ThroughStretch, offsets: dict[str, float]
+) -> tuple[dict[str, float], float] | None:
+    """Each member's pin onto the stretch level, and the level, under *offsets*.
+
+    The level is the deepest member trunk once *offsets* (the members' trunk
+    pins) apply, or the deepest seam port when no member has a trunk.  A
+    member's pin is its offset plus the drop onto the level.  None when the
+    seam ports are already level, or when some Y sits a non-whole number of
+    pitches off the level.
+    """
+
+    def ys(kind: dict[str, tuple[str, ...]]) -> list[float]:
+        return [
+            graph.stations[sid].y + offsets.get(sec_id, 0.0)
+            for sec_id, ids in kind.items()
+            for sid in ids
+        ]
+
+    port_ys = ys(stretch.ports)
+    if not port_ys or max(port_ys) - min(port_ys) <= COORD_TOLERANCE_FINE:
+        return None
+    level_ys = ys(stretch.trunks) or port_ys
+    level = max(level_ys)
+    pitch = stretch.pitch
+    for y in level_ys:
+        steps = (level - y) / pitch
+        if abs(steps - round(steps)) * pitch > 0.5:
+            return None
+    pins: dict[str, float] = {}
+    for sec_id, ports in stretch.ports.items():
+        if not ports:
+            continue
+        offset = offsets.get(sec_id, 0.0)
+        own = stretch.trunks[sec_id] or ports
+        drop = level - (max(graph.stations[sid].y for sid in own) + offset)
+        pins[sec_id] = offset + (drop if drop > COORD_TOLERANCE_FINE else 0.0)
+    return pins, level
+
+
+def _align_row_trunk_ys(
+    graph: MetroGraph, section_y_padding: float, y_spacing: float
+) -> set[str]:
     """Decide every same-row trunk and seam level once, as one solve per group.
 
-    Each alignment group's sections move rigidly by one Y offset each, from
-    one difference-constraint set read at the open: trunk pins seat each
-    member's trunk on the row's carrier trunk (a deeper partial rises only
-    when :func:`_partial_rises_onto_trunk` holds), and seam equalities level
-    the run a decided plan's centreline carries across a seam.  Box tops are
-    kept.  Shifted sections' LR ports re-snap to the trunk, levelled seams'
-    ports take the run level, and each decided plan's anchor takes its
-    continuation level (:func:`planned_anchor_levels`).  Those seam and anchor
-    ports are recorded in ``graph._row_decided_port_ids``.
+    Each alignment group's sections move rigidly by one Y offset each, box
+    included, from one difference-constraint set read at the open: trunk pins
+    seat each member's trunk on the row's carrier trunk (a deeper partial rises
+    only when :func:`_partial_rises_onto_trunk` holds), and seam equalities
+    level the run a decided plan's centreline carries across a seam.  Under
+    ``center_ports`` each through-trunk stretch (:func:`_through_stretches`)
+    adds pins that drop its members onto the stretch level; a stretch touching
+    exactly one group joins that group's solve, any other is solved on its own.
+    Shifted sections' LR ports re-snap to the trunk, levelled seams' and
+    stretches' ports take their level, and each decided plan's anchor takes its
+    continuation level (:func:`planned_anchor_levels`).  Returns those seam,
+    stretch and anchor ports: the levels this solve decided.
     """
     from nf_metro.layout.phases.planned_fans import planned_anchor_levels
 
@@ -1262,27 +1425,67 @@ def _align_row_trunk_ys(graph: MetroGraph, section_y_padding: float) -> None:
     levels = planned_anchor_levels(graph)
     writes: dict[str, float] = {}
     resnap: list[tuple[Section, float]] = []
-    for group in _row_alignment_groups(graph):
+    groups = _row_alignment_groups(graph)
+    group_of = {s.id: i for i, group in enumerate(groups) for s in group}
+    joined: dict[int, list[_ThroughStretch]] = defaultdict(list)
+    alone: list[_ThroughStretch] = []
+    for stretch in _through_stretches(graph, y_spacing):
+        touched = {group_of[sid] for sid in stretch.section_ids if sid in group_of}
+        if len(touched) == 1:
+            joined[touched.pop()].append(stretch)
+        else:
+            alone.append(stretch)
+    for i, group in enumerate(groups):
         pins, targets = _group_pins_and_targets(graph, group, section_y_padding, before)
         seams = _planned_seams(graph, group, levels)
+        solve_pins = dict(pins)
+        drops: dict[str, float] = {}
+        stretch_writes: dict[str, float] = {}
+        members = list(group)
+        for stretch in joined[i]:
+            result = _through_stretch_pins(graph, stretch, pins)
+            if result is None:
+                continue
+            stretch_pins, level = result
+            for sid, pin in stretch_pins.items():
+                drops[sid] = pin - pins.get(sid, 0.0)
+                solve_pins[sid] = pin
+            stretch_writes.update(
+                (pid, level) for ports in stretch.ports.values() for pid in ports
+            )
+            members += [
+                graph.sections[sid]
+                for sid in stretch.section_ids
+                if all(sid != m.id for m in members)
+            ]
         offsets, accepted = _solve_group_offsets(
-            group,
-            pins,
+            members,
+            solve_pins,
             [(s.up.id, s.dn.id, s.upstream_level, s.downstream_level) for s in seams],
         )
         resnap.extend(
-            (section, targets[section.id])
-            for section in _shift_group(graph, group, offsets)
+            (section, targets[section.id] + drops.get(section.id, 0.0))
+            for section in _shift_group(graph, members, offsets)
             if section.id in pins
         )
         for seam in seams:
             if seam.up.id in accepted:
                 level = seam.upstream_level + offsets.get(seam.up.id, 0.0)
                 writes[seam.exit_id] = writes[seam.entry_id] = level
+        writes.update(stretch_writes)
+    for stretch in alone:
+        result = _through_stretch_pins(graph, stretch, {})
+        if result is None:
+            continue
+        stretch_pins, level = result
+        members = [graph.sections[sid] for sid in stretch.section_ids]
+        offsets, _accepted = _solve_group_offsets(members, stretch_pins, [])
+        _shift_group(graph, members, offsets)
+        writes.update((pid, level) for ports in stretch.ports.values() for pid in ports)
     for section, target_y in resnap:
         _resnap_trunk_ports(graph, section, target_y)
     _commit_level_writes(graph, writes)
-    graph._row_decided_port_ids = set(writes)
+    return set(writes)
 
 
 def _exit_is_seam_upstream_end(

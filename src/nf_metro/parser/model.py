@@ -6,7 +6,7 @@ import warnings
 from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, ClassVar, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict
 
 from nf_metro.errors import NfMetroError, UnknownInactiveLineError
 from nf_metro.options import Placement
@@ -866,11 +866,11 @@ class MetroGraph:
     # vertical consumer's entry clearance.  Their box top stayed put while the
     # content moved, so Stage 6.16 folds them into its top-refit set.
     _carrier_clearance_shifted: set[str] = field(default_factory=set, repr=False)
-    # Ports whose level Stage 4.8's row alignment decided: each levelled
-    # planned-fan seam's exit and entry, and each decided plan's anchor it
-    # moved onto its continuation level.  Stage 5.5 must not move a port in
-    # this set.
-    _row_decided_port_ids: set[str] = field(default_factory=set, repr=False)
+    # The Stage 4.8 seat's hand-off to Stage 6.4, port ids only: "hold" is the
+    # divergence-restore group's ports (the only LR/RL ports Stage 6.4 may
+    # write) and "refs" maps each seated snap group (its sorted section ids) to
+    # the port whose Y carries the group's grid origin.
+    _row_seat_refs: dict[str, Any] = field(default_factory=dict, repr=False)
     # Precondition flag for the off-track reanchor: set True right after the
     # Stage 6.4 grid snap so on-track consumer Ys are final.  The reanchor
     # (``_reanchor_off_track_to_consumer``) refuses to run while False,

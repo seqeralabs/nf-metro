@@ -39,6 +39,7 @@ from nf_metro.layout.pass_metrics import (
     min_straight_edge,
     station_radius_approx,
 )
+from nf_metro.layout.phases.off_track import _is_producer_fed_sink
 from nf_metro.layout.routing.bundle import (
     build_tapered_bundle,
 )
@@ -708,10 +709,14 @@ def _diagonal_window(
     # stations (a symmetric fork's dead-end output, half-grid on the outer side),
     # the producer's label sits on the opposite (trunk) side instead, so the drop
     # runs clear without the clearance -- forcing it would collapse the diagonal
-    # into a banned right angle.
-    co_fanned = (
-        edge.source in ctx.graph.half_grid_station_ids
-        and edge.target in ctx.graph.half_grid_station_ids
+    # into a banned right angle.  An off-track output the half-grid producer
+    # feeds is that fanned branch's dead-end output too.
+    half_grid = ctx.graph.half_grid_station_ids
+    co_fanned = edge.source in half_grid and (
+        edge.target in half_grid
+        or (
+            tgt.off_track and _is_producer_fed_sink(ctx.graph, edge.target, edge.source)
+        )
     )
     drop_label_clearance = 0.0
     if (
