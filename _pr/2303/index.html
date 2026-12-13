@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="nf-metro-render-run" content="49145579934">
+<meta name="nf-metro-render-run" content="49151227035">
 <title>Render diff - PR #2303</title>
 <style>
   :root {
@@ -120,61 +120,152 @@
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
-  .comparison {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0;
+  .diff-entry .cv { padding: 0.75rem 1rem 1rem; }
+  .cv {
+    --cv-ink: var(--text);
+    --cv-bg: var(--bg);
+    --cv-card: var(--bg);
+    --cv-mute: var(--muted);
+    --cv-accent: var(--accent);
+    --cv-warn: light-dark(#b3261e, #f38ba8);
   }
-  .side {
-    padding: 1rem;
-    overflow-x: auto;
-  }
-  .side:first-child {
-    border-right: 1px solid var(--border);
-  }
-  .side h4 {
-    font-size: 0.85rem;
-    color: var(--muted);
-    margin-bottom: 0.5rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-  .svg-wrapper { overflow-x: auto; }
-  .svg-wrapper svg, .side img, .side-only img {
-    max-width: 100%;
-    height: auto;
-    display: block;
-    border-radius: 4px;
-  }
-  .side-only {
-    padding: 1rem;
-  }
-  .empty {
-    color: var(--muted);
-    font-style: italic;
-    padding: 2rem;
-    text-align: center;
-  }
-  .toggle-bar {
-    display: flex;
-    gap: 0.5rem;
-    padding: 0.5rem 1rem;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }
-  .toggle-bar button {
-    background: var(--border);
-    color: var(--text);
-    border: none;
-    padding: 0.3rem 0.8rem;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 0.8rem;
-  }
-  .toggle-bar button.active {
-    background: var(--accent);
-    color: var(--bg);
-  }
+.cv {
+  --cv-gap: 12px;
+  --cv-pad: 8px;
+}
+.cv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.cv-views,
+.cv-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cv-bar button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 2px solid var(--cv-ink);
+  background: var(--cv-bg);
+  color: var(--cv-ink);
+  cursor: pointer;
+}
+.cv-zoom button {
+  min-width: 52px;
+  border-width: 1px;
+}
+.cv-bar button[aria-checked="true"],
+.cv-bar button[aria-pressed="true"] {
+  background: var(--cv-ink);
+  color: var(--cv-bg);
+}
+.cv-bar button:focus-visible,
+.cv-port:focus-visible {
+  outline: 3px solid var(--cv-accent);
+  outline-offset: 2px;
+}
+.cv-cap {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cv-ink);
+}
+.cv-cap span,
+.cv figcaption span {
+  font-weight: 400;
+  color: var(--cv-mute);
+}
+.cv-hint {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--cv-mute);
+}
+.cv-port {
+  overflow: auto;
+  cursor: pointer;
+  background: var(--cv-card);
+}
+.cv[data-zoomed] .cv-port {
+  max-height: 80vh;
+}
+.cv[data-mode="both"] .cv-port,
+.cv[data-mode="diff"] .cv-port {
+  cursor: default;
+}
+.cv-stage {
+  display: grid;
+  justify-content: start;
+  align-items: start;
+  padding: var(--cv-pad);
+  isolation: isolate;
+}
+.cv-fig {
+  margin: 0;
+  grid-area: 1/1;
+  visibility: hidden;
+}
+.cv-fig.on {
+  visibility: visible;
+}
+.cv-fig figcaption {
+  display: none;
+  font-size: 14px;
+  font-weight: 600;
+  margin-top: 6px;
+  color: var(--cv-ink);
+}
+.cv[data-mode="both"] .cv-stage {
+  gap: var(--cv-gap);
+}
+.cv[data-mode="both"] .cv-fig {
+  grid-area: auto;
+  visibility: visible;
+}
+.cv[data-mode="both"] figcaption {
+  display: block;
+}
+.cv[data-mode="diff"] .cv-fig.blend .cv-media {
+  mix-blend-mode: difference;
+}
+.cv-media {
+  overflow: hidden;
+}
+.cv-media img,
+.cv-media svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+.cv-none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 16px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--cv-warn);
+  border: 3px dashed var(--cv-warn);
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 14px,
+    color-mix(in srgb, var(--cv-warn) 10%, transparent) 14px 28px
+  );
+}
+.cv-none span {
+  background: var(--cv-bg);
+  padding: 8px 12px;
+  max-width: 60ch;
+}
+
   .intro {
     margin-bottom: 2rem;
     padding: 1rem 1.5rem;
@@ -257,7 +348,7 @@
   <h1>Render diff - PR #2303</h1>
   <button id="scheme-toggle" class="scheme-btn">System</button>
 </div>
-<p class="summary">8 changed out of 553 total renders. Generated 2026-12-13 18:18 UTC.</p>
+<p class="summary">6 changed out of 553 total renders. Generated 2026-12-13 19:10 UTC.</p>
 <details class="intro">
 <summary>What is this page?</summary>
 <p>
@@ -271,8 +362,10 @@ This page is automatically generated for every pull request and shows
 Use it to check that code changes produce the intended visual result
 without unexpected side-effects on other diagrams. Each entry shows
 the <strong>base</strong> (main) render on the left and the
-<strong>PR</strong> render on the right. Use the toggle buttons to
-switch between side-by-side, base-only, and PR-only views.
+<strong>PR</strong> render beside it. Use the buttons above each map to
+flip between them in place (click the map to flip), or to see a difference
+blend where only what changed lights up. Every view is drawn at one scale,
+and the zoom buttons (or Ctrl/&#8984; + scroll) enlarge both together.
 </p>
 <p><strong>What to look for:</strong></p>
 <ul>
@@ -289,22 +382,16 @@ switch between side-by-side, base-only, and PR-only views.
 <p class="caption">Advisory only &mdash; nothing gates on these. <span class="m-better">green</span> improved, <span class="m-worse">red</span> regressed. Lower is better except in the &uarr; column.</p>
 <table>
 <tr><th>Render</th><th>Crossings</th><th>Near-horiz.</th><th>Lone diag.</th><th>Bends/route</th><th>Corners</th><th>Turn/route (rad)</th><th>Label strikes</th><th>Marker gap ↑</th><th>Excess gaps</th><th>Wasted canvas</th></tr>
-<tr><td><a href="#bt_to_tb">bt_to_tb</a></td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0.4</td><td class="m-flat">4</td><td class="m-flat">0.6</td><td class="m-flat">0</td><td class="m-flat">&ndash;&rarr;n/a</td><td class="m-flat">0</td><td class="m-better">69%&rarr;67% (−3%)</td></tr>
 <tr><td><a href="#exit_fan_label_strike">exit_fan_label_strike</a></td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0.2</td><td class="m-flat">6</td><td class="m-flat">0.2</td><td class="m-flat">0</td><td class="m-flat">&ndash;&rarr;n/a</td><td class="m-flat">0</td><td class="m-flat">65%</td></tr>
 <tr><td><a href="#fanout_hub_two_line_trunk">fanout_hub_two_line_trunk</a></td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0.7</td><td class="m-flat">18</td><td class="m-flat">0.7</td><td class="m-flat">0</td><td class="m-flat">44.5</td><td class="m-flat">0</td><td class="m-worse">23%&rarr;24% (+1%)</td></tr>
 <tr><td><a href="#file_icons">file_icons</a></td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">1.0</td><td class="m-flat">8</td><td class="m-flat">1.1</td><td class="m-flat">0</td><td class="m-flat">&ndash;&rarr;n/a</td><td class="m-flat">3</td><td class="m-flat">53%</td></tr>
 <tr><td><a href="#inter_row_corridor_overflow">inter_row_corridor_overflow</a></td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">1.0</td><td class="m-flat">114</td><td class="m-flat">1.0</td><td class="m-flat">0</td><td class="m-flat">54.4</td><td class="m-flat">0</td><td class="m-flat">24%</td></tr>
 <tr><td><a href="#symmetric_diamond_odd_slot_entry">symmetric_diamond_odd_slot_entry</a></td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">1.1</td><td class="m-flat">14</td><td class="m-flat">0.8</td><td class="m-flat">0</td><td class="m-flat">105.1</td><td class="m-flat">0</td><td class="m-worse">51%&rarr;51% (+0%)</td></tr>
-<tr><td><a href="#tests__fixtures__regressions__approach_order_carry_sandwich">tests__fixtures__regressions__approach_order_carry_sandwich</a></td><td class="m-flat">3</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">1.0</td><td class="m-flat">69</td><td class="m-flat">1.3</td><td class="m-flat">2</td><td class="m-flat">4.0</td><td class="m-flat">3</td><td class="m-better">32%&rarr;31% (−0%)</td></tr>
 <tr><td><a href="#tests__fixtures__regressions__riboseq_row_trunk_subrun">tests__fixtures__regressions__riboseq_row_trunk_subrun</a></td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">1.0</td><td class="m-flat">114</td><td class="m-flat">1.0</td><td class="m-flat">0</td><td class="m-flat">54.4</td><td class="m-flat">0</td><td class="m-flat">24%</td></tr>
 </table>
 </div>
 <div class="toc">
 <h2>Changed renders</h2>
-<h3><a href="#section-tb-/-bt-sections">TB / BT Sections</a></h3>
-<ul>
-<li><a href="#bt_to_tb">bt_to_tb</a><span class="badge badge-changed">changed</span></li>
-</ul>
 <h3><a href="#section-inter-section-routing">Inter-section Routing</a></h3>
 <ul>
 <li><a href="#exit_fan_label_strike">exit_fan_label_strike</a><span class="badge badge-changed">changed</span></li>
@@ -327,172 +414,14 @@ switch between side-by-side, base-only, and PR-only views.
 </ul>
 <h3><a href="#section-unlisted-fixtures">Unlisted Fixtures</a></h3>
 <ul>
-<li><a href="#tests__fixtures__regressions__approach_order_carry_sandwich">tests__fixtures__regressions__approach_order_carry_sandwich</a><span class="badge badge-changed">changed</span></li>
 <li><a href="#tests__fixtures__regressions__riboseq_row_trunk_subrun">tests__fixtures__regressions__riboseq_row_trunk_subrun</a><span class="badge badge-changed">changed</span></li>
 </ul>
 </div>
-<h2 class="section-header" id="section-tb-/-bt-sections">TB / BT Sections</h2>
-
-<div class="diff-entry" id="bt_to_tb">
-<h3>Bt To Tb <span class="badge badge-changed">changed</span></h3>
-<div class="toggle-bar"><button class="active" data-mode="side-by-side">Side by side</button><button data-mode="base">Base only</button><button data-mode="pr">PR only</button></div>
-<div class="comparison">
-<div class="side side-base"><h4>Base (main)</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-     width="385" height="376" viewBox="0 0 385 376">
-<defs>
-</defs>
-<style>.nf-metro-bg--bt_to_tb-base { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
-.nf-metro-title--bt_to_tb-base { fill: var(--nfm-map-title-color, light-dark(#111111, #ffffff)); }
-.nf-metro-station-label--bt_to_tb-base { fill: var(--nfm-map-label-color, light-dark(#333333, #e0e0e0)); }
-.nf-metro-section-box--bt_to_tb-base { fill: var(--nfm-map-section-fill, light-dark(#ededed, #373737)); stroke: var(--nfm-map-section-stroke, light-dark(#e6e6e6, #595959)); }
-.nf-metro-section-label--bt_to_tb-base { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-group-label--bt_to_tb-base { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-group-underline--bt_to_tb-base { stroke: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-legend-bg--bt_to_tb-base { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.8), rgba(0, 0, 0, 0.3))); }
-.nf-metro-legend-text--bt_to_tb-base { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
-.nf-metro-marker-stroke--bt_to_tb-base { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
-.nf-metro-label-halo--bt_to_tb-base { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
-.nf-metro-line-paint-b-stroke--bt_to_tb-base { stroke: light-dark(#0570b0, #0579BF); }
-.nf-metro-line-paint-b-fill--bt_to_tb-base { fill: light-dark(#0570b0, #0579BF); }</style>
-<rect x="0" y="0" width="385" height="376" fill="#2b2b2b" class="nf-metro-bg--bt_to_tb-base" />
-<text x="29.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--bt_to_tb-base">BT Into TB</text>
-<rect x="30.0" y="100.0" width="131.5" height="150.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_to_tb-base" data-section-id="up_sec" data-section-lines="a,b" />
-<circle cx="41.0" cy="85.0" r="11" fill="#333333" class="nf-metro-section-num-circle--bt_to_tb-base" data-section-id="up_sec" />
-<text x="41.0" y="85.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="up_sec">1</text>
-<text x="57.0" y="85.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--bt_to_tb-base" data-section-id="up_sec">Ascend</text>
-<rect x="211.0" y="100.0" width="114.0" height="150.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_to_tb-base" data-section-id="down_sec" data-section-lines="a,b" />
-<circle cx="222.0" cy="85.0" r="11" fill="#333333" class="nf-metro-section-num-circle--bt_to_tb-base" data-section-id="down_sec" />
-<text x="222.0" y="85.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="down_sec">2</text>
-<text x="238.0" y="85.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--bt_to_tb-base" data-section-id="down_sec">Descend</text>
-<path d="M115.5,200.0 L115.5,160.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--bt_to_tb-base nf-metro-line-paint-b-stroke--bt_to_tb-base" data-line-id="b" data-route-id="u1->u2:b" />
-<path d="M271.0,160.0 L271.0,200.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--bt_to_tb-base nf-metro-line-paint-b-stroke--bt_to_tb-base" data-line-id="b" data-route-id="d1->d2:b" />
-<path d="M115.5,160.0 L115.5,148.0 C115.5,142.47715250169207,119.97715250169206,138.0,125.5,138.0 L161.5,138.0" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--bt_to_tb-base nf-metro-line-paint-b-stroke--bt_to_tb-base" data-line-id="b" data-route-id="u2->up_sec__exit_right:b" />
-<path d="M211.5,138.0 L261.0,138.0 C266.52284749830795,138.0,271.0,142.47715250169207,271.0,148.0 L271.0,160.0" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--bt_to_tb-base nf-metro-line-paint-b-stroke--bt_to_tb-base" data-line-id="b" data-route-id="down_sec__entry_left->d1:b" />
-<path d="M161.5,138.0 L211.5,138.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--bt_to_tb-base nf-metro-line-paint-b-stroke--bt_to_tb-base" data-line-id="b" data-route-id="up_sec__exit_right->down_sec__entry_left:b" />
-<path d="M111.5,200.0 L111.5,160.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--bt_to_tb-base" data-line-id="a" data-route-id="u1->u2:a" />
-<path d="M275.0,160.0 L275.0,200.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--bt_to_tb-base" data-line-id="a" data-route-id="d1->d2:a" />
-<path d="M111.5,160.0 L111.5,148.0 C111.5,140.2680135023689,117.76801350236889,134.0,125.5,134.0 L161.5,134.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--bt_to_tb-base" data-line-id="a" data-route-id="u2->up_sec__exit_right:a" />
-<path d="M211.5,134.0 L261.0,134.0 C268.7319864976311,134.0,275.0,140.2680135023689,275.0,148.0 L275.0,160.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--bt_to_tb-base" data-line-id="a" data-route-id="down_sec__entry_left->d1:a" />
-<path d="M161.5,134.0 L211.5,134.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--bt_to_tb-base" data-line-id="a" data-route-id="up_sec__exit_right->down_sec__entry_left:a" />
-<rect x="106.5" y="195.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_to_tb-base" data-station-id="u1" data-station-lines="a,b" data-station-label="Collect" data-section-id="up_sec" data-section-name="Ascend" />
-<rect x="106.5" y="155.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_to_tb-base" data-station-id="u2" data-station-lines="a,b" data-station-label="Reduce" data-section-id="up_sec" data-section-name="Ascend" />
-<rect x="266.0" y="155.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_to_tb-base" data-station-id="d1" data-station-lines="a,b" data-station-label="Split" data-section-id="down_sec" data-section-name="Descend" />
-<rect x="266.0" y="195.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_to_tb-base" data-station-id="d2" data-station-lines="a,b" data-station-label="Emit" data-section-id="down_sec" data-section-name="Descend" />
-<text x="100.5" y="200.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_to_tb-base" text-anchor="end" dominant-baseline="central">Collect</text>
-<text x="100.5" y="200.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="u1" class="nf-metro-station-label--bt_to_tb-base">Collect</text>
-<text x="260.0" y="160.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_to_tb-base" text-anchor="end" dominant-baseline="central">Split</text>
-<text x="260.0" y="160.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="d1" class="nf-metro-station-label--bt_to_tb-base">Split</text>
-<text x="100.5" y="160.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_to_tb-base" text-anchor="end" dominant-baseline="central">Reduce</text>
-<text x="100.5" y="160.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="u2" class="nf-metro-station-label--bt_to_tb-base">Reduce</text>
-<text x="260.0" y="200.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_to_tb-base" text-anchor="end" dominant-baseline="central">Emit</text>
-<text x="260.0" y="200.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="d2" class="nf-metro-station-label--bt_to_tb-base">Emit</text>
-<circle cx="111.5" cy="134.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="275.0" cy="134.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="115.5" cy="138.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="271.0" cy="138.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<path d="M161.5,129.0 L166.5,134.0 L161.5,139.0 L156.5,134.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="161.5" y="126.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">up_sec__exit_right (right)</text>
-<path d="M211.5,129.0 L216.5,134.0 L211.5,139.0 L206.5,134.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="211.5" y="126.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">down_sec__entry_left (left)</text>
-<path d="M186.25,80.0 L186.25,270.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
-<text x="186.25" y="76.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
-<path d="M20.0,160.0 L171.5,160.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="16.0" y="160.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M20.0,200.0 L171.5,200.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M201.0,160.0 L335.0,160.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="197.0" y="160.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M201.0,200.0 L335.0,200.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<rect x="30.0" y="280.0" width="67.7" height="72.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--bt_to_tb-base" />
-<path d="M42.0,304.0 L66.0,304.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" />
-<text x="78.0" y="304.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--bt_to_tb-base">A</text>
-<path d="M42.0,328.0 L66.0,328.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-b-stroke--bt_to_tb-base" />
-<text x="78.0" y="328.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--bt_to_tb-base">B</text>
-<text x="355.0" y="368.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-<div class="side side-pr"><h4>PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-     width="385" height="346" viewBox="0 0 385 346">
-<defs>
-</defs>
-<style>.nf-metro-bg--bt_to_tb-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
-.nf-metro-title--bt_to_tb-pr { fill: var(--nfm-map-title-color, light-dark(#111111, #ffffff)); }
-.nf-metro-station-label--bt_to_tb-pr { fill: var(--nfm-map-label-color, light-dark(#333333, #e0e0e0)); }
-.nf-metro-section-box--bt_to_tb-pr { fill: var(--nfm-map-section-fill, light-dark(#ededed, #373737)); stroke: var(--nfm-map-section-stroke, light-dark(#e6e6e6, #595959)); }
-.nf-metro-section-label--bt_to_tb-pr { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-group-label--bt_to_tb-pr { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-group-underline--bt_to_tb-pr { stroke: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-legend-bg--bt_to_tb-pr { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.8), rgba(0, 0, 0, 0.3))); }
-.nf-metro-legend-text--bt_to_tb-pr { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
-.nf-metro-marker-stroke--bt_to_tb-pr { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
-.nf-metro-label-halo--bt_to_tb-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
-.nf-metro-line-paint-b-stroke--bt_to_tb-pr { stroke: light-dark(#0570b0, #0579BF); }
-.nf-metro-line-paint-b-fill--bt_to_tb-pr { fill: light-dark(#0570b0, #0579BF); }</style>
-<rect x="0" y="0" width="385" height="346" fill="#2b2b2b" class="nf-metro-bg--bt_to_tb-pr" />
-<text x="29.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--bt_to_tb-pr">BT Into TB</text>
-<rect x="30.0" y="70.0" width="131.5" height="150.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_to_tb-pr" data-section-id="up_sec" data-section-lines="a,b" />
-<circle cx="41.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--bt_to_tb-pr" data-section-id="up_sec" />
-<text x="41.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="up_sec">1</text>
-<text x="57.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--bt_to_tb-pr" data-section-id="up_sec">Ascend</text>
-<rect x="211.0" y="70.0" width="114.0" height="150.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_to_tb-pr" data-section-id="down_sec" data-section-lines="a,b" />
-<circle cx="222.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--bt_to_tb-pr" data-section-id="down_sec" />
-<text x="222.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="down_sec">2</text>
-<text x="238.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--bt_to_tb-pr" data-section-id="down_sec">Descend</text>
-<path d="M115.5,170.0 L115.5,130.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--bt_to_tb-pr nf-metro-line-paint-b-stroke--bt_to_tb-pr" data-line-id="b" data-route-id="u1->u2:b" />
-<path d="M271.0,130.0 L271.0,170.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--bt_to_tb-pr nf-metro-line-paint-b-stroke--bt_to_tb-pr" data-line-id="b" data-route-id="d1->d2:b" />
-<path d="M115.5,130.0 L115.5,118.0 C115.5,112.47715250169206,119.97715250169206,108.0,125.5,108.0 L161.5,108.0" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--bt_to_tb-pr nf-metro-line-paint-b-stroke--bt_to_tb-pr" data-line-id="b" data-route-id="u2->up_sec__exit_right:b" />
-<path d="M211.5,108.0 L261.0,108.0 C266.52284749830795,108.0,271.0,112.47715250169206,271.0,118.0 L271.0,130.0" stroke="#0579BF" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-b--bt_to_tb-pr nf-metro-line-paint-b-stroke--bt_to_tb-pr" data-line-id="b" data-route-id="down_sec__entry_left->d1:b" />
-<path d="M161.5,108.0 L211.5,108.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="metro-line-b--bt_to_tb-pr nf-metro-line-paint-b-stroke--bt_to_tb-pr" data-line-id="b" data-route-id="up_sec__exit_right->down_sec__entry_left:b" />
-<path d="M111.5,170.0 L111.5,130.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--bt_to_tb-pr" data-line-id="a" data-route-id="u1->u2:a" />
-<path d="M275.0,130.0 L275.0,170.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--bt_to_tb-pr" data-line-id="a" data-route-id="d1->d2:a" />
-<path d="M111.5,130.0 L111.5,118.0 C111.5,110.26801350236889,117.76801350236889,104.0,125.5,104.0 L161.5,104.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--bt_to_tb-pr" data-line-id="a" data-route-id="u2->up_sec__exit_right:a" />
-<path d="M211.5,104.0 L261.0,104.0 C268.7319864976311,104.0,275.0,110.26801350236889,275.0,118.0 L275.0,130.0" stroke="#2db572" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-a--bt_to_tb-pr" data-line-id="a" data-route-id="down_sec__entry_left->d1:a" />
-<path d="M161.5,104.0 L211.5,104.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" class="metro-line-a--bt_to_tb-pr" data-line-id="a" data-route-id="up_sec__exit_right->down_sec__entry_left:a" />
-<rect x="106.5" y="165.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_to_tb-pr" data-station-id="u1" data-station-lines="a,b" data-station-label="Collect" data-section-id="up_sec" data-section-name="Ascend" />
-<rect x="106.5" y="125.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_to_tb-pr" data-station-id="u2" data-station-lines="a,b" data-station-label="Reduce" data-section-id="up_sec" data-section-name="Ascend" />
-<rect x="266.0" y="125.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_to_tb-pr" data-station-id="d1" data-station-lines="a,b" data-station-label="Split" data-section-id="down_sec" data-section-name="Descend" />
-<rect x="266.0" y="165.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_to_tb-pr" data-station-id="d2" data-station-lines="a,b" data-station-label="Emit" data-section-id="down_sec" data-section-name="Descend" />
-<text x="100.5" y="170.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_to_tb-pr" text-anchor="end" dominant-baseline="central">Collect</text>
-<text x="100.5" y="170.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="u1" class="nf-metro-station-label--bt_to_tb-pr">Collect</text>
-<text x="260.0" y="130.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_to_tb-pr" text-anchor="end" dominant-baseline="central">Split</text>
-<text x="260.0" y="130.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="d1" class="nf-metro-station-label--bt_to_tb-pr">Split</text>
-<text x="100.5" y="130.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_to_tb-pr" text-anchor="end" dominant-baseline="central">Reduce</text>
-<text x="100.5" y="130.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="u2" class="nf-metro-station-label--bt_to_tb-pr">Reduce</text>
-<text x="260.0" y="170.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_to_tb-pr" text-anchor="end" dominant-baseline="central">Emit</text>
-<text x="260.0" y="170.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="d2" class="nf-metro-station-label--bt_to_tb-pr">Emit</text>
-<circle cx="111.5" cy="104.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="275.0" cy="104.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="115.5" cy="108.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="271.0" cy="108.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<path d="M161.5,99.0 L166.5,104.0 L161.5,109.0 L156.5,104.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="161.5" y="96.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">up_sec__exit_right (right)</text>
-<path d="M211.5,99.0 L216.5,104.0 L211.5,109.0 L206.5,104.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="211.5" y="96.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">down_sec__entry_left (left)</text>
-<path d="M186.25,50.0 L186.25,240.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
-<text x="186.25" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
-<path d="M20.0,130.0 L171.5,130.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="16.0" y="130.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M20.0,170.0 L171.5,170.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M201.0,130.0 L335.0,130.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="197.0" y="130.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M201.0,170.0 L335.0,170.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<rect x="30.0" y="250.0" width="67.7" height="72.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--bt_to_tb-pr" />
-<path d="M42.0,274.0 L66.0,274.0" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" />
-<text x="78.0" y="274.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--bt_to_tb-pr">A</text>
-<path d="M42.0,298.0 L66.0,298.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-b-stroke--bt_to_tb-pr" />
-<text x="78.0" y="298.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--bt_to_tb-pr">B</text>
-<text x="355.0" y="338.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-</div>
-</div>
-
 <h2 class="section-header" id="section-inter-section-routing">Inter-section Routing</h2>
 
 <div class="diff-entry" id="exit_fan_label_strike">
 <h3>Exit Fan Label Strike <span class="badge badge-changed">changed</span></h3>
-<div class="toggle-bar"><button class="active" data-mode="side-by-side">Side by side</button><button data-mode="base">Base only</button><button data-mode="pr">PR only</button></div>
-<div class="comparison">
-<div class="side side-base"><h4>Base (main)</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+<div class="cv" data-default="both"><div class="cv-bar"><div class="cv-views" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="false" data-v="base">Base (main)</button><button type="button" role="radio" aria-checked="false" data-v="pr">PR</button><button type="button" role="radio" aria-checked="false" data-v="both">Side by side</button><button type="button" role="radio" aria-checked="false" data-v="diff">Difference</button></div><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="exit_fan_label_strike render"><div class="cv-stage"><figure class="cv-fig" data-v="base"><div class="cv-media" data-w="726" data-h="375"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="726" height="375" viewBox="0 0 726 375">
 <defs>
@@ -603,8 +532,7 @@ switch between side-by-side, base-only, and PR-only views.
 <path d="M72.0,327.2 L96.0,327.2" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" />
 <text x="108.0" y="327.2" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--exit_fan_label_strike-base">Gamma</text>
 <text x="696.0" y="367.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-<div class="side side-pr"><h4>PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+</svg></div><figcaption>Base (main)</figcaption></figure><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="726" data-h="375"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="726" height="375" viewBox="0 0 726 375">
 <defs>
@@ -715,17 +643,13 @@ switch between side-by-side, base-only, and PR-only views.
 <path d="M72.0,327.2 L96.0,327.2" stroke="#f5c542" stroke-width="3.0" stroke-linecap="round" />
 <text x="108.0" y="327.2" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--exit_fan_label_strike-pr">Gamma</text>
 <text x="696.0" y="367.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-</div>
-</div>
+</svg></div><figcaption>PR</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
 
 <h2 class="section-header" id="section-multi-line-bundles">Multi-line Bundles</h2>
 
 <div class="diff-entry" id="fanout_hub_two_line_trunk">
 <h3>Fanout Hub Two Line Trunk <span class="badge badge-changed">changed</span></h3>
-<div class="toggle-bar"><button class="active" data-mode="side-by-side">Side by side</button><button data-mode="base">Base only</button><button data-mode="pr">PR only</button></div>
-<div class="comparison">
-<div class="side side-base"><h4>Base (main)</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+<div class="cv" data-default="both"><div class="cv-bar"><div class="cv-views" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="false" data-v="base">Base (main)</button><button type="button" role="radio" aria-checked="false" data-v="pr">PR</button><button type="button" role="radio" aria-checked="false" data-v="both">Side by side</button><button type="button" role="radio" aria-checked="false" data-v="diff">Difference</button></div><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="fanout_hub_two_line_trunk render"><div class="cv-stage"><figure class="cv-fig" data-v="base"><div class="cv-media" data-w="967" data-h="574"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="967" height="574" viewBox="0 0 967 574">
 <defs>
@@ -928,8 +852,7 @@ step" data-section-id="sec_main" data-section-name="Stage 1" />
 <path d="M34.0,526.3999999999999 L58.0,526.3999999999999" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-base" />
 <text x="70.0" y="526.3999999999999" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--fanout_hub_two_line_trunk-base">Line B</text>
 <text x="937.0" y="566.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-<div class="side side-pr"><h4>PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+</svg></div><figcaption>Base (main)</figcaption></figure><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="967" data-h="548"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="967" height="548" viewBox="0 0 967 548">
 <defs>
@@ -1132,17 +1055,13 @@ step" data-section-id="sec_main" data-section-name="Stage 1" />
 <path d="M34.0,500.4 L58.0,500.4" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-b-stroke--fanout_hub_two_line_trunk-pr" />
 <text x="70.0" y="500.4" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--fanout_hub_two_line_trunk-pr">Line B</text>
 <text x="937.0" y="540.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-</div>
-</div>
+</svg></div><figcaption>PR</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
 
 <h2 class="section-header" id="section-feature-showcase">Feature Showcase</h2>
 
 <div class="diff-entry" id="file_icons">
 <h3>File Icons <span class="badge badge-changed">changed</span></h3>
-<div class="toggle-bar"><button class="active" data-mode="side-by-side">Side by side</button><button data-mode="base">Base only</button><button data-mode="pr">PR only</button></div>
-<div class="comparison">
-<div class="side side-base"><h4>Base (main)</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+<div class="cv" data-default="both"><div class="cv-bar"><div class="cv-views" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="false" data-v="base">Base (main)</button><button type="button" role="radio" aria-checked="false" data-v="pr">PR</button><button type="button" role="radio" aria-checked="false" data-v="both">Side by side</button><button type="button" role="radio" aria-checked="false" data-v="diff">Difference</button></div><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="file_icons render"><div class="cv-stage"><figure class="cv-fig" data-v="base"><div class="cv-media" data-w="540" data-h="419"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="540" height="419" viewBox="0 0 540 419">
 <defs>
@@ -1250,8 +1169,7 @@ step" data-section-id="sec_main" data-section-name="Stage 1" />
 <path d="M34.0,371.2 L58.0,371.2" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" />
 <text x="70.0" y="371.2" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--file_icons-base">Pipeline</text>
 <text x="510.0" y="411.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-<div class="side side-pr"><h4>PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+</svg></div><figcaption>Base (main)</figcaption></figure><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="540" data-h="419"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="540" height="419" viewBox="0 0 540 419">
 <defs>
@@ -1359,17 +1277,13 @@ step" data-section-id="sec_main" data-section-name="Stage 1" />
 <path d="M34.0,371.2 L58.0,371.2" stroke="#2db572" stroke-width="3.0" stroke-linecap="round" />
 <text x="70.0" y="371.2" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--file_icons-pr">Pipeline</text>
 <text x="510.0" y="411.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-</div>
-</div>
+</svg></div><figcaption>PR</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
 
 <h2 class="section-header" id="section-test-fixtures">Test Fixtures</h2>
 
 <div class="diff-entry" id="inter_row_corridor_overflow">
 <h3>Inter Row Corridor Overflow <span class="badge badge-changed">changed</span></h3>
-<div class="toggle-bar"><button class="active" data-mode="side-by-side">Side by side</button><button data-mode="base">Base only</button><button data-mode="pr">PR only</button></div>
-<div class="comparison">
-<div class="side side-base"><h4>Base (main)</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+<div class="cv" data-default="both"><div class="cv-bar"><div class="cv-views" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="false" data-v="base">Base (main)</button><button type="button" role="radio" aria-checked="false" data-v="pr">PR</button><button type="button" role="radio" aria-checked="false" data-v="both">Side by side</button><button type="button" role="radio" aria-checked="false" data-v="diff">Difference</button></div><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="inter_row_corridor_overflow render"><div class="cv-stage"><figure class="cv-fig" data-v="base"><div class="cv-media" data-w="1756" data-h="810"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="1756" height="810" viewBox="0 0 1756 810">
 <defs>
@@ -2065,8 +1979,7 @@ markers" data-section-id="marking" data-section-name="Position marking" />
 <path d="M652.0,762.0 L676.0,762.0" stroke="#2F76C0" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-lc-stroke--inter_row_corridor_overflow-base" />
 <text x="688.0" y="762.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--inter_row_corridor_overflow-base">Line C</text>
 <text x="1726.0" y="802.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-<div class="side side-pr"><h4>PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+</svg></div><figcaption>Base (main)</figcaption></figure><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="1756" data-h="810"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="1756" height="810" viewBox="0 0 1756 810">
 <defs>
@@ -2762,17 +2675,13 @@ markers" data-section-id="marking" data-section-name="Position marking" />
 <path d="M652.0,762.0 L676.0,762.0" stroke="#2F76C0" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-lc-stroke--inter_row_corridor_overflow-pr" />
 <text x="688.0" y="762.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--inter_row_corridor_overflow-pr">Line C</text>
 <text x="1726.0" y="802.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-</div>
-</div>
+</svg></div><figcaption>PR</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
 
 <h2 class="section-header" id="section-fan-out-and-fan-in">Fan-out and Fan-in</h2>
 
 <div class="diff-entry" id="symmetric_diamond_odd_slot_entry">
 <h3>Symmetric Diamond Odd Slot Entry <span class="badge badge-changed">changed</span></h3>
-<div class="toggle-bar"><button class="active" data-mode="side-by-side">Side by side</button><button data-mode="base">Base only</button><button data-mode="pr">PR only</button></div>
-<div class="comparison">
-<div class="side side-base"><h4>Base (main)</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+<div class="cv" data-default="both"><div class="cv-bar"><div class="cv-views" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="false" data-v="base">Base (main)</button><button type="button" role="radio" aria-checked="false" data-v="pr">PR</button><button type="button" role="radio" aria-checked="false" data-v="both">Side by side</button><button type="button" role="radio" aria-checked="false" data-v="diff">Difference</button></div><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="symmetric_diamond_odd_slot_entry render"><div class="cv-stage"><figure class="cv-fig" data-v="base"><div class="cv-media" data-w="650" data-h="492"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="650" height="492" viewBox="0 0 650 492">
 <defs>
@@ -2874,8 +2783,7 @@ markers" data-section-id="marking" data-section-name="Position marking" />
 <path d="M72.0,444.11651689888373 L96.0,444.11651689888373" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-fusion-stroke--symmetric_diamond_odd_slot_entry-base" />
 <text x="108.0" y="444.11651689888373" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--symmetric_diamond_odd_slot_entry-base">Fusion detection</text>
 <text x="620.0" y="484.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-<div class="side side-pr"><h4>PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+</svg></div><figcaption>Base (main)</figcaption></figure><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="650" data-h="486"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="650" height="486" viewBox="0 0 650 486">
 <defs>
@@ -2977,604 +2885,13 @@ markers" data-section-id="marking" data-section-name="Position marking" />
 <path d="M72.0,438.0 L96.0,438.0" stroke="#0579BF" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-fusion-stroke--symmetric_diamond_odd_slot_entry-pr" />
 <text x="108.0" y="438.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--symmetric_diamond_odd_slot_entry-pr">Fusion detection</text>
 <text x="620.0" y="478.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-</div>
-</div>
+</svg></div><figcaption>PR</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
 
 <h2 class="section-header" id="section-unlisted-fixtures">Unlisted Fixtures</h2>
 
-<div class="diff-entry" id="tests__fixtures__regressions__approach_order_carry_sandwich">
-<h3>Tests  Fixtures  Regressions  Approach Order Carry Sandwich <span class="badge badge-changed">changed</span></h3>
-<div class="toggle-bar"><button class="active" data-mode="side-by-side">Side by side</button><button data-mode="base">Base only</button><button data-mode="pr">PR only</button></div>
-<div class="comparison">
-<div class="side side-base"><h4>Base (main)</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-     width="1914" height="690" viewBox="0 0 1914 690">
-<defs>
-</defs>
-<style>.nf-metro-bg--tests__fixtures__regressions__approach_order_carry_sandwich-base { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
-.nf-metro-title--tests__fixtures__regressions__approach_order_carry_sandwich-base { fill: var(--nfm-map-title-color, light-dark(#111111, #ffffff)); }
-.nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base { fill: var(--nfm-map-label-color, light-dark(#333333, #e0e0e0)); }
-.nf-metro-section-box--tests__fixtures__regressions__approach_order_carry_sandwich-base { fill: var(--nfm-map-section-fill, light-dark(#ededed, #373737)); stroke: var(--nfm-map-section-stroke, light-dark(#e6e6e6, #595959)); }
-.nf-metro-section-label--tests__fixtures__regressions__approach_order_carry_sandwich-base { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-group-label--tests__fixtures__regressions__approach_order_carry_sandwich-base { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-group-underline--tests__fixtures__regressions__approach_order_carry_sandwich-base { stroke: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-legend-bg--tests__fixtures__regressions__approach_order_carry_sandwich-base { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.8), rgba(0, 0, 0, 0.3))); }
-.nf-metro-legend-text--tests__fixtures__regressions__approach_order_carry_sandwich-base { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
-.nf-metro-marker-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
-.nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
-.nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base { stroke: light-dark(#4363d8, #506EDB); }
-.nf-metro-line-paint-l2-fill--tests__fixtures__regressions__approach_order_carry_sandwich-base { fill: light-dark(#4363d8, #506EDB); }</style>
-<rect x="0" y="0" width="1914" height="690" fill="#2b2b2b" class="nf-metro-bg--tests__fixtures__regressions__approach_order_carry_sandwich-base" />
-<text x="29.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--tests__fixtures__regressions__approach_order_carry_sandwich-base">Fuzz 8500183</text>
-<rect x="30.0" y="132.0" width="403.0" height="340.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec0" data-section-lines="l0,l1,l2" />
-<circle cx="41.0" cy="117.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec0" />
-<text x="41.0" y="117.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec0">1</text>
-<text x="57.0" y="117.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec0">Count 0</text>
-<rect x="473.0" y="108.0" width="311.5" height="402.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec1" data-section-lines="l0,l2" />
-<circle cx="484.0" cy="93.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec1" />
-<text x="484.0" y="93.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec1">2</text>
-<text x="500.0" y="93.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec1">Vcf 1</text>
-<rect x="834.5" y="122.0" width="487.0" height="150.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec2" data-section-lines="l0,l1,l2" />
-<circle cx="845.5" cy="107.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec2" />
-<text x="845.5" y="107.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec2">3</text>
-<text x="861.5" y="107.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec2">Filter_Quant 2</text>
-<rect x="1377.5" y="132.0" width="477.0" height="118.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec3" data-section-lines="l0,l1,l2" />
-<circle cx="1388.5" cy="117.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec3" />
-<text x="1388.5" y="117.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec3">4</text>
-<text x="1404.5" y="117.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-section-id="sec3">Export 3</text>
-<path d="M293.0,422.0 L293.0,382.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s0n0->s0n1:l2" />
-<path d="M293.0,382.0 L293.0,382.0 C293.0,376.028097094062,289.1786115639376,370.72620385464586,283.51316701949486,368.8377223398316 L242.48683298050514,355.1622776601684 C236.8213884360624,353.27379614535414,233.0,347.971902905938,233.0,342.0 L233.0,342.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s0n1->s0n2:l2" />
-<path d="M233.0,342.0 L233.0,342.0 C233.0,335.87133935432854,229.5373688159005,330.2686844079502,224.05572809000085,327.5278640450004 L181.94427190999915,306.4721359549996 C176.4626311840995,303.7313155920498,173.0,298.12866064567146,173.0,292.0 L173.0,262.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s0n2->s0n3:l2" />
-<path d="M173.0,262.0 L173.0,262.0 C173.0,256.12293150619524,176.9998310793482,251.00004223016293,182.70142500145332,249.57464374963666 L283.29857499854666,224.42535625036334 C289.0001689206518,222.99995776983707,293.0,217.87706849380476,293.0,212.0 L293.0,182.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s0n3->s0n4:l2" />
-<path d="M1139.5,186.0 L1235.5,186.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s2n2->s2n3:l2" />
-<path d="M884.5,186.0 L918.5,186.0 C926.0541752799933,186.0,933.1674948320041,189.55665977600538,937.7,195.6 L954.5,218.0 C958.2770876399966,223.03611685332885,964.204853933339,226.0,970.5,226.0 L989.5,226.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s2n0->s2n1:l2" />
-<path d="M989.5,226.0 L1005.1666666666666,226.0 C1011.4618127333276,226.0,1017.38957902667,223.03611685332885,1021.1666666666666,218.0 L1037.9666666666667,195.6 C1042.4991718346628,189.55665977600538,1049.6124913866734,186.0,1057.1666666666667,186.0 L1139.5,186.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s2n1->s2n2:l2" />
-<path d="M1463.5,186.0 L1595.5,186.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s3n0->s3n1:l2" />
-<path d="M1463.5,186.0 L1533.5,186.0 C1541.0541752799932,186.0,1548.167494832004,189.55665977600538,1552.7,195.6 L1569.5,218.0 C1573.2770876399966,223.03611685332885,1579.2048539333389,226.0,1585.5,226.0 L1595.5,226.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s3n0->__bypass_s3n1_sec3__entry_left_b1:l2" />
-<path d="M1595.5,226.0 L1613.5,226.0 C1619.7951460666611,226.0,1625.7229123600034,223.03611685332885,1629.5,218.0 L1647.5,194.0 C1651.2770876399966,188.96388314667115,1657.2048539333389,186.0,1663.5,186.0 L1804.5,186.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="__bypass_s3n1_sec3__entry_left_b1->s3n3:l2" />
-<path d="M1235.5,186.0 L1321.5,186.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s2n3->sec2__exit_right:l2" />
-<path d="M1377.5,186.0 L1463.5,186.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="sec3__entry_left->s3n0:l2" />
-<path d="M293.0,182.0 L293.0,132.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s0n4->sec0__exit_top:l2" />
-<path d="M473.0,132.0 L724.5,132.0 C730.0228474983079,132.0,734.5,136.47715250169207,734.5,142.0 L734.5,222.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="sec1__entry_left->s1n0:l2" />
-<path d="M834.5,186.0 L884.5,186.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="sec2__entry_left->s2n0:l2" />
-<path d="M1321.5,186.0 L1377.5,186.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="sec2__exit_right->sec3__entry_left:l2" />
-<path d="M293.0,132.0 L293.0,122.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="sec0__exit_top->__junction_sec0__exit_top:l2" />
-<path d="M293.0,122.0 L293.0,62.0 C293.0,52.05887450304572,301.05887450304573,44.0,311.0,44.0 L439.0,44.0 C448.94112549695427,44.0,457.0,52.05887450304572,457.0,62.0 L457.0,122.0 C457.0,127.52284749830794,461.47715250169205,132.0,467.0,132.0 L473.0,132.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="__junction_sec0__exit_top->sec1__entry_left:l2" />
-<path d="M784.5,476.0 L797.5,476.0 C805.231986497631,476.0,811.5,469.7319864976311,811.5,462.0 L811.5,200.0 C811.5,192.2680135023689,817.768013502369,186.0,825.5,186.0 L834.5,186.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="sec1__exit_right->sec2__entry_left:l2" />
-<path d="M734.5,222.0 L734.5,222.0 C734.5,227.97190290593804,730.6786115639376,233.27379614535414,725.0131670194949,235.16227766016837 L653.9868329805051,258.8377223398316 C648.3213884360624,260.72620385464586,644.5,266.028097094062,644.5,272.0 L644.5,302.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s1n0->__bypass_s1n1__s1n0:l2" />
-<path d="M644.5,302.0 L644.5,342.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="__bypass_s1n1__s1n0->__bypass_s1n2__s1n0:l2" />
-<path d="M644.5,342.0 L644.5,382.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="__bypass_s1n2__s1n0->__bypass_s1n3__s1n0:l2" />
-<path d="M644.5,382.0 L644.5,466.0 C644.5,471.52284749830795,648.9771525016921,476.0,654.5,476.0 L784.5,476.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="__bypass_s1n3__s1n0->sec1__exit_right:l2" />
-<path d="M1595.5,186.0 L1609.9455,186.0 C1616.2406460666612,186.0,1622.1684123600035,188.96388314667115,1625.9455,194.0 L1643.9455,218.0 C1647.7225876399966,223.03611685332885,1653.650353933339,226.0,1659.9455,226.0 L1708.5,226.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="s3n1->__bypass_s3n2__s3n1:l2" />
-<path d="M1708.5,226.0 L1757.0545,226.0 C1763.3137214184412,226.0,1769.1709041845563,222.91548095745193,1772.7121569246565,217.754339436838 L1788.8423430753435,194.245660563162 C1792.3835958154436,189.08451904254807,1798.2407785815587,186.0,1804.5,186.0 L1804.5,186.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-base nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l2" data-route-id="__bypass_s3n2__s3n1->s3n3:l2" />
-<path d="M1139.5,190.0 L1235.5,190.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s2n2->s2n3:l1" />
-<path d="M884.5,190.0 L918.5,190.0 C924.795146066661,190.0,930.7229123600034,192.96388314667115,934.5,198.0 L951.3,220.4 C955.8325051679959,226.44334022399462,962.9458247200067,230.0,970.5,230.0 L989.5,230.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s2n0->s2n1:l1" />
-<path d="M989.5,230.0 L1005.1666666666666,230.0 C1012.7208419466599,230.0,1019.8341614986706,226.44334022399462,1024.3666666666666,220.4 L1041.1666666666667,198.0 C1044.9437543066633,192.96388314667115,1050.8715206000056,190.0,1057.1666666666667,190.0 L1139.5,190.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s2n1->s2n2:l1" />
-<path d="M884.5,190.0 L929.5,190.0 C935.795146066661,190.0,941.7229123600034,187.03611685332885,945.5,182.0 L963.5,158.0 C967.2770876399966,152.96388314667115,973.204853933339,150.0,979.5,150.0 L989.5,150.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s2n0->__bypass_s2n1_s2n0_a1:l1" />
-<path d="M989.5,150.0 L1139.5,150.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="__bypass_s2n1_s2n0_a1->__bypass_s2n2_s2n0_a2:l1" />
-<path d="M1139.5,150.0 L1149.5,150.0 C1155.7951460666611,150.0,1161.7229123600034,152.96388314667115,1165.5,158.0 L1183.5,182.0 C1187.2770876399966,187.03611685332885,1193.2048539333389,190.0,1199.5,190.0 L1235.5,190.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="__bypass_s2n2_s2n0_a2->s2n3:l1" />
-<path d="M1463.5,190.0 L1595.5,190.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s3n0->s3n1:l1" />
-<path d="M1595.5,190.0 L1708.5,190.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s3n1->s3n2:l1" />
-<path d="M1708.5,190.0 L1804.5,190.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s3n2->s3n3:l1" />
-<path d="M1463.5,190.0 L1533.5,190.0 C1539.7951460666611,190.0,1545.7229123600034,192.96388314667115,1549.5,198.0 L1566.3,220.4 C1570.832505167996,226.44334022399462,1577.9458247200068,230.0,1585.5,230.0 L1595.5,230.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s3n0->__bypass_s3n1_sec3__entry_left_b1:l1" />
-<path d="M1595.5,230.0 L1605.5,230.0 C1611.7951460666611,230.0,1617.7229123600034,227.03611685332885,1621.5,222.0 L1639.5,198.0 C1643.2770876399966,192.96388314667115,1649.2048539333389,190.0,1655.5,190.0 L1708.5,190.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="__bypass_s3n1_sec3__entry_left_b1->s3n2:l1" />
-<path d="M1235.5,190.0 L1321.5,190.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s2n3->sec2__exit_right:l1" />
-<path d="M1377.5,190.0 L1463.5,190.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="sec3__entry_left->s3n0:l1" />
-<path d="M297.0,182.0 L297.0,132.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s0n4->sec0__exit_top:l1" />
-<path d="M834.5,190.0 L884.5,190.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="sec2__entry_left->s2n0:l1" />
-<path d="M989.5,230.0 L1005.1666666666666,230.0 C1012.7208419466599,230.0,1019.8341614986706,226.44334022399462,1024.3666666666666,220.4 L1041.1666666666667,198.0 C1044.9437543066633,192.96388314667115,1050.8715206000056,190.0,1057.1666666666667,190.0 L1321.5,190.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s2n1->sec2__exit_right:l1" />
-<path d="M1377.5,190.0 L1403.5,190.0 C1409.7951460666611,190.0,1415.7229123600034,192.96388314667115,1419.5,198.0 L1437.5,222.0 C1441.2770876399966,227.03611685332885,1447.2048539333389,230.0,1453.5,230.0 L1463.5,230.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="sec3__entry_left->__bypass_s3n0_sec3__entry_left_b0:l1" />
-<path d="M1463.5,230.0 L1595.5,230.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="__bypass_s3n0_sec3__entry_left_b0->__bypass_s3n1_sec3__entry_left_b1:l1" />
-<path d="M1321.5,190.0 L1377.5,190.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="sec2__exit_right->sec3__entry_left:l1" />
-<path d="M297.0,132.0 L297.0,122.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="sec0__exit_top->__junction_sec0__exit_top:l1" />
-<path d="M297.0,122.0 L297.0,62.0 C297.0,54.268013502368895,303.2680135023689,48.0,311.0,48.0 L439.0,48.0 C446.7319864976311,48.0,453.0,54.268013502368895,453.0,62.0 L453.0,526.0 C453.0,531.5228474983079,457.47715250169205,536.0,463.0,536.0 L805.5,536.0 C811.0228474983079,536.0,815.5,531.5228474983079,815.5,526.0 L815.5,200.0 C815.5,194.47715250169207,819.9771525016921,190.0,825.5,190.0 L834.5,190.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="__junction_sec0__exit_top->sec2__entry_left:l1" />
-<path d="M297.0,122.0 L297.0,62.0 C297.0,54.268013502368895,303.2680135023689,48.0,311.0,48.0 L439.0,48.0 C446.7319864976311,48.0,453.0,54.268013502368895,453.0,62.0 L453.0,526.0 C453.0,531.5228474983079,457.47715250169205,536.0,463.0,536.0 L1337.5,536.0 C1343.022847498308,536.0,1347.5,531.5228474983079,1347.5,526.0 L1347.5,204.0 C1347.5,196.2680135023689,1353.7680135023688,190.0,1361.5,190.0 L1377.5,190.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="__junction_sec0__exit_top->sec3__entry_left:l1" />
-<path d="M237.0,342.0 L237.0,262.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="s0n2->__bypass_s0n3__s0n2:l1" />
-<path d="M237.0,262.0 L237.0,182.0 C237.0,175.87133935432854,240.4626311840995,170.26868440795025,245.94427190999915,167.52786404500043 L288.05572809000085,146.47213595499957 C293.5373688159005,143.73131559204975,297.0,138.12866064567146,297.0,132.0 L297.0,132.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l1" data-route-id="__bypass_s0n3__s0n2->sec0__exit_top:l1" />
-<path d="M730.5,222.0 L730.5,222.0 C730.5,228.44960048808395,728.1747349360624,234.68299815069724,723.9506946158216,239.55689082789817 L711.0493053841784,254.44310917210183 C706.8252650639376,259.31700184930276,704.5,265.55039951191605,704.5,272.0 L704.5,302.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="s1n0->s1n1:l0" />
-<path d="M704.5,302.0 L704.5,342.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="s1n1->s1n2:l0" />
-<path d="M704.5,342.0 L704.5,382.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="s1n2->s1n3:l0" />
-<path d="M884.5,182.0 L1139.5,182.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="s2n0->s2n2:l0" />
-<path d="M1139.5,182.0 L1235.5,182.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="s2n2->s2n3:l0" />
-<path d="M1463.5,182.0 L1595.5,182.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="s3n0->s3n1:l0" />
-<path d="M1595.5,182.0 L1708.5,182.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="s3n1->s3n2:l0" />
-<path d="M1708.5,182.0 L1804.5,182.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="s3n2->s3n3:l0" />
-<path d="M704.5,382.0 L704.5,462.0 C704.5,467.52284749830795,708.9771525016921,472.0,714.5,472.0 L784.5,472.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="s1n3->sec1__exit_right:l0" />
-<path d="M834.5,182.0 L884.5,182.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="sec2__entry_left->s2n0:l0" />
-<path d="M1235.5,182.0 L1321.5,182.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="s2n3->sec2__exit_right:l0" />
-<path d="M1377.5,182.0 L1463.5,182.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="sec3__entry_left->s3n0:l0" />
-<path d="M784.5,472.0 L797.5,472.0 C803.0228474983079,472.0,807.5,467.52284749830795,807.5,462.0 L807.5,200.0 C807.5,190.05887450304573,815.5588745030457,182.0,825.5,182.0 L834.5,182.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="sec1__exit_right->sec2__entry_left:l0" />
-<path d="M1321.5,182.0 L1377.5,182.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="sec2__exit_right->sec3__entry_left:l0" />
-<path d="M301.0,132.0 L301.0,122.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="sec0__exit_top->__junction_sec0__exit_top:l0" />
-<path d="M301.0,122.0 L301.0,62.0 C301.0,56.47715250169207,305.47715250169205,52.0,311.0,52.0 L439.0,52.0 C444.52284749830795,52.0,449.0,56.47715250169207,449.0,62.0 L449.0,526.0 C449.0,533.731986497631,455.2680135023689,540.0,463.0,540.0 L1337.5,540.0 C1345.2319864976312,540.0,1351.5,533.731986497631,1351.5,526.0 L1351.5,192.0 C1351.5,186.47715250169207,1355.977152501692,182.0,1361.5,182.0 L1377.5,182.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="__junction_sec0__exit_top->sec3__entry_left:l0" />
-<path d="M177.0,262.0 L177.0,262.0 C177.0,256.28711568273565,181.25401004689076,251.46824874413866,186.92277876713666,250.75965265410792 L407.07722123286334,223.24034734589208 C412.74598995310924,222.53175125586134,417.0,217.71288431726438,417.0,212.0 L417.0,182.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="s0n3->__bypass_s0n4__s0n3:l0" />
-<path d="M417.0,182.0 L417.0,182.0 C417.0,176.11258409131113,413.0184144132541,170.97027958963469,407.31853088388397,169.49617178031482 L310.68146911611603,144.50382821968518 C304.9815855867459,143.02972041036531,301.0,137.88741590868887,301.0,132.0 L301.0,132.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-line-id="l0" data-route-id="__bypass_s0n4__s0n3->sec0__exit_top:l0" />
-<rect x="288.0" y="417.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s0n0" data-station-lines="l2" data-station-label="assemble_index" data-section-id="sec0" data-section-name="Count 0" />
-<rect x="288.0" y="377.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s0n1" data-station-lines="l2" data-station-label="bam" data-section-id="sec0" data-section-name="Count 0" />
-<rect x="228.0" y="337.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s0n2" data-station-lines="l1,l2" data-station-label="filter_bin" data-section-id="sec0" data-section-name="Count 0" />
-<rect x="168.0" y="257.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s0n3" data-station-lines="l0,l2" data-station-label="align" data-section-id="sec0" data-section-name="Count 0" />
-<rect x="288.0" y="177.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s0n4" data-station-lines="l1,l2" data-station-label="index" data-section-id="sec0" data-section-name="Count 0" />
-<rect x="725.5" y="217.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s1n0" data-station-lines="l0,l2" data-station-label="count_quant_dedup" data-section-id="sec1" data-section-name="Vcf 1" />
-<rect x="699.5" y="297.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s1n1" data-station-lines="l0" data-station-label="merge" data-section-id="sec1" data-section-name="Vcf 1" />
-<rect x="699.5" y="337.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s1n2" data-station-lines="l0" data-station-label="merge_export" data-section-id="sec1" data-section-name="Vcf 1" />
-<rect x="699.5" y="377.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s1n3" data-station-lines="l0" data-station-label="filter_normalize" data-section-id="sec1" data-section-name="Vcf 1" />
-<rect x="879.5" y="177.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s2n0" data-station-lines="l0,l1,l2" data-station-label="sort_count" data-section-id="sec2" data-section-name="Filter_Quant 2" />
-<rect x="984.5" y="221.0" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s2n1" data-station-lines="l1,l2" data-station-label="fastqc" data-section-id="sec2" data-section-name="Filter_Quant 2" />
-<rect x="1134.5" y="177.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s2n2" data-station-lines="l0,l1,l2" data-station-label="merge_gather" data-section-id="sec2" data-section-name="Filter_Quant 2" />
-<rect x="1230.5" y="177.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s2n3" data-station-lines="l0,l1,l2" data-station-label="gather" data-section-id="sec2" data-section-name="Filter_Quant 2" />
-<rect x="1458.5" y="177.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s3n0" data-station-lines="l0,l1,l2" data-station-label="annotate" data-section-id="sec3" data-section-name="Export 3" />
-<rect x="1590.5" y="177.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s3n1" data-station-lines="l0,l1,l2" data-station-label="QC" data-section-id="sec3" data-section-name="Export 3" />
-<rect x="1703.5" y="177.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s3n2" data-station-lines="l0,l1" data-station-label="cluster_assemble" data-section-id="sec3" data-section-name="Export 3" />
-<rect x="1799.5" y="177.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-base" data-station-id="s3n3" data-station-lines="l0,l1,l2" data-station-label="assemble" data-section-id="sec3" data-section-name="Export 3" />
-<text x="719.5" y="222.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="end" dominant-baseline="central">count_quant_dedup</text>
-<text x="719.5" y="222.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s1n0" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">count_quant_dedup</text>
-<text x="884.5" y="168.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="middle" dominant-baseline="auto">sort_count</text>
-<text x="884.5" y="168.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="s2n0" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">sort_count</text>
-<text x="1463.5" y="168.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="middle" dominant-baseline="auto">annotate</text>
-<text x="1463.5" y="168.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="s3n0" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">annotate</text>
-<text x="282.0" y="422.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="end" dominant-baseline="central">assemble_index</text>
-<text x="282.0" y="422.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s0n0" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">assemble_index</text>
-<text x="693.5" y="302.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="end" dominant-baseline="central">merge</text>
-<text x="693.5" y="302.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s1n1" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">merge</text>
-<text x="1595.5" y="168.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="middle" dominant-baseline="auto">QC</text>
-<text x="1595.5" y="168.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="s3n1" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">QC</text>
-<text x="989.5" y="241.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="middle" dominant-baseline="hanging">fastqc</text>
-<text x="989.5" y="241.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n1" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">fastqc</text>
-<text x="282.0" y="382.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="end" dominant-baseline="central">bam</text>
-<text x="282.0" y="382.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s0n1" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">bam</text>
-<text x="693.5" y="342.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="end" dominant-baseline="central">merge_export</text>
-<text x="693.5" y="342.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s1n2" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">merge_export</text>
-<text x="1139.5" y="201.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="middle" dominant-baseline="hanging">merge_gather</text>
-<text x="1139.5" y="201.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n2" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">merge_gather</text>
-<text x="1708.5" y="201.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="middle" dominant-baseline="hanging">cluster_assemble</text>
-<text x="1708.5" y="201.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s3n2" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">cluster_assemble</text>
-<text x="222.0" y="342.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="end" dominant-baseline="central">filter_bin</text>
-<text x="222.0" y="342.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s0n2" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">filter_bin</text>
-<text x="693.5" y="382.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="end" dominant-baseline="central">filter_normalize</text>
-<text x="693.5" y="382.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s1n3" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">filter_normalize</text>
-<text x="162.0" y="262.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="end" dominant-baseline="central">align</text>
-<text x="162.0" y="262.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s0n3" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">align</text>
-<text x="1235.5" y="201.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="middle" dominant-baseline="hanging">gather</text>
-<text x="1235.5" y="201.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n3" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">gather</text>
-<text x="1804.5" y="168.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="middle" dominant-baseline="auto">assemble</text>
-<text x="1804.5" y="168.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="s3n3" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">assemble</text>
-<text x="282.0" y="182.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-base" text-anchor="end" dominant-baseline="central">index</text>
-<text x="282.0" y="182.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s0n4" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-base">index</text>
-<circle cx="293.0" cy="372.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="233.0" cy="352.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="233.0" cy="332.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="173.0" cy="302.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="173.0" cy="252.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="293.0" cy="222.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="730.5" cy="232.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="704.5" cy="262.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="928.5" cy="190.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="958.5" cy="230.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="930.5" cy="186.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="960.5" cy="226.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1017.1666666666666" cy="230.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1047.1666666666667" cy="190.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1015.1666666666666" cy="226.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1045.1666666666667" cy="186.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="939.5" cy="190.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="969.5" cy="150.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1159.5" cy="150.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1189.5" cy="190.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1543.5" cy="190.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1573.5" cy="230.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1615.5" cy="230.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1645.5" cy="190.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1545.5" cy="186.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1575.5" cy="226.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1623.5" cy="226.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1653.5" cy="186.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="704.5" cy="472.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1017.1666666666666" cy="230.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1047.1666666666667" cy="190.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1413.5" cy="190.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1443.5" cy="230.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="734.5" cy="132.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="807.5" cy="472.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="807.5" cy="182.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="301.0" cy="52.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="449.0" cy="52.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="449.0" cy="540.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1351.5" cy="540.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1351.5" cy="182.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="297.0" cy="48.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="453.0" cy="48.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="453.0" cy="536.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="815.5" cy="536.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="815.5" cy="190.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="297.0" cy="48.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="453.0" cy="48.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="453.0" cy="536.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1347.5" cy="536.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1347.5" cy="190.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="293.0" cy="44.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="457.0" cy="44.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="457.0" cy="132.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="811.5" cy="476.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="811.5" cy="186.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="237.0" cy="172.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="297.0" cy="142.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="177.0" cy="252.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="417.0" cy="222.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="417.0" cy="172.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="301.0" cy="142.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="734.5" cy="232.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="644.5" cy="262.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="644.5" cy="476.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1619.9455" cy="186.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1649.9455" cy="226.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1767.0545" cy="226.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1794.5" cy="186.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<path d="M784.5,467.0 L789.5,472.0 L784.5,477.0 L779.5,472.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="784.5" y="464.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec1__exit_right (right)</text>
-<path d="M1321.5,177.0 L1326.5,182.0 L1321.5,187.0 L1316.5,182.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="1321.5" y="174.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec2__exit_right (right)</text>
-<path d="M293.0,127.0 L298.0,132.0 L293.0,137.0 L288.0,132.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="293.0" y="124.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec0__exit_top (top)</text>
-<path d="M834.5,177.0 L839.5,182.0 L834.5,187.0 L829.5,182.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="834.5" y="174.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec2__entry_left (left)</text>
-<path d="M1377.5,177.0 L1382.5,182.0 L1377.5,187.0 L1372.5,182.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="1377.5" y="174.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec3__entry_left (left)</text>
-<path d="M473.0,127.0 L478.0,132.0 L473.0,137.0 L468.0,132.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="473.0" y="124.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec1__entry_left (left)</text>
-<path d="M293.0,117.0 L298.0,122.0 L293.0,127.0 L288.0,122.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="293.0" y="114.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_sec0__exit_top (?)</text>
-<path d="M453.0,88.0 L453.0,530.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
-<text x="453.0" y="84.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
-<path d="M809.5,88.0 L809.5,530.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
-<text x="809.5" y="84.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 1|2</text>
-<path d="M1349.5,88.0 L1349.5,530.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
-<text x="1349.5" y="84.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 2|3</text>
-<path d="M20.0,182.0 L443.0,182.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="16.0" y="182.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M20.0,262.0 L443.0,262.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M20.0,342.0 L443.0,342.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M20.0,382.0 L443.0,382.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M20.0,422.0 L443.0,422.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M463.0,222.0 L794.5,222.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="459.0" y="222.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M463.0,302.0 L794.5,302.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M463.0,342.0 L794.5,342.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M463.0,382.0 L794.5,382.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M824.5,142.0 L1331.5,142.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="820.5" y="142.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M824.5,182.0 L1331.5,182.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M824.5,222.0 L1331.5,222.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M1367.5,182.0 L1864.5,182.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="1363.5" y="182.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M1367.5,222.0 L1864.5,222.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<circle cx="233.0" cy="262.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="233.0" y="254.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s0n3__s0n2</text>
-<circle cx="413.0" cy="182.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="413.0" y="174.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s0n4__s0n3</text>
-<circle cx="644.5" cy="302.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="644.5" y="294.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s1n1__s1n0</text>
-<circle cx="644.5" cy="342.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="644.5" y="334.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s1n2__s1n0</text>
-<circle cx="644.5" cy="382.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="644.5" y="374.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s1n3__s1n0</text>
-<circle cx="1708.5" cy="222.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="1708.5" y="214.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s3n2__s3n1</text>
-<circle cx="989.5" cy="142.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="989.5" y="134.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s2n1_s2n0_a1</text>
-<circle cx="1139.5" cy="142.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="1139.5" y="134.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s2n2_s2n0_a2</text>
-<circle cx="1463.5" cy="222.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="1463.5" y="214.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s3n0_sec3__entry_left_b0</text>
-<circle cx="1595.5" cy="222.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="1595.5" y="214.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s3n1_sec3__entry_left_b1</text>
-<rect x="30.0" y="570.0" width="214.00000000000003" height="96.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--tests__fixtures__regressions__approach_order_carry_sandwich-base" />
-<path d="M42.0,594.0 L66.0,594.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" />
-<text x="78.0" y="594.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__approach_order_carry_sandwich-base">Count</text>
-<path d="M42.0,618.0 L66.0,618.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" />
-<text x="78.0" y="618.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__approach_order_carry_sandwich-base">Index_Classify_Stats</text>
-<path d="M42.0,642.0 L66.0,642.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-base" />
-<text x="78.0" y="642.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__approach_order_carry_sandwich-base">Fastqc_Dedup</text>
-<text x="1884.0" y="682.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-<div class="side side-pr"><h4>PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-     width="1914" height="700" viewBox="0 0 1914 700">
-<defs>
-</defs>
-<style>.nf-metro-bg--tests__fixtures__regressions__approach_order_carry_sandwich-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
-.nf-metro-title--tests__fixtures__regressions__approach_order_carry_sandwich-pr { fill: var(--nfm-map-title-color, light-dark(#111111, #ffffff)); }
-.nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr { fill: var(--nfm-map-label-color, light-dark(#333333, #e0e0e0)); }
-.nf-metro-section-box--tests__fixtures__regressions__approach_order_carry_sandwich-pr { fill: var(--nfm-map-section-fill, light-dark(#ededed, #373737)); stroke: var(--nfm-map-section-stroke, light-dark(#e6e6e6, #595959)); }
-.nf-metro-section-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-group-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-group-underline--tests__fixtures__regressions__approach_order_carry_sandwich-pr { stroke: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
-.nf-metro-legend-bg--tests__fixtures__regressions__approach_order_carry_sandwich-pr { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.8), rgba(0, 0, 0, 0.3))); }
-.nf-metro-legend-text--tests__fixtures__regressions__approach_order_carry_sandwich-pr { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
-.nf-metro-marker-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
-.nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
-.nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr { stroke: light-dark(#4363d8, #506EDB); }
-.nf-metro-line-paint-l2-fill--tests__fixtures__regressions__approach_order_carry_sandwich-pr { fill: light-dark(#4363d8, #506EDB); }</style>
-<rect x="0" y="0" width="1914" height="700" fill="#2b2b2b" class="nf-metro-bg--tests__fixtures__regressions__approach_order_carry_sandwich-pr" />
-<text x="29.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--tests__fixtures__regressions__approach_order_carry_sandwich-pr">Fuzz 8500183</text>
-<rect x="30.0" y="142.0" width="403.0" height="340.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec0" data-section-lines="l0,l1,l2" />
-<circle cx="41.0" cy="127.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec0" />
-<text x="41.0" y="127.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec0">1</text>
-<text x="57.0" y="127.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec0">Count 0</text>
-<rect x="473.0" y="108.0" width="311.5" height="412.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec1" data-section-lines="l0,l2" />
-<circle cx="484.0" cy="93.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec1" />
-<text x="484.0" y="93.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec1">2</text>
-<text x="500.0" y="93.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec1">Vcf 1</text>
-<rect x="834.5" y="132.0" width="487.0" height="150.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec2" data-section-lines="l0,l1,l2" />
-<circle cx="845.5" cy="117.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec2" />
-<text x="845.5" y="117.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec2">3</text>
-<text x="861.5" y="117.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec2">Filter_Quant 2</text>
-<rect x="1377.5" y="142.0" width="477.0" height="118.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec3" data-section-lines="l0,l1,l2" />
-<circle cx="1388.5" cy="127.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec3" />
-<text x="1388.5" y="127.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="sec3">4</text>
-<text x="1404.5" y="127.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-section-id="sec3">Export 3</text>
-<path d="M293.0,432.0 L293.0,392.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s0n0->s0n1:l2" />
-<path d="M293.0,392.0 L293.0,392.0 C293.0,386.028097094062,289.1786115639376,380.72620385464586,283.51316701949486,378.8377223398316 L242.48683298050514,365.1622776601684 C236.8213884360624,363.27379614535414,233.0,357.971902905938,233.0,352.0 L233.0,352.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s0n1->s0n2:l2" />
-<path d="M233.0,352.0 L233.0,352.0 C233.0,345.87133935432854,229.5373688159005,340.2686844079502,224.05572809000085,337.5278640450004 L181.94427190999915,316.4721359549996 C176.4626311840995,313.7313155920498,173.0,308.12866064567146,173.0,302.0 L173.0,272.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s0n2->s0n3:l2" />
-<path d="M173.0,272.0 L173.0,272.0 C173.0,266.12293150619524,176.9998310793482,261.00004223016293,182.70142500145332,259.57464374963666 L283.29857499854666,234.42535625036334 C289.0001689206518,232.99995776983707,293.0,227.87706849380476,293.0,222.0 L293.0,192.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s0n3->s0n4:l2" />
-<path d="M1139.5,196.0 L1235.5,196.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s2n2->s2n3:l2" />
-<path d="M884.5,196.0 L918.5,196.0 C926.0541752799933,196.0,933.1674948320041,199.55665977600538,937.7,205.6 L954.5,228.0 C958.2770876399966,233.03611685332885,964.204853933339,236.0,970.5,236.0 L989.5,236.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s2n0->s2n1:l2" />
-<path d="M989.5,236.0 L1005.1666666666666,236.0 C1011.4618127333276,236.0,1017.38957902667,233.03611685332885,1021.1666666666666,228.0 L1037.9666666666667,205.6 C1042.4991718346628,199.55665977600538,1049.6124913866734,196.0,1057.1666666666667,196.0 L1139.5,196.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s2n1->s2n2:l2" />
-<path d="M1463.5,196.0 L1595.5,196.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s3n0->s3n1:l2" />
-<path d="M1463.5,196.0 L1533.5,196.0 C1541.0541752799932,196.0,1548.167494832004,199.55665977600538,1552.7,205.6 L1569.5,228.0 C1573.2770876399966,233.03611685332885,1579.2048539333389,236.0,1585.5,236.0 L1595.5,236.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s3n0->__bypass_s3n1_sec3__entry_left_b1:l2" />
-<path d="M1595.5,236.0 L1613.5,236.0 C1619.7951460666611,236.0,1625.7229123600034,233.03611685332885,1629.5,228.0 L1647.5,204.0 C1651.2770876399966,198.96388314667115,1657.2048539333389,196.0,1663.5,196.0 L1804.5,196.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="__bypass_s3n1_sec3__entry_left_b1->s3n3:l2" />
-<path d="M1235.5,196.0 L1321.5,196.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s2n3->sec2__exit_right:l2" />
-<path d="M1377.5,196.0 L1463.5,196.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="sec3__entry_left->s3n0:l2" />
-<path d="M293.0,192.0 L293.0,142.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s0n4->sec0__exit_top:l2" />
-<path d="M473.0,142.0 L724.5,142.0 C730.0228474983079,142.0,734.5,146.47715250169207,734.5,152.0 L734.5,232.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="sec1__entry_left->s1n0:l2" />
-<path d="M834.5,196.0 L884.5,196.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="sec2__entry_left->s2n0:l2" />
-<path d="M1321.5,196.0 L1377.5,196.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="sec2__exit_right->sec3__entry_left:l2" />
-<path d="M293.0,142.0 L293.0,132.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="sec0__exit_top->__junction_sec0__exit_top:l2" />
-<path d="M293.0,132.0 L293.0,62.0 C293.0,52.05887450304572,301.05887450304573,44.0,311.0,44.0 L439.0,44.0 C448.94112549695427,44.0,457.0,52.05887450304572,457.0,62.0 L457.0,132.0 C457.0,137.52284749830793,461.47715250169205,142.0,467.0,142.0 L473.0,142.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="__junction_sec0__exit_top->sec1__entry_left:l2" />
-<path d="M784.5,486.0 L797.5,486.0 C805.231986497631,486.0,811.5,479.7319864976311,811.5,472.0 L811.5,210.0 C811.5,202.2680135023689,817.768013502369,196.0,825.5,196.0 L834.5,196.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="sec1__exit_right->sec2__entry_left:l2" />
-<path d="M734.5,232.0 L734.5,232.0 C734.5,237.97190290593804,730.6786115639376,243.27379614535414,725.0131670194949,245.16227766016837 L653.9868329805051,268.8377223398316 C648.3213884360624,270.72620385464586,644.5,276.028097094062,644.5,282.0 L644.5,312.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s1n0->__bypass_s1n1__s1n0:l2" />
-<path d="M644.5,312.0 L644.5,352.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="__bypass_s1n1__s1n0->__bypass_s1n2__s1n0:l2" />
-<path d="M644.5,352.0 L644.5,392.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="__bypass_s1n2__s1n0->__bypass_s1n3__s1n0:l2" />
-<path d="M644.5,392.0 L644.5,476.0 C644.5,481.52284749830795,648.9771525016921,486.0,654.5,486.0 L784.5,486.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="__bypass_s1n3__s1n0->sec1__exit_right:l2" />
-<path d="M1595.5,196.0 L1609.9455,196.0 C1616.2406460666612,196.0,1622.1684123600035,198.96388314667115,1625.9455,204.0 L1643.9455,228.0 C1647.7225876399966,233.03611685332885,1653.650353933339,236.0,1659.9455,236.0 L1708.5,236.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="s3n1->__bypass_s3n2__s3n1:l2" />
-<path d="M1708.5,236.0 L1757.0545,236.0 C1763.3137214184412,236.0,1769.1709041845563,232.91548095745193,1772.7121569246565,227.754339436838 L1788.8423430753435,204.245660563162 C1792.3835958154436,199.08451904254807,1798.2407785815587,196.0,1804.5,196.0 L1804.5,196.0" stroke="#506EDB" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tests__fixtures__regressions__approach_order_carry_sandwich-pr nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l2" data-route-id="__bypass_s3n2__s3n1->s3n3:l2" />
-<path d="M1139.5,200.0 L1235.5,200.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s2n2->s2n3:l1" />
-<path d="M884.5,200.0 L918.5,200.0 C924.795146066661,200.0,930.7229123600034,202.96388314667115,934.5,208.0 L951.3,230.4 C955.8325051679959,236.44334022399462,962.9458247200067,240.0,970.5,240.0 L989.5,240.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s2n0->s2n1:l1" />
-<path d="M989.5,240.0 L1005.1666666666666,240.0 C1012.7208419466599,240.0,1019.8341614986706,236.44334022399462,1024.3666666666666,230.4 L1041.1666666666667,208.0 C1044.9437543066633,202.96388314667115,1050.8715206000056,200.0,1057.1666666666667,200.0 L1139.5,200.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s2n1->s2n2:l1" />
-<path d="M884.5,200.0 L929.5,200.0 C935.795146066661,200.0,941.7229123600034,197.03611685332885,945.5,192.0 L963.5,168.0 C967.2770876399966,162.96388314667115,973.204853933339,160.0,979.5,160.0 L989.5,160.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s2n0->__bypass_s2n1_s2n0_a1:l1" />
-<path d="M989.5,160.0 L1139.5,160.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="__bypass_s2n1_s2n0_a1->__bypass_s2n2_s2n0_a2:l1" />
-<path d="M1139.5,160.0 L1149.5,160.0 C1155.7951460666611,160.0,1161.7229123600034,162.96388314667115,1165.5,168.0 L1183.5,192.0 C1187.2770876399966,197.03611685332885,1193.2048539333389,200.0,1199.5,200.0 L1235.5,200.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="__bypass_s2n2_s2n0_a2->s2n3:l1" />
-<path d="M1463.5,200.0 L1595.5,200.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s3n0->s3n1:l1" />
-<path d="M1595.5,200.0 L1708.5,200.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s3n1->s3n2:l1" />
-<path d="M1708.5,200.0 L1804.5,200.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s3n2->s3n3:l1" />
-<path d="M1463.5,200.0 L1533.5,200.0 C1539.7951460666611,200.0,1545.7229123600034,202.96388314667115,1549.5,208.0 L1566.3,230.4 C1570.832505167996,236.44334022399462,1577.9458247200068,240.0,1585.5,240.0 L1595.5,240.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s3n0->__bypass_s3n1_sec3__entry_left_b1:l1" />
-<path d="M1595.5,240.0 L1605.5,240.0 C1611.7951460666611,240.0,1617.7229123600034,237.03611685332885,1621.5,232.0 L1639.5,208.0 C1643.2770876399966,202.96388314667115,1649.2048539333389,200.0,1655.5,200.0 L1708.5,200.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="__bypass_s3n1_sec3__entry_left_b1->s3n2:l1" />
-<path d="M1235.5,200.0 L1321.5,200.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s2n3->sec2__exit_right:l1" />
-<path d="M1377.5,200.0 L1463.5,200.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="sec3__entry_left->s3n0:l1" />
-<path d="M297.0,192.0 L297.0,142.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s0n4->sec0__exit_top:l1" />
-<path d="M834.5,200.0 L884.5,200.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="sec2__entry_left->s2n0:l1" />
-<path d="M989.5,240.0 L1005.1666666666666,240.0 C1012.7208419466599,240.0,1019.8341614986706,236.44334022399462,1024.3666666666666,230.4 L1041.1666666666667,208.0 C1044.9437543066633,202.96388314667115,1050.8715206000056,200.0,1057.1666666666667,200.0 L1321.5,200.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s2n1->sec2__exit_right:l1" />
-<path d="M1377.5,200.0 L1403.5,200.0 C1409.7951460666611,200.0,1415.7229123600034,202.96388314667115,1419.5,208.0 L1437.5,232.0 C1441.2770876399966,237.03611685332885,1447.2048539333389,240.0,1453.5,240.0 L1463.5,240.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="sec3__entry_left->__bypass_s3n0_sec3__entry_left_b0:l1" />
-<path d="M1463.5,240.0 L1595.5,240.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="__bypass_s3n0_sec3__entry_left_b0->__bypass_s3n1_sec3__entry_left_b1:l1" />
-<path d="M1321.5,200.0 L1377.5,200.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="sec2__exit_right->sec3__entry_left:l1" />
-<path d="M297.0,142.0 L297.0,132.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="sec0__exit_top->__junction_sec0__exit_top:l1" />
-<path d="M297.0,132.0 L297.0,62.0 C297.0,54.268013502368895,303.2680135023689,48.0,311.0,48.0 L439.0,48.0 C446.7319864976311,48.0,453.0,54.268013502368895,453.0,62.0 L453.0,536.0 C453.0,541.5228474983079,457.47715250169205,546.0,463.0,546.0 L805.5,546.0 C811.0228474983079,546.0,815.5,541.5228474983079,815.5,536.0 L815.5,210.0 C815.5,204.47715250169207,819.9771525016921,200.0,825.5,200.0 L834.5,200.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="__junction_sec0__exit_top->sec2__entry_left:l1" />
-<path d="M297.0,132.0 L297.0,62.0 C297.0,54.268013502368895,303.2680135023689,48.0,311.0,48.0 L439.0,48.0 C446.7319864976311,48.0,453.0,54.268013502368895,453.0,62.0 L453.0,536.0 C453.0,541.5228474983079,457.47715250169205,546.0,463.0,546.0 L1337.5,546.0 C1343.022847498308,546.0,1347.5,541.5228474983079,1347.5,536.0 L1347.5,214.0 C1347.5,206.2680135023689,1353.7680135023688,200.0,1361.5,200.0 L1377.5,200.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="__junction_sec0__exit_top->sec3__entry_left:l1" />
-<path d="M237.0,352.0 L237.0,272.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="s0n2->__bypass_s0n3__s0n2:l1" />
-<path d="M237.0,272.0 L237.0,192.0 C237.0,185.87133935432854,240.4626311840995,180.26868440795025,245.94427190999915,177.52786404500043 L288.05572809000085,156.47213595499957 C293.5373688159005,153.73131559204975,297.0,148.12866064567146,297.0,142.0 L297.0,142.0" stroke="#3cb44b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l1" data-route-id="__bypass_s0n3__s0n2->sec0__exit_top:l1" />
-<path d="M730.5,232.0 L730.5,232.0 C730.5,238.44960048808395,728.1747349360624,244.68299815069724,723.9506946158216,249.55689082789817 L711.0493053841784,264.4431091721018 C706.8252650639376,269.31700184930276,704.5,275.55039951191605,704.5,282.0 L704.5,312.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="s1n0->s1n1:l0" />
-<path d="M704.5,312.0 L704.5,352.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="s1n1->s1n2:l0" />
-<path d="M704.5,352.0 L704.5,392.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="s1n2->s1n3:l0" />
-<path d="M884.5,192.0 L1139.5,192.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="s2n0->s2n2:l0" />
-<path d="M1139.5,192.0 L1235.5,192.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="s2n2->s2n3:l0" />
-<path d="M1463.5,192.0 L1595.5,192.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="s3n0->s3n1:l0" />
-<path d="M1595.5,192.0 L1708.5,192.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="s3n1->s3n2:l0" />
-<path d="M1708.5,192.0 L1804.5,192.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="s3n2->s3n3:l0" />
-<path d="M704.5,392.0 L704.5,472.0 C704.5,477.52284749830795,708.9771525016921,482.0,714.5,482.0 L784.5,482.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="s1n3->sec1__exit_right:l0" />
-<path d="M834.5,192.0 L884.5,192.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="sec2__entry_left->s2n0:l0" />
-<path d="M1235.5,192.0 L1321.5,192.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="s2n3->sec2__exit_right:l0" />
-<path d="M1377.5,192.0 L1463.5,192.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="sec3__entry_left->s3n0:l0" />
-<path d="M784.5,482.0 L797.5,482.0 C803.0228474983079,482.0,807.5,477.52284749830795,807.5,472.0 L807.5,210.0 C807.5,200.05887450304573,815.5588745030457,192.0,825.5,192.0 L834.5,192.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="sec1__exit_right->sec2__entry_left:l0" />
-<path d="M1321.5,192.0 L1377.5,192.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="sec2__exit_right->sec3__entry_left:l0" />
-<path d="M301.0,142.0 L301.0,132.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="sec0__exit_top->__junction_sec0__exit_top:l0" />
-<path d="M301.0,132.0 L301.0,62.0 C301.0,56.47715250169207,305.47715250169205,52.0,311.0,52.0 L439.0,52.0 C444.52284749830795,52.0,449.0,56.47715250169207,449.0,62.0 L449.0,536.0 C449.0,543.731986497631,455.2680135023689,550.0,463.0,550.0 L1337.5,550.0 C1345.2319864976312,550.0,1351.5,543.731986497631,1351.5,536.0 L1351.5,202.0 C1351.5,196.47715250169207,1355.977152501692,192.0,1361.5,192.0 L1377.5,192.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="__junction_sec0__exit_top->sec3__entry_left:l0" />
-<path d="M177.0,272.0 L177.0,272.0 C177.0,266.28711568273565,181.25401004689076,261.46824874413863,186.92277876713666,260.7596526541079 L407.07722123286334,233.24034734589208 C412.74598995310924,232.53175125586134,417.0,227.71288431726438,417.0,222.0 L417.0,192.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="s0n3->__bypass_s0n4__s0n3:l0" />
-<path d="M417.0,192.0 L417.0,192.0 C417.0,186.11258409131113,413.0184144132541,180.97027958963469,407.31853088388397,179.49617178031482 L310.68146911611603,154.50382821968518 C304.9815855867459,153.02972041036531,301.0,147.88741590868887,301.0,142.0 L301.0,142.0" stroke="#e6194b" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l0--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-line-id="l0" data-route-id="__bypass_s0n4__s0n3->sec0__exit_top:l0" />
-<rect x="288.0" y="427.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s0n0" data-station-lines="l2" data-station-label="assemble_index" data-section-id="sec0" data-section-name="Count 0" />
-<rect x="288.0" y="387.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s0n1" data-station-lines="l2" data-station-label="bam" data-section-id="sec0" data-section-name="Count 0" />
-<rect x="228.0" y="347.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s0n2" data-station-lines="l1,l2" data-station-label="filter_bin" data-section-id="sec0" data-section-name="Count 0" />
-<rect x="168.0" y="267.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s0n3" data-station-lines="l0,l2" data-station-label="align" data-section-id="sec0" data-section-name="Count 0" />
-<rect x="288.0" y="187.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s0n4" data-station-lines="l1,l2" data-station-label="index" data-section-id="sec0" data-section-name="Count 0" />
-<rect x="725.5" y="227.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s1n0" data-station-lines="l0,l2" data-station-label="count_quant_dedup" data-section-id="sec1" data-section-name="Vcf 1" />
-<rect x="699.5" y="307.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s1n1" data-station-lines="l0" data-station-label="merge" data-section-id="sec1" data-section-name="Vcf 1" />
-<rect x="699.5" y="347.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s1n2" data-station-lines="l0" data-station-label="merge_export" data-section-id="sec1" data-section-name="Vcf 1" />
-<rect x="699.5" y="387.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s1n3" data-station-lines="l0" data-station-label="filter_normalize" data-section-id="sec1" data-section-name="Vcf 1" />
-<rect x="879.5" y="187.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s2n0" data-station-lines="l0,l1,l2" data-station-label="sort_count" data-section-id="sec2" data-section-name="Filter_Quant 2" />
-<rect x="984.5" y="231.0" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s2n1" data-station-lines="l1,l2" data-station-label="fastqc" data-section-id="sec2" data-section-name="Filter_Quant 2" />
-<rect x="1134.5" y="187.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s2n2" data-station-lines="l0,l1,l2" data-station-label="merge_gather" data-section-id="sec2" data-section-name="Filter_Quant 2" />
-<rect x="1230.5" y="187.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s2n3" data-station-lines="l0,l1,l2" data-station-label="gather" data-section-id="sec2" data-section-name="Filter_Quant 2" />
-<rect x="1458.5" y="187.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s3n0" data-station-lines="l0,l1,l2" data-station-label="annotate" data-section-id="sec3" data-section-name="Export 3" />
-<rect x="1590.5" y="187.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s3n1" data-station-lines="l0,l1,l2" data-station-label="QC" data-section-id="sec3" data-section-name="Export 3" />
-<rect x="1703.5" y="187.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s3n2" data-station-lines="l0,l1" data-station-label="cluster_assemble" data-section-id="sec3" data-section-name="Export 3" />
-<rect x="1799.5" y="187.0" width="10.0" height="18.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tests__fixtures__regressions__approach_order_carry_sandwich-pr" data-station-id="s3n3" data-station-lines="l0,l1,l2" data-station-label="assemble" data-section-id="sec3" data-section-name="Export 3" />
-<text x="719.5" y="232.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="end" dominant-baseline="central">count_quant_dedup</text>
-<text x="719.5" y="232.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s1n0" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">count_quant_dedup</text>
-<text x="884.5" y="178.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="middle" dominant-baseline="auto">sort_count</text>
-<text x="884.5" y="178.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="s2n0" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">sort_count</text>
-<text x="1463.5" y="178.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="middle" dominant-baseline="auto">annotate</text>
-<text x="1463.5" y="178.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="s3n0" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">annotate</text>
-<text x="282.0" y="432.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="end" dominant-baseline="central">assemble_index</text>
-<text x="282.0" y="432.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s0n0" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">assemble_index</text>
-<text x="693.5" y="312.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="end" dominant-baseline="central">merge</text>
-<text x="693.5" y="312.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s1n1" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">merge</text>
-<text x="1595.5" y="178.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="middle" dominant-baseline="auto">QC</text>
-<text x="1595.5" y="178.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="s3n1" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">QC</text>
-<text x="989.5" y="251.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="middle" dominant-baseline="hanging">fastqc</text>
-<text x="989.5" y="251.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n1" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">fastqc</text>
-<text x="282.0" y="392.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="end" dominant-baseline="central">bam</text>
-<text x="282.0" y="392.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s0n1" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">bam</text>
-<text x="693.5" y="352.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="end" dominant-baseline="central">merge_export</text>
-<text x="693.5" y="352.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s1n2" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">merge_export</text>
-<text x="1139.5" y="211.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="middle" dominant-baseline="hanging">merge_gather</text>
-<text x="1139.5" y="211.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n2" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">merge_gather</text>
-<text x="1708.5" y="211.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="middle" dominant-baseline="hanging">cluster_assemble</text>
-<text x="1708.5" y="211.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s3n2" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">cluster_assemble</text>
-<text x="222.0" y="352.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="end" dominant-baseline="central">filter_bin</text>
-<text x="222.0" y="352.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s0n2" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">filter_bin</text>
-<text x="693.5" y="392.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="end" dominant-baseline="central">filter_normalize</text>
-<text x="693.5" y="392.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s1n3" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">filter_normalize</text>
-<text x="162.0" y="272.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="end" dominant-baseline="central">align</text>
-<text x="162.0" y="272.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s0n3" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">align</text>
-<text x="1235.5" y="211.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="middle" dominant-baseline="hanging">gather</text>
-<text x="1235.5" y="211.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="s2n3" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">gather</text>
-<text x="1804.5" y="178.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="middle" dominant-baseline="auto">assemble</text>
-<text x="1804.5" y="178.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="s3n3" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">assemble</text>
-<text x="282.0" y="192.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tests__fixtures__regressions__approach_order_carry_sandwich-pr" text-anchor="end" dominant-baseline="central">index</text>
-<text x="282.0" y="192.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="s0n4" class="nf-metro-station-label--tests__fixtures__regressions__approach_order_carry_sandwich-pr">index</text>
-<circle cx="293.0" cy="382.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="233.0" cy="362.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="233.0" cy="342.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="173.0" cy="312.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="173.0" cy="262.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="293.0" cy="232.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="730.5" cy="242.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="704.5" cy="272.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="928.5" cy="200.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="958.5" cy="240.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="930.5" cy="196.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="960.5" cy="236.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1017.1666666666666" cy="240.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1047.1666666666667" cy="200.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1015.1666666666666" cy="236.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1045.1666666666667" cy="196.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="939.5" cy="200.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="969.5" cy="160.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1159.5" cy="160.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1189.5" cy="200.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1543.5" cy="200.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1573.5" cy="240.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1615.5" cy="240.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1645.5" cy="200.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1545.5" cy="196.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1575.5" cy="236.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1623.5" cy="236.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1653.5" cy="196.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="704.5" cy="482.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1017.1666666666666" cy="240.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1047.1666666666667" cy="200.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1413.5" cy="200.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1443.5" cy="240.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="734.5" cy="142.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="807.5" cy="482.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="807.5" cy="192.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="301.0" cy="52.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="449.0" cy="52.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="449.0" cy="550.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1351.5" cy="550.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1351.5" cy="192.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="297.0" cy="48.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="453.0" cy="48.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="453.0" cy="546.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="815.5" cy="546.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="815.5" cy="200.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="297.0" cy="48.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="453.0" cy="48.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="453.0" cy="546.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1347.5" cy="546.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1347.5" cy="200.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="293.0" cy="44.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="457.0" cy="44.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="457.0" cy="142.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="811.5" cy="486.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="811.5" cy="196.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="237.0" cy="182.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="297.0" cy="152.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="177.0" cy="262.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="417.0" cy="232.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="417.0" cy="182.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="301.0" cy="152.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="734.5" cy="242.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="644.5" cy="272.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="644.5" cy="486.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1619.9455" cy="196.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1649.9455" cy="236.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1767.0545" cy="236.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="1794.5" cy="196.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<path d="M784.5,477.0 L789.5,482.0 L784.5,487.0 L779.5,482.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="784.5" y="474.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec1__exit_right (right)</text>
-<path d="M1321.5,187.0 L1326.5,192.0 L1321.5,197.0 L1316.5,192.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="1321.5" y="184.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec2__exit_right (right)</text>
-<path d="M293.0,137.0 L298.0,142.0 L293.0,147.0 L288.0,142.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="293.0" y="134.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec0__exit_top (top)</text>
-<path d="M834.5,187.0 L839.5,192.0 L834.5,197.0 L829.5,192.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="834.5" y="184.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec2__entry_left (left)</text>
-<path d="M1377.5,187.0 L1382.5,192.0 L1377.5,197.0 L1372.5,192.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="1377.5" y="184.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec3__entry_left (left)</text>
-<path d="M473.0,137.0 L478.0,142.0 L473.0,147.0 L468.0,142.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="473.0" y="134.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">sec1__entry_left (left)</text>
-<path d="M293.0,127.0 L298.0,132.0 L293.0,137.0 L288.0,132.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="293.0" y="124.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_sec0__exit_top (?)</text>
-<path d="M453.0,88.0 L453.0,540.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
-<text x="453.0" y="84.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
-<path d="M809.5,88.0 L809.5,540.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
-<text x="809.5" y="84.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 1|2</text>
-<path d="M1349.5,88.0 L1349.5,540.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
-<text x="1349.5" y="84.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 2|3</text>
-<path d="M20.0,192.0 L443.0,192.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="16.0" y="192.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M20.0,272.0 L443.0,272.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M20.0,352.0 L443.0,352.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M20.0,392.0 L443.0,392.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M20.0,432.0 L443.0,432.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M463.0,232.0 L794.5,232.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="459.0" y="232.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M463.0,312.0 L794.5,312.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M463.0,352.0 L794.5,352.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M463.0,392.0 L794.5,392.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M824.5,152.0 L1331.5,152.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="820.5" y="152.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M824.5,192.0 L1331.5,192.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M824.5,232.0 L1331.5,232.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M1367.5,192.0 L1864.5,192.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="1363.5" y="192.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M1367.5,232.0 L1864.5,232.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<circle cx="233.0" cy="272.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="233.0" y="264.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s0n3__s0n2</text>
-<circle cx="413.0" cy="192.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="413.0" y="184.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s0n4__s0n3</text>
-<circle cx="644.5" cy="312.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="644.5" y="304.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s1n1__s1n0</text>
-<circle cx="644.5" cy="352.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="644.5" y="344.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s1n2__s1n0</text>
-<circle cx="644.5" cy="392.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="644.5" y="384.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s1n3__s1n0</text>
-<circle cx="1708.5" cy="232.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="1708.5" y="224.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s3n2__s3n1</text>
-<circle cx="989.5" cy="152.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="989.5" y="144.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s2n1_s2n0_a1</text>
-<circle cx="1139.5" cy="152.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="1139.5" y="144.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s2n2_s2n0_a2</text>
-<circle cx="1463.5" cy="232.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="1463.5" y="224.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s3n0_sec3__entry_left_b0</text>
-<circle cx="1595.5" cy="232.0" r="5" fill="none" stroke="rgba(180, 80, 255, 0.7)" stroke-width="1.5" stroke-dasharray="3,2" />
-<text x="1595.5" y="224.0" font-size="7" fill="rgba(180, 80, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__bypass_s3n1_sec3__entry_left_b1</text>
-<rect x="30.0" y="580.0" width="214.00000000000003" height="96.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--tests__fixtures__regressions__approach_order_carry_sandwich-pr" />
-<path d="M42.0,604.0 L66.0,604.0" stroke="#e6194b" stroke-width="3.0" stroke-linecap="round" />
-<text x="78.0" y="604.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__approach_order_carry_sandwich-pr">Count</text>
-<path d="M42.0,628.0 L66.0,628.0" stroke="#3cb44b" stroke-width="3.0" stroke-linecap="round" />
-<text x="78.0" y="628.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__approach_order_carry_sandwich-pr">Index_Classify_Stats</text>
-<path d="M42.0,652.0 L66.0,652.0" stroke="#506EDB" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-l2-stroke--tests__fixtures__regressions__approach_order_carry_sandwich-pr" />
-<text x="78.0" y="652.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__approach_order_carry_sandwich-pr">Fastqc_Dedup</text>
-<text x="1884.0" y="692.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-</div>
-</div>
-
 <div class="diff-entry" id="tests__fixtures__regressions__riboseq_row_trunk_subrun">
 <h3>Tests  Fixtures  Regressions  Riboseq Row Trunk Subrun <span class="badge badge-changed">changed</span></h3>
-<div class="toggle-bar"><button class="active" data-mode="side-by-side">Side by side</button><button data-mode="base">Base only</button><button data-mode="pr">PR only</button></div>
-<div class="comparison">
-<div class="side side-base"><h4>Base (main)</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+<div class="cv" data-default="both"><div class="cv-bar"><div class="cv-views" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="false" data-v="base">Base (main)</button><button type="button" role="radio" aria-checked="false" data-v="pr">PR</button><button type="button" role="radio" aria-checked="false" data-v="both">Side by side</button><button type="button" role="radio" aria-checked="false" data-v="diff">Difference</button></div><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="tests__fixtures__regressions__riboseq_row_trunk_subrun render"><div class="cv-stage"><figure class="cv-fig" data-v="base"><div class="cv-media" data-w="1868" data-h="810"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="1868" height="810" viewBox="0 0 1868 810">
 <defs>
@@ -4286,8 +3603,7 @@ P-sites" data-section-id="psite_id" data-section-name="P-site identification" />
 <path d="M652.0,762.0 L676.0,762.0" stroke="#2F76C0" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-tiseq-stroke--tests__fixtures__regressions__riboseq_row_trunk_subrun-base" />
 <text x="688.0" y="762.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__riboseq_row_trunk_subrun-base">TI-seq</text>
 <text x="1838.0" y="802.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-<div class="side side-pr"><h4>PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+</svg></div><figcaption>Base (main)</figcaption></figure><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="1868" data-h="810"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="1868" height="810" viewBox="0 0 1868 810">
 <defs>
@@ -4999,9 +4315,7 @@ P-sites" data-section-id="psite_id" data-section-name="P-site identification" />
 <path d="M652.0,762.0 L676.0,762.0" stroke="#2F76C0" stroke-width="3.0" stroke-linecap="round" class="nf-metro-line-paint-tiseq-stroke--tests__fixtures__regressions__riboseq_row_trunk_subrun-pr" />
 <text x="688.0" y="762.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tests__fixtures__regressions__riboseq_row_trunk_subrun-pr">TI-seq</text>
 <text x="1838.0" y="802.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
-</svg></div></div>
-</div>
-</div>
+</svg></div><figcaption>PR</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
 <script>
 (function() {
   const root = document.documentElement;
@@ -5024,31 +4338,228 @@ P-sites" data-section-id="psite_id" data-section-name="P-site identification" />
     apply();
   });
 })();
-document.querySelectorAll('.toggle-bar button').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const entry = btn.closest('.diff-entry');
-    const mode = btn.dataset.mode;
-    const buttons = entry.querySelectorAll('.toggle-bar button');
-    buttons.forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const comp = entry.querySelector('.comparison');
-    const sideBase = comp.querySelector('.side-base');
-    const sidePr = comp.querySelector('.side-pr');
-    if (mode === 'side-by-side') {
-      comp.style.gridTemplateColumns = '1fr 1fr';
-      sideBase.style.display = '';
-      sidePr.style.display = '';
-    } else if (mode === 'base') {
-      comp.style.gridTemplateColumns = '1fr';
-      sideBase.style.display = '';
-      sidePr.style.display = 'none';
-    } else if (mode === 'pr') {
-      comp.style.gridTemplateColumns = '1fr';
-      sideBase.style.display = 'none';
-      sidePr.style.display = '';
+(() => {
+  const ZMAX = 8;
+  const state = new WeakMap();
+  const all = (el, q) => [...el.querySelectorAll(q)];
+
+  const radios = (group) => {
+    const items = () => all(group, "[role=radio]");
+    const sync = () => {
+      const list = items();
+      const on =
+        list.find((b) => b.getAttribute("aria-checked") === "true") || list[0];
+      list.forEach((b) => {
+        b.tabIndex = b === on ? 0 : -1;
+      });
+    };
+    group.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[
+        e.key
+      ];
+      if (!step) return;
+      e.preventDefault();
+      const list = items();
+      const next =
+        list[
+          (list.indexOf(document.activeElement) + step + list.length) %
+            list.length
+        ];
+      next.focus();
+      next.click();
+    });
+    group.addEventListener("click", () => setTimeout(sync));
+    sync();
+    return sync;
+  };
+
+  const size = (fig) => {
+    const m = fig.querySelector(".cv-media");
+    if (m.dataset.w) return [+m.dataset.w, +m.dataset.h];
+    const img = m.querySelector("img");
+    return img && img.naturalWidth
+      ? [img.naturalWidth, img.naturalHeight]
+      : null;
+  };
+  const caption = (fig) => fig.querySelector("figcaption").innerHTML;
+
+  const layout = (root) => {
+    const s = state.get(root);
+    const sizes = s.figs.map(size);
+    const known = sizes.filter(Boolean);
+    if (!known.length) return;
+    const W = Math.max(...known.map((d) => d[0]));
+    const H = Math.max(...known.map((d) => d[1]));
+    const pad = 2 * parseFloat(getComputedStyle(s.stage).paddingLeft);
+    const gap =
+      parseFloat(getComputedStyle(root).getPropertyValue("--cv-gap")) || 12;
+    const avail = s.port.clientWidth - pad;
+    const cols =
+      s.mode === "both"
+        ? Math.max(1, Math.min(s.figs.length, Math.floor((avail + gap) / 420)))
+        : 1;
+    const k = ((avail - gap * (cols - 1)) / cols / W) * s.zoom;
+    s.stage.style.gridTemplateColumns =
+      s.mode === "both" ? `repeat(${cols}, ${W * k}px)` : "";
+    s.figs.forEach((f, i) => {
+      const [w, h] = sizes[i] || [W, H];
+      const m = f.querySelector(".cv-media");
+      m.style.width = `${w * k}px`;
+      m.style.height = `${h * k}px`;
+    });
+  };
+
+  const render = (root) => {
+    const s = state.get(root);
+    const { mode, figs } = s;
+    root.dataset.mode = mode === "both" || mode === "diff" ? mode : "one";
+    all(root, ".cv-views [role=radio]").forEach((b) =>
+      b.setAttribute("aria-checked", String(b.dataset.v === mode)),
+    );
+    if (s.syncRadios) s.syncRadios();
+    const pair = diffPair(s);
+    figs.forEach((f) => {
+      const k = f.dataset.v;
+      f.classList.toggle("on", mode === "diff" ? pair.includes(f) : k === mode);
+      f.classList.toggle("blend", mode === "diff" && f === pair[1]);
+    });
+    let cap;
+    let hint;
+    if (mode === "both") {
+      cap = "Side by side";
+      hint =
+        "Every view is drawn at one scale. Zoom with the buttons or Ctrl/⌘ + scroll.";
+    } else if (mode === "diff") {
+      cap = `Difference: ${caption(pair[0])} <span>vs</span> ${caption(pair[1])}`;
+      hint =
+        "Black means the two renders are identical there; anything bright differs.";
+    } else {
+      cap = caption(figs.find((f) => f.dataset.v === mode));
+      hint =
+        figs.length > 1
+          ? "Click the map or press Space to show the next view. Zoom with the buttons or Ctrl/⌘ + scroll."
+          : "Zoom with the buttons or Ctrl/⌘ + scroll.";
     }
-  });
-});
+    s.cap.innerHTML = cap;
+    s.hint.textContent = hint;
+    layout(root);
+  };
+
+  // The difference blends the first render against the last other one shown.
+  const diffPair = (s) => {
+    const drawn = s.figs.filter((f) => !f.querySelector(".cv-none"));
+    const base = drawn[0];
+    const other = drawn.find((f) => f.dataset.v === s.lastOther) || drawn[1];
+    return [base, other];
+  };
+
+  const setView = (root, key) => {
+    const s = state.get(root);
+    if (
+      !s ||
+      !(
+        key === "both" ||
+        key === "diff" ||
+        s.figs.some((f) => f.dataset.v === key)
+      )
+    )
+      return;
+    s.mode = key;
+    const drawn = s.figs.filter((f) => !f.querySelector(".cv-none"));
+    if (
+      drawn.length &&
+      key !== drawn[0].dataset.v &&
+      drawn.some((f) => f.dataset.v === key)
+    )
+      s.lastOther = key;
+    render(root);
+  };
+
+  const step = (root) => {
+    const s = state.get(root);
+    if (s.mode === "both" || s.mode === "diff" || s.figs.length < 2) return;
+    const keys = s.figs.map((f) => f.dataset.v);
+    setView(root, keys[(keys.indexOf(s.mode) + 1) % keys.length]);
+  };
+
+  const setZoom = (root, z, cx, cy) => {
+    const s = state.get(root);
+    z = Math.min(ZMAX, Math.max(1, z));
+    const { port } = s;
+    const x = cx ?? port.clientWidth / 2;
+    const y = cy ?? port.clientHeight / 2;
+    const r = z / s.zoom;
+    const left = (port.scrollLeft + x) * r - x;
+    const top = (port.scrollTop + y) * r - y;
+    s.zoom = z;
+    if (z > 1) root.dataset.zoomed = "";
+    else delete root.dataset.zoomed;
+    all(root, ".cv-zoom button").forEach((b) =>
+      b.setAttribute("aria-pressed", String(Math.abs(+b.dataset.z - z) < 0.01)),
+    );
+    layout(root);
+    port.scrollLeft = left;
+    port.scrollTop = top;
+  };
+
+  const init = (root) => {
+    const s = {
+      port: root.querySelector(".cv-port"),
+      stage: root.querySelector(".cv-stage"),
+      cap: root.querySelector(".cv-cap"),
+      hint: root.querySelector(".cv-hint"),
+      figs: all(root, ".cv-fig"),
+      zoom: 1,
+      mode: null,
+    };
+    state.set(root, s);
+    const group = root.querySelector(".cv-views");
+    if (group) {
+      all(group, "[role=radio]").forEach((b) =>
+        b.addEventListener("click", () => setView(root, b.dataset.v)),
+      );
+      s.syncRadios = radios(group);
+    }
+    all(root, ".cv-zoom button").forEach((b) =>
+      b.addEventListener("click", () => setZoom(root, +b.dataset.z)),
+    );
+    s.port.addEventListener("click", () => step(root));
+    s.port.addEventListener("keydown", (e) => {
+      if (e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        step(root);
+      } else if (e.key === "+" || e.key === "=") setZoom(root, s.zoom * 2);
+      else if (e.key === "-") setZoom(root, s.zoom / 2);
+      else if (e.key === "0") setZoom(root, 1);
+    });
+    s.port.addEventListener(
+      "wheel",
+      (e) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const box = s.port.getBoundingClientRect();
+        setZoom(
+          root,
+          s.zoom * Math.exp(-e.deltaY * 0.01),
+          e.clientX - box.left,
+          e.clientY - box.top,
+        );
+      },
+      { passive: false },
+    );
+    all(root, ".cv-media img").forEach((img) =>
+      img.addEventListener("load", () => layout(root)),
+    );
+    new ResizeObserver(() => layout(root)).observe(s.port);
+    setZoom(root, 1);
+    setView(root, root.dataset.default);
+    if (!s.mode) setView(root, s.figs[0].dataset.v);
+  };
+
+  document.querySelectorAll(".cv").forEach(init);
+  window.CompareViewer = { setView, radios };
+})();
+
 </script>
 </body>
 </html>
