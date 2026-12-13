@@ -1248,8 +1248,8 @@ in pipeline order.
 ### Stage 6.7: compact symmetric two-way entry forks (engine.py)
 - **Purpose**: On a `diamond_style: symmetric` map without `center_ports`,
   compact each two-way symmetric entry fork onto half-pitch offsets about the
-  row's final trunk Y and mark its branches half-grid. A `center_ports` map
-  centred its full-bundle columns in the Stage 4.8 close, so the recenter
+  row's final trunk Y and mark its branches half-grid. On a `center_ports` map
+  the Stage 4.8 close centres the full-bundle columns, so the recenter
   touches nothing there. Gated on `center_ports` or `diamond_style:
   symmetric` (for Stages 6.7b-6.8).
 - **Helper**: `_recenter_full_bundle_columns`, then the port-seating pair

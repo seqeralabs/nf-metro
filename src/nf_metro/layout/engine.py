@@ -1997,8 +1997,8 @@ def _place_pass_c_content(
 
     # Stage 6.7: Under ``diamond_style: symmetric`` without ``center_ports``,
     # compact each two-way symmetric entry fork onto half-pitch offsets about
-    # the row's final trunk Y (a ``center_ports`` map centred its full-bundle
-    # columns in the Stage 4.8 close).
+    # the row's final trunk Y.  On a ``center_ports`` map the Stage 4.8 close
+    # centres the full-bundle columns, so the recenter moves nothing there.
     #
     # Stage 6.8 below restores the off-track invariant the recenter
     # breaks.

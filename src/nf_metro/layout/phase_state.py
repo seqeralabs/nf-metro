@@ -146,8 +146,7 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "the full grid, and Stage 6.12's orphan expansion reads the set to "
             "find members whose pair partner moved to a full row.  Cleared at the "
             "start of every pass; Stages 4.9, 6.4 and 6.7 and the Stage 4.8 close "
-            "(its centring and its seat) also mark half-pitch members, and no "
-            "reader before Stage 6.3 reads it"
+            "(its centring and its seat) also mark half-pitch members"
         ),
         run_condition_attr="center_ports",
     ),

@@ -128,15 +128,15 @@ def planned_fan_lane_scale(graph: MetroGraph, plan: FanPlan) -> float:
     if frame is None or frame.secondary.name != "y" or not lane_pitch:
         return 1.0
     section_ids = {
-        graph.stations[sid].section_id
+        owner
         for sid in plan.layout_station_ids
         if sid in graph.stations
-    } - {None}
+        and (owner := graph.stations[sid].section_id) is not None
+    }
     if len(section_ids) != 1:
         return 1.0
     require_phase_field(graph, "_row_y_grid_info")
-    section_id = next(iter(section_ids))
-    assert section_id is not None
+    (section_id,) = section_ids
     return row_slot_spacing(graph._row_y_grid_info, section_id, lane_pitch) / lane_pitch
 
 

@@ -37,6 +37,7 @@ from nf_metro.layout.phases._common import (
     _section_bundle_lines,
     _section_row_through_lines,
     _section_trunk_y,
+    flow_axis_port_ids,
     flow_exit_carrier_anchor,
     iter_stacked_rows_in_rowspan_band,
 )
@@ -1254,25 +1255,15 @@ class _ThroughStretch(NamedTuple):
     pitch: float
 
 
-def _side_ports(graph: MetroGraph, section: Section) -> list[str]:
-    return sorted(
-        pid
-        for pid in section.port_ids
-        if (port := graph.ports.get(pid)) is not None
-        and pid in graph.stations
-        and port.side in (PortSide.LEFT, PortSide.RIGHT)
-    )
-
-
 def _facing_seam_ports(
     graph: MetroGraph, left: Section, right: Section, lines: set[str]
 ) -> set[str]:
     """``left``'s RIGHT ports and ``right``'s LEFT ports that share one of *lines*."""
     ports: set[str] = set()
-    for a in _side_ports(graph, left):
+    for a in flow_axis_port_ids(graph, left):
         if graph.ports[a].side is not PortSide.RIGHT:
             continue
-        for b in _side_ports(graph, right):
+        for b in flow_axis_port_ids(graph, right):
             if graph.ports[b].side is PortSide.LEFT and (
                 set(graph.station_lines(a)) & set(graph.station_lines(b)) & lines
             ):
@@ -1329,7 +1320,8 @@ def _through_stretches(graph: MetroGraph, y_spacing: float) -> list[_ThroughStre
             for left, right in zip(run, run[1:]):
                 seam |= _facing_seam_ports(graph, left, right, lines)
             ports = {
-                s.id: tuple(p for p in _side_ports(graph, s) if p in seam) for s in run
+                s.id: tuple(p for p in flow_axis_port_ids(graph, s) if p in seam)
+                for s in run
             }
             trunks: dict[str, tuple[str, ...]] = {}
             for s in run:

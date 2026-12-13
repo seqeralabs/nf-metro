@@ -75,9 +75,6 @@ def _snap_inter_section_port_pairs(graph: MetroGraph, decided: Collection[str]) 
     already decided) moves here, and an entry fed by a perpendicular exit keeps
     its Y (:func:`_write_undecided_pair_port`).
 
-    Returns True when at least one port was moved (caller may need to
-    re-run junction positioning to pick up the new exit-port Y).
-
     Scoped to pipelines that use explicit ``%%metro grid:`` directives;
     auto-layout pipelines keep their existing inter-section routing so
     line-offset ordering tests stay stable.  The fan-in entry-port snap

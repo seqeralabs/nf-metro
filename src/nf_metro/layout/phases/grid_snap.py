@@ -13,6 +13,7 @@ from nf_metro.layout.constants import (
 )
 from nf_metro.layout.geometry import lanes_run_along_y
 from nf_metro.layout.phase_state import require_phase_field
+from nf_metro.layout.phases._common import flow_axis_port_ids
 from nf_metro.layout.phases.canvas import _canvas_top_preserved, translate_graph
 from nf_metro.layout.phases.fan_bundles import (
     _centreline_trunk_followers,
@@ -118,7 +119,7 @@ def _snap_all_y_to_grid(graph: MetroGraph, y_spacing: float) -> None:
         return (
             station_id not in graph.ports
             or station_id in hold
-            or _cross_row_section_port(graph, station_id)
+            or _x_lane_section_port(graph, station_id)
         )
 
     groups = _snap_groups(graph, y_spacing)
@@ -143,7 +144,8 @@ def _snap_all_y_to_grid(graph: MetroGraph, y_spacing: float) -> None:
             _set_port_y(graph, pid, anchor)
 
 
-def _cross_row_section_port(graph: MetroGraph, station_id: str) -> bool:
+def _x_lane_section_port(graph: MetroGraph, station_id: str) -> bool:
+    """True when *station_id* is a port of a section whose lanes run along X."""
     port = graph.ports.get(station_id)
     section = graph.sections.get(port.section_id) if port is not None else None
     return section is not None and not lanes_run_along_y(section.direction)
@@ -230,10 +232,10 @@ def _register_half_grid_reconvergence_branches(graph: MetroGraph) -> None:
     When the section's trunk anchor port itself rides a half-grid centreline,
     that midpoint - and the whole branch column mirrored about it - sits half a
     pitch off the trunk grid, the same genuine half-pitch a fork hub takes.  The
-    entry-port form of this fan records its centred port in
-    ``graph.half_grid_station_ids`` (the Stage 4.8 seat seats it on the fan
-    midpoint and records it there); the station-rooted form must
-    likewise record its branches, so the grid-alignment invariants read those
+    entry-port form of this fan has its centred port in
+    ``graph.half_grid_station_ids``, where the Stage 4.8 seat records the port
+    it places on the fan midpoint; the station-rooted form records its
+    branches likewise, so the grid-alignment invariants read those
     offsets as the fan's spine grid rather than stray off-grid placement.
 
     Runs after the branches have settled onto their spine, so it only sets a
@@ -421,6 +423,7 @@ def _snap_group_to_grid(
     # the later one keeps its pre-snap Y rather than collapsing.  Stations
     # that already share a column and a Y are one track and take one slot.
     column_slots: dict[float, dict[float, float]] = {}
+    column_taken: dict[float, set[float]] = {}
 
     for sid, is_port in candidates:
         st = graph.stations[sid]
@@ -429,13 +432,17 @@ def _snap_group_to_grid(
             if sid not in held_exits and may_write(sid):
                 _set_port_y(graph, sid, target)
             continue
-        slots = column_slots.setdefault(round(st.x, 3), {})
+        column = round(st.x, 3)
+        slots = column_slots.setdefault(column, {})
+        taken = column_taken.setdefault(column, set())
         pre_snap = round(st.y, 3)
         if pre_snap in slots:
             target = slots[pre_snap]
-        elif round(target, 3) in {round(t, 3) for t in slots.values()}:
-            target = st.y
-        slots.setdefault(pre_snap, target)
+        else:
+            if round(target, 3) in taken:
+                target = st.y
+            slots[pre_snap] = target
+            taken.add(round(target, 3))
         st.y = target
 
 
@@ -885,14 +892,32 @@ def _seat_anchor_ports(graph: MetroGraph, sec_ids: list[str]) -> list[str]:
         section = graph.sections.get(sec_id)
         if section is None or not lanes_run_along_y(section.direction):
             continue
-        ports.extend(
-            pid
-            for pid in sorted(section.port_ids)
-            if (port := graph.ports.get(pid)) is not None
-            and pid in graph.stations
-            and port.side in (PortSide.LEFT, PortSide.RIGHT)
-        )
+        ports.extend(flow_axis_port_ids(graph, section))
     return ports
+
+
+def _centreline_convergences(
+    graph: MetroGraph, *, skip_rail: bool
+) -> dict[str, list[str]]:
+    """Every station held on a fan centreline, mapped to the stations it centres on.
+
+    The fan-in convergences, then the entry-fan reconvergence joins, then the
+    ``center_ports`` fan-in entry ports; an id keeps its first mapping.
+    """
+
+    def keep(sid: str) -> bool:
+        return not (skip_rail and graph.station_is_rail(sid))
+
+    convergences = {
+        t: srcs for t, srcs in _convergence_source_ys(graph).items() if keep(t)
+    }
+    for join_id, src_ids in _symmetric_reconvergence_joins(graph).items():
+        if keep(join_id):
+            convergences.setdefault(join_id, src_ids)
+    for port_id, target_ids in _entry_fan_centre_ports(graph).items():
+        if keep(port_id):
+            convergences.setdefault(port_id, target_ids)
+    return convergences
 
 
 def _divergence_restore_ports(graph: MetroGraph) -> frozenset[str]:
@@ -903,15 +928,7 @@ def _divergence_restore_ports(graph: MetroGraph) -> frozenset[str]:
     protects plus the ``center_ports`` entry-fan ports.
     """
     rail = graph.station_is_rail
-    convergence_sources = {
-        t: srcs for t, srcs in _convergence_source_ys(graph).items() if not rail(t)
-    }
-    for join_id, src_ids in _symmetric_reconvergence_joins(graph).items():
-        if not rail(join_id):
-            convergence_sources.setdefault(join_id, src_ids)
-    for port_id, target_ids in _entry_fan_centre_ports(graph).items():
-        if not rail(port_id):
-            convergence_sources.setdefault(port_id, target_ids)
+    convergence_sources = _centreline_convergences(graph, skip_rail=True)
     targets, followers = _divergence_restore_sets(graph, convergence_sources)
     group = set(targets) | {f for fs in followers.values() for f in fs}
     return frozenset(p for p in group if p in graph.ports and not rail(p))
@@ -1094,15 +1111,11 @@ def _snap_canvas_y_to_grid(
         return
     require_phase_field(graph, "half_grid_station_ids")
     half_grid_ids = graph.half_grid_station_ids
-    convergence_sources = _convergence_source_ys(graph)
     # An entry-fan reconvergence join and a center_ports fan-in entry port are
-    # both held off the grid on the fan centreline; they must stay excluded from
-    # the residue vote on this second pass too, or the pass reads them as
-    # off-grid and pulls them back onto a slot.
-    for join_id, src_ids in _symmetric_reconvergence_joins(graph).items():
-        convergence_sources.setdefault(join_id, src_ids)
-    for port_id, target_ids in _entry_fan_centre_ports(graph).items():
-        convergence_sources.setdefault(port_id, target_ids)
+    # both held off the grid on the fan centreline; they stay out of the
+    # residue vote on this second pass too, or the pass reads them as off-grid
+    # and pulls them back onto a slot.
+    convergence_sources = _centreline_convergences(graph, skip_rail=False)
     residues: Counter[float] = Counter()
     for st in graph.stations.values():
         if st.is_port or st.off_track:

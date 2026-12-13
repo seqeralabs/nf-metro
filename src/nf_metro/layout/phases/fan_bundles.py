@@ -1040,11 +1040,10 @@ def _apply_half_grid_2branch_symfan(
                     break
         if trunk_y is None:
             trunk_y = (branches[0].y + branches[1].y) / 2.0
-        keeps_arms = _symfan_keeps_arms(graph, section, branches, hub)
 
         branches.sort(key=lambda s: s.y)
         if not column_owned:
-            if not keeps_arms:
+            if not _symfan_keeps_arms(graph, section, branches, hub):
                 half = 0.5 * _section_row_pitch(graph, section.id, y_spacing)
                 branches[0].y = trunk_y - half
                 branches[1].y = trunk_y + half
