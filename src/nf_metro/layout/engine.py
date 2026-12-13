@@ -73,9 +73,7 @@ from nf_metro.layout.phases.bbox import (
     _shrink_and_tighten_rows,
     _snapshot_struct_heights_below_top,
     _top_align_side_entered_vertical_to_feeder,
-    grow_section_bands_to_content,
     push_lower_rows_after_bbox_grow,
-    refit_empty_section_tops_to_content,
     refit_tops_after_entry_resnap,
 )
 from nf_metro.layout.phases.canvas import (
@@ -165,7 +163,6 @@ from nf_metro.layout.phases.planned_fans import (
     _apply_planned_fan_port_geometry,
     _fit_planned_fan_bboxes,
     _snapshot_planned_fan_centrelines,
-    planned_fan_layout_section_ids,
     planned_fan_layout_station_ids,
 )
 from nf_metro.layout.phases.ports import (
@@ -1254,14 +1251,25 @@ _RAIL_LAY_HELD_STAGES = frozenset(
 )
 
 
-def _snap(graph: MetroGraph, phase_id: str) -> None:
-    """Capture a per-phase coordinate snapshot when enabled (issue #363).
+JUNCTION_STAGE = "5.1"
 
-    The enable flag is read once in ``compute_layout`` and stashed on the
-    graph so the per-stage call sites stay signature-free; when disabled
-    this is a single attribute read plus an early return.
+
+def _snap(graph: MetroGraph, phase_id: str) -> None:
+    """Close a stage: stand the junctions on their ports, then snapshot.
+
+    A junction's coordinates are a function of the ports it joins, so from
+    Stage 5.1 on every stage close re-derives them and no stage places one
+    itself.  A graph-wide rail spread never reaches the stage pipeline, so
+    it keeps its own junction placement; the render-side
+    ``reanchor_junctions`` likewise leaves it alone.  The per-phase
+    coordinate snapshot (issue #363) and the bisection guards then see the
+    stage as it closed.  The snapshot's enable flag is read once in
+    ``compute_layout`` and stashed on the graph so the per-stage call sites
+    stay signature-free.
     """
     graph._stages_completed.append(phase_id)
+    if JUNCTION_STAGE in graph._stages_completed:
+        _position_junctions(graph)
     capture_phase_snapshot(
         graph, phase_id, getattr(graph, "_phase_snapshots_enabled", False)
     )
@@ -1487,7 +1495,7 @@ def _compute_section_layout(
        Position junctions, lift off-track stations, re-align row bbox
        tops, compact.
     6. **Pass C - vertical settling & finishing** (Stages 6.1 to
-       6.18a).  Fan content upward, snap to grid, re-anchor off-track,
+       6.16).  Fan content upward, snap to grid, re-anchor off-track,
        compact symmetric two-way forks and restore their invariants,
        balance content around trunk, loop-side X recenter, seat the
        MARGIN request helpers, decide the lane plan, reserve the
@@ -1691,8 +1699,9 @@ def _compute_section_layout(
 
     # Stage 3.2: Align LEFT/RIGHT entry ports with their incoming
     # connection's Y so inter-section horizontal runs are straight.
-    # Uses _resolve_source_xy() to derive junction coordinates
-    # on-the-fly, removing the dependency on pre-positioned junctions.
+    # Junctions are not placed until Stage 5.1, so a feeder that is a
+    # junction is read through _resolve_source_xy(), which derives it from
+    # its ports.
     _align_entry_ports(graph)
     _snap(graph, "3.2")
 
@@ -1838,12 +1847,6 @@ def _settle_pass_c(
         y_spacing=y_spacing,
         section_y_padding=section_y_padding,
     )
-    _stack_rows(
-        graph,
-        validate=validate,
-        section_y_padding=section_y_padding,
-        section_y_gap=section_y_gap,
-    )
     _finalize_layout(
         graph,
         validate=validate,
@@ -1868,8 +1871,8 @@ def _place_pass_c_content(
     from nf_metro.layout.section_placement import reenforce_column_gaps
 
     # ---- Stage 5 - Pass C: Junctions & off-track lift ------------------
-    # All port positions are now final; Stage 5.1 positions junctions
-    # once.  Stage 5.2 lifts off-track stations; Stages 5.3 and 5.4
+    # From Stage 5.1 every stage close derives the junctions from the ports
+    # it leaves.  Stage 5.2 lifts off-track stations; Stages 5.3 and 5.4
     # then re-align row bbox tops and compact.  Stage 6 below handles the
     # rest of Pass C.
 
@@ -1880,8 +1883,8 @@ def _place_pass_c_content(
     # (Stage 6.16 re-aligns again after the late vertical settling).
     _align_entry_ports(graph, vertical_only=True)
 
-    # Stage 5.1: Position junction stations in the inter-section gap.
-    _position_junctions(graph)
+    # Stage 5.1: Position junction stations in the inter-section gap.  The
+    # stage close derives them, as every later close does.
     _snap(graph, "5.1")
 
     # Stage 5.2: Lift off_track stations above their section's top track.
@@ -2053,9 +2056,18 @@ def _place_pass_c_content(
     if graph.diamond_style == "symmetric":
         _apply_half_grid_symmetric_diamonds(graph, y_spacing)
     # Reads the half-grid marks, so it follows every pass that places or
-    # dissolves a half-pitch pair; the Stage 6.17 marks name only plan-owned
+    # dissolves a half-pitch pair; the planned-fan marks name only plan-owned
     # stations, which it skips.
     _expand_orphaned_half_grid_stations(graph, y_spacing, section_y_padding)
+    # Every mover of a fan's centreline has run: each plan-owned station takes
+    # its frame's place on it, ahead of the seal that reads it.
+    _run_placement(
+        graph,
+        validate,
+        "6.12",
+        _apply_planned_fan_geometry,
+        _snapshot_planned_fan_centrelines(graph),
+    )
     # Every mover of stations within a row has run: the MARGIN request helpers
     # take their seats beside their settled anchors, and the lane plan is
     # decided with them in it.  The box sizers below read its lanes and move no
@@ -2095,16 +2107,18 @@ def _place_pass_c_content(
         _run_pass_c_guards(graph, "after Stage 6.12c")
 
 
-def _stack_rows(
+def _finalize_layout(
     graph: MetroGraph,
     *,
     validate: bool,
+    y_spacing: float,
     section_y_padding: float,
     section_y_gap: float,
 ) -> None:
-    """Stage 6.13 and Stage 6.14: the cross-row inter-row stacking -- shrink
-    and tighten row-mate bboxes, then push lower rows clear of any box the
-    Stage 6.12 sparse loop shift grew downward."""
+    """Stage 6.13 through the final guards: the inter-row stacking (shrink and
+    tighten row-mate boxes, push lower rows clear of a grown box), symmetric
+    top padding, the canvas grid snap, and the re-alignment of perpendicular
+    entry ports with their feeders."""
     # Stage 6.13: Shrink rowspan / row-mate bboxes whose content moved
     # up after compact (e.g. ``_fan_source_inputs_upward`` lifted the
     # bottom rows away from the bbox bottom), then pull lower rows up
@@ -2124,18 +2138,6 @@ def _stack_rows(
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.14")
 
-
-def _finalize_layout(
-    graph: MetroGraph,
-    *,
-    validate: bool,
-    y_spacing: float,
-    section_y_padding: float,
-    section_y_gap: float,
-) -> None:
-    """Stage 6.15a through the final guards: restore symmetric top padding,
-    re-snap the canvas to the grid, re-align perpendicular entry ports with
-    their feeders, and run the closing Pass C invariant checks."""
     # Stage 6.15a: Restore top padding symmetric with the bottom.  Fan
     # re-distribution (Stages 4.9, the 4.8 close centring and 6.7) can lift a branch
     # above the content-top line the bbox was sized for, crowding the
@@ -2180,18 +2182,16 @@ def _finalize_layout(
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.15")
 
-    # Stage 6.16: Re-align entry ports and junctions with their now-settled
-    # feeders.  A vertical-flow (TB/BT) section's perpendicular entry port is
+    # Stage 6.16: Re-align entry ports with their now-settled feeders.
+    # A vertical-flow (TB/BT) section's perpendicular entry port is
     # pinned a fixed offset above its first internal station, so the late
     # vertical settling (Stages 6.13-6.15) that shifts the section's content
     # also drags the entry port off the upstream feeder Y it was snapped to in
     # Stage 3.2, re-introducing an inter-section S-kink.  Re-running the
     # alignment for vertical-flow sections only re-snaps the port to its
     # now-settled feeder, while leaving the horizontal-flow (LR/RL) ports on
-    # the positions the settling deliberately gave them.  Junctions then
-    # re-anchor to the settled exit/entry port Ys regardless of direction
-    # (they live in inter-section space and aren't moved by the settling
-    # phases, so otherwise a fan-out bundle dips to a stale junction Y).
+    # the positions the settling deliberately gave them.  The stage close then
+    # re-derives every junction from the re-snapped ports.
     perp_entry_ys_before_resnap = {
         pid: graph.stations[pid].y
         for sec in graph.sections.values()
@@ -2215,53 +2215,9 @@ def _finalize_layout(
     resnapped |= graph._carrier_clearance_shifted
     if resnapped:
         refit_tops_after_entry_resnap(graph, resnapped, section_y_padding)
-    _position_junctions(graph)
     _snap(graph, "6.16")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.16")
-
-    # Stage 6.17: Re-materialise semantic fan frames against their settled
-    # centreline.
-    _run_placement(
-        graph,
-        validate,
-        "6.17",
-        _apply_planned_fan_geometry,
-        _snapshot_planned_fan_centrelines(graph),
-    )
-    _snap(graph, "6.17")
-
-    # Stage 6.17 is a late semantic placement, downstream of the corpus-wide
-    # content-top fit.  Refit only the sections whose plan-owned coordinates it
-    # materialised, and only when their top band carries no routing approach.
-    planned_fan_sections = planned_fan_layout_section_ids(graph)
-    if planned_fan_sections:
-        refit_empty_section_tops_to_content(
-            graph,
-            planned_fan_sections,
-            section_y_padding,
-        )
-        # The band a planned fan lifted content into may be one the row above
-        # already reaches, and the grow below cannot breach that ceiling.
-        # Widening the row boundary first gives it the room to reach the full
-        # band, exactly as the corpus-wide fit does at Stage 6.15a.
-        _reserve_row_gap_for_top_padding(
-            graph,
-            section_y_padding,
-            section_y_gap,
-            planned_fan_sections,
-        )
-        grow_section_bands_to_content(
-            graph,
-            planned_fan_sections,
-            section_y_padding,
-            section_y_gap,
-        )
-        push_lower_rows_after_bbox_grow(graph, section_y_gap)
-        # This placement is the last mover of content, so the settled extents
-        # the fidelity check reads are the ones measured here.
-        _snapshot_struct_heights_below_top(graph, section_y_padding)
-    _snap(graph, "6.18a")
 
     if validate:
         graph._after_final_deferred = True

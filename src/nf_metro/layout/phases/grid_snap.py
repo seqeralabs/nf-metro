@@ -25,7 +25,7 @@ from nf_metro.layout.phases.fan_bundles import (
     _station_rooted_fans,
     _symmetric_reconvergence_joins,
 )
-from nf_metro.layout.phases.junctions import _position_junctions, junction_anchor_port
+from nf_metro.layout.phases.junctions import junction_anchor_port
 from nf_metro.layout.phases.planned_fans import (
     planned_fan_centreline_port_ids,
     planned_fan_layout_station_ids,
@@ -1150,6 +1150,3 @@ def _snap_canvas_y_to_grid(
     if abs(shift) < 1e-6:
         return
     translate_graph(graph, 0.0, shift)
-    # Junctions ride the same shift via _position_junctions, which keys
-    # off the (now-shifted) exit/entry port Ys.
-    _position_junctions(graph)

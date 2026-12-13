@@ -23,7 +23,9 @@ from the source on each run:
   (``_run_placement(graph, validate, "4.9", fn, ...)``), is a phase.  Calls to
   ``_snap``, snapshot recorders, guards, ``_assert*``/``_hold*``/``_validate*``/
   ``_cache*`` checkers and ``_build*`` constructors are not writers and are
-  skipped.
+  skipped.  ``_snap`` closes a stage: from Stage 5.1 on it stands every
+  junction on the port it is derived from before it snapshots, which is a
+  projection of the ports the stage left and decides nothing.
 * **pass runners**: an ``engine.py`` function that calls a table or runner of
   its own module is a runner, to a fixed point.
   Nested functions count, so a ``_layout_pass`` closure over ``_compute_layout_scaled``

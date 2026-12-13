@@ -84,7 +84,7 @@ TWO_SECTION_TEXT = (
 # on a coordinate an earlier phase settled (Stages 6.7b-6.7d) cannot satisfy that
 # and is deliberately absent -- see CONTRACT.md for those stages.
 CONTENT_PLACEMENT_PHASES = (
-    "_apply_planned_fan_geometry",  # Stages 4.9 and 6.17
+    "_apply_planned_fan_geometry",  # Stages 4.9 and 6.12
     "_redistribute_fanout_siblings",  # Stage 4.9
     "_fan_free_content_upward",  # Stage 6.1
     "_fan_source_inputs_upward",  # Stage 6.2

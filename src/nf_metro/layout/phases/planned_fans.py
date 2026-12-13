@@ -51,7 +51,7 @@ def planned_anchor_levels(graph: MetroGraph) -> dict[str, tuple[float, str, str]
     own lane when an outside continuation was carried onto it), and the station
     sits at its lane offset from the centreline.  A plan whose crossing chains
     imply one centreline, anchored at offset 0 on a port, is decided; Stage 4.9
-    and 6.17 read it through the anchor.
+    and 6.12 read it through the anchor.
     """
     relation = continuation_track_predecessors(graph)
     successors: dict[str, list[str]] = {}

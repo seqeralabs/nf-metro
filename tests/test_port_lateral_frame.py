@@ -306,17 +306,17 @@ def test_no_stage_after_the_close_moves_a_port_off_its_content(path: Path) -> No
 
 
 def test_the_frame_catches_a_late_port_write() -> None:
-    """A port write at Stage 6.16 that leaves the trunkless entry fan's content
+    """A port write at Stage 6.15a that leaves the trunkless entry fan's content
     behind is reported against that stage."""
     path = REPO_ROOT / "examples/topologies/trunkless_entry_fan_reconverge_centre.mmd"
     real_position = engine._position_junctions
     port = "calling__entry_left"
 
     def position_junctions(graph: MetroGraph) -> None:
-        if graph._stages_completed and graph._stages_completed[-1] == "6.15":
+        if graph._stages_completed and graph._stages_completed[-1] == "6.15a":
             grid_snap._set_port_y(graph, port, graph.stations[port].y + 40.0)
         real_position(graph)
 
     with mock.patch.object(engine, "_position_junctions", position_junctions):
         failures = port_frame_failures(path)
-    assert any("Stage 6.16" in f and port in f for f in failures)
+    assert any("Stage 6.15a" in f and port in f for f in failures)

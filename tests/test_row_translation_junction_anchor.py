@@ -14,8 +14,8 @@ degenerates into a dogleg too short to carry a curve radius.
 the exit port, so a few pixels of stranding is enough to turn a straight
 connector into a sub-radius Z.
 
-Layout's row translation carries the junctions with their anchors, and the
-render routes the junctions as laid out: a graph that reaches it with one
+Layout re-derives the junctions from their anchors at every stage close, and
+the render routes the junctions as laid out: a graph that reaches it with one
 stranded is an engine defect the render refuses rather than repairs.
 
 A graph-wide rail layout is the one place where the port-derived placement is
@@ -30,7 +30,6 @@ from pathlib import Path
 import pytest
 
 from nf_metro.api import prepare_graph, resolve_theme
-from nf_metro.layout.phases.bbox import _shift_rows_from
 from nf_metro.layout.phases.guards import (
     LayoutInvariantError,
     _guard_fanout_junction_shares_exit_port_y,
@@ -105,14 +104,6 @@ def test_a_render_refuses_junctions_a_row_translation_stranded(amount: int) -> N
     _translate_rows_stranding_junctions(graph, 1, amount)
     with pytest.raises(LayoutInvariantError, match="junctions off the anchors"):
         _settled_render_graph(graph, resolve_theme(graph))
-
-
-@pytest.mark.parametrize("amount", [6.0, 17.5, 40.0])
-def test_shift_rows_keeps_junctions_on_their_exit_ports(amount: float) -> None:
-    graph = prepare_graph(FIXTURE.read_text(), source_dir=str(FIXTURE.parent))
-    _shift_rows_from(graph, 1, amount)
-    _guard_fanout_junction_shares_exit_port_y(graph, "row-shift")
-    assert_junctions_on_their_anchors(graph)
 
 
 def test_rail_layout_junctions_keep_their_rail_y() -> None:

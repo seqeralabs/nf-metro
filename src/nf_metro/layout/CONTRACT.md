@@ -303,8 +303,7 @@ pass:
 The remaining channels tolerate an unwritten value by design (their read sites
 fall back to live geometry or a `None`/empty default), so they are documented in
 the registry but carry no runtime check: `graph._struct_height_below_top`
-(snapshotted after 6.15a and retaken after a 6.18a planned-fan refit, read by
-the 6.13 cascade), `graph._placement_ref_y` /
+(snapshotted after 6.15a, read by the 6.13 cascade), `graph._placement_ref_y` /
 `graph._placement_ref_bbox_top` (frozen before 6.1, read via `_ref_y` /
 `_ref_bbox_top`), `graph._base_y_spacing` (recorded before the spread loop
 when `y_spacing` is auto-resolved), `graph._resolved_x_spacing` (the
@@ -946,7 +945,7 @@ in pipeline order.
   solve so the entry's consumer run meets the centreline; an inconsistent
   component keeps its trunk offsets and drops its seam equalities. Each
   decided plan's anchor port then takes the continuation level, read after
-  the sections have moved; Stages 4.9 and 6.17 materialise the plan from it.
+  the sections have moved; Stages 4.9 and 6.12 materialise the plan from it.
   The solve returns the seam, stretch and anchor ports it decided, a local of
   the close.
 - **Carrier seat**: a non-fold LR/RL exit selected by
@@ -1029,6 +1028,12 @@ in pipeline order.
   trunk Y).
 
 ### Stage 5.1: position junctions
+
+- **Junction rule**: a junction's position is derived from its anchor port
+  (`junction_anchor_port`). From this stage on the stage close (`_snap`)
+  re-derives every junction from the ports the stage leaves. It is a derived
+  view, not a placement: no stage function writes a junction, and a stage
+  that moves a port mid-stage reads junctions only after its close.
 - **Purpose**: Place each junction station in the inter-section gap
   at the exit port's Y (fan-out) or near the entry port (merge).
 - **Helper**: `_position_junctions` (`phases/junctions.py`).
@@ -1428,21 +1433,19 @@ in pipeline order.
   sharing `_half_grid_frame` / `_straddles_nothing` with the invariant test.
 - **Precondition**: All Y phases done; routing geometry derivable.  The
   orphan expansion reads final half-grid marks: every pass that places or
-  dissolves a half-pitch pair has run before it, and the only later writer of
-  marks, the Stage 6.17 planned-fan re-apply, marks plan-owned stations
-  alone, which the expansion skips.  Its occupancy read of plan-owned
-  stations (`_section_occupants`) is final on the curated and 8k corpora but
-  not by construction: Stage 6.17 re-materialises those stations after the
-  seal, and nothing yet stops that re-apply moving a station into or out of
-  a mirrored slot the expansion read.  The expansion's frame anchor
-  (`_section_lr_port_anchor_y`) is final relative to its section, except
-  where the section has no LR/RL entry and the anchor is an LR/RL exit port
-  that Stage 6.16's TB-entry clamp (`_clamp_tb_entry_port`) later pulls onto
-  the topmost station feeding a downstream TB section's entry.  There the
-  seat reads an interim anchor, and the row a lone half-pitch station is
-  seated onto follows that interim value (witness
-  `tests/data/orphan_expansion_anchor/w2_00263.mmd`, held as a strict xfail
-  by `test_the_orphan_expansion_reads_a_final_anchor`).
+  dissolves a half-pitch pair has run before it, and the one later writer of
+  marks, the planned-fan placement at the end of this stage, marks
+  plan-owned stations alone, which the expansion skips.  Its occupancy read
+  of plan-owned stations (`_section_occupants`) is not final by
+  construction: the planned-fan placement moves those stations onto their
+  frames after the expansion reads them, and nothing stops it moving a
+  station into or out of a mirrored slot the expansion read.  #2171 (7rp-2)
+  owns placing the frames before the expansion.  The expansion's frame
+  anchor (`_section_lr_port_anchor_y`) is final relative to its section,
+  except where the section has no LR/RL entry and the anchor is an LR/RL
+  exit port that Stage 6.16's TB-entry clamp (`_clamp_tb_entry_port`) later
+  pulls onto the topmost station feeding a downstream TB section's entry;
+  there the seat reads an interim anchor.
 - **Postcondition**: Loop side stations sit at the visual centre of their
   horizontal loop run, or as near it as leaves both fanned diagonals their
   `fan_stagger_needs` room, measured to each neighbour's settled X.
@@ -1481,9 +1484,14 @@ in pipeline order.
   its full-row Y.  The cleared marker reaches the next `_layout_once` pass,
   which re-derives the marks from scratch.
 - **Closes with**: the lane plan decision (`seal_lane_plan`, see "Lane plan
-  record"): no stage after it moves a station within its section except the
-  Stage 6.17 planned-fan re-apply, and routing's bubble centring
-  (`route_edges_centred`), which moves non-port stations along x after layout.
+  record"): no stage after it moves a station within its section; routing's
+  bubble centring (`route_edges_centred`) moves non-port stations along x
+  after layout.
+
+- **Planned fan frames**: the last placement before the seal puts every
+  plan-owned station on its frame about the centreline the in-row movers
+  settled (`_apply_planned_fan_geometry`). No stage after the seal moves a
+  station within its section.
 
 ### Stage 6.12a: reserve the perpendicular-port edge inset on X
 - **Purpose**: Grow a horizontal-flow (LR/RL) section's left and right
@@ -1597,9 +1605,9 @@ in pipeline order.
   measured.  Phase 2 reads `bbox_y + bbox_h` from Phase 1's content-hugging
   bbox as the row-ending extent.  If `graph._struct_height_below_top`
   is populated, its per-section height is used instead (reconstructed
-  on the current bbox top); that dict is populated after Stage 6.15a
-  and retaken after a Stage 6.18a planned-fan refit, so it records the
-  fully settled extent for structural-extent fidelity checks.
+  on the current bbox top); that dict is populated after Stage 6.15a,
+  so it records the fully settled extent for structural-extent fidelity
+  checks.
 - **Helper**: `_shrink_and_tighten_rows` (orchestrates
   `_shrink_bboxes_to_content_bottom` then
   `_tighten_lower_rows_after_shrink`).
@@ -1722,78 +1730,31 @@ in pipeline order.
   final boundary (the last Y pass; only ports/junctions move after, via
   Stage 6.16).
 
-### Stage 6.16: re-align vertical-flow entry ports + re-anchor junctions
+### Stage 6.16: re-align vertical-flow entry ports
 - **Purpose**: A vertical-flow (TB/BT) section's perpendicular entry port is
   pinned a fixed offset above its first internal station, so the late vertical
   settling (Stages 6.13-6.15) that shifts the section's content drags the entry
   port off the upstream feeder Y it was snapped to in Stage 3.2, re-introducing
   an inter-section S-kink. Re-run the port alignment for vertical-flow sections
-  to re-snap them, then re-anchor every junction (any direction) to the settled
-  exit/entry port Ys, since junctions live in inter-section space and the
-  settling phases leave them stale.
+  to re-snap them; the stage close then re-derives every junction (any
+  direction) from the settled exit/entry port Ys.
 - **Helper**: `_align_entry_ports(graph, vertical_only=True)`
-  (`phases/ports.py`), then `_position_junctions`. Planned-fan boundary ports
-  are not rewritten here: the Stage 4.8 close placed them, once per pass.
+  (`phases/ports.py`), then `refit_tops_after_entry_resnap` (`phases/bbox.py`)
+  for the sections whose port moved and those Stage 4.8a dropped
+  (`graph._carrier_clearance_shifted`). Planned-fan boundary ports are not
+  rewritten here: the Stage 4.8 close placed them, once per pass.
 - **Precondition**: All vertical settling done (post-6.15).
 - **Postcondition**: Vertical-flow entry ports share their upstream feeder's
-  Y; all junctions re-anchored to the settled ports.
+  Y; all junctions re-derived from the settled ports.
 - **Invariants preserved**: Horizontal-flow (LR/RL) entry/exit geometry, which
   `vertical_only` leaves on the positions the settling phases deliberately gave
   it.
 - **Validate guard after**: bisection set ("after Stage 6.16").
 - **Lifecycle:** invariant - vertical-flow entry ports share their upstream
-  feeder Y (no-kink) and junctions track them at the final boundary.
+  feeder Y (no-kink) and junctions track them at the final boundary
+  (`test_side_entry_seam_holds_at_the_end_of_layout`). No geometry or bbox
+  phase follows this stage.
 - **Scope**: `vertical_only` prevents settled horizontal-flow ports from moving.
-  `_position_junctions` remains axis-generic because every junction depends on
-  its final port positions.
-
-### Stage 6.17: semantic fan settlement (engine.py)
-- **Purpose**: Re-materialise every planned semantic fan against its settled
-  centreline. Under `diamond_style='symmetric'`, a planned two-way fan keeps
-  mirrored half-pitch lanes around that centreline even when topology identifies
-  one branch as the unique continuation. This is the one stage after the lane
-  plan's seal that moves a station within its section.
-- **Helpers**: `_snapshot_planned_fan_centrelines` captures the settled frame,
-  then `_apply_planned_fan_geometry` materialises it.
-- **Precondition**: Trunk Ys and section bboxes settled (post-6.16).
-- **Postcondition**: Each planned station realises its immutable relative frame.
-  Each symmetric two-way planned fan straddles one centreline at half pitch;
-  its half-pitch members are recorded in `graph.half_grid_station_ids`.
-- **Invariants preserved**: Trunk station Y, ports, section bboxes, and
-  unrelated row-mate bbox tops.
-- **Related tests**:
-  `test_symmetric_style_keeps_planned_two_way_fan_on_shared_centreline`,
-  `test_planned_fan_does_not_level_unrelated_row_bbox_tops`, and
-  `_guard_planned_fan_frame_realised`.
-- **Lifecycle:** invariant - each planned station keeps its relative frame at
-  the final boundary.
-
-### Stage 6.18a: refit planned fan bbox bands (engine.py)
-- **Purpose**: Stage 6.17 can move planned fan content after the general bbox
-  fit in Stage 6.15a. Restate the padding band around where that placement left
-  the content: remove top slack it no longer needs, widen the row boundary when
-  the row above blocks the band it does need, then grow the box back to the
-  content it now holds. Whatever the placement moved is what the structural
-  extent must record, so the snapshot is retaken here.
-- **Helper**: `refit_empty_section_tops_to_content`,
-  `_reserve_row_gap_for_top_padding`, `grow_section_bands_to_content`,
-  `push_lower_rows_after_bbox_grow`, then
-  `_snapshot_struct_heights_below_top` (all `phases/bbox.py`), scoped
-  by `planned_fan_layout_section_ids` (`phases/planned_fans.py`).
-- **Precondition**: Planned fan geometry is settled (post-6.17).
-- **Postcondition**: A planned fan section with an unused top band has exactly
-  `section_y_padding` above its highest visible content; every planned fan
-  section keeps a full padding band on both Y edges, the row boundary above it
-  having widened where the ceiling would otherwise cut the band short.
-  `graph._struct_height_below_top` holds each section's settled extent.
-- **Invariants preserved**: Station and route geometry within a section
-  (a widened row boundary translates whole rows), unrelated section bboxes, and
-  top bands used by ports or bypass helpers.
-- **Related tests**: `test_section_bbox_top_hugs_content`,
-  `test_section_bbox_has_top_padding`,
-  `test_structural_extent_matches_settled_within_tolerance` and
-  `_guard_section_top_padding`.
-- **Lifecycle:** invariant - no geometry or bbox phase follows this refit.
 
 ## Post-layout title-band lift
 
@@ -1868,10 +1829,9 @@ through the record's draw accessors (`planned_offsets` in
   in pin order where the piece carries no other line.  `start_layout`,
   called at the top of `_layout_once`, clears the previous layout's record.
 - **Precondition**: Station coordinates, section boxes, grid cells and cell
-  packs as they stand at the close of Stage 6.12, after which only the Stage
-  6.17 planned-fan re-apply and routing's bubble centring (non-port x, after
-  layout) move a station within its section, and the fan plans
-  (`graph.fan_plans`) installed at the top of `_layout_once`.  No stage before it reads a lane: the box sizers
+  packs as they stand at the close of Stage 6.12, after which only routing's
+  bubble centring (non-port x, after layout) moves a station within its
+  section, and the fan plans (`graph.fan_plans`) installed at the top of `_layout_once`.  No stage before it reads a lane: the box sizers
   that need lanes (Stages 6.12a to 6.12c) run after it, and validation's
   checkpoint guards that read offsets or routes are first due at
   `after Stage 6.12` (their `first_valid_stage`).
@@ -1890,15 +1850,15 @@ through the record's draw accessors (`planned_offsets` in
   offsets run of the layout, and routing and rendering after it, read the
   decided record rather than rebuilding it, and a layout validated with
   `validate=True` decides the same record at the same stage as without.
-  Rail-mode layouts hold no record.  Row stacking (Stages 6.13 to 6.16) and the
-  Stage 6.17 planned-fan re-apply move positions the record read on a few maps
-  (#2171); a layout's record is not rebuilt for them.
+  Rail-mode layouts hold no record.  Row stacking (Stages 6.13 to 6.16) moves
+  positions the record read on the maps `tests/data/lane_plan_stale_rows.json`
+  lists (#2171); a layout's record is not rebuilt for them.
 - **Side-entry U-turn sides**: `PortOrderBuilder.u_turn_side` is the one
   owner of the side a U-turn into a side entry passes on, decided here from
   structure and placement as they stand at the close of Stage 6.12.  It reads
   each box's lateral faces no further than the section padding beyond the
   section's content, so the bundle sizing of Stages 6.13 and 6.15a cannot move
-  its inputs.  Stages 6.14, 6.15a and 6.17 and envelope settlement never
+  its inputs.  Stages 6.14 and 6.15a and envelope settlement never
   re-decide the side; routing reads it (the RIGHT- and LEFT-entry gap-above
   traverses, the far-left U-turn wrap, `draws_over_top_loop` and the exit turn
   it opens with) with no fallback of its own.  Linked U-turns (opposite runs
@@ -2808,7 +2768,7 @@ through its own section.
   `_apply_planned_fan_port_geometry` seats owned boundary anchors.
   `_snapshot_planned_fan_centrelines` freezes each settled structural
   centreline before `_apply_planned_fan_geometry` materialises the relative
-  frame at Stages 4.9 and 6.17. Routing applies `FanOffsetCarrier` assignments
+  frame at Stages 4.9 and 6.12. Routing applies `FanOffsetCarrier` assignments
   before dispatch.
 - **Precondition**: Authored connector identity and resolver lineage are
   complete. Effective grid decisions are available even though section canvas

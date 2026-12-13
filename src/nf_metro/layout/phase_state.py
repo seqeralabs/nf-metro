@@ -75,7 +75,7 @@ NON_STAGE_PHASES: tuple[str, ...] = (
 # Section-layout stage ids in execution order.  Mirrors the ``_snap(graph, ...)``
 # checkpoints in ``engine._compute_section_layout`` and its Pass C helpers;
 # ``test_phase_state_registry`` asserts the two stay identical.  Note ``6.15a``
-# runs before ``6.15``, and ``6.18a`` follows ``6.17``.
+# runs before ``6.15``.
 CANONICAL_STAGE_ORDER: tuple[str, ...] = (
     "1.1", "1.2", "1.3", "1.4", "1.5",
     "2.1",
@@ -84,7 +84,7 @@ CANONICAL_STAGE_ORDER: tuple[str, ...] = (
     "5.1", "5.2", "5.3", "5.4",
     "6.1", "6.2", "6.3", "6.4", "6.6", "6.7", "6.8", "6.10",
     "6.12", "6.12a", "6.12b", "6.12c",
-    "6.13", "6.14", "6.15a", "6.15", "6.16", "6.17", "6.18a",
+    "6.13", "6.14", "6.15a", "6.15", "6.16",
 )  # fmt: skip
 
 
@@ -252,10 +252,10 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
         reader_stages=("6.13",),
         enforcement=FieldEnforcement.FALLBACK,
         why=(
-            "settled structural extents snapshotted after Stage 6.15a and retaken "
-            "after a Stage 6.18a planned-fan refit; the Stage 6.13 inter-row "
-            "cascade reads it for fidelity checks and falls back to live bbox "
-            "heights when the snapshot is empty (default before 6.15a)"
+            "settled structural extents snapshotted after Stage 6.15a; the "
+            "Stage 6.13 inter-row cascade reads it for fidelity checks and "
+            "falls back to live bbox heights when the snapshot is empty "
+            "(default before 6.15a)"
         ),
     ),
     "_placement_ref_y": PhaseFieldSpec(
