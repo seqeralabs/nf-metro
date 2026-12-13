@@ -956,12 +956,12 @@ in pipeline order.
   fanned about `_section_lr_port_anchor_y` at the row pitch, a section seating
   a ROW loop included; the stations it moves, per section, are a local of the
   close. A mixed column (>=2 full-bundle stations plus stations that all share
-  one subset line-set) in a section with no all-full column is fanned about its
-  hub instead (`_column_hub_y`): the nearest in-section non-port station every
-  member descends from (the fork), else the one they all reach (the join). An
-  all-full column has no single path through the section, so the side port is
-  the only reference its stations share; a mixed column's subset stations are
-  branches of one hub. A mixed column with no unique hub is not fanned.
+  one subset line-set) in a section with no all-full column centres on its fork
+  instead (`_column_fork_y`): the nearest in-section non-port station every
+  member descends from. An all-full column is the trunk itself split into
+  parallel tools, so it sits on the trunk the section's side ports carry; a
+  mixed column's subset stations are branches off one fork, so it centres on
+  that fork. A mixed column with no unique in-section fork is not fanned.
 - **Pairs**: same-row exit/entry pairs level as `_snap_inter_section_port_pairs`
   documents, never moving a port the solve decided or a carrier-seated exit.
 - **Seat**: every snap group (each row grid, then each non-rail section

@@ -1375,45 +1375,39 @@ def _centre_full_bundle_columns(
     return centred
 
 
-def _column_hub_y(
+def _column_fork_y(
     graph: MetroGraph, section: Section, column: list[str]
 ) -> float | None:
-    """Y of the hub a column's stations fan out of, else the one they rejoin.
+    """Y of the fork a column's stations branch off, or ``None``.
 
-    The hub is the nearest station of *section*, not a port and not in the
-    column, that every column station descends from (the fork) or reaches
-    (the join).  The fork comes first: the column's stations are the branches
-    it fans out, while a join's Y is itself placed from its sources.  ``None``
-    when neither hub is unique.
+    The fork is the nearest station of *section*, not a port and not in the
+    column, that every column station descends from.  ``None`` when no such
+    station is unique.
     """
     members = set(column)
-    for step in (
-        lambda n: [e.source for e in graph.edges_to(n)],
-        lambda n: [e.target for e in graph.edges_from(n)],
-    ):
-        reach: list[dict[str, int]] = []
-        for start in column:
-            found: dict[str, int] = {}
-            seen = {start}
-            queue = deque([(start, 0)])
-            while queue:
-                node, depth = queue.popleft()
-                for nxt in step(node):
-                    st = graph.stations.get(nxt)
-                    if nxt in seen or st is None or st.section_id != section.id:
-                        continue
-                    seen.add(nxt)
-                    if not st.is_port and nxt not in members:
-                        found.setdefault(nxt, depth + 1)
-                    queue.append((nxt, depth + 1))
-            reach.append(found)
-        common = set(reach[0]).intersection(*reach[1:]) if reach else set()
-        if common:
-            nearest = min(max(r[c] for r in reach) for c in common)
-            hubs = [c for c in common if max(r[c] for r in reach) == nearest]
-            if len(hubs) == 1:
-                return graph.stations[hubs[0]].y
-    return None
+    reach: list[dict[str, int]] = []
+    for start in column:
+        found: dict[str, int] = {}
+        seen = {start}
+        queue = deque([(start, 0)])
+        while queue:
+            node, depth = queue.popleft()
+            for edge in graph.edges_to(node):
+                prev = edge.source
+                st = graph.stations.get(prev)
+                if prev in seen or st is None or st.section_id != section.id:
+                    continue
+                seen.add(prev)
+                if not st.is_port and prev not in members:
+                    found.setdefault(prev, depth + 1)
+                queue.append((prev, depth + 1))
+        reach.append(found)
+    common = set(reach[0]).intersection(*reach[1:]) if reach else set()
+    if not common:
+        return None
+    nearest = min(max(r[c] for r in reach) for c in common)
+    forks = [c for c in common if max(r[c] for r in reach) == nearest]
+    return graph.stations[forks[0]].y if len(forks) == 1 else None
 
 
 def _fan_full_bundle_columns(
@@ -1507,13 +1501,13 @@ def _fan_full_bundle_columns(
         # Strict (all column-mates full) always fires; mixed (full + non-source
         # siblings) fires when another column has >=2 all-full stations, so we
         # don't accidentally pull fanout_siblings columns onto a different
-        # anchor.  Both fan about the side-port anchor: an all-full column has
-        # no single path through the section, so the side port is the only
-        # reference its stations share.  In the close, a mixed column with >=2
+        # anchor.  Both fan about the side-port anchor: an all-full column is
+        # the trunk itself split into parallel tools, so it sits on the trunk
+        # the section's side ports carry.  In the close, a mixed column with >=2
         # full-bundle stations whose other stations share one subset line-set,
-        # in a section with no all-full column, fans about its own hub
-        # (:func:`_column_hub_y`) instead: its subset stations are branches of
-        # that one hub.  Without a unique hub it does not fire.
+        # in a section with no all-full column, centres on its fork
+        # (:func:`_column_fork_y`) instead: its subset stations are branches off
+        # that one fork.  Without a unique in-section fork it does not fire.
         any_all_full_col = any(
             len(full_by_col[x]) >= 2 and len(full_by_col[x]) == len(cols[x])
             for x in cols
@@ -1532,8 +1526,8 @@ def _fan_full_bundle_columns(
                 )
             )
             all_full = len(full) >= 2 and len(full) == len(cols[x])
-            hub_y = (
-                _column_hub_y(graph, section, cols[x])
+            fork_y = (
+                _column_fork_y(graph, section, cols[x])
                 if close
                 and mixed_ok
                 and not any_all_full_col
@@ -1541,9 +1535,9 @@ def _fan_full_bundle_columns(
                 and len({frozenset(graph.station_lines(s)) for s in non_full}) == 1
                 else None
             )
-            if not (all_full or hub_y is not None or (mixed_ok and any_all_full_col)):
+            if not (all_full or fork_y is not None or (mixed_ok and any_all_full_col)):
                 continue
-            centre_y = anchor_y if hub_y is None else hub_y
+            centre_y = anchor_y if fork_y is None else fork_y
             participants = list(full) + (non_full if mixed_ok else [])
             if len(participants) < 2:
                 continue
