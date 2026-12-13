@@ -1258,12 +1258,13 @@ def _snap(graph: MetroGraph, phase_id: str) -> None:
 
     A junction's coordinates are a function of the ports it joins, so from
     Stage 5.1 on every stage close re-derives them and no stage places one
-    itself.  It does so under every line-spread mode, rails included; the
-    render-side ``reanchor_junctions`` is the one that leaves a rail layout's
-    junctions alone.  The per-phase coordinate snapshot (issue #363) and the
-    bisection guards then see the stage as it closed.  The snapshot's enable
-    flag is read once in ``compute_layout`` and stashed on the graph so the
-    per-stage call sites stay signature-free.
+    itself.  A graph-wide rail spread never reaches the stage pipeline, so
+    it keeps its own junction placement; the render-side
+    ``reanchor_junctions`` likewise leaves it alone.  The per-phase
+    coordinate snapshot (issue #363) and the bisection guards then see the
+    stage as it closed.  The snapshot's enable flag is read once in
+    ``compute_layout`` and stashed on the graph so the per-stage call sites
+    stay signature-free.
     """
     graph._stages_completed.append(phase_id)
     if JUNCTION_STAGE in graph._stages_completed:

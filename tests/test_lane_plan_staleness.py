@@ -11,9 +11,7 @@ its rows; the lists only shrink.
 
 Every stage that moves a station within its section runs before the seal, so
 from the close of 6.12 to the end of the settled pass each section's stations
-move only by one common translation.  ``RIGID_ROWS_PATH`` lists the maps where a
-stage after the seal moves a station relative to its section mates, each with
-the stages that do.  The witnesses under
+move only by one common translation, on every map.  The witnesses under
 ``tests/data/lane_plan_witnesses`` are maps no curated map stands in for, and
 hold both oracles with no row.
 """
@@ -46,10 +44,8 @@ from nf_metro.parser.model import MetroGraph
 
 WITNESSES = sorted((ROOT / "tests" / "data" / "lane_plan_witnesses").glob("*.mmd"))
 STALE_ROWS_PATH = ROOT / "tests" / "data" / "lane_plan_stale_rows.json"
-RIGID_ROWS_PATH = ROOT / "tests" / "data" / "post_seal_rigidity_rows.json"
 BOX_SIZERS = ("6.12a", "6.12b", "6.12c")
 ROW_STACKING = ("6.13", "6.15a")
-PLANNED_FAN_REAPPLY: tuple[str, ...] = ()
 _DECIDED = CANONICAL_STAGE_ORDER.index(LANE_PLAN_STAGE)
 _MOVED = 0.01
 
@@ -188,7 +184,7 @@ def test_the_listed_rows_are_row_stacking_repairs() -> None:
 
 
 def _no_station_moves_within_its_section_after_the_seal(path: Path) -> None:
-    assert sorted(_probe(path).nonrigid) == _rows(RIGID_ROWS_PATH).get(_rel(path), [])
+    assert sorted(_probe(path).nonrigid) == []
 
 
 STALENESS_PROPERTIES = [
@@ -203,11 +199,6 @@ def test_every_staleness_property_holds(path: Path) -> None:
     """The map lays out, or aborts as ``LAYOUT_ABORTS`` lists, and every
     property in ``STALENESS_PROPERTIES`` holds of its one probed layout."""
     _hold_every_property(path, _probe(path).error, LAYOUT_ABORTS, STALENESS_PROPERTIES)
-
-
-def test_the_listed_rigidity_rows_are_planned_fan_reapplies() -> None:
-    rows = _rows(RIGID_ROWS_PATH).values()
-    assert all(set(stages) <= set(PLANNED_FAN_REAPPLY) for stages in rows)
 
 
 def test_the_witness_directory_is_not_empty() -> None:

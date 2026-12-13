@@ -1204,8 +1204,8 @@ in pipeline order.
 
 ### Stage 6.4: snap all Y to grid (engine.py)
 - **Purpose**: Snap every station Y, and only the ports the Stage 4.8 seat
-  left to it (the divergence-restore group, `graph._row_seat_refs["hold"]`,
-  and vertical-section ports), to the nearest row-wide grid slot, removing
+  left to it (the divergence-restore group, `graph._row_seat_refs["hold"]`),
+  to the nearest row-wide grid slot, removing
   fractional Ys left by earlier shifts. A seated group's origin is read from
   its ref port (`graph._row_seat_refs["refs"]`), never re-voted; a group the
   seat did not seat votes its own. Stations that share a column and a
@@ -1227,8 +1227,9 @@ in pipeline order.
   `graph._row_seat_refs`. If Stage 6.3 ran, `graph.half_grid_station_ids` is
   populated.
 - **Postcondition**: Every station Y is a grid slot of the per-section /
-  per-row pitch (except marked half-grid stations); no LR/RL port moves
-  except a `hold` port or a vertical section's port. A symmetric
+  per-row pitch (except marked half-grid stations); no port moves except a
+  `hold` port, so a vertical-flow section's ports keep the Y their last
+  alignment gave them. A symmetric
   diamond's fork hub, join and trunk run share one Y.
 - **Invariants preserved**: X coordinates (tested by
   `test_grid_snap_does_not_mutate_x`). Half-grid station Ys.
@@ -1446,9 +1447,16 @@ in pipeline order.
   sharing `_half_grid_frame` / `_straddles_nothing` with the invariant test.
 - **Precondition**: All Y phases done; routing geometry derivable.  The
   orphan expansion reads final half-grid marks: every pass that places or
-  dissolves a half-pitch pair has run before it, and the planned-fan frames
-  it skips are in place.  Its frame anchor (`_section_lr_port_anchor_y`)
-  keeps its place relative to its section for the rest of the layout.
+  dissolves a half-pitch pair has run before it, and the one later writer of
+  marks, the planned-fan placement at the end of this stage, marks
+  plan-owned stations alone, which the expansion skips.  Its occupancy read
+  of plan-owned stations (`_section_occupants`) is not final by
+  construction: the planned-fan placement moves those stations onto their
+  frames after the expansion reads them, and nothing stops it moving a
+  station into or out of a mirrored slot the expansion read.  #2171 (7rp-2)
+  owns placing the frames before the expansion.  Its frame anchor
+  (`_section_lr_port_anchor_y`) keeps its place relative to its section for
+  the rest of the layout.
 - **Postcondition**: Loop side stations sit at the visual centre of their
   horizontal loop run, or as near it as leaves both fanned diagonals their
   `fan_stagger_needs` room, measured to each neighbour's settled X.
@@ -1673,7 +1681,9 @@ in pipeline order.
   `_top_align_side_entered_vertical_to_feeder` grows a side-entered vertical
   section's top up to the feeder row-mate flowing into it.
 - **Helper**: `_fit_bboxes_to_content_top` (`phases/bbox.py`), then
-  `_shift_graph_into_canvas`.
+  `_shift_graph_into_canvas`; last, `refit_tops_after_carrier_drop`
+  (`phases/bbox.py`) lowers the top of each section the Stage 4.8a drop
+  shifted (`graph._carrier_clearance_shifted`) to hug its content.
 - **Precondition**: All content Ys final (post-6.14).
 - **Postcondition**: Each bbox top sits `section_y_padding` above its
   highest marker, or `PERP_PORT_EDGE_INSET` above the topmost drawn lane of a

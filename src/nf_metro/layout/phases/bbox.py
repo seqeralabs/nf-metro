@@ -316,8 +316,8 @@ def push_lower_rows_after_bbox_grow(graph: MetroGraph, section_y_gap: float) -> 
     than the gap the boundary owes.
 
     Measures with :func:`measure_row_gap_clearance` and pays each deficit by
-    shifting that row and below down (sections + stations + ports + the
-    junctions those ports anchor).  Returns ``True`` when any row was shifted.
+    shifting that row and below down (sections + stations + ports).  Returns
+    ``True`` when any row was shifted.
 
     Callers that run after routing has published its reservation ledger hand the
     measurement to envelope settlement instead, so that one translation settles a

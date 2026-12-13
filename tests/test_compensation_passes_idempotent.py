@@ -74,10 +74,10 @@ _CONDITIONAL_STAGES: dict[str, Callable[[MetroGraph], bool]] = {
 # these fixtures actually owe.
 #
 # ``topologies/bt_perp_left_entry_right_exit``'s "4.7" entry has a different
-# cause: its box extends past its content to keep ``PERP_PORT_EDGE_INSET``
-# beyond a perpendicular port (#1540), and with two such ports one of them
-# stands off the hug line
-# ``refit_tops_after_carrier_drop`` settles the other against.
+# cause: Stage 6.15a's ``_fit_bboxes_to_content_top`` grows ``align``'s top past
+# its content to keep ``PERP_PORT_EDGE_INSET`` beyond its RIGHT exit port
+# (#1540), which sits higher than row-mate ``qc``'s, so replaying the row-top
+# flush lifts ``qc`` to that grown top.
 #
 # ``topologies/tb_off_track_inputs``'s "6.6" entry is an open defect, not an
 # intended divergence: replaying ``_reanchor_off_track_to_consumer`` swaps the
