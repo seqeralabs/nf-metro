@@ -12,6 +12,7 @@ from nf_metro.layout.bypass_requests import (
     section_seats,
 )
 from nf_metro.layout.constants import (
+    COORD_TOLERANCE_FINE,
     SAME_COORD_TOLERANCE,
 )
 from nf_metro.layout.geometry import (
@@ -30,6 +31,7 @@ from nf_metro.layout.phases._common import (
     continuation_track_is_realizable,
     continuation_track_predecessors,
     continuation_track_slots,
+    flow_axis_port_ids,
     grow_section_bbox_max_edge,
     grow_section_bbox_min_edge,
     row_slot_spacing,
@@ -1462,11 +1464,19 @@ def _fan_full_bundle_columns(
                 anchor_y = sorted(single_ys)[len(single_ys) // 2]
         if anchor_y is None:
             continue
+        ports_on_anchor = all(
+            abs(graph.stations[pid].y - anchor_y) <= COORD_TOLERANCE_FINE
+            for pid in flow_axis_port_ids(graph, section)
+        )
 
         # Strict (all column-mates full) always fires; mixed (full + non-source
-        # siblings) fires only when another column has >=2 all-full stations,
-        # so we don't accidentally pull fanout_siblings columns onto a
-        # different anchor.
+        # siblings) fires when another column has >=2 all-full stations, so we
+        # don't accidentally pull fanout_siblings columns onto a different
+        # anchor.  In the close, a mixed column with >=2 full-bundle stations
+        # whose other stations share one subset line-set also fires when no
+        # column is all-full and every side port sits on the anchor: the trunk
+        # those ports carry is then the column's only anchor, so the column is
+        # fanned symmetrically about it.
         any_all_full_col = any(
             len(full_by_col[x]) >= 2 and len(full_by_col[x]) == len(cols[x])
             for x in cols
@@ -1485,7 +1495,15 @@ def _fan_full_bundle_columns(
                 )
             )
             all_full = len(full) >= 2 and len(full) == len(cols[x])
-            if not (all_full or (mixed_ok and any_all_full_col)):
+            own_trunk = (
+                close
+                and mixed_ok
+                and not any_all_full_col
+                and len(full) >= 2
+                and len({frozenset(graph.station_lines(s)) for s in non_full}) == 1
+                and ports_on_anchor
+            )
+            if not (all_full or own_trunk or (mixed_ok and any_all_full_col)):
                 continue
             participants = list(full) + (non_full if mixed_ok else [])
             if len(participants) < 2:

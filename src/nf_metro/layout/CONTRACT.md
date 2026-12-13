@@ -955,7 +955,9 @@ in pipeline order.
 - **Centring** (`center_ports`): each column of >=2 full-bundle stations is
   fanned about `_section_lr_port_anchor_y` at the row pitch, a section seating
   a ROW loop included; the stations it moves, per section, are a local of the
-  close.
+  close. A mixed column (>=2 full-bundle stations plus stations that all share
+  one subset line-set) in a section with no all-full column is fanned about the
+  same anchor when every LEFT/RIGHT port of the section already sits on it.
 - **Pairs**: same-row exit/entry pairs level as `_snap_inter_section_port_pairs`
   documents, never moving a port the solve decided or a carrier-seated exit.
 - **Seat**: every snap group (each row grid, then each non-rail section
