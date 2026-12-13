@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{TITLE}}</title>
+<meta name="claude:search" content="{{DESCRIPTION}}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Archivo:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#eee);--mute:light-dark(#666,#999);--red:#e4002b;--line:light-dark(#ddd,#333);--card:light-dark(#f6f6f6,#181818)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:24px 16px 80px}
+h1,h2{font-family:Archivo,system-ui,sans-serif;font-stretch:112%;font-weight:800;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,6vw,52px);border-top:8px solid var(--ink);padding-top:16px}
+.lead{max-width:70ch;font-size:17px}
+code{font:0.92em ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--card);padding:0 4px}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 8px}
+nav a{color:var(--ink);text-decoration:none;border:2px solid var(--ink);padding:8px 14px;font-weight:600;min-height:44px;display:inline-flex;align-items:center}
+nav a:hover,nav a:focus-visible{background:var(--red);border-color:var(--red);color:#fff}
+section{display:grid;grid-template-columns:minmax(0,180px) minmax(0,1fr);gap:0 24px;border-top:3px solid var(--ink);padding-top:20px;margin-top:48px}
+.num{font-family:Archivo;font-stretch:112%;font-weight:800;font-size:clamp(36px,6vw,64px);line-height:.9;color:var(--red);overflow-wrap:anywhere}
+h2{font-size:clamp(24px,3.5vw,34px);margin-bottom:10px}
+p,li{max-width:75ch}
+.pair{margin:22px 0 0;border-top:1px solid var(--line);padding-top:12px}
+.pair h3{margin:0 0 4px;font-size:17px}
+.pair p{margin:0 0 10px;color:var(--mute)}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.tabs button{font:600 14px Archivo,sans-serif;min-height:40px;padding:6px 12px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tabs button:focus-visible,.stage:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.hint{font-size:13px;color:var(--mute);align-self:center}
+.stage{display:grid;cursor:pointer}
+.stage figure{grid-area:1/1}
+.flip[data-side=b] .stage figure:nth-child(2),.flip[data-side=a] .stage figure:nth-child(1){visibility:hidden}
+.flip[data-side=both] .stage{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;cursor:default}
+.flip[data-side=both] .stage figure{grid-area:auto}
+.flip[data-side=a] figcaption{color:var(--red)}
+figure{margin:0;background:var(--card);padding:8px}
+figure img{width:100%;height:auto;display:block;background:#fff}
+figcaption{font-size:13px;font-weight:600;margin-top:6px;color:var(--mute)}
+.none{display:flex;align-items:center;justify-content:center;min-height:120px;color:var(--red);font-weight:600}
+.vote{margin:14px 0 4px;padding:14px;border:2px solid var(--ink);background:var(--card)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-bottom:12px}
+.opt p{margin:6px 0 0;font-size:15px}.opt button{width:100%;text-align:left}.opts small{font-weight:400}.look{margin-top:16px}
+.opts button{font:600 15px Archivo,sans-serif;min-height:44px;padding:8px 14px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+.opts button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
+.opts button:focus-visible,textarea:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+textarea{width:100%;min-height:80px;font:16px/1.4 Archivo,sans-serif;padding:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.status{font-size:13px;color:var(--mute);margin-top:6px}
+.badge{display:inline-block;margin-left:6px;font-size:13px;padding:2px 8px;border:1px solid var(--ink)}
+.badge.on{background:var(--ink);color:var(--bg)}
+@media(max-width:700px){section{grid-template-columns:minmax(0,1fr)}.num{margin-bottom:8px}}
+</style>
+</head>
+<body>
+<main>
+<h1>{{TITLE}}</h1>
+{{INTRO}}
+<nav id="nav"></nav><p class="status" id="dbs">Connecting to saved decisions…</p>
+<div id="sections">
+{{SECTIONS}}
+</div>
+</main>
+<script>
+{
+const secs=[...document.querySelectorAll('#sections > section')];
+const nav=document.getElementById('nav'),dbs=document.getElementById('dbs');
+
+const setSide=(f,v)=>{f.dataset.side=v;f.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.s===v)))};
+document.querySelectorAll('.flip').forEach(f=>{
+ f.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>setSide(f,b.dataset.s)));
+ const st=f.querySelector('.stage');const tog=()=>{if(f.dataset.side!=='both')setSide(f,f.dataset.side==='b'?'a':'b')};
+ st.addEventListener('click',tog);st.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();tog()}});
+});
+
+const drawNav=st=>{nav.replaceChildren(...secs.map(s=>{
+ const a=document.createElement('a');a.href='#'+s.id;a.textContent=s.dataset.label;
+ if(s.querySelector('.opts')){const on=!!(st[s.id]&&st[s.id].choice);const b=document.createElement('span');
+  b.className='badge'+(on?' on':'');b.textContent=on?'decided':'open';a.append(b)}
+ return a}))};
+const state={};drawNav(state);
+const setUI=(id,v)=>{const box=document.querySelector(`.vote[data-id="${id}"]`);if(!box)return;
+ box.querySelectorAll('.opts button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.o===v.choice)));
+ const ta=box.querySelector('textarea');if(document.activeElement!==ta&&typeof v.comment==='string')ta.value=v.comment;
+ const s=document.getElementById('s-'+id);s.textContent=v.updatedAt?'Saved '+new Date(v.updatedAt).toLocaleString():''};
+(async()=>{
+ let db=null;
+ try{db=typeof claude!=='undefined'&&claude.use?await claude.use('db'):null}catch(e){db=null}
+ if(!db){dbs.textContent='Saving is unavailable in this view.';return}
+ const t=setTimeout(()=>{dbs.textContent='Still connecting…'},10000);
+ db.collection('decisions').onSnapshot(q=>{clearTimeout(t);dbs.textContent='Decisions save automatically; Claude reads them.';
+  q.docs.forEach(d=>{const v=d.data();state[d.id]={...v};setUI(d.id,v)});drawNav(state)},
+  e=>{clearTimeout(t);dbs.textContent='Could not load saved decisions.'});
+ const save=async(id,patch)=>{const s=document.getElementById('s-'+id);s.textContent='Saving…';
+  const v={choice:'',comment:'',...(state[id]||{}),...patch,updatedAt:Date.now()};
+  try{await db.doc('decisions/'+id).set(v);state[id]=v;s.textContent='Saved '+new Date(v.updatedAt).toLocaleString();drawNav(state)}catch(e){s.textContent='Save failed: '+(e&&e.message||e)}};
+ document.querySelectorAll('.vote').forEach(box=>{const id=box.dataset.id;
+  box.querySelectorAll('.opts button').forEach(b=>b.addEventListener('click',()=>{const cur=state[id]&&state[id].choice;save(id,{choice:cur===b.dataset.o?'':b.dataset.o})}));
+  const ta=box.querySelector('textarea');let tm;ta.addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(()=>save(id,{comment:ta.value}),800)});
+  ta.addEventListener('blur',()=>{clearTimeout(tm);if((state[id]&&state[id].comment||'')!==ta.value)save(id,{comment:ta.value})})});
+})();
+}
+</script>
+</body>
+</html>

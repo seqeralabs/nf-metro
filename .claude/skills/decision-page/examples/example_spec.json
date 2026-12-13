@@ -1,0 +1,72 @@
+{
+  "title": "Step X: two decisions before a writer starts",
+  "description": "Decision page for one layout step: two decisions with whole before and after renders, plus one settled change shown for completeness.",
+  "intro": "**What this step is:** one sentence a non-specialist can follow.\n\nFor each decision, pick one option (the recommended one is marked) and add a comment if you want. Click a map to flip between before and after, or switch to side by side. Answers save as you go and Claude reads them.",
+  "decisions": [
+    {
+      "id": "d1",
+      "label": "D1",
+      "title": "Should this PR leave the hold pass for the next step?",
+      "context": "Why the question exists, in plain words. Name code like `_clamp_tb_entry_port` in backticks.",
+      "options": [
+        {
+          "label": "Leave it for the next step",
+          "recommended": true,
+          "means": "This PR stays small and redraws 4 maps. The pass keeps running until the next step takes it on."
+        },
+        {
+          "label": "Do it in this PR",
+          "means": "One more map redraws (pair below). Expect another design round before any PR."
+        }
+      ],
+      "look": "Flip the pair and watch where the line enters the second section.",
+      "pairs": [
+        {
+          "heading": "riboseq_metro: the option not recommended",
+          "note": "Before = main, After = the hold decided early.",
+          "before": "/path/to/renders/riboseq_metro__before.png",
+          "after": "/path/to/renders/riboseq_metro__after.png"
+        }
+      ]
+    },
+    {
+      "id": "d2",
+      "label": "D2",
+      "title": "Accept the abort on 04_directions to remove the rerun?",
+      "context": "What changes, what it costs, and which issue owns any follow-up.",
+      "options": [
+        {
+          "label": "Keep the rerun",
+          "recommended": true,
+          "means": "No map aborts; one allowlist row stays until the owning step removes it."
+        },
+        {
+          "label": "Remove the rerun",
+          "means": "04_directions aborts and needs more design work first."
+        }
+      ],
+      "look": "The After side has no render because the map aborts.",
+      "pairs": [
+        {
+          "heading": "04_directions",
+          "note": "Aborts (envelope settlement changed route topology).",
+          "before": "/path/to/renders/04_directions__before.png",
+          "after": null
+        }
+      ]
+    },
+    {
+      "id": "settled",
+      "title": "Already decided: fan frames placed before the seal",
+      "context": "Ruled earlier on the owning issue; shown for completeness.",
+      "pairs": [
+        {
+          "heading": "fanout_hub_two_line_trunk",
+          "note": "Gap between Stage 2 and Stage 3 closes by 26 px.",
+          "before": "/path/to/renders/fanout_hub_two_line_trunk__before.png",
+          "after": "/path/to/renders/fanout_hub_two_line_trunk__after.png"
+        }
+      ]
+    }
+  ]
+}

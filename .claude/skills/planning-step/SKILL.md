@@ -54,7 +54,8 @@ id and branch.
 ## Step 1: Stop for a ruling when one is needed
 
 Stop and ask the maintainer, one question at a time, in the form
-fix-issue's "Asking the user to decide" sets, when:
+fix-issue's "Asking the user to decide" sets (several open questions with
+renders go on one `decision-page` instead), when:
 
 - #2094 says the step needs a design round or a gate before any writer, and
   none has passed. Run the round read-only: a HIGH `fix-issue-diagnostician`

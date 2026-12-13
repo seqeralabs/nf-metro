@@ -266,6 +266,9 @@ of them before the words:
 - A preference for one variant is not a ruling that the others are
   unacceptable. Record the choice as the chosen path, not as a new forbidden
   geometry, unless they say so.
+- When several decisions with renders are open at once, put them on one page
+  with the [`decision-page`](../../decision-page/SKILL.md) skill, one question
+  per decision, and read the answers back from it.
 
 ## Pause and resume
 
