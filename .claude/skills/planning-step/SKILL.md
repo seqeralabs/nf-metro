@@ -115,10 +115,10 @@ All of fix-issue's gates, including the `pinin4fjords:simplify` pass on every
 step, the CI render diff and HIGH visual review of every changed render.
 Then, from #2094's "Verification":
 
-- one full sweep of the acceptance corpus (see AGENTS.md) on the frozen
-  candidate SHA, against `main` at
-  the PR's merge-base, run in the background on the nf-dev VM. A
-  byte-identical step gets it too. The review tier follows its result;
+- no separate corpus sweep: CI's render diff and corpus-sweep tests cover the
+  acceptance corpus (see AGENTS.md) on the pushed SHA. Run beyond CI only what
+  a decision needs (fix-issue's cost discipline in
+  `fix-issue/references/coordinator.md`);
 - the iteration guard passes at the lowered ceiling, and no ceiling rose;
 - the inactive import test passes;
 - a step that changes how any map draws shows it in the render diff before
@@ -128,7 +128,7 @@ Then, from #2094's "Verification":
 
 The PR body uses fix-issue's template with `Refs #2094`, not a closing
 keyword, plus the step id, what it activates and deletes, the ceilings before
-and after, and the sweep delta by class.
+and after, and the render-diff and abort-count delta.
 
 ## Step 5: Tie-off
 
