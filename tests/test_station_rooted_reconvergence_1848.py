@@ -85,7 +85,7 @@ def test_hidden_station_rooted_branches_registered_half_grid():
     The join's section carries a half-grid LR entry port, so the spine the join
     sits on - and the branch column mirrored about it - lands half a pitch off
     the section's trunk grid.  The entry-port form of this fan records its
-    centred port there (``_register_half_grid_entry_fan_ports``); the
+    centred port there (the Stage 4.8 seat); the
     station-rooted form must likewise record its branches, so the grid-alignment
     invariants read the offsets as the fan's spine grid rather than stray
     off-grid placement (issue #1848).
