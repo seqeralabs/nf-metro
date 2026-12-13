@@ -561,13 +561,6 @@
       },
       {
         "rule": "repair-named",
-        "site": "engine.py:_compute_section_layout",
-        "callee": "_reconcile_flow_exit_carrier_anchors",
-        "removed_by": "#2171",
-        "replacement": "seat the flow-exit carrier anchor from the plan; no reconcile pass"
-      },
-      {
-        "rule": "repair-named",
         "site": "engine.py:_finalize_layout",
         "callee": "_realign_fold_lr_exit_ports",
         "removed_by": "#2171",

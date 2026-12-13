@@ -138,7 +138,7 @@ from nf_metro.layout.phases.off_track import (
     _section_distinct_trunk_cross_coords,
 )
 from nf_metro.layout.phases.ports import (
-    _reconcile_flow_exit_carrier_anchors,
+    _seat_flow_exit_carriers,
     _set_port_y,
 )
 from nf_metro.layout.phases.row_align import (
@@ -1395,13 +1395,13 @@ def test_flow_exit_port_anchors_to_carrying_station(fixture):
         )
 
 
-def test_seed_72_flow_exit_reconciles_to_carrier_without_moving_consumer_entry():
-    """Carrier reconciliation owns the exit port and moves nothing else.
+def test_seed_72_carrier_seat_owns_the_exit_without_moving_consumer_entry():
+    """The Stage 4.8 carrier seat owns the exit port and moves nothing else.
 
     The exit anchors to its carrier row and the downstream entry stays pinned to
     its consumer row, but on this fixture those two rows coincide, so comparing
-    coordinates cannot tell an entry that held its own row from one the pass
-    dragged along with the exit.  Replaying the pass over a settled graph whose
+    coordinates cannot tell an entry that held its own row from one the seat
+    dragged along with the exit.  Replaying the seat over a settled graph whose
     exit has been pulled off its carrier separates the two: it must put the exit
     back and leave every other station and port -- the downstream entry above
     all -- exactly where it found them.
@@ -1427,7 +1427,9 @@ def test_seed_72_flow_exit_reconciles_to_carrier_without_moving_consumer_entry()
     _set_port_y(graph, "s7__exit_left", carrier.y - 40.0)
     _set_port_y(graph, "s8__entry_right", consumer.y - 24.0)
     displaced_ys = {sid: station.y for sid, station in graph.stations.items()}
-    _reconcile_flow_exit_carrier_anchors(graph)
+    carriers = _seat_flow_exit_carriers(graph)
+
+    assert "n7_3" in carriers["s7__exit_left"]
 
     assert {
         sid
@@ -2009,16 +2011,17 @@ def test_row_trunk_alignment_is_inert_on_an_interior_through_set_break(monkeypat
     calls = 0
     moved: list[tuple[str, float, float]] = []
 
-    def spy(g: MetroGraph, *args: object) -> None:
+    def spy(g: MetroGraph, *args: object) -> set[str]:
         nonlocal calls
         calls += 1
         before = {sid: st.y for sid, st in g.stations.items()}
-        real(g, *args)
+        decided = real(g, *args)
         moved.extend(
             (sid, before[sid], st.y)
             for sid, st in g.stations.items()
             if abs(st.y - before[sid]) > SAME_COORD_TOLERANCE
         )
+        return decided
 
     monkeypatch.setattr(engine, "_align_row_trunk_ys", spy)
     compute_layout(graph, validate=True)
@@ -8492,7 +8495,7 @@ def test_section_bbox_has_top_padding(fixture):
     Y, so the invariant is ``bbox_top <= min(station.y) -
     section_y_padding``.
 
-    Fan-redistribution passes (Stages 4.9 / 4.10 / 6.7) lift a
+    Fan-redistribution passes (Stages 4.9, the 4.8 close centring and 6.7) lift a
     branch station above the trunk after the section bbox was sized for
     the pre-fan content extent.  Without a top-padding restore the
     topmost marker sits ~10px from the bbox top while the bottom keeps

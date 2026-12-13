@@ -57,13 +57,13 @@ def _carry_continuation_tracks(
     heads it moved.  A station in *skip* is never written (a planned fan's
     layout station has its own owner).
 
-    Stages 4.8 and 6.7a call it bare, outside
+    Stage 4.8 calls it bare before the row solve, outside
     :func:`~nf_metro.layout.engine._run_placement`: reading a predecessor's
     *current* coordinate is the whole operation, and a phase registered in
     ``CONTENT_PLACEMENT_PHASES`` must derive its answer from frozen anchors and
-    structure alone.  Stage 4.10's content-placement phase calls it scoped to
-    the *heads* it wrote, so every coordinate it copies is one that phase
-    derived.
+    structure alone.  The close's centring (:func:`_centre_full_bundle_columns`)
+    calls it scoped to the *heads* it wrote, so every coordinate it copies is
+    one that write derived.
     """
     relation = continuation_track_predecessors(graph)
     slots = continuation_track_slots(graph)
@@ -908,6 +908,69 @@ def _symfan_branches_hub(
     return branches, hub
 
 
+def _close_owns_symfan_column(
+    graph: MetroGraph, section: Section, branches: list[Station]
+) -> bool:
+    """Whether the Stage 4.8 close already centred this 2-branch fan's column.
+
+    A grid-group section's branches that both carry the section's fan trunk
+    lines form a full-bundle column, which the close's centring owns; Stage
+    6.3 leaves them where it put them.
+    """
+    if not graph.center_ports or section.id not in _grid_group_section_ids(graph):
+        return False
+    trunk = _section_fan_trunk_lines(graph, section)
+    return bool(trunk) and all(
+        set(graph.station_lines(b.id)) >= trunk for b in branches
+    )
+
+
+def _symfan_keeps_arms(
+    graph: MetroGraph, section: Section, branches: list[Station], hub: Station | None
+) -> bool:
+    """Whether a 2-branch fan keeps its arms where the layout put them.
+
+    A hubless ``center_ports`` fan in a section with no exit port, whose first
+    LR entry port feeds both branches (through junctions) and whose branches
+    never reconverge in the section, is two separate runs leaving one entry:
+    the entry runs into an arm, so the arms are not re-centred on it.
+    """
+    if (
+        not graph.center_ports
+        or hub is not None
+        or len(branches) != 2
+        or section.exit_ports
+    ):
+        return False
+    port_id = next(
+        (
+            pid
+            for pid in section.entry_ports
+            if (port := graph.ports.get(pid)) is not None
+            and pid in graph.stations
+            and port.side in (PortSide.LEFT, PortSide.RIGHT)
+        ),
+        None,
+    )
+    if port_id is None:
+        return False
+    junction_ids = graph.junction_ids
+    fed: set[str] = set()
+    frontier, seen = [port_id], {port_id}
+    while frontier:
+        for edge in graph.edges_from(frontier.pop()):
+            if edge.target in seen:
+                continue
+            seen.add(edge.target)
+            if edge.target in junction_ids:
+                frontier.append(edge.target)
+            else:
+                fed.add(edge.target)
+    if not {b.id for b in branches} <= fed:
+        return False
+    return not _branches_reconverge(graph, section, branches[0].id, branches[1].id)
+
+
 def _apply_half_grid_2branch_symfan(
     graph: MetroGraph, y_spacing: float, section_y_padding: float | None = None
 ) -> None:
@@ -919,12 +982,15 @@ def _apply_half_grid_2branch_symfan(
     (:func:`_section_row_pitch`) either side of the trunk, regardless of what
     the per-column redistribute passes did.
 
-    Why a dedicated phase: ``_redistribute_full_bundle_columns`` and
-    ``_recenter_full_bundle_columns`` gate on ``_grid_group_section_ids``
+    Why a dedicated phase: the Stage 4.8 close's full-bundle centring
+    (:func:`_centre_full_bundle_columns`) gates on ``_grid_group_section_ids``
     (sections that share a row with at least one other section), so a
     section sitting alone on its row never participates.  The 2-branch
     symfan case is well-defined regardless of row membership, so this
-    phase fires on the section directly.
+    phase fires on the section directly.  A grid-group fan whose branches
+    both carry the fan trunk is a column the close already centred
+    (:func:`_close_owns_symfan_column`), so its branches stay put, as do
+    the arms of a fan that keeps them (:func:`_symfan_keeps_arms`).
 
     Trunk anchor preference (in order):
       1. LR/RL entry port Y (the inter-section bundle line).
@@ -947,6 +1013,7 @@ def _apply_half_grid_2branch_symfan(
         if result is None:
             continue
         branches, hub = result
+        column_owned = _close_owns_symfan_column(graph, section, branches)
 
         # Trunk Y from LR/RL ports (preferred) or the branches' midpoint.
         trunk_y: float | None = None
@@ -975,10 +1042,12 @@ def _apply_half_grid_2branch_symfan(
             trunk_y = (branches[0].y + branches[1].y) / 2.0
 
         branches.sort(key=lambda s: s.y)
-        half = 0.5 * _section_row_pitch(graph, section.id, y_spacing)
-        branches[0].y = trunk_y - half
-        branches[1].y = trunk_y + half
-        graph.half_grid_station_ids.update(b.id for b in branches)
+        if not column_owned:
+            if not _symfan_keeps_arms(graph, section, branches, hub):
+                half = 0.5 * _section_row_pitch(graph, section.id, y_spacing)
+                branches[0].y = trunk_y - half
+                branches[1].y = trunk_y + half
+            graph.half_grid_station_ids.update(b.id for b in branches)
 
         # The fan's source hub (the station feeding both branches) sits on this
         # same local frame, so the row-grid snap must leave it there too rather
@@ -1238,146 +1307,6 @@ def _apply_half_grid_symmetric_diamonds(graph: MetroGraph, y_spacing: float) -> 
         graph.half_grid_station_ids.update((lo.id, hi.id))
 
 
-def _redistribute_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
-    """Fan a full-bundle column around the trunk Y.
-
-    Active when ``graph.center_ports`` is True.  Handles columns where
-    every on-track station carries the full section bundle (so no
-    unique trunk junction exists for ``_redistribute_fanout_siblings``
-    to anchor on).  Stations are placed symmetrically around a trunk Y
-    derived from the section's LR ports (or other full-bundle stations).
-
-    A relaxed mode also fires when the column has at least one
-    full-bundle station AND every non-full column-mate is a
-    strict-subset sibling with a predecessor (i.e. a real fan-out
-    branch arriving via a separate upstream method, not a source
-    file).  In that mixed-bundle case every column-mate participates
-    in the symmetric fan, so a minor side branch (e.g. a single-line
-    method joining three full-bundle methods) slots into the
-    arrangement instead of stranding at the bottom of the section.
-
-    Even count leaves the trunk row empty (``trunk_y ± s, ± 2s, ...``);
-    odd count keeps a middle station at ``trunk_y`` with the rest
-    flanking.  Fires on both terminal (Reporting-style) and
-    non-terminal (Functional-style) sections; columns containing a
-    non-full, predecessorless station (a source file with no inbound
-    edges) are left untouched so file-input stacks keep their per-line
-    track Y.
-    """
-    if not graph.center_ports:
-        return
-    grid_sec_ids = _grid_group_section_ids(graph)
-    if not grid_sec_ids:
-        return
-    written: list[str] = []
-    planned_ids = planned_fan_layout_station_ids(graph)
-
-    for section in graph.sections.values():
-        if (
-            section.id not in grid_sec_ids
-            or section.direction not in ("LR", "RL")
-            or section.bbox_h <= 0
-        ):
-            continue
-        trunk = _section_fan_trunk_lines(graph, section)
-        if not trunk:
-            continue
-        port_ids = section.port_ids
-
-        cols: dict[float, list[str]] = defaultdict(list)
-        for sid in section.station_ids:
-            if sid in port_ids or sid in planned_ids:
-                continue
-            st = graph.stations.get(sid)
-            if st is None or st.off_track:
-                # Off-track inputs (file icons) are placed later by
-                # ``_lift_off_track_stations`` and must not occupy a
-                # column slot in the fan-out logic.
-                continue
-            cols[round(st.x, 3)].append(sid)
-
-        def _has_pred(sid: str) -> bool:
-            return bool(graph.edges_to(sid))
-
-        full_by_col = {
-            x: [s for s in sids if set(graph.station_lines(s)) >= trunk]
-            for x, sids in cols.items()
-        }
-        lr_port_ys = [
-            graph.ports[pid].y
-            for pid in port_ids
-            if graph.ports.get(pid) is not None
-            and graph.ports[pid].side in (PortSide.LEFT, PortSide.RIGHT)
-        ]
-        port_ys = lr_port_ys
-
-        # A column participates in the section-wide symfan when it has
-        # at least one full-bundle station to anchor on AND any other
-        # column-mates are non-source subset siblings (real fan-out
-        # branches with predecessors, not file inputs).  Source files
-        # in a column with a full-bundle station leave it ineligible
-        # so they stay on their per-line track Y.
-        col_eligible: dict[float, list[str]] = {}
-        for x, sids in cols.items():
-            full = full_by_col[x]
-            non_full = [s for s in sids if s not in full]
-            ok = bool(full) and all(
-                set(graph.station_lines(s))
-                and set(graph.station_lines(s)) < trunk
-                and _has_pred(s)
-                for s in non_full
-            )
-            if ok and len(sids) >= 2:
-                col_eligible[x] = sids
-        # Suppress the column when at least one full-bundle column-mate
-        # would otherwise be the unique trunk for a SINGLE sibling and
-        # there's no other full-bundle column in the section to fix
-        # the row-wide anchor (handed off to fanout_siblings instead).
-        # In practice we still fire whenever another column has >=2
-        # full-bundle stations, so all full-bundle columns share a
-        # consistent trunk_y.
-        any_all_full_col = any(
-            len(full_by_col[x]) >= 2 and len(full_by_col[x]) == len(cols[x])
-            for x in cols
-        )
-
-        for x, sids in col_eligible.items():
-            full = full_by_col[x]
-            non_full = [s for s in sids if s not in full]
-            # Strict all-full columns always fire.  A mixed column (full +
-            # non-source siblings) fires when it carries its own trunk anchor
-            # -- two or more full-bundle stations define the trunk locally --
-            # and its non-full siblings are homogeneous (one shared line-set),
-            # so the minor branch slots symmetrically without splitting the
-            # column's convergence into ambiguous per-line channels.  A mixed
-            # column with a single full-bundle station, or heterogeneous
-            # subset siblings, is left for ``_redistribute_fanout_siblings``
-            # unless a separate all-full column fixes the row anchor.
-            all_full = not non_full
-            subset_line_sets = {frozenset(graph.station_lines(s)) for s in non_full}
-            own_trunk_anchor = len(full) >= 2 and len(subset_line_sets) <= 1
-            should_fire = all_full or own_trunk_anchor or any_all_full_col
-            if not should_fire:
-                continue
-            participants = list(sids)
-            # Trunk Y is the section's LR port Y when available (the
-            # inter-section bundle line) so all full-bundle columns
-            # in the section share a single trunk reference.  Falls
-            # back to the median pre-fan Y of full-bundle stations in
-            # other columns when the section has no LR ports.
-            if port_ys:
-                trunk_y = sum(port_ys) / len(port_ys)
-            else:
-                continue
-            participants.sort(key=lambda s: (graph.stations[s].track, s))
-            offsets = _column_fan_offsets(graph, participants)
-            for sid, off in zip(participants, offsets):
-                graph.stations[sid].y = trunk_y + off * y_spacing
-                written.append(sid)
-    # The chains rooted at the stations this fan moved ride them, in this write.
-    _carry_continuation_tracks(graph, written, skip=planned_ids)
-
-
 def _column_fan_offsets(graph: MetroGraph, participants: list[str]) -> list[int]:
     """Trunk-relative slots for a column fanned about its trunk, in order.
 
@@ -1413,38 +1342,99 @@ def _section_row_pitch(graph: MetroGraph, section_id: str, default: float) -> fl
 
 
 def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
-    """Re-fan full-bundle station columns around the row's final trunk Y.
+    """Compact each ``diamond_style: symmetric`` two-way entry fork (Stage 6.7).
 
-    Late-pass companion to ``_redistribute_full_bundle_columns`` when
-    ``graph.center_ports`` is set.  The early pass uses the section's
-    local LR port Y as the symmetric centre, which becomes stale when
-    subsequent phases shift the section relative to the row trunk (e.g.
-    terminal sections whose sole LR port doesn't match the bundle line
-    entering from upstream).
-
-    Also runs standalone (without an early pass) under
-    ``graph.diamond_style == 'symmetric'``: a full-bundle column fed
-    directly off a section's entry port has no settled trunk Y before
-    row alignment, so the early pass would only place it correctly by
-    chance -- this late pass, anchored on the final row trunk, is the
-    only one it needs.
-
-    For each LR/RL grid section, locate the inter-section bundle Y from
-    the entry/exit port station Y (which by this point sits on the
-    row's bundle Y after row alignment).  Then re-distribute each
-    column of >=2 full-bundle stations around that anchor at
-    ``y_spacing`` pitch, preserving the order produced by the first
-    pass.
-
-    A ``diamond_style: symmetric`` two-way entry fork is instead compacted
-    onto half-pitch offsets (``trunk +/- 0.5 pitch``) and its branches marked
-    half-grid.
-
-    No-op when the existing layout is already symmetric around the anchor.
+    Runs on maps without ``center_ports`` only: there the full-bundle columns
+    keep the placement the section layout gave them, and this pass touches only
+    the two-way symmetric entry fork it exists to compact, onto half-pitch
+    offsets (``trunk +/- 0.5 pitch``) about the final row trunk, marking its
+    branches half-grid.  A ``center_ports`` map centres its columns once, in
+    the Stage 4.8 close (:func:`_centre_full_bundle_columns`).
     """
+    _fan_full_bundle_columns(graph, y_spacing, close=False)
+
+
+def _centre_full_bundle_columns(
+    graph: MetroGraph, y_spacing: float
+) -> dict[str, tuple[float, list[str]]]:
+    """Centre full-bundle station columns about each section's trunk anchor.
+
+    The Stage 4.8 close runs it once on ``center_ports`` maps, after the row
+    levels are decided: each column of >=2 full-bundle stations is re-fanned
+    about :func:`_section_lr_port_anchor_y` at the row pitch, and the chains
+    rooted at the stations it moved ride them, in this write.  Returns, per
+    section, the anchor Y it fanned about and the stations it moved, so the
+    seat moves a centred column with its anchor as one unit.
+    """
+    centred = _fan_full_bundle_columns(graph, y_spacing, close=True)
+    written = [sid for _anchor, ids in centred.values() for sid in ids]
+    if written:
+        _carry_continuation_tracks(
+            graph, written, skip=planned_fan_layout_station_ids(graph)
+        )
+    return centred
+
+
+def _column_fork_y(
+    graph: MetroGraph, section: Section, column: list[str]
+) -> float | None:
+    """Y of the fork a column's stations branch off, or ``None``.
+
+    The fork is the nearest station of *section*, not a port and not in the
+    column, that every column station descends from.  ``None`` when no such
+    station is unique.
+    """
+    members = set(column)
+    reach: list[dict[str, int]] = []
+    for start in column:
+        found: dict[str, int] = {}
+        seen = {start}
+        queue = deque([(start, 0)])
+        while queue:
+            node, depth = queue.popleft()
+            for edge in graph.edges_to(node):
+                prev = edge.source
+                st = graph.stations.get(prev)
+                if prev in seen or st is None or st.section_id != section.id:
+                    continue
+                seen.add(prev)
+                if not st.is_port and prev not in members:
+                    found.setdefault(prev, depth + 1)
+                queue.append((prev, depth + 1))
+        reach.append(found)
+    common = set(reach[0]).intersection(*reach[1:]) if reach else set()
+    if not common:
+        return None
+    nearest = min(max(r[c] for r in reach) for c in common)
+    forks = [c for c in common if max(r[c] for r in reach) == nearest]
+    return graph.stations[forks[0]].y if len(forks) == 1 else None
+
+
+def _fan_full_bundle_columns(
+    graph: MetroGraph, y_spacing: float, *, close: bool
+) -> dict[str, tuple[float, list[str]]]:
+    """Re-fan full-bundle station columns around each section's trunk anchor.
+
+    For each LR/RL grid section, locate the inter-section bundle Y from the
+    entry/exit port station Y (which by this point sits on the row's bundle Y
+    after row alignment).  Then re-distribute each column of >=2 full-bundle
+    stations around that anchor at the row pitch, preserving the order the
+    section layout produced.
+
+    With *close* (the Stage 4.8 close of a ``center_ports`` map) every such
+    column is fanned, a section seating a ROW loop included.  Otherwise only a
+    ``diamond_style: symmetric`` two-way entry fork is, on a map without
+    ``center_ports``.  A symmetric two-way fork is compacted onto half-pitch
+    offsets (``trunk +/- 0.5 pitch``) and its branches marked half-grid.
+
+    Returns, per section that moved a station, the anchor Y and the stations
+    moved.  No-op when the existing layout is already symmetric around the
+    anchor.
+    """
+    moved: dict[str, tuple[float, list[str]]] = {}
     grid_sec_ids = _grid_group_section_ids(graph)
     if not grid_sec_ids:
-        return
+        return moved
     planned_ids = planned_fan_layout_station_ids(graph)
 
     for section in graph.sections.values():
@@ -1454,14 +1444,13 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
             or section.bbox_h <= 0
         ):
             continue
-        # Under ``diamond_style: symmetric`` (without ``center_ports``) this is
-        # the sole pass, so it must touch only the two-way symmetric entry fork
-        # it exists to compact.  Re-fanning every full-bundle column here spreads
-        # unrelated columns (e.g. a 5-way fan-in) symmetrically about their
-        # trunk and inflates the section, so all other columns are left as the
-        # section layout placed them.
-        if not graph.center_ports and not _section_has_symmetric_entry_fork(
-            graph, section
+        # Without ``center_ports`` this pass must touch only the two-way
+        # symmetric entry fork it exists to compact.  Re-fanning every
+        # full-bundle column here spreads unrelated columns (e.g. a 5-way
+        # fan-in) symmetrically about their trunk and inflates the section, so
+        # all other columns are left as the section layout placed them.
+        if not close and (
+            graph.center_ports or not _section_has_symmetric_entry_fork(graph, section)
         ):
             continue
         trunk = _section_fan_trunk_lines(graph, section)
@@ -1480,7 +1469,7 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
         # Stage 1.1 seated a ROW loop's lane as one of the section's rows, so
         # re-fanning a column about the trunk would split the rows it spans.
         seats = section_seats(graph, section.id).values()
-        if any(seat.kind is SeatKind.ROW for seat in seats):
+        if not close and any(seat.kind is SeatKind.ROW for seat in seats):
             continue
         looped = {seat.column_anchor for seat in seats}
 
@@ -1509,11 +1498,16 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
         if anchor_y is None:
             continue
 
-        # Mirror the gate from ``_redistribute_full_bundle_columns``:
-        # strict (all column-mates full) always fires; mixed (full +
-        # non-source siblings) fires only when another column has
-        # >=2 all-full stations, so we don't accidentally pull
-        # fanout_siblings columns onto a different anchor.
+        # Strict (all column-mates full) always fires; mixed (full + non-source
+        # siblings) fires when another column has >=2 all-full stations, so we
+        # don't accidentally pull fanout_siblings columns onto a different
+        # anchor.  Both fan about the side-port anchor: an all-full column is
+        # the trunk itself split into parallel tools, so it sits on the trunk
+        # the section's side ports carry.  In the close, a mixed column with >=2
+        # full-bundle stations whose other stations share one subset line-set,
+        # in a section with no all-full column, centres on its fork
+        # (:func:`_column_fork_y`) instead: its subset stations are branches off
+        # that one fork.  Without a unique in-section fork it does not fire.
         any_all_full_col = any(
             len(full_by_col[x]) >= 2 and len(full_by_col[x]) == len(cols[x])
             for x in cols
@@ -1532,8 +1526,18 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
                 )
             )
             all_full = len(full) >= 2 and len(full) == len(cols[x])
-            if not (all_full or (mixed_ok and any_all_full_col)):
+            fork_y = (
+                _column_fork_y(graph, section, cols[x])
+                if close
+                and mixed_ok
+                and not any_all_full_col
+                and len(full) >= 2
+                and len({frozenset(graph.station_lines(s)) for s in non_full}) == 1
+                else None
+            )
+            if not (all_full or fork_y is not None or (mixed_ok and any_all_full_col)):
                 continue
+            centre_y = anchor_y if fork_y is None else fork_y
             participants = list(full) + (non_full if mixed_ok else [])
             if len(participants) < 2:
                 continue
@@ -1572,9 +1576,14 @@ def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
             scale = 0.5 if half else 1.0
             offsets = _column_fan_offsets(graph, participants)
             for sid, off in zip(participants, offsets):
-                graph.stations[sid].y = anchor_y + off * scale * pitch
+                station = graph.stations[sid]
+                y = centre_y + off * scale * pitch
+                if abs(station.y - y) > 1e-9:
+                    moved.setdefault(section.id, (centre_y, []))[1].append(sid)
+                station.y = y
                 if half:
                     graph.half_grid_station_ids.add(sid)
+    return moved
 
 
 def _carry_symmetric_branch_continuations(

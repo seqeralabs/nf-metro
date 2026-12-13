@@ -415,7 +415,7 @@ class TestVariantbenchmarkingSpacing:
 
 
 # ---------------------------------------------------------------------------
-# Inter-section port pair snap (final-polish Stage 5.5)
+# Inter-section port pair snap (the Stage 4.8 close)
 # ---------------------------------------------------------------------------
 
 

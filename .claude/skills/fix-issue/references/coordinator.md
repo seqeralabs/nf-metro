@@ -408,7 +408,8 @@ Layout iteration is where sessions burn tokens and compute. Keep it tight:
   invariant test, the affected module, `--lf`, `-q --no-header -x`, Python 3.11
   for the routing/TB ratchets. CI runs the complete matrix on push and that is
   the authoritative full-suite signal. Do not run a local full suite per branch
-  or per worker. Reserve it for the three cases in Step 7.
+  or per worker. Reserve it for the three cases in Step 7, before the push;
+  never re-run it on a SHA CI has tested.
 - **Reuse the persistent env.** Do not `micromamba create` per issue - it
   re-solves the whole dependency set every session for nothing. See
   [`references/environment.md`](environment.md).
@@ -422,10 +423,14 @@ Layout iteration is where sessions burn tokens and compute. Keep it tight:
   only about a third of those re-encodes follow an idle gap, so this reaches
   roughly $10 of the ~$28 a session. When you do watch, watch once in the
   background rather than re-running `gh pr checks` each turn.
-- **Lean on the CI render-diff for regression review; don't rebuild the gallery
-  locally in a loop.** The CI preview (Step 8) is the authoritative whole-corpus
-  diff. A local `build_gallery` / render-diff sweep repeated many times just
-  duplicates it. Local rendering is for a *single* file's quick sanity check.
+- **Never repeat what CI checks, and test only what the next decision needs.**
+  CI runs the full test suite, the corpus sweep over every committed map, lint,
+  mypy and the render diff (Step 8) on every pushed SHA, so a local or VM run of
+  any of those after the push pays twice for one answer. Before the push, run
+  only the targeted tests, census or render the next step depends on; after it,
+  the CI result and preview are the evidence. Run a check CI lacks (for example
+  a validate-mode abort census when a change can move aborts) only when a
+  decision turns on it.
 - **Keep bulk command output out of every context.** Measured, tool output is
   **74.5% of all resident-context cost** across 36k worker Bash calls - far more
   than file reads. So brief every worker: pipe to `tail`, `grep -c` or `wc -l`,

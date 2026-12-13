@@ -81,12 +81,11 @@ TWO_SECTION_TEXT = (
 # Content-placement phases: each derives the Y it assigns from the frozen
 # anchors plus structure alone, which is what lets the purity and anchor-frozen
 # guards apply to all of them without exception.  A pass that copies or centres
-# on a coordinate an earlier phase settled (Stage 6.7a-6.7d) cannot satisfy that
+# on a coordinate an earlier phase settled (Stages 6.7b-6.7d) cannot satisfy that
 # and is deliberately absent -- see CONTRACT.md for those stages.
 CONTENT_PLACEMENT_PHASES = (
     "_apply_planned_fan_geometry",  # Stages 4.9 and 6.17
     "_redistribute_fanout_siblings",  # Stage 4.9
-    "_redistribute_full_bundle_columns",  # Stage 4.10
     "_fan_free_content_upward",  # Stage 6.1
     "_fan_source_inputs_upward",  # Stage 6.2
     "_apply_half_grid_2branch_symfan",  # Stage 6.3

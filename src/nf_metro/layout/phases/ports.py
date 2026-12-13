@@ -1239,10 +1239,15 @@ def _snap_grid_group_exit_ports(graph: MetroGraph) -> None:
             _set_port_y(graph, port_id, target_y)
 
 
-def _reconcile_flow_exit_carrier_anchors(graph: MetroGraph) -> None:
-    """Set each selected flow exit port's Y coordinate to its carrier row."""
+def _seat_flow_exit_carriers(graph: MetroGraph) -> dict[str, list[str]]:
+    """Seat each selected flow exit port on its carrier row; return its carriers.
+
+    The returned exit -> carrier station ids lets the Stage 4.8 seat move a
+    carrier with its exit as one unit.
+    """
     junction_ids = graph.junction_ids
     divergence_sources = divergence_junction_sources(graph)
+    carriers: dict[str, list[str]] = {}
     for section in graph.sections.values():
         flow_exits = flow_axis_exit_ports(section, graph)
         for port_id in section.exit_ports:
@@ -1257,6 +1262,8 @@ def _reconcile_flow_exit_carrier_anchors(graph: MetroGraph) -> None:
             )
             if anchor is not None:
                 _set_port_y(graph, port_id, anchor[0])
+                carriers[port_id] = list(anchor[1])
+    return carriers
 
 
 def _resolve_downstream_entry_y(

@@ -643,6 +643,17 @@ def flow_axis_exit_ports(section: Section, graph: MetroGraph) -> set[str]:
     }
 
 
+def flow_axis_port_ids(graph: MetroGraph, section: Section) -> list[str]:
+    """Sorted ids of *section*'s placed LEFT/RIGHT ports."""
+    return sorted(
+        pid
+        for pid in section.port_ids
+        if (port := graph.ports.get(pid)) is not None
+        and pid in graph.stations
+        and port.side in (PortSide.LEFT, PortSide.RIGHT)
+    )
+
+
 def _is_fold_section(section: Section) -> bool:
     """``True`` for a section the row-fold logic produced.
 

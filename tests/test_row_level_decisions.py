@@ -2,13 +2,13 @@
 
 The continuation carry at the 4.8 open, the row alignment's one solve per group
 (trunk pins, a deeper partial's lift, a planned fan's seam), the planned anchor
-it writes, Stage 4.8a's drop and Stage 5.5's pair levelling each have a witness
+it writes, the close's pair levelling and Stage 4.8a's drop each have a witness
 here.  The maps under ``tests/data/row_level/`` are not glob-swept.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -16,11 +16,13 @@ import pytest
 
 from nf_metro.api import prepare_graph
 from nf_metro.layout import engine
-from nf_metro.layout.phases import balancing
+from nf_metro.layout.phases import balancing, row_align
 from nf_metro.layout.phases._common import (
     _perp_fed_entry_consumer_y,
+    _section_lr_port_anchor_y,
     continuation_track_is_realizable,
     continuation_track_predecessors,
+    flow_exit_carrier_anchor,
 )
 from nf_metro.layout.phases.planned_fans import planned_fan_layout_station_ids
 from nf_metro.layout.phases.row_align import _solve_group_offsets
@@ -135,17 +137,18 @@ def test_bottom_fed_partial_stays_on_its_feed(monkeypatch: pytest.MonkeyPatch) -
     depth: dict[str, float] = {}
     rose: list[tuple[str, float, float]] = []
 
-    def spy(graph: MetroGraph, *args: object) -> None:
+    def spy(graph: MetroGraph, *args: object) -> set[str]:
         before = {
             sid: graph.stations[sid].y for sid in graph.sections["sec1"].station_ids
         }
         depth.update(carrier=before["s1n1"], trunk=graph.stations["s2n0"].y)
-        real(graph, *args)
+        decided = real(graph, *args)
         rose.extend(
             (sid, y, graph.stations[sid].y)
             for sid, y in before.items()
             if graph.stations[sid].y < y - TOL
         )
+        return decided
 
     monkeypatch.setattr(engine, "_align_row_trunk_ys", spy)
     graph = _layout("bottom_fed_partial.mmd")
@@ -188,44 +191,46 @@ def test_headed_plan_centreline_reads_head_lane(
 
 
 @contextmanager
-def _stage_5_5_port_writes(
+def _close_pair_port_writes(
     monkeypatch: pytest.MonkeyPatch,
-    before_stage: Callable[[MetroGraph], None] = lambda graph: None,
+    before_step: Callable[[MetroGraph, Collection[str]], None] = (
+        lambda graph, decided: None
+    ),
 ) -> Iterator[list[str]]:
-    """Collect the port ids Stage 5.5's pair levelling writes."""
+    """Collect the port ids the Stage 4.8 close's pair levelling writes."""
     writes: list[str] = []
     active: list[bool] = []
     real_set = balancing._set_port_y
-    real_stage = engine._snap_inter_section_port_pairs
+    real_step = engine._snap_inter_section_port_pairs
 
     def set_port_y(graph: MetroGraph, port_id: str, y: float) -> None:
         if active and abs(graph.stations[port_id].y - y) >= TOL:
             writes.append(port_id)
         real_set(graph, port_id, y)
 
-    def stage(graph: MetroGraph) -> None:
-        before_stage(graph)
+    def step(graph: MetroGraph, decided: Collection[str]) -> None:
+        before_step(graph, decided)
         active.append(True)
         try:
-            real_stage(graph)
+            real_step(graph, decided)
         finally:
             active.clear()
 
     monkeypatch.setattr(balancing, "_set_port_y", set_port_y)
-    monkeypatch.setattr(engine, "_snap_inter_section_port_pairs", stage)
+    monkeypatch.setattr(engine, "_snap_inter_section_port_pairs", step)
     yield writes
 
 
 def test_inter_section_pairs_never_move_a_decided_port(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Stage 5.5 levels only the pairs Stage 4.8 left undecided."""
+    """The close's pair levelling moves only the pairs no earlier step decided."""
     decided: set[str] = set()
 
-    def record(graph: MetroGraph) -> None:
-        decided.update(graph._row_decided_port_ids)
+    def record(graph: MetroGraph, levels: Collection[str]) -> None:
+        decided.update(levels)
 
-    with _stage_5_5_port_writes(monkeypatch, record) as writes:
+    with _close_pair_port_writes(monkeypatch, record) as writes:
         _layout("planned_centreline_seam.mmd", PLANNED_SEAM_OPTIONS)
 
     assert "sec3__entry_left" in decided
@@ -235,21 +240,22 @@ def test_inter_section_pairs_never_move_a_decided_port(
 def test_inter_section_pairs_never_move_a_perpendicular_fed_entry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Stage 5.5 leaves an entry fed by a perpendicular exit on its consumer row.
+    """The close's pair levelling leaves an entry fed by a perpendicular exit on
+    its consumer row.
 
     sec2's LEFT entry is fed by sec1's perpendicular exit; levelling it with
     that exit would draw the climb into its consumer as a diagonal.
     """
     perp_fed: set[str] = set()
 
-    def record(graph: MetroGraph) -> None:
+    def record(graph: MetroGraph, _decided: Collection[str]) -> None:
         perp_fed.update(
             pid
             for pid, port in graph.ports.items()
             if _perp_fed_entry_consumer_y(graph, pid, port) is not None
         )
 
-    with _stage_5_5_port_writes(monkeypatch, record) as writes:
+    with _close_pair_port_writes(monkeypatch, record) as writes:
         graph = _layout("planned_centreline_seam.mmd", PLANNED_SEAM_OPTIONS)
 
     assert "sec2__entry_left" in perp_fed
@@ -446,3 +452,270 @@ def test_group_offsets_drop_an_inconsistent_seam() -> None:
 
     assert offsets == {"a": 40.0, "b": 0.0}
     assert not accepted
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _layout_rel(rel: str) -> MetroGraph:
+    path = ROOT / rel
+    return prepare_graph(path.read_text(), source_dir=str(path.parent))
+
+
+SUBRUN = "tests/fixtures/regressions/riboseq_row_trunk_subrun.mmd"
+
+
+def test_through_stretch_levels_its_seam_ports_without_raising_a_box(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A ``center_ports`` through-stretch drops onto its deepest trunk.
+
+    Preprocessing, alignment and novel_transcripts share one through-trunk;
+    every seam port of the stretch leaves the close on one level, and the solve
+    raises no member's box.
+    """
+    members = (
+        "preprocessing",
+        "alignment",
+        "novel_transcripts",
+        "orf_calling",
+        "psite_id",
+        "te",
+        "reporting",
+    )
+    stretches = (
+        (
+            "preprocessing__exit_right",
+            "alignment__entry_left",
+            "alignment__exit_right",
+            "novel_transcripts__entry_left",
+        ),
+        (
+            "orf_calling__exit_right",
+            "psite_id__entry_left",
+            "psite_id__exit_right",
+            "te__entry_left",
+            "te__exit_right",
+            "reporting__entry_left",
+        ),
+    )
+    real = engine._align_row_trunk_ys
+    raised: list[tuple[str, float, float]] = []
+
+    def spy(graph: MetroGraph, *args: object) -> set[str]:
+        tops = {sid: graph.sections[sid].bbox_y for sid in members}
+        decided = real(graph, *args)
+        raised.extend(
+            (sid, top, graph.sections[sid].bbox_y)
+            for sid, top in tops.items()
+            if graph.sections[sid].bbox_y < top - TOL
+        )
+        return decided
+
+    monkeypatch.setattr(engine, "_align_row_trunk_ys", spy)
+    graph = _layout_rel(SUBRUN)
+
+    for seam_ports in stretches:
+        levels = _ys(graph, seam_ports)
+        assert _one_level(levels), levels
+    assert not raised
+
+
+def test_close_centres_full_bundle_columns_on_their_anchor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each full-bundle column leaves the close centred on its section's port
+    anchor, on every pass."""
+    real = engine._snap
+    off: list[tuple[str, float, list[float]]] = []
+    closes: list[str] = []
+
+    def spy(graph: MetroGraph, phase_id: str, *args: object, **kwargs: object):
+        real(graph, phase_id, *args, **kwargs)
+        if phase_id != "4.8":
+            return
+        closes.append(phase_id)
+        for sec_id, column in (
+            ("novel_transcripts", ("salmon_quant", "hybrid_gtf_out")),
+            ("psite_id", ("plastid_psite", "ribowaltz")),
+        ):
+            anchor = _section_lr_port_anchor_y(graph, graph.sections[sec_id])
+            ys = [graph.stations[s].y for s in column]
+            if anchor is None or abs(anchor - (max(ys) + min(ys)) / 2.0) >= TOL:
+                off.append((sec_id, anchor, ys))
+
+    monkeypatch.setattr(engine, "_snap", spy)
+    _layout_rel(SUBRUN)
+
+    assert closes
+    assert not off
+
+
+def test_seat_votes_its_origin_without_planned_fan_stations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The seat reads the group grid from the stations a fan plan does not own,
+    and leaves the plan's stations where the plan put them.  Sec_y holds only
+    plan stations, so it gives no vote and its entry is not rounded."""
+    real = engine._seat_row_anchors
+    seen: dict[str, object] = {}
+
+    def spy(graph: MetroGraph, y_spacing: float, *args: object) -> object:
+        planned = planned_fan_layout_station_ids(graph)
+        before = {sid: graph.stations[sid].y for sid in planned}
+        entry_y = graph.stations["sec_y__entry_left"].y
+        seat = real(graph, y_spacing, *args)
+        (group,) = [g for g in seat.groups if "sec_main" in g.section_ids]
+        residues: dict[float, int] = {}
+        for sec_id in group.section_ids:
+            for sid in graph.sections[sec_id].station_ids:
+                st = graph.stations[sid]
+                if sid in planned or st.is_port or st.off_track:
+                    continue
+                key = round(st.y % group.pitch, 1)
+                residues[key] = residues.get(key, 0) + 1
+        seen.update(
+            origin=round(group.origin, 1),
+            mode=max(residues, key=residues.__getitem__),
+            moved=[s for s, y in before.items() if graph.stations[s].y != y],
+            sec_y=[g.section_ids for g in seat.groups if "sec_y" in g.section_ids],
+            entry=(entry_y, graph.stations["sec_y__entry_left"].y),
+        )
+        return seat
+
+    monkeypatch.setattr(engine, "_seat_row_anchors", spy)
+    _layout_rel("examples/topologies/fanout_hub_two_line_trunk.mmd")
+
+    assert seen["origin"] == seen["mode"], seen
+    assert seen["moved"] == []
+    assert seen["sec_y"] == []
+    entry_before, entry_after = seen["entry"]
+    assert entry_after == entry_before
+
+
+def test_divergence_restore_ports_are_left_to_the_grid_snap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fork's entry is the divergence-restore group's: the seat hands it
+    to Stage 6.4, which keeps it on the restored centreline to the end."""
+    snapped: dict[str, float] = {}
+
+    def probe(graph: MetroGraph) -> None:
+        assert "fusion_sec__entry_left" in graph._row_seat_refs["hold"]
+        snapped["6.4"] = graph.stations["fusion_sec__entry_left"].y
+
+    with _at_snap(monkeypatch, "6.4", probe):
+        graph = _layout_rel("examples/topologies/symmetric_diamond_odd_slot_entry.mmd")
+
+    assert graph.stations["fusion_sec__entry_left"].y == pytest.approx(snapped["6.4"])
+
+
+def test_close_levels_a_facing_pair_it_did_not_decide(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Alignment's exit and the entry it feeds share one Y after the close and
+    at the end."""
+    pair = ("alignment__exit_right",)
+    levels: dict[str, tuple[float, float]] = {}
+
+    def partner(graph: MetroGraph) -> str:
+        frontier, entries = [pair[0]], set()
+        while frontier:
+            for edge in graph.edges_from(frontier.pop()):
+                if edge.target in graph.junction_ids:
+                    frontier.append(edge.target)
+                elif edge.target in graph.ports and graph.ports[edge.target].is_entry:
+                    entries.add(edge.target)
+        row = graph.sections["alignment"].grid_row
+        (entry,) = [
+            pid
+            for pid in entries
+            if graph.ports[pid].side is PortSide.LEFT
+            and graph.sections[graph.ports[pid].section_id].grid_row == row
+        ]
+        return entry
+
+    def probe(graph: MetroGraph) -> None:
+        entry = partner(graph)
+        levels["4.8"] = (graph.stations[pair[0]].y, graph.stations[entry].y)
+
+    with _at_snap(monkeypatch, "4.8", probe):
+        graph = _layout_rel("examples/topologies/row_trunk_partial_through_line.mmd")
+    levels["end"] = (graph.stations[pair[0]].y, graph.stations[partner(graph)].y)
+
+    for stage, (exit_y, entry_y) in levels.items():
+        assert abs(exit_y - entry_y) < TOL, (stage, exit_y, entry_y)
+
+
+def test_symmetric_recentre_leaves_a_centre_ports_map_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On a ``center_ports`` map the close owns every full-bundle column, so
+    the Stage 6.7 recentre moves nothing."""
+    real = engine._recenter_full_bundle_columns
+    moved: list[str] = []
+
+    def spy(graph: MetroGraph, *args: object) -> None:
+        before = {sid: st.y for sid, st in graph.stations.items()}
+        real(graph, *args)
+        moved.extend(
+            sid for sid, y in before.items() if abs(graph.stations[sid].y - y) > TOL
+        )
+
+    monkeypatch.setattr(engine, "_recenter_full_bundle_columns", spy)
+    graph = _layout_rel("examples/riboseq_metro.mmd")
+
+    assert graph.center_ports
+    assert moved == []
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "tests/data/row_level/partial_rises_onto_trunk.mmd",
+        "tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd",
+    ],
+    ids=["lift", "drop"],
+)
+def test_a_shifted_section_carries_its_box(
+    monkeypatch: pytest.MonkeyPatch, rel: str
+) -> None:
+    """The row solve moves a section's box with its content for either sign,
+    so the gap from its top marker to its box top is unchanged."""
+    real = row_align._shift_group
+    gaps: list[tuple[str, float, float]] = []
+
+    def gap(graph: MetroGraph, section: Section) -> float:
+        ys = [
+            graph.stations[sid].y
+            for sid in section.station_ids
+            if sid in graph.stations and not graph.stations[sid].is_port
+        ]
+        return min(ys) - section.bbox_y
+
+    def spy(graph: MetroGraph, group: list[Section], offsets: dict[str, float]):
+        before = {s.id: gap(graph, s) for s in group}
+        moved = real(graph, group, offsets)
+        gaps.extend((s.id, before[s.id], gap(graph, s)) for s in moved)
+        return moved
+
+    monkeypatch.setattr(row_align, "_shift_group", spy)
+    _layout_rel(rel)
+
+    assert gaps
+    for sid, before, after in gaps:
+        assert after == pytest.approx(before), (sid, before, after)
+
+
+def test_carrier_owned_exits_sit_on_their_carrier() -> None:
+    graph = _layout_rel("tests/data/loop_rider_witnesses/f8500957.mmd")
+    checked = 0
+    for pid in graph.ports:
+        port = graph.ports[pid]
+        section = graph.sections[port.section_id]
+        anchor = flow_exit_carrier_anchor(graph, pid, section, graph.junction_ids)
+        if anchor is None:
+            continue
+        checked += 1
+        assert abs(graph.stations[pid].y - anchor[0]) < TOL, (pid, anchor)
+    assert checked

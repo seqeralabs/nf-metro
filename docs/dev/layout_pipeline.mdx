@@ -40,7 +40,7 @@ The passes divide into two kinds, and that division is the organizing principle 
 - **Structural, or anchor-setting, phases** decide where the inter-section line bundle runs.
   A section's **anchors** are its port stations, the synthetic points on the section boundary where the bundle crosses.
   Only port positioning, the row trunk alignment at Stage 4.8, grid snapping, the inter-row cascade and uniform canvas or row translation may move an anchor.
-- **Content-placement phases** position everything else _around_ the resolved anchors: fan-out and full-bundle redistribution (4.9, 4.10), band-fill (6.1, 6.2), the symfan half-grid (6.3), full-bundle recenter (6.7) and loop-side recenter (6.12).
+- **Content-placement phases** position everything else _around_ the resolved anchors: fan-out redistribution (4.9) and the full-bundle centring in the Stage 4.8 close, band-fill (6.1, 6.2), the symfan half-grid (6.3), the symmetric-fork recenter (6.7) and loop-side recenter (6.12).
   A content phase must **never** move an anchor.
 
 <Aside type="caution" title="Anchor invariant">
@@ -141,19 +141,20 @@ Consolidate the inter-section trunk Y across each row, then redistribute fan-out
 - **Stage 4.5**: Keep ports at least `y_spacing` from terminus stations so file icons do not overlap routed lines.
   This may expand bboxes.
 - **Stages 4.6 to 4.7**: Recompute grid-group bboxes, then re-run row top-align after the Stage 4.5 expansions.
-- **Stage 4.8**: Align trunk Ys across same-row sections.
+- **Stage 4.8**: Align trunk Ys across same-row sections and seat every side port's level once.
   It opens by carrying every continuation chain onto its predecessor's lane, so the row is levelled against final lanes.
   Each row group then moves whole sections by offsets from one solve: shallower sections shift down, and a deeper partial rises onto the trunk only when its content stays inside its box, it has no TOP / BOTTOM port, and every feeder of its side entries already sits on the trunk.
   Where a planned fan's centreline crosses a same-row seam, the same solve levels that run, and each decided plan's anchor port takes its continuation level.
-  It then restores carrier-owned exits to their internal row while leaving downstream entries on their consumer row.
-  Any level change therefore happens in the inter-section corridor.
+  The close then seats each carrier-owned exit with its carrier, leaving downstream entries on their consumer row, so any level change happens in the inter-section corridor.
+  Under `center_ports` it centres full-bundle columns about the section's trunk anchor and carries the continuation chains of the stations it fans.
+  It levels the remaining same-row port pairs, then rounds every decided level onto the row grid once.
+  No later stage moves a side port off its section's content.
   When no one section carries the whole row trunk, the row levels the sub-runs whose neighbors agree on their through-lines rather than the whole row, and only where a section is caught between two lanes (its own through-line arriving and leaving at different Ys).
 - **Stage 4.8a**: Drop a side-entered vertical consumer a grid step when the alignment pulled its feeding carrier onto its first station.
   The ports on its grown trailing edge move with the drop, and so does a side exit feeding the facing entry of its grid-adjacent row-mate; every other exit keeps its Y.
-- **Stages 4.9 to 4.10**: Redistribute fan-out siblings and full-bundle columns around the trunk.
-  Stage 4.9 first materializes complete semantic fan plans, then applies the ordinary redistribution to legacy fans.
-  Stage 4.10 handles full-bundle columns and carries the continuation chains of the stations it fans.
-  Both placements are gated on `center_ports`.
+- **Stage 4.9**: Redistribute fan-out siblings around the trunk.
+  It first materializes complete semantic fan plans, then applies the ordinary redistribution to legacy fans.
+  The redistribution is gated on `center_ports`.
 
 By the end of Pass B, all port Ys are final.
 
@@ -165,8 +166,6 @@ Position junctions for the first time, lift off-track file inputs above their co
   Fan-out junctions sit at the exit port's Y, and merge junctions sit near the entry port.
 - **Stage 5.2**: Lift off-track stations, meaning file inputs that should sit above the trunk rather than on it, to the row above their consumer, growing bboxes upward.
 - **Stages 5.3 to 5.4**: Re-align row bbox tops to match the lifted sections, then compact each row's content to its bbox top.
-- **Stage 5.5**: Snap inter-section LR and RL port pairs back to a shared Y, because the compaction in Stage 5.4 may have drifted them, then re-position junctions to follow.
-  It never moves a port whose level Stage 4.8 decided, nor an entry a perpendicular exit feeds.
 
 ### Stage 6 - Pass C: vertical settling & finishing
 
@@ -175,10 +174,10 @@ Its sub-stages clean up the consequences of Stages 1 through 5, snap everything 
 The remaining geometric details follow: loop-side X recenter, bbox shrink and grow, canvas snap and port re-align.
 
 - **Stages 6.1 to 6.3**: Fan free content and source inputs upward into empty top bands, then collapse two-branch symmetric fans onto half-grid offsets, gated on `center_ports`.
-- **Stage 6.4**: Snap every station and port Y to the row's grid pitch, removing fractional drift from earlier passes.
+- **Stage 6.4**: Snap every station Y to the row's grid pitch, removing fractional drift from earlier passes.
+  Of the ports, it writes only those the Stage 4.8 seat left to it (the divergence-restore group and vertical-section ports), and it reads each seated group's grid origin from the seat.
 - **Stage 6.6**: Re-anchor off-track inputs to their consumers' post-snap Y.
-- **Stages 6.7 to 6.8**: Re-center full-bundle columns around the row's final trunk Y, then restore the off-track-above-consumer invariant that the recenter breaks.
-  All are gated on `center_ports`.
+- **Stages 6.7 to 6.8**: Re-center `diamond_style: symmetric` two-way entry forks around the row's final trunk Y, seat flow-aligned ports on their fork or join, then restore the off-track-above-consumer invariant that the recenter breaks.
 - **Stages 6.10 to 6.12**: Pin single-station downstream columns to their unique upstream Y, then re-center loop-side stations on their loop midpoint in an X-axis pass.
   Stage 6.12 then settles the in-row half-pitch offsets, reading the X the re-center settled.
   It shifts a sparse loop-side station onto a half-pitch Y where a busier sibling's inbound bundle would pass through its marker, and compacts symmetric legacy diamonds onto half-pitch offsets under `diamond_style='symmetric'`.
