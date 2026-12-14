@@ -1009,7 +1009,9 @@ in pipeline order.
 - **Fork seat** (`snap_entry_fork_branches`, `diamond_style: symmetric` or
   `center_ports`): a two-way reconverging fork off a seated LR/RL entry port
   fans its branches at whole slots symmetric about that port; any other such
-  fork snaps its branches to the group grid. A seated fork whose upper branch
+  fork snaps its branches to the group grid. Two successors where one reaches
+  the other inside the section are a chain a line skips into, not a fork, and
+  keep their rows. A seated fork whose upper branch
   lands inside its section's `section_y_padding` band grows the box top to
   keep that band in the same write, so the row stacking at 6.14 spaces the
   row for it and Stage 6.15a finds the band full.
