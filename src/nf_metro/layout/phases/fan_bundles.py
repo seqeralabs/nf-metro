@@ -1179,23 +1179,27 @@ def _fork_hub_bypasses_trunk_to_exit(
     )
 
 
+def _reachable_in_section(graph: MetroGraph, section: Section, start: str) -> set[str]:
+    """Non-port stations of *section* downstream of *start*, excluding *start*."""
+    seen: set[str] = set()
+    stack = [start]
+    while stack:
+        cur = stack.pop()
+        for e in graph.edges_from(cur):
+            t = graph.station_for_edge_target(e)
+            if t.is_port or t.section_id != section.id or e.target in seen:
+                continue
+            seen.add(e.target)
+            stack.append(e.target)
+    return seen
+
+
 def _branches_reconverge(graph: MetroGraph, section: Section, a: str, b: str) -> bool:
     """True when *a* and *b* reach a common station inside *section*."""
-
-    def _reachable(start: str) -> set[str]:
-        seen: set[str] = set()
-        stack = [start]
-        while stack:
-            cur = stack.pop()
-            for e in graph.edges_from(cur):
-                t = graph.station_for_edge_target(e)
-                if t.is_port or t.section_id != section.id or e.target in seen:
-                    continue
-                seen.add(e.target)
-                stack.append(e.target)
-        return seen
-
-    return bool(_reachable(a) & _reachable(b))
+    return bool(
+        _reachable_in_section(graph, section, a)
+        & _reachable_in_section(graph, section, b)
+    )
 
 
 def _iter_fork_join_diamonds(

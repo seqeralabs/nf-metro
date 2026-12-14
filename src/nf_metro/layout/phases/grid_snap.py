@@ -27,6 +27,7 @@ from nf_metro.layout.phases.fan_bundles import (
     _evenly_spaced_ys,
     _fan_reconvergence_joins,
     _in_section_ontrack_successors,
+    _reachable_in_section,
     _station_rooted_fans,
     _symmetric_reconvergence_joins,
     symfan_close_port_ids,
@@ -1318,6 +1319,9 @@ def snap_entry_fork_branches(
     padding band, so the box top grows to keep that band in the same write and
     the row stacking spaces the row for it.
 
+    Two successors where one reaches the other inside the section are one
+    chain that a line skips into, not a fork, and keep their rows.
+
     A vertical-flow section has no such fork: its LEFT/RIGHT ports are side
     entries derived from their feeders (:func:`derive_side_entry_ports`), and
     its forks fan across x, which no row grid governs.
@@ -1343,6 +1347,8 @@ def snap_entry_fork_branches(
                     len(branches) != 2
                     or len({round(graph.stations[b].y, 1) for b in branches}) != 2
                     or not _branches_reconverge(graph, section, *branches)
+                    or branches[1] in _reachable_in_section(graph, section, branches[0])
+                    or branches[0] in _reachable_in_section(graph, section, branches[1])
                     or graph.half_grid_station_ids & set(branches)
                 ):
                     continue
