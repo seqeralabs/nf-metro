@@ -328,10 +328,14 @@ invariants as a union with `half_grid_station_ids`), and
 `graph._carrier_clearance_shifted` (section ids Stage 4.8a dropped to open a
 side-entered vertical consumer's entry clearance, reassigned in full each pass;
 the Stage 6.15 close refits their tops and reads the empty default as a
-no-op), and `graph._diagonal_windows` (each LR/RL diagonal's window, start and
+no-op), `graph._diagonal_windows` (each LR/RL diagonal's window, start and
 end along x from its source, decided by the Stage 6.12 window plan and reset
 to `None` when each pass starts; Stage 6.12b and route emission read it, and
-`None` means routing places each window itself).
+`None` means routing places each window itself), and `graph._co_row_groups`
+(each co-row diagonal group member's group and window along the run from its
+source, recorded by the Stage 6.12 window plan and reset to `None` when each
+pass starts; under `validate` routing raises when its own groups differ, and
+`None` means there is no record to hold them to).
 
 A further group crosses a subsystem boundary rather than two numbered stages,
 so their `PhaseFieldSpec` names a lifecycle phase (`pre-layout`, `post-layout`,
@@ -1407,7 +1411,9 @@ in pipeline order.
   offsets through `reading_decided_lane_plan`, and no emitted route), centres
   each bubble station on its flat runs inside its fan room and the room its
   centred label leaves in its box, and records each diagonal's window
-  (`graph._diagonal_windows`).  One route-free label pass at the decided x
+  (`graph._diagonal_windows`) and each co-row diagonal group
+  (`graph._co_row_groups`), planned without the rail router's edges.  One
+  route-free label pass at the decided x
   then records each label's x offset from its station (`graph.label_offsets`;
   the pass leaves the vertical clamp and the vertical-flow and angled box
   growth to the render), and each box's x edges grow to its labels' reach, the
@@ -1419,7 +1425,10 @@ in pipeline order.
 - **Closes with**: the lane plan seal (`seal_lane_plan(graph, decided)`, see
   "Lane plan record"): no stage after it moves a station within its section.
   Routing emits each LR/RL diagonal in its recorded window and moves no
-  station; a diagonal with no window while windows are recorded raises.  The
+  station; a diagonal with no window while windows are recorded raises.
+  Routing plans its co-row groups again, since only it knows which route
+  system members are drawn by another owner, and under `validate` raises
+  when they differ from the recorded ones in members or window.  The
   render places each recorded label at its station's x plus its offset.
 
 ### Stage 6.12a: reserve the perpendicular-port edge inset on X

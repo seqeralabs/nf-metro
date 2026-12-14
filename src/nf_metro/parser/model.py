@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from nf_metro.layout.pass_metrics import LayoutMetrics
     from nf_metro.layout.rail_mode import RailLay
     from nf_metro.layout.route_plan import FanPlan
+    from nf_metro.layout.window_plan import CoRowWindowRecord
     from nf_metro.parser.route_topology import (
         ResolvedEdge,
         RouteResolutionTrace,
@@ -880,6 +881,12 @@ class MetroGraph:
     # (source, target, line) -> its window's start and end as offsets from the
     # source's x, which routing emits as recorded; ``None`` until the plan runs.
     _diagonal_windows: dict[tuple[str, str, str], tuple[float, float]] | None = field(
+        default=None, repr=False
+    )
+    # Stage 6.12 window plan: each co-row diagonal group member's
+    # (source, target, line) -> its group and window, which routing's own groups
+    # must match under validate; ``None`` until the plan runs.
+    _co_row_groups: dict[tuple[str, str, str], CoRowWindowRecord] | None = field(
         default=None, repr=False
     )
     # Stage 6.12 window plan: each horizontal-flow station label's x offset from

@@ -1313,6 +1313,7 @@ def _layout_once(
     graph._cross_column_perp_bridge_ports.clear()
     start_layout(graph)
     graph._diagonal_windows = None
+    graph._co_row_groups = None
     withdraw_bypass_requests(graph)
     _install_fan_plans(graph, x_spacing, y_spacing)
     if not graph.sections:

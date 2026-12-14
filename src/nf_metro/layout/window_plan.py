@@ -8,6 +8,9 @@ its label leaves in its box, and records:
 
 * each diagonal's window as offsets from its source's x
   (``graph._diagonal_windows``), which routing emits as recorded;
+* each co-row diagonal group, planned with the edges routing leaves to the rail
+  router excluded (``graph._co_row_groups``), which routing's own groups must
+  match under validate;
 * each label's offset from its station (``graph.label_offsets``), from one
   route-free label pass at the decided x, which the render places labels at;
 * each box's horizontal extent, grown to cover those labels.
@@ -18,6 +21,7 @@ No later stage moves a station along its row, so routing returns routes only.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from nf_metro.layout.constants import COORD_TOLERANCE_FINE
 from nf_metro.layout.geometry import (
@@ -47,6 +51,7 @@ from nf_metro.layout.routing import compute_station_offsets
 from nf_metro.layout.routing.co_row import (
     CoRowDiagonalGroup,
     plan_co_row_diagonal_groups,
+    run_and_lateral,
 )
 from nf_metro.layout.routing.common import RoutedPath
 from nf_metro.layout.routing.context import (
@@ -54,7 +59,7 @@ from nf_metro.layout.routing.context import (
     _EdgeKey,
     _RoutingCtx,
 )
-from nf_metro.layout.routing.core import _co_row_feeder
+from nf_metro.layout.routing.core import _co_row_feeder, _rail_section_edges
 from nf_metro.layout.routing.inter_section_handlers import is_inter_section_edge
 from nf_metro.layout.routing.intra_handlers import (
     _diagonal_direction,
@@ -69,7 +74,19 @@ from nf_metro.layout.routing.postprocess import (
 )
 from nf_metro.parser.model import Edge, LineSpread, MetroGraph, Section, Station
 
+
+@dataclass(frozen=True, slots=True)
+class CoRowWindowRecord:
+    """A co-row group member's fellow members and its window, as run-axis
+    offsets from its source, so the record holds wherever a later stage carries
+    the section."""
+
+    members: frozenset[_EdgeKey]
+    window: tuple[float, float]
+
+
 DiagonalWindows = dict[tuple[str, str, str], tuple[float, float]]
+CoRowRecord = dict[_EdgeKey, CoRowWindowRecord]
 LabelReach = dict[str, tuple[float, float]]
 
 # A diagonal's centreline: its source, the window's two corners, its target.
@@ -77,28 +94,33 @@ _DIAGONAL_POINTS = 4
 
 
 def place_window_stations(graph: MetroGraph, decided: LanePlan | None) -> None:
-    """Decide each horizontal-flow station's x, its diagonals' windows and its
-    label's offset, and size each box to its labels (see the module docstring).
+    """Decide each horizontal-flow station's x, its diagonals' windows, its
+    co-row groups and its label's offset, and size each box to its labels (see
+    the module docstring).
 
     *decided* is the lane record this stage seals; the plan reads its lane
     offsets and moves nothing the record reads.
     """
     labelled = _labelled_stations(graph)
     with reading_decided_lane_plan(graph, decided):
-        windows: DiagonalWindows = (
-            {}
+        windows: DiagonalWindows
+        co_row: CoRowRecord
+        windows, co_row = (
+            ({}, {})
             if graph.line_spread is LineSpread.RAILS
             else _centre_stations(graph, labelled)
         )
         reach = _record_label_offsets(graph, labelled)
     graph._diagonal_windows = windows
+    graph._co_row_groups = co_row
     _grow_to_label_extent(graph, reach)
 
 
 def _centre_stations(
     graph: MetroGraph, labelled: list[tuple[Section, Station]]
-) -> DiagonalWindows:
-    """Centre the bubble stations and return every diagonal's window."""
+) -> tuple[DiagonalWindows, CoRowRecord]:
+    """Centre the bubble stations; return every diagonal's window and every
+    co-row group."""
     with graph_radius_context(graph):
         ctx = _build_routing_context(
             graph,
@@ -106,7 +128,14 @@ def _centre_stations(
             active_curve_radius(),
             compute_station_offsets(graph),
         )
-        routes = _window_routes(graph, ctx)
+        rail_internal = frozenset(
+            (edge.source, edge.target, edge.line_id)
+            for edge in _rail_section_edges(graph)
+        )
+        groups = plan_co_row_diagonal_groups(
+            ctx, feeder_for=lambda edge: _co_row_feeder(edge, ctx, rail_internal)
+        )
+        routes = _window_routes(graph, ctx, groups)
         bubbles = _build_bubble_ctx(routes, graph)
         fan_room = _FanRoom(
             bubbles.fan_room.upstream,
@@ -119,7 +148,7 @@ def _centre_stations(
         _align_uncentered_siblings(routes, graph, bubbles.original_x, moves, fan_room)
     for sid in sorted(moves):
         graph.stations[sid].x = moves[sid]
-    return _recorded_windows(graph, routes)
+    return _recorded_windows(graph, routes), record_co_row_groups(graph, groups)
 
 
 def _recorded_windows(graph: MetroGraph, routes: list[RoutedPath]) -> DiagonalWindows:
@@ -135,14 +164,65 @@ def _recorded_windows(graph: MetroGraph, routes: list[RoutedPath]) -> DiagonalWi
     return windows
 
 
-def _window_routes(graph: MetroGraph, ctx: _RoutingCtx) -> list[RoutedPath]:
+def record_co_row_groups(
+    graph: MetroGraph, groups: Mapping[_EdgeKey, CoRowDiagonalGroup]
+) -> CoRowRecord:
+    """*groups* as each member's :class:`CoRowWindowRecord`."""
+    record = {}
+    for key, group in groups.items():
+        source = graph.stations[key[0]]
+        section = graph.sections.get(source.section_id or "")
+        run = run_and_lateral(source, section.direction if section else "LR")[0]
+        start, end = group.window_for(key)
+        record[key] = CoRowWindowRecord(
+            frozenset(group.members), (start - run, end - run)
+        )
+    return record
+
+
+def require_recorded_co_row_groups(
+    graph: MetroGraph,
+    planned: Mapping[_EdgeKey, CoRowDiagonalGroup],
+    station_offsets: Mapping[tuple[str, str], float] | None,
+) -> None:
+    """Under validate, raise unless routing's *planned* groups are the recorded
+    ones, member for member and window for window.
+
+    The record holds the groups of the drawn lanes, so a centreline routing (no
+    *station_offsets*) is not held to it, nor is any routing before the plan
+    records.
+    """
+    recorded = graph._co_row_groups
+    if not graph._validate_active or station_offsets is None or recorded is None:
+        return
+    rebuilt = record_co_row_groups(graph, planned)
+    differs = sorted(
+        key
+        for key in rebuilt.keys() | recorded.keys()
+        if key not in rebuilt
+        or key not in recorded
+        or rebuilt[key].members != recorded[key].members
+        or any(
+            abs(a - b) > COORD_TOLERANCE_FINE
+            for a, b in zip(rebuilt[key].window, recorded[key].window, strict=True)
+        )
+    )
+    if differs:
+        raise RuntimeError(
+            f"co-row diagonal groups of {differs} differ from the ones the "
+            "Stage 6.12 window plan recorded"
+        )
+
+
+def _window_routes(
+    graph: MetroGraph,
+    ctx: _RoutingCtx,
+    groups: Mapping[_EdgeKey, CoRowDiagonalGroup],
+) -> list[RoutedPath]:
     """Each within-section edge of a horizontal-flow section, as a centreline.
 
     A member of a co-row diagonal group takes the group's shared window.
     """
-    groups = plan_co_row_diagonal_groups(
-        ctx, feeder_for=lambda edge: _co_row_feeder(edge, ctx, frozenset())
-    )
     routes = []
     for edge in graph.edges:
         src, tgt = graph.edge_endpoints(edge)

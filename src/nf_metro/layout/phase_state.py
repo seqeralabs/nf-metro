@@ -281,6 +281,19 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "reset each pass) as no record"
         ),
     ),
+    "_co_row_groups": PhaseFieldSpec(
+        name="_co_row_groups",
+        writer_stage="6.12",
+        reader_stages=(POST_LAYOUT,),
+        enforcement=FieldEnforcement.FALLBACK,
+        why=(
+            "each co-row diagonal group member's group and window, sealed by "
+            "the Stage 6.12 window plan; routing plans its groups with route "
+            "systems the plan cannot see, and under validate raises when they "
+            "differ from the record, reading None (before the plan, reset each "
+            "pass) as no record"
+        ),
+    ),
     "_row_seat_refs": PhaseFieldSpec(
         name="_row_seat_refs",
         writer_stage="4.8",

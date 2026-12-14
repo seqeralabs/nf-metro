@@ -246,6 +246,29 @@ def _co_row_feeder(
     return None
 
 
+def _rail_section_edges(graph: MetroGraph) -> list[Edge]:
+    """The edges the rail router draws inside a per-section rail panel.
+
+    An edge belongs to a rail section when both endpoints sit in it and at most
+    one of them is a boundary port: a port-to-station leg carries the fan
+    between the section's single gateway and the rails, so the rail router owns
+    it too; a port-to-port leg crosses between sections and stays with the
+    normal router.
+    """
+    edges = []
+    for edge in graph.edges:
+        src, tgt = graph.edge_endpoints(edge)
+        if src.is_port and tgt.is_port:
+            continue
+        if (
+            src.section_id == tgt.section_id
+            and src.section_id is not None
+            and graph.is_rail_section(src.section_id)
+        ):
+            edges.append(edge)
+    return edges
+
+
 def _route_edges(
     graph: MetroGraph,
     curve_radius: float | None,
@@ -359,28 +382,16 @@ def _route_edges_in_context(  # noqa: C901
 
     # Per-section rail mode: route each rail section's own edges with the
     # dedicated rail router (straight rails, no bundling) and let the normal
-    # router handle every other edge.  An edge belongs to a rail section when
-    # both endpoints sit in it and at most one of them is a boundary port: a
-    # port-to-station leg carries the fan between the section's single gateway
-    # and the rails, so the rail router owns it too; a port-to-port leg crosses
-    # between sections and stays with the normal router.
+    # router handle every other edge.
     rail_routes: list[RoutedPath] = []
     rail_internal: set[tuple[str, str, str]] = set()
     if graph.has_rail_sections:
         from nf_metro.layout.routing.rail import route_rail_edges
 
-        rail_edges = []
-        for edge in graph.edges:
-            src, tgt = graph.edge_endpoints(edge)
-            if src.is_port and tgt.is_port:
-                continue
-            if (
-                src.section_id == tgt.section_id
-                and src.section_id is not None
-                and graph.is_rail_section(src.section_id)
-            ):
-                rail_edges.append(edge)
-                rail_internal.add((edge.source, edge.target, edge.line_id))
+        rail_edges = _rail_section_edges(graph)
+        rail_internal = {
+            (edge.source, edge.target, edge.line_id) for edge in rail_edges
+        }
         rail_routes = route_rail_edges(graph, rail_edges, station_offsets)
 
     ctx = _build_routing_context(
@@ -404,6 +415,7 @@ def _route_edges_in_context(  # noqa: C901
         fresh_member_route,
         validate_member_geometry_emission,
     )
+    from nf_metro.layout.window_plan import require_recorded_co_row_groups
 
     reservation_ids_by_member = (
         None
@@ -431,6 +443,9 @@ def _route_edges_in_context(  # noqa: C901
         ctx,
         feeder_for=lambda edge: _co_row_feeder(edge, ctx, rail_internal),
     )
+    # Routing plans the groups again because the route systems that exclude
+    # members are decided only here, from geometry the window plan cannot see.
+    require_recorded_co_row_groups(graph, ctx.co_row_diagonal_groups, station_offsets)
     execution = planning.exit_turns
     member_geometry = planning.member_geometry
     convergence_execution = planning.convergences

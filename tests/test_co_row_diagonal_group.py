@@ -21,6 +21,7 @@ the planned group draws them on one diagonal at their lanes' spacing.
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import math
 import warnings
@@ -31,7 +32,8 @@ import pytest
 
 from nf_metro.api import RenderConfig, prepare_graph, render_graph_result
 from nf_metro.layout.constants import COORD_TOLERANCE
-from nf_metro.layout.routing import core
+from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.routing import compute_station_offsets, core
 from nf_metro.layout.routing.co_row import (
     CoRowDiagonalGroup,
     CoRowFeeder,
@@ -41,6 +43,8 @@ from nf_metro.layout.routing.co_row import (
 )
 from nf_metro.layout.routing.common import segments_properly_cross
 from nf_metro.layout.routing.context import _RoutingCtx
+from nf_metro.layout.window_plan import record_co_row_groups
+from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import Edge, MetroGraph
 from nf_metro.render.plan import RenderPlan
 from nf_metro.themes import resolve_theme
@@ -364,6 +368,65 @@ def test_shared_diagonal_keeps_the_end_spacing_of_its_lanes(
             _distance_to_line(second[1], first[1], first[2])
             >= min(source_gap, target_gap) - COORD_TOLERANCE
         )
+
+
+def _validated_group_witness() -> MetroGraph:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = parse_metro_mermaid(SHARED_DIAGONAL_GROUP.read_text())
+        compute_layout(graph, validate=True)
+    return graph
+
+
+def test_routing_after_the_window_plan_plans_the_recorded_groups(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The groups routing plans once Stage 6.12 has run are the ones the window
+    plan recorded, and each recorded LR window is the one it sealed."""
+    graph = _validated_group_witness()
+    recorded = graph._co_row_groups
+    assert recorded
+    windows = graph._diagonal_windows or {}
+    assert {key: record.window for key, record in recorded.items()} == {
+        key: pytest.approx(windows[key]) for key in recorded
+    }
+    passes: list[dict[tuple[str, str, str], CoRowDiagonalGroup]] = []
+    _inspect_plans(monkeypatch, lambda _ctx, groups: passes.append(groups))
+    core.route_edges(graph, station_offsets=compute_station_offsets(graph))
+    assert passes
+    assert record_co_row_groups(graph, passes[-1]) == recorded
+
+
+def _shift_recorded_windows(graph: MetroGraph) -> None:
+    assert graph._co_row_groups
+    graph._co_row_groups = {
+        key: dataclasses.replace(
+            record, window=(record.window[0] + 10.0, record.window[1] + 10.0)
+        )
+        for key, record in graph._co_row_groups.items()
+    }
+
+
+def _plan_no_groups(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(core, "plan_co_row_diagonal_groups", lambda *_a, **_k: {})
+
+
+@pytest.mark.parametrize(
+    "diverge",
+    [
+        lambda _graph, monkeypatch: _plan_no_groups(monkeypatch),
+        lambda graph, _monkeypatch: _shift_recorded_windows(graph),
+    ],
+    ids=["members", "window"],
+)
+def test_routing_groups_that_differ_from_the_record_raise(
+    monkeypatch: pytest.MonkeyPatch,
+    diverge: Callable[[MetroGraph, pytest.MonkeyPatch], None],
+) -> None:
+    graph = _validated_group_witness()
+    diverge(graph, monkeypatch)
+    with pytest.raises(RuntimeError, match="Stage 6.12 window plan recorded"):
+        core.route_edges(graph, station_offsets=compute_station_offsets(graph))
 
 
 _SOURCE_ROW = 120.0
