@@ -1218,8 +1218,6 @@ def row_seat_refs(graph: MetroGraph, seat: RowSeat) -> dict[str, Any]:
         ]
         half = [p for p in group.anchors if abs(residues[p] - group.pitch / 2.0) <= 1.0]
         if graph._validate_active and len(on_grid) + len(half) != len(group.anchors):
-            from nf_metro.layout.phases.guards import PhaseInvariantError
-
             raise PhaseInvariantError(
                 f"Stage 4.8 seat: a seated port of group {list(key)} sits on "
                 "neither its grid nor a half-grid centreline"

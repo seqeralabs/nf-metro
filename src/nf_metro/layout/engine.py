@@ -167,6 +167,7 @@ from nf_metro.layout.phases.planned_fans import (
     planned_fan_layout_station_ids,
 )
 from nf_metro.layout.phases.ports import (
+    SIDE_ENTRY_STAGE,
     _align_entry_ports,
     _align_exit_ports,
     _align_ports_to_downstream,
@@ -1273,7 +1274,7 @@ def _snap(graph: MetroGraph, phase_id: str) -> None:
     stay signature-free.
     """
     graph._stages_completed.append(phase_id)
-    if "3.2" in graph._stages_completed:
+    if SIDE_ENTRY_STAGE in graph._stages_completed:
         derive_side_entry_ports(graph)
     if JUNCTION_STAGE in graph._stages_completed:
         _position_junctions(graph)
@@ -2159,7 +2160,7 @@ def _finalize_layout(
     # mixed.
     _snap_canvas_y_to_grid(graph, y_spacing, section_y_padding)
     # Stage 4.8a dropped these consumers' content without lowering their box
-    # top; hug it now that no later stage moves their content.
+    # top; refit it after the last Y move.
     if graph._carrier_clearance_shifted:
         refit_tops_after_entry_resnap(
             graph, set(graph._carrier_clearance_shifted), section_y_padding

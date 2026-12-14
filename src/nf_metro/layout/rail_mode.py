@@ -305,13 +305,12 @@ def _fit_box_to_label_extent(
 
     Angled labels are left out: their box growth is decided elsewhere.
     """
-    from nf_metro.layout.labels import LABEL_BBOX_MARGIN, label_text_width
-    from nf_metro.layout.window_plan import grow_box_to_extent
+    from nf_metro.layout.window_plan import grow_box_to_extent, half_reach
 
     if graph.label_angle:
         return
     reach = [
-        (st.x, label_text_width(st.label) / 2 + LABEL_BBOX_MARGIN)
+        (st.x, half_reach(st.label))
         for st in sub.stations.values()
         if st.section_id == section.id
         and not st.is_port

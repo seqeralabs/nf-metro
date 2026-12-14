@@ -1579,7 +1579,10 @@ def _fan_full_bundle_columns(
                 # down keeps the file within the section's existing band.  A
                 # branch with a request loop beside it holds its seated order:
                 # the loop's slot is taken, so its sibling cannot fan into it.
-                found = [_fork_offtrack_side(graph, section, p) for p in participants]
+                below = _off_track_output_below(graph)
+                found = [
+                    _fork_offtrack_side(graph, section, p, below) for p in participants
+                ]
                 sides = [side for side, _ in found]
                 if (sides[0] == -1 or sides[1] == 1) and not looped & set(participants):
                     participants.reverse()
@@ -1803,15 +1806,17 @@ def _in_section_ontrack_predecessors(
 
 
 def _fork_offtrack_side(
-    graph: MetroGraph, section: Section, branch_id: str
+    graph: MetroGraph, section: Section, branch_id: str, below: set[str]
 ) -> tuple[int, str | None]:
     """The off-track output a symmetric fork branch bears, and its unfanned side.
 
     The first in-section off-track target along *branch_id* and its in-section
     continuation chain, with -1 when it would sit on the lift side of a trunk
     producer and +1 when its producer already drops it below (Stage 5.2's rule
-    on the seated rows); ``(0, None)`` when the branch bears none.  Used to
-    orient the symmetric fork so the file stays within the section's band.
+    on the seated rows); ``(0, None)`` when the branch bears none.  *below*
+    is :func:`_off_track_output_below` read before the fork's branches move.
+    Used to orient the symmetric fork so the file stays within the section's
+    band.
     """
     for sid in [branch_id, *_in_section_continuation_chain(graph, section, branch_id)]:
         for e in graph.edges_from(sid):
@@ -1819,7 +1824,7 @@ def _fork_offtrack_side(
             if tgt.off_track and tgt.section_id == section.id:
                 if tgt.id in graph._fork_file_below:
                     return (-1 if graph._fork_file_below[tgt.id] else 1), tgt.id
-                if tgt.id in _off_track_output_below(graph):
+                if tgt.id in below:
                     return 1, tgt.id
                 return (-1 if _off_track_lift_sign(section) < 0 else 1), tgt.id
     return 0, None

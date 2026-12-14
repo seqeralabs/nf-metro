@@ -73,6 +73,16 @@ def _set_port_x(graph: MetroGraph, port_id: str, x: float) -> None:
         port.x = x
 
 
+# Float slack for a coordinate tested against a box edge it was written onto;
+# any coarser tolerance would leave a real overhang ungrown.
+_EDGE_EPS = 1e-6
+
+SIDE_ENTRY_STAGE = "3.2"
+"""The stage that records the levelled side entries; every later close derives them."""
+
+BOXES_FINAL_STAGE = "4.8"
+"""The last stage a side entry's box may grow to keep its port on its edge."""
+
 _PORT_ANCHOR_EDGE = {
     PortSide.LEFT: 0,
     PortSide.TOP: 1,
@@ -257,19 +267,18 @@ def derive_side_entry_ports(graph: MetroGraph) -> None:
                 f"Stage {graph._stages_completed[-1]}: mirrored side entry {pid} "
                 f"left its feeder's trailing level by {delta}"
             )
-    boxes_final = "4.8" in graph._stages_completed[:-1]
+    boxes_final = BOXES_FINAL_STAGE in graph._stages_completed[:-1]
     junction_ids = graph.junction_ids
     for pid, src_id in graph._side_entry_sources.items():
         xy = _resolve_source_xy(graph, src_id, junction_ids)
-        port_st = graph.stations.get(pid)
-        if xy is None or port_st is None:
+        if xy is None:
             continue
         y = xy[1]
         section = graph.sections[graph.ports[pid].section_id]
-        if abs(port_st.y - y) > 1e-9:
+        if abs(graph.stations[pid].y - y) > 1e-9:
             _set_port_y(graph, pid, y)
         lo, hi = section_bbox_span(section, "y")
-        if lo - 1e-6 <= y <= hi + 1e-6:
+        if lo - _EDGE_EPS <= y <= hi + _EDGE_EPS:
             continue
         if boxes_final:
             raise PhaseInvariantError(

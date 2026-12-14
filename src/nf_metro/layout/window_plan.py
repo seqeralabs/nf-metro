@@ -37,6 +37,7 @@ from nf_metro.layout.pass_metrics import (
     graph_radius_context,
 )
 from nf_metro.layout.phases.ports import (
+    _EDGE_EPS,
     _box_edges,
     _set_box_edge,
     carry_ports_with_section_edges,
@@ -57,9 +58,13 @@ from nf_metro.layout.routing.postprocess import (
     _collect_centering_candidates,
     _FanRoom,
 )
-from nf_metro.parser.model import LineSpread, MetroGraph, Section, Station
+from nf_metro.parser.model import Edge, LineSpread, MetroGraph, Section, Station
 
 DiagonalWindows = dict[tuple[str, str, str], tuple[float, float]]
+LabelReach = dict[str, tuple[float, float]]
+
+# A diagonal's centreline: its source, the window's two corners, its target.
+_DIAGONAL_POINTS = 4
 
 
 def place_window_stations(graph: MetroGraph, decided: LanePlan | None) -> None:
@@ -69,16 +74,21 @@ def place_window_stations(graph: MetroGraph, decided: LanePlan | None) -> None:
     *decided* is the lane record this stage seals; the plan reads its lane
     offsets and moves nothing the record reads.
     """
+    labelled = _labelled_stations(graph)
     with reading_decided_lane_plan(graph, decided):
         windows: DiagonalWindows = (
-            {} if graph.line_spread is LineSpread.RAILS else _centre_stations(graph)
+            {}
+            if graph.line_spread is LineSpread.RAILS
+            else _centre_stations(graph, labelled)
         )
-        reach = _record_label_offsets(graph)
+        reach = _record_label_offsets(graph, labelled)
     graph._diagonal_windows = windows
     _grow_to_label_extent(graph, reach)
 
 
-def _centre_stations(graph: MetroGraph) -> DiagonalWindows:
+def _centre_stations(
+    graph: MetroGraph, labelled: list[tuple[Section, Station]]
+) -> DiagonalWindows:
     """Centre the bubble stations and return every diagonal's window."""
     with graph_radius_context(graph):
         ctx = _build_routing_context(
@@ -92,7 +102,7 @@ def _centre_stations(graph: MetroGraph) -> DiagonalWindows:
         fan_room = _FanRoom(
             bubbles.fan_room.upstream,
             bubbles.fan_room.downstream,
-            _label_room(graph, _centred_reach(graph)),
+            _label_room(labelled),
         )
         candidates = _collect_centering_candidates(graph, bubbles)
         moves: dict[str, float] = {}
@@ -100,9 +110,14 @@ def _centre_stations(graph: MetroGraph) -> DiagonalWindows:
         _align_uncentered_siblings(routes, graph, bubbles.original_x, moves, fan_room)
     for sid in sorted(moves):
         graph.stations[sid].x = moves[sid]
+    return _recorded_windows(graph, routes)
+
+
+def _recorded_windows(graph: MetroGraph, routes: list[RoutedPath]) -> DiagonalWindows:
+    """Each diagonal's window as offsets from its source's x."""
     windows: DiagonalWindows = {}
     for rp in routes:
-        if len(rp.points) == 4:
+        if len(rp.points) == _DIAGONAL_POINTS:
             sx = graph.stations[rp.edge.source].x
             windows[(rp.edge.source, rp.edge.target, rp.edge.line_id)] = (
                 rp.points[1][0] - sx,
@@ -116,33 +131,51 @@ def _window_routes(graph: MetroGraph, ctx: _RoutingCtx) -> list[RoutedPath]:
     routes = []
     for edge in graph.edges:
         src, tgt = graph.edge_endpoints(edge)
-        if src.section_id is None or src.section_id != tgt.section_id:
-            continue
-        sec = graph.sections.get(src.section_id)
-        if (
-            sec is None
-            or lanes_run_along_x(sec.direction or "LR")
-            or graph.is_rail_section(sec.id)
-            or (src.is_port and tgt.is_port)
-            or is_inter_section_edge(edge, src, tgt, ctx)
-        ):
-            continue
-        if abs(src.y - tgt.y) < COORD_TOLERANCE_FINE:
-            pts = [(src.x, src.y), (tgt.x, tgt.y)]
-        else:
-            window = _diagonal_window(edge, src, tgt, ctx)
-            pts = diagonal_centreline(
-                _diagonal_direction(src, ctx),
-                (src.x, src.y),
-                (tgt.x, tgt.y),
-                window.start,
-                window.end,
+        if _is_window_edge(graph, edge, src, tgt, ctx):
+            routes.append(
+                RoutedPath(
+                    edge=edge,
+                    line_id=edge.line_id,
+                    points=_edge_points(edge, src, tgt, ctx),
+                )
             )
-        routes.append(RoutedPath(edge=edge, line_id=edge.line_id, points=pts))
     return routes
 
 
-def _labelled_stations(graph: MetroGraph) -> list[Station]:
+def _is_window_edge(
+    graph: MetroGraph, edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
+) -> bool:
+    """Whether *edge* runs inside one non-rail horizontal-flow section and is
+    not a port-to-port or inter-section edge."""
+    if src.section_id is None or src.section_id != tgt.section_id:
+        return False
+    sec = graph.sections.get(src.section_id)
+    return not (
+        sec is None
+        or lanes_run_along_x(sec.direction or "LR")
+        or graph.is_rail_section(sec.id)
+        or (src.is_port and tgt.is_port)
+        or is_inter_section_edge(edge, src, tgt, ctx)
+    )
+
+
+def _edge_points(
+    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
+) -> list[tuple[float, float]]:
+    """*edge*'s centreline: a flat run, or a diagonal through its own window."""
+    if abs(src.y - tgt.y) < COORD_TOLERANCE_FINE:
+        return [(src.x, src.y), (tgt.x, tgt.y)]
+    window = _diagonal_window(edge, src, tgt, ctx)
+    return diagonal_centreline(
+        _diagonal_direction(src, ctx),
+        (src.x, src.y),
+        (tgt.x, tgt.y),
+        window.start,
+        window.end,
+    )
+
+
+def _labelled_stations(graph: MetroGraph) -> list[tuple[Section, Station]]:
     """The stations whose labels a horizontal-flow box holds.
 
     Angled labels and vertical-flow boxes are left out: their label growth is
@@ -158,14 +191,16 @@ def _labelled_stations(graph: MetroGraph) -> list[Station]:
         if not rails and graph.is_rail_section(sec.id):
             continue
         for sid in sec.station_ids:
-            st = graph.stations.get(sid)
-            if st is None or st.is_port or st.is_hidden or not st.label.strip():
+            st = graph.stations[sid]
+            if st.is_port or st.is_hidden or not st.label.strip():
                 continue
-            stations.append(st)
+            stations.append((sec, st))
     return stations
 
 
-def _record_label_offsets(graph: MetroGraph) -> dict[str, tuple[float, float]]:
+def _record_label_offsets(
+    graph: MetroGraph, labelled: list[tuple[Section, Station]]
+) -> LabelReach:
     """Record each held label's x offset from its station; return its reach.
 
     The reach is how far the label, with its box margin, extends behind and
@@ -175,38 +210,33 @@ def _record_label_offsets(graph: MetroGraph) -> dict[str, tuple[float, float]]:
     label_x = route_free_label_xs(graph, offsets, _icon_label_obstacles(graph, offsets))
     graph.label_offsets = {}
     reach = {}
-    for st in _labelled_stations(graph):
+    for _, st in labelled:
         lx, text = label_x.get(st.id, (st.x, st.label))
         graph.label_offsets[st.id] = lx - st.x
-        half = _half_reach(text)
-        reach[st.id] = (half - (lx - st.x), half + (lx - st.x))
+        reach[st.id] = _reach(text, lx - st.x)
     return reach
 
 
-def _half_reach(text: str) -> float:
+def half_reach(text: str) -> float:
     """A label's half-width with its box margin."""
     return label_text_width(text) / 2 + LABEL_BBOX_MARGIN
 
 
-def _centred_reach(graph: MetroGraph) -> dict[str, tuple[float, float]]:
-    """Each held label's reach either side of its station before the label
-    pass nudges it."""
-    return {
-        st.id: (_half_reach(st.label), _half_reach(st.label))
-        for st in _labelled_stations(graph)
-    }
+def _reach(text: str, shift: float = 0.0) -> tuple[float, float]:
+    """How far a label shifted *shift* along its row reaches behind and ahead
+    of its station."""
+    half = half_reach(text)
+    return half - shift, half + shift
 
 
-def _label_room(
-    graph: MetroGraph, reach: Mapping[str, tuple[float, float]]
-) -> dict[str, tuple[float, float]]:
-    """The x range where each station's label fits its box, widened to take in
-    the station's own x."""
+def _label_room(labelled: list[tuple[Section, Station]]) -> LabelReach:
+    """The x range where each station's centred label fits its box, widened to
+    take in the station's own x."""
     room = {}
-    for sid, (behind, ahead) in reach.items():
-        st = graph.stations[sid]
-        lo, hi = section_bbox_span(graph.sections[st.section_id or ""], "x")
-        room[sid] = (min(lo + behind, st.x), max(hi - ahead, st.x))
+    for sec, st in labelled:
+        behind, ahead = _reach(st.label)
+        lo, hi = section_bbox_span(sec, "x")
+        room[st.id] = (min(lo + behind, st.x), max(hi - ahead, st.x))
     return room
 
 
@@ -230,8 +260,8 @@ def _grow_to_label_extent(
         lo = min(graph.stations[sid].x - reach[sid][0] for sid in members)
         hi = max(graph.stations[sid].x + reach[sid][1] for sid in members)
         edge_lo, edge_hi = section_bbox_span(sec, "x")
-        if lo >= edge_lo - 1e-6 and hi <= edge_hi + 1e-6:
+        if lo >= edge_lo - _EDGE_EPS and hi <= edge_hi + _EDGE_EPS:
             continue
-        before = {s.id: _box_edges(s) for s in graph.sections.values()}
+        before = {sec.id: _box_edges(sec)}
         grow_box_to_extent(sec, lo, hi)
         carry_ports_with_section_edges(graph, before)

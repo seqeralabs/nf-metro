@@ -1066,7 +1066,7 @@ def _shared_anchor_runway_runs(
     edge under test that is an exit or ends a diagonal whose window Stage 6.12
     sealed, because an exit's coordinate is where the inter-section route
     leaves and the clearances downstream of it are measured from there, and a
-    sealed window is measured from its port -- a cosmetic levelling must not
+    sealed window is measured from its port, so a cosmetic levelling must not
     move either.
     """
     runs: list[list[Section]] = []

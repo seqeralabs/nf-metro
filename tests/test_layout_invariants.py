@@ -8510,7 +8510,7 @@ def test_section_bbox_has_top_padding(fixture):
     Y, so the invariant is ``bbox_top <= min(station.y) -
     section_y_padding``.
 
-    Fan-redistribution passes (Stages 4.9, the 4.8 close centring and 6.7) lift a
+    Fan-redistribution passes (Stage 4.9 and the 4.8 close centring) lift a
     branch station above the trunk after the section bbox was sized for
     the pre-fan content extent.  Without a top-padding restore the
     topmost marker sits ~10px from the bbox top while the bottom keeps

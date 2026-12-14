@@ -208,10 +208,9 @@ DAG (align/snap entry/exit ports, inter-section port-pair snap), the row trunk
 alignment (4.8), grid snapping, the inter-row cascade (6.13/6.14 phase 2) and
 uniform canvas/row translation.
 
-The **content-placement** phases - fan-out redistribution (4.9), band-fill
+The **content-placement** phases, fan-out redistribution (4.9), band-fill
 (6.1, 6.2), the 2-branch symfan half-grid (6.3) and loop-side recenter
-(6.12) -
-position content *around* the resolved anchors and must never move one. Each
+(6.12), position content *around* the resolved anchors and must never move one. Each
 runs through the `_run_placement` wrapper in `_compute_section_layout`, which
 under `validate=True` calls `_guard_anchors_frozen_during_placement` to assert
 that no port's `(x, y)` changed across the phase. The snapshot
@@ -1061,9 +1060,9 @@ in pipeline order.
 - **Purity**: semantic plans read a centreline frozen immediately after
   structural settlement; legacy fans centre on the frozen port anchor. Neither
   path depends on a governed station's live Y (#491).
-- **Lifecycle:** transient - the planned fans are applied once per pass,
-  here; the legacy siblings may still be moved by the vertical settling of
-  Stages 6.1 to 6.4 and the Stage 6.12 movers.
+- **Lifecycle:** transient. The planned fans are applied once per pass,
+  here; the legacy siblings are moved by the vertical settling of Stages 6.1
+  to 6.4 and the Stage 6.12 movers.
 
 ### Stage 5.1: position junctions
 
