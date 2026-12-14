@@ -616,13 +616,78 @@ def _loop_leg_is_fan_branch(graph: MetroGraph, helper_id: str, end: Station) -> 
     return abs(off_row) > COORD_TOLERANCE and seat.slots * off_row > 0
 
 
+def _loop_overhang(
+    graph: MetroGraph, helper_id: str, line_id: str, diagonal_run: float
+) -> float:
+    """How far a bypass loop's flat runs past its outermost helpers, each side.
+
+    A V-side flat of a curve radius plus half a station flat, so the helpers
+    sit centred on the loop's flat.  Where the loop rides its end's row through
+    the marker of a station serving *line_id* before reaching that end, the
+    leg's diagonal must turn a station flat short of that marker, which caps
+    the overhang on that side; the loop takes the smaller cap on both sides so
+    its flat stays centred over the stations it skips.
+    """
+    flat_half = active_curve_radius() + min_station_flat_length() / 2
+
+    def chain_end(step_from_target: bool) -> tuple[Station, Station | None]:
+        vid = helper_id
+        while True:
+            nxt = None
+            for e in graph.edges_from(vid) if step_from_target else graph.edges_to(vid):
+                far = e.target if step_from_target else e.source
+                if e.line_id == line_id:
+                    nxt = far
+                    break
+            if nxt is None:
+                return graph.stations[vid], None
+            far_st = graph.stations[nxt]
+            if not (far_st.is_hidden and is_bypass_v(nxt)):
+                return graph.stations[vid], far_st
+            vid = nxt
+
+    overhang = flat_half
+    for forward in (False, True):
+        helper, end = chain_end(forward)
+        if end is None or end.section_id is None or end.section_id != helper.section_id:
+            continue
+        sign = 1.0 if end.x > helper.x else -1.0
+        threaded = [
+            st.x
+            for sid in graph.sections[end.section_id].station_ids
+            if not (st := graph.stations[sid]).is_port
+            and not st.is_hidden
+            and abs(st.y - end.y) < COORD_TOLERANCE_FINE
+            and line_id in graph.station_lines(sid)
+            and 0 < sign * (st.x - helper.x)
+            and sign * (end.x - st.x) > COORD_TOLERANCE
+        ]
+        if threaded:
+            nearest = min(threaded, key=lambda x: abs(x - helper.x))
+            room = abs(nearest - helper.x) - flat_half - diagonal_run
+            overhang = min(overhang, room)
+    return max(overhang, min_straight_edge())
+
+
 def _route_diagonal(
     edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
 ) -> RoutedPath:
-    """Route with horizontal runs and a 45-degree diagonal transition."""
+    """Route with horizontal runs and a 45-degree diagonal transition.
+
+    Once the Stage 6.12 window plan has run, the diagonal takes the window it
+    sealed, and a diagonal it did not seal is an error.
+    """
     key = (edge.source, edge.target, edge.line_id)
     group = ctx.co_row_diagonal_groups.get(key)
-    if group is not None:
+    windows = ctx.graph._diagonal_windows
+    if windows is not None:
+        sealed = windows.get(key)
+        if sealed is None:
+            raise RuntimeError(
+                f"diagonal {key} has no window from the Stage 6.12 window plan"
+            )
+        diag_start_x, diag_end_x = src.x + sealed[0], src.x + sealed[1]
+    elif group is not None:
         diag_start_x, diag_end_x = group.window_for(key)
     else:
         window = _diagonal_window(edge, src, tgt, ctx)
@@ -747,7 +812,6 @@ def _diagonal_window(
     # Bypass-V edges: bias the diagonal toward V on both halves with
     # equal V-side flat reservations so V sits at the centre of the
     # straight segment of the bypass loop.
-    v_flat_half = active_curve_radius() + min_station_flat_length() / 2
     diagonal_run = ctx.diagonal_run
 
     # A request loop's leg whose far end stands off the loop's lane-anchor row
@@ -766,13 +830,13 @@ def _diagonal_window(
     if tgt_is_bypass_v:
         is_fork_flag = False
         is_join_flag = True
-        tgt_min = v_flat_half
+        tgt_min = _loop_overhang(ctx.graph, edge.target, edge.line_id, diagonal_run)
         if src_min + tgt_min + diagonal_run > abs(dx):
             tgt_min = min_straight_edge()
     elif src_is_bypass_v:
         is_fork_flag = True
         is_join_flag = False
-        src_min = v_flat_half
+        src_min = _loop_overhang(ctx.graph, edge.source, edge.line_id, diagonal_run)
         if src_min + tgt_min + diagonal_run > abs(dx):
             src_min = min_straight_edge()
 

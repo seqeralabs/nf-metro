@@ -75,13 +75,6 @@
       {
         "rule": "route-postpass",
         "site": "routing/core.py:_route_edges_in_context",
-        "callee": "_center_bubble_stations",
-        "removed_by": "7rp-2",
-        "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
-      },
-      {
-        "rule": "route-postpass",
-        "site": "routing/core.py:_route_edges_in_context",
         "callee": "_clear_bypass_v_label_strikes",
         "removed_by": "B3",
         "replacement": "the plan states the route's coordinate; emission seats it there and no pass rewrites it afterwards"
@@ -449,12 +442,6 @@
         "replacement": "state which corner orders hold as one decision from the problem's inputs; no tier that gives orders way in turn"
       },
       {
-        "site": "routing/core.py:_settle_station_moves",
-        "shape": "routing moves placement after emission",
-        "removed_by": "7rp-2",
-        "replacement": "seat bubble-centred markers at placement from the plan; routing returns routes and moves no station"
-      },
-      {
         "site": "render/svg.py:_RouteObservationInputs.restore",
         "shape": "replay: writes a routing pass's captured station, box and offset inputs back onto the graph so another observation routes them again",
         "removed_by": "7rp-8 (the compiling observation becomes the drawn pass)",
@@ -482,7 +469,6 @@
     "pinned_later_passes": [
       "_align_merge_fed_confluence_to_band",
       "_bundle_divergent_distinct_traverses",
-      "_center_bubble_stations",
       "_clear_bypass_v_label_strikes",
       "_clear_merge_trunk_opposite_arm",
       "_coincide_fanout_opening_descents",
@@ -595,13 +581,6 @@
         "replacement": "translate once, after the last placement; no second canvas shift"
       },
       {
-        "rule": "rerun",
-        "site": "engine.py:_place_pass_c_content",
-        "callee": "_reanchor_off_track_to_consumer",
-        "removed_by": "#2171",
-        "replacement": "off-track stations seat on their consumer in the one placement (#1024); no second reanchor"
-      },
-      {
         "rule": "lookahead-copy",
         "site": "engine.py:_settle_row_pitch_against_reflow",
         "callee": "_relay",
@@ -651,11 +630,27 @@
         "replacement": "read lane offsets and routes from the plan-time record; do not run compute_station_offsets or route_edges mid-layout"
       },
       {
+        "rule": "rerun",
+        "site": "phases/fan_bundles.py:_centre_full_bundle_columns",
+        "callee": "_carry_continuation_tracks",
+        "removed_by": "B3",
+        "replacement": "each continuation track is carried once, in the Stage 4.8 close, from the stations the close placed; no helper carries it again",
+        "note": "#2094 comment 7696585341: code on main the guard could not see until the cross-function rerun rule"
+      },
+      {
         "rule": "later-pass-read",
         "site": "phases/off_track.py:_line_crossed_file_icon_sinks",
         "callee": "route_edges",
         "removed_by": "#2171",
         "replacement": "read lane offsets and routes from the plan-time record; do not run compute_station_offsets or route_edges mid-layout"
+      },
+      {
+        "rule": "rerun",
+        "site": "phases/ports.py:_align_exit_ports",
+        "callee": "_top_align_row_sections",
+        "removed_by": "B3",
+        "replacement": "row tops are aligned once, after the last mover of a row's box tops; no exit alignment re-aligns them",
+        "note": "#2094 comment 7696585341: code on main the guard could not see until the cross-function rerun rule"
       },
       {
         "rule": "later-pass-read",

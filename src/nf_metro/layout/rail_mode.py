@@ -298,6 +298,31 @@ def _connector_gap(
     return band - SECTION_HEADER_PROTRUSION
 
 
+def _fit_box_to_label_extent(
+    graph: MetroGraph, section: Section, sub: MetroGraph
+) -> None:
+    """Widen the rail panel's box to the centred labels of the stations it lays.
+
+    Angled labels are left out: their box growth is decided elsewhere.
+    """
+    from nf_metro.layout.window_plan import grow_box_to_extent, half_reach
+
+    if graph.label_angle:
+        return
+    reach = [
+        (st.x, half_reach(st.label))
+        for st in sub.stations.values()
+        if st.section_id == section.id
+        and not st.is_port
+        and not st.is_hidden
+        and st.label.strip()
+    ]
+    if reach:
+        grow_box_to_extent(
+            section, min(x - k for x, k in reach), max(x + k for x, k in reach)
+        )
+
+
 def lay_section_rails(
     graph: MetroGraph,
     section: Section,
@@ -334,6 +359,7 @@ def lay_section_rails(
         y_spacing=y_spacing,
         first_column_x=0.0,
     )
+    _fit_box_to_label_extent(graph, section, sub)
     graph._rail_lay[section.id] = measure_rail_lay(
         section, sub.stations, sub._rail_y[section.id], {}
     )

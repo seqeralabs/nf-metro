@@ -266,7 +266,8 @@ Validation reads lanes and routes only from the stage-6.12 checkpoint on.
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from heapq import heapify, heappop, heappush
@@ -3794,16 +3795,34 @@ def start_layout(graph: MetroGraph) -> None:
     graph._lane_plan = None
 
 
-def seal_lane_plan(graph: MetroGraph) -> None:
-    """Decide the layout's record from its placement: at the close of
+def decide_lane_plan(graph: MetroGraph) -> LanePlan | None:
+    """The layout's record, decided from its placement at :data:`LANE_PLAN_STAGE`
+    (``None`` in a rail-laid layout, which keeps no record)."""
+    return None if graph.line_spread is LineSpread.RAILS else build_lane_plan(graph)
+
+
+@contextmanager
+def reading_decided_lane_plan(
+    graph: MetroGraph, decided: LanePlan | None
+) -> Iterator[None]:
+    """Expose *decided* to the stage's window plan, which reads its lane offsets
+    before the seal; the record is unreadable again on exit until it is sealed."""
+    graph._lane_plan = decided
+    try:
+        yield
+    finally:
+        graph._lane_plan = None
+
+
+def seal_lane_plan(graph: MetroGraph, decided: LanePlan | None) -> None:
+    """Seal *decided* as the layout's record: at the close of
     :data:`LANE_PLAN_STAGE`, or once a sectionless layout is placed."""
     if graph.sections and graph._stages_completed[-1:] != [LANE_PLAN_STAGE]:
         raise RuntimeError(
             f"the lane plan is decided at the close of stage {LANE_PLAN_STAGE}, "
             f"not after {graph._stages_completed[-1:]}"
         )
-    if graph.line_spread is not LineSpread.RAILS:
-        graph._lane_plan = build_lane_plan(graph)
+    graph._lane_plan = decided
 
 
 def lane_plan_of(graph: MetroGraph) -> LanePlan:

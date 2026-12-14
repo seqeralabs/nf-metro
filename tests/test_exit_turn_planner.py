@@ -63,7 +63,6 @@ from nf_metro.layout.routing.exit_turns import (
     validate_exit_turn_plans,
 )
 from nf_metro.layout.routing.invariants import check_planned_fan_landing_radius
-from nf_metro.layout.routing.postprocess import _build_bubble_ctx
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
 from nf_metro.render.plan import freeze_render_value
@@ -1294,9 +1293,6 @@ graph LR
         RouteFamilyId.SAME_Y_STRAIGHT
     }
     assert all(assignment.axis_id is None for assignment in plan.assignments)
-    assert (
-        _build_bubble_ctx(observation.routes, graph).planned_geometry_stations == set()
-    )
     build_route_plan_query(observation.plan)
     validate_exit_turn_plans(graph, observation.routes, observation.plan, offsets)
 

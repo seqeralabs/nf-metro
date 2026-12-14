@@ -76,6 +76,9 @@ def _inject_coincident_stations(graph: MetroGraph) -> tuple[str, str]:
     movable = [s for s in graph.stations.values() if not s.is_port]
     anchor, victim = movable[0], movable[1]
     victim.x, victim.y = anchor.x, anchor.y
+    # A hand-moved station is outside the Stage 6.12 window record, so routing
+    # places every diagonal window itself.
+    graph._diagonal_windows = None
     return anchor.id, victim.id
 
 

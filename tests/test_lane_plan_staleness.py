@@ -4,7 +4,7 @@ The record is decided at the close of stage 6.12 (``LANE_PLAN_STAGE``) from the
 placement it reads.  The box sizers after it (Stages 6.12a to 6.12c) grow boxes
 and translate whole grid columns, which moves no record input relative to
 another: rebuilding the record after each of them gives the decided record on
-every curated map.  Row stacking (Stages 6.13 to 6.16) moves positions the
+every curated map.  Row stacking (Stages 6.13 to 6.15) moves positions the
 record read on the maps ``STALE_ROWS_PATH`` lists, each with the first stage whose
 placement plans a different record.  Each rows file names the work that owns
 its rows; the lists only shrink.
@@ -45,7 +45,7 @@ from nf_metro.parser.model import MetroGraph
 WITNESSES = sorted((ROOT / "tests" / "data" / "lane_plan_witnesses").glob("*.mmd"))
 STALE_ROWS_PATH = ROOT / "tests" / "data" / "lane_plan_stale_rows.json"
 BOX_SIZERS = ("6.12a", "6.12b", "6.12c")
-ROW_STACKING = ("6.13", "6.15a", "6.16")
+ROW_STACKING = ("6.13", "6.15a", "6.15")
 _DECIDED = CANONICAL_STAGE_ORDER.index(LANE_PLAN_STAGE)
 _MOVED = 0.01
 

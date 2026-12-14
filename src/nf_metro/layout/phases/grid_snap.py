@@ -13,26 +13,36 @@ from nf_metro.layout.constants import (
 )
 from nf_metro.layout.geometry import lanes_run_along_y
 from nf_metro.layout.phase_state import require_phase_field
-from nf_metro.layout.phases._common import flow_axis_port_ids
+from nf_metro.layout.phases._common import (
+    flow_axis_port_ids,
+    grow_section_bbox_min_edge,
+)
 from nf_metro.layout.phases.canvas import _canvas_top_preserved, translate_graph
 from nf_metro.layout.phases.fan_bundles import (
+    _branches_reconverge,
     _centreline_trunk_followers,
     _convergence_source_ys,
     _divergence_midpoint_targets,
     _entry_fan_centre_ports,
     _evenly_spaced_ys,
     _fan_reconvergence_joins,
+    _in_section_ontrack_successors,
+    _reachable_in_section,
     _station_rooted_fans,
     _symmetric_reconvergence_joins,
+    symfan_close_port_ids,
 )
+from nf_metro.layout.phases.guards import PhaseInvariantError
 from nf_metro.layout.phases.junctions import junction_anchor_port
 from nf_metro.layout.phases.planned_fans import (
+    _planned_fans,
     planned_fan_centreline_port_ids,
     planned_fan_layout_station_ids,
+    planned_fan_port_ids,
 )
 from nf_metro.layout.phases.ports import _set_port_y
 from nf_metro.layout.section_placement import _find_downstream_bundle_y
-from nf_metro.parser.model import MetroGraph, PortSide
+from nf_metro.parser.model import MetroGraph, PortSide, Section
 
 
 def _snap_all_y_to_grid(graph: MetroGraph, y_spacing: float) -> None:
@@ -115,11 +125,11 @@ def _snap_all_y_to_grid(graph: MetroGraph, y_spacing: float) -> None:
     hold = graph._row_seat_refs["hold"]
     refs = graph._row_seat_refs["refs"]
 
+    fan_fixed = _decided_fan_ids(graph)
+
     def may_write(station_id: str) -> bool:
-        return (
-            station_id not in graph.ports
-            or station_id in hold
-            or _x_lane_section_port(graph, station_id)
+        return station_id not in fan_fixed and (
+            station_id not in graph.ports or station_id in hold
         )
 
     groups = _snap_groups(graph, y_spacing)
@@ -132,6 +142,7 @@ def _snap_all_y_to_grid(graph: MetroGraph, y_spacing: float) -> None:
             held_exits,
             may_write,
             refs.get(tuple(sorted(sec_ids))),
+            fan_fixed,
         )
 
     section_pitch = {sec_id: pitch for sec_ids, pitch in groups for sec_id in sec_ids}
@@ -144,11 +155,19 @@ def _snap_all_y_to_grid(graph: MetroGraph, y_spacing: float) -> None:
             _set_port_y(graph, pid, anchor)
 
 
-def _x_lane_section_port(graph: MetroGraph, station_id: str) -> bool:
-    """True when *station_id* is a port of a section whose lanes run along X."""
-    port = graph.ports.get(station_id)
-    section = graph.sections.get(port.section_id) if port is not None else None
-    return section is not None and not lanes_run_along_y(section.direction)
+def _decided_fan_ids(graph: MetroGraph) -> frozenset[str]:
+    """The stations and ports whose Y a planned fan decides, which Stage 6.4
+    leaves alone: each fan's layout stations and centreline ports, and the
+    centreline anchor of each framed fan that lays out stations."""
+    ids = planned_fan_layout_station_ids(graph) | planned_fan_centreline_port_ids(graph)
+    for plan in _planned_fans(graph):
+        if (
+            plan.frame is not None
+            and plan.centreline_anchor is not None
+            and plan.layout_station_ids
+        ):
+            ids.add(plan.centreline_anchor.station_id)
+    return frozenset(ids)
 
 
 def _snap_groups(graph: MetroGraph, y_spacing: float) -> list[tuple[list[str], float]]:
@@ -392,14 +411,16 @@ def _snap_group_to_grid(
     convergence_sources: dict[str, list[str]],
     held_exits: frozenset[str],
     may_write: Callable[[str], bool],
-    origin_ref: str | None,
+    origin_ref: tuple[str, float] | None,
+    fan_fixed: frozenset[str],
 ) -> None:
     """Snap one row-group's stations, and the ports it may write, to its grid.
 
-    The grid origin is the Y of *origin_ref*, the group's seated port, when the
-    Stage 4.8 seat recorded one; otherwise the group's own vote.  Ports in
-    *held_exits*, and ports *may_write* refuses, count toward tie-breaking but
-    keep their Y.
+    The grid origin is read from *origin_ref*, the group's seated port and its
+    residue off the grid, when the Stage 4.8 seat recorded one; otherwise it is
+    the group's own vote.  Ports in *held_exits*, and ports *may_write*
+    refuses, count toward tie-breaking but keep their Y.  Stations and ports in
+    *fan_fixed* keep the Y their fan plan decided.
     """
     half = pitch / 2.0
     origin_info = _group_grid_origin(graph, sec_ids, pitch)
@@ -407,7 +428,8 @@ def _snap_group_to_grid(
         return
     origin_r, per_section_ports = origin_info
     if origin_ref is not None:
-        origin_r = round(graph.stations[origin_ref].y % pitch, 3)
+        ref_id, residue = origin_ref
+        origin_r = round((graph.stations[ref_id].y - residue) % pitch, 3)
     candidates = _snap_candidates(graph, per_section_ports, convergence_sources)
     group_ids = {
         sid
@@ -427,6 +449,8 @@ def _snap_group_to_grid(
 
     for sid, is_port in candidates:
         st = graph.stations[sid]
+        if sid in fan_fixed:
+            continue
         target = _slot_snap(st.y, origin_r, pitch, half, tie_directions.get(sid, _UP))
         if is_port:
             if sid not in held_exits and may_write(sid):
@@ -950,17 +974,41 @@ def _seat_row_anchors(
     of a carrier-owned exit (*carriers*) on its old Y, and the column the
     close's centring fanned about it (*centred*).  A convergence port whose
     sources all seat in the group takes their midpoint instead, and is
-    recorded half-grid when that midpoint is off the grid.  The
-    divergence-restore group (:func:`_divergence_restore_ports`) is left to
-    Stage 6.4.
+    recorded half-grid when that midpoint is off the grid.
+
+    The divergence-restore group's ports (:func:`_divergence_restore_ports`)
+    are seated with their fork hub on its targets' midpoint when every target
+    is an on-track station of the group, and a horizontal-flow one left over
+    takes its nearest slot; the rest are returned as the hold, Stage 6.4's to
+    round.  The ports the close's symmetric-fork steps place
+    (:func:`symfan_close_port_ids`) are left to those steps.  Fails closed if
+    one of those is also a divergence-restore port, or if leaving them out
+    leaves a voted group with no anchor.
     """
     hold = _divergence_restore_ports(graph)
+    left_to_symfan = symfan_close_port_ids(graph)
+    if hold & left_to_symfan:
+        raise PhaseInvariantError(
+            "Stage 4.8 seat: divergence-restore ports "
+            f"{sorted(hold & left_to_symfan)} are also placed by the close's "
+            "symmetric-fork steps"
+        )
+    seat_convergences = _centreline_convergences(graph, skip_rail=True)
+    div_targets, div_followers = _divergence_restore_sets(graph, seat_convergences)
     convergence_ports = set(_convergence_source_ys(graph)) | set(
         _entry_fan_centre_ports(graph)
     )
     planned_ids = planned_fan_layout_station_ids(graph)
     planned_centreline_ports = planned_fan_centreline_port_ids(graph)
+    planned_anchor_ids = sorted(
+        plan.centreline_anchor.station_id
+        for plan in graph.fan_plans
+        if plan.owns_geometry
+        and plan.centreline_anchor is not None
+        and plan.centreline_anchor.station_id in plan.layout_station_ids
+    )
     seated_half_grid: set[str] = set()
+    all_seated_hold: set[str] = set()
     groups: list[SeatedRowGroup] = []
     for sec_ids, pitch in _snap_groups(graph, y_spacing):
         vote = _grid_origin_vote(graph, sec_ids, pitch, planned_ids | seated_half_grid)
@@ -968,7 +1016,8 @@ def _seat_row_anchors(
             continue
         origin = vote[0]
         half = pitch / 2.0
-        candidates = _seat_anchor_ports(graph, sec_ids)
+        seatable = _seat_anchor_ports(graph, sec_ids)
+        candidates = [p for p in seatable if p not in left_to_symfan]
 
         def rides_centred_column(port_id: str) -> bool:
             unit = centred.get(graph.ports[port_id].section_id)
@@ -983,6 +1032,12 @@ def _seat_row_anchors(
             if (pid not in convergence_ports or rides_centred_column(pid))
             and pid not in hold
         ]
+        if not anchors and len(candidates) < len(seatable):
+            raise PhaseInvariantError(
+                f"Stage 4.8 seat: group {sec_ids} has no anchor once the "
+                "symmetric-fork steps' ports "
+                f"{sorted(set(seatable) - set(candidates))} are left out"
+            )
         sections = [graph.sections[s] for s in sec_ids if s in graph.sections]
         group_ids = {
             sid for sec in sections for sid in sec.station_ids if sid in graph.stations
@@ -1021,7 +1076,12 @@ def _seat_row_anchors(
             convergences.setdefault(pid, target_ids)
         for pid in planned_centreline_ports:
             convergences.pop(pid, None)
-        for pid in candidates:
+        group_fan_anchors = [
+            sid
+            for sid in planned_anchor_ids
+            if sid in group_ids and not graph.stations[sid].is_port
+        ]
+        for pid in candidates + group_fan_anchors:
             if pid not in convergences or pid in anchors or pid in hold:
                 continue
             sources = convergences[pid]
@@ -1045,33 +1105,125 @@ def _seat_row_anchors(
             _set_port_y(graph, pid, midpoint)
             if _off_grid_line(midpoint, min(source_ys), pitch):
                 seated_half_grid.add(pid)
+        seated_hold = _seat_divergence_restore_group(
+            graph,
+            hold,
+            group_ids,
+            (div_targets, div_followers),
+            graph.half_grid_station_ids
+            | graph.symfan_trunk_station_ids
+            | set(seat_convergences)
+            | seated_half_grid,
+            (origin, pitch),
+            tie_directions,
+            seated_half_grid,
+        )
+        all_seated_hold.update(seated_hold)
         groups.append(SeatedRowGroup(tuple(sec_ids), tuple(anchors), pitch, origin))
     graph.half_grid_station_ids |= seated_half_grid
-    return RowSeat(tuple(groups), hold)
+    return RowSeat(tuple(groups), frozenset(hold - all_seated_hold))
+
+
+def _seat_divergence_restore_group(
+    graph: MetroGraph,
+    hold: frozenset[str],
+    group_ids: set[str],
+    restore_sets: tuple[dict[str, list[str]], dict[str, list[str]]],
+    unsnapped: set[str],
+    grid: tuple[float, float],
+    tie_directions: Mapping[str, int],
+    seated_half_grid: set[str],
+) -> set[str]:
+    """Seat the divergence-restore ports (*hold*) of the group (*group_ids*);
+    return those seated.
+
+    A fork hub whose targets are all on-track stations of the group snaps the
+    targets not in *unsnapped* to the grid and, when they are evenly spaced,
+    puts the hub and its followers on their midpoint, half-grid when that is
+    off the grid.  A horizontal-flow port of *hold* left over takes its nearest
+    slot.
+    """
+    targets, followers = restore_sets
+    origin, pitch = grid
+    half = pitch / 2.0
+    seated: set[str] = set()
+    for hub_id in sorted(targets):
+        members = [hub_id, *followers.get(hub_id, ())]
+        if not any(m in hold and m in group_ids for m in members):
+            continue
+        tgt_ids = [t for t in targets[hub_id] if t in graph.stations]
+        if not all(
+            t in group_ids
+            and not graph.stations[t].is_port
+            and not graph.stations[t].off_track
+            for t in tgt_ids
+        ):
+            continue
+        for t in tgt_ids:
+            if t not in unsnapped:
+                st = graph.stations[t]
+                st.y = _slot_snap(st.y, origin, pitch, half, tie_directions.get(t, _UP))
+        tgt_ys = [graph.stations[t].y for t in tgt_ids]
+        new_tgt_ys = _evenly_spaced_ys(tgt_ys)
+        if new_tgt_ys is None:
+            continue
+        midpoint = (min(tgt_ys) + max(tgt_ys)) / 2.0
+        local_pitch = new_tgt_ys[1] - new_tgt_ys[0]
+        residue = (midpoint - new_tgt_ys[0]) % local_pitch
+        off = min(residue, local_pitch - residue) > 1.0
+        for sid in members:
+            if sid not in graph.stations or graph.station_is_rail(sid):
+                continue
+            _set_port_y(graph, sid, midpoint)
+            if off:
+                seated_half_grid.add(sid)
+            if sid in hold:
+                seated.add(sid)
+    for pid in sorted(hold & group_ids - seated):
+        if pid not in graph.ports or not lanes_run_along_y(
+            graph.sections[graph.ports[pid].section_id].direction
+        ):
+            continue
+        y = graph.stations[pid].y
+        _set_port_y(
+            graph, pid, _slot_snap(y, origin, pitch, half, tie_directions.get(pid, _UP))
+        )
+        seated.add(pid)
+    return seated
 
 
 def row_seat_refs(graph: MetroGraph, seat: RowSeat) -> dict[str, Any]:
     """The seat's hand-off to Stage 6.4: its ``hold`` ports and each group's ref.
 
-    A group's ref is its first anchor on the group grid; Stage 6.4 reads the
-    group origin from that port's Y.  Every group that seated an anchor names
-    one (checked under ``validate``).
+    A group's ref is one of its anchors and that anchor's residue off the group
+    origin: the first anchor on the group grid (residue 0), else the first on a
+    half-grid centreline.  Stage 6.4 reads the origin back as the ref's Y less
+    that residue, so a later whole-section move carries the origin with it.  A
+    seated anchor sits on its grid or half-way between two grid lines (checked
+    under ``validate``).
     """
-    refs: dict[tuple[str, ...], str] = {}
+    refs: dict[tuple[str, ...], tuple[str, float]] = {}
     for group in seat.groups:
+        if not group.anchors:
+            continue
         key = tuple(sorted(group.section_ids))
-        for pid in group.anchors:
-            if not _off_grid_line(graph.stations[pid].y, group.origin, group.pitch):
-                refs[key] = pid
-                break
-        else:
-            if group.anchors and graph._validate_active:
-                from nf_metro.layout.phases.guards import PhaseInvariantError
-
-                raise PhaseInvariantError(
-                    f"Stage 4.8 seat: no seated port of group {list(key)} sits "
-                    "on its grid"
-                )
+        residues = {
+            pid: (graph.stations[pid].y - group.origin) % group.pitch
+            for pid in group.anchors
+        }
+        on_grid = [
+            p
+            for p in group.anchors
+            if not _off_grid_line(graph.stations[p].y, group.origin, group.pitch)
+        ]
+        half = [p for p in group.anchors if abs(residues[p] - group.pitch / 2.0) <= 1.0]
+        if graph._validate_active and len(on_grid) + len(half) != len(group.anchors):
+            raise PhaseInvariantError(
+                f"Stage 4.8 seat: a seated port of group {list(key)} sits on "
+                "neither its grid nor a half-grid centreline"
+            )
+        ref = (on_grid or half or list(group.anchors))[0]
+        refs[key] = (ref, 0.0 if ref in on_grid else residues[ref])
     return {"hold": seat.hold, "refs": refs}
 
 
@@ -1150,3 +1302,82 @@ def _snap_canvas_y_to_grid(
     if abs(shift) < 1e-6:
         return
     translate_graph(graph, 0.0, shift)
+
+
+def snap_entry_fork_branches(
+    graph: MetroGraph, seat: RowSeat, section_y_padding: float
+) -> None:
+    """Put each symmetric two-way entry fork's branches on its seated group's grid.
+
+    Under ``diamond_style: symmetric``, a reconverging two-way fork off a
+    horizontal-flow section's LEFT/RIGHT entry port either fans its branches
+    whole slots apart, symmetric about that port when the seat placed the port
+    (a group anchor), or else snaps each branch to the group grid.  A fork
+    fanned about its seated port can lift its upper branch into the box's top
+    padding band, so the box top grows to keep that band in the same write and
+    the row stacking spaces the row for it.
+
+    Two successors where one reaches the other inside the section are one
+    chain that a line skips into, not a fork, and keep their rows.
+
+    A vertical-flow section has no such fork: its LEFT/RIGHT ports are side
+    entries derived from their feeders (:func:`derive_side_entry_ports`), and
+    its forks fan across x, which no row grid governs.
+    """
+    if graph.diamond_style != "symmetric":
+        return
+    planned_ports = planned_fan_port_ids(graph)
+    for group in seat.groups:
+        for sec_id in group.section_ids:
+            section = graph.sections.get(sec_id)
+            if section is None or not lanes_run_along_y(section.direction):
+                continue
+            for pid in section.entry_ports:
+                port = graph.ports.get(pid)
+                if (
+                    pid in planned_ports
+                    or port is None
+                    or port.side not in (PortSide.LEFT, PortSide.RIGHT)
+                ):
+                    continue
+                branches = _in_section_ontrack_successors(graph, section, pid)
+                if (
+                    len(branches) != 2
+                    or len({round(graph.stations[b].y, 1) for b in branches}) != 2
+                    or not _branches_reconverge(graph, section, *branches)
+                    or branches[1] in _reachable_in_section(graph, section, branches[0])
+                    or branches[0] in _reachable_in_section(graph, section, branches[1])
+                    or graph.half_grid_station_ids & set(branches)
+                ):
+                    continue
+                if pid in group.anchors:
+                    _fan_about_seated_port(
+                        graph, section, pid, branches, group.pitch, section_y_padding
+                    )
+                    continue
+                for b in branches:
+                    st = graph.stations[b]
+                    st.y = _slot_snap(
+                        st.y, group.origin, group.pitch, group.pitch / 2.0
+                    )
+
+
+def _fan_about_seated_port(
+    graph: MetroGraph,
+    section: Section,
+    port_id: str,
+    branches: list[str],
+    pitch: float,
+    section_y_padding: float,
+) -> None:
+    """Fan *branches* whole slots apart about *port_id*, keeping the top band."""
+    lo, hi = sorted(branches, key=lambda b: graph.stations[b].y)
+    slots = max(1, round((graph.stations[hi].y - graph.stations[lo].y) / pitch))
+    half = slots * pitch / 2.0
+    graph.stations[lo].y = graph.stations[port_id].y - half
+    graph.stations[hi].y = graph.stations[port_id].y + half
+    if slots % 2:
+        graph.half_grid_station_ids.update((lo, hi))
+    grow_section_bbox_min_edge(
+        graph, section, "y", graph.stations[lo].y - section_y_padding
+    )

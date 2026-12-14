@@ -39,6 +39,7 @@ from test_u_turn_corridors import PARTNERED
 
 import nf_metro.layout.lane_plan as lane_plan_module
 import nf_metro.layout.port_order_plan as port_order_plan_module
+import nf_metro.layout.window_plan as window_plan_module
 from nf_metro.api import render_string
 from nf_metro.layout import engine as engine_module
 from nf_metro.layout import fan_ordering
@@ -1069,24 +1070,37 @@ def test_a_layout_replays_its_record() -> None:
 
 
 def test_every_lane_read_follows_the_decision() -> None:
+    """Each lane read takes the decided record: the Stage 6.12 window plan's
+    between the decision and the seal, every other one after the seal."""
     seen: list[tuple[bool, bool]] = []
+    in_window_plan = False
     real = offsets_module.planned_offsets
+    real_window_plan = window_plan_module.place_window_stations
 
     def spy(graph: MetroGraph, plan: LanePlan, step: float) -> dict:
         after = LANE_PLAN_STAGE in graph._stages_completed
-        seen.append((after, graph._lane_plan is plan))
+        seen.append((after or in_window_plan, graph._lane_plan is plan))
         return real(graph, plan, step)
+
+    def window_plan(graph: MetroGraph, decided: LanePlan | None) -> None:
+        nonlocal in_window_plan
+        in_window_plan = True
+        try:
+            real_window_plan(graph, decided)
+        finally:
+            in_window_plan = False
 
     with warnings.catch_warnings(), pytest.MonkeyPatch.context() as mp:
         warnings.simplefilter("ignore")
         mp.setattr(offsets_module, "planned_offsets", spy)
+        mp.setattr(window_plan_module, "place_window_stations", window_plan)
         graph = parse_metro_mermaid(
             (ROOT / "examples" / "rnaseq_sections.mmd").read_text()
         )
         engine_module.compute_layout(graph)
 
     assert seen
-    assert all(after and sealed for after, sealed in seen)
+    assert all(decided and read for decided, read in seen)
 
 
 @pytest.mark.parametrize(
@@ -1193,7 +1207,13 @@ def _src_modules() -> Iterator[tuple[str, ast.Module]]:
 # lifetime hooks, its reader, the dispatch, exit-turn and invariant consumers,
 # and the graph field's type.
 RECORD_USES = {
-    "layout/engine.py": {"seal_lane_plan", "start_layout"},
+    "layout/engine.py": {
+        "build_lane_plan",
+        "decide_lane_plan",
+        "seal_lane_plan",
+        "start_layout",
+    },
+    "layout/window_plan.py": {"LanePlan", "reading_decided_lane_plan"},
     "layout/phases/guards.py": {
         "ApproachKind",
         "LANE_PLAN_STAGE",

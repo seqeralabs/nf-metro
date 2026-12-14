@@ -206,8 +206,8 @@ def test_content_placement_phases_complete():
 
     ``_run_placement`` is the chokepoint for every *pure* content-placement
     phase, and it records each ``fn.__name__`` into
-    ``engine._PLACEMENT_PHASES_RUN``.  Coordinate-inheritance passes (Stage
-    4.8's ``_carry_continuation_tracks`` and the 6.7b/6.7c/6.7d passes)
+    ``engine._PLACEMENT_PHASES_RUN``.  Coordinate-inheritance passes (the
+    Stage 4.8 close's continuation carries, fork, slide and centring steps)
     read a coordinate an earlier phase settled, so purity cannot hold for them
     and they are called directly; CONTRACT.md carries their stage entries.
 
@@ -218,7 +218,7 @@ def test_content_placement_phases_complete():
       including one no corpus map reaches.
     - A stale name in ``CONTENT_PLACEMENT_PHASES`` that no longer runs shows up
       as *guarded but never run* and fails too.  The corpus (which includes
-      ``center_ports`` fixtures, exercising the gated 6.3 / 6.7 phases) is laid
+      ``center_ports`` fixtures, exercising the gated 6.3 phase) is laid
       out in order until every guarded phase has run, so a pass stops at the
       first maps that cover the set and a failure has walked the whole corpus.
     """

@@ -197,9 +197,9 @@ def test_seed72_straight_endpoint_bridges_keep_the_full_gap() -> None:
 
 
 def test_straight_run_start_keeps_the_full_gap_against_a_clamped_corner() -> None:
-    """``lower``'s approach run leaves the s3 exit port (617 -> 653 at y=502)
+    """``lower``'s approach run leaves the s3 exit port (617 -> 655.3 at y=502)
     and is crossed by two descents, at x=637 and x=641.  Its right end is a
-    smoothed corner, whose clearance stops the gap at 637; its left end is the
+    smoothed corner, whose clearance stops the gap at 639.3; its left end is the
     exit port, a straight run start that imposes no clearance, so the gap keeps
     the full BRIDGE_GAP_HALF below the leftmost descent rather than being
     pulled in to match the clamped side."""
@@ -212,12 +212,12 @@ def test_straight_run_start_keeps_the_full_gap_against_a_clamped_corner() -> Non
         if route.edge.source == "s3__exit_right"
         and route.edge.target == "target__entry_left"
     )
-    assert points[:2] == [(617.0, 502.0), (653.0, 502.0)]
+    assert points[:2] == [(617.0, 502.0), (655.3, 502.0)]
     assert bridges[id(route)] == [
         BridgeBreak(
             seg_index=0,
             cut_a=(637.0 - BRIDGE_GAP_HALF, 502.0),
-            cut_b=(637.0, 502.0),
+            cut_b=(639.3, 502.0),
         )
     ]
 

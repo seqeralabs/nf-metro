@@ -81,15 +81,15 @@ TWO_SECTION_TEXT = (
 # Content-placement phases: each derives the Y it assigns from the frozen
 # anchors plus structure alone, which is what lets the purity and anchor-frozen
 # guards apply to all of them without exception.  A pass that copies or centres
-# on a coordinate an earlier phase settled (Stages 6.7b-6.7d) cannot satisfy that
-# and is deliberately absent -- see CONTRACT.md for those stages.
+# on a coordinate an earlier phase settled (the Stage 4.8 close's fork, slide
+# and centring steps) cannot satisfy that and is deliberately absent -- see
+# CONTRACT.md for those stages.
 CONTENT_PLACEMENT_PHASES = (
-    "_apply_planned_fan_geometry",  # Stages 4.9 and 6.12
+    "_apply_planned_fan_geometry",  # Stage 4.9
     "_redistribute_fanout_siblings",  # Stage 4.9
     "_fan_free_content_upward",  # Stage 6.1
     "_fan_source_inputs_upward",  # Stage 6.2
     "_apply_half_grid_2branch_symfan",  # Stage 6.3
-    "_recenter_full_bundle_columns",  # Stage 6.7
     "_recenter_loop_side_stations",  # Stage 6.12
 )
 
@@ -97,20 +97,11 @@ CONTENT_PLACEMENT_PHASES = (
 # attribute name(s) invoked at that stage).  Each corrects a specific
 # earlier stage's side effect rather than being derived from graph structure
 # directly, so idempotence at end-of-layout is not guaranteed by
-# construction and must be checked.  6.6 and 6.8 share a helper but are not
-# equivalent: 6.6 runs unconditionally while 6.8 only runs when
-# ``graph.center_ports or graph.diamond_style == "symmetric"`` -- see the
-# test's ``_CONDITIONAL_STAGES`` gate, which keeps a fixture that never
-# reaches the 6.8 block from having a finding misattributed to it.
-# 6.16 is a composite: ``_position_junctions`` reads the entry-port Ys
-# ``_align_entry_ports`` just settled, so the pair is applied together, in
-# order, as a single unit.
+# construction and must be checked.
 COMPENSATION_PASSES = (
     ("4.7", ("_top_align_row_sections",)),
     ("5.3", ("_top_align_row_bboxes_only",)),
     ("6.6", ("_reanchor_off_track_to_consumer",)),
-    ("6.8", ("_reanchor_off_track_to_consumer",)),
-    ("6.16", ("_align_entry_ports", "_position_junctions")),
 )
 
 

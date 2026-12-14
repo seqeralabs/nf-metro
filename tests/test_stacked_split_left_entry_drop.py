@@ -40,6 +40,19 @@ def test_recrossing_invariant_detects_unreversed_consumer_tracks() -> None:
     final_a = graph.stations["final_a"]
     final_b = graph.stations["final_b"]
     final_a.y, final_b.y = final_b.y, final_a.y
+    # Routing draws each diagonal through the window Stage 6.12 sealed for it,
+    # so the consumers' windows (one line each) move with their stations.
+    swapped = {"final_a": "final_b", "final_b": "final_a"}
+    other_line = {"a": "b", "b": "a"}
+    assert graph._diagonal_windows is not None
+    graph._diagonal_windows = {
+        (
+            (swapped.get(source, source), swapped.get(target, target), other_line[line])
+            if source in swapped or target in swapped
+            else (source, target, line)
+        ): window
+        for (source, target, line), window in graph._diagonal_windows.items()
+    }
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
 

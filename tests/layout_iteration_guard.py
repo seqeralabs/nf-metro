@@ -107,7 +107,15 @@ Detection rules
     ``continue``/``break``.  Inside a phase table, any phase appearing from two
     non-exclusive sites is a rerun: the later occurrence redoes or repairs the
     first.  A table phase passed to a wrapper such as ``_run_placement`` counts
-    as the phase, not the wrapper.  In a render module every site that reaches
+    as the phase, not the wrapper.  A table phase run from more than one
+    layout function, a phase helper or ``_snap`` included, is a rerun too: every
+    caller but the first table that runs it (the first caller when no table
+    does) is a hit.  Exempt are a wrapper (the stage runner, which runs the
+    phases it is handed), a phase some function already reruns (its row covers
+    it), and a call on an exclusive branch: inside an ``if`` arm that ends in
+    ``return``/``raise``/``continue``/``break``, as ``_layout_once``'s flat
+    branch is, or in a function called only from such arms.  In a render
+    module every site that reaches
     the router or the layout (a render runner, route entry point, layout runner
     or solver entry point) counts against one route per function, whatever its
     name: the first site is free, and each site that can run after an earlier
@@ -210,6 +218,7 @@ PLACEMENT_MODULES = frozenset(
         "bypass_requests.py",
         "constants.py",
         "engine.py",
+        "window_plan.py",
         "geometric_bypass.py",
         "geometry.py",
         "labels.py",
@@ -980,6 +989,41 @@ def _non_exclusive_later_sites(
     ]
 
 
+def _arg_names(call: ast.Call) -> list[str]:
+    return [a.id for a in call.args if isinstance(a, ast.Name)]
+
+
+def _early_return_arm_calls(func: Func) -> list[ast.Call]:
+    """*func*'s calls inside an ``if`` arm that ends in a terminator."""
+    paths = _paths(func)
+    return [c for c in _calls(func) if any(ends for _, _, ends in paths.get(id(c), ()))]
+
+
+def _branch_only_functions(funcs: list[Func], branch_sites: set[int]) -> set[str]:
+    """Functions every caller of which calls them on an exclusive branch, to a
+    fixed point."""
+    sites: dict[str, list[tuple[Func, ast.Call]]] = {}
+    for func in funcs:
+        for call in _calls(func):
+            name = _call_name(call)
+            if name is not None:
+                sites.setdefault(name, []).append((func, call))
+    branch_only: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for name, uses in sites.items():
+            if name in branch_only:
+                continue
+            if all(
+                id(call) in branch_sites or caller.name in branch_only
+                for caller, call in uses
+            ):
+                branch_only.add(name)
+                changed = True
+    return branch_only
+
+
 def _marker_in(name: str, markers: tuple[str, ...]) -> bool:
     low = name.lower()
     return any(m in low for m in markers)
@@ -1012,6 +1056,7 @@ class _Scanner:
             self.later_pass_reads(func, calls)
             self.table_repairs(func)
             self.route_postpasses(func, calls)
+        self.cross_function_reruns()
         self.lookahead_callers()
         return sorted(self.hits.values(), key=lambda h: (h.site, h.line, h.rule))
 
@@ -1102,6 +1147,40 @@ class _Scanner:
             )
             if later:
                 self.add("rerun", func, name, later[0].lineno)
+
+    def cross_function_reruns(self) -> None:
+        """Each table phase that more than one layout function runs."""
+        reg = self.reg
+        layout = [f for f in self.funcs if not is_checker(f) and not _in_render(f)]
+        branch_sites = {id(c) for f in layout for c in _early_return_arm_calls(f)}
+        branch_only = _branch_only_functions(layout, branch_sites)
+        covered = {h.callee for h in self.hits.values() if h.rule == "rerun"}
+        callers: dict[str, dict[str, tuple[Func, int]]] = {}
+        for func in layout:
+            if func.name in branch_only:
+                continue
+            for call in _calls(func):
+                if id(call) in branch_sites:
+                    continue
+                names = [_call_name(call), *(_arg_names(call))]
+                for name in names:
+                    if (
+                        name in reg.table_phases
+                        and name not in reg.wrappers | covered
+                        and name != func.name
+                    ):
+                        callers.setdefault(name, {}).setdefault(
+                            func.site, (func, call.lineno)
+                        )
+        for name, by_site in callers.items():
+            if len(by_site) < 2:
+                continue
+            ordered = sorted(by_site.values(), key=lambda fl: (fl[0].site, fl[1]))
+            tables = [fl for fl in ordered if fl[0].name in reg.tables]
+            home = (tables or ordered)[0][0].site
+            for func, line in ordered:
+                if func.site != home:
+                    self.add("rerun", func, name, line, f"also run by {home}")
 
     def render_reroutes(self, func: Func, calls: list[ast.Call]) -> None:
         """Every site of a render function that reaches the router or the

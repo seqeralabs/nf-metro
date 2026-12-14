@@ -115,7 +115,7 @@ def test_settled_spine_mark_leaves_off_track_classification_alone():
     dominant station row and anchors on the LR port instead, on the premise that
     a symmetric entry fork has vacated the trunk.  This fan's branches are real,
     populated rows, so that premise must not hold here.  The mark also lands
-    after Stage 6.6/6.8 have placed the section's off-track outputs, so a
+    after Stage 6.6 has placed the section's off-track outputs, so a
     classifier that saw it would answer one way during placement and the
     opposite way on the settled graph, and replaying the stage would move
     ``te_out`` a row (issue #1874).

@@ -75,7 +75,8 @@ _SnapCall = tuple[
     dict[str, list[str]],
     frozenset[str],
     frozenset[str],
-    str | None,
+    tuple[str, float] | None,
+    frozenset[str],
 ]
 
 
@@ -89,7 +90,14 @@ def _group_snap_calls(text: str, source_dir: Path = EXAMPLES) -> list[_SnapCall]
     original = grid_snap._snap_group_to_grid
 
     def record(
-        graph, pitch, sec_ids, convergence_sources, held_exits, may_write, origin_ref
+        graph,
+        pitch,
+        sec_ids,
+        convergence_sources,
+        held_exits,
+        may_write,
+        origin_ref,
+        fan_fixed,
     ):
         writable = frozenset(pid for pid in graph.ports if may_write(pid))
         calls.append(
@@ -102,6 +110,7 @@ def _group_snap_calls(text: str, source_dir: Path = EXAMPLES) -> list[_SnapCall]
                     held_exits,
                     writable,
                     origin_ref,
+                    fan_fixed,
                 )
             )
         )
@@ -113,6 +122,7 @@ def _group_snap_calls(text: str, source_dir: Path = EXAMPLES) -> list[_SnapCall]
             held_exits,
             may_write,
             origin_ref,
+            fan_fixed,
         )
 
     with pytest.MonkeyPatch.context() as mp:
@@ -145,8 +155,8 @@ def _tied_ids(graph: MetroGraph, sec_ids: list[str], pitch: float) -> set[str]:
 
 
 def _snapped(call: _SnapCall, dy: float) -> dict[str, float]:
-    graph, pitch, sec_ids, convergence_sources, held_exits, writable, ref = deepcopy(
-        call
+    graph, pitch, sec_ids, convergence_sources, held_exits, writable, ref, fixed = (
+        deepcopy(call)
     )
     translate_graph(graph, 0.0, dy)
     grid_snap._snap_group_to_grid(
@@ -157,6 +167,7 @@ def _snapped(call: _SnapCall, dy: float) -> dict[str, float]:
         held_exits,
         lambda sid: sid not in graph.ports or sid in writable,
         ref,
+        fixed,
     )
     return {
         sid: graph.stations[sid].y - dy for sid in _group_station_ids(graph, sec_ids)
@@ -327,7 +338,16 @@ def test_tied_two_branch_fan_keeps_its_spacing() -> None:
     graph.stations["up"].y = trunk - pitch / 2.0
     graph.stations["down"].y = trunk + pitch / 2.0
     graph.stations["down"].x = graph.stations["up"].x
-    frozen = (graph, pitch, sec_ids, {}, frozenset(), frozenset(graph.ports), None)
+    frozen = (
+        graph,
+        pitch,
+        sec_ids,
+        {},
+        frozenset(),
+        frozenset(graph.ports),
+        None,
+        frozenset(),
+    )
     for dy in (0.0, *_offsets(pitch)):
         snapped = _snapped(frozen, dy)
         spacing = snapped["down"] - snapped["up"]
@@ -339,14 +359,14 @@ TB_EXIT = Path(__file__).parent / "fixtures" / "tb_exit_terminal_on_carrier.mmd"
 
 
 def _reflected(call: _SnapCall) -> _SnapCall:
-    graph, pitch, sec_ids, convergence_sources, held_exits, writable, ref = deepcopy(
-        call
+    graph, pitch, sec_ids, convergence_sources, held_exits, writable, ref, fixed = (
+        deepcopy(call)
     )
     for st in graph.stations.values():
         st.y = -st.y
     for port in graph.ports.values():
         port.y = -port.y
-    return graph, pitch, sec_ids, convergence_sources, held_exits, writable, ref
+    return graph, pitch, sec_ids, convergence_sources, held_exits, writable, ref, fixed
 
 
 @pytest.mark.parametrize("reflect", [False, True], ids=["as-drawn", "reflected"])

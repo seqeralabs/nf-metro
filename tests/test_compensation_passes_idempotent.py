@@ -29,7 +29,6 @@ after this test.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from unittest.mock import MagicMock
 
 import pytest
@@ -46,21 +45,10 @@ from conftest import (
 )
 
 import nf_metro.layout.engine as engine
-from nf_metro.parser.model import MetroGraph
 
 CORPUS = content_corpus()
 
 _HELPER_NAMES = sorted({name for _, names in COMPENSATION_PASSES for name in names})
-
-# Stages 6.7 and 6.8 in engine.py execute only when
-# ``graph.center_ports or graph.diamond_style == "symmetric"``. A stage
-# gated here is skipped for a fixture where that block never runs, so a
-# helper's most-recently-recorded call -- from an earlier, unconditional
-# call site that happens to share the same function -- is never mistaken
-# for this stage's own execution.
-_CONDITIONAL_STAGES: dict[str, Callable[[MetroGraph], bool]] = {
-    "6.8": lambda graph: graph.center_ports or graph.diamond_style == "symmetric",
-}
 
 # Fixtures where a stage's compensation pass is not a no-op when replayed
 # after full layout settling, keyed to the stage label(s) that reproduce it.
@@ -170,9 +158,6 @@ def test_compensation_pass_is_end_of_layout_noop(fid, path, is_nextflow, monkeyp
 
     diffs_by_stage: dict[str, list[Diff]] = {}
     for stage_label, helper_names in COMPENSATION_PASSES:
-        gate = _CONDITIONAL_STAGES.get(stage_label)
-        if gate is not None and not gate(graph):
-            continue  # this stage's call site is never reached for this fixture
         if any(mocks[name].call_args is None for name in helper_names):
             continue  # this stage's call site never fired for this fixture
 

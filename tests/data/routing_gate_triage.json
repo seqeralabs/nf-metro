@@ -79,10 +79,6 @@
     "note": "Contract guard raising IndexError on an out-of-range bundle_index. Callers always pass an in-range index (0<=i<n); the raise arm fires only on a caller-contract violation no valid call produces.",
     "status": "defensive"
   },
-  "common.py::if cohort.suffix_run < minimum_run - COORD_TOLERANCE:::#1": {
-    "note": "Resolver-owned LEFT-entry leads provide at least two curve radii of common landing runway. The short-suffix arm rejects inconsistent or manually supplied routes before they can enter settlement.",
-    "status": "defensive"
-  },
   "common.py::if crossing := _proper_segment_crossing(a0, a1, b0, b1):::#1": {
     "note": "Self-crossing detection over one proposal's own non-adjacent segments. Only same_destination_short_overlap and same_destination_vertical_convergence reach the scan at all, and the furthest any of their tails travels onto its slot is 17px -- far too little for the re-columned riser to reach the member's own upstream body. The arm wants a member whose slot column sits far enough from its drawn peel-x, or whose upstream body doubles back close enough to it, that the moved riser crosses an earlier segment of the same route. needs-review because that shape is authorable, not because the arm is unreachable.",
     "status": "needs-review"
@@ -461,10 +457,6 @@
   },
   "core.py::for handler, builder in _LOCAL_EDGE_DISPATCH:::#1": {
     "note": "_co_row_feeder's first-match walk of _LOCAL_EDGE_DISPATCH. The last entry's builder, intra_co_row_feeder, always returns a feeder (annotated -> CoRowFeeder), so the walk always returns from inside the loop and the loop-exhausted arm is unreachable.",
-    "status": "defensive"
-  },
-  "core.py::if is_inter_section_edge(edge, source, target, ctx):::#1": {
-    "note": "_co_row_feeder's inter-section check, mirroring _route_classified_edge's classify_inter_section_family. A port-or-junction to port-or-junction candidate member is a route-system member whose frozen family the preceding member check already declines, so this arm is reached only when no route-system execution is published. No swept fixture, 8,000-map corpus map or option-fuzz job reaches it.",
     "status": "defensive"
   },
   "corners.py::if corner_idx < 0 or corner_idx >= n_corners:::#1": {

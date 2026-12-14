@@ -27,7 +27,6 @@ from nf_metro.layout.constants import (
     ICON_STACK_LABEL_CLEARANCE,
     LABEL_OVERLAP_TOL,
     MIN_Y_SPACING_FLOOR,
-    SAME_COORD_TOLERANCE,
     SECTION_X_GAP,
     SECTION_Y_GAP,
     X_OFFSET,
@@ -36,7 +35,7 @@ from nf_metro.layout.constants import (
     Y_SPACING,
     graph_offset_step,
 )
-from nf_metro.layout.geometry import lanes_run_along_x, perpendicular_port_sides
+from nf_metro.layout.geometry import lanes_run_along_x
 from nf_metro.layout.pass_metrics import (
     LayoutMetrics,
     active_curve_radius,
@@ -92,6 +91,7 @@ from nf_metro.layout.phases.fan_bundles import (
     _expand_orphaned_half_grid_stations,
     _recenter_full_bundle_columns,
     _redistribute_fanout_siblings,
+    symfan_close_port_ids,
 )
 from nf_metro.layout.phases.grid_snap import (
     _register_half_grid_reconvergence_branches,
@@ -99,6 +99,7 @@ from nf_metro.layout.phases.grid_snap import (
     _snap_all_y_to_grid,
     _snap_canvas_y_to_grid,
     row_seat_refs,
+    snap_entry_fork_branches,
 )
 from nf_metro.layout.phases.guards import (
     BackwardFlowError,
@@ -166,6 +167,7 @@ from nf_metro.layout.phases.planned_fans import (
     planned_fan_layout_station_ids,
 )
 from nf_metro.layout.phases.ports import (
+    SIDE_ENTRY_STAGE,
     _align_entry_ports,
     _align_exit_ports,
     _align_ports_to_downstream,
@@ -176,6 +178,7 @@ from nf_metro.layout.phases.ports import (
     _snap_grid_group_exit_ports,
     _snap_sole_layer_stations_to_ports,
     _space_ports_from_termini,
+    derive_side_entry_ports,
     prune_settled_cross_column_perp_bridges,
 )
 from nf_metro.layout.phases.row_align import (
@@ -570,6 +573,9 @@ def _compute_layout_scaled(
             section_y_padding=section_y_padding,
             section_y_gap=section_y_gap,
         )
+        from nf_metro.layout.window_plan import place_window_stations
+
+        place_window_stations(graph, None)
         return
 
     auto_x = x_spacing is None
@@ -1268,6 +1274,8 @@ def _snap(graph: MetroGraph, phase_id: str) -> None:
     stay signature-free.
     """
     graph._stages_completed.append(phase_id)
+    if SIDE_ENTRY_STAGE in graph._stages_completed:
+        derive_side_entry_ports(graph)
     if JUNCTION_STAGE in graph._stages_completed:
         _position_junctions(graph)
     capture_phase_snapshot(
@@ -1300,10 +1308,12 @@ def _layout_once(
     against the pass's final boxes after, so it holds only this pass's bridges.
     """
     from nf_metro.layout.bypass_requests import withdraw_bypass_requests
-    from nf_metro.layout.lane_plan import seal_lane_plan, start_layout
+    from nf_metro.layout.lane_plan import decide_lane_plan, seal_lane_plan, start_layout
 
     graph._cross_column_perp_bridge_ports.clear()
     start_layout(graph)
+    graph._diagonal_windows = None
+    graph._co_row_groups = None
     withdraw_bypass_requests(graph)
     _install_fan_plans(graph, x_spacing, y_spacing)
     if not graph.sections:
@@ -1314,7 +1324,7 @@ def _layout_once(
             x_offset=x_offset,
             y_offset=y_offset,
         )
-        seal_lane_plan(graph)
+        seal_lane_plan(graph, decide_lane_plan(graph))
         return
 
     _compute_section_layout(
@@ -1406,8 +1416,8 @@ def _compute_flat_layout(
 # left unregistered -- hence outside the purity / anchor-frozen guards -- fails
 # CI.  See CONTRACT.md (anchor invariant) and #503.
 #
-# Coordinate-inheritance passes (Stage 4.8's ``_carry_continuation_tracks`` and
-# Stages 6.7b/6.7c/6.7d) copy or centre on a coordinate an earlier
+# Coordinate-inheritance passes (the Stage 4.8 close's continuation carries,
+# section slide and fork and join centring) copy or centre on a coordinate an earlier
 # phase settled, so purity cannot hold for them by construction; they are called
 # directly and CONTRACT.md documents each one's stage instead.
 _PLACEMENT_PHASES_RUN: set[str] = set()
@@ -1495,16 +1505,14 @@ def _compute_section_layout(
        Position junctions, lift off-track stations, re-align row bbox
        tops, compact.
     6. **Pass C - vertical settling & finishing** (Stages 6.1 to
-       6.16).  Fan content upward, snap to grid, re-anchor off-track,
-       compact symmetric two-way forks and restore their invariants,
+       6.15).  Fan content upward, snap to grid, re-anchor off-track,
        balance content around trunk, loop-side X recenter, seat the
-       MARGIN request helpers, decide the lane plan, reserve the
+       MARGIN request helpers, decide the lane plan and each station's x
+       (the window plan), reserve the
        perpendicular-port edge inset on X, level a grid column's
        shared-runway edges, align TB bbox bottoms, bbox shrink +
        row tighten / push, captioned-icon pad, fit bbox tops to content,
-       re-snap the canvas grid, re-align vertical-flow entry ports and
-       junctions with their settled feeders, settle semantic fans, seat
-       orphaned half-pitch stations.
+       re-snap the canvas grid, refit the tops Stage 4.8a left slack.
 
     Inline ``# ---- Stage N - ... ----`` dividers below mark each
     stage's start; ``# Stage X.Y:`` comments above each helper call
@@ -1512,6 +1520,7 @@ def _compute_section_layout(
     label order: the content-top fit leaves a non-grid shift behind, and
     the canvas snap is what closes it out, so the snap has to come last.
     """
+    graph._fork_file_below = {}
     if section_x_padding is None:
         section_x_padding = active_metrics().section_x_padding
     if section_y_padding is None:
@@ -1524,7 +1533,7 @@ def _compute_section_layout(
     )
 
     # On-track consumers are not yet grid-snapped; the off-track reanchor
-    # (Stage 6.6 / 6.8) refuses to run until Stage 6.4 sets this True.
+    # (Stage 6.6) refuses to run until Stage 6.4 sets this True.
     graph._consumers_grid_snapped = False
     # Fresh inter-phase bookkeeping for this pass: _snap appends each stage id
     # to _stages_completed, and phase_state's write-before-read checks consult
@@ -1799,6 +1808,18 @@ def _compute_section_layout(
     # port.  Drop that consumer a grid step so the shared exit/entry port keeps
     # its carrier row instead of being clamped off it into a diagonal.
     _reserve_side_entry_carrier_clearance(graph, y_spacing)
+    if graph.center_ports or graph.diamond_style == "symmetric":
+        snap_entry_fork_branches(graph, seat, section_y_padding)
+        _recenter_full_bundle_columns(graph, y_spacing)
+        _carry_symmetric_branch_continuations(graph, section_y_padding)
+        _align_symfan_section_to_row_feeder(graph)
+        _center_lr_entry_ports_on_fork(
+            graph,
+            y_spacing,
+            frozenset(p for g in seat.groups for p in g.anchors)
+            | symfan_close_port_ids(graph),
+        )
+        _center_lr_exit_ports_on_join(graph)
     graph._row_seat_refs = row_seat_refs(graph, seat)
     _snap(graph, "4.8")
 
@@ -1867,21 +1888,19 @@ def _place_pass_c_content(
     inputs, settle vertical content, recenter fans / loop-side stations
     within each section, decide the lane plan, and size the boxes its lanes
     reach."""
-    from nf_metro.layout.lane_plan import seal_lane_plan
+    from nf_metro.layout.lane_plan import (
+        build_lane_plan,
+        decide_lane_plan,
+        seal_lane_plan,
+    )
     from nf_metro.layout.section_placement import reenforce_column_gaps
+    from nf_metro.layout.window_plan import place_window_stations
 
     # ---- Stage 5 - Pass C: Junctions & off-track lift ------------------
     # From Stage 5.1 every stage close derives the junctions from the ports
     # it leaves.  Stage 5.2 lifts off-track stations; Stages 5.3 and 5.4
     # then re-align row bbox tops and compact.  Stage 6 below handles the
     # rest of Pass C.
-
-    # A vertical-flow (TB/BT) section's perpendicular entry port is pinned a
-    # fixed offset above its first station; the bbox growth between Stage 3.2's
-    # alignment and here can lift the section top past it, leaving the port off
-    # its boundary edge.  Re-align before the pass-C guards check boundaries
-    # (Stage 6.16 re-aligns again after the late vertical settling).
-    _align_entry_ports(graph, vertical_only=True)
 
     # Stage 5.1: Position junction stations in the inter-section gap.  The
     # stage close derives them, as every later close does.
@@ -1977,13 +1996,13 @@ def _place_pass_c_content(
     # This final pass restores clean grid positions before validation.
     _snap_all_y_to_grid(graph, y_spacing)
     # On-track consumer Ys are now final/grid-snapped; the off-track
-    # reanchor (Stage 6.6 / 6.8) may run from here on.
+    # reanchor (Stage 6.6) may run from here on.
     graph._consumers_grid_snapped = True
     _snap(graph, "6.4")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.4")
 
-    # Stage 6.6: Re-anchor off-track inputs to their consumer's final
+    # Stage 6.6: Re-anchor off-track stations to their consumer's final
     # (snapped) Y.  Stage 5.2's lift placed them relative to pre-snap
     # consumer Ys; snapping the consumer to the grid can shift it by
     # up to half a pitch, which would collapse the y_spacing gap above
@@ -1991,47 +2010,10 @@ def _place_pass_c_content(
     # consumer.y - n*y_spacing on the final grid and grows the bbox
     # upward if the new position rises above the padding zone.
     _reanchor_off_track_to_consumer(graph, y_spacing, section_y_padding)
-    # Same canvas-fit safeguard as after Stage 5.2: a reanchor-driven
-    # bbox grow can push the topmost section above the canvas top.
     _shift_graph_into_canvas(graph, section_y_padding)
     _snap(graph, "6.6")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.6")
-
-    # Stage 6.7: Under ``diamond_style: symmetric`` without ``center_ports``,
-    # compact each two-way symmetric entry fork onto half-pitch offsets about
-    # the row's final trunk Y.  On a ``center_ports`` map the Stage 4.8 close
-    # centres the full-bundle columns, so the recenter moves nothing there.
-    #
-    # Stage 6.8 below restores the off-track invariant the recenter
-    # breaks.
-    if graph.center_ports or graph.diamond_style == "symmetric":
-        _run_placement_per_row(
-            graph,
-            validate,
-            "6.7",
-            _recenter_full_bundle_columns,
-            y_spacing,
-        )
-        # Stage 6.7b: carry each symmetric fork's dead-end continuation onto its
-        # branch track.  Stage 6.7c/6.7d then pin the section, its entry port and
-        # the reconvergence spine that port feeds to the incoming bundle -- all
-        # must follow the recenter that fixes the branch Ys they align to.
-        _carry_symmetric_branch_continuations(graph, section_y_padding)
-        _align_symfan_section_to_row_feeder(graph)
-        _center_lr_entry_ports_on_fork(graph, y_spacing)
-        _center_lr_exit_ports_on_join(graph)
-        _snap(graph, "6.7")
-
-        # Stage 6.8: Re-anchor off-track inputs after the recenter.
-        # The recenter moves consumers to the final trunk-anchored Y,
-        # which can leave the off-track icon stranded at the old
-        # consumer Y (overlapping the consumer station instead of
-        # sitting one row above it).  Uses each consumer's post-
-        # recenter Y as the new anchor and grows the section bbox
-        # upward when the lifted band moves above its current top.
-        _reanchor_off_track_to_consumer(graph, y_spacing, section_y_padding)
-        _snap(graph, "6.8")
 
     # Stage 6.10: After fan-re-centering, single-station downstream
     # columns (e.g. terminus file icons) may have stayed at their
@@ -2059,22 +2041,22 @@ def _place_pass_c_content(
     # dissolves a half-pitch pair; the planned-fan marks name only plan-owned
     # stations, which it skips.
     _expand_orphaned_half_grid_stations(graph, y_spacing, section_y_padding)
-    # Every mover of a fan's centreline has run: each plan-owned station takes
-    # its frame's place on it, ahead of the seal that reads it.
-    _run_placement(
-        graph,
-        validate,
-        "6.12",
-        _apply_planned_fan_geometry,
-        _snapshot_planned_fan_centrelines(graph),
-    )
     # Every mover of stations within a row has run: the MARGIN request helpers
     # take their seats beside their settled anchors, and the lane plan is
     # decided with them in it.  The box sizers below read its lanes and move no
     # station relative to another.
     seat_margin_helpers(graph)
+    # The window plan seats each station's x against the decided record's lane
+    # offsets, so it runs between the decision and the seal.
+    decided = decide_lane_plan(graph)
+    place_window_stations(graph, decided)
+    if validate and decided is not None and build_lane_plan(graph) != decided:
+        raise PhaseInvariantError(
+            "Stage 6.12: the window plan moved a station across an order or "
+            "sign the lane record reads"
+        )
     _snap(graph, "6.12")
-    seal_lane_plan(graph)
+    seal_lane_plan(graph, decided)
     if graph.has_rail_sections:
         call_guard(_guard_rail_interior_as_laid, graph, "at the Stage 6.12 seal")
     if validate:
@@ -2117,8 +2099,8 @@ def _finalize_layout(
 ) -> None:
     """Stage 6.13 through the final guards: the inter-row stacking (shrink and
     tighten row-mate boxes, push lower rows clear of a grown box), symmetric
-    top padding, the canvas grid snap, and the re-alignment of perpendicular
-    entry ports with their feeders."""
+    top padding with the fold exits lowered onto their targets, the canvas grid
+    snap, and the top refit of the Stage 4.8a consumers."""
     # Stage 6.13: Shrink rowspan / row-mate bboxes whose content moved
     # up after compact (e.g. ``_fan_source_inputs_upward`` lifted the
     # bottom rows away from the bbox bottom), then pull lower rows up
@@ -2139,7 +2121,7 @@ def _finalize_layout(
         _run_pass_c_guards(graph, "after Stage 6.14")
 
     # Stage 6.15a: Restore top padding symmetric with the bottom.  Fan
-    # re-distribution (Stages 4.9, the 4.8 close centring and 6.7) can lift a branch
+    # re-distribution (Stage 4.9 and the Stage 4.8 close) can lift a branch
     # above the content-top line the bbox was sized for, crowding the
     # topmost marker against the bbox top while the bottom keeps its full
     # band.  Grow each bbox top to a full ``section_y_padding`` above the
@@ -2178,46 +2160,15 @@ def _finalize_layout(
     # to integer multiples of ``y_spacing``.  No-op when residues are
     # mixed.
     _snap_canvas_y_to_grid(graph, y_spacing, section_y_padding)
+    # Stage 4.8a dropped these consumers' content without lowering their box
+    # top; refit it after the last Y move.
+    if graph._carrier_clearance_shifted:
+        refit_tops_after_entry_resnap(
+            graph, set(graph._carrier_clearance_shifted), section_y_padding
+        )
     _snap(graph, "6.15")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.15")
-
-    # Stage 6.16: Re-align entry ports with their now-settled feeders.
-    # A vertical-flow (TB/BT) section's perpendicular entry port is
-    # pinned a fixed offset above its first internal station, so the late
-    # vertical settling (Stages 6.13-6.15) that shifts the section's content
-    # also drags the entry port off the upstream feeder Y it was snapped to in
-    # Stage 3.2, re-introducing an inter-section S-kink.  Re-running the
-    # alignment for vertical-flow sections only re-snaps the port to its
-    # now-settled feeder, while leaving the horizontal-flow (LR/RL) ports on
-    # the positions the settling deliberately gave them.  The stage close then
-    # re-derives every junction from the re-snapped ports.
-    perp_entry_ys_before_resnap = {
-        pid: graph.stations[pid].y
-        for sec in graph.sections.values()
-        for pid in sec.entry_ports
-        if pid in graph.stations
-        and pid in graph.ports
-        and graph.ports[pid].side in perpendicular_port_sides(sec.direction or "LR")
-    }
-    _align_entry_ports(graph, vertical_only=True)
-    # The re-snap above is the last mover of these ports, so a top sized while
-    # one sat higher may be lowered.  Scoped to the sections
-    # that actually moved: replaying the fit corpus-wide re-opens the transient
-    # row-flush the content-hug pass is entitled to undo.
-    resnapped = {
-        graph.stations[pid].section_id or ""
-        for pid, was in perp_entry_ys_before_resnap.items()
-        if abs(graph.stations[pid].y - was) > SAME_COORD_TOLERANCE
-    }
-    # Stage 4.8a dropped these consumers' content without lowering their box top,
-    # leaving the same top slack a re-snapped port would; hug them here too.
-    resnapped |= graph._carrier_clearance_shifted
-    if resnapped:
-        refit_tops_after_entry_resnap(graph, resnapped, section_y_padding)
-    _snap(graph, "6.16")
-    if validate:
-        _run_pass_c_guards(graph, "after Stage 6.16")
 
     if validate:
         graph._after_final_deferred = True
