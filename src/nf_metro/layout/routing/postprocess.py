@@ -461,7 +461,6 @@ class _BubbleCtx:
     # >= 2 outbound real-station targets at distinct Ys, with at least one
     # above and one below the station's own Y.
     divergence_anchors: set[str]
-    planned_geometry_stations: set[str]
     fan_room: _FanRoom
 
 
@@ -510,18 +509,6 @@ def _build_bubble_ctx(routes: list[RoutedPath], graph: MetroGraph) -> _BubbleCtx
         original_x=original_x,
         divergence_anchors=_divergence_target_ys(graph),
         fan_room=_FanRoom.of(graph),
-        planned_geometry_stations={
-            station_id
-            for route in routes
-            for station_id in (
-                (route.edge.source,)
-                if route.exit_turn_axis_id is not None
-                else (route.edge.source, route.edge.target)
-                if route.exit_lane_transition_plan_id is not None
-                or route.convergence_plan_id is not None
-                else ()
-            )
-        },
     )
 
 
@@ -878,8 +865,6 @@ def _collect_centering_candidates(
     """
     station_move_candidates: dict[str, _StationMoveCandidate] = {}
     for sid, station in graph.stations.items():
-        if sid in ctx.planned_geometry_stations:
-            continue
         if station.is_port:
             continue
         if station.is_hidden and not is_bypass_v(sid):
