@@ -56,23 +56,7 @@ def riboseq():
     return _layout(RIBOSEQ_MMD)
 
 
-@pytest.mark.parametrize(
-    "section_id",
-    [
-        "te",
-        pytest.param(
-            "psite_id",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=(
-                    "Stage 6.13 holds psite_id's bottom on te's shared edge after "
-                    "the 4.8 close lowers row 1; box fit from final content is "
-                    "7rp-8's bar (#2094)"
-                ),
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("section_id", ["te", "psite_id"])
 def test_shallow_row_mate_hugs_its_own_content(riboseq, section_id):
     # te's terminus is lifted onto the join centreline and psite_id's stack is
     # short; neither shares a bottom with anything, so the deepest row-mate
