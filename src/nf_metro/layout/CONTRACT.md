@@ -163,7 +163,7 @@ domain grouping, not an axis swap, and likewise stays.
 | after final | bisection set (all unconditional) + off-track-above-anchor, row-trunk-cy-consistent, inter-section-routes-in-row-band |
 
 Bisection checkpoints fire after every Pass C sub-stage (see the
-`# Stage 5.2:` through `# Stage 6.16:` comments in
+`# Stage 5.2:` through `# Stage 6.15:` comments in
 `_compute_section_layout`). Three guards
 hold continuously only from a specific checkpoint onward, and the
 bisection runner skips them earlier; see `_BISECTION_FIRST_VALID` in
@@ -186,7 +186,7 @@ The routes a bisection checkpoint inspects come from
 `route_edges_for_placement_guards` (`routing/core.py`), which routes with
 `validate_final_route_frames=False`; the final checkpoint uses `route_edges`,
 with frames armed. The difference is a precondition, not a weaker invariant.
-Fan and convergence endpoint frames are not final until Stage 6.16, so a
+Fan and convergence endpoint frames are not final until Stage 6.15, so a
 frame assertion at an earlier checkpoint evaluates a check whose inputs the
 pipeline has not finished writing. Forcing frames on at every checkpoint
 raises 32 violations across 3 fixtures at mid-Pass-C placements, every one of
@@ -209,8 +209,8 @@ alignment (4.8), grid snapping, the inter-row cascade (6.13/6.14 phase 2) and
 uniform canvas/row translation.
 
 The **content-placement** phases - fan-out redistribution (4.9), band-fill
-(6.1, 6.2), the 2-branch symfan half-grid (6.3), the symmetric-fork recenter
-(6.7) and loop-side recenter (6.12) -
+(6.1, 6.2), the 2-branch symfan half-grid (6.3) and loop-side recenter
+(6.12) -
 position content *around* the resolved anchors and must never move one. Each
 runs through the `_run_placement` wrapper in `_compute_section_layout`, which
 under `validate=True` calls `_guard_anchors_frozen_during_placement` to assert
@@ -264,12 +264,13 @@ under `validate=True` when the writer stage has not completed in the current
 pass:
 
 - `graph._row_y_grid_info` - written by Stage 1.2 (`_align_row_y_grids`); read
-  by the grid-group port snap (Stage 4.2-4.4), fan re-centre (6.3/6.7), and
+  by the grid-group port snap (Stage 4.2-4.4), fan re-centre (6.3 and the
+  Stage 4.8 close), and
   grid snap (6.4).
 - `graph.half_grid_station_ids` - cleared at the start of every pass, so each
   pass reads only its own marks; written by Stage 6.3 (`center_ports` only),
-  Stage 6.4's own midpoint restore, the Stage 6.7 and 6.12 symmetric fork
-  compactions (`diamond_style='symmetric'`), the planned-fan placement
+  Stage 6.4's own midpoint restore, the Stage 4.8 close and Stage 6.12
+  symmetric fork compactions (`diamond_style='symmetric'`), the planned-fan placement
   (plan-owned stations only) and the Stage 4.8 close (its centring's
   half-pitch forks and the seat's off-grid convergence ports, merged after
   the seat, which reads only its own); read by the Stage 6.4 grid snap, which
@@ -289,6 +290,15 @@ pass:
   (`_position_ports_on_boundary`) with the flow-side exit ports it seated on
   their downstream bundle Y; read by the Stage 6.4 grid snap, which holds such
   an exit on that bundle's settled Y while it still lines up with it.
+- `graph._fork_file_below` - written by the Stage 4.8 close in full every pass:
+  each symmetric-fork branch file's side; Stage 5.2 and the reanchor read it.
+- `graph._side_entry_sources` / `graph._side_entry_mirrors` - reset and
+  written in full by Stage 3.2 every pass: each vertical-flow LEFT/RIGHT entry
+  levelled with its feeder (port id to feeder id), and each entry whose
+  consumer mirrors its feeder across an opposed-flow seam.  Every stage close
+  from 3.2 reads them (`derive_side_entry_ports`); Stages 3.4 and 4.7 leave a
+  mirrored section out of the row-top flush, and Stage 5.4 leaves a levelled
+  entry's section uncompacted.
 - `graph._row_seat_refs` - written by the Stage 4.8 seat in full every pass,
   port ids only: `hold` (the divergence-restore group's ports, the only LR/RL
   ports Stage 6.4 may write) and `refs` (each seated snap group's port whose Y
@@ -318,8 +328,11 @@ re-layout pass has settled; read by no layout stage, and by the grid-alignment
 invariants as a union with `half_grid_station_ids`), and
 `graph._carrier_clearance_shifted` (section ids Stage 4.8a dropped to open a
 side-entered vertical consumer's entry clearance, reassigned in full each pass;
-Stage 6.16 unions them into its top-refit set and reads the empty default as a
-no-op).
+the Stage 6.15 close refits their tops and reads the empty default as a
+no-op), and `graph._diagonal_windows` (each LR/RL diagonal's window, start and
+end along x from its source, decided by the Stage 6.12 window plan and reset
+to `None` when each pass starts; Stage 6.12b and route emission read it, and
+`None` means routing places each window itself).
 
 A further group crosses a subsystem boundary rather than two numbered stages,
 so their `PhaseFieldSpec` names a lifecycle phase (`pre-layout`, `post-layout`,
@@ -406,7 +419,7 @@ on a flow side and they share one run, else alone:
 
 Either way the seat is free by construction.  Nothing later moves a coordinate
 the resolver wrote: `_align_bypass_v_to_lane_side` leaves every chain helper a
-request rides, and routing's bubble centring (`_apply_station_moves`) holds
+request rides, and the Stage 6.12 window plan's centring (`_apply_station_moves`) holds
 every request helper, every seat's column anchor, and every chain helper the
 resolver re-seated or spliced another line onto (`SectionSeats.chain_ids`).
 A ridden chain helper the resolver left in place, and a lane anchor, centre
@@ -431,7 +444,7 @@ the side where its anchor is the outermost of them.
   keyed on it: in the Stage 1.1 collision pass it and its lane anchor keep
   their planned slots unless other stations of their cell group lie on both
   sides, it rides the Stage 1.2 row grid without making its layer
-  multi-station (`row_helpers`), and Stage 6.7
+  multi-station (`row_helpers`), and the Stage 4.8 close's recentre
   (`_recenter_full_bundle_columns`) re-fans no column of its section, whose
   rows Stage 1.1 seated with the loop's lane among them.
 - `MARGIN`: the helper's track lies beyond them.  It is no station during
@@ -453,8 +466,8 @@ the side where its anchor is the outermost of them.
   - Exit carriers (`_in_section_exit_carriers`, read at Stage 4.8a and by
     `flow_exit_carrier_anchor`): a feed through a loop counts as its lane
     anchor.
-  - Stage 6.7 (`_recenter_full_bundle_columns`): a column anchor with a
-    MARGIN loop holds its seated order.
+  - The Stage 4.8 close's recentre (`_recenter_full_bundle_columns`): a
+    column anchor with a MARGIN loop holds its seated order.
   - The box sizers (`_predict_section_content_bottom`,
     `_section_content_hug_top`, `_section_band_is_empty`): the loop's lane,
     its lines' reach on that lane (their offsets on the lane anchor's row) and
@@ -726,7 +739,18 @@ in pipeline order.
   source's Y so the inter-section horizontal run is straight; for
   TOP/BOTTOM entry ports, set X / Y accordingly.
 - **Helper**: `_align_entry_ports` (`phases/ports.py`), dispatching to
-  `_align_lr_entry_port` and `_align_tb_entry_port`.
+  `_align_lr_entry_port` and `_align_tb_entry_port`.  It records each
+  vertical-flow LEFT/RIGHT entry it levels with a same-row feeder
+  (`graph._side_entry_sources`) and each consumer it mirrors across an
+  opposed-flow seam (`graph._side_entry_mirrors`).
+- **Side-entry seam**: from this stage on, every stage close runs
+  `derive_side_entry_ports`, which puts each recorded entry on its feeder's
+  current Y; up to the Stage 4.8 close the entry's box grows to keep the port
+  on its edge.  It fails closed with `PhaseInvariantError` when a box would
+  have to grow after Stage 4.8, and when a mirrored consumer's first station
+  has left its feeder's trailing level.  The mirror owns the consumer's
+  lateral position: Stages 3.4 and 4.7 leave a mirrored section out of the
+  row-top flush, and `_resolve_tb_exit_y` does not push a mirrored target.
 - **Precondition**: Stage 3.1 placed ports on bbox edges. Junction
   positions are unknown - the helper uses `_resolve_source_xy` to
   derive junction coords on-the-fly.
@@ -742,7 +766,9 @@ in pipeline order.
 - **Related tests**: `test_no_kink_at_section_boundary` (the
   straight-run property this phase establishes).
 - **Lifecycle:** invariant - the entry-port straight-run (no-kink) Y
-  holds at the end (re-asserted by the Stage 4.8 close and Stage 6.16).
+  holds at the end: the Stage 4.8 close re-asserts it for LR/RL sections and
+  every stage close derives it for a recorded vertical-flow side entry
+  (`test_side_entry_seam_holds_at_the_end_of_layout`).
 
 ### Stage 3.3: shift LR/RL perp-entry internal stations
 - **Purpose**: When an LR/RL section has a TOP or BOTTOM (perpendicular)
@@ -973,8 +999,21 @@ in pipeline order.
   plus the `center_ports` entry-fan ports, less planned centreline ports) whose
   sources all seat in the group takes their midpoint and joins
   `half_grid_station_ids` when that is off the grid. The divergence-restore
-  group's ports are left to Stage 6.4. The seat reads only this pass's own
+  group's ports are left to Stage 6.4. The ports the close's symmetric-fork
+  steps place (`symfan_close_port_ids`) are left to those steps: every
+  LEFT/RIGHT port of a section `_align_symfan_section_to_row_feeder` slides
+  (the slide is rigid, so each port rides it), and every two-way exit-join
+  port `_center_lr_exit_ports_on_join` centres. The rule reads edges, grid rows
+  and the fork's column, none of which the close writes, so no later step in
+  the close moves a seated port. The seat reads only this pass's own
   exclusion sets.
+- **Fork seat** (`snap_entry_fork_branches`, `diamond_style: symmetric` or
+  `center_ports`): a two-way reconverging fork off a seated LR/RL entry port
+  fans its branches at whole slots symmetric about that port; any other such
+  fork snaps its branches to the group grid. A seated fork whose upper branch
+  lands inside its section's `section_y_padding` band grows the box top to
+  keep that band in the same write, so the row stacking at 6.14 spaces the
+  row for it and Stage 6.15a finds the band full.
 - **Hand-off**: `graph._row_seat_refs` (port ids only) holds `hold`, the
   divergence-restore group's ports, and `refs`, each seated group's first
   anchor on its grid; under `validate` a group that seated an anchor without
@@ -995,8 +1034,7 @@ in pipeline order.
   consumer that edge is the box top), and so does its same-row seam exit, a
   LEFT/RIGHT port perpendicular to its flow. After the close, a LEFT/RIGHT
   port of a horizontal-flow section moves only with its section's content,
-  except at Stage 6.4 (its `hold` ports), Stage 6.7 (the symmetric writers)
-  and Stages 5.1/6.16 (a port joined to a TB/BT section's port)
+  except at Stage 6.4 (its `hold` ports)
   (`test_no_stage_after_the_close_moves_a_port_off_its_content`).
 - **Related tests**: `test_bundle_terminator_successor_stays_on_trunk`,
   `test_carry_moves_a_chain_from_its_root_down`,
@@ -1023,9 +1061,9 @@ in pipeline order.
 - **Purity**: semantic plans read a centreline frozen immediately after
   structural settlement; legacy fans centre on the frozen port anchor. Neither
   path depends on a governed station's live Y (#491).
-- **Lifecycle:** transient - superseded by Stage 6.7, which
-  re-fans the siblings against the final trunk Y (this fan uses the early
-  trunk Y).
+- **Lifecycle:** transient - the planned fans are applied once per pass,
+  here; the legacy siblings may still be moved by the vertical settling of
+  Stages 6.1 to 6.4 and the Stage 6.12 movers.
 
 ### Stage 5.1: position junctions
 
@@ -1084,7 +1122,7 @@ in pipeline order.
 - **Lifecycle:** invariant - off-track stations sit a step clear of their
   anchor on the cross axis at the final boundary. *liftable:* only behind
   a "consumers final" precondition - the anchor uses the consumer/producer's
-  final Y and is re-applied by Stages 6.6 / 6.8 (#463).
+  final Y and is re-applied by Stage 6.6 (#463).
 
 ### Stage 5.3: re-align row bbox tops only
 - **Purpose**: After Stage 5.2 grew some bboxes upward, grow other
@@ -1256,131 +1294,12 @@ in pipeline order.
   must check that flag and skip while consumers are pre-snap rather than
   call-and-catch. Registry integration deferred to #459.
 
-### Stage 6.7: compact symmetric two-way entry forks (engine.py)
-- **Purpose**: On a `diamond_style: symmetric` map without `center_ports`,
-  compact each two-way symmetric entry fork onto half-pitch offsets about the
-  row's final trunk Y and mark its branches half-grid. On a `center_ports` map
-  the Stage 4.8 close centres the full-bundle columns, so the recenter
-  touches nothing there. Gated on `center_ports` or `diamond_style:
-  symmetric` (for Stages 6.7b-6.8).
-- **Helper**: `_recenter_full_bundle_columns`, then the port-seating pair
-  `_center_lr_entry_ports_on_fork` / `_center_lr_exit_ports_on_join`, which
-  seat a flow-aligned port on the centreline of the two-way fork it feeds or
-  the two-way join that feeds it. A port already level with one of those
-  branches is left there: that is a dead-end fan's legitimate seat, where the
-  branch's track is the trunk the inter-section run continues along. This is
-  their single call site on every map.
-- **Precondition**: Final inter-section trunk Y known (post-snap).
-- **Postcondition**: A symmetric two-way entry fork sits half a pitch either
-  side of the row's final trunk Y; a flow-aligned port bounding a two-way
-  fork or join sits on one of its branches' tracks or on their midpoint.
-- **Invariants preserved**: Off-track Y anchoring is temporarily broken;
-  Stage 6.8 restores it before leaving the block.
-- **Lifecycle:** invariant - the compacted fork keeps its half-pitch offsets
-  at the boundary; no later stage re-fans it, though the Stage 6.12 orphan
-  expansion seats a half-pitch member on a full row once its straddling
-  partner has moved away.
-  *liftable:* no - one-shot, order-dependent (computes against the final
-  trunk Y, so a premature run is wrong).
-
-### Stage 6.7b: carry symmetric-branch continuations (engine.py)
-- **Purpose**: Under `diamond_style: symmetric` a two-way fork's branch
-  stations are fanned off the trunk; a branch that continues to further
-  stations *inside* the section would leave those successors on the trunk, so
-  the branch humps out and immediately back. Pull the in-section
-  sole-successor chain onto the branch's Y.
-- **Helper**: `_carry_symmetric_branch_continuations` (`phases/fan_bundles.py`),
-  called bare, outside `_run_placement`: it copies each branch's current Y onto
-  its successors, which a content-placement phase may not read. No-op unless
-  `diamond_style == "symmetric"`.
-- **Precondition**: Stage 6.7 has fixed the branch Ys the chain aligns to; the
-  section's direction is LR or RL.
-- **Postcondition**: A dead-end branch stays fanned for its whole in-section
-  length. The walk stops where the forward path leaves the branch - a second
-  predecessor, a fork, or a continuation only through an exit port - so a branch
-  that exits the section falls back to the trunk and meets its exit port there.
-- **Invariants preserved**: Planned-fan stations (owned by the fan plan), the
-  branch stations themselves, and every section that is not a symmetric fork.
-- **Related tests**: `test_symmetric_fanout_branch_continuation_stays_fanned`.
-- **Lifecycle:** invariant - a fanned branch's in-section continuation rides
-  the branch track at the final boundary.
-
-### Stage 6.7c: align a symmetric fork to its row feeder (engine.py)
-- **Purpose**: Centring a fork on its entry port can leave that port off the
-  trunk of the same-row section feeding it - the port settled on the fork
-  midline rather than on the horizontal bundle arriving from the flow side.
-  Translate the whole section so its entry port shares a Y with that feeder's
-  exit port.
-- **Helper**: `_align_symfan_section_to_row_feeder` (`phases/fan_bundles.py`),
-  via `shift_section`. No-op unless `diamond_style == "symmetric"`, and it
-  declines a shift under 1px.
-- **Precondition**: Stage 6.7 / 6.7b have settled the fork's branch Ys, and the
-  feeder's exit port Y is final.
-- **Postcondition**: A symmetric-fork section whose entry port has an in-row
-  feeder is translated so the inter-section run into it is level.
-- **Invariants preserved**: The section's internal geometry - content, ports and
-  bbox move together by one delta - and every section with no such feeder.
-- **Related tests**: `test_symmetric_fork_entry_port_stays_on_feeder_trunk`.
-- **Lifecycle:** invariant - the feeder run stays level at the final boundary.
-
-### Stage 6.7d: seat flow-aligned ports on the fork or join (engine.py)
-- **Purpose**: Seat a flow-aligned port on the centreline of the two-way fork it
-  feeds, or of the two-way join that feeds it, so the diamond closes
-  symmetrically and the inter-section run leaves straight. A port fork has no
-  station on the centreline for the join to inherit from, so the join and its
-  linear trunk continuation are seated with it.
-- **Helpers**: `_center_lr_entry_ports_on_fork` and
-  `_center_lr_exit_ports_on_join` (`phases/fan_bundles.py`), the pair also named
-  in the Stage 6.7 entry. Both no-op unless
-  `diamond_style == "symmetric"`, and both leave planned-fan ports to their fan
-  plan.
-- **Precondition**: Stages 6.7 / 6.7b / 6.7c have settled the branch Ys the
-  midpoint is computed from.
-- **Postcondition**: An entry port fanning into branches at exactly two
-  distinct Ys sits at their midpoint, as does a clean in-section join and its
-  trunk continuation; an off-grid midpoint is taken only when the fork
-  reconverges. An exit port is moved only when it is seated outside its two
-  feeders' span - a port already straddled by them would trade a level run for
-  a step down and back up.
-- **Invariants preserved**: The branch stations themselves keep their places,
-  and a port already level with one branch is left there: that is a dead-end
-  fan's legitimate seat, where the branch's track is the trunk the
-  inter-section run continues along.
-- **Related tests**: `test_symmetric_exit_port_join_stays_within_its_feeders_span`
-  and `test_fork_and_join_hub_share_centreline`.
-- **Lifecycle:** invariant - the seated port is on the fork or join centreline
-  at the final boundary.
-
-### Stage 6.8: re-anchor off-track after recenter (engine.py)
-- **Purpose**: The Stage 6.7 recenter moves consumers to the final
-  trunk-anchored Y, leaving off-track icons stranded at the old
-  consumer Y (and overlapping the consumer station). Re-pin each
-  off-track at `consumer.y - n*y_spacing` on the post-recenter grid.
-  Followed by ``_shift_graph_into_canvas`` to handle bbox grow that
-  pushed the topmost section above the canvas margin.  Gated on
-  `center_ports`.
-- **Helper**: `_reanchor_off_track_to_consumer` (same helper as
-  Stage 6.6; called again here on the post-recenter Ys).
-- **Precondition**: Stage 6.7 has re-centred full-bundle columns.
-- **Postcondition**: Off-track inputs sit one or more pitches above
-  their post-recenter consumer. Section tops are recomputed to fit the
-  off-track band (grow or shrink), so re-running is order-independent.
-- **Invariants preserved**: Row top-alignment may be broken when a
-  bbox top moved; Stage 6.15a refits the tops.
-- **Lifecycle:** invariant - off-track inputs sit a pitch above their
-  post-recenter consumer at the final boundary. *liftable:* as a
-  **precondition-gated** invariant (#463): reversible bbox fit, but the
-  helper raises while `_consumers_grid_snapped` is unset, so a run-anytime
-  `maintain()` pass must check that flag and skip until consumers are
-  snapped rather than call-and-catch. Registry integration deferred to
-  #459.
-
 ### Stage 6.10: align terminus to upstream
-- **Purpose**: After Stage 6.7 re-pitched fanned columns, a single-station
-  downstream column (e.g. a `file` terminus) may have stayed at its
-  pre-fan Y. Pin it back onto its sole upstream's Y.
+- **Purpose**: After the Stage 4.8 close and Stage 4.9 re-pitched fanned
+  columns, a single-station downstream column (e.g. a `file` terminus) may
+  have stayed at its pre-fan Y. Pin it back onto its sole upstream's Y.
 - **Helper**: `_align_terminus_to_upstream` (`phases/single_section.py`).
-- **Precondition**: Stage 6.7 re-centered fans.
+- **Precondition**: The Stage 4.8 close and Stage 4.9 placed the fans.
 - **Postcondition**: Single-station downstream columns share Y with
   their unique upstream.
 - **Invariants preserved**: Multi-station columns.
@@ -1433,24 +1352,16 @@ in pipeline order.
   sharing `_half_grid_frame` / `_straddles_nothing` with the invariant test.
 - **Precondition**: All Y phases done; routing geometry derivable.  The
   orphan expansion reads final half-grid marks: every pass that places or
-  dissolves a half-pitch pair has run before it, and the one later writer of
-  marks, the planned-fan placement at the end of this stage, marks
-  plan-owned stations alone, which the expansion skips.  Its occupancy read
-  of plan-owned stations (`_section_occupants`) is not final by
-  construction: the planned-fan placement moves those stations onto their
-  frames after the expansion reads them, and nothing stops it moving a
-  station into or out of a mirrored slot the expansion read.  #2171 (7rp-2)
-  owns placing the frames before the expansion.  The expansion's frame
-  anchor (`_section_lr_port_anchor_y`) is final relative to its section,
-  except where the section has no LR/RL entry and the anchor is an LR/RL
-  exit port that Stage 6.16's TB-entry clamp (`_clamp_tb_entry_port`) later
-  pulls onto the topmost station feeding a downstream TB section's entry;
-  there the seat reads an interim anchor.
+  dissolves a half-pitch pair has run before it.  The planned fans sit on
+  their frames from Stage 4.9, so its occupancy read of plan-owned stations
+  (`_section_occupants`) is final.  The expansion's frame anchor
+  (`_section_lr_port_anchor_y`) is final relative to its section: no stage
+  after the Stage 4.8 close moves an LR/RL port off its section's content.
 - **Postcondition**: Loop side stations sit at the visual centre of their
   horizontal loop run, or as near it as leaves both fanned diagonals their
   `fan_stagger_needs` room, measured to each neighbour's settled X.
-  Routing's bubble centring keeps the same bound on every station it moves,
-  its column-alignment drag included: one pass in a fixed order, each move
+  The window plan keeps the same bound on every station it moves, its
+  column-alignment drag included: one pass in a fixed order, each move
   seated against the moves before it.  Sparse single-line loop stations whose
   row Y conflicts with a busier sibling's bundle sit at a half-pitch offset.
   Each symmetric legacy diamond straddles its fork's Y at half pitch, its
@@ -1483,15 +1394,27 @@ in pipeline order.
   diamond branches keep their half-pitch offsets, and a seated orphan keeps
   its full-row Y.  The cleared marker reaches the next `_layout_once` pass,
   which re-derives the marks from scratch.
-- **Closes with**: the lane plan decision (`seal_lane_plan`, see "Lane plan
-  record"): no stage after it moves a station within its section; routing's
-  bubble centring (`route_edges_centred`) moves non-port stations along x
-  after layout.
-
-- **Planned fan frames**: the last placement before the seal puts every
-  plan-owned station on its frame about the centreline the in-row movers
-  settled (`_apply_planned_fan_geometry`). No stage after the seal moves a
-  station within its section.
+- **Window plan** (`place_window_stations`, `layout/window_plan.py`): between
+  the lane plan's decision (`decide_lane_plan`) and its seal, decide every
+  horizontal-flow station's x once.  It routes each within-section edge of a
+  horizontal-flow section on its own (reading the decided record's lane
+  offsets through `reading_decided_lane_plan`, and no emitted route), centres
+  each bubble station on its flat runs inside its fan room and the room its
+  centred label leaves in its box, and records each diagonal's window
+  (`graph._diagonal_windows`).  One route-free label pass at the decided x
+  then records each label's x offset from its station (`graph.label_offsets`;
+  the pass leaves the vertical clamp and the vertical-flow and angled box
+  growth to the render), and each box's x edges grow to its labels' reach, the
+  edge ports riding them.  Rail-mode layouts record no windows and take the
+  label offsets and box extents alone.  Under `validate` a rebuilt record
+  that differs from the decided one raises `PhaseInvariantError`: a window
+  move stays inside its station's fan room, so no order or sign the record
+  reads changes.
+- **Closes with**: the lane plan seal (`seal_lane_plan(graph, decided)`, see
+  "Lane plan record"): no stage after it moves a station within its section.
+  Routing emits each LR/RL diagonal in its recorded window and moves no
+  station; a diagonal with no window while windows are recorded raises.  The
+  render places each recorded label at its station's x plus its offset.
 
 ### Stage 6.12a: reserve the perpendicular-port edge inset on X
 - **Purpose**: Grow a horizontal-flow (LR/RL) section's left and right
@@ -1656,7 +1579,7 @@ in pipeline order.
 ### Stage 6.15a: fit bbox tops to content (grow and shrink)
 - **Purpose**: Size each bbox top to `section_y_padding` above its highest
   marker, bounded by the row above. Grows when fan re-distribution (Stages
-  4.9, the 4.8 close centring and 6.7) lifted a branch above the line the bbox was sized
+  4.9 and the 4.8 close centring) lifted a branch above the line the bbox was sized
   for, crowding the topmost marker (issue #406). Shrinks when the transient
   row-top flush left an empty band above content with nothing in it (no port
   or bypass helper); a band holding a port or bypass helper is left intact.
@@ -1727,34 +1650,9 @@ in pipeline order.
   canvas moves by one delta).
 - **Related tests**: `test_auto_y_spacing_fits_content`.
 - **Lifecycle:** invariant - canvas-wide grid alignment holds at the
-  final boundary (the last Y pass; only ports/junctions move after, via
-  Stage 6.16).
-
-### Stage 6.16: re-align vertical-flow entry ports
-- **Purpose**: A vertical-flow (TB/BT) section's perpendicular entry port is
-  pinned a fixed offset above its first internal station, so the late vertical
-  settling (Stages 6.13-6.15) that shifts the section's content drags the entry
-  port off the upstream feeder Y it was snapped to in Stage 3.2, re-introducing
-  an inter-section S-kink. Re-run the port alignment for vertical-flow sections
-  to re-snap them; the stage close then re-derives every junction (any
-  direction) from the settled exit/entry port Ys.
-- **Helper**: `_align_entry_ports(graph, vertical_only=True)`
-  (`phases/ports.py`), then `refit_tops_after_entry_resnap` (`phases/bbox.py`)
-  for the sections whose port moved and those Stage 4.8a dropped
-  (`graph._carrier_clearance_shifted`). Planned-fan boundary ports are not
-  rewritten here: the Stage 4.8 close placed them, once per pass.
-- **Precondition**: All vertical settling done (post-6.15).
-- **Postcondition**: Vertical-flow entry ports share their upstream feeder's
-  Y; all junctions re-derived from the settled ports.
-- **Invariants preserved**: Horizontal-flow (LR/RL) entry/exit geometry, which
-  `vertical_only` leaves on the positions the settling phases deliberately gave
-  it.
-- **Validate guard after**: bisection set ("after Stage 6.16").
-- **Lifecycle:** invariant - vertical-flow entry ports share their upstream
-  feeder Y (no-kink) and junctions track them at the final boundary
-  (`test_side_entry_seam_holds_at_the_end_of_layout`). No geometry or bbox
-  phase follows this stage.
-- **Scope**: `vertical_only` prevents settled horizontal-flow ports from moving.
+  final boundary (the last Y pass).  The stage closes by refitting the tops
+  of the sections Stage 4.8a dropped (`graph._carrier_clearance_shifted`,
+  `refit_tops_after_entry_resnap`), once no later stage moves their content.
 
 ## Post-layout title-band lift
 
@@ -1813,9 +1711,10 @@ through the record's draw accessors (`planned_offsets` in
   and a line with no rail raises.  The live `_guard_rail_interior_as_laid`
   runs right after the decision, so the record never reads a rail interior
   a stage reshaped.
-- **Helpers**: `seal_lane_plan` (`layout/lane_plan.py`), called by the engine
-  at the close of Stage 6.12 (`LANE_PLAN_STAGE`) and once a sectionless layout
-  is placed, builds the record with `build_lane_plan` and keeps it on the
+- **Helpers**: `decide_lane_plan` (`layout/lane_plan.py`) builds the record
+  with `build_lane_plan` at the close of Stage 6.12 (`LANE_PLAN_STAGE`) and
+  once a sectionless layout is placed; the Stage 6.12 window plan reads it
+  through `reading_decided_lane_plan`, and `seal_lane_plan` keeps it on the
   graph.  `lane_plan_of` returns it and raises `LanePlanNotSealed` before the
   decision; `recorded_lane_plan` returns it or `None`.  `build_lane_plan`
   decides the track plan section by section, upstream first, asking the
@@ -1829,9 +1728,8 @@ through the record's draw accessors (`planned_offsets` in
   in pin order where the piece carries no other line.  `start_layout`,
   called at the top of `_layout_once`, clears the previous layout's record.
 - **Precondition**: Station coordinates, section boxes, grid cells and cell
-  packs as they stand at the close of Stage 6.12, after which only routing's
-  bubble centring (non-port x, after layout) moves a station within its
-  section, and the fan plans (`graph.fan_plans`) installed at the top of `_layout_once`.  No stage before it reads a lane: the box sizers
+  packs as they stand at the close of Stage 6.12, after which no stage moves
+  a station within its section, and the fan plans (`graph.fan_plans`) installed at the top of `_layout_once`.  No stage before it reads a lane: the box sizers
   that need lanes (Stages 6.12a to 6.12c) run after it, and validation's
   checkpoint guards that read offsets or routes are first due at
   `after Stage 6.12` (their `first_valid_stage`).
@@ -1850,7 +1748,7 @@ through the record's draw accessors (`planned_offsets` in
   offsets run of the layout, and routing and rendering after it, read the
   decided record rather than rebuilding it, and a layout validated with
   `validate=True` decides the same record at the same stage as without.
-  Rail-mode layouts hold no record.  Row stacking (Stages 6.13 to 6.16) moves
+  Rail-mode layouts hold no record.  Row stacking (Stages 6.13 to 6.15) moves
   positions the record read on the maps `tests/data/lane_plan_stale_rows.json`
   lists (#2171); a layout's record is not rebuilt for them.
 - **Side-entry U-turn sides**: `PortOrderBuilder.u_turn_side` is the one
@@ -2804,7 +2702,7 @@ following before merging:
 
 1. **Stage tag**: pick the next sequential number within the
    appropriate stage (e.g. a new Stage 6.x sub-step gets the next
-   integer after Stage 6.16). Use the flat Stage.N scheme.
+   integer after Stage 6.15). Use the flat Stage.N scheme.
 2. **Helper location**: top-level function in `engine.py` (or a new
    module if it's substantial). Stage comments in the function body
    must reference the helper.
