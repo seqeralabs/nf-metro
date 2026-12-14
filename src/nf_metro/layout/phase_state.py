@@ -82,9 +82,9 @@ CANONICAL_STAGE_ORDER: tuple[str, ...] = (
     "3.1", "3.2", "3.3", "3.4",
     "4.1", "4.2", "4.3", "4.4", "4.5", "4.6", "4.7", "4.8", "4.9",
     "5.1", "5.2", "5.3", "5.4",
-    "6.1", "6.2", "6.3", "6.4", "6.6", "6.7", "6.8", "6.10",
+    "6.1", "6.2", "6.3", "6.4", "6.6", "6.10",
     "6.12", "6.12a", "6.12b", "6.12c",
-    "6.13", "6.14", "6.15a", "6.15", "6.16",
+    "6.13", "6.14", "6.15a", "6.15",
 )  # fmt: skip
 
 
@@ -145,7 +145,7 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "grid snap must skip them or it snaps their intentional half-grid Y to "
             "the full grid, and Stage 6.12's orphan expansion reads the set to "
             "find members whose pair partner moved to a full row.  Cleared at the "
-            "start of every pass; Stages 4.9, 6.4 and 6.7 and the Stage 4.8 close "
+            "start of every pass; Stages 4.9 and 6.4 and the Stage 4.8 close "
             "(its centring and its seat) also mark half-pitch members"
         ),
         run_condition_attr="center_ports",
@@ -196,7 +196,6 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "4.7",
             "4.8",
             "5.3",
-            "6.7",
             "6.12",
             "6.13",
             "6.15a",
@@ -224,14 +223,62 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
     "_carrier_clearance_shifted": PhaseFieldSpec(
         name="_carrier_clearance_shifted",
         writer_stage="4.8",
-        reader_stages=("6.16",),
+        reader_stages=("6.15",),
         enforcement=FieldEnforcement.FALLBACK,
         why=(
             "section ids Stage 4.8a dropped to open a side-entered vertical "
             "consumer's entry clearance, reassigned in full each pass (empty "
-            "when nothing shifted); Stage 6.16 unions them into its top-refit "
-            "set so their box tops hug the dropped content, reading the empty "
-            "default as a no-op"
+            "when nothing shifted); Stage 6.15 refits their box tops to hug the "
+            "dropped content, reading the empty default as a no-op"
+        ),
+    ),
+    "_fork_file_below": PhaseFieldSpec(
+        name="_fork_file_below",
+        writer_stage="4.8",
+        reader_stages=("5.2", "6.6"),
+        enforcement=FieldEnforcement.FALLBACK,
+        why=(
+            "each symmetric-fork branch file's side, decided where the 4.8 close "
+            "orients the fork, reassigned in full each pass; the off-track "
+            "placement and its reanchor read it instead of re-evaluating the side "
+            "rule, and read the empty default as no fork file"
+        ),
+    ),
+    "_side_entry_sources": PhaseFieldSpec(
+        name="_side_entry_sources",
+        writer_stage="3.2",
+        reader_stages=("3.2", "5.4"),
+        enforcement=FieldEnforcement.FALLBACK,
+        why=(
+            "each vertical-flow side entry Stage 3.2 levelled with a same-row "
+            "feeder, reassigned in full each pass; every stage close from 3.2 "
+            "derives the port from its feeder and the Stage 5.4 compaction "
+            "leaves it in place, reading the empty default as no levelled entry"
+        ),
+    ),
+    "_side_entry_mirrors": PhaseFieldSpec(
+        name="_side_entry_mirrors",
+        writer_stage="3.2",
+        reader_stages=("3.2", "3.4", "4.7"),
+        enforcement=FieldEnforcement.FALLBACK,
+        why=(
+            "each side entry whose consumer Stage 3.2 mirrored across the seam "
+            "from its feeder, reassigned in full each pass; the TB exit push "
+            "and the row top-align (3.4, 4.7) leave the mirrored section where "
+            "the mirror put it, and every stage close from 3.2 checks it stayed "
+            "there"
+        ),
+    ),
+    "_diagonal_windows": PhaseFieldSpec(
+        name="_diagonal_windows",
+        writer_stage="6.12",
+        reader_stages=("6.12b", POST_LAYOUT),
+        enforcement=FieldEnforcement.FALLBACK,
+        why=(
+            "each horizontal-flow diagonal's window, sealed by the Stage 6.12 "
+            "window plan; routing emits it as recorded and the column-edge "
+            "levelling keeps its ports, and both read None (before the plan, "
+            "reset each pass) as no record"
         ),
     ),
     "_row_seat_refs": PhaseFieldSpec(

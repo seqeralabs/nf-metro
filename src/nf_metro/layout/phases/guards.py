@@ -872,7 +872,7 @@ def _guard_symmetric_diamond_branches_half_pitch(graph: MetroGraph, phase: str) 
     """Final: in ``diamond_style='symmetric'`` a clean 2-way diamond straddles
     its trunk symmetrically at half pitch, so its bubble is one grid unit tall.
 
-    Stage 6.7 compacts each symmetric fork-join diamond onto
+    The Stage 4.8 close compacts each symmetric fork-join diamond onto
     ``trunk_y +/- 0.5 * pitch``.  Two failure modes this catches:
 
     - asymmetry: the two branches sit at unequal distances from the trunk
@@ -5019,7 +5019,7 @@ def _run_pass_c_guards(
 
     The Pass C tidy-up pipeline is a sequence of ~20 mutating passes
     over a shared graph; sampling guards only at the final state surfaces
-    a regression introduced at e.g. Stage 6.7 as ``after final: ...`` with
+    a regression introduced at e.g. Stage 6.6 as ``after final: ...`` with
     no way to bisect.  Running the bisection-safe overlap / breeze-past /
     column-drift checks at each boundary localises the culprit to a single
     phase.
@@ -5572,7 +5572,7 @@ GUARD_REGISTRY: tuple[GuardSpec, ...] = (
             "its own edge is correct and levelling it would be the defect."
         ),
     ),
-    # The row trunk Y is only finalised once Stage 6.7 has re-centred
+    # The row trunk Y is only finalised once the Stage 4.8 close has re-centred
     # ``center_ports`` graphs, so this cannot bisect.
     GuardSpec(_guard_row_trunk_cy_consistent, "B", needs=frozenset({"offsets"})),
     # Stage 6.4's snap-to-grid shifts the on-track anchor Y by up to half a

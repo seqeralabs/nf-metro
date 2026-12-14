@@ -619,10 +619,22 @@ def _loop_leg_is_fan_branch(graph: MetroGraph, helper_id: str, end: Station) -> 
 def _route_diagonal(
     edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
 ) -> RoutedPath:
-    """Route with horizontal runs and a 45-degree diagonal transition."""
+    """Route with horizontal runs and a 45-degree diagonal transition.
+
+    Once the Stage 6.12 window plan has run, the diagonal takes the window it
+    sealed, and a diagonal it did not seal is an error.
+    """
     key = (edge.source, edge.target, edge.line_id)
     group = ctx.co_row_diagonal_groups.get(key)
-    if group is not None:
+    windows = ctx.graph._diagonal_windows
+    if windows is not None:
+        sealed = windows.get(key)
+        if sealed is None:
+            raise RuntimeError(
+                f"diagonal {key} has no window from the Stage 6.12 window plan"
+            )
+        diag_start_x, diag_end_x = src.x + sealed[0], src.x + sealed[1]
+    elif group is not None:
         diag_start_x, diag_end_x = group.window_for(key)
     else:
         window = _diagonal_window(edge, src, tgt, ctx)

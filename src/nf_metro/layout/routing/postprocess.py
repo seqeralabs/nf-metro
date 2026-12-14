@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from nf_metro.layout.bypass_requests import (
     request_lane_helpers,
@@ -400,6 +401,7 @@ class _FanRoom:
 
     upstream: dict[str, list[tuple[str, float]]]
     downstream: dict[str, list[tuple[str, float]]]
+    label_room: Mapping[str, tuple[float, float]] = field(default_factory=dict)
 
     @classmethod
     def of(cls, graph: MetroGraph) -> _FanRoom:
@@ -429,7 +431,12 @@ class _FanRoom:
         station = graph.stations[sid]
         sec = graph.sections.get(station.section_id) if station.section_id else None
         sign = AxisFrame.flow_sign(sec.direction if sec is not None else "LR")
-        return seat_within_fan_room(x, sign, room(self.upstream), room(self.downstream))
+        upstream, downstream = room(self.upstream), room(self.downstream)
+        if (bounds := self.label_room.get(sid)) is not None:
+            near, far = bounds if sign > 0 else bounds[::-1]
+            upstream.append((near, 0.0))
+            downstream.append((far, 0.0))
+        return seat_within_fan_room(x, sign, upstream, downstream)
 
 
 @dataclass
@@ -1049,43 +1056,6 @@ def _align_uncentered_siblings(
             for rp in routes_by_tgt.get(sid, []):
                 if abs(rp.points[-1][0] - old_x) < STATION_MOVE_TOLERANCE:
                     rp.points[-1] = (new_x, rp.points[-1][1])
-
-
-def _center_bubble_stations(
-    routes: list[RoutedPath], graph: MetroGraph
-) -> dict[str, float]:
-    """Shift diagonals so bubble stations sit centred on their flat segments.
-
-    A "bubble station" branches off the trunk at a different Y, with a
-    diagonal on each side.  The fork/join bias in ``_route_diagonal``
-    keeps diagonals symmetric at the shared station but leaves the bubble
-    station off-centre.  This pass detects such stations and shifts both
-    adjacent diagonals by the same amount to equalise the flat runs.
-
-    Runs in three phases:
-
-    1. **Candidate collection** - identifies stations needing centering;
-       shifts simple diagonals directly, collects complex cases as
-       station-move candidates.
-    2. **Station moves** - records moves only when all column companions
-       also want to move (preserving column alignment).
-    3. **Sibling alignment** - drags remaining unmoved stations to match
-       the majority of their centered column group.
-
-    Every station move, in one pass and one fixed order, is seated against
-    the settled positions of the moves before it, so each fanned diagonal
-    keeps the flow length ``fan_stagger_needs`` gives it.
-
-    Route points are adjusted in place (routing output); the per-station
-    X-targets are returned as ``{station_id: x}`` move requests for the
-    render path to apply, so ``route_edges`` leaves ``graph.stations`` intact.
-    """
-    ctx = _build_bubble_ctx(routes, graph)
-    candidates = _collect_centering_candidates(graph, ctx)
-    moves: dict[str, float] = {}
-    _apply_station_moves(graph, candidates, ctx.original_x, moves, ctx.fan_room)
-    _align_uncentered_siblings(routes, graph, ctx.original_x, moves, ctx.fan_room)
-    return moves
 
 
 def _clear_bypass_v_label_strikes(routes: list[RoutedPath], ctx: _RoutingCtx) -> None:

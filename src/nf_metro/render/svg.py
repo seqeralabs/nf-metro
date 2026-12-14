@@ -2254,6 +2254,7 @@ def _settle_render_geometry(
             icon_obstacles=icon_obstacles,
             routes=routes,
             label_angle=graph.label_angle or 0.0,
+            read_recorded=True,
         )
         # Seating a label grows its section box outward; a port anchored to the
         # edge that moved travels with it, so the box keeps bounding the

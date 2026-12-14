@@ -1359,6 +1359,9 @@ class _LabelCtx:
     panel_extents: dict[str, tuple[float, float]]
     interchange_spans: dict[str, tuple[float, float]]
     tb_positive_fan: set[str]
+    # The Stage 6.12 pass that measures each label's route-free reach: it
+    # reads the boxes and grows none of them.
+    route_free: bool = False
 
 
 def _build_label_ctx(
@@ -1596,7 +1599,7 @@ def _place_tb_label(
         )
     if station.section_id:
         tb_sec = graph.sections.get(station.section_id)
-        if tb_sec and tb_sec.bbox_w > 0:
+        if tb_sec and tb_sec.bbox_w > 0 and not ctx.route_free:
             margin = LABEL_BBOX_MARGIN
             lx_min, _, lx_max, _ = _label_bbox(candidate)
             lx_min -= margin
@@ -1652,7 +1655,7 @@ def _place_angled_label(
         )
     if station.section_id:
         sec = graph.sections.get(station.section_id)
-        if sec is not None and sec.bbox_w > 0:
+        if sec is not None and sec.bbox_w > 0 and not ctx.route_free:
             _grow_section_for_box(sec, _label_bbox(candidate))
     return candidate
 
@@ -1772,6 +1775,28 @@ def _clear_obstacle_overlap(
     return candidate
 
 
+def route_free_label_xs(
+    graph: MetroGraph,
+    station_offsets: dict[tuple[str, str], float],
+    icon_obstacles: list[tuple[float, float, float, float]],
+) -> dict[str, tuple[float, str]]:
+    """Each station label's ``(x, text)`` from a label pass that reads no route.
+
+    The pass places every label from the station coordinates, lane offsets and
+    icon obstacles alone, and leaves every section box as it found it.
+    """
+    ctx, sorted_stations = _build_label_ctx(
+        graph, active_metrics().label_offset, station_offsets, icon_obstacles, 0.0
+    )
+    ctx = replace(ctx, route_free=True)
+    placements = _make_obstacle_placements(
+        [*icon_obstacles, *_request_helper_lanes(graph, station_offsets)]
+    )
+    for station in sorted_stations:
+        placements.append(_place_station_label(ctx, station, placements))
+    return {p.station_id: (p.x, p.text) for p in placements if p.obstacle_bbox is None}
+
+
 def _clamp_label_to_section(
     ctx: _LabelCtx,
     station: Station,
@@ -1780,25 +1805,16 @@ def _clamp_label_to_section(
     max_off: float,
     placements: list[LabelPlacement],
 ) -> LabelPlacement:
-    """Keep a label within its section bbox, growing the box where needed."""
-    if not station.section_id:
+    """Keep a label within its section box's vertical extent.
+
+    The box's horizontal extent already covers the label: Stage 6.12 sizes it
+    to each label's route-free reach at the station's decided x.
+    """
+    if not station.section_id or ctx.route_free:
         return candidate
     sec = ctx.graph.sections.get(station.section_id)
     if not (sec and sec.bbox_w > 0):
         return candidate
-
-    text_half_w = label_text_width(candidate.text) / 2
-    margin = LABEL_BBOX_MARGIN
-    # Horizontal: expand section bbox if needed, keeping the label centered
-    # on its station.
-    label_left = candidate.x - text_half_w - margin
-    label_right = candidate.x + text_half_w + margin
-    if label_left < sec.bbox_x:
-        old_right = sec.bbox_x + sec.bbox_w
-        sec.bbox_x = label_left
-        sec.bbox_w = old_right - label_left
-    if label_right > sec.bbox_x + sec.bbox_w:
-        sec.bbox_w = label_right - sec.bbox_x
     return _clamp_label_vertical(
         candidate,
         sec,
@@ -1806,7 +1822,7 @@ def _clamp_label_to_section(
         ctx.label_offset,
         min_off,
         max_off,
-        margin,
+        LABEL_BBOX_MARGIN,
         placements,
     )
 
@@ -1837,6 +1853,7 @@ def place_labels(
     routes: list["RoutedPath"] | None = None,
     label_angle: float = 0.0,
     lift_wrapped_labels: bool = True,
+    read_recorded: bool = False,
 ) -> list[LabelPlacement]:
     """Place station labels, alternating above/below stations.
 
@@ -1860,6 +1877,10 @@ def place_labels(
     the layout (the spacing search probe) pass False so the engine sees the
     pre-lift geometry and the deliberate neighbour graze never trips the
     label-overlap guard.
+
+    ``read_recorded`` puts each label Stage 6.12 recorded at its station's x
+    plus the recorded offset (``graph.label_offsets``), the x its box was sized
+    for; the drawn render passes it.
     """
     if label_offset is None:
         label_offset = active_metrics().label_offset
@@ -1870,8 +1891,12 @@ def place_labels(
     placements: list[LabelPlacement] = _make_obstacle_placements(
         [*(icon_obstacles or []), *_request_helper_lanes(graph, station_offsets)]
     )
+    recorded = graph.label_offsets if read_recorded else {}
     for station in sorted_stations:
-        placements.append(_place_station_label(ctx, station, placements))
+        placement = _place_station_label(ctx, station, placements)
+        if station.id in recorded:
+            placement.x = station.x + recorded[station.id]
+        placements.append(placement)
 
     diamond_siblings = _compute_diamond_branch_siblings(graph)
     if diamond_siblings:

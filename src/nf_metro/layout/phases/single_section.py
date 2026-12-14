@@ -87,6 +87,7 @@ from nf_metro.layout.phases.off_track import (
 )
 from nf_metro.layout.phases.planned_fans import (
     apply_planned_fans_to_section_subgraph,
+    planned_fan_layout_station_ids,
 )
 from nf_metro.parser.model import (
     ICON_TYPE_FILES,
@@ -211,13 +212,14 @@ def _align_terminus_to_upstream(graph: MetroGraph) -> None:
     sits there.  Leaving the terminus at its grid Y preserves visual
     separation; the diagonal connector to the source is acceptable.
     """
+    planned = planned_fan_layout_station_ids(graph)
     for section in graph.sections.values():
         if section.direction not in ("LR", "RL"):
             continue
         sec_sids = set(section.station_ids)
         for sid in section.station_ids:
             st = graph.stations.get(sid)
-            if st is None or st.is_port or st.off_track:
+            if st is None or st.is_port or st.off_track or sid in planned:
                 continue
             if not st.is_terminus:
                 continue

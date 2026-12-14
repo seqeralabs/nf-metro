@@ -1062,21 +1062,28 @@ def _shared_anchor_runway_runs(
 
     Two kinds of section break the run either way.  A rail-flagged one, because
     its box size is the rail lay's decision (the rail-interior guard holds it),
-    so it has no runway for a column mate to level.  And one whose exit port
-    rides the edge under test, because that
-    port's coordinate is where the inter-section route leaves and the clearances
-    downstream of it are measured from there -- a cosmetic levelling must not
-    move it.
+    so it has no runway for a column mate to level.  And one with a port on the
+    edge under test that is an exit or ends a diagonal whose window Stage 6.12
+    sealed, because an exit's coordinate is where the inter-section route
+    leaves and the clearances downstream of it are measured from there, and a
+    sealed window is measured from its port -- a cosmetic levelling must not
+    move either.
     """
     runs: list[list[Section]] = []
     current: list[Section] = []
     anchor = 0.0
     edge_side = PortSide.LEFT if sign > 0 else PortSide.RIGHT
+    window_ports = _window_port_ids(graph)
     for section in group:
         xs = [graph.stations[sid].x for sid in _content_station_ids(graph, section)]
         exits_on_edge = any(
             (port := graph.ports.get(pid)) is not None and port.side == edge_side
             for pid in section.exit_ports
+        ) or any(
+            (port := graph.ports.get(pid)) is not None
+            and port.side == edge_side
+            and pid in window_ports
+            for pid in section.port_ids
         )
         if graph.is_rail_section(section.id) or exits_on_edge or not xs:
             if len(current) >= 2:
@@ -1131,6 +1138,12 @@ def level_group_anchor_edges(
 COLUMN_ANCHOR_SIGNS = (1.0, -1.0)
 
 
+def _window_port_ids(graph: MetroGraph) -> set[str]:
+    """The ports that end a diagonal whose window the Stage 6.12 plan sealed."""
+    windows = graph._diagonal_windows or {}
+    return {end for key in windows for end in key[:2] if end in graph.ports}
+
+
 def _level_column_anchor_edges(graph: MetroGraph) -> None:
     """Level each X bbox edge across the column mates anchored to it.
 
@@ -1161,9 +1174,8 @@ def _section_band_is_empty(graph: MetroGraph, section: Section) -> bool:
     content_min_ys = _content_station_ys(graph, section)
     if not content_min_ys:
         return False
-    # The side entry's approach occupies the band above the first station, and
-    # Stage 6.16 has not yet lifted the entry port off that station when this
-    # shrink runs at Stage 6.15a, so key off structure rather than the port Y.
+    # The side entry's approach occupies the band above the first station, so
+    # key off structure rather than the port Y.
     if _is_side_entered_vertical_section(graph, section):
         return False
     topmost = min(content_min_ys)
@@ -1247,8 +1259,8 @@ def _fit_bboxes_to_content_top(
     """Fit section bbox tops to content: grow to keep a full padding band,
     and shrink to reclaim a genuinely empty flush band.
 
-    Grow side (issue #406): fan-redistribution passes (Stage 4.9, the Stage
-    4.8 close centring and 6.7) can lift a branch above the content-top line
+    Grow side (issue #406): fan-redistribution passes (Stage 4.9 and the Stage
+    4.8 close) can lift a branch above the content-top line
     the bbox was sized for, crowding the topmost marker against the bbox top
     while the bottom keeps its full ``section_y_padding`` band.  Growing the top to
     :func:`_section_fit_top` (content-hug, bounded by the row-above
@@ -1295,12 +1307,11 @@ def refit_tops_after_entry_resnap(
     section_y_padding: float,
     offsets: dict[tuple[str, str], float] | None = None,
 ) -> None:
-    """Give back top slack a re-snapped perpendicular entry port no longer needs.
+    """Give back the top slack of each section in *section_ids*.
 
-    Stage 6.16 is the last mover of these ports.  A section whose port it shifts
-    *down* keeps the taller top it was given while the port sat higher, so it ends
-    up carrying more space above its content than a mirror-image row-mate whose
-    port -- being an exit -- that stage never touches.
+    Stage 4.8a drops these sections' content to clear a side entry's carrier
+    without lowering their box tops, so each carries more space above its
+    content than a row-mate whose content stayed put.
 
     Lowers the top to :func:`_section_content_hug_top`, which reserves
     ``PERP_PORT_EDGE_INSET`` beyond the port itself, so this cannot shrink into

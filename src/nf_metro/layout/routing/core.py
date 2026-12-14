@@ -66,7 +66,6 @@ from nf_metro.layout.routing.normalize import (
 )
 from nf_metro.layout.routing.planning import prepare_route_system_planning
 from nf_metro.layout.routing.postprocess import (
-    _center_bubble_stations,
     _clear_bypass_v_label_strikes,
     _spread_diagonal_bundles,
 )
@@ -259,13 +258,8 @@ def _route_edges(
     reserved_bands: ReservedCorridors | None = None,
     validate_final_route_frames: bool = True,
     allow_convergence_clearance_requirements: bool = False,
-) -> tuple[list[RoutedPath], dict[str, float], RoutePlan | None]:
-    """Route all edges, returning the paths and the bubble-centring moves.
-
-    Shared body behind :func:`route_edges` (pure) and
-    :func:`route_edges_centred` (applies the moves).  The ``moves`` are the
-    per-station X-targets the bubble-centring pass produced as ``{station_id:
-    x}`` requests; the route points are adjusted in place either way.
+) -> tuple[list[RoutedPath], RoutePlan | None]:
+    """Route all edges, returning the paths and, when *observe_plan*, their plan.
 
     Corridors are seated in *reserved_bands* when given, and otherwise in the
     bands *reservations* reserves, projected through *reservation_translations*.
@@ -303,7 +297,7 @@ def _route_edges_in_context(  # noqa: C901
     reserved_bands: ReservedCorridors | None,
     validate_final_route_frames: bool,
     allow_convergence_clearance_requirements: bool,
-) -> tuple[list[RoutedPath], dict[str, float], RoutePlan | None]:
+) -> tuple[list[RoutedPath], RoutePlan | None]:
     observer: RoutePlanObserver | None
     if graph.line_spread is LineSpread.RAILS:
         from nf_metro.layout.route_plan import (
@@ -361,11 +355,7 @@ def _route_edges_in_context(  # noqa: C901
             )
 
             validate_published_route_attribution(rail_graph_routes, plan)
-        return (
-            rail_graph_routes,
-            {},
-            plan,
-        )
+        return rail_graph_routes, plan
 
     # Per-section rail mode: route each rail section's own edges with the
     # dedicated rail router (straight rails, no bundling) and let the normal
@@ -600,8 +590,6 @@ def _route_edges_in_context(  # noqa: C901
         else ()
     )
     planned_segments = snapshot_exit_turn_segments(routes, emitted_exit_turn_plans)
-    moves = _center_bubble_stations(routes, graph)
-    assert_exit_turn_snapshot(routes, planned_segments, "bubble centring")
     _spread_diagonal_bundles(routes, ctx)
     assert_exit_turn_snapshot(routes, planned_segments, "diagonal spreading")
     _materialize_gap_slots(routes, ctx)
@@ -757,7 +745,7 @@ def _route_edges_in_context(  # noqa: C901
         )
 
         validate_published_route_attribution(routes, plan)
-    return routes, moves, plan
+    return routes, plan
 
 
 def route_edges(
@@ -772,13 +760,9 @@ def route_edges(
     Detects cross-row edges (large Y gap relative to X gap) and routes
     them through a vertical connector at the fold edge.
 
-    Routing is pure with respect to placement: it never moves stations.  The
-    bubble-centring pass emits its per-station X-targets as move requests,
-    which this entry point discards; :func:`route_edges_centred` is the variant
-    that applies them.  Callers get a route they can inspect without perturbing
-    ``graph.stations``.
+    Routing is pure with respect to placement: it never moves stations.
     """
-    routes, _moves, _plan = _route_edges(
+    routes, _plan = _route_edges(
         graph,
         curve_radius,
         station_offsets,
@@ -794,12 +778,12 @@ def route_edges_for_placement_guards(
 ) -> list[RoutedPath]:
     """Route transient placement geometry for Pass C bisection guards.
 
-    Fan and convergence endpoint frames become final after Stage 6.16. The
-    earlier Pass C checkpoints need routed paths for their own geometric
+    Fan and convergence endpoint frames become final only once the layout
+    completes. The earlier Pass C checkpoints need routed paths for their own geometric
     guards, so they retain semantic emission validation without asserting
     those later frames.
     """
-    routes, _moves, _plan = _route_edges(
+    routes, _plan = _route_edges(
         graph,
         None,
         station_offsets,
@@ -820,7 +804,7 @@ def observe_route_edges(
     """Route once and return the context-local semantic observation."""
     from nf_metro.layout.route_plan import RouteObservation
 
-    routes, _moves, plan = _route_edges(
+    routes, plan = _route_edges(
         graph,
         curve_radius,
         station_offsets,
@@ -834,11 +818,6 @@ def observe_route_edges(
     return RouteObservation(routes, plan)
 
 
-def _settle_station_moves(graph: MetroGraph, moves: dict[str, float]) -> None:
-    for sid, x in moves.items():
-        graph.stations[sid].x = x
-
-
 def route_edges_centred(
     graph: MetroGraph,
     curve_radius: float | None = None,
@@ -846,28 +825,9 @@ def route_edges_centred(
     *,
     offset_step: float | None = None,
 ) -> list[RoutedPath]:
-    """Route, then settle the bubble-centred markers onto ``graph.stations``.
-
-    The drawn variant of :func:`route_edges`: it applies the centring move
-    requests so any reader of marker / label geometry after routing (the SVG
-    render, the label-overlap spacing search, the render-output strike guards)
-    sees the markers on their centred flats.  Unlike :func:`route_edges` this
-    is *not* placement-pure -- it is the single named home for that mutation.
-
-    Inside a ``_restoring_layout_geometry`` scope the move is undone on exit,
-    so a probe can inspect the drawn geometry without perturbing the settled
-    layout.  Bisection / placement guards that must read the *un-centred*
-    placement geometry call :func:`route_edges` directly instead.
-    """
-    routes, moves, _plan = _route_edges(
-        graph,
-        curve_radius,
-        station_offsets,
-        observe_plan=False,
-        offset_step=offset_step,
-    )
-    _settle_station_moves(graph, moves)
-    return routes
+    """The drawn routes: :func:`route_edges`, whose markers already sit on their
+    centred flats (the Stage 6.12 window plan decides each station's x)."""
+    return route_edges(graph, curve_radius, station_offsets, offset_step=offset_step)
 
 
 def observe_route_edges_centred(
@@ -888,7 +848,7 @@ def observe_route_edges_centred(
     """
     from nf_metro.layout.route_plan import RouteObservation
 
-    routes, moves, plan = _route_edges(
+    routes, plan = _route_edges(
         graph,
         curve_radius,
         station_offsets,
@@ -901,6 +861,5 @@ def observe_route_edges_centred(
             allow_convergence_clearance_requirements
         ),
     )
-    _settle_station_moves(graph, moves)
     assert plan is not None
     return RouteObservation(routes, plan)

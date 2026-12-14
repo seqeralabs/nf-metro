@@ -530,9 +530,10 @@ def _top_align_row_sections(graph: MetroGraph, rows: set[int] | None = None) -> 
     if rows is not None and not rows:
         return
 
+    mirrored = {graph.ports[pid].section_id for pid in graph._side_entry_mirrors}
     row_sections: dict[int, list[Section]] = defaultdict(list)
     for section in graph.sections.values():
-        if section.bbox_h > 0 and section.grid_row >= 0:
+        if section.bbox_h > 0 and section.grid_row >= 0 and section.id not in mirrored:
             row_sections[section.grid_row].append(section)
 
     for row, sections in row_sections.items():
@@ -1621,11 +1622,8 @@ def _reserve_side_entry_carrier_clearance(graph: MetroGraph, y_spacing: float) -
     exit keeps its Y, since a cross-row exit is aligned to its target and a
     far-side exit's row is read by the bypass under-run.
 
-    Records the shifted sections on ``graph`` so Stage 6.16 refits their tops:
-    the content drops but the box top does not, and the entry-port re-snap refit
-    that would hug it only fires for sections whose port moved.  A section here
-    holds its port on the carrier, so it needs flagging into that refit set
-    directly.
+    Records the shifted sections on ``graph`` so Stage 6.15 refits their tops:
+    the content drops but the box top does not.
     """
     junction_ids = graph.junction_ids
     divergence_sources = divergence_junction_sources(graph)
@@ -1856,7 +1854,7 @@ def _compact_row_content_to_bbox_top(
                     new_bottom = section.bbox_y + max(0.0, section.bbox_h - delta)
                     for sid in section.station_ids:
                         st = graph.stations.get(sid)
-                        if st is None:
+                        if st is None or sid in graph._side_entry_sources:
                             continue
                         new_y = st.y - delta
                         port = graph.ports.get(sid)

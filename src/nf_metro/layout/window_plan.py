@@ -1,0 +1,237 @@
+"""The window plan: each horizontal-flow station's x, decided once at placement.
+
+Runs at the close of the lane plan's stage, after every mover of a station
+within its row and before the record is sealed.  It routes each within-section
+edge of a horizontal-flow section on its own (no emitted route is read),
+centres each bubble station on its flat runs inside its fan room and the room
+its label leaves in its box, and records:
+
+* each diagonal's window as offsets from its source's x
+  (``graph._diagonal_windows``), which routing emits as recorded;
+* each label's offset from its station (``graph.label_offsets``), from one
+  route-free label pass at the decided x, which the render places labels at;
+* each box's horizontal extent, grown to cover those labels.
+
+No later stage moves a station along its row, so routing returns routes only.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from nf_metro.layout.constants import COORD_TOLERANCE_FINE
+from nf_metro.layout.geometry import (
+    diagonal_centreline,
+    lanes_run_along_x,
+    section_bbox_span,
+)
+from nf_metro.layout.labels import (
+    LABEL_BBOX_MARGIN,
+    label_text_width,
+    route_free_label_xs,
+)
+from nf_metro.layout.lane_plan import LanePlan, reading_decided_lane_plan
+from nf_metro.layout.pass_metrics import (
+    active_curve_radius,
+    active_metrics,
+    graph_radius_context,
+)
+from nf_metro.layout.phases.ports import (
+    _box_edges,
+    _set_box_edge,
+    carry_ports_with_section_edges,
+)
+from nf_metro.layout.phases.spacing import _icon_label_obstacles
+from nf_metro.layout.routing import compute_station_offsets
+from nf_metro.layout.routing.common import RoutedPath
+from nf_metro.layout.routing.context import _build_routing_context, _RoutingCtx
+from nf_metro.layout.routing.inter_section_handlers import is_inter_section_edge
+from nf_metro.layout.routing.intra_handlers import (
+    _diagonal_direction,
+    _diagonal_window,
+)
+from nf_metro.layout.routing.postprocess import (
+    _align_uncentered_siblings,
+    _apply_station_moves,
+    _build_bubble_ctx,
+    _collect_centering_candidates,
+    _FanRoom,
+)
+from nf_metro.parser.model import LineSpread, MetroGraph, Section, Station
+
+DiagonalWindows = dict[tuple[str, str, str], tuple[float, float]]
+
+
+def place_window_stations(graph: MetroGraph, decided: LanePlan | None) -> None:
+    """Decide each horizontal-flow station's x, its diagonals' windows and its
+    label's offset, and size each box to its labels (see the module docstring).
+
+    *decided* is the lane record this stage seals; the plan reads its lane
+    offsets and moves nothing the record reads.
+    """
+    with reading_decided_lane_plan(graph, decided):
+        windows: DiagonalWindows = (
+            {} if graph.line_spread is LineSpread.RAILS else _centre_stations(graph)
+        )
+        reach = _record_label_offsets(graph)
+    graph._diagonal_windows = windows
+    _grow_to_label_extent(graph, reach)
+
+
+def _centre_stations(graph: MetroGraph) -> DiagonalWindows:
+    """Centre the bubble stations and return every diagonal's window."""
+    with graph_radius_context(graph):
+        ctx = _build_routing_context(
+            graph,
+            active_metrics().diagonal_run,
+            active_curve_radius(),
+            compute_station_offsets(graph),
+        )
+        routes = _window_routes(graph, ctx)
+        bubbles = _build_bubble_ctx(routes, graph)
+        fan_room = _FanRoom(
+            bubbles.fan_room.upstream,
+            bubbles.fan_room.downstream,
+            _label_room(graph, _centred_reach(graph)),
+        )
+        candidates = _collect_centering_candidates(graph, bubbles)
+        moves: dict[str, float] = {}
+        _apply_station_moves(graph, candidates, bubbles.original_x, moves, fan_room)
+        _align_uncentered_siblings(routes, graph, bubbles.original_x, moves, fan_room)
+    for sid in sorted(moves):
+        graph.stations[sid].x = moves[sid]
+    windows: DiagonalWindows = {}
+    for rp in routes:
+        if len(rp.points) == 4:
+            sx = graph.stations[rp.edge.source].x
+            windows[(rp.edge.source, rp.edge.target, rp.edge.line_id)] = (
+                rp.points[1][0] - sx,
+                rp.points[2][0] - sx,
+            )
+    return windows
+
+
+def _window_routes(graph: MetroGraph, ctx: _RoutingCtx) -> list[RoutedPath]:
+    """Each within-section edge of a horizontal-flow section, as a centreline."""
+    routes = []
+    for edge in graph.edges:
+        src, tgt = graph.edge_endpoints(edge)
+        if src.section_id is None or src.section_id != tgt.section_id:
+            continue
+        sec = graph.sections.get(src.section_id)
+        if (
+            sec is None
+            or lanes_run_along_x(sec.direction or "LR")
+            or graph.is_rail_section(sec.id)
+            or (src.is_port and tgt.is_port)
+            or is_inter_section_edge(edge, src, tgt, ctx)
+        ):
+            continue
+        if abs(src.y - tgt.y) < COORD_TOLERANCE_FINE:
+            pts = [(src.x, src.y), (tgt.x, tgt.y)]
+        else:
+            window = _diagonal_window(edge, src, tgt, ctx)
+            pts = diagonal_centreline(
+                _diagonal_direction(src, ctx),
+                (src.x, src.y),
+                (tgt.x, tgt.y),
+                window.start,
+                window.end,
+            )
+        routes.append(RoutedPath(edge=edge, line_id=edge.line_id, points=pts))
+    return routes
+
+
+def _labelled_stations(graph: MetroGraph) -> list[Station]:
+    """The stations whose labels a horizontal-flow box holds.
+
+    Angled labels and vertical-flow boxes are left out: their label growth is
+    decided elsewhere.  A rail panel holds its labels only in a rail-laid map.
+    """
+    if graph.label_angle:
+        return []
+    rails = graph.line_spread is LineSpread.RAILS
+    stations = []
+    for sec in graph.sections.values():
+        if sec.bbox_w <= 0 or lanes_run_along_x(sec.direction or "LR"):
+            continue
+        if not rails and graph.is_rail_section(sec.id):
+            continue
+        for sid in sec.station_ids:
+            st = graph.stations.get(sid)
+            if st is None or st.is_port or st.is_hidden or not st.label.strip():
+                continue
+            stations.append(st)
+    return stations
+
+
+def _record_label_offsets(graph: MetroGraph) -> dict[str, tuple[float, float]]:
+    """Record each held label's x offset from its station; return its reach.
+
+    The reach is how far the label, with its box margin, extends behind and
+    ahead of the station's x.
+    """
+    offsets = compute_station_offsets(graph)
+    label_x = route_free_label_xs(graph, offsets, _icon_label_obstacles(graph, offsets))
+    graph.label_offsets = {}
+    reach = {}
+    for st in _labelled_stations(graph):
+        lx, text = label_x.get(st.id, (st.x, st.label))
+        graph.label_offsets[st.id] = lx - st.x
+        half = _half_reach(text)
+        reach[st.id] = (half - (lx - st.x), half + (lx - st.x))
+    return reach
+
+
+def _half_reach(text: str) -> float:
+    """A label's half-width with its box margin."""
+    return label_text_width(text) / 2 + LABEL_BBOX_MARGIN
+
+
+def _centred_reach(graph: MetroGraph) -> dict[str, tuple[float, float]]:
+    """Each held label's reach either side of its station before the label
+    pass nudges it."""
+    return {
+        st.id: (_half_reach(st.label), _half_reach(st.label))
+        for st in _labelled_stations(graph)
+    }
+
+
+def _label_room(
+    graph: MetroGraph, reach: Mapping[str, tuple[float, float]]
+) -> dict[str, tuple[float, float]]:
+    """The x range where each station's label fits its box, widened to take in
+    the station's own x."""
+    room = {}
+    for sid, (behind, ahead) in reach.items():
+        st = graph.stations[sid]
+        lo, hi = section_bbox_span(graph.sections[st.section_id or ""], "x")
+        room[sid] = (min(lo + behind, st.x), max(hi - ahead, st.x))
+    return room
+
+
+def grow_box_to_extent(section: Section, lo: float, hi: float) -> None:
+    """Widen *section*'s box so its x span covers ``[lo, hi]``."""
+    edge_lo, edge_hi = section_bbox_span(section, "x")
+    if lo < edge_lo:
+        _set_box_edge(section, 0, lo)
+    if hi > edge_hi:
+        _set_box_edge(section, 2, hi)
+
+
+def _grow_to_label_extent(
+    graph: MetroGraph, reach: Mapping[str, tuple[float, float]]
+) -> None:
+    """Grow each box's x edges to its labels' reach; the edge ports ride them."""
+    for sec in graph.sections.values():
+        members = [sid for sid in sec.station_ids if sid in reach]
+        if not members:
+            continue
+        lo = min(graph.stations[sid].x - reach[sid][0] for sid in members)
+        hi = max(graph.stations[sid].x + reach[sid][1] for sid in members)
+        edge_lo, edge_hi = section_bbox_span(sec, "x")
+        if lo >= edge_lo - 1e-6 and hi <= edge_hi + 1e-6:
+            continue
+        before = {s.id: _box_edges(s) for s in graph.sections.values()}
+        grow_box_to_extent(sec, lo, hi)
+        carry_ports_with_section_edges(graph, before)

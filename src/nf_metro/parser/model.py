@@ -864,8 +864,28 @@ class MetroGraph:
     downstream_anchored_exit_ids: set[str] = field(default_factory=set, repr=False)
     # Sections whose content Stage 4.8a dropped to reserve a side-entered
     # vertical consumer's entry clearance.  Their box top stayed put while the
-    # content moved, so Stage 6.16 folds them into its top-refit set.
+    # content moved, so Stage 6.15 refits their tops.
     _carrier_clearance_shifted: set[str] = field(default_factory=set, repr=False)
+    # Stage 4.8 close: each symmetric-fork branch file -> True when it sits on
+    # the fan side of its fork centre; Stage 5.2 and the reanchor read it.
+    _fork_file_below: dict[str, bool] = field(default_factory=dict, repr=False)
+    # Stage 3.2, in full each pass: each vertical-flow side entry port levelled
+    # with a same-row feeder -> that feeder (a port or junction id), and each
+    # side entry whose consumer mirrors its feeder across the seam -> the
+    # feeder's exit port.  Every later stage close derives the levelled ports
+    # from their feeders and checks the mirrors.
+    _side_entry_sources: dict[str, str] = field(default_factory=dict, repr=False)
+    _side_entry_mirrors: dict[str, str] = field(default_factory=dict, repr=False)
+    # Stage 6.12 window plan: each horizontal-flow diagonal's
+    # (source, target, line) -> its window's start and end as offsets from the
+    # source's x, which routing emits as recorded; ``None`` until the plan runs.
+    _diagonal_windows: dict[tuple[str, str, str], tuple[float, float]] | None = field(
+        default=None, repr=False
+    )
+    # Stage 6.12 window plan: each horizontal-flow station label's x offset from
+    # its station, decided with the station's x; the render places the label
+    # there.
+    label_offsets: dict[str, float] = field(default_factory=dict, repr=False)
     # The Stage 4.8 seat's hand-off to Stage 6.4, port ids only: "hold" is the
     # divergence-restore group's ports (the only LR/RL ports Stage 6.4 may
     # write) and "refs" maps each seated snap group (its sorted section ids) to

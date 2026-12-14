@@ -15,6 +15,7 @@ from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
 )
 from nf_metro.layout.geometry import (
+    AxisFrame,
     lanes_run_along_x,
     lanes_run_along_y,
     perpendicular_port_sides,
@@ -30,9 +31,14 @@ from nf_metro.layout.phases._common import (
     continuation_track_is_realizable,
     continuation_track_predecessors,
     continuation_track_slots,
+    flow_axis_port_ids,
     grow_section_bbox_max_edge,
     grow_section_bbox_min_edge,
     row_slot_spacing,
+)
+from nf_metro.layout.phases.off_track import (
+    _off_track_lift_sign,
+    _off_track_output_below,
 )
 from nf_metro.layout.phases.planned_fans import (
     planned_fan_layout_station_ids,
@@ -1342,14 +1348,16 @@ def _section_row_pitch(graph: MetroGraph, section_id: str, default: float) -> fl
 
 
 def _recenter_full_bundle_columns(graph: MetroGraph, y_spacing: float) -> None:
-    """Compact each ``diamond_style: symmetric`` two-way entry fork (Stage 6.7).
+    """Compact each ``diamond_style: symmetric`` two-way entry fork (the Stage
+    4.8 close, after the fork seat).
 
-    Runs on maps without ``center_ports`` only: there the full-bundle columns
-    keep the placement the section layout gave them, and this pass touches only
-    the two-way symmetric entry fork it exists to compact, onto half-pitch
-    offsets (``trunk +/- 0.5 pitch``) about the final row trunk, marking its
-    branches half-grid.  A ``center_ports`` map centres its columns once, in
-    the Stage 4.8 close (:func:`_centre_full_bundle_columns`).
+    On a map without ``center_ports`` the full-bundle columns keep the
+    placement the section layout gave them, and this pass touches only the
+    two-way symmetric entry fork it exists to compact, onto half-pitch offsets
+    (``trunk +/- 0.5 pitch``) about the seated row trunk, marking its branches
+    half-grid.  A ``center_ports`` map has its columns centred earlier in the
+    same close (:func:`_centre_full_bundle_columns`), so this moves nothing
+    there.
     """
     _fan_full_bundle_columns(graph, y_spacing, close=False)
 
@@ -1567,12 +1575,11 @@ def _fan_full_bundle_columns(
                 # down keeps the file within the section's existing band.  A
                 # branch with a request loop beside it holds its seated order:
                 # the loop's slot is taken, so its sibling cannot fan into it.
-                sides = [
-                    _fork_offtrack_side(graph, section, p, anchor_y)
-                    for p in participants
-                ]
+                found = [_fork_offtrack_side(graph, section, p) for p in participants]
+                sides = [side for side, _ in found]
                 if (sides[0] == -1 or sides[1] == 1) and not looped & set(participants):
                     participants.reverse()
+                    found.reverse()
             scale = 0.5 if half else 1.0
             offsets = _column_fan_offsets(graph, participants)
             for sid, off in zip(participants, offsets):
@@ -1583,6 +1590,13 @@ def _fan_full_bundle_columns(
                 station.y = y
                 if half:
                     graph.half_grid_station_ids.add(sid)
+            if half:
+                fan_sign = AxisFrame.secondary_sign_for(section.direction or "LR")
+                for sid, (_, file_id) in zip(participants, found):
+                    if file_id is not None:
+                        graph._fork_file_below[file_id] = (
+                            fan_sign * (graph.stations[sid].y - centre_y) > 0
+                        )
     return moved
 
 
@@ -1643,16 +1657,14 @@ def _section_lr_entry_port(graph: MetroGraph, section: Section) -> str | None:
     )
 
 
-def _symfan_entry_port_feeder_y(
-    graph: MetroGraph, section: Section
-) -> tuple[str, float] | None:
-    """``(entry_port_id, feeder_exit_y)`` for a symmetric entry fork whose LR
+def _symfan_entry_feeder(graph: MetroGraph, section: Section) -> tuple[str, str] | None:
+    """``(entry_port_id, feeder_exit_port_id)`` for a symmetric entry fork whose LR
     entry port is fed by exactly one same-row section's exit port; else ``None``.
 
-    Shared by the placement pass that slides the section onto that feeder's Y
-    and the guard that checks it stayed there, so the two read one relation and
-    can't drift.  A cross-row feeder (its bundle wraps between rows) is excluded:
-    only a horizontal same-row run should pin the section's vertical position.
+    A structural relation (edges, grid rows and the fork's column), so the Stage
+    4.8 seat can read it before any port in the close moves.  A cross-row feeder
+    (its bundle wraps between rows) is excluded: only a horizontal same-row run
+    should pin the section's vertical position.
     """
     if section.direction not in ("LR", "RL") or not _section_has_symmetric_entry_fork(
         graph, section
@@ -1661,17 +1673,56 @@ def _symfan_entry_port_feeder_y(
     entry_port = _section_lr_entry_port(graph, section)
     if entry_port is None:
         return None
-    feeder_ys = {
-        round(src.y, 1)
+    feeders = {
+        src.id
         for e in graph.edges_to(entry_port)
         if (src := graph.station_for_edge_source(e)).is_port
         and (fsec := graph.sections.get(src.section_id or "")) is not None
         and fsec.grid_row == section.grid_row
         and src.id in fsec.exit_ports
     }
-    if len(feeder_ys) != 1:
+    if len(feeders) != 1:
         return None
-    return entry_port, feeder_ys.pop()
+    return entry_port, feeders.pop()
+
+
+def _symfan_entry_port_feeder_y(
+    graph: MetroGraph, section: Section
+) -> tuple[str, float] | None:
+    """``(entry_port_id, feeder_exit_y)`` for :func:`_symfan_entry_feeder`'s relation.
+
+    The guard's view of the relation the placement pass slides the section on,
+    so the two can't drift.
+    """
+    feeder = _symfan_entry_feeder(graph, section)
+    if feeder is None:
+        return None
+    entry_port, feeder_id = feeder
+    return entry_port, round(graph.stations[feeder_id].y, 1)
+
+
+def symfan_close_port_ids(graph: MetroGraph) -> frozenset[str]:
+    """The LR/RL ports the Stage 4.8 seat leaves to the symmetric-fork steps.
+
+    Every LEFT/RIGHT port of a section :func:`_align_symfan_section_to_row_feeder`
+    aligns with its feeder's exit, and every exit port a two-way join reunites
+    at (:func:`_center_lr_exit_ports_on_join` centres it).  The seat writes
+    none of them, so a port of an aligned section keeps the Y the close's
+    earlier steps gave it until the slide: a gap of 1 px or more translates
+    the section and carries every such port, and a smaller gap moves the entry
+    port alone onto the feeder's Y.  The rule reads only edges, grid rows and
+    the fork's column, which no step in the close writes.
+    """
+    if graph.diamond_style != "symmetric":
+        return frozenset()
+    ports = {
+        pid
+        for section in graph.sections.values()
+        if _symfan_entry_feeder(graph, section) is not None
+        for pid in flow_axis_port_ids(graph, section)
+    }
+    ports.update(pid for _, pid, _ in _exit_join_ports(graph))
+    return frozenset(ports)
 
 
 def _in_section_continuation_chain(
@@ -1748,22 +1799,26 @@ def _in_section_ontrack_predecessors(
 
 
 def _fork_offtrack_side(
-    graph: MetroGraph, section: Section, branch_id: str, anchor_y: float
-) -> int:
-    """Which side of the trunk an off-track file on *branch_id*'s chain sits.
+    graph: MetroGraph, section: Section, branch_id: str
+) -> tuple[int, str | None]:
+    """The off-track output a symmetric fork branch bears, and its unfanned side.
 
-    Walks the branch's in-section continuation and inspects each station for an
-    off-track file successor.  Returns ``-1`` when such a file sits above the
-    trunk ``anchor_y``, ``+1`` when below, and ``0`` when the branch carries no
-    off-track file.  Used to orient the symmetric fork so the file stays within
-    the section's band.
+    The first in-section off-track target along *branch_id* and its in-section
+    continuation chain, with -1 when it would sit on the lift side of a trunk
+    producer and +1 when its producer already drops it below (Stage 5.2's rule
+    on the seated rows); ``(0, None)`` when the branch bears none.  Used to
+    orient the symmetric fork so the file stays within the section's band.
     """
     for sid in [branch_id, *_in_section_continuation_chain(graph, section, branch_id)]:
         for e in graph.edges_from(sid):
             tgt = graph.station_for_edge_target(e)
             if tgt.off_track and tgt.section_id == section.id:
-                return -1 if tgt.y < anchor_y else 1
-    return 0
+                if tgt.id in graph._fork_file_below:
+                    return (-1 if graph._fork_file_below[tgt.id] else 1), tgt.id
+                if tgt.id in _off_track_output_below(graph):
+                    return 1, tgt.id
+                return (-1 if _off_track_lift_sign(section) < 0 else 1), tgt.id
+    return 0, None
 
 
 def _align_symfan_section_to_row_feeder(graph: MetroGraph) -> None:
@@ -1774,17 +1829,23 @@ def _align_symfan_section_to_row_feeder(graph: MetroGraph) -> None:
     the same-row section feeding it -- the port settled on the fork midline
     rather than the horizontal bundle arriving from the left.  Translate the
     whole section (content, ports, bbox) so its entry port shares a Y with that
-    feeder's exit port, straightening the inter-section run.
+    feeder's exit port, straightening the inter-section run.  A gap under
+    1 px moves the entry port alone onto the feeder's Y, leaving the section's
+    other ports where they are.  The Stage 4.8 seat writes none of this
+    section's LEFT/RIGHT ports (:func:`symfan_close_port_ids`) and seats the
+    feeder's port, which this step reads.
     """
     if graph.diamond_style != "symmetric":
         return
     for section in graph.sections.values():
-        feeder = _symfan_entry_port_feeder_y(graph, section)
+        feeder = _symfan_entry_feeder(graph, section)
         if feeder is None:
             continue
-        entry_port, feeder_y = feeder
+        entry_port, feeder_id = feeder
+        feeder_y = graph.stations[feeder_id].y
         delta = feeder_y - graph.stations[entry_port].y
         if abs(delta) < 1.0:
+            _set_port_y(graph, entry_port, feeder_y)
             continue
         shift_section(graph, section, dy=delta)
 
@@ -1811,7 +1872,9 @@ def _entry_fork_join(
     return graph.stations[join_id]
 
 
-def _center_lr_entry_ports_on_fork(graph: MetroGraph, y_spacing: float) -> None:
+def _center_lr_entry_ports_on_fork(
+    graph: MetroGraph, y_spacing: float, seated: frozenset[str] = frozenset()
+) -> None:
     """Centre an LR entry port, and the join it reconverges at, on its two-way fork.
 
     Under ``diamond_style: symmetric`` a section's LR entry port that fans into
@@ -1835,6 +1898,11 @@ def _center_lr_entry_ports_on_fork(graph: MetroGraph, y_spacing: float) -> None:
     instead keeps its port on the feeder trunk with the branches straddling
     half a slot either side, so seating the port on the off-grid midpoint there
     would drag the row's trunk off the inter-section run.
+
+    A port in *seated* (a Stage 4.8 seat anchor, or a port the symmetric-fork
+    steps place) keeps its Y, and the join centres on it instead.  An off-grid
+    centreline marks the port, the join and the join's continuation that ride
+    it half-grid.
     """
     if graph.diamond_style != "symmetric":
         return
@@ -1860,20 +1928,25 @@ def _center_lr_entry_ports_on_fork(graph: MetroGraph, y_spacing: float) -> None:
             ):
                 continue
             midpoint = (branch_ys[0] + branch_ys[1]) / 2.0
-            if abs(graph.stations[pid].y - midpoint) >= 1.0:
+            if pid in seated:
+                midpoint = graph.stations[pid].y
+            elif abs(graph.stations[pid].y - midpoint) >= 1.0:
                 _set_port_y(graph, pid, midpoint)
             join = _entry_fork_join(graph, section, branches)
             if join is not None and abs(join.y - midpoint) >= 1.0:
                 join.y = midpoint
                 _pull_continuation_onto(graph, section, join)
             if off_grid:
-                # The port rides the off-grid midpoint centreline, so the grid
-                # snap must treat it as half-grid, not re-seat it on a row.  The
-                # spine it feeds is deliberately left out: the snap runs earlier
-                # in the pipeline, so entries here would reach it only on a
-                # subsequent layout pass, where a whole spine of them would
-                # outvote the branch rows for the group's grid origin.
                 graph.half_grid_station_ids.add(pid)
+                if join is not None:
+                    graph.half_grid_station_ids.update(
+                        s
+                        for s in [
+                            join.id,
+                            *_in_section_continuation_chain(graph, section, join.id),
+                        ]
+                        if abs(graph.stations[s].y - midpoint) < 1.0
+                    )
 
 
 def _center_lr_exit_ports_on_join(graph: MetroGraph) -> None:
@@ -1897,6 +1970,18 @@ def _center_lr_exit_ports_on_join(graph: MetroGraph) -> None:
     """
     if graph.diamond_style != "symmetric":
         return
+    for _, pid, feeders in _exit_join_ports(graph):
+        low, high = sorted(graph.stations[f].y for f in feeders)
+        port_y = graph.stations[pid].y
+        if low - 1.0 <= port_y <= high + 1.0:
+            continue
+        _set_port_y(graph, pid, (low + high) / 2.0)
+
+
+def _exit_join_ports(graph: MetroGraph) -> Iterator[tuple[Section, str, list[str]]]:
+    """``(section, port_id, feeders)`` for each flow-aligned exit port of a
+    horizontal-flow section that a two-way join reunites at (planned fan ports
+    excluded: their plan owns them)."""
     planned_ports = planned_fan_port_ids(graph)
     for section in graph.sections.values():
         direction = section.direction or "LR"
@@ -1910,13 +1995,8 @@ def _center_lr_exit_ports_on_join(graph: MetroGraph) -> None:
             if port is None or port.side in perpendicular:
                 continue
             feeders = _exit_join_feeders(graph, section, pid)
-            if feeders is None:
-                continue
-            low, high = sorted(graph.stations[f].y for f in feeders)
-            port_y = graph.stations[pid].y
-            if low - 1.0 <= port_y <= high + 1.0:
-                continue
-            _set_port_y(graph, pid, (low + high) / 2.0)
+            if feeders is not None:
+                yield section, pid, feeders
 
 
 def _exit_join_feeders(

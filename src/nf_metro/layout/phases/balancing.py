@@ -655,19 +655,10 @@ def _recenter_section_loop_sides(
 ) -> None:
     """Re-centre off-trunk loop side stations on their diagonal midpoint.
 
-    Skips moves below a minimum visual-benefit threshold: a small re-centre
-    is not worth breaking incidental column alignment with stacked on-trunk
-    co-loopers, and section-bbox-reactive invariants elsewhere (e.g. shared
-    grid-column edges between row-mate sections) can be sensitive to a
-    nudge of only a few pixels here.
-
-    A station with more than one edge to its predecessor or successor (a
-    multi-line co-travelling branch) was never reachable by this pass before
-    ``_loop_side_endpoints`` started tolerating that shape, so main never
-    exercised any position for it -- a lower threshold here is new ground,
-    not a change to an existing, already-validated one. A single-edge
-    station was already reachable, so it keeps the original threshold to
-    avoid perturbing placements main already settled on.
+    Each station takes the midpoint of its two diagonal corners, seated within
+    the fan room its diagonals need; a station already within
+    ``SAME_COORD_TOLERANCE`` of it stays put.  Its on-trunk co-loopers move
+    with it.
     """
     port_ids = section.port_ids
     need = section_fan_stagger_needs(graph, section)
@@ -702,10 +693,7 @@ def _recenter_section_loop_sides(
         if seated is None:
             continue
         midpoint = seated
-        is_multiline = len(graph.edges_to(sid)) > 1 or len(graph.edges_from(sid)) > 1
-        run = active_metrics().diagonal_run
-        min_recenter_delta = run / 4.0 if is_multiline else run / 3.0
-        if abs(midpoint - st.x) < min_recenter_delta:
+        if abs(midpoint - st.x) < SAME_COORD_TOLERANCE:
             continue
         st.x = midpoint
         for mate_id in _on_trunk_siblings(graph, section, sid, src.id, tgt.id, trunk_y):
