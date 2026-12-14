@@ -12,18 +12,22 @@ from pathlib import Path
 
 import pytest
 
-from nf_metro.api import prepare_graph
+from nf_metro.api import RenderConfig, prepare_graph, render_graph_result
 from nf_metro.layout.engine import _bypass_label_rakes
+from nf_metro.layout.labels import LabelPlacement, _label_bbox
 from nf_metro.layout.pass_metrics import graph_layout_context
 from nf_metro.layout.phases.spacing import (
     _bypass_label_obstacles,
     _bypass_v_collapsed_flat_gaps,
     _label_clearance_issues,
 )
-from nf_metro.parser.model import MetroGraph
+from nf_metro.layout.routing.corners import curve_tangents, resolve_curve_radii
+from nf_metro.parser.model import MetroGraph, is_bypass_v
+from nf_metro.themes import resolve_theme
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = "tests/data/bypass_label_obstacles"
+SEAM = ROOT / "tests/fixtures/regressions/departure_order_perpendicular_seam.mmd"
 
 FIXTURES = (
     f"{DATA}/relayout_bypass_v_flats.mmd",
@@ -75,3 +79,40 @@ def test_settled_labels_are_clear_when_flat_levers_conflict(
         struck, collinear, _flat_gaps = _label_clearance_issues(graph)
         assert (struck, collinear) == (set(), False)
         assert _bypass_label_rakes(graph) == set()
+
+
+def test_a_loop_climbs_onto_its_row_a_straight_short_of_the_next_marker() -> None:
+    """m4's loop round q0x1 and q0x2 rejoins its row just before q0x3, which m4
+    serves: the climb's last curve finishes on a straight lead-in short of
+    q0x3's marker, and q0x2's label stays outside the loop."""
+    graph = prepare_graph(SEAM.read_text(), source_dir=str(SEAM.parent))
+    plan = render_graph_result(
+        graph, resolve_theme(graph, "light"), RenderConfig()
+    ).plan
+    stations = plan.graph.stations
+    legs = sorted(
+        (list(line), radii)
+        for route, line, radii in zip(
+            plan.routes, plan.route_polylines, plan.route_curve_radii, strict=True
+        )
+        if route.line_id == "m4"
+        and stations[route.edge.source].section_id == "z0"
+        and is_bypass_v(route.edge.source) != is_bypass_v(route.edge.target)
+    )
+    assert len(legs) == 2, legs
+    (departure, _), (climb, climb_radii) = legs
+    tangents = curve_tangents(climb, resolve_curve_radii(climb, list(climb_radii)))
+    row_y = climb[-1][1]
+    assert tangents[-1].after[1] == pytest.approx(row_y)
+    marker_left = stations["q0x3"].x - plan.theme.station_radius
+    assert marker_left - tangents[-1].after[0] >= 5.0 - 0.5
+
+    flat_y = max(y for _x, y in climb)
+    loop_interior = (departure[1][0], row_y, climb[-2][0], flat_y)
+    label = next(lab for lab in plan.labels if lab.station_id == "q0x2")
+    x0, y0, x1, y1 = _label_bbox(LabelPlacement(**dict(label.values.entries)))
+    lx0, ly0, lx1, ly1 = loop_interior
+    assert not (x0 < lx1 and x1 > lx0 and y0 < ly1 and y1 > ly0), (
+        (x0, y0, x1, y1),
+        loop_interior,
+    )
