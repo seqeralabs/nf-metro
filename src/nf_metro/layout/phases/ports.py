@@ -251,23 +251,11 @@ def derive_side_entry_ports(graph: MetroGraph) -> None:
     station has left its feeder's trailing level.
     """
     for pid, src_id in graph._side_entry_mirrors.items():
-        trailing_y = _vertical_exit_trailing_y(graph, src_id)
-        consumer = next(
-            (
-                graph.stations[e.target]
-                for e in graph.edges_from(pid)
-                if e.target in graph.stations and not graph.stations[e.target].is_port
-            ),
-            None,
-        )
-        if (
-            trailing_y is not None
-            and consumer is not None
-            and abs(trailing_y - consumer.y) > 1e-6
-        ):
+        delta = _seam_mirror_delta(graph, pid, src_id)
+        if delta is not None and abs(delta) > 1e-6:
             raise PhaseInvariantError(
                 f"Stage {graph._stages_completed[-1]}: mirrored side entry {pid} "
-                f"left its feeder's trailing level ({consumer.y} vs {trailing_y})"
+                f"left its feeder's trailing level by {delta}"
             )
     boxes_final = "4.8" in graph._stages_completed[:-1]
     junction_ids = graph.junction_ids
@@ -520,6 +508,27 @@ def _vertical_exit_trailing_y(graph: MetroGraph, exit_port_id: str) -> float | N
     return min(ys, key=lambda y: abs(y - exit_st.y))
 
 
+def _seam_mirror_delta(
+    graph: MetroGraph, entry_port_id: str, exit_port_id: str
+) -> float | None:
+    """Y from the station *entry_port_id* feeds to the one feeding *exit_port_id*.
+
+    ``None`` when either station cannot be resolved.
+    """
+    feeder_trailing_y = _vertical_exit_trailing_y(graph, exit_port_id)
+    consumer = next(
+        (
+            graph.stations[e.target]
+            for e in graph.edges_from(entry_port_id)
+            if e.target in graph.stations and not graph.stations[e.target].is_port
+        ),
+        None,
+    )
+    if feeder_trailing_y is None or consumer is None:
+        return None
+    return feeder_trailing_y - consumer.y
+
+
 def _mirror_entry_section_to_seam(
     graph: MetroGraph,
     entry_section: Section,
@@ -536,18 +545,9 @@ def _mirror_entry_section_to_seam(
     can't be resolved.
     """
     exit_st = graph.stations.get(exit_port_id)
-    feeder_trailing_y = _vertical_exit_trailing_y(graph, exit_port_id)
-    consumer = next(
-        (
-            graph.stations[e.target]
-            for e in graph.edges_from(entry_port_id)
-            if e.target in graph.stations and not graph.stations[e.target].is_port
-        ),
-        None,
-    )
-    if exit_st is None or feeder_trailing_y is None or consumer is None:
+    delta = _seam_mirror_delta(graph, entry_port_id, exit_port_id)
+    if exit_st is None or delta is None:
         return False
-    delta = feeder_trailing_y - consumer.y
     if abs(delta) > SAME_COORD_TOLERANCE:
         for sid in entry_section.station_ids:
             station = graph.stations.get(sid)

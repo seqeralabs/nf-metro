@@ -1332,7 +1332,7 @@ def snap_entry_fork_branches(
     for group in seat.groups:
         for sec_id in group.section_ids:
             section = graph.sections.get(sec_id)
-            if section is None or section.direction not in ("LR", "RL"):
+            if section is None or not lanes_run_along_y(section.direction):
                 continue
             for pid in section.entry_ports:
                 port = graph.ports.get(pid)
