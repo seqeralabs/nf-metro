@@ -41,7 +41,7 @@ from nf_metro.layout.routing.co_row import (
 )
 from nf_metro.layout.routing.common import segments_properly_cross
 from nf_metro.layout.routing.context import _RoutingCtx
-from nf_metro.parser.model import Edge
+from nf_metro.parser.model import Edge, MetroGraph
 from nf_metro.render.plan import RenderPlan
 from nf_metro.themes import resolve_theme
 
@@ -67,14 +67,19 @@ NEVER_CROSS_TWICE = (
 )
 
 
-def _render(text: str, source_dir: Path) -> tuple[RenderPlan, str]:
+def _render_graph(text: str, source_dir: Path) -> tuple[MetroGraph, RenderPlan, str]:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph = prepare_graph(text, source_dir=str(source_dir))
         result = render_graph_result(
             graph, resolve_theme(graph, "light"), RenderConfig()
         )
-    return result.plan, result.content
+    return graph, result.plan, result.content
+
+
+def _render(text: str, source_dir: Path) -> tuple[RenderPlan, str]:
+    _graph, plan, content = _render_graph(text, source_dir)
+    return plan, content
 
 
 def _render_without_groups(
@@ -210,11 +215,11 @@ def _inspect_plans(monkeypatch: pytest.MonkeyPatch, inspect: _PlanInspector) -> 
 
 def _render_with_groups(
     monkeypatch: pytest.MonkeyPatch, path: Path
-) -> tuple[RenderPlan, list[CoRowDiagonalGroup]]:
+) -> tuple[MetroGraph, RenderPlan, list[CoRowDiagonalGroup]]:
     passes: list[dict[tuple[str, str, str], CoRowDiagonalGroup]] = []
     _inspect_plans(monkeypatch, lambda _ctx, groups: passes.append(groups))
-    plan, _svg = _render(path.read_text(), path.parent)
-    return plan, list(dict.fromkeys(passes[-1].values()))
+    graph, plan, _svg = _render_graph(path.read_text(), path.parent)
+    return graph, plan, list(dict.fromkeys(passes[-1].values()))
 
 
 def _drawn_as_planned(edge: Edge, ctx: _RoutingCtx) -> bool:
@@ -317,10 +322,25 @@ def _heading(a: tuple[float, float], b: tuple[float, float]) -> float:
 def test_shared_diagonal_keeps_the_end_spacing_of_its_lanes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A planned group's lanes keep the spacing they have at either end of the
+    """A planned group's members are drawn through the window it plans, never
+    cross twice, and keep the spacing their lanes have at either end of the
     diagonal they share."""
-    plan, groups = _render_with_groups(monkeypatch, SHARED_DIAGONAL_GROUP)
+    graph, plan, groups = _render_with_groups(monkeypatch, SHARED_DIAGONAL_GROUP)
     assert groups
+    windows = graph._diagonal_windows or {}
+    sealed = {
+        key: (
+            graph.stations[key[0]].x + windows[key][0],
+            graph.stations[key[0]].x + windows[key][1],
+        )
+        for group in groups
+        for key in group.members
+    }
+    assert sealed == {
+        key: pytest.approx(group.window_for(key))
+        for group in groups
+        for key in group.members
+    }
     drawn = {
         (route.edge.source, route.edge.target, route.line_id): points
         for route, points in zip(plan.routes, plan.route_polylines, strict=True)
@@ -334,6 +354,7 @@ def test_shared_diagonal_keeps_the_end_spacing_of_its_lanes(
     assert pairs
     for first, second in pairs:
         assert len(first) == len(second) == 4
+        assert len(_proper_crossings(first, second)) < 2
         source_gap = _distance_to_line(second[1], first[0], first[1])
         target_gap = _distance_to_line(second[2], first[2], first[3])
         assert _heading(first[1], first[2]) == pytest.approx(

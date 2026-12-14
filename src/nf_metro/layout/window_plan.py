@@ -44,8 +44,17 @@ from nf_metro.layout.phases.ports import (
 )
 from nf_metro.layout.phases.spacing import _icon_label_obstacles
 from nf_metro.layout.routing import compute_station_offsets
+from nf_metro.layout.routing.co_row import (
+    CoRowDiagonalGroup,
+    plan_co_row_diagonal_groups,
+)
 from nf_metro.layout.routing.common import RoutedPath
-from nf_metro.layout.routing.context import _build_routing_context, _RoutingCtx
+from nf_metro.layout.routing.context import (
+    _build_routing_context,
+    _EdgeKey,
+    _RoutingCtx,
+)
+from nf_metro.layout.routing.core import _co_row_feeder
 from nf_metro.layout.routing.inter_section_handlers import is_inter_section_edge
 from nf_metro.layout.routing.intra_handlers import (
     _diagonal_direction,
@@ -127,7 +136,13 @@ def _recorded_windows(graph: MetroGraph, routes: list[RoutedPath]) -> DiagonalWi
 
 
 def _window_routes(graph: MetroGraph, ctx: _RoutingCtx) -> list[RoutedPath]:
-    """Each within-section edge of a horizontal-flow section, as a centreline."""
+    """Each within-section edge of a horizontal-flow section, as a centreline.
+
+    A member of a co-row diagonal group takes the group's shared window.
+    """
+    groups = plan_co_row_diagonal_groups(
+        ctx, feeder_for=lambda edge: _co_row_feeder(edge, ctx, frozenset())
+    )
     routes = []
     for edge in graph.edges:
         src, tgt = graph.edge_endpoints(edge)
@@ -136,7 +151,7 @@ def _window_routes(graph: MetroGraph, ctx: _RoutingCtx) -> list[RoutedPath]:
                 RoutedPath(
                     edge=edge,
                     line_id=edge.line_id,
-                    points=_edge_points(edge, src, tgt, ctx),
+                    points=_edge_points(edge, src, tgt, ctx, groups),
                 )
             )
     return routes
@@ -160,18 +175,24 @@ def _is_window_edge(
 
 
 def _edge_points(
-    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
+    edge: Edge,
+    src: Station,
+    tgt: Station,
+    ctx: _RoutingCtx,
+    groups: Mapping[_EdgeKey, CoRowDiagonalGroup],
 ) -> list[tuple[float, float]]:
-    """*edge*'s centreline: a flat run, or a diagonal through its own window."""
+    """*edge*'s centreline: a flat run, or a diagonal through its window."""
     if abs(src.y - tgt.y) < COORD_TOLERANCE_FINE:
         return [(src.x, src.y), (tgt.x, tgt.y)]
-    window = _diagonal_window(edge, src, tgt, ctx)
+    key = (edge.source, edge.target, edge.line_id)
+    group = groups.get(key)
+    if group is not None:
+        start, end = group.window_for(key)
+    else:
+        window = _diagonal_window(edge, src, tgt, ctx)
+        start, end = window.start, window.end
     return diagonal_centreline(
-        _diagonal_direction(src, ctx),
-        (src.x, src.y),
-        (tgt.x, tgt.y),
-        window.start,
-        window.end,
+        _diagonal_direction(src, ctx), (src.x, src.y), (tgt.x, tgt.y), start, end
     )
 
 
