@@ -2098,8 +2098,8 @@ def _finalize_layout(
 ) -> None:
     """Stage 6.13 through the final guards: the inter-row stacking (shrink and
     tighten row-mate boxes, push lower rows clear of a grown box), symmetric
-    top padding, the canvas grid snap, and the re-alignment of perpendicular
-    entry ports with their feeders."""
+    top padding with the fold exits lowered onto their targets, the canvas grid
+    snap, and the top refit of the Stage 4.8a consumers."""
     # Stage 6.13: Shrink rowspan / row-mate bboxes whose content moved
     # up after compact (e.g. ``_fan_source_inputs_upward`` lifted the
     # bottom rows away from the bbox bottom), then pull lower rows up

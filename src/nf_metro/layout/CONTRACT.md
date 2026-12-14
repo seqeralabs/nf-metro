@@ -974,7 +974,7 @@ in pipeline order.
   solve so the entry's consumer run meets the centreline; an inconsistent
   component keeps its trunk offsets and drops its seam equalities. Each
   decided plan's anchor port then takes the continuation level, read after
-  the sections have moved; Stages 4.9 and 6.12 materialise the plan from it.
+  the sections have moved; Stage 4.9 materialises the plan from it.
   The solve returns the seam, stretch and anchor ports it decided, a local of
   the close.
 - **Carrier seat**: a non-fold LR/RL exit selected by
@@ -1068,7 +1068,8 @@ in pipeline order.
   path depends on a governed station's live Y (#491).
 - **Lifecycle:** transient. The planned fans are applied once per pass,
   here; the legacy siblings are moved by the vertical settling of Stages 6.1
-  to 6.4 and the Stage 6.12 movers.
+  to 6.4 and by Stage 6.12's in-row placement (its four movers and the window
+  plan).
 
 ### Stage 5.1: position junctions
 
@@ -2671,7 +2672,7 @@ through its own section.
   `_apply_planned_fan_port_geometry` seats owned boundary anchors.
   `_snapshot_planned_fan_centrelines` freezes each settled structural
   centreline before `_apply_planned_fan_geometry` materialises the relative
-  frame at Stages 4.9 and 6.12. Routing applies `FanOffsetCarrier` assignments
+  frame at Stage 4.9. Routing applies `FanOffsetCarrier` assignments
   before dispatch.
 - **Precondition**: Authored connector identity and resolver lineage are
   complete. Effective grid decisions are available even though section canvas
