@@ -4,15 +4,8 @@ After the close, a LEFT/RIGHT port of a horizontal-flow section moves only with
 its section's content: a rigid row or canvas translation moves both by one dy,
 and a box refit moves neither.  A port that moves while its content stays, or
 by a different amount, means a later stage re-decided a level the close owns.
-
-Three writers keep a port of their own, each keyed by stage and structure:
-
-* Stage 6.4 rounds the divergence-restore group the seat left to it
-  (``graph._row_seat_refs["hold"]``).
-* Stage 6.7's symmetric writers (the symmetric-fork recentre and Stages 6.7b
-  to 6.7d) re-centre a port on the fork they settled.
-* Stages 5.1 and 6.16 re-align a port joined, directly or through one
-  junction, to a vertical-flow section's port (the TB/BT entry seam).
+Stage 6.4 writes only the ports the seat left to it
+(``graph._row_seat_refs["hold"]``).
 """
 
 from __future__ import annotations
@@ -37,14 +30,6 @@ from nf_metro.parser.mermaid import parse_metro_mermaid, parse_metro_mermaid_fil
 from nf_metro.parser.model import MetroGraph, PortSide
 
 MOVE_PX = 0.5
-SYMMETRIC_67_WRITERS = (
-    "_recenter_full_bundle_columns",
-    "_carry_symmetric_branch_continuations",
-    "_align_symfan_section_to_row_feeder",
-    "_center_lr_entry_ports_on_fork",
-    "_center_lr_exit_ports_on_join",
-)
-SEAM_STAGES = ("5.1", "6.16")
 FUZZ_WITNESS = re.compile(r"^(seed_|f84|f85|w2_)")
 
 
@@ -85,7 +70,6 @@ class _PassState:
     pass_no: int = 0
     after_close: bool = False
     previous: tuple[dict[str, float], dict[str, float]] | None = None
-    symmetric_moves: set[str] = field(default_factory=set)
     in_grid_snap: bool = False
 
 
@@ -116,27 +100,6 @@ def _vertical_section_port(graph: MetroGraph, station_id: str) -> bool:
         return False
     section = graph.sections.get(port.section_id)
     return section is not None and not lanes_run_along_y(section.direction)
-
-
-def _joins_vertical_port(graph: MetroGraph, port_id: str) -> bool:
-    """Whether *port_id* reaches a TB/BT section's port directly or via a junction."""
-    junctions = graph.junction_ids
-    neighbours: set[str] = set()
-    for edge in [*graph.edges_from(port_id), *graph.edges_to(port_id)]:
-        other = edge.target if edge.source == port_id else edge.source
-        neighbours.add(other)
-        if other in junctions:
-            neighbours |= {e.target for e in graph.edges_from(other)}
-            neighbours |= {e.source for e in graph.edges_to(other)}
-    return any(_vertical_section_port(graph, n) for n in neighbours)
-
-
-def _exempt(graph: MetroGraph, stage: str, port_id: str, state: _PassState) -> bool:
-    if stage == "6.4" and port_id in _hold(graph):
-        return True
-    if stage == "6.7" and port_id in state.symmetric_moves:
-        return True
-    return stage in SEAM_STAGES and _joins_vertical_port(graph, port_id)
 
 
 def _record_stage(
@@ -175,8 +138,6 @@ def _record_stage(
             dy = ys1[pid] - ys0[pid]
             if abs(dy) <= MOVE_PX or abs(dy - content_dy) <= MOVE_PX:
                 continue
-            if _exempt(graph, stage, pid, state):
-                continue
             recorder.failures.append(
                 f"pass {state.pass_no} Stage {stage}: {pid} moved {dy:+.1f} "
                 f"against its section's content {content_dy:+.1f}"
@@ -200,24 +161,8 @@ def _recording_snap(recorder: _FrameRecorder) -> Callable[[MetroGraph, str], Non
         if phase_id == "4.8":
             state.after_close = True
         state.previous = current
-        state.symmetric_moves = set()
 
     return snap
-
-
-def _recording_symmetric_writer(
-    recorder: _FrameRecorder, real: Callable[..., Any]
-) -> Callable[..., Any]:
-    @functools.wraps(real)
-    def writer(graph: MetroGraph, *args: Any, **kwargs: Any) -> Any:
-        before = {p: graph.stations[p].y for p in graph.ports if p in graph.stations}
-        result = real(graph, *args, **kwargs)
-        recorder.state(graph).symmetric_moves |= {
-            p for p, y in before.items() if abs(graph.stations[p].y - y) > 1e-9
-        }
-        return result
-
-    return writer
 
 
 def _recording_grid_snap(
@@ -263,14 +208,6 @@ def _port_frame() -> Iterator[_FrameRecorder]:
         stack.enter_context(
             mock.patch.object(engine, "_snap", _recording_snap(recorder))
         )
-        for name in SYMMETRIC_67_WRITERS:
-            stack.enter_context(
-                mock.patch.object(
-                    engine,
-                    name,
-                    _recording_symmetric_writer(recorder, getattr(engine, name)),
-                )
-            )
         stack.enter_context(
             mock.patch.object(
                 engine,

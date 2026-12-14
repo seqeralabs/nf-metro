@@ -152,7 +152,7 @@ from nf_metro.layout.routing import (
     route_edges,
     route_edges_centred,
 )
-from nf_metro.layout.routing.common import resolve_section
+from nf_metro.layout.routing.common import RoutedPath, resolve_section
 from nf_metro.layout.routing.invariants import (
     assert_render_curve_invariants,
     check_bottom_row_climb_stays_at_row_level,
@@ -4449,14 +4449,26 @@ def test_bypass_v_does_not_strike_diverging_station_label(fixture):
     )
 
 
+def test_a_diagonal_without_a_recorded_window_fails_closed():
+    """Routing emits every LR/RL diagonal in the window the Stage 6.12 plan
+    recorded, so a diagonal missing from the record raises rather than being
+    placed by routing."""
+    graph = _layout("topologies/bypass_v_tight.mmd", _cache=False)
+    assert graph._diagonal_windows is not None
+    del graph._diagonal_windows[("__bypass_m2__m1", "mid__exit_right", "b")]
+    with pytest.raises(RuntimeError, match="no window"):
+        route_edges(graph)
+
+
 def test_bypass_v_flat_guard_catches_a_collapse():
     """The runtime guard fires when a bypass V's flat run is left collapsed.
 
     The strike-clearance loop seats ``bypass_v_tight``'s V on a full flat by
     pushing the bypassed node and the merge target each a grid column out, so
-    the settled layout passes the guard.  Pulling the exit port back toward the
-    bypassed node reinstates the tight merge run, and the guard -- the backstop
-    behind the loop -- must raise on the collapsed flat.
+    the settled layout passes the guard.  Routing emits the merge diagonal in
+    the window the Stage 6.12 plan sealed, so a window that opens at the V
+    itself leaves the V no run out, and the guard -- the backstop behind the
+    loop -- must raise on the collapsed flat.
     """
     from nf_metro.layout.phases.guards import (
         PhaseInvariantError,
@@ -4466,7 +4478,10 @@ def test_bypass_v_flat_guard_catches_a_collapse():
     graph = _layout("topologies/bypass_v_tight.mmd", _cache=False)
     _guard_bypass_v_flat_visible(graph, "test")
 
-    graph.stations["mid__exit_right"].x -= X_SPACING
+    assert graph._diagonal_windows is not None
+    merge = ("__bypass_m2__m1", "mid__exit_right", "b")
+    start, end = graph._diagonal_windows[merge]
+    graph._diagonal_windows[merge] = (0.0, end - start)
     with pytest.raises(PhaseInvariantError, match="bypass-V flat"):
         _guard_bypass_v_flat_visible(graph, "test")
 
@@ -11596,21 +11611,47 @@ def test_interior_branch_label_clears_loop_diagonals(fixture, style):
     assert checked, f"{fixture}: no interior fork-join branch found to check"
 
 
+def _loop_corners(
+    routes: list[RoutedPath], fork: str, join: str
+) -> tuple[float, float]:
+    """The X where the loop's last diverging diagonal lands and where its first
+    reconverging diagonal leaves: the two corners that bound its branches'
+    flats."""
+    lands: list[float] = []
+    leaves: list[float] = []
+    for route in routes:
+        pts = route.points
+        if abs(pts[0][1] - pts[-1][1]) <= SAME_COORD_TOLERANCE:
+            continue
+        if route.edge.source == fork:
+            lands.append(next(x for x, y in pts if abs(y - pts[-1][1]) <= 1e-6))
+        elif route.edge.target == join:
+            leaves.append(
+                next(x for x, y in reversed(pts) if abs(y - pts[0][1]) <= 1e-6)
+            )
+    assert lands and leaves, (fork, join)
+    return max(lands), min(leaves)
+
+
 @pytest.mark.parametrize("style", ["symmetric", "straight"])
 def test_interior_branch_stays_centred_on_loop(style):
-    """An interior branch stays centred: equal divergence and reconvergence runs.
+    """An interior branch stays centred: equal flats either side of it.
 
     Widening the loop for an interior label (#1259) must open both sides
-    symmetrically, so the branch's X remains the midpoint of its fork and join.
+    symmetrically, so the branch's X is the midpoint of the corner where the
+    loop's diverging diagonals land and the corner where its reconverging
+    diagonals leave.
     """
     fixture = "topologies/fork_join_interior_label.mmd"
     graph = _layout_diamond(fixture, style)
+    routes = route_edges(graph)
     for fork, branch, join in _interior_fan_branches(graph):
-        div = graph.stations[branch].x - graph.stations[fork].x
-        recon = graph.stations[join].x - graph.stations[branch].x
+        lands, leaves = _loop_corners(routes, fork, join)
+        div = graph.stations[branch].x - lands
+        recon = leaves - graph.stations[branch].x
         assert abs(div - recon) <= 1.0, (
             f"{fixture} [{style}]: branch {branch!r} off-centre -- "
-            f"divergence run {div:.1f} != reconvergence run {recon:.1f}"
+            f"divergence flat {div:.2f} != reconvergence flat {recon:.2f}"
         )
 
 

@@ -326,7 +326,7 @@ def test_hub_fanning_bundles_of_mixed_drop_stay_concentric(
     ],
 )
 def test_gallery_fans_keep_their_stagger_room(tmp_path, name, line_width, ratio, edges):
-    """Stations settled after Stage 1.2 (loop-side recentring, bubble centring)
+    """Stations settled after Stage 1.2 (loop-side recentring, the window plan)
     and the Stage 6.4 grid snap leave each fan the room its stagger needs, and
     a diagonal too short for both of its corners at the base radius stays
     concentric at each end."""

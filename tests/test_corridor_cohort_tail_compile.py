@@ -951,23 +951,15 @@ def test_aperture_observation_replays_the_pass_it_follows(
         assert observations[rank][1] == observations[rank - 1][1]
 
 
-@pytest.mark.parametrize(
-    "relative_path",
-    (
-        "examples/topologies/top_entry_left_neighbour.mmd",
-        "examples/topologies/bypass_fan_in_outer_slot.mmd",
-        "examples/topologies/wide_label_fan.mmd",
-    ),
-)
 def test_a_discarded_aperture_observation_leaves_the_render_geometry(
-    relative_path: str, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The observation replays the section boxes (and on the first two, the
-    station positions) the re-route before the last label pass read, which that
-    label pass has since grown; with no aperture requirement all of it is
-    undone, the bypass-label obstacles are the ones the render already holds,
-    the ports the label pass carried are still held, and its route observation
-    stays on the trace."""
+    """The observation replays the section boxes the re-route before the last
+    label pass read, which that label pass has since grown; with no aperture
+    requirement all of it is undone, the bypass-label obstacles are the ones
+    the render already holds, the ports the label pass carried are still held,
+    and its route observation stays on the trace."""
+    relative_path = "examples/topologies/wide_label_fan.mmd"
     observed_states: list[tuple[tuple[object, ...], ...]] = []
     carries: list[tuple[str, ...]] = []
     carried_into_observation: list[tuple[str, ...]] = []

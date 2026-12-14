@@ -4,9 +4,9 @@ A request rides the lane its own parser chain holds, else the lane a same-side
 request from its source's level run holds at its first column, else a fresh
 lane; a request with a chain takes the nearest whole-pitch lane no station but
 its own chain helpers holds in any column the detour crosses.  Nothing after
-the resolver moves a coordinate it wrote, and the render's bubble centring
-holds each seat's column anchor and every chain helper the resolver re-seated
-or spliced a line onto.
+the resolver moves a coordinate it wrote, and the Stage 6.12 window plan's
+bubble centring holds each seat's column anchor and every chain helper the
+resolver re-seated or spliced a line onto.
 """
 
 from __future__ import annotations
@@ -19,11 +19,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from conftest import RIGHT_ENTRY_WRAP_LANE_ABORT, parse_and_layout, route_graph
+from conftest import RIGHT_ENTRY_WRAP_LANE_ABORT, parse_and_layout
 
 import nf_metro.layout.bypass_requests as bypass_requests
 import nf_metro.layout.lane_plan as lane_plan
 import nf_metro.layout.phases.single_section as single_section
+import nf_metro.layout.window_plan as window_plan
 from nf_metro.api import prepare_graph
 from nf_metro.layout.bypass_requests import (
     ChainColumnSkipped,
@@ -260,22 +261,39 @@ def test_no_stage_1_1_step_after_the_resolver_moves_a_seat_it_read(
     assert not moved
 
 
+def _window_plan_moves(
+    monkeypatch: pytest.MonkeyPatch, path: Path
+) -> tuple[MetroGraph, dict[str, tuple[float, float]]]:
+    """The laid-out graph and each station's x before and after the last
+    Stage 6.12 window plan."""
+    real = window_plan.place_window_stations
+    xs: dict[str, tuple[float, float]] = {}
+
+    def recording(graph: MetroGraph, decided: lane_plan.LanePlan | None) -> None:
+        before = {sid: st.x for sid, st in graph.stations.items()}
+        real(graph, decided)
+        xs.clear()
+        xs.update({sid: (x, graph.stations[sid].x) for sid, x in before.items()})
+
+    monkeypatch.setattr(window_plan, "place_window_stations", recording)
+    return _laid_out(path), xs
+
+
 @pytest.mark.parametrize(
     "path", [CANVAS / "f8404507.mmd", SHARED_CHAINS, CANVAS / "f8500171.mmd"], ids=_ids
 )
 def test_bubble_centring_holds_every_seat_anchor_and_re_seated_chain_helper(
-    path: Path,
+    monkeypatch: pytest.MonkeyPatch, path: Path
 ) -> None:
-    graph = _laid_out(path)
+    graph, xs = _window_plan_moves(monkeypatch, path)
     state = graph._bypass_request_state
     held = {
         seat.column_anchor for r in state.seats.values() for seat in r.seats.values()
     }
     held |= {sid for record in state.seats.values() for sid in record.chain_ids}
     assert held <= request_lane_helpers(graph) | request_seat_anchors(graph)
-    before = {sid: graph.stations[sid].x for sid in held}
-    route_graph(graph)
-    assert {sid: graph.stations[sid].x for sid in held} == before
+    assert xs
+    assert all(xs[sid][0] == xs[sid][1] for sid in held)
 
 
 def test_a_chain_helper_the_resolver_left_in_place_centres_like_any_bypass_v(
@@ -283,7 +301,7 @@ def test_a_chain_helper_the_resolver_left_in_place_centres_like_any_bypass_v(
 ) -> None:
     """Neither a ridden chain helper it did not move nor a lane anchor is held."""
     with _recording_resolver(monkeypatch) as calls:
-        graph = _laid_out(GUIDE_05)
+        graph, xs = _window_plan_moves(monkeypatch, GUIDE_05)
     state = graph._bypass_request_state
     ridden = {sid for call in calls for sid in call.found.chain_ids}
     lane_anchors = {
@@ -292,9 +310,7 @@ def test_a_chain_helper_the_resolver_left_in_place_centres_like_any_bypass_v(
     free = (ridden | lane_anchors) - request_lane_helpers(graph)
     free -= request_seat_anchors(graph)
     assert ridden & free
-    before = {sid: graph.stations[sid].x for sid in free}
-    route_graph(graph)
-    assert any(graph.stations[sid].x != x for sid, x in before.items())
+    assert any(xs[sid][0] != xs[sid][1] for sid in free)
 
 
 @pytest.mark.parametrize(

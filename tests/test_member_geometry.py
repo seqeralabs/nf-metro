@@ -1022,7 +1022,7 @@ def test_one_segment_can_own_distinct_gap_row_claims() -> None:
 
 def test_reservation_reroute_keeps_identity_and_reuses_settled_template() -> None:
     graph, first = _observe(ROOT / "examples" / "genomeassembly.mmd")
-    routes, _moves, second_plan = _route_edges(
+    routes, second_plan = _route_edges(
         graph,
         CURVE_RADIUS,
         compute_station_offsets(graph),
@@ -1094,7 +1094,7 @@ def test_seed_77_compiles_atomic_single_lane_components() -> None:
     """
     path = ROOT / "tests" / "fixtures" / "hash_seed_determinism" / "seed_77.mmd"
     graph, first = _observe(path)
-    _routes, _moves, provisional_plan = _route_edges(
+    _routes, provisional_plan = _route_edges(
         graph,
         CURVE_RADIUS,
         compute_station_offsets(graph),

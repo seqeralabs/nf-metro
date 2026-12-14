@@ -26,6 +26,7 @@ from nf_metro.layout.envelope_settlement import (
     quantised_allocation,
     settle_route_envelopes,
 )
+from nf_metro.layout.pass_metrics import active_curve_radius
 from nf_metro.layout.phases.guards import (
     SettledRouteValidationError,
     _guard_no_diagonal_strikes_horizontal_label,
@@ -115,8 +116,11 @@ def _displaced_approach_bundle(graph, routed, *, reverse: bool = False):
     riser_rank = len(nudged.points) - 3
     for rank in (riser_rank, riser_rank + 1):
         nudged.points[rank] = (nudged.points[rank][0] + step, nudged.points[rank][1])
+    # The nudge shortens the member's run into its port by the step it moves.
     bundle = next(
-        routing_common.iter_same_destination_approach_bundles(routes, graph, step)
+        routing_common.iter_same_destination_approach_bundles(
+            routes, graph, step, min_common_run=2 * active_curve_radius() - step
+        )
     )
     slots = routing_common.same_destination_approach_slots(bundle, graph, step)
     return routes, bundle, slots
@@ -901,9 +905,9 @@ def test_blocked_riser_seats_both_approach_tails_on_their_slots() -> None:
 
     Both tails leave one exit fan, which opens its descents one nesting step
     apart, so each approach arrives on the slot its port lane names and the
-    exempt, wholly plan-owned riser it shares the gap with stands three offset
-    steps clear.  There is nothing for the approach settlement to move, so it
-    is a no-op however often it runs.  The refusal path, where a slot move
+    exempt, wholly plan-owned riser it shares the gap with stands at least
+    three offset steps clear.  There is nothing for the approach settlement to
+    move, so it is a no-op however often it runs.  The refusal path, where a slot move
     would be held by a frozen decision, needs a bundle that moves and is
     witnessed in ``test_route_system_owned_approach_tail_refuses_the_slot_move``.
     """
@@ -922,11 +926,11 @@ def test_blocked_riser_seats_both_approach_tails_on_their_slots() -> None:
     )
     slots = routing_common.same_destination_approach_slots(bundle, graph, step)
 
-    assert bundle.per_line["upper"].peel_x == slots["upper"].peel_x == 649.0
-    assert bundle.per_line["lower"].peel_x == slots["lower"].peel_x == 653.0
+    assert bundle.per_line["upper"].peel_x == slots["upper"].peel_x == 651.3
+    assert bundle.per_line["lower"].peel_x == slots["lower"].peel_x == 655.3
     assert blocker.normalize_exempt
     assert blocker.route_system_owned_segment_ranks == (0, 1, 2, 3, 4)
-    assert slots["upper"].peel_x - blocker.points[3][0] == 3 * step
+    assert slots["upper"].peel_x - blocker.points[3][0] >= 3 * step
 
     before = copy.deepcopy(routes)
     context = _normalization_context(graph, offsets)

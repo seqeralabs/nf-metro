@@ -16,7 +16,7 @@ import pytest
 
 from nf_metro.api import prepare_graph
 from nf_metro.layout import engine
-from nf_metro.layout.phases import balancing, row_align
+from nf_metro.layout.phases import balancing, grid_snap, row_align
 from nf_metro.layout.phases._common import (
     _perp_fed_entry_consumer_y,
     _section_lr_port_anchor_y,
@@ -24,6 +24,7 @@ from nf_metro.layout.phases._common import (
     continuation_track_predecessors,
     flow_exit_carrier_anchor,
 )
+from nf_metro.layout.phases.guards import PhaseInvariantError
 from nf_metro.layout.phases.planned_fans import planned_fan_layout_station_ids
 from nf_metro.layout.phases.row_align import _solve_group_offsets
 from nf_metro.parser.model import MetroGraph, PortSide, Section
@@ -593,21 +594,52 @@ def test_seat_votes_its_origin_without_planned_fan_stations(
     assert entry_after == entry_before
 
 
-def test_divergence_restore_ports_are_left_to_the_grid_snap(
+def test_divergence_restore_ports_are_seated_by_the_close(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The fork's entry is the divergence-restore group's: the seat hands it
-    to Stage 6.4, which keeps it on the restored centreline to the end."""
-    snapped: dict[str, float] = {}
+    """The fork's entry is the divergence-restore group's: the Stage 4.8 seat
+    seats it with its hub, so it leaves the hold and Stage 6.4 keeps it."""
+    port = "fusion_sec__entry_left"
+    real = engine._snap_all_y_to_grid
+    moves: list[float] = []
 
-    def probe(graph: MetroGraph) -> None:
-        assert "fusion_sec__entry_left" in graph._row_seat_refs["hold"]
-        snapped["6.4"] = graph.stations["fusion_sec__entry_left"].y
+    def snap_all_y_to_grid(graph: MetroGraph, *args: object) -> None:
+        assert port not in graph._row_seat_refs["hold"]
+        before = graph.stations[port].y
+        real(graph, *args)
+        moves.append(graph.stations[port].y - before)
 
-    with _at_snap(monkeypatch, "6.4", probe):
-        graph = _layout_rel("examples/topologies/symmetric_diamond_odd_slot_entry.mmd")
+    monkeypatch.setattr(engine, "_snap_all_y_to_grid", snap_all_y_to_grid)
+    _layout_rel("examples/topologies/symmetric_diamond_odd_slot_entry.mmd")
 
-    assert graph.stations["fusion_sec__entry_left"].y == pytest.approx(snapped["6.4"])
+    assert moves
+    assert all(abs(dy) < 1e-9 for dy in moves)
+
+
+def test_a_port_both_held_and_left_to_the_symmetric_steps_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A divergence-restore port has one owner: a rule set that also leaves it
+    to the close's symmetric-fork steps raises at the seat."""
+    port = "fusion_sec__entry_left"
+    monkeypatch.setattr(grid_snap, "symfan_close_port_ids", lambda graph: {port})
+    monkeypatch.setattr(
+        grid_snap, "_divergence_restore_ports", lambda graph: frozenset({port})
+    )
+    with pytest.raises(PhaseInvariantError, match="also placed by the close"):
+        _layout_rel("examples/topologies/symmetric_diamond_odd_slot_entry.mmd")
+
+
+def test_a_group_left_without_an_anchor_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A voted group whose every seatable port the symmetric-fork rule takes
+    has nothing to seat its grid on, and the seat raises."""
+    monkeypatch.setattr(
+        grid_snap, "symfan_close_port_ids", lambda graph: set(graph.ports)
+    )
+    with pytest.raises(PhaseInvariantError, match="has no anchor"):
+        _layout_rel("examples/topologies/row_trunk_partial_through_line.mmd")
 
 
 def test_close_levels_a_facing_pair_it_did_not_decide(
@@ -650,8 +682,8 @@ def test_close_levels_a_facing_pair_it_did_not_decide(
 def test_symmetric_recentre_leaves_a_centre_ports_map_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """On a ``center_ports`` map the close owns every full-bundle column, so
-    the Stage 6.7 recentre moves nothing."""
+    """On a ``center_ports`` map the close centres every full-bundle column
+    before its symmetric-fork recentre, so the recentre moves nothing."""
     real = engine._recenter_full_bundle_columns
     moved: list[str] = []
 
