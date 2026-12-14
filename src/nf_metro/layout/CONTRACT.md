@@ -749,7 +749,11 @@ in pipeline order.
   have to grow after Stage 4.8, and when a mirrored consumer's first station
   has left its feeder's trailing level.  The mirror owns the consumer's
   lateral position: Stages 3.4 and 4.7 leave a mirrored section out of the
-  row-top flush, and `_resolve_tb_exit_y` does not push a mirrored target.
+  row-top flush.  It seats the seam on the feeder's full exit runway
+  (`_exit_runway_seat_y`: a corner radius plus a straight at least) beyond the
+  feeder's trailing station, which is the same runway before the consumer's
+  leading one, so Stage 3.4's `_resolve_tb_exit_y` finds the target already
+  seated.
 - **Precondition**: Stage 3.1 placed ports on bbox edges. Junction
   positions are unknown - the helper uses `_resolve_source_xy` to
   derive junction coords on-the-fly.

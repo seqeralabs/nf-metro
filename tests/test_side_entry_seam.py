@@ -18,6 +18,7 @@ from test_lane_plan import CURATED, ROOT
 from nf_metro.layout.constants import MIN_PORT_STATION_GAP
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.geometry import AxisFrame, lanes_run_along_y
+from nf_metro.layout.pass_metrics import active_curve_radius
 from nf_metro.layout.phases.guards import PhaseInvariantError, _exit_off_consumer_trunk
 from nf_metro.layout.phases.junctions import (
     _resolve_source_section_id,
@@ -44,11 +45,16 @@ def _laid_out(path: Path) -> MetroGraph:
 def seam_failures(graph: MetroGraph) -> list[str]:
     """Each side entry's seam defect on *graph*.
 
+    A seam mirrored across opposed vertical flows holds the feeder's whole exit
+    runway, a corner radius plus a straight, before the consumer's first
+    station; a level-fed entry holds the straight.
+
     Derives the seam again through ``derive_side_entry_ports``, so *graph* is
     mutated.
     """
     failures: list[str] = []
     junctions = graph.junction_ids
+    mirror_gap = active_curve_radius() + MIN_PORT_STATION_GAP
     for pid, port in graph.ports.items():
         if not port.is_entry or port.side not in (PortSide.LEFT, PortSide.RIGHT):
             continue
@@ -88,10 +94,21 @@ def seam_failures(graph: MetroGraph) -> list[str]:
         ys = _internal_station_ys(graph, section)
         flow = AxisFrame.flow_sign(section.direction)
         first = (min(ys) if flow > 0 else max(ys)) if ys else None
-        if level_feed and first is not None and feeder_xy is not None:
-            gap = (first - port_y) * flow
-            if gap < MIN_PORT_STATION_GAP - TOLERANCE:
-                failures.append(f"{pid}: {gap:.1f} px before its first station")
+        if first is None:
+            continue
+        need = (
+            mirror_gap
+            if pid in graph._side_entry_mirrors
+            else MIN_PORT_STATION_GAP
+            if level_feed
+            else None
+        )
+        gap = (first - port_y) * flow
+        if need is not None and gap < need - TOLERANCE:
+            failures.append(
+                f"{pid}: {gap:.1f} px before its first station, short of {need:.1f}"
+            )
+        if level_feed and feeder_xy is not None:
             on_feeder = abs(port_y - feeder_xy[1]) <= TOLERANCE
             feeder_gap = (first - feeder_xy[1]) * flow
             if not on_feeder and feeder_gap >= MIN_PORT_STATION_GAP - TOLERANCE:

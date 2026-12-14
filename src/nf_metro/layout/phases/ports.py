@@ -548,15 +548,19 @@ def _mirror_entry_section_to_seam(
 
     The consumer's leading station (the one its LEFT/RIGHT entry feeds) is
     shifted level with the feeder's trailing station, carrying the whole section
-    with it, then the entry port is seated on the feeding exit's Y (the seam).
-    The two vertical trunks then occupy one band either side of the gap.
-    Returns ``False`` (mirror not applied) when the feeder or consumer station
-    can't be resolved.
+    with it, then the entry port is seated on the seam: the feeder's full exit
+    runway (:func:`_exit_runway_seat_y`) beyond its trailing station, which by the
+    mirror is the same runway before the consumer's leading one.  The two
+    vertical trunks then occupy one band either side of the gap.  Returns
+    ``False`` (mirror not applied) when the feeder or consumer station can't
+    be resolved.
     """
     exit_st = graph.stations.get(exit_port_id)
     delta = _seam_mirror_delta(graph, entry_port_id, exit_port_id)
     if exit_st is None or delta is None:
         return False
+    feeder_section = graph.sections[graph.ports[exit_port_id].section_id]
+    seam_y = _exit_runway_seat_y(graph, feeder_section, exit_st.y)
     if abs(delta) > SAME_COORD_TOLERANCE:
         for sid in entry_section.station_ids:
             station = graph.stations.get(sid)
@@ -566,9 +570,10 @@ def _mirror_entry_section_to_seam(
             if p:
                 p.y += delta
         entry_section.bbox_y += delta
-    _set_port_y(graph, entry_port_id, exit_st.y)
-    if exit_st.y < entry_section.bbox_y:
-        _expand_bbox_for_y(entry_section, exit_st.y)
+    _set_port_y(graph, entry_port_id, seam_y)
+    lo, hi = section_bbox_span(entry_section, "y")
+    if not lo <= seam_y <= hi:
+        _expand_bbox_for_y(entry_section, seam_y)
     return True
 
 
@@ -1662,20 +1667,18 @@ def _exit_row_icon_reach(
     return reach
 
 
-def _resolve_tb_exit_y(
-    graph: MetroGraph,
-    port: Port,
-    tgt: Station,
-    exit_section: Section,
+def _exit_runway_seat_y(
+    graph: MetroGraph, exit_section: Section, fallback_y: float
 ) -> float:
-    """Resolve the Y coordinate for a vertical-flow (TB/BT) section's exit port.
+    """Nearest Y a vertical-flow (TB/BT) section's LEFT/RIGHT exit may take.
 
     Mirrors the entry-side gap: finds how far the perpendicular entry port sits
-    before the leading station (against the flow), and places the exit port the
-    same distance beyond the trailing station (along the flow).  Pushes the
-    target section along the flow if needed so the inter-section line is
-    straight.  The flow sense follows the section's :attr:`primary_sign`: a
-    downward (TB) flow trails at the bottom, an upward (BT) one at the top.
+    before the leading station (against the flow), and seats the exit at least
+    that distance beyond the trailing station (along the flow), never closer
+    than the exit corner's radius plus a straight run.  The flow sense follows
+    the section's :attr:`primary_sign`: a downward (TB) flow trails at the
+    bottom, an upward (BT) one at the top.  *fallback_y* stands for both ends
+    of a section with no internal station.
     """
     flow = AxisFrame.flow_sign(exit_section.direction)
     internal_ys = [
@@ -1687,7 +1690,7 @@ def _resolve_tb_exit_y(
         trailing_y = max(internal_ys) if flow > 0 else min(internal_ys)
         leading_y = min(internal_ys) if flow > 0 else max(internal_ys)
     else:
-        trailing_y = leading_y = port.y
+        trailing_y = leading_y = fallback_y
 
     # Mirror the entry-side gap (distance from the entry port to the leading
     # station, measured against the flow).
@@ -1712,8 +1715,24 @@ def _resolve_tb_exit_y(
     if icon_reach > 0:
         min_exit_gap = max(min_exit_gap, icon_reach + exit_corridor_icon_clearance())
 
-    bound_exit_y = trailing_y + flow * min_exit_gap
-    if flow * (tgt.y - bound_exit_y) >= 0 or tgt.id in graph._side_entry_mirrors:
+    return trailing_y + flow * min_exit_gap
+
+
+def _resolve_tb_exit_y(
+    graph: MetroGraph,
+    port: Port,
+    tgt: Station,
+    exit_section: Section,
+) -> float:
+    """Resolve the Y coordinate for a vertical-flow (TB/BT) section's exit port.
+
+    The exit takes its target entry's Y, no nearer the trailing station than
+    :func:`_exit_runway_seat_y`; the target section is pushed along the flow when
+    it sits nearer, so the inter-section line is straight.
+    """
+    flow = AxisFrame.flow_sign(exit_section.direction)
+    bound_exit_y = _exit_runway_seat_y(graph, exit_section, port.y)
+    if flow * (tgt.y - bound_exit_y) >= 0:
         tgt_y = tgt.y
     else:
         # Push target section along the flow to align with the exit port.
