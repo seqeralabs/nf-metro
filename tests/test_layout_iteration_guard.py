@@ -21,7 +21,8 @@ lists, each checked on its own:
   stale.  Its pins (``pinned_later_passes``, ``pinned_nested_passes``) keep
   route passes registered while anything calls them.
 * ``placement`` covers the modules of ``guard.PLACEMENT_MODULES``.  Its owner
-  is ``PLACEMENT_OWNER``, the placement programme.
+  is ``PLACEMENT_OWNER``, the placement programme, except the rows #2094 hands
+  to its B3 step.
 
 Each list holds only existing hits, which the tests enforce three ways: a hit
 with no entry fails, an entry that matches no hit fails, and the entry count must
@@ -47,12 +48,13 @@ import layout_iteration_guard as guard
 import pytest
 
 ALLOWLIST_PATH = Path(__file__).parent / "data" / "layout_iteration_allowlist.json"
-ROUTING_CEILING = 68
-PLACEMENT_CEILING = 22
-PINNED_LATER_CEILING = 22
+ROUTING_CEILING = 66
+PLACEMENT_CEILING = 23
+PINNED_LATER_CEILING = 21
 PINNED_NESTED_CEILING = 1
 LISTS = ("routing", "placement")
 PLACEMENT_OWNER = "#2171"
+PLACEMENT_REMOVED_BY = {PLACEMENT_OWNER, "B3"}
 ROUTING_REMOVED_BY = re.compile(
     r"^(?:7rp-[238]|7go-(?:2a|2b|3)|A4|B2|B3)(?: \([^()]+\))?$"
 )
@@ -149,7 +151,7 @@ def test_allowlist_is_well_formed(name):
         if name == "routing":
             assert ROUTING_REMOVED_BY.match(entry["removed_by"]), entry
         else:
-            assert entry["removed_by"] == PLACEMENT_OWNER, entry
+            assert entry["removed_by"] in PLACEMENT_REMOVED_BY, entry
     assert _data()[name]["gate"]
 
 
@@ -752,6 +754,46 @@ class TestRerun:
         assert ("_compute_section_layout", "phase_a") in _callees(
             "rerun", engine=engine
         )
+
+    def test_table_phase_run_by_a_helper_is_flagged(self):
+        src = ENGINE + "\ndef helper(graph):\n    phase_a(graph)\n"
+        assert ("helper", "phase_a") in _callees("rerun", engine=src)
+
+    def test_table_phase_run_by_two_tables_is_flagged_at_the_second(self):
+        src = ENGINE + (
+            "\ndef _finish(graph):\n"
+            "    phase_a(graph)\n"
+            '    _snap(graph, "4")\n'
+            '    _snap(graph, "5")\n'
+            '    _snap(graph, "6")\n'
+        )
+        assert _callees("rerun", engine=src) == {("_finish", "phase_a")}
+
+    def test_table_phase_on_an_exclusive_branch_is_not_flagged(self):
+        src = (
+            ENGINE.replace(
+                "def _layout_once(graph):\n",
+                "def _layout_once(graph, flat):\n"
+                "    if flat:\n"
+                "        _flat(graph)\n"
+                "        phase_b(graph)\n"
+                "        return\n",
+            )
+            + "\ndef _flat(graph):\n    phase_a(graph)\n"
+        )
+        assert not _hits("rerun", engine=src)
+
+    def test_a_phase_handed_to_the_stage_runner_is_not_a_second_caller(self):
+        engine = ENGINE.replace(
+            "    phase_a(graph)\n",
+            '    _run_placement(graph, True, "1", phase_a)\n',
+        )
+        engine += (
+            "\ndef _run_placement(graph, validate, stage, fn):\n    fn(graph)\n"
+            "\ndef _per_row(graph, validate, stage, fn):\n"
+            "    _run_placement(graph, validate, stage, fn)\n"
+        )
+        assert not _hits("rerun", engine=engine)
 
     def test_wrapped_phase_counts_as_the_phase(self):
         engine = ENGINE.replace(
