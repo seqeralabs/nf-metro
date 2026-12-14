@@ -459,10 +459,6 @@
     "note": "_co_row_feeder's first-match walk of _LOCAL_EDGE_DISPATCH. The last entry's builder, intra_co_row_feeder, always returns a feeder (annotated -> CoRowFeeder), so the walk always returns from inside the loop and the loop-exhausted arm is unreachable.",
     "status": "defensive"
   },
-  "core.py::if is_inter_section_edge(edge, source, target, ctx):::#1": {
-    "note": "_co_row_feeder's inter-section check, mirroring _route_classified_edge's classify_inter_section_family. A port-or-junction to port-or-junction candidate member is a route-system member whose frozen family the preceding member check already declines, so this arm is reached only when no route-system execution is published. No swept fixture, 8,000-map corpus map or option-fuzz job reaches it.",
-    "status": "defensive"
-  },
   "corners.py::if corner_idx < 0 or corner_idx >= n_corners:::#1": {
     "note": "Bounds check for resolve_curve_radius_at. Production callers use indices from range(n_corners) or recorded corner buckets, so an invalid index requires a caller-contract violation and is covered as an error case by the corner unit tests.",
     "status": "defensive"
