@@ -95,9 +95,9 @@ Lines support an optional inactive state (5th field): the literal `inactive` mar
 - Layout uses networkx only for DAG operations (topological sort); all coordinate computation is custom.
 - Auto-layout (`auto_layout.py`) infers everything from the section DAG, so most `.mmd` files need no `%%metro grid:` directives. Explicit directives override inferred values.
 
-## Station-as-Elbow Constraint (CRITICAL)
+## Station-as-elbow constraint
 
-**NEVER position a perpendicular port at the same coordinate as an internal station.** This is validated by `check_station_as_elbow` in `tests/layout_validator.py` (10px tolerance).
+Do not position a perpendicular port at the same coordinate as an internal station: the line would visibly pass through the station marker. `check_station_as_elbow` in `tests/layout_validator.py` validates this (10px tolerance).
 
 - TOP/BOTTOM ports on horizontal-flow (LR/RL) sections must NOT share X with any internal station.
 - LEFT/RIGHT ports on vertical-flow (TB/BT) sections must NOT share Y with any internal station.
