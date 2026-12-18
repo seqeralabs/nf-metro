@@ -1217,6 +1217,47 @@ test("Enter that confirms an IME composition does not save the edit", async () =
   expect(await getValue()).toContain("n1[N1]");
 });
 
+test("on-map text edits survive awkward sources", async () => {
+  const dbl = (sel, nth = 0) => page.locator(sel).nth(nth).dblclick();
+  const station = (id) =>
+    `#preview text.nf-metro-station-label[data-station-id="${id}"]`;
+  const legend = "#preview text.nf-metro-legend-text";
+  const edit = async (text) => {
+    await page.locator(".inline-text-edit").fill(text);
+    await page.keyboard.press("Enter");
+  };
+
+  // A label ending in a bracket keeps it, in the box and in the source.
+  await loadFreeMap(FREE_MAP.replace("n1[N1]", "n1[Align (STAR)]"));
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveValue("Align (STAR)");
+  await edit("Renamed");
+  expect(await getValue()).toContain("n1[Renamed]");
+
+  // A station declared inside an edge line has no line of its own to edit.
+  await loadFreeMap(
+    FREE_MAP.replace("    n1[N1]\n", "").replace(
+      "n1 -->|a,b| n2",
+      "n1[N1] -->|a,b| n2",
+    ),
+  );
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveCount(0);
+
+  // A line name that is only pipes is not written.
+  await loadFreeMap();
+  await dbl(legend);
+  await edit("|");
+  expect(await getValue()).toContain("%%metro line: a | A | #f00");
+
+  // Two lines with one display name: the second legend entry edits the second.
+  await loadFreeMap(FREE_MAP.replace("| B |", "| A |"));
+  await dbl(legend, 1);
+  await edit("Second");
+  expect(await getValue()).toContain("%%metro line: a | A | #f00");
+  expect(await getValue()).toContain("%%metro line: b | Second | #0af");
+});
+
 test("each free-edit op moves the drawn geometry without touching the source", async () => {
   await loadFreeMap();
   const source = await getValue();

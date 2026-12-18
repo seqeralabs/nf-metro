@@ -1011,8 +1011,9 @@ function selectionCommands() {
   const sectionNames = new Map(sectionBlocks().map((b) => [b.id, b.name]));
   const stationLabels = new Map();
   for (const line of docLines()) {
-    const m = !HAS_ARROW.test(line) && line.match(STATION_LABEL_RE);
-    if (m && !stationLabels.has(m[1])) stationLabels.set(m[1], m[2].trim());
+    const decl = !HAS_ARROW.test(line) && splitStationDecl(line);
+    if (decl && !stationLabels.has(decl.id))
+      stationLabels.set(decl.id, decl.label.trim());
   }
   return [
     ...Object.keys(geo.sections).map((id) =>
@@ -1634,13 +1635,30 @@ function findStationDecl(id) {
   return -1;
 }
 
-const STATION_LABEL_RE = /^\s*([A-Za-z0-9_]+)\s*[[({]+(.*?)[\])}]+\s*$/;
+const STATION_OPEN_RE = /^(\s*([A-Za-z0-9_]+)\s*)([[({]+)(.*)$/;
+
+// `id[label]` split around its label. The closing run is as long as the
+// opening one, so a label may itself end in a bracket: `id[Align (STAR)]`.
+function splitStationDecl(line) {
+  const m = line.match(STATION_OPEN_RE);
+  if (!m) return null;
+  const close = m[4].match(new RegExp(`^(.*)([\\])}]{${m[3].length}})(\\s*)$`));
+  if (!close) return null;
+  return {
+    head: m[1],
+    id: m[2],
+    open: m[3],
+    label: close[1],
+    close: close[2],
+    tail: close[3],
+  };
+}
 
 function stationLabel(id) {
   const n = findStationDecl(id);
   if (n < 0) return id;
-  const m = editor.getLine(n).match(STATION_LABEL_RE);
-  return m ? m[2].trim() : id;
+  const decl = splitStationDecl(editor.getLine(n));
+  return decl ? decl.label.trim() : id;
 }
 
 function existingIds() {
@@ -1862,17 +1880,20 @@ const renameStation = asOneEdit(function renameStation(id, label) {
   const n = findStationDecl(id);
   if (n < 0) return false;
   const line = editor.getLine(n);
-  const shaped = line.match(
-    /^(\s*[A-Za-z0-9_]+\s*)([[({]+)(.*?)([\])}]+)(\s*)$/,
-  );
+  const shaped = splitStationDecl(line);
   replaceLine(
     n,
     shaped
-      ? shaped[1] + shaped[2] + label + shaped[4] + shaped[5]
+      ? shaped.head + shaped.open + label + shaped.close + shaped.tail
       : line.replace(/^(\s*[A-Za-z0-9_]+)\s*$/, (_, id) => `${id}[${label}]`),
   );
   doRender();
   return true;
+});
+
+const renameTitle = asOneEdit(function renameTitle(title) {
+  setDirective("title", title);
+  doRender();
 });
 
 const renameSection = asOneEdit(function renameSection(id, name) {
@@ -2909,47 +2930,53 @@ function wireEditTools() {
   });
 }
 
-// Double-clicking drawn text edits the source it came from, in any mode that
-// isn't placing stations or edges. The legend carries no line id, so its text
-// is matched to a line by display name.
+// The legend carries no line id, so its text is matched to a line by display
+// name, taking the n-th definition for the n-th legend entry of that name.
 function textSourceAt(x, y) {
   for (const hit of document.elementsFromPoint(x, y)) {
     const text = hit.closest("text");
     if (!text) continue;
     const station = text.getAttribute("data-station-id");
-    if (station)
-      return [
+    if (station) {
+      // A station declared inside an edge line has no line of its own to edit.
+      if (findStationDecl(station) < 0) continue;
+      return {
         text,
-        stationLabel(station),
-        (v) => renameStation(station, v),
-        true,
-      ];
+        value: stationLabel(station),
+        commit: (v) => renameStation(station, v),
+        multiline: true,
+      };
+    }
     const section = text.getAttribute("data-section-id");
     const block = section && findSectionBlock(section);
     if (block)
-      return [text, block.name, (v) => renameSection(section, v), false];
+      return {
+        text,
+        value: block.name,
+        commit: (v) => renameSection(section, v),
+      };
     if (text.classList.contains("nf-metro-legend-text")) {
-      const def = parseLineDefs().find(
-        (d) => d.name === text.textContent.trim(),
+      const name = text.textContent.trim();
+      const entries = [...text.ownerSVGElement.querySelectorAll("text")].filter(
+        (t) =>
+          t.classList.contains("nf-metro-legend-text") &&
+          t.textContent.trim() === name,
       );
+      const def = parseLineDefs().filter((d) => d.name === name)[
+        entries.indexOf(text)
+      ];
       if (def)
-        return [
+        return {
           text,
-          def.name,
-          (v) => renameLine(def.id, v.replaceAll("|", " ")),
-          false,
-        ];
+          value: def.name,
+          commit: (v) => {
+            const next = v.replaceAll("|", " ").trim();
+            if (next) renameLine(def.id, next);
+          },
+        };
     }
     if (text.classList.contains("nf-metro-title"))
-      return [
-        text,
-        mapTitle(),
-        (v) => {
-          setDirective("title", v);
-          doRender();
-        },
-        false,
-      ];
+      return { text, value: mapTitle(), commit: renameTitle };
   }
   return null;
 }
@@ -2960,7 +2987,7 @@ function onPreviewDblClick(e) {
   if (!found) return;
   e.preventDefault();
   window.getSelection()?.removeAllRanges();
-  const [text, value, commit, multiline] = found;
+  const { text, value, commit, multiline = false } = found;
   const box = text.getBoundingClientRect();
   const fontSize =
     parseFloat(text.getAttribute("font-size") || 13) *
@@ -2972,22 +2999,19 @@ function onPreviewDblClick(e) {
   input.value = multiline ? value.replaceAll("\\n", "\n") : value;
   const fit = () => (input.rows = input.value.split("\n").length);
   fit();
+  const font = getComputedStyle(text);
   Object.assign(input.style, {
     left: `${box.left}px`,
     top: `${box.top}px`,
     width: `${Math.max(box.width + 24, 120)}px`,
     fontSize: `${Math.max(fontSize, 12)}px`,
-    fontFamily: getComputedStyle(text).fontFamily,
-    fontWeight: getComputedStyle(text).fontWeight,
+    fontFamily: font.fontFamily,
+    fontWeight: font.fontWeight,
   });
   el("preview").closest(".nfm-playground").append(input);
   input.focus();
   input.select();
   let done = false;
-  // Free edit's canvas cancels pointerdown, so focus never leaves the input
-  // and blur alone would not fire on a click elsewhere.
-  const outside = (ev) => ev.target !== input && finish(true);
-  document.addEventListener("pointerdown", outside, true);
   const finish = (save) => {
     if (done) return;
     done = true;
@@ -2996,6 +3020,10 @@ function onPreviewDblClick(e) {
     input.remove();
     if (save && next && next !== value) commit(next);
   };
+  // Free edit's canvas cancels pointerdown, so focus never leaves the input
+  // and blur alone would not fire on a click elsewhere.
+  const outside = (ev) => ev.target !== input && finish(true);
+  document.addEventListener("pointerdown", outside, true);
   input.addEventListener("input", fit);
   input.addEventListener("keydown", (k) => {
     if (k.isComposing) return;
