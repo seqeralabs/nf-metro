@@ -23,7 +23,7 @@ from nf_metro.api import render_string
 from nf_metro.layout.geometry import section_lane_sign
 from nf_metro.layout.phases.junctions import _resolve_source_xy
 from nf_metro.layout.route_topology import divergence_junction_exit_ports
-from nf_metro.layout.routing.common import stack_diverted_junction_branches
+from nf_metro.layout.routing.context import stack_diverted_junction_branches
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.parser.model import PortSide
 
@@ -195,6 +195,48 @@ def test_one_branch_diverts_round_the_stack(name: str) -> None:
     graph, _offsets, _routes, _polylines = _laid_out(name)
     junction, _port = _fork(graph)
     assert junction.id in _stack_diversions(graph)
+
+
+def _cross(o, a, b) -> float:
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def _segments_cross(p1, p2, q1, q2) -> bool:
+    """Whether two segments cross at a point interior to both."""
+    d1, d2 = _cross(q1, q2, p1), _cross(q1, q2, p2)
+    d3, d4 = _cross(p1, p2, q1), _cross(p1, p2, q2)
+    return d1 * d2 < -TOLERANCE and d3 * d4 < -TOLERANCE
+
+
+TWO_LINE_STACKED_FORKS = tuple(name for name in STACKED_FORKS if "two_lines" in name)
+
+
+@pytest.mark.parametrize("name", TWO_LINE_STACKED_FORKS)
+def test_diverted_branch_leaves_on_its_detour_side(name: str) -> None:
+    """The branch diverting round the stack peels off the bundle on the side
+    its detour channel runs, so it never crosses the branch carrying straight
+    on down the column."""
+    graph, _offsets, _routes, polylines = _laid_out_text(
+        (TOPOLOGIES / name).read_text()
+    )
+    junction, _port = _fork(graph)
+    diverted = _stack_diversions(graph)[junction.id]
+    (detour,) = [points for route, points in polylines if route.edge == diverted]
+    (straight,) = [
+        points
+        for route, points in polylines
+        if route.edge.source == junction.id and route.edge != diverted
+    ]
+    channel_x = max((x for x, _y in detour), key=lambda x: abs(x - junction.x))
+    assert (detour[0][0] - straight[0][0]) * (channel_x - junction.x) > 0, (
+        f"{diverted.line_id} leaves the fork at x={detour[0][0]} on the far side "
+        f"of {straight[0][0]} from its channel at x={channel_x}"
+    )
+    assert not any(
+        _segments_cross(*a, *b)
+        for a in zip(detour, detour[1:])
+        for b in zip(straight, straight[1:])
+    )
 
 
 @pytest.mark.parametrize(

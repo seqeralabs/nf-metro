@@ -83,14 +83,12 @@ from nf_metro.layout.routing.common import (
     _v_segment_crosses_other_section,
     bundle_width,
     bypass_bottom_y,
-    carries_line_along_column,
     centre_inter_column_channel,
     clear_channel_of_section_edge,
     col_left_edge,
     col_right_edge,
     column_gap_edges,
     endpoint_port_xs,
-    facing_perp_side,
     flanked_cross_row_riser_neighbour_col,
     gap_above_row,
     gap_lo_for_x,
@@ -104,7 +102,6 @@ from nf_metro.layout.routing.common import (
     iter_horizontal_trunks,
     iter_vertical_segments,
     junction_source_ports,
-    lines_by_section,
     lowest_section_bottom_crossing_span,
     max_grid_row_with_content,
     merge_trunk_force_cross_row,
@@ -121,8 +118,6 @@ from nf_metro.layout.routing.common import (
     section_lies_before,
     segment_direction,
     symmetric_bundle_midpoint,
-    trailing_exit_section,
-    v_segment_crossed_sections,
     vertical_direction,
 )
 from nf_metro.layout.routing.context import (
@@ -131,6 +126,7 @@ from nf_metro.layout.routing.context import (
     _get_offset,
     _has_intervening_sections,
     _hop_needs_bypass,
+    _intervening_section_obstructs,
     _resolve_section_col,
     _resolve_section_colrow,
     _RoutingCtx,
@@ -140,6 +136,7 @@ from nf_metro.layout.routing.context import (
     fan_turning_slots,
     is_near_vertical_drop,
     packed_cell_same_row_bypass,
+    stack_detour_side,
 )
 from nf_metro.layout.routing.corners import (
     bypass_stagger,
@@ -444,73 +441,31 @@ class _InterFacts:
         """A TB/BT trailing-exit straight run would plough an intervening section.
 
         The flow-direction drop (:func:`_route_tb_bottom_exit`) descends the
-        exit column straight to the target.  When other sections are stacked in
-        that column between the source and the target -- a convergence sink
-        folded below its branches, fed through a TOP entry -- the drop crosses
-        their boxes away from any port.  Such a feeder diverts through a clear
-        inter-column gap instead (:func:`_route_around_stack`).
+        exit column straight to the target.  When other sections stand in a grid
+        row between the source and the target -- a convergence sink folded
+        below its branches, fed through a TOP entry -- the drop crosses their
+        boxes away from any port.  Such a feeder diverts through a clear
+        inter-column gap instead (:func:`_route_around_stack`): the U-bypass a
+        multi-column row hop takes round an intervening section, read down the
+        exit's own column, the one the drop descends
+        (:func:`_intervening_section_obstructs` along ``y``).
 
-        A junction branch continuing the exit's column
-        (:attr:`continues_tb_exit_through_junction`) diverts the same way when it
-        is its junction's diverted branch (:func:`stack_diverted_junction_branches`)
-        and a box it crosses does not carry its line down a vertical trunk.
+        A junction branch carrying such an exit on down its column diverts the
+        same way exactly when it is its junction's stack-diverted branch
+        (:attr:`_RoutingCtx.stack_diverted_branches`).
         """
         if self.is_tb_bottom_exit:
-            return any(
-                self.lies_between_endpoint_rows(section)
-                for section in v_segment_crossed_sections(
-                    self.graph, self.sx, self.sy, self.ty, self.endpoint_section_ids
-                )
+            return _intervening_section_obstructs(
+                self.graph,
+                self.src_col,
+                self.src_row,
+                self.src_col,
+                self.tgt_row,
+                axis="y",
             )
-        if (
-            not self.continues_tb_exit_through_junction
-            or self.ctx.stack_diverted_branches.get(self.edge.source) != self.edge
-        ):
-            return False
-        section_lines = lines_by_section(self.graph)
-        return any(
-            not carries_line_along_column(section, self.edge.line_id, section_lines)
-            for section in v_segment_crossed_sections(
-                self.graph, self.sx, self.sy, self.ty, self.endpoint_section_ids
-            )
-        )
-
-    def lies_between_endpoint_rows(self, section: Section) -> bool:
-        """Whether *section* stands in a grid row strictly between the endpoints'.
-
-        A stack to divert round is a box in a row the run has to pass; one in
-        the target's own row is only reached by the straight run's overshoot
-        past the gap the flow-direction route turns in.  Without both rows,
-        every section counts.
-        """
         return (
-            self.src_row is None
-            or self.tgt_row is None
-            or min(self.src_row, self.tgt_row)
-            < section.grid_row
-            < max(self.src_row, self.tgt_row)
-        )
-
-    @property
-    def continues_tb_exit_through_junction(self) -> bool:
-        """A junction branch carrying a TB/BT trailing exit on down its column.
-
-        A divergence junction fed through a vertical-flow section's trailing
-        perp exit stands a margin out along the exit's column, so a branch into
-        a same-column entry on the far side continues the exit's own drop and
-        faces the same stack of sections as the exit itself would.
-        """
-        exit_port_id = self.ctx.divergence_exit_ports.get(self.edge.source)
-        if (
-            exit_port_id is None
-            or not self.ctx.station_offsets
-            or not self.same_col
-            or self.entry_side is None
-        ):
-            return False
-        section = trailing_exit_section(self.graph, self.graph.ports[exit_port_id])
-        return section is not None and self.entry_side is facing_perp_side(
-            section.direction
+            bool(self.ctx.station_offsets)
+            and self.ctx.stack_diverted_branches.get(self.edge.source) == self.edge
         )
 
     @property
@@ -2625,22 +2580,18 @@ def _route_tb_bottom_exit(
     )
 
 
-def _around_stack_channel_x(f: _InterFacts, flows_down: bool) -> float:
+def _around_stack_channel_x(f: _InterFacts, src_sec: Section) -> float:
     """X of the channel just beside the feeder's stacked column.
 
-    A downward (TB) feeder's channel is seated a corner-and-step left of the
-    column's leftmost edge -- so the descent runs in the gap to the column's
-    left, clearing every box stacked in it (the section headers sit on the
-    right, so the left gap is the open side).  Mirrors
-    :func:`_route_left_exit_left_entry_drop`, which places its channel the same
-    way for a folded TB bridge feeding a convergence sink.  An upward (BT)
-    column is the TB one rotated 180 degrees, lanes fanning to ``+x``, so its
-    channel stands the same distance right of the column's rightmost edge: the
-    lines peeling into it leave from the side of the bundle it is on.
+    The channel is seated a corner-and-step out from the column's edge on the
+    :func:`stack_detour_side` of *src_sec*, the feeder's section: the lane plan
+    orders a diverted junction branch's lanes by that same side, so the line
+    peels into the channel from the side of the bundle it stands on.
     """
     assert f.src_col is not None
+    side = stack_detour_side(src_sec)
     step = f.ctx.curve_radius + f.ctx.offset_step
-    if flows_down:
+    if side < 0:
         return col_left_edge(f.graph, f.src_col, default=f.sx) - step
     return col_right_edge(f.graph, f.src_col, default=f.sx) + step
 
@@ -2745,7 +2696,7 @@ def _around_stack_geometry(
         base_radius=ctx.curve_radius,
         default=ty,
     )
-    vx = _around_stack_channel_x(f, flows_down)
+    vx = _around_stack_channel_x(f, src_sec)
 
     own_offset = lane_offset(edge.line_id)
     if not fans_distinct:

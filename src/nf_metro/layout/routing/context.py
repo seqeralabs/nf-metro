@@ -20,7 +20,9 @@ from nf_metro.layout.fan_ordering import fanout_divergence_peel_order
 from nf_metro.layout.geometry import (
     AxisFrame,
     lane_delta,
+    lanes_run_along_x,
     section_lane_sign,
+    sections_share_a_column,
     station_lane_coord,
 )
 from nf_metro.layout.pass_metrics import bypass_clearance
@@ -39,6 +41,7 @@ from nf_metro.layout.routing.common import (
     _h_segment_penetrates_section,
     bypass_bottom_y,
     compute_bundle_info,
+    facing_perp_side,
     fan_corridor_band,
     max_grid_row_with_content,
     merge_trunk_force_cross_row,
@@ -47,7 +50,7 @@ from nf_metro.layout.routing.common import (
     right_normal_axis_sign,
     row_bottom_edge,
     row_top_edge,
-    stack_diverted_junction_branches,
+    trailing_exit_section,
     vertical_flow_sections,
 )
 from nf_metro.layout.routing.reserved_bands import ReservedCorridors
@@ -837,6 +840,94 @@ def _intervening_section_obstructs(
         and tgt_lane is not None
         and tgt_lane != src_lane
         and _has_intervening_sections(graph, src, tgt, tgt_lane, axis)
+    )
+
+
+def stack_diverted_junction_branches(
+    graph: MetroGraph, divergence_exit_ports: Mapping[str, str]
+) -> dict[str, Edge]:
+    """Per trailing-exit junction, the branch that diverts round its column's stack.
+
+    A divergence junction fed through a vertical-flow section's trailing exit
+    stands on that exit's column.  A branch into a facing entry further along
+    the same column, past a section standing in a grid row between the two
+    (:func:`_intervening_section_obstructs` read down the exit's column), diverts
+    round the stack (``_route_around_stack``) unless every such section carries
+    the line down its own trunk (:func:`_overlays_column_trunks`).  The diversion
+    owns the gap beside the column and the jogs into it outright, so it is taken
+    only when it is the junction's sole diverting branch and every sibling
+    carries straight on down the column into a facing entry; otherwise the
+    junction has no entry here.  *divergence_exit_ports* maps each divergence
+    junction to the exit port feeding it.
+    """
+    result: dict[str, Edge] = {}
+    for junction_id, exit_port_id in divergence_exit_ports.items():
+        src_sec = trailing_exit_section(graph, graph.ports.get(exit_port_id))
+        if src_sec is None:
+            continue
+        branch = _stack_diverted_branch(graph, junction_id, src_sec)
+        if branch is not None:
+            result[junction_id] = branch
+    return result
+
+
+def stack_detour_side(section: Section) -> int:
+    """Screen-axis sign of the side a trailing-exit run detours round the stack
+    in *section*'s column: the side its lanes fan to
+    (:meth:`AxisFrame.secondary_sign_for`), as a row hop's U-bypass passes
+    below its band -- left of a TB column, right of a BT one."""
+    return int(AxisFrame.secondary_sign_for(section.direction))
+
+
+def _stack_diverted_branch(
+    graph: MetroGraph, junction_id: str, src_sec: Section
+) -> Edge | None:
+    facing = facing_perp_side(src_sec.direction)
+    diverted: list[Edge] = []
+    for edge in graph.edges_from(junction_id):
+        port = graph.ports.get(edge.target)
+        tgt_sec = graph.sections.get(port.section_id) if port else None
+        if (
+            port is None
+            or tgt_sec is None
+            or port.side is not facing
+            or not sections_share_a_column(src_sec, tgt_sec)
+        ):
+            return None
+        if _intervening_section_obstructs(
+            graph,
+            src_sec.grid_col,
+            src_sec.grid_row,
+            src_sec.grid_col,
+            tgt_sec.grid_row,
+            axis="y",
+        ) and not _overlays_column_trunks(graph, src_sec, tgt_sec, edge.line_id):
+            diverted.append(edge)
+    return diverted[0] if len(diverted) == 1 else None
+
+
+def _overlays_column_trunks(
+    graph: MetroGraph, src_sec: Section, tgt_sec: Section, line_id: str
+) -> bool:
+    """Whether every section of *src_sec*'s column in a row between the two runs
+    *line_id* down a vertical (TB/BT) trunk.
+
+    A run continuing down the column through such a section overlays the line's
+    own trunk there -- one continuous stroke -- rather than ploughing through a
+    box it never calls at.
+    """
+    lo, hi = sorted((src_sec.grid_row, tgt_sec.grid_row))
+    return all(
+        lanes_run_along_x(section.direction)
+        and any(
+            line_id in graph.station_lines(sid)
+            for sid, station in graph.stations.items()
+            if station.section_id == section.id
+        )
+        for section in graph.sections.values()
+        if section.bbox_w > 0
+        and lo < section.grid_row < hi
+        and section.grid_col == src_sec.grid_col
     )
 
 

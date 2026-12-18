@@ -299,13 +299,18 @@ from nf_metro.layout.port_order_plan import (
     merge_orders,
     port_travel,
 )
+from nf_metro.layout.route_topology import divergence_junction_exit_ports
 from nf_metro.layout.routing.common import (
     ENTRY_SIDE_DIRECTION,
     EXIT_SIDE_DIRECTION,
     Direction,
     right_normal_axis_sign,
 )
-from nf_metro.layout.routing.context import _section_lane_frame
+from nf_metro.layout.routing.context import (
+    _section_lane_frame,
+    stack_detour_side,
+    stack_diverted_junction_branches,
+)
 from nf_metro.layout.routing.orientation import direction_vector
 from nf_metro.parser.model import (
     LineSpread,
@@ -696,6 +701,15 @@ class _Tracks:
         }
         self.step = graph_offset_step(graph)
         self.builder = PortOrderBuilder(graph, self.exit_order, self.seam_order)
+        exit_ports = divergence_junction_exit_ports(graph)
+        self.stack_detours = {
+            (exit_ports[junction_id], edge.line_id, edge.target)
+            for junction_id, edge in stack_diverted_junction_branches(
+                graph, exit_ports
+            ).items()
+        }
+        """``(exit, line, entry)`` of each junction branch diverting round its
+        column's stack (:func:`stack_detour_side`)."""
         self.lanes: dict[tuple[str, str], int] = {}
         self.seam_lanes: dict[str, dict[str, int]] = {}
         self.seam_sources: dict[tuple[str, str], str] = {}
@@ -1439,8 +1453,10 @@ class _Tracks:
     def _downstream(self, exit_id: str, lid: str) -> list[_Reach] | None:
         """Where *lid* heads for past *exit_id*, per consumer: an off-band
         consumer's cell lateral (a far-side approach reversing it), else the
-        approach record read from the exit, or from the consumer entry, flow-side
-        or perpendicular, when it states a side across a parallel travel."""
+        approach record read from the exit, or from a flow-side consumer entry
+        when it states a side across a parallel travel.  A stack detour
+        (:attr:`stack_detours`) holds the exit's reading of how far out it runs,
+        on the side :func:`stack_detour_side` gives."""
         graph, builder = self.graph, self.builder
         here = builder.cell_centre(exit_id)
         if here is None:
@@ -1460,7 +1476,13 @@ class _Tracks:
                 out.append(_Reach(lateral, _ahead(cell, here, travel), node))
                 continue
             lateral = -builder.approach(exit_id, node).lateral
-            if port is not None and port.is_entry:
+            if (exit_id, lid, node) in self.stack_detours:
+                side = stack_detour_side(
+                    graph.sections[graph.ports[exit_id].section_id]
+                )
+                lateral = abs(lateral) * side * right_normal_axis_sign(travel)
+            elif entry:
+                assert port is not None
                 own = builder.approach(node, exit_id)
                 parallel = _dot(port_travel(port), travel)
                 if own.kind is not ApproachKind.LEVEL and abs(parallel) > 0.5:

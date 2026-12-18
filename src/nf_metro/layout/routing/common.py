@@ -30,7 +30,6 @@ from nf_metro.layout.geometry import (
     packed_section_visual_order,
     section_column_span,
     section_row_span,
-    sections_share_a_column,
     spans_share_corridor,
 )
 from nf_metro.layout.pass_metrics import (
@@ -294,23 +293,6 @@ def lines_by_section(graph: MetroGraph) -> dict[str, set[str]]:
         if station.section_id is not None:
             lines[station.section_id].update(graph.station_lines(sid))
     return lines
-
-
-def carries_line_along_column(
-    section: Section,
-    line_id: str,
-    section_lines: Mapping[str, AbstractSet[str]],
-) -> bool:
-    """Whether *section* runs *line_id* down a vertical (TB/BT) trunk.
-
-    A run continuing down the same column through such a section overlays the
-    line's own trunk there -- one continuous stroke -- rather than ploughing
-    through a box it never calls at.  *section_lines* is
-    :func:`lines_by_section` of the graph.
-    """
-    return lanes_run_along_x(section.direction) and line_id in section_lines.get(
-        section.id, ()
-    )
 
 
 def perp_entry_consumer(graph: MetroGraph, port_id: str) -> Station | None:
@@ -3193,36 +3175,11 @@ def _v_segment_crosses_other_section(
     *,
     include_margin_boundary: bool = True,
 ) -> bool:
-    """Whether :func:`v_segment_crossed_sections` yields any section."""
-    return any(
-        v_segment_crossed_sections(
-            graph,
-            x,
-            y1,
-            y2,
-            exclude_section_ids,
-            margin,
-            include_margin_boundary=include_margin_boundary,
-        )
-    )
+    """Whether a vertical segment at *x* crosses a non-exempt section.
 
-
-def v_segment_crossed_sections(
-    graph: MetroGraph,
-    x: float,
-    y1: float,
-    y2: float,
-    exclude_section_ids: AbstractSet[str | None],
-    margin: float = 0.0,
-    *,
-    include_margin_boundary: bool = True,
-) -> Iterator[Section]:
-    """Each non-exempt section a vertical segment at *x* crosses.
-
-    The segment and each section use open Y interiors.  Each box is widened by
-    *margin* either side, and *x* on that widened edge counts as crossing
-    unless *include_margin_boundary* is false, which callers policing a
-    prospective move use for an open edge without changing the endpoints.
+    The segment and each section use open Y interiors. The X test includes the
+    expanded box boundary by default; callers policing a prospective move can
+    request an open expanded boundary without changing the segment endpoints.
     """
     lo_y, hi_y = (y1, y2) if y1 <= y2 else (y2, y1)
     for section in graph.sections.values():
@@ -3235,7 +3192,8 @@ def v_segment_crossed_sections(
         right = section.bbox_x + section.bbox_w + margin
         inside_x = left <= x <= right if include_margin_boundary else left < x < right
         if inside_x:
-            yield section
+            return True
+    return False
 
 
 def _section_intrudes(
@@ -3822,67 +3780,6 @@ def corridor_lanes(runs: Iterable[CorridorRun]) -> list[CorridorLane]:
         )
         for track in tracks
     ]
-
-
-def stack_diverted_junction_branches(
-    graph: MetroGraph, divergence_exit_ports: Mapping[str, str]
-) -> dict[str, Edge]:
-    """Per trailing-exit junction, the branch that diverts round its column's stack.
-
-    A divergence junction fed through a vertical-flow section's trailing exit
-    stands on that exit's column.  A branch into a facing entry further along
-    the same column, past a section that does not carry its line down a
-    vertical trunk, diverts round the stack (``_route_around_stack``).  The
-    diversion owns the gap beside the column and the jogs into it outright, so
-    it is taken only when it is the junction's sole diverting branch and every
-    sibling carries straight on down the column into a facing entry; otherwise
-    the junction has no entry here.  *divergence_exit_ports* maps each
-    divergence junction to the exit port feeding it.
-    """
-    trailing_fed = {
-        junction_id: section
-        for junction_id, exit_port_id in divergence_exit_ports.items()
-        if (section := trailing_exit_section(graph, graph.ports.get(exit_port_id)))
-        is not None
-    }
-    if not trailing_fed:
-        return {}
-    section_lines = lines_by_section(graph)
-    result: dict[str, Edge] = {}
-    for junction_id, src_sec in trailing_fed.items():
-        branch = _stack_diverted_branch(graph, junction_id, src_sec, section_lines)
-        if branch is not None:
-            result[junction_id] = branch
-    return result
-
-
-def _stack_diverted_branch(
-    graph: MetroGraph,
-    junction_id: str,
-    src_sec: Section,
-    section_lines: Mapping[str, AbstractSet[str]],
-) -> Edge | None:
-    facing = facing_perp_side(src_sec.direction)
-    diverted: list[Edge] = []
-    for edge in graph.edges_from(junction_id):
-        port = graph.ports.get(edge.target)
-        tgt_sec = graph.sections.get(port.section_id) if port else None
-        if (
-            port is None
-            or tgt_sec is None
-            or port.side is not facing
-            or not sections_share_a_column(src_sec, tgt_sec)
-        ):
-            return None
-        lo, hi = sorted((src_sec.grid_row, tgt_sec.grid_row))
-        if any(
-            lo < section.grid_row < hi
-            and sections_share_a_column(section, src_sec)
-            and not carries_line_along_column(section, edge.line_id, section_lines)
-            for section in graph.sections.values()
-        ):
-            diverted.append(edge)
-    return diverted[0] if len(diverted) == 1 else None
 
 
 def _compute_diagonal_placement(

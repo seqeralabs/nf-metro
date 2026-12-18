@@ -113,20 +113,17 @@ def _ctx(**overrides: object) -> SimpleNamespace:
 
 
 def _stacked_column_ctx(*, mid_row: int) -> SimpleNamespace:
-    """A TB source column with one box on the straight run's path."""
+    """A TB source column, grid column 0, with one box in row *mid_row*."""
     return _ctx(
         tb_sections={"src_sec"},
         station_offsets={"x": 1.0},
         graph=_fake_graph(
             sections={
-                "src_sec": SimpleNamespace(direction="TB", bbox_w=0.0),
+                "src_sec": SimpleNamespace(
+                    direction="TB", bbox_w=0.0, grid_col=0, grid_row=0
+                ),
                 "mid": SimpleNamespace(
-                    id="mid",
-                    grid_row=mid_row,
-                    bbox_x=-10.0,
-                    bbox_w=20.0,
-                    bbox_y=40.0,
-                    bbox_h=20.0,
+                    id="mid", grid_col=0, grid_row=mid_row, bbox_w=20.0
                 ),
             }
         ),

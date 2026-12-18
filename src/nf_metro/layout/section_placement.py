@@ -57,8 +57,8 @@ from nf_metro.layout.routing.common import (
     merge_junction_ids,
     resolve_section,
     section_precedes,
-    stack_diverted_junction_branches,
 )
+from nf_metro.layout.routing.context import stack_diverted_junction_branches
 from nf_metro.layout.seam_topology import (
     entry_fan_receives_stacked_reversed_bundle,
 )
