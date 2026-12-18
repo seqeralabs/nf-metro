@@ -688,9 +688,8 @@ class PortOrderBuilder:
         lines = self.exit_order(exit_id) if exit_id == source_id else None
         if lines is None:
             return fan
-        stands = {-1} if lines[0] == line else set()
-        stands |= {1} if lines[-1] == line else set()
-        return fan if fan in stands or not stands else stands.pop()
+        ends = [side for side, end in ((-1, lines[0]), (1, lines[-1])) if end == line]
+        return ends[0] if len(ends) == 1 else fan
 
     def section_between(
         self,

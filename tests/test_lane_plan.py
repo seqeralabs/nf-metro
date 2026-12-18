@@ -1232,7 +1232,6 @@ RECORD_USES = {
     },
     "layout/routing/inter_section_handlers.py": {
         "Approach",
-        "SideRule",
         "approach_source",
         "gap_counter_runners",
         "port_travel",
@@ -1554,6 +1553,7 @@ def test_a_turned_placement_plans_the_turned_record(path: Path, turn: _Turn) -> 
         got = image.port_orders.approaches[key]
         if SideRule.STACK_DETOUR in (got.rule, ref.rule):
             assert (got.kind, got.reach) == (ref.kind, ref.reach), key
+            assert got.side in (-1, 1), key
             continue
         assert (got.kind, got.rule, got.reach) == (ref.kind, ref.rule, ref.reach), key
         if ref.rule in _CONVENTIONS:

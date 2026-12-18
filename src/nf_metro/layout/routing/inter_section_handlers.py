@@ -58,7 +58,6 @@ from nf_metro.layout.pass_metrics import (
     merge_route_margin,
 )
 from nf_metro.layout.phases._common import _content_station_ys
-from nf_metro.layout.port_order_plan import SideRule, port_travel
 from nf_metro.layout.routing.bundle import build_tapered_bundle
 from nf_metro.layout.routing.centrelines import (
     _Member,
@@ -152,7 +151,6 @@ from nf_metro.layout.routing.normalize import (
     restacked_corner_offset,
     restacked_lead_start,
 )
-from nf_metro.layout.routing.offsets import _approach_record
 from nf_metro.layout.routing.offsets import _recorded_approach as _recorded_side
 from nf_metro.layout.routing.perp import (
     _perp_entry_crossing_x,
@@ -459,10 +457,13 @@ class _InterFacts:
             return column_stack_obstructs(
                 self.graph, self.src_col, self.src_row, self.tgt_row
             )
-        return (
-            bool(self.ctx.station_offsets)
-            and self.ctx.stack_diverted_branches.get(self.edge.source) == self.edge
-        )
+        return bool(self.ctx.station_offsets) and self.is_stack_diverted_branch
+
+    @property
+    def is_stack_diverted_branch(self) -> bool:
+        """Whether the edge is its junction's stack-diverted branch
+        (:attr:`_RoutingCtx.stack_diverted_branches`)."""
+        return self.ctx.stack_diverted_branches.get(self.edge.source) == self.edge
 
     @property
     def is_tb_perp_exit_against_flow(self) -> bool:
@@ -2585,12 +2586,9 @@ def _around_stack_channel_x(f: _InterFacts, src_sec: Section) -> float:
     the :func:`stack_detour_side` of *src_sec*, the feeder's section.
     """
     assert f.src_col is not None
-    if f.ctx.stack_diverted_branches.get(f.edge.source) == f.edge:
-        record = _approach_record(f.graph, f.edge)
-        assert record is not None and record.rule is SideRule.STACK_DETOUR
-        side = record.side * right_normal_axis_sign(
-            port_travel(f.graph.ports[f.edge.target])
-        )
+    if f.is_stack_diverted_branch:
+        # "below" is the screen-positive lateral side: +x at a TOP/BOTTOM entry.
+        side = 1 if _recorded_side(f.graph, f.edge) == "below" else -1
     else:
         side = stack_detour_side(f.graph, src_sec, f.ctx.positive_fan)
     step = f.ctx.curve_radius + f.ctx.offset_step
