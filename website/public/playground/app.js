@@ -1011,7 +1011,7 @@ function selectionCommands() {
   const sectionNames = new Map(sectionBlocks().map((b) => [b.id, b.name]));
   const stationLabels = new Map();
   for (const line of docLines()) {
-    const decl = !HAS_ARROW.test(line) && splitStationDecl(line);
+    const decl = splitStationDecl(line);
     if (decl && !stationLabels.has(decl.id))
       stationLabels.set(decl.id, decl.label.trim());
   }
@@ -1625,37 +1625,62 @@ function findSectionBlock(id) {
   return sectionBlocks().find((b) => b.id === id) || null;
 }
 
-function findStationDecl(id) {
-  const lines = docLines();
-  for (let n = 0; n < lines.length; n++) {
-    if (HAS_ARROW.test(lines[n])) continue;
-    const m = lines[n].match(DECL_RE);
-    if (m && m[1] === id) return n;
-  }
-  return -1;
-}
+const STATION_DECL_RE = new RegExp(
+  "^(\\s*(" + ID_PART + ")\\s*)([[({].*[\\])}])(\\s*)$",
+);
+// Delimiters two characters wide, as the parser reads them.
+const TWO_CHAR_OPENS = ["([", "[[", "(("];
+// A label never holds these: they end the node and start an edge.
+const EDGE_TOKEN = /-->|---|==>/;
 
-const STATION_OPEN_RE = /^(\s*([A-Za-z0-9_]+)\s*)([[({]+)(.*)$/;
-
-// `id[label]` split around its label. The closing run is as long as the
-// opening one, so a label may itself end in a bracket: `id[Align (STAR)]`.
+// `id[label]` split around its label, or null for any other line (an edge
+// line included).
 function splitStationDecl(line) {
-  const m = line.match(STATION_OPEN_RE);
+  const m = line.match(STATION_DECL_RE);
   if (!m) return null;
-  const close = m[4].match(new RegExp(`^(.*)([\\])}]{${m[3].length}})(\\s*)$`));
-  if (!close) return null;
+  const width = TWO_CHAR_OPENS.includes(m[3].slice(0, 2)) ? 2 : 1;
+  const label = m[3].slice(width, -width);
+  if (label.length === 0 || EDGE_TOKEN.test(label)) return null;
   return {
     head: m[1],
     id: m[2],
-    open: m[3],
-    label: close[1],
-    close: close[2],
-    tail: close[3],
+    open: m[3].slice(0, width),
+    label,
+    close: m[3].slice(-width),
+    tail: m[4],
   };
 }
 
+// The id a line declares on its own (`id` or `id[label]`), or null.
+function standaloneDeclId(line) {
+  const decl = splitStationDecl(line);
+  if (decl) return decl.id;
+  return HAS_ARROW.test(line) ? null : (line.match(DECL_RE)?.[1] ?? null);
+}
+
+function findStationDecl(id) {
+  return docLines().findIndex((line) => standaloneDeclId(line) === id);
+}
+
+// The line that gives station `id` its label, as the parser reads them: the
+// last declaration that carries a shape. A station labelled inside an edge
+// line has no line of its own to edit, and a bare declaration labels nothing.
+function editableStationDecl(id) {
+  const inline = new RegExp(
+    "(?:^|[^A-Za-z0-9_])" + escapeRe(id) + "\\s*" + SHAPE,
+  );
+  let site = -1;
+  docLines().forEach((line, n) => {
+    const decl = splitStationDecl(line);
+    if (decl) {
+      if (decl.id === id) site = n;
+    } else if (HAS_ARROW.test(line) && inline.test(line)) site = -2;
+  });
+  return site === -1 ? findStationDecl(id) : site;
+}
+
 function stationLabel(id) {
-  const n = findStationDecl(id);
+  const n = editableStationDecl(id);
   if (n < 0) return id;
   const decl = splitStationDecl(editor.getLine(n));
   return decl ? decl.label.trim() : id;
@@ -1876,9 +1901,13 @@ const reassignEdgeLine = asOneEdit(function reassignEdgeLine(lineNo, newLine) {
   doRender();
 });
 
-const renameStation = asOneEdit(function renameStation(id, label) {
-  const n = findStationDecl(id);
+// Edge tokens would turn a label into an edge, so they become their symbols.
+const EDGE_SYMBOLS = { "-->": "→", "==>": "⇒", "---": "—" };
+
+const renameStation = asOneEdit(function renameStation(id, text) {
+  const n = editableStationDecl(id);
   if (n < 0) return false;
+  const label = text.replace(/-->|==>|---/g, (token) => EDGE_SYMBOLS[token]);
   const line = editor.getLine(n);
   const shaped = splitStationDecl(line);
   replaceLine(
@@ -1891,10 +1920,10 @@ const renameStation = asOneEdit(function renameStation(id, label) {
   return true;
 });
 
-const renameTitle = asOneEdit(function renameTitle(title) {
+function renameTitle(title) {
   setDirective("title", title);
   doRender();
-});
+}
 
 const renameSection = asOneEdit(function renameSection(id, name) {
   const b = findSectionBlock(id);
@@ -2701,7 +2730,7 @@ function renderEdgeProps(body, sel) {
 
 function renderStationProps(body, id) {
   body.append(idRow("id: " + id));
-  if (findStationDecl(id) >= 0) {
+  if (editableStationDecl(id) >= 0) {
     body.append(
       propRow(
         "Label",
@@ -2879,9 +2908,11 @@ function currentGrid(id) {
     : null;
 }
 
-const renameLine = asOneEdit(function renameLine(lineId, name) {
+const renameLine = asOneEdit(function renameLine(lineId, text) {
   const def = lineDef(lineId);
-  if (!def) return;
+  // A pipe would split the declaration's fields.
+  const name = text.replaceAll("|", " ").trim();
+  if (!def || !name) return;
   replaceLine(
     def.line,
     editor
@@ -2938,8 +2969,7 @@ function textSourceAt(x, y) {
     if (!text) continue;
     const station = text.getAttribute("data-station-id");
     if (station) {
-      // A station declared inside an edge line has no line of its own to edit.
-      if (findStationDecl(station) < 0) continue;
+      if (editableStationDecl(station) < 0) continue;
       return {
         text,
         value: stationLabel(station),
@@ -2956,23 +2986,16 @@ function textSourceAt(x, y) {
         commit: (v) => renameSection(section, v),
       };
     if (text.classList.contains("nf-metro-legend-text")) {
-      const name = text.textContent.trim();
-      const entries = [...text.ownerSVGElement.querySelectorAll("text")].filter(
-        (t) =>
-          t.classList.contains("nf-metro-legend-text") &&
-          t.textContent.trim() === name,
+      // Legend text carries no line id, so only a display name that one line
+      // owns is editable here.
+      const owners = parseLineDefs().filter(
+        (d) => d.name === text.textContent.trim(),
       );
-      const def = parseLineDefs().filter((d) => d.name === name)[
-        entries.indexOf(text)
-      ];
-      if (def)
+      if (owners.length === 1)
         return {
           text,
-          value: def.name,
-          commit: (v) => {
-            const next = v.replaceAll("|", " ").trim();
-            if (next) renameLine(def.id, next);
-          },
+          value: owners[0].name,
+          commit: (v) => renameLine(owners[0].id, v),
         };
     }
     if (text.classList.contains("nf-metro-title"))

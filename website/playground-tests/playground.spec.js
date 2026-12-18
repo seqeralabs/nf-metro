@@ -1250,12 +1250,31 @@ test("on-map text edits survive awkward sources", async () => {
   await edit("|");
   expect(await getValue()).toContain("%%metro line: a | A | #f00");
 
-  // Two lines with one display name: the second legend entry edits the second.
+  // Two lines sharing a display name are ambiguous in the legend: no editor.
   await loadFreeMap(FREE_MAP.replace("| B |", "| A |"));
   await dbl(legend, 1);
-  await edit("Second");
-  expect(await getValue()).toContain("%%metro line: a | A | #f00");
-  expect(await getValue()).toContain("%%metro line: b | Second | #0af");
+  await expect(page.locator(".inline-text-edit")).toHaveCount(0);
+
+  // The last declaration that carries a shape is the one that labels the
+  // station, so that is the line edited.
+  await loadFreeMap(
+    FREE_MAP.replace("    n1[N1]\n", "    n1[First]\n    n1[Second]\n"),
+  );
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveValue("Second");
+  await edit("Renamed");
+  expect(await getValue()).toContain("n1[First]");
+  expect(await getValue()).toContain("n1[Renamed]");
+
+  // A label may start with a bracket or hold a double dash, and an arrow
+  // typed into one is spelled as its symbol.
+  await loadFreeMap(FREE_MAP.replace("n1[N1]", "n1[(opt) QC -- trim]"));
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveValue(
+    "(opt) QC -- trim",
+  );
+  await edit("BAM --> CRAM");
+  expect(await getValue()).toContain("n1[BAM → CRAM]");
 });
 
 test("each free-edit op moves the drawn geometry without touching the source", async () => {
