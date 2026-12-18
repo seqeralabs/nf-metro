@@ -738,16 +738,17 @@ def test_each_corridor_blocker_lies_wholly_on_the_side_it_bounds(path: Path) -> 
 def test_one_translation_settles_every_claim_on_its_boundary() -> None:
     """Two corridors starved at one boundary are one widening, not two.
 
-    ``convergent_offrow_exit_climb`` puts a topology-span claim and an
-    observed-run claim in row gap 0/1, short by 2px and by 6px, and one
-    translation of row 1 onward -- sized to the deeper of the two -- satisfies
-    both.
+    ``convergent_offrow_exit_climb`` puts two bypass bands in row gap 0/1.  The
+    band over columns 0-2 passes under ``preprocessing``, whose box, with its
+    label room, ends at 259.8 and leaves 72.2px of the 78px the band needs; the
+    band over columns 1-5 has 76px of the 82px it needs.  One translation of
+    row 1 onward, sized to the deeper shortfall (6px), satisfies both.
     """
     path = TOPOLOGIES / "convergent_offrow_exit_climb.mmd"
     graph, plan = _observe(path)
     starved = _capacity_deficits(plan)
     assert len(starved) == 2
-    assert set(starved.values()) == {-2.0, -6.0}
+    assert sorted(starved.values()) == pytest.approx([-6.0, -5.8])
 
     settlement = settle_route_envelopes(graph, plan)
     (translation,) = settlement.translations
@@ -2067,20 +2068,18 @@ def _row_boundary_clearance(graph, boundary: int) -> float:
 @pytest.mark.parametrize(
     "path", WRAP_GROWN_CLEARANCE_CORPUS, ids=lambda item: item.name
 )
-def test_a_boundary_owing_clearance_with_no_corridor_is_still_settled(
-    path: Path,
-) -> None:
-    """The demand a reservation ledger cannot state, and settlement pays anyway.
+def test_a_wrapped_label_is_paid_for_at_placement(path: Path) -> None:
+    """The room a wrapped label takes above row boundary 1 is the box's from
+    placement, so the boundary owes the render nothing.
 
-    Each fixture wraps a station label at render, which grows the box above row
-    boundary 1 downward and leaves the row below it inside the gap that boundary
-    is declared.  No route crosses the boundary, so the ledger holds no row-gap
-    reservation at all and a sweep driven by reservations alone never visits it.
-    The clearance demand is what puts the boundary in the sweep, and it is only
-    measurable at the render boundary because the growth is the wrapped text's.
+    Each fixture wraps a station label in the box above row boundary 1, and no
+    route crosses that boundary, so the ledger holds no row-gap reservation
+    there.  Placement sizes the box for the wrapped label, so at layout end the
+    boundary already clears 82px with no clearance demand, and the render
+    makes no settlement move for it.
 
-    The wrap itself is asserted: without it the box never grows, the boundary
-    owes nothing, and every assertion below would hold vacuously.
+    The wrap itself is asserted: without it the box never needs the room and
+    every assertion below would hold vacuously.
     """
     observed = _rendered_plan(path)
     stations = observed.plan.graph.stations
@@ -2088,7 +2087,13 @@ def test_a_boundary_owing_clearance_with_no_corridor_is_still_settled(
         place
         for place in observed.plan.labels
         if "\n" in place.text and "\n" not in stations[place.station_id].label
-    ], "no label wrapped at render, so no growth for the boundary to owe"
+    ], "no label wrapped, so the box never needed room for one"
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        laid = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    assert measure_row_gap_clearance(laid, SECTION_Y_GAP) == ()
+    assert _row_boundary_clearance(laid, 1) == pytest.approx(82.0)
 
     route_plan = observed.route_plan
     assert [
@@ -2096,19 +2101,11 @@ def test_a_boundary_owing_clearance_with_no_corridor_is_still_settled(
         for item in route_plan.reservations
         if isinstance(item.region, RowGapRegion)
     ] == []
-
-    moves = [
+    assert [
         item
         for item in route_plan.diagnostics
         if item.code == "envelope-settlement-translation"
-    ]
-    assert len(moves) == 1
-    assert "row boundary 1 widened by" in moves[0].message
-    assert "clearance row boundary 1 owes" in moves[0].message
-
-    settled, _plan = _settled(path)
-    assert measure_row_gap_clearance(settled, SECTION_Y_GAP) == ()
-    assert _row_boundary_clearance(settled, 1) >= SECTION_Y_GAP - 0.01
+    ] == []
 
 
 def test_the_clearance_demand_states_what_a_grown_box_ate() -> None:
