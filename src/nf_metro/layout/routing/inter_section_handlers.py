@@ -454,8 +454,7 @@ class _InterFacts:
         (:attr:`_RoutingCtx.stack_diverted_branches`).
         """
         if self.is_tb_bottom_exit:
-            # No trunk overlay here: a convergence sink's feeder diverts even
-            # past stacked branches carrying its line (convergence_sink_fold).
+            # A plain exit has no fork, so no stacked section lies on its path.
             return column_stack_obstructs(
                 self.graph, self.src_col, self.src_row, self.tgt_row
             )

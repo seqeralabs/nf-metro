@@ -10,7 +10,7 @@ so section placement, the lane plan and routing all read one decision.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING
 
 from nf_metro.layout.geometry import (
@@ -44,32 +44,22 @@ def column_stack_obstructs(
     col: int | None,
     src_row: int | None,
     tgt_row: int | None,
-    overlaid_line: str | None = None,
+    on_path: Collection[str] = (),
 ) -> bool:
     """Whether a run down grid column *col* between two rows would plough a
     section stacked in a row between them.
 
-    With *overlaid_line*, a section that runs that line down its own vertical
-    (TB/BT) trunk does not count: the run overlays that trunk as one
-    continuous stroke.
+    A vertical-flow (TB/BT) section in *on_path*, one the run's own line
+    already travels down the column through, does not count: the run overlays
+    that section's trunk as one continuous stroke.
     """
     if col is None or src_row is None or tgt_row is None or abs(tgt_row - src_row) <= 1:
         return False
     lo, hi = sorted((src_row, tgt_row))
-    between = [
-        section
+    return any(
+        section.id not in on_path or not lanes_run_along_x(section.direction)
         for section in graph.sections.values()
         if section.bbox_w > 0 and section.grid_col == col and lo < section.grid_row < hi
-    ]
-    return any(
-        overlaid_line is None
-        or not lanes_run_along_x(section.direction)
-        or not any(
-            overlaid_line in graph.station_lines(sid)
-            for sid, station in graph.stations.items()
-            if station.section_id == section.id
-        )
-        for section in between
     )
 
 
@@ -135,9 +125,12 @@ def _stack_diverted_branch(
     graph: MetroGraph, junction_id: str, src_sec: Section
 ) -> Edge | None:
     """The one branch off *junction_id* that diverts, or ``None`` when none or
-    several do, or any branch leaves the column or misses a facing entry."""
+    several do, or any branch leaves the column or misses a facing entry.
+
+    A section a sibling branch of the same line enters lies on that line's own
+    path down the column, so a branch passing it overlays its trunk."""
     facing = flow_entry_side(src_sec.direction)
-    diverted: list[Edge] = []
+    branches: list[tuple[Edge, Section]] = []
     for edge in graph.edges_from(junction_id):
         port = graph.ports.get(edge.target)
         tgt_sec = graph.sections.get(port.section_id) if port else None
@@ -148,8 +141,18 @@ def _stack_diverted_branch(
             or not sections_share_a_column(src_sec, tgt_sec)
         ):
             return None
+        branches.append((edge, tgt_sec))
+    diverted = [
+        edge
+        for edge, tgt_sec in branches
         if column_stack_obstructs(
-            graph, src_sec.grid_col, src_sec.grid_row, tgt_sec.grid_row, edge.line_id
-        ):
-            diverted.append(edge)
+            graph,
+            src_sec.grid_col,
+            src_sec.grid_row,
+            tgt_sec.grid_row,
+            on_path={
+                sec.id for other, sec in branches if other.line_id == edge.line_id
+            },
+        )
+    ]
     return diverted[0] if len(diverted) == 1 else None
