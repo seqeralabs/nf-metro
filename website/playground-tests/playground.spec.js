@@ -1315,6 +1315,7 @@ test("on-map text edits survive awkward sources", async () => {
   );
   await edit("BAM --> CRAM");
   expect(await getValue()).toContain("n1[BAM → CRAM]");
+  await page.evaluate(() => window.__nfMetro.setMode("select"));
 });
 
 test("each free-edit op moves the drawn geometry without touching the source", async () => {

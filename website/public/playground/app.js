@@ -3010,61 +3010,100 @@ function textSourceAt(x, y) {
   return null;
 }
 
+// Grows a textarea to its content, whatever its box-sizing.
+function fitTextArea(input) {
+  input.style.height = "auto";
+  const css = getComputedStyle(input);
+  const extra =
+    css.boxSizing === "border-box"
+      ? input.offsetHeight - input.clientHeight
+      : -(parseFloat(css.paddingTop) + parseFloat(css.paddingBottom));
+  input.style.height = `${input.scrollHeight + extra}px`;
+}
+
+// A textarea laid over drawn text. `onInput(value)` sees each edit and
+// `onClose(save, value)` runs once when it closes: Escape closes with save
+// false, any other way out (blur, a click elsewhere, the commit key) with true.
+// Free edit's canvas cancels pointerdown, so focus never leaves the input and
+// blur alone would not fire on a click elsewhere.
+function openTextEditor({
+  className,
+  host,
+  value,
+  style,
+  commitsOn,
+  onInput,
+  onClose,
+}) {
+  const input = document.createElement("textarea");
+  input.className = className;
+  input.value = value;
+  Object.assign(input.style, style);
+  host.append(input);
+  let closed = false;
+  const close = (save) => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("pointerdown", outside, true);
+    input.remove();
+    onClose(save, input.value);
+  };
+  const outside = (ev) => ev.target !== input && close(true);
+  document.addEventListener("pointerdown", outside, true);
+  input.addEventListener("input", () => {
+    fitTextArea(input);
+    onInput?.(input.value);
+  });
+  input.addEventListener("keydown", (k) => {
+    if (k.isComposing) return;
+    if (commitsOn(k)) {
+      k.preventDefault();
+      close(true);
+    } else if (k.key === "Escape") {
+      k.preventDefault();
+      k.stopPropagation();
+      close(false);
+    }
+  });
+  input.addEventListener("blur", () => close(true));
+  fitTextArea(input);
+  input.focus();
+  input.select();
+  return input;
+}
+
 function onPreviewDblClick(e) {
   if (editMode !== "select" && editMode !== "free-edit") return;
   const found = textSourceAt(e.clientX, e.clientY);
   if (!found) return;
   e.preventDefault();
   window.getSelection()?.removeAllRanges();
-  const { text, value, commit, multiline = false } = found;
+  const { text, value, commit, multiline } = found;
   const box = text.getBoundingClientRect();
   const fontSize =
     parseFloat(text.getAttribute("font-size") || 13) *
     (text.getScreenCTM()?.a || 1);
+  const font = getComputedStyle(text);
   // Only station labels take line breaks, spelled as a literal `\n` in the
   // source; every other text is one line.
-  const input = document.createElement("textarea");
-  input.className = "inline-text-edit";
-  input.value = multiline ? value.replaceAll("\\n", "\n") : value;
-  const fit = () => (input.rows = input.value.split("\n").length);
-  fit();
-  const font = getComputedStyle(text);
-  Object.assign(input.style, {
-    left: `${box.left}px`,
-    top: `${box.top}px`,
-    width: `${Math.max(box.width + 24, 120)}px`,
-    fontSize: `${Math.max(fontSize, 12)}px`,
-    fontFamily: font.fontFamily,
-    fontWeight: font.fontWeight,
+  openTextEditor({
+    className: "inline-text-edit",
+    host: el("preview").closest(".nfm-playground"),
+    value: multiline ? value.replaceAll("\\n", "\n") : value,
+    style: {
+      left: `${box.left}px`,
+      top: `${box.top}px`,
+      width: `${Math.max(box.width + 24, 120)}px`,
+      fontSize: `${Math.max(fontSize, 12)}px`,
+      fontFamily: font.fontFamily,
+      fontWeight: font.fontWeight,
+    },
+    commitsOn: (k) => k.key === "Enter" && (!k.shiftKey || !multiline),
+    onClose: (save, typed) => {
+      const next = typed.trim().replaceAll("\n", multiline ? "\\n" : " ");
+      if (save && next && next !== value) commit(next);
+    },
   });
-  el("preview").closest(".nfm-playground").append(input);
-  input.focus();
-  input.select();
-  let done = false;
-  const finish = (save) => {
-    if (done) return;
-    done = true;
-    document.removeEventListener("pointerdown", outside, true);
-    const next = input.value.trim().replaceAll("\n", multiline ? "\\n" : " ");
-    input.remove();
-    if (save && next && next !== value) commit(next);
-  };
-  // Free edit's canvas cancels pointerdown, so focus never leaves the input
-  // and blur alone would not fire on a click elsewhere.
-  const outside = (ev) => ev.target !== input && finish(true);
-  document.addEventListener("pointerdown", outside, true);
-  input.addEventListener("input", fit);
-  input.addEventListener("keydown", (k) => {
-    if (k.isComposing) return;
-    if (k.key === "Enter" && (!k.shiftKey || !multiline)) {
-      k.preventDefault();
-      finish(true);
-    } else if (k.key === "Escape") {
-      k.preventDefault();
-      finish(false);
-    }
-  });
-  input.addEventListener("blur", () => finish(true));
 }
 
 // Escape steps back one level: the line picker, then the selection, then the
