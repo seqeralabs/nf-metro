@@ -459,8 +459,9 @@ the side where its anchor is the outermost of them.
     back, so its diagonals get the room a branch would.  A helper with no
     slots (`lane_changing_helpers`), seated on its lane anchor's own lane,
     leaves no lane, so it gets none.
-  - Stage 1.1 TB/BT label room (`_adjust_tb_labels`): the loop's lane counts in
-    the lane-axis extent the side labels clear.
+  - Stage 1.1 TB/BT label room (`record_beside_label_sides`,
+    `_reserve_beside_label_room`): a side label takes the side away from the
+    loop that skirts its station, and its room clears the loop's lane.
   - Stage 3.1 port anchoring (`_find_connected_internal_coord`) skips an edge
     that reaches its port through a loop; Stage 3.1's fan-in test
     (`_find_downstream_bundle_y`), the Stage 4.4 exit snap and the Stage 4.8

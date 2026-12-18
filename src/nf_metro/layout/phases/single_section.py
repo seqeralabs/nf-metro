@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Iterable
+from collections.abc import Collection
 
 from nf_metro.layout.bypass_requests import (
     beside_label_side,
@@ -13,9 +13,7 @@ from nf_metro.layout.bypass_requests import (
     margin_loop_view,
     record_beside_label_sides,
     resolve_section_bypass_requests,
-    seat_position,
     skirted_stations,
-    unseated_margin_loops,
 )
 from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
@@ -28,11 +26,9 @@ from nf_metro.layout.constants import (
     ICON_INTER_GAP,
     LABEL_BBOX_MARGIN,
     LABEL_MARGIN,
-    LABEL_PAD,
     LINE_GAP,
     MIN_STRAIGHT_PORT,
     SAME_COORD_TOLERANCE,
-    TB_LINE_Y_OFFSET,
     TERMINUS_ICON_GAP,
     TERMINUS_ICON_ROOM,
     TERMINUS_ICON_ROOM_V,
@@ -628,14 +624,6 @@ def _layout_single_section(
     section.bbox_h = bbox_bot - bbox_top
 
     # Apply direction-specific bbox adjustments
-    _adjust_tb_labels(
-        sub,
-        section,
-        [
-            seat_position(graph, seat, sub.stations)[0]
-            for seat in unseated_margin_loops(graph, section.id)
-        ],
-    )
     record_beside_label_sides(graph, section.id, sub.stations)
     _reserve_beside_label_room(sub, section, graph)
     _adjust_tb_entry_shifts(section, sub, graph, y_spacing)
@@ -1035,35 +1023,6 @@ def _enforce_min_extent(
         shift = (axis.step - inner) / 2
         for station in sub.stations.values():
             axis.set(station, axis.get(station) + shift)
-
-
-def _adjust_tb_labels(
-    sub: MetroGraph, section: Section, loop_xs: Iterable[float] = ()
-) -> None:
-    """Vertical-flow sections: expand bbox and shift stations along the lane
-    axis so side-placed labels fit.
-
-    A vertical flow (TB/BT) stacks its lines along X and places labels beside
-    the pill (extending leftward, ``text_anchor=end``), so the lane-axis (X)
-    extent must be reserved.  Horizontal flows place labels above/below and
-    reserve no extra X here.  *loop_xs* are the lanes of bypass loops that
-    are no stations yet; labels clear them like any lane.
-    """
-    if lanes_run_along_y(section.direction):
-        return
-
-    xs = [s.x for s in sub.stations.values()] + list(loop_xs)
-    max_label_extent = 0.0
-    for sid, s in sub.stations.items():
-        if s.label.strip():
-            n_lines = len(sub.station_lines(sid))
-            offset_span = (n_lines - 1) * TB_LINE_Y_OFFSET
-            extent = offset_span / 2 + 11 + label_text_width(s.label)
-            max_label_extent = max(max_label_extent, extent)
-    need_left = max_label_extent + LABEL_PAD
-    have_left = min(xs) - section.bbox_x
-    if need_left > have_left:
-        _widen_section_at(sub, section, -math.inf, need_left - have_left)
 
 
 def _reserve_beside_label_room(
