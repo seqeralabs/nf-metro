@@ -30,7 +30,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import CONTENT_PLACEMENT_PHASES, INHERITED_LANE_REACH_ABORT
+from conftest import (
+    CONTENT_PLACEMENT_PHASES,
+    INHERITED_LANE_REACH_ABORT,
+    PROBE_LAYOUT_ABORTS,
+)
 from corpus_sweep import (
     corpus_check,
     corpus_legacy_fixture_layout,
@@ -1474,6 +1478,17 @@ def test_seed_72_carrier_seat_owns_the_exit_without_moving_consumer_entry():
     "fixture",
     (
         "hash_seed_determinism/seed_15.mmd",
+        pytest.param(
+            "hash_seed_determinism/seed_41.mmd",
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=PROBE_LAYOUT_ABORTS[
+                    "tests/fixtures/hash_seed_determinism/seed_41.mmd"
+                ][0],
+                reason="the layout's label probe routes this map and raises its "
+                "registered abort (PROBE_LAYOUT_ABORTS)",
+            ),
+        ),
         "hash_seed_determinism/seed_72.mmd",
         "hash_seed_determinism/seed_77.mmd",
     ),
