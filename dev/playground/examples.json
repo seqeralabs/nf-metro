@@ -1438,6 +1438,10 @@
       {
         "name": "07_track_gap",
         "mmd": "%%metro title: Track Gap = 0 (touching)\n%%metro track_gap: 0\n%%metro line: dna | DNA\n%%metro line: rna | RNA\n%%metro line: pro | Protein\n\ngraph LR\n    qc[QC]\n    trim[Trimming]\n    align[Alignment]\n    dedup[Dedup]\n    call[Variant Calling]\n    quant[Quantification]\n    express[Expression]\n    prot[Protein ID]\n    report[Report]\n\n    qc -->|dna| trim\n    qc -->|rna| trim\n    qc -->|pro| trim\n    trim -->|dna| align\n    trim -->|rna| align\n    trim -->|pro| align\n    align -->|dna| dedup\n    align -->|rna| dedup\n    align -->|pro| dedup\n    dedup -->|dna| call\n    dedup -->|rna| quant\n    dedup -->|pro| prot\n    call -->|dna| report\n    quant -->|rna| express\n    express -->|rna| report\n    prot -->|pro| report\n"
+      },
+      {
+        "name": "09_canvas_text",
+        "mmd": "%%metro title: Annotated Pipeline\n%%metro line: main | Main\n%%metro line: qc | Quality Control\n%%metro text: trim_note | 40,250,220 size=13 italic | Adapters are trimmed before alignment, so short reads never reach the aligner.\n%%metro text: qc_note | 495,255,150 bold align=center color=#c0392b,#ff8a80 | Every QC report\\nends in MultiQC\n\ngraph LR\n    subgraph preprocessing [Pre-processing]\n        input[Input]\n        trim[Trimming]\n        fastqc[FastQC]\n        input -->|main,qc| trim\n        trim -->|main,qc| fastqc\n    end\n\n    subgraph analysis [Analysis]\n        align[Alignment]\n        quant[Quantification]\n        align -->|main| quant\n    end\n\n    subgraph reporting [Reporting]\n        multiqc[MultiQC]\n        report[Report]\n        multiqc -->|qc| report\n    end\n\n    fastqc -->|main| align\n    fastqc -->|qc| multiqc\n"
       }
     ]
   },
