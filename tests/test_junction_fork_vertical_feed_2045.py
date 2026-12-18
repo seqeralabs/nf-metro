@@ -212,6 +212,20 @@ def test_one_branch_diverts_round_the_stack(name: str) -> None:
     assert junction.id in _stack_diversions(graph)
 
 
+def test_branch_past_a_section_its_sibling_enters_diverts() -> None:
+    """The far branch detours round the stacked section even where a sibling
+    of the same line enters it, rather than running down that section's own
+    trunk, which would hide the fork."""
+    graph, _offsets, _routes, polylines = _laid_out(FORK_THROUGH_FANNING_SECTION)
+    junction, _port = _fork(graph)
+    diverted = _stack_diversions(graph).get(junction.id)
+    assert diverted is not None
+    assert (diverted.line_id, diverted.target) == ("l1", "t__entry_top")
+    (detour,) = [points for route, points in polylines if route.edge == diverted]
+    trunk = graph.sections["s"]
+    assert any(x < trunk.bbox_x or x > trunk.bbox_x + trunk.bbox_w for x, _y in detour)
+
+
 TWO_LINE_STACKED_FORKS = tuple(name for name in STACKED_FORKS if "two_lines" in name)
 
 
