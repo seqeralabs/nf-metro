@@ -3010,3 +3010,59 @@ test("text size is capped, a rejected option is not carried, a blank position is
   await x.blur();
   await expect(x).toHaveValue("21");
 });
+
+test("an on-map rename in free edit undoes and redoes, unless the source changed since", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  await page
+    .locator('#preview text.nf-metro-station-label[data-station-id="n1"]')
+    .dblclick();
+  await page.locator(".inline-text-edit").fill("Renamed");
+  await page.keyboard.press("Enter");
+  await expect.poll(getValue).toContain("n1[Renamed]");
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(getValue).toContain("n1[N1]");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(getValue).toContain("n1[Renamed]");
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(getValue).toContain("n1[N1]");
+  await page.evaluate(() =>
+    window.__nfMetro.setValue(window.__nfMetro.getValue() + "\n"),
+  );
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(getValue).toContain("n1[N1]");
+  await page.evaluate(() => window.__nfMetro.setMode("select"));
+});
+
+test("lines the parser drops declare nothing; the palette shows an inline label", async () => {
+  await loadFreeMap();
+  await page.evaluate(
+    (m) => window.__nfMetro.setValue(m),
+    FREE_MAP.replace(
+      "    n1 -->|a,b| n2\n",
+      "    n1 -->|a,b| n2\n    n1 -->|a| n3[Dropped] -->|a| n2\n    n1-1 -->|a| n2[Dropped]\n    n1 -->|a| n5[T [x]]\n    n1 -.->|a| n2[Dropped]\n",
+    ).replace("    n4[N4]\n", "    n4[N4]\n    n3 -->|a| n4[Late]\n"),
+  );
+  await renderIdle();
+  await page.locator("#preview text.nf-metro-station-label").first().waitFor();
+  await page.keyboard.press("Control+k");
+  await page.locator("#command-search").fill("Late");
+  await expect(page.locator(".command-item")).toContainText(["Late (n4)"]);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await page.locator("#command-search").fill("T [x]");
+  await expect(page.locator(".command-item")).toContainText(["T [x] (n5)"]);
+  await page.keyboard.press("Escape");
+  await page
+    .locator('#preview text.nf-metro-station-label[data-station-id="n3"]')
+    .dblclick();
+  await expect(page.locator(".inline-text-edit")).toHaveValue("N3");
+  await page.keyboard.press("Escape");
+  await page
+    .locator('#preview text.nf-metro-station-label[data-station-id="n2"]')
+    .dblclick();
+  await expect(page.locator(".inline-text-edit")).toHaveValue("N2");
+  await page.keyboard.press("Escape");
+});
