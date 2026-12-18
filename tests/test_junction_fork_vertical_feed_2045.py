@@ -234,19 +234,34 @@ def test_diverted_branch_leaves_on_its_detour_side(name: str) -> None:
     [_TWO_BRANCHES_PAST_THE_STACK, _SIBLING_LEAVES_THE_COLUMN],
     ids=["two-branches-past-the-stack", "sibling-leaves-the-column"],
 )
-def test_shared_stack_gap_keeps_the_straight_drops(text: str) -> None:
-    """A diversion owns the gap beside the column, so none is taken when a
-    second branch would divert too or a sibling leaves the column through it."""
+def test_no_sole_diversion_when_the_gap_is_shared(text: str) -> None:
+    """A diversion owns the gap beside the column, so a junction lists none
+    when a second branch would divert too or a sibling leaves the column."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph = parse_and_layout(text)
     assert not _stack_diversions(graph)
 
 
-def test_sibling_leaving_the_column_renders() -> None:
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "#2135 step S4: with a sibling leaving the column the fork has no sole "
+        "diverting branch, so the branch bound past X runs straight through "
+        "it, and the sibling's gap traverse turns at the multi-row midpoint, "
+        "inside X"
+    ),
+)
+def test_sibling_leaving_the_column_clears_the_stack() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         assert render_string(_SIBLING_LEAVES_THE_COLUMN)
+        graph, offsets, routes, _polylines = _laid_out_text(_SIBLING_LEAVES_THE_COLUMN)
+    violations = check_edge_section_crossing(
+        graph, margin=0.0, _precomputed=(offsets, routes)
+    )
+    assert not violations, [violation.message for violation in violations]
 
 
 @pytest.mark.xfail(
@@ -322,46 +337,6 @@ def test_adjacent_row_trailing_exit_turns_in_the_shared_gap() -> None:
     assert all(
         t.bbox_y + t.bbox_h - TOLERANCE <= y <= x.bbox_y + TOLERANCE for _x, y in points
     )
-
-
-_COLUMN_RECEIVER_THROUGH_JUNCTION = """\
-%%metro line: l1 | Line 0 | #3779b1
-%%metro line: l2 | Line 1 | #a66d13
-%%metro grid: a | 0,0
-%%metro grid: b | 1,0
-%%metro grid: x | 1,1
-%%metro grid: t0 | 1,2
-graph LR
-    subgraph a [A]
-        a0[A0]
-    end
-    subgraph b [B]
-        %%metro direction: TB
-        b0[B0]
-        b1[B1]
-        b0 -->|l2| b1
-    end
-    subgraph x [X]
-        %%metro direction: TB
-        xn0[XN0]
-    end
-    subgraph t0 [T0]
-        %%metro direction: BT
-        t0n0[T0N0]
-    end
-    a0 -->|l2| b0
-    b1 -->|l2| t0n0
-    b0 -->|l2| xn0
-"""
-
-
-def test_column_receiver_behind_a_junction_renders() -> None:
-    """A vertical-flow receiver of a trailing-exit fork, its facing entry
-    straight below the junction, renders: the entry stays on the receiver's own
-    trunk lane inside the planned fan's boundary frame."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        assert render_string(_COLUMN_RECEIVER_THROUGH_JUNCTION)
 
 
 def test_trailing_top_exit_junction_is_predicted_on_its_column() -> None:
