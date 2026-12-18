@@ -1085,8 +1085,9 @@ gallery:
       "A TB section's BOTTOM exit forks to two stacked TB sections in different
       rows, the lower also fed by the upper (a diamond). The fork junction's leg into the nearer
       TOP entry drops straight in its column rather than jogging sideways and reversing at the
-      boundary, and the leg continuing to the far section rides the intervening section's own
-      trunk for the shared line as one stroke (issue #1058)."
+      boundary, and the leg continuing to the far section detours round the intervening
+      section through the gap beside the column rather than hiding the fork on that section's
+      trunk (issues #1058, #2045)."
   - id: tb_bottom_exit_bundle_jog
     source_dir: examples/topologies
     category: TB / BT Sections
@@ -1276,7 +1277,8 @@ gallery:
       "A TB section's bottom exit forks two lines at a junction: both enter the
       section below, which fans them apart, and one also runs on to the section
       after it. That line detours round the fanning section rather than down
-      its trunk, and each line leaves the fork on the lane its feeder holds, so
+      its trunk, on the side of the bundle it stands on so it crosses no line at
+      the fork, and each line leaves the fork on the lane its feeder holds, so
       the fan starts at the entry with no step at the junction (issue #2045)."
   - id: shared_cell_fork_trunk_align
     source_dir: examples/topologies
