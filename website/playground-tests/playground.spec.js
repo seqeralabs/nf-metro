@@ -1291,6 +1291,19 @@ test("on-map text edits survive awkward sources", async () => {
   await edit("X");
   expect(await getValue()).toContain("n1[X]");
 
+  // A one-line label opens a one-line box; a malformed declaration is not
+  // offered for editing.
+  await loadFreeMap();
+  await dbl(station("n1"));
+  const height = await page
+    .locator(".inline-text-edit")
+    .evaluate((e) => e.getBoundingClientRect().height);
+  expect(height).toBeLessThan(40);
+  await page.keyboard.press("Escape");
+  await loadFreeMap(FREE_MAP.replace("n1[N1]", "n1[[N1]"));
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveCount(0);
+
   // A commented-out edge declares nothing, and a line the parser drops is
   // not offered for editing.
   await loadFreeMap(
@@ -1315,6 +1328,7 @@ test("on-map text edits survive awkward sources", async () => {
   );
   await edit("BAM --> CRAM");
   expect(await getValue()).toContain("n1[BAM → CRAM]");
+  await page.keyboard.press("Escape");
   await page.evaluate(() => window.__nfMetro.setMode("select"));
 });
 

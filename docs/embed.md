@@ -42,7 +42,7 @@ The driver consumes these attributes, and they are the stable addresses for CSS-
 | `data-section-id`    | Section box and associated label `<g>`                             | The section's stable id (matches `region.id` in the manifest).                                                                          |
 | `data-section-name`  | Station marker elements within a section                           | Human-readable section name (HTML-escaped).                                                                                             |
 | `data-section-lines` | Section box element only                                           | Comma-separated list of line ids present in the section.                                                                                |
-| `data-line-id`       | Edge path elements                                                 | The id of the line this edge belongs to.                                                                                                |
+| `data-line-id`       | Edge path elements, and a legend entry's text for one line         | The id of the line this edge or legend entry belongs to.                                                                                |
 | `data-route-id`      | Edge path elements                                                 | The drawn route's stable id, `<source>-><target>:<line>`, where source or target may be a port or junction id. Added in contract `1.1`. |
 
 **Query examples:**
