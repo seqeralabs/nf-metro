@@ -2656,7 +2656,9 @@ and the markers as part of a box's recorded bottom edge (`recorded_label_edge`),
 and off the tilted or level label spans in a rail panel's lay; `group_band_levels` is the
 one band rule the render draws by. The render's label pass therefore draws into
 that room and moves no box edge and no port, so no route is re-observed for a
-label, and the render grows no box for a group band.
+label, and the render grows no box for a group band. A draw-time assertion
+(`_assert_station_labels_in_their_boxes`, `render/svg.py`) rejects a station
+label drawn past the box of its own section, where that section draws one.
 
 ### A caption's reserved band is the one on the side it took
 

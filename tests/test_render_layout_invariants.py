@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import re
 import warnings
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from nf_metro.layout import window_plan
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.labels import LabelPlacement
 from nf_metro.layout.phases._common import routes_through_own_section_interior
 from nf_metro.layout.phases.guards import (
     LayoutInvariantError,
@@ -45,7 +47,11 @@ from nf_metro.layout.routing.invariants import (
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph, PermissiveGuardWarning
 from nf_metro.render import render_svg
-from nf_metro.render.svg import _settled_render_graph, build_render_plan
+from nf_metro.render.svg import (
+    _assert_station_labels_in_their_boxes,
+    _settled_render_graph,
+    build_render_plan,
+)
 from nf_metro.themes import THEMES
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -805,6 +811,29 @@ def test_label_grown_fixture_carries_a_port_at_layout(
     graph.source_dir = str((EXAMPLES / name).parent)
     compute_layout(graph)
     assert carried, f"{name}: no label-grown box edge carries a port"
+
+
+def test_label_past_its_own_box_edge_raises() -> None:
+    graph = parse_metro_mermaid(
+        "%%metro line: l1 | Line | #ff0000\n"
+        "graph LR\n"
+        "    subgraph sec [Section]\n"
+        "        a[Alpha]\n"
+        "        b[Beta]\n"
+        "        a -->|l1| b\n"
+        "    end\n"
+    )
+    compute_layout(graph)
+    sec = graph.sections["sec"]
+    station = graph.stations["b"]
+    inside = LabelPlacement("b", "Beta", station.x, station.y + 10, above=False)
+    _assert_station_labels_in_their_boxes(graph, [inside])
+    escaping = replace(inside, x=sec.bbox_x + sec.bbox_w)
+    with pytest.raises(
+        LayoutInvariantError,
+        match=r"station 'b' label overhangs the right edge of section 'sec' box",
+    ):
+        _assert_station_labels_in_their_boxes(graph, [escaping])
 
 
 @pytest.mark.parametrize("name", LABEL_GROWN_PORT_EDGE_FIXTURES)

@@ -2210,7 +2210,9 @@ def _settle_render_geometry(
     The Tier-A layout guards judge this result from outside
     (:func:`_assert_settled_geometry_is_drawable`), so they read the final
     settled pass, the only one describing geometry a viewer sees.  The label
-    pass draws labels into the room layout reserved and moves no box edge.
+    pass draws labels into the room layout reserved and moves no box edge; a
+    draw-time assertion (``_assert_station_labels_in_their_boxes``) rejects a
+    label drawn past its own section's box.
 
     A ``group`` caption band below a section takes its room in the section's
     box at layout (:func:`~nf_metro.layout.labels.below_group_band_edge`); a
@@ -2820,6 +2822,7 @@ def _build_render_plan_scaled(
     # Drawn against the settled coordinates, in the box room layout reserved.
     group_bands = _resolve_group_bands(graph, theme, station_offsets, labels)
     _assert_group_band_room_drawn(graph, group_bands)
+    _assert_station_labels_in_their_boxes(graph, labels)
 
     # Resolve headers against the final section bboxes (label and group
     # reservations above can grow a box, moving where its header sits).
@@ -6359,6 +6362,31 @@ def _assert_group_band_room_drawn(graph: MetroGraph, bands: list[_GroupBand]) ->
             raise LayoutInvariantError(
                 f"section '{band.section_id}' group band overhangs the room "
                 f"reserved for it by {overhang:.2f}px"
+            )
+
+
+def _assert_station_labels_in_their_boxes(
+    graph: MetroGraph, labels: list[LabelPlacement]
+) -> None:
+    """Reject a station label drawn past the edge of its own section's box."""
+    for placement in labels:
+        station = graph.stations.get(placement.station_id)
+        if station is None or not station.section_id:
+            continue
+        sec = graph.sections.get(station.section_id)
+        if sec is None or not sec.draws_box:
+            continue
+        x0, y0, x1, y1 = _label_bbox(placement)
+        overhang, side = max(
+            (sec.bbox_x - x0, "left"),
+            (x1 - (sec.bbox_x + sec.bbox_w), "right"),
+            (sec.bbox_y - y0, "top"),
+            (y1 - (sec.bbox_y + sec.bbox_h), "bottom"),
+        )
+        if overhang > SAME_COORD_TOLERANCE:
+            raise LayoutInvariantError(
+                f"station '{station.id}' label overhangs the {side} edge of "
+                f"section '{sec.id}' box by {overhang:.2f}px"
             )
 
 
