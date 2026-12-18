@@ -24,6 +24,7 @@ from nf_metro.layout.geometry import section_lane_sign
 from nf_metro.layout.phases.junctions import _resolve_source_xy
 from nf_metro.layout.route_topology import divergence_junction_exit_ports
 from nf_metro.layout.routing.context import stack_diverted_junction_branches
+from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.parser.model import PortSide
 
@@ -253,6 +254,33 @@ def test_shared_stack_gap_keeps_the_straight_drops(text: str) -> None:
     assert not _stack_diversions(graph)
 
 
+def test_sibling_leaving_the_column_renders() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert render_string(_SIBLING_LEAVES_THE_COLUMN)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=ExitTurnInvariantError,
+    reason=(
+        "#2045: both branches of a trailing-exit fork pass a stack, so neither "
+        "diverts and both straight drops run down the column's one centre X; "
+        "the emitted drop and the exit-turn template disagree on where the "
+        "second line steps onto it: ExitTurnInvariantError 'lane transition "
+        "differs from its template decision'"
+    ),
+)
+def test_two_branches_past_the_stack_render() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            render_string(_TWO_BRANCHES_PAST_THE_STACK)
+        except ExitTurnInvariantError as error:
+            assert "lane transition differs from its template decision" in str(error)
+            raise
+
+
 _ADJACENT_ROW_TRAILING_EXIT = """\
 %%metro line: l1 | Line 1 | #3779b1
 %%metro grid: s | 0,1
@@ -338,9 +366,9 @@ graph LR
 
 
 def test_column_receiver_behind_a_junction_renders() -> None:
-    """A vertical-flow receiver's first station keeps its own trunk lane, so its
-    facing entry takes no lane copied through the junction that would part the
-    entry from that trunk inside a planned fan's boundary frame."""
+    """A vertical-flow receiver of a trailing-exit fork, its facing entry
+    straight below the junction, renders: the entry stays on the receiver's own
+    trunk lane inside the planned fan's boundary frame."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         assert render_string(_COLUMN_RECEIVER_THROUGH_JUNCTION)
