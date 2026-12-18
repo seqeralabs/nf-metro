@@ -3,11 +3,11 @@
 :mod:`nf_metro.layout.port_order_plan` is decided when a layout seals its lane
 plan, before that offsets run writes any lane, so it can only be a function of
 the map's structure and placement.  These tests hold the properties that make
-it a plan: it covers every port, it is deterministic, and neither it, the
-lane plan module nor the fan peel order the lane plan reads reads anything a
-later phase writes, beyond the fan plans each layout installs before its first
-stage.  Rotation and reflection are held for the whole record in
-``test_lane_plan.py``.
+it a plan: it covers every port, it is deterministic, and none of it, the
+lane plan module, or the fan peel order and trailing-exit stack detours the
+lane plan reads reads anything a later phase writes, beyond the fan plans each
+layout installs before its first stage.  Rotation and reflection are held for
+the whole record in ``test_lane_plan.py``.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ import nf_metro.layout.fan_ordering as fan_ordering_module
 import nf_metro.layout.fan_plans as fan_plans_module
 import nf_metro.layout.lane_plan as lane_plan_module
 import nf_metro.layout.port_order_plan as port_order_plan_module
+import nf_metro.layout.trailing_exits as trailing_exits_module
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.port_order_plan import PortOrderPlan
 from nf_metro.parser.mermaid import parse_metro_mermaid
@@ -83,6 +84,7 @@ STATED_INPUTS = {
     port_order_plan_module: frozenset[str](),
     lane_plan_module: frozenset({"fan_plans"}),
     fan_ordering_module: frozenset[str](),
+    trailing_exits_module: frozenset[str](),
 }
 
 # Ways to reach any of the above, or run a phase on a copy, without naming it.
@@ -99,8 +101,8 @@ DYNAMIC_ACCESS = frozenset(
     }
 )
 
-# Every (module, name) each record module, and the peel order module the record
-# reads, imports: a new import is a new input.
+# Every (module, name) each record module, and the peel order and trailing-exit
+# modules the record reads, imports: a new import is a new input.
 ALLOWED_IMPORTS = {
     port_order_plan_module: frozenset(
         {
@@ -221,6 +223,24 @@ ALLOWED_IMPORTS = {
             ("nf_metro.parser.model", "PortSide"),
             ("nf_metro.parser.model", "Station"),
             ("typing", "NamedTuple"),
+            ("typing", "TYPE_CHECKING"),
+        }
+    ),
+    trailing_exits_module: frozenset(
+        {
+            ("__future__", "annotations"),
+            ("collections.abc", "Collection"),
+            ("collections.abc", "Mapping"),
+            ("nf_metro.layout.geometry", "flow_entry_side"),
+            ("nf_metro.layout.geometry", "flow_port_sides"),
+            ("nf_metro.layout.geometry", "lanes_run_along_x"),
+            ("nf_metro.layout.geometry", "sections_share_a_column"),
+            ("nf_metro.layout.route_topology", "divergence_junction_exit_ports"),
+            ("nf_metro.layout.routing.context", "_section_lane_frame"),
+            ("nf_metro.parser.model", "Edge"),
+            ("nf_metro.parser.model", "MetroGraph"),
+            ("nf_metro.parser.model", "Port"),
+            ("nf_metro.parser.model", "Section"),
             ("typing", "TYPE_CHECKING"),
         }
     ),
