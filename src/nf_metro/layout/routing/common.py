@@ -795,9 +795,9 @@ def gap_lo_for_x(
     is matched to the row whose gap edges bracket *x* AND whose vertical band the
     leg overlaps; failing that, to any row whose edges bracket *x*; failing that,
     to the row-agnostic union (``row = None``).  A match off a row the leg
-    overlaps counts only where that union brackets *x* too, so no section of
-    either bounding column stands over *x* in any row.  ``None`` when *x* sits
-    outside every inter-column gap.
+    overlaps counts only where no section of either bounding column stands over
+    *x* in a row the leg overlaps or in the nearest row above or below it.
+    ``None`` when *x* sits outside every inter-column gap.
     """
     if lookup is None:
         lookup = gap_lookup_geometry(graph)
@@ -814,15 +814,47 @@ def gap_lo_for_x(
             band = lookup.row_bands.get(r)
             if band is not None and y_lo < band[1] and band[0] < y_hi:
                 return lo, r
+    if bracket is not None and _gap_clear_beside_leg(
+        graph, lookup, bracket[0], x, y_lo, y_hi, tol
+    ):
+        return bracket
     for lo, hi in zip(lookup.cols, lookup.cols[1:]):
         if hi != lo + 1:
             continue
         left, right = column_gap_edges(graph, lo, hi, row=None)
         if right > left and left - tol <= x <= right + tol:
-            if bracket is not None and bracket[0] == lo:
-                return bracket
             return lo, None
     return None
+
+
+def _gap_clear_beside_leg(
+    graph: MetroGraph,
+    lookup: GapLookupGeometry,
+    lo: int,
+    x: float,
+    y_lo: float,
+    y_hi: float,
+    tol: float,
+) -> bool:
+    """Whether no section of column *lo* or *lo + 1* stands over *x* in a row
+    the leg ``[y_lo, y_hi]`` overlaps or in the nearest row above or below it."""
+    bands = lookup.row_bands
+    rows = {r for r, (top, bottom) in bands.items() if y_lo < bottom and top < y_hi}
+    above = [r for r, (_top, bottom) in bands.items() if bottom <= y_lo]
+    below = [r for r, (top, _bottom) in bands.items() if top >= y_hi]
+    if above:
+        rows.add(max(above, key=lambda r: bands[r][1]))
+    if below:
+        rows.add(min(below, key=lambda r: bands[r][0]))
+    right = max(
+        (col_right_edge(graph, lo, default=-math.inf, row=r) for r in rows),
+        default=-math.inf,
+    )
+    left = min(
+        (col_left_edge(graph, lo + 1, default=math.inf, row=r) for r in rows),
+        default=math.inf,
+    )
+    return right - tol <= x <= left + tol
 
 
 def iter_vertical_segments(

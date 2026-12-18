@@ -191,6 +191,37 @@ def test_slot_locator_keeps_a_bracketed_leg_classified_into_another_row():
         assert located[1].row == 1
 
 
+def _three_row_gap_graph(wide_row: int):
+    """Columns 0 and 1 in grid rows 0-2, parted by the gap x 100..200, with
+    column 0's section in *wide_row* widened over x=150."""
+
+    def section(col, row):
+        wide = col == 0 and row == wide_row
+        return SimpleNamespace(
+            grid_col=col,
+            grid_row=row,
+            grid_row_span=1,
+            bbox_x=0.0 if col == 0 else 200.0,
+            bbox_y=200.0 * row,
+            bbox_w=180.0 if wide else 100.0,
+            bbox_h=100.0,
+        )
+
+    return SimpleNamespace(
+        sections={f"{c}{r}": section(c, r) for c in (0, 1) for r in (0, 1, 2)}
+    )
+
+
+@pytest.mark.parametrize(("wide_row", "expected"), [(2, (0, 0)), (1, None)])
+def test_a_leg_between_rows_reads_the_gap_of_the_rows_beside_it(wide_row, expected):
+    """A leg between rows 0 and 1 keeps its row-gap match past a section that
+    widens its column only in a row further off, and loses it to one that
+    widens the column in a row beside it."""
+    graph = _three_row_gap_graph(wide_row)
+
+    assert normalize.gap_lo_for_x(graph, 150.0, 120.0, 180.0) == expected
+
+
 def test_normalize_gap_channels_is_gone():
     """The geometric-rediscovery pass is fully replaced by materialization."""
     assert not hasattr(normalize, "_normalize_gap_channels")
