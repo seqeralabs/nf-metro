@@ -22,7 +22,6 @@ from nf_metro.layout.constants import (
     graph_offset_step,
 )
 from nf_metro.layout.geometry import (
-    AxisFrame,
     cotravelling_lane_clearance,
     cotravelling_lanes_fuse,
     lanes_run_along_x,
@@ -246,17 +245,6 @@ def vertical_flow_sections(graph: MetroGraph) -> set[str]:
     (carried by :class:`~nf_metro.layout.geometry.AxisFrame`) differ.
     """
     return {sid for sid, s in graph.sections.items() if lanes_run_along_x(s.direction)}
-
-
-def trailing_perp_side(direction: str) -> PortSide:
-    """The TOP/BOTTOM side a vertical-flow section's trunk continues out through.
-
-    A downward (TB) flow runs its trunk to the BOTTOM edge; its upward (BT)
-    image runs it to the TOP.  Read from the frame's flow sign so the
-    leading/trailing distinction follows the rotation, not a direction literal.
-    Only meaningful for a vertical-flow (TB/BT) section.
-    """
-    return PortSide.BOTTOM if AxisFrame.flow_sign(direction) > 0 else PortSide.TOP
 
 
 def is_trailing_exit(graph: MetroGraph, port: Port | None) -> bool:
