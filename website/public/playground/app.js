@@ -4172,7 +4172,7 @@ function drawOverlay() {
   const s = handleSize();
   if (free) drawFreeHandles(g, s);
   else if (selection) drawSelectionMarks(g, s, selection);
-  if (!free) drawTextHandles(g, s);
+  drawTextHandles(g, s);
 }
 
 // Select mode marks its selection with the same shapes free edit uses, so a
@@ -4427,7 +4427,6 @@ function drawFreeHandles(g, s) {
           "data-id": primary.id,
         }),
     );
-  drawTextHandles(g, s);
 }
 
 function drawRouteHandles(g, s, id, pts) {
@@ -5864,8 +5863,12 @@ function numberInputs(values, onCommit) {
     input.type = "number";
     input.step = "1";
     input.value = String(v);
+    // The panel is patched in place across renders, so the value to return to
+    // is the one the field showed when editing began.
+    let shown = input.value;
+    input.addEventListener("focus", () => (shown = input.value));
     input.addEventListener("change", () => {
-      if (input.value.trim() === "") input.value = String(v);
+      if (input.value.trim() === "") input.value = shown;
       else onCommit(inputs.map((i) => Number(i.value)));
     });
     wrap.append(input);
@@ -6441,7 +6444,6 @@ function splitTextOptions(text) {
   return options;
 }
 
-// The id of a `%%metro text:` line, or undefined.
 function textIdOf(line) {
   return TEXT_LINE_RE.exec(line)?.[1];
 }
@@ -6503,12 +6505,12 @@ function formatTextLine(def) {
 }
 
 function textLineNo(id, lines = docLines()) {
-  return lines.findLastIndex((line) => parseTextLine(line)?.id === id);
+  return lines.findLastIndex((line) => textIdOf(line) === id);
 }
 
 function textDef(id) {
-  const n = textLineNo(id);
-  return n < 0 ? null : parseTextLine(editor.getLine(n));
+  const line = lineOf(id);
+  return line == null ? null : parseTextLine(line);
 }
 
 // Rewrites (or with `text` null removes) the text box's line; a new box goes
@@ -6726,11 +6728,12 @@ function drawTextHandles(g, s) {
   }
 }
 
-// Pushes a text area's value into the source as it is typed, one undo step
-// per burst. `commit` ends the burst; a box left empty is removed.
-function textPusher(area, id) {
+// Pushes typed text into the source, one undo step per burst. `commit` ends
+// the burst; a box left empty is removed. Edits apply as they are typed, so
+// closing the editor, Escape included, keeps what was typed and undo reverts it.
+function textPusher(id) {
   const push = debounce(
-    () => updateText(id, { text: area.value }, { ongoing: true }),
+    (text) => updateText(id, { text }, { ongoing: true }),
     300,
   );
   const commit = () => {
@@ -6741,7 +6744,6 @@ function textPusher(area, id) {
   return { push, commit };
 }
 
-// Text typed straight onto the map: a textarea over the box, in its font.
 function openInlineText(id) {
   closeInlineText();
   const svg = previewSvg();
@@ -6754,7 +6756,7 @@ function openInlineText(id) {
   const at = new DOMPoint(box.x, box.y).matrixTransform(ctm);
   const drawn = svg.querySelector(`[data-text-id="${cssEsc(id)}"]`);
   const style = drawn ? getComputedStyle(drawn) : null;
-  let pusher = null;
+  const { push, commit } = textPusher(id);
   const { input, close } = openTextEditor({
     className: "nfm-inline-text",
     host: el("drop-target"),
@@ -6771,16 +6773,15 @@ function openInlineText(id) {
       color: style?.fill || "inherit",
     },
     commitsOn: (k) => k.key === "Enter" && (k.metaKey || k.ctrlKey),
-    onInput: () => pusher.push(),
+    onInput: push,
     onClose: () => {
       inlineText = null;
-      pusher.commit();
+      commit();
       previewSvg()
         ?.querySelector(`[data-text-id="${cssEsc(id)}"]`)
         ?.removeAttribute("visibility");
     },
   });
-  pusher = textPusher(input, id);
   input.wrap = def.w ? "soft" : "off";
   input.setAttribute("aria-label", "Text");
   fitTextArea(input);
@@ -6862,8 +6863,8 @@ function renderTextProps(body, id) {
   area.className = "prop-text";
   area.rows = 3;
   area.value = def.text;
-  const { push, commit } = textPusher(area, id);
-  area.addEventListener("input", push);
+  const { push, commit } = textPusher(id);
+  area.addEventListener("input", () => push(area.value));
   area.addEventListener("blur", commit);
   body.append(propRow("Text", area));
 

@@ -2972,4 +2972,12 @@ test("text size is capped, a rejected option is not carried, a blank position is
   await x.fill("");
   await x.blur();
   expect(await getValue()).toContain("20,20,140");
+
+  // A blank field returns to what it showed, not to what the panel first built.
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(getValue).toContain("21,20");
+  await x.focus();
+  await x.fill("");
+  await x.blur();
+  await expect(x).toHaveValue("21");
 });
