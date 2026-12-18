@@ -204,6 +204,7 @@ ALLOWED_IMPORTS = {
             ("nf_metro.parser.model", "Station"),
             ("nf_metro.parser.model", "is_bypass_v"),
             ("typing", "NamedTuple"),
+            ("nf_metro.layout.trailing_exits", "stack_detours"),
         }
     ),
     fan_ordering_module: frozenset(
