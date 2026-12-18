@@ -18,7 +18,8 @@ history.
 ### Added
 
 - Playground: double-click a station label, section name, legend entry or
-  the title to rename it on the map. Enter saves and Escape cancels.
+  the title to rename it on the map. Enter saves and Escape cancels; in
+  Free edit, undo and redo step through a rename with the hand edits.
 - A legend entry's text for a single line carries `data-line-id`.
 - Free text on the map: `%%metro text: id | x,y[,width] [options] | text`
   draws a text box at canvas coordinates, wrapped to its width, with
