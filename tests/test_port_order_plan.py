@@ -231,7 +231,7 @@ ALLOWED_IMPORTS = {
     trailing_exits_module: frozenset(
         {
             ("__future__", "annotations"),
-            ("collections.abc", "Collection"),
+            ("collections", "defaultdict"),
             ("collections.abc", "Mapping"),
             ("nf_metro.layout.geometry", "flow_entry_side"),
             ("nf_metro.layout.geometry", "flow_port_sides"),

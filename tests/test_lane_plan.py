@@ -1532,8 +1532,9 @@ def test_a_turned_placement_plans_the_turned_record(path: Path, turn: _Turn) -> 
     A fork branch's side is read from its exit's lanes, so it turns with them
     only where the turn carries every lane direction.  A junction branch
     diverting round the stack in a vertical-flow section's trailing-exit column
-    takes the side its detour is drawn on, an idiom only vertical-flow sections
-    draw, so a turn onto or off one keeps only its kind and reach.
+    is recorded under its own rule, an idiom only vertical-flow sections draw,
+    so a turn onto or off one keeps its kind, its reach and the side the
+    reference's rule gives it, but not the rule.
 
     Where the turn carries every convention side as well, it keeps the far
     sides and turns each order: a rotation keeps it; a
@@ -1553,9 +1554,10 @@ def test_a_turned_placement_plans_the_turned_record(path: Path, turn: _Turn) -> 
         got = image.port_orders.approaches[key]
         if SideRule.STACK_DETOUR in (got.rule, ref.rule):
             assert (got.kind, got.reach) == (ref.kind, ref.reach), key
-            assert got.side in (-1, 1), key
-            continue
-        assert (got.kind, got.rule, got.reach) == (ref.kind, ref.rule, ref.reach), key
+        else:
+            assert (got.kind, got.rule, got.reach) == (ref.kind, ref.rule, ref.reach), (
+                key
+            )
         if ref.rule in _CONVENTIONS:
             travel = port_travel(image_graph.ports[key[0]])
             assert got.side == _CONVENTIONS[ref.rule](travel), key

@@ -274,6 +274,68 @@ def test_diverted_branch_detours_on_the_side_it_stands_on(name: str) -> None:
     assert record.rule is SideRule.STACK_DETOUR
 
 
+_PLAIN_RUN_FROM_A_POSITIVE_FAN_SECTION = """\
+%%metro line: alpha | Alpha
+%%metro line: beta | Beta
+%%metro grid: source | 0,0
+%%metro grid: feed | 1,0
+%%metro grid: mid | 1,1
+%%metro grid: sink | 1,2
+
+graph LR
+    subgraph source [Source]
+        s1[Start]
+    end
+    subgraph feed [Feed]
+        %%metro direction: TB
+        %%metro entry: right | alpha
+        %%metro exit: bottom | alpha
+        f1[Align]
+        f2[Sort]
+        f1 -->|alpha| f2
+    end
+    subgraph mid [Mid]
+        %%metro direction: TB
+        m1[Filter]
+        m2[Classify]
+        m1 -->|beta| m2
+    end
+    subgraph sink [Sink]
+        %%metro direction: TB
+        %%metro entry: top | alpha
+        sk1[Merge]
+        sk2[Report]
+        sk1 -->|alpha| sk2
+    end
+    s1 -->|alpha| f1
+    s1 -->|beta| m1
+    f2 -->|alpha| sk1
+"""
+
+
+def test_plain_run_round_the_stack_detours_on_its_record_side() -> None:
+    """A trailing exit's straight run past the stack in its column, from a
+    section whose lanes fan to +x, runs its channel on the side its approach
+    record states."""
+    graph, _offsets, _routes, polylines = _laid_out_text(
+        _PLAIN_RUN_FROM_A_POSITIVE_FAN_SECTION
+    )
+    (run,) = [
+        (route.edge, points)
+        for route, points in polylines
+        if route.edge.source == "feed__exit_bottom"
+    ]
+    edge, points = run
+    plan = recorded_lane_plan(graph)
+    assert plan is not None
+    record = plan.port_orders.approaches[(edge.target, edge.source)]
+    side = record.side * right_normal_axis_sign(port_travel(graph.ports[edge.target]))
+    sx = points[0][0]
+    channel_x = max((x for x, _y in points), key=lambda x: abs(x - sx))
+    assert (channel_x - sx) * side > 0, (channel_x, sx, side)
+    assert record.rule is SideRule.STACK_DETOUR
+
+
 @pytest.mark.parametrize(
     "text",
     [_TWO_BRANCHES_PAST_THE_STACK, _SIBLING_LEAVES_THE_COLUMN],

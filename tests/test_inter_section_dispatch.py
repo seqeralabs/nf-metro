@@ -112,8 +112,9 @@ def _ctx(**overrides: object) -> SimpleNamespace:
     return SimpleNamespace(**fields)
 
 
-def _stacked_column_ctx(*, mid_row: int) -> SimpleNamespace:
-    """A TB source column, grid column 0, with one box in row *mid_row*."""
+def _stacked_column_ctx(*, mid_row: int, tgt_row: int) -> SimpleNamespace:
+    """A TB source column, grid column 0, with one box in row *mid_row* and the
+    target's section in row *tgt_row*."""
     return _ctx(
         tb_sections={"src_sec"},
         station_offsets={"x": 1.0},
@@ -125,6 +126,9 @@ def _stacked_column_ctx(*, mid_row: int) -> SimpleNamespace:
                 ),
                 "mid": SimpleNamespace(
                     id="mid", direction="LR", grid_col=0, grid_row=mid_row, bbox_w=20.0
+                ),
+                "tgt_sec": SimpleNamespace(
+                    direction="TB", bbox_w=0.0, grid_col=0, grid_row=tgt_row
                 ),
             },
         ),
@@ -211,8 +215,9 @@ _CASES = [
             sy=0.0,
             tx=0.0,
             ty=100.0,
+            tgt_port=_port(PortSide.TOP, is_entry=True),
             tgt_row=2,
-            ctx=_stacked_column_ctx(mid_row=1),
+            ctx=_stacked_column_ctx(mid_row=1, tgt_row=2),
         ),
         "TB bottom exit around stack",
         id="tb-bottom-exit-around-stack",
@@ -226,8 +231,9 @@ _CASES = [
             sy=0.0,
             tx=0.0,
             ty=100.0,
+            tgt_port=_port(PortSide.TOP, is_entry=True),
             tgt_row=1,
-            ctx=_stacked_column_ctx(mid_row=1),
+            ctx=_stacked_column_ctx(mid_row=1, tgt_row=1),
         ),
         "TB bottom exit",
         id="tb-bottom-exit-crossing-in-target-row",

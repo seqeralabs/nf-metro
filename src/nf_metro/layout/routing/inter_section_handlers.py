@@ -171,7 +171,7 @@ from nf_metro.layout.settlement_demand import (
     BoundaryClearanceRequirement,
     SettlementAxis,
 )
-from nf_metro.layout.trailing_exits import column_stack_obstructs, stack_detour_side
+from nf_metro.layout.trailing_exits import stack_diverted_run
 from nf_metro.parser.model import (
     Edge,
     MetroGraph,
@@ -446,17 +446,15 @@ class _InterFacts:
         boxes away from any port.  Such a feeder diverts through a clear
         inter-column gap instead (:func:`_route_around_stack`): the U-bypass a
         multi-column row hop takes round an intervening section, read down the
-        exit's own column, the one the drop descends
-        (:func:`column_stack_obstructs`).
+        exit's own column, the one the drop descends, into a facing entry
+        (:func:`stack_diverted_run`).
 
         A junction branch carrying such an exit on down its column diverts the
         same way exactly when it is its junction's stack-diverted branch
         (:attr:`_RoutingCtx.stack_diverted_branches`).
         """
         if self.is_tb_bottom_exit:
-            return column_stack_obstructs(
-                self.graph, self.src_col, self.src_row, self.tgt_row
-            )
+            return stack_diverted_run(self.graph, self.src_port, self.tgt_port)
         return bool(self.ctx.station_offsets) and self.is_stack_diverted_branch
 
     @property
@@ -2577,22 +2575,19 @@ def _route_tb_bottom_exit(
     )
 
 
-def _around_stack_channel_x(f: _InterFacts, src_sec: Section) -> float:
+def _around_stack_channel_x(f: _InterFacts) -> float:
     """X of the channel just beside the feeder's stacked column.
 
-    The channel is seated a corner-and-step out from the column's edge: for a
-    stack-diverted junction branch on the side its approach record states
-    (:attr:`~nf_metro.layout.port_order_plan.SideRule.STACK_DETOUR`), else on
-    the :func:`stack_detour_side` of *src_sec*, the feeder's section.
+    The channel is seated a corner-and-step out from the column's edge on the
+    side the run's approach record states
+    (:attr:`~nf_metro.layout.port_order_plan.SideRule.STACK_DETOUR`).
     """
     assert f.src_col is not None
-    if f.is_stack_diverted_branch:
-        # "below" is the screen-positive lateral side: +x at a TOP/BOTTOM entry.
-        side = 1 if _recorded_side(f.graph, f.edge) == "below" else -1
-    else:
-        side = stack_detour_side(f.graph, src_sec, f.ctx.positive_fan)
+    recorded = _recorded_side(f.graph, f.edge)
+    assert recorded != "flat", f.edge
     step = f.ctx.curve_radius + f.ctx.offset_step
-    if side < 0:
+    # "below" is the screen-positive lateral side: +x at a TOP/BOTTOM entry.
+    if recorded == "above":
         return col_left_edge(f.graph, f.src_col, default=f.sx) - step
     return col_right_edge(f.graph, f.src_col, default=f.sx) + step
 
@@ -2696,7 +2691,7 @@ def _around_stack_geometry(
         base_radius=ctx.curve_radius,
         default=ty,
     )
-    vx = _around_stack_channel_x(f, src_sec)
+    vx = _around_stack_channel_x(f)
 
     own_offset = lane_offset(edge.line_id)
     if not fans_distinct:

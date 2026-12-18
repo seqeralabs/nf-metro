@@ -1,16 +1,17 @@
 """Plan-time facts about a vertical-flow (TB/BT) section's trailing exit.
 
 A trailing exit is the port a TB section's trunk leaves through its BOTTOM
-edge, or a BT section's through its TOP.  A divergence junction fed through one
-stands on the exit's column, and a branch carrying the line on down that column
-may have to divert round a section stacked in a row between.  Which branch
-diverts is decided here from structure and placement alone, so section
-placement, the port-order plan and routing all read one decision; the side it
-diverts on is the port-order plan's approach record for the branch.
+edge, or a BT section's through its TOP.  A run from one straight into a
+facing entry further along, or a divergence junction's branch carrying its line
+on down the exit's column, may have to divert round a section stacked in a row
+between.  Which runs divert is decided here from structure and placement alone,
+so section placement, the port-order plan and routing all read one decision;
+the side a run diverts on is the port-order plan's approach record for it.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -40,21 +41,35 @@ def trailing_exit_section(graph: MetroGraph, port: Port | None) -> Section | Non
     return section
 
 
-def column_stack_obstructs(
-    graph: MetroGraph,
-    col: int | None,
-    src_row: int | None,
-    tgt_row: int | None,
-) -> bool:
-    """Whether a run down grid column *col* between two rows would plough a
-    section stacked in a row between them."""
-    if col is None or src_row is None or tgt_row is None or abs(tgt_row - src_row) <= 1:
+def column_stack_obstructs(graph: MetroGraph, source: Section, tgt_row: int) -> bool:
+    """Whether a run down *source*'s grid column to grid row *tgt_row* would
+    plough a section stacked in a row between."""
+    if source.grid_row < 0 or tgt_row < 0:
         return False
-    lo, hi = sorted((src_row, tgt_row))
+    lo, hi = sorted((source.grid_row, tgt_row))
     return any(
-        section.bbox_w > 0 and section.grid_col == col and lo < section.grid_row < hi
+        section.bbox_w > 0
+        and section.grid_col == source.grid_col
+        and lo < section.grid_row < hi
         for section in graph.sections.values()
     )
+
+
+def stack_diverted_run(
+    graph: MetroGraph, exit_port: Port | None, entry_port: Port | None
+) -> bool:
+    """Whether a run from trailing exit *exit_port* straight into facing entry
+    *entry_port* passes a section stacked in the exit's column
+    (:func:`column_stack_obstructs`)."""
+    source = trailing_exit_section(graph, exit_port)
+    if (
+        source is None
+        or entry_port is None
+        or entry_port.side is not flow_entry_side(source.direction)
+    ):
+        return False
+    target = graph.sections.get(entry_port.section_id)
+    return target is not None and column_stack_obstructs(graph, source, target.grid_row)
 
 
 def stack_diverted_junction_branches(
@@ -95,16 +110,22 @@ def stack_detour_side(
     return int(_section_lane_frame(graph, section, positive_fan).secondary_sign)
 
 
-def stack_detours(graph: MetroGraph) -> dict[tuple[str, str], str]:
-    """``(exit, entry)`` of each junction branch diverting round its column's
-    stack (:func:`stack_diverted_junction_branches`), to the line it carries."""
+def stack_detours(graph: MetroGraph) -> dict[tuple[str, str], frozenset[str]]:
+    """``(exit, entry)`` of each run diverting round its exit column's stack,
+    straight (:func:`stack_diverted_run`) or as a junction branch
+    (:func:`stack_diverted_junction_branches`), to the lines it carries."""
     exit_ports = divergence_junction_exit_ports(graph)
-    return {
-        (exit_ports[junction_id], edge.target): edge.line_id
-        for junction_id, edge in stack_diverted_junction_branches(
-            graph, exit_ports
-        ).items()
-    }
+    detours: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for junction_id, edge in stack_diverted_junction_branches(
+        graph, exit_ports
+    ).items():
+        detours[(exit_ports[junction_id], edge.target)].add(edge.line_id)
+    for edge in graph.edges:
+        if stack_diverted_run(
+            graph, graph.ports.get(edge.source), graph.ports.get(edge.target)
+        ):
+            detours[(edge.source, edge.target)].add(edge.line_id)
+    return {key: frozenset(lines) for key, lines in sorted(detours.items())}
 
 
 def _stack_diverted_branch(
@@ -124,8 +145,6 @@ def _stack_diverted_branch(
             or not sections_share_a_column(src_sec, tgt_sec)
         ):
             return None
-        if column_stack_obstructs(
-            graph, src_sec.grid_col, src_sec.grid_row, tgt_sec.grid_row
-        ):
+        if column_stack_obstructs(graph, src_sec, tgt_sec.grid_row):
             diverted.append(edge)
     return diverted[0] if len(diverted) == 1 else None
