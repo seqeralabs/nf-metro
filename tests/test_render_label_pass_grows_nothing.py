@@ -3,10 +3,9 @@
 Every box holds its labels' room before routing: a vertical box from Stage 1.1,
 a horizontal box's x from Stage 6.12, a rail panel from its lay, and every box's
 y from the Stage 6.13 and 6.15a content owners.  So the label pass the render
-runs grows no box and carries no port off a box edge.  The witnesses cover
-each way a label pass could otherwise grow a box: a label beside a TB or BT
-pill, an angled label, a tilted rail label, a label at its box's top or bottom
-edge, and a wrapped label.
+runs grows no box.  The witnesses cover each way a label pass could otherwise
+grow a box: a label beside a TB or BT pill, an angled label, a tilted rail
+label, a label at its box's top or bottom edge, and a wrapped label.
 """
 
 from __future__ import annotations
@@ -25,6 +24,7 @@ WITNESSES = (
     "examples/rnaseq_sections.mmd",
     "examples/topologies/fold_left_exit_right_entry.mmd",
     "tests/fixtures/regressions/approach_order_feeders_not_interleaved.mmd",
+    "tests/fixtures/regressions/approach_order_shared_line_feeders.mmd",
     "examples/topologies/bt_perp_left_entry_right_exit.mmd",
     "examples/diagonal_labels.mmd",
     "tests/fixtures/bubble_label_clears_diagonal.mmd",
@@ -40,11 +40,10 @@ TOLERANCE = 0.01
 
 
 @pytest.mark.parametrize("path", WITNESSES, ids=lambda p: Path(p).stem)
-def test_the_render_label_pass_grows_no_box_and_carries_no_port(
+def test_the_render_label_pass_grows_no_box(
     path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     grown: list[str] = []
-    carried: list[str] = []
     place = svg.place_labels
 
     def spy_place(graph, *args, **kwargs):
@@ -66,19 +65,9 @@ def test_the_render_label_pass_grows_no_box_and_carries_no_port(
         return placements
 
     monkeypatch.setattr(svg, "place_labels", spy_place)
-    carry = getattr(svg, "carry_ports_with_section_edges", None)
-    if carry is not None:
-
-        def spy_carry(graph, edges):
-            moved = carry(graph, edges)
-            carried.extend(moved)
-            return moved
-
-        monkeypatch.setattr(svg, "carry_ports_with_section_edges", spy_carry)
 
     source = ROOT / path
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         render_string(source.read_text(), source_dir=str(source.parent))
     assert not grown, f"the label pass grew {sorted(set(grown))}"
-    assert not carried, f"the label pass carried {sorted(set(carried))}"

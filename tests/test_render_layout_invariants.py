@@ -261,9 +261,8 @@ _ATTR_RE = {a: re.compile(rf'\b{a}="([0-9.]+)"') for a in ("x", "y", "width", "h
 def _rendered_section_rects(svg: str) -> dict[str, tuple[float, float, float, float]]:
     """Map each section id to its drawn ``(x, y, w, h)`` box in the final SVG.
 
-    The rendered box reflects render-time label-wrap growth the pre-render
-    layout bboxes never saw, so it is the geometry the clearance invariant must
-    hold against.
+    The rendered box is the geometry a viewer sees, so it is the geometry the
+    clearance invariant must hold against.
     """
     rects: dict[str, tuple[float, float, float, float]] = {}
     for m in _SECTION_RECT_RE.finditer(svg):
@@ -317,12 +316,12 @@ def test_rendered_sections_clear_header_after_label_wrap(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", WRAP_GROWN_ROW_GAP_FIXTURES)
-def test_header_collision_reflow_restores_section_y_gap(name: str) -> None:
-    """A label that wraps at render grows its box into the header of the section
-    below; the reflow restores the full ``section_y_gap`` (#1461).
+def test_a_wrapped_label_leaves_the_full_section_y_gap(name: str) -> None:
+    """A label the render wraps has its room in its box from placement, so the
+    section below keeps the full ``section_y_gap``.
 
     The wrap is asserted rather than assumed: a fixture that stopped wrapping
-    would leave nothing for the reflow to undo and pass on an unmoved box.
+    would pass without exercising a wrapped label's room.
     """
     from nf_metro.layout.constants import SAME_COORD_TOLERANCE, SECTION_Y_GAP
 
@@ -339,14 +338,13 @@ def test_header_collision_reflow_restores_section_y_gap(name: str) -> None:
 
 
 def test_render_does_not_reflow_rail_mode_graph() -> None:
-    """A rail-mode graph is left un-reflowed at render: its stations keep their
-    laid-out Ys, so the rail tracks stay straight (#1461).
+    """A rail-mode graph's stations keep their laid-out Ys through the render,
+    so the rail tracks stay straight.
 
     Rail-mode sections anchor their per-line centrelines during
     ``compute_layout``; a render-time row shift cannot re-derive them, so
     pushing a rail row would kink the tracks. ``sarek_metro`` has a rail-mode
-    ``calling`` section one row below a section whose labels wrap at render --
-    the reflow trigger -- so this pins that the reflow is skipped for it.
+    ``calling`` section one row below a section whose labels wrap at render.
     """
     from nf_metro.layout.constants import SAME_COORD_TOLERANCE
 
@@ -768,8 +766,8 @@ def test_tb_exit_port_stays_on_bbox_boundary(name: str) -> None:
     )
 
 
-# Maps whose render-time label ink grows a section box outward past the edge one
-# of its ports is anchored to.  The Tier-A guards read the settled boxes and the
+# Maps whose label room grows a section box outward past the edge one of its
+# ports is anchored to.  The Tier-A guards read the settled boxes and the
 # settled routes, so the port travels with the edge that moved and the runs
 # landing on it are re-observed against it.
 LABEL_GROWN_PORT_EDGE_FIXTURES = [

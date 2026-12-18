@@ -18,8 +18,11 @@ from nf_metro.layout.phases._common import _restoring_layout_geometry
 from nf_metro.parser.model import LayoutGeometryWarning, MetroGraph, is_bypass_v
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from nf_metro.layout.labels import LabelOverlap, LabelPlacement
     from nf_metro.layout.routing.common import RoutedPath
+    from nf_metro.parser.model import Station
 
 # Cap on spread-loop passes.  Each pass strictly widens the binding axis,
 # so a handful suffices to clear any realistic crowding before giving up.
@@ -37,16 +40,17 @@ _Probe = tuple[
 
 
 def _icon_label_obstacles(
-    graph: MetroGraph, offsets: dict[tuple[str, str], float]
+    graph: MetroGraph,
+    offsets: dict[tuple[str, str], float],
+    stations: Iterable[Station] | None = None,
 ) -> list[tuple[float, float, float, float]]:
     """Terminus file-icon boxes as the renderer feeds them to label placement,
-    at the size they are drawn."""
-    from nf_metro.render.svg import _compute_icon_obstacles, _drawn_theme
+    at the size they are drawn, for *stations* (default: the graph's)."""
+    from nf_metro.render.svg import _drawn_theme, _icon_obstacles_by_station
     from nf_metro.themes import resolve_theme
 
-    return _compute_icon_obstacles(
-        graph, _drawn_theme(resolve_theme(graph), graph), offsets
-    )
+    theme = _drawn_theme(resolve_theme(graph), graph)
+    return list(_icon_obstacles_by_station(graph, theme, offsets, stations).values())
 
 
 def _probe_label_placements(graph: MetroGraph, *, icon_aware: bool = False) -> _Probe:

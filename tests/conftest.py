@@ -231,7 +231,7 @@ def _lane_reach_abort(
     return pytest.mark.xfail(
         raises=PhaseInvariantError if raised else None,
         strict=True,
-        reason=f"lane-plan step (#2094): the lane plan seats {line} "
+        reason=f"the lane plan seats {line} "
         "past the vertical bundle's line count, so the marker outgrows the "
         "label room reserved at sizing and the Stage 6.12b guard raises",
     )
@@ -515,6 +515,17 @@ def curve_abort_softened(active: bool = True) -> Iterator[None]:
 
     with mock.patch.object(svg, "assert_render_curve_invariants", warn_instead):
         yield
+
+
+def laid_out(path: str | Path) -> MetroGraph:
+    """The graph ``prepare_graph`` lays out for the map at *path*, relative to
+    the repository root, with its warnings silenced."""
+    from nf_metro.api import prepare_graph
+
+    source = _ROOT / path
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return prepare_graph(source.read_text(), source_dir=str(source.parent))
 
 
 def parse_and_layout(text: str, source_dir: str = "", **kwargs) -> MetroGraph:

@@ -34,6 +34,10 @@ _EXEMPTIONS = {
     "phases/_common.py::_grid_rows_top_to_bottom": (
         "the row-local grouping contract delegates column ordering to its callback"
     ),
+    "phases/ports.py::_require_clear_of_neighbour_columns": (
+        "a trunk shift moves a vertical-flow section's trunk along X only, so "
+        "only a box in a neighbouring column can be grown into"
+    ),
     "route_reservations.py::_section_x_overlaps": (
         "X overlap has a paired Y overlap primitive"
     ),
@@ -82,11 +86,12 @@ _EXEMPTIONS = {
     "section_placement.py::_enforce_min_row_gaps": (
         "row-gap enforcement has a paired column-gap pass"
     ),
-    "section_placement.py::_wrap_run_column_spans": (
-        "a wrap run's inter-row gap is row-scoped like _wrap_bundle_row_minimums; "
-        "its column span is read through the paired section_column_span primitive"
+    "section_placement.py::_wrap_run_gaps": (
+        "a wrap run's inter-row gap is row-scoped like _wrap_bundle_row_minimums, "
+        "which reserves it to clear the lower row's header badge and has no "
+        "inter-column mirror"
     ),
-    "section_placement.py::run_gap_shortfalls": (
+    "section_placement.py::run_gap_measure.<locals>.measure": (
         "the measure of an inter-row gap a wrap run owes is row-scoped like "
         "_wrap_bundle_row_minimums, which has no inter-column mirror"
     ),

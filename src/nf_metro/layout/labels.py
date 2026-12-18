@@ -47,6 +47,7 @@ from nf_metro.layout.constants import (
 )
 from nf_metro.layout.geometry import (
     AxisFrame,
+    lane_run_box,
     lanes_run_along_x,
     segment_intersects_bbox,
     segment_intersects_quad,
@@ -61,7 +62,10 @@ from nf_metro.layout.pass_metrics import (
     station_radius_approx,
     station_stroke_approx,
 )
-from nf_metro.layout.phases._common import _station_bundle_offset_span
+from nf_metro.layout.phases._common import (
+    _station_bundle_offset_span,
+    rail_marker_span,
+)
 from nf_metro.parser.model import MetroGraph
 from nf_metro.text_metrics import (
     DEFAULT_TEXT_METRICS,
@@ -1211,24 +1215,15 @@ def _request_helper_lanes(
             else (0.0, 0.0)
         )
         across = max(abs(low), abs(high)) + station_stroke_approx()
-        if lanes_run_along_x(section.direction):
-            boxes.append(
-                (
-                    helper.x - across,
-                    helper.y - half_flat,
-                    helper.x + across,
-                    helper.y + half_flat,
-                )
+        boxes.append(
+            lane_run_box(
+                helper.x,
+                helper.y,
+                across,
+                half_flat,
+                lanes_run_along_x(section.direction),
             )
-        else:
-            boxes.append(
-                (
-                    helper.x - half_flat,
-                    helper.y - across,
-                    helper.x + half_flat,
-                    helper.y + across,
-                )
-            )
+        )
     return boxes
 
 
@@ -1584,7 +1579,7 @@ def label_beside_pill(
     )
 
 
-def section_line_count(graph: MetroGraph, section: Section) -> int:
+def _section_line_count(graph: MetroGraph, section: Section) -> int:
     """How many lines run through *section*: its stations' and ports' lines."""
     ids = [*section.station_ids, *section.entry_ports, *section.exit_ports]
     return len(
@@ -1609,7 +1604,7 @@ def beside_label_room(
     and the text.  A pure function of the text, the section's line count and
     the metrics, so Stage 1.1 reserves the room the label pass draws in.
     """
-    reach = max(section_line_count(graph, section) - 1, 0) * graph_offset_step(graph)
+    reach = max(_section_line_count(graph, section) - 1, 0) * graph_offset_step(graph)
     room = (
         reach
         + TB_PILL_EDGE_OFFSET
@@ -1620,14 +1615,27 @@ def beside_label_room(
     return reach, room
 
 
+def beside_label_span(
+    graph: MetroGraph, section: Section, station: Station, side: float
+) -> tuple[float, float]:
+    """``(inner, outer)`` x of *station*'s beside-pill label on *side* of X, at
+    its room (:func:`beside_label_room`): the outer bound of its pill and the
+    label's outer edge with its box margin."""
+    reach, room = beside_label_room(graph, section, station)
+    return station.x + side * (reach + TB_PILL_EDGE_OFFSET), station.x + side * room
+
+
 def beside_label_candidate(
     graph: MetroGraph, section: Section, station: Station, side: float
 ) -> LabelPlacement:
-    """*station*'s label hung at the outer bound of its pill on *side* of X."""
-    reach, _ = beside_label_room(graph, section, station)
-    return label_beside_pill(
-        station, station.x + side * (reach + TB_PILL_EDGE_OFFSET), left=side < 0
-    )
+    """*station*'s label hung at the outer bound of its pill on *side* of X.
+
+    It hangs off the section's reach, not the pill as drawn
+    (:func:`_place_tb_label`): Stage 1.1 decides the side before any lane is
+    drawn, so the side must hold for every pill the lanes can draw.
+    """
+    inner, _outer = beside_label_span(graph, section, station, side)
+    return label_beside_pill(station, inner, left=side < 0)
 
 
 def _place_tb_label(ctx: _LabelCtx, station: Station) -> LabelPlacement:
@@ -1678,29 +1686,21 @@ def _place_angled_label(
     panel's top-rail baseline), every other rail below.
     """
     graph = ctx.graph
-    label_angle = ctx.label_angle
     if rail_side is not None:
         diag_above = rail_side
     else:
         diag_above = _diagonal_prefer_above(graph, station)
-    if diag_above:
-        return LabelPlacement(
-            station_id=station.id,
-            text=station.label,
-            x=station.x,
-            y=station.y + min_off - ctx.label_offset - diagonal_label_offset(),
-            above=True,
-            angle=-label_angle,
-            text_anchor="start",
-            drawn_extent=graph.station_is_rail(station.id),
-        )
     return LabelPlacement(
         station_id=station.id,
         text=station.label,
         x=station.x,
-        y=station.y + max_off + ctx.label_offset + diagonal_label_offset(),
-        above=False,
-        angle=label_angle,
+        y=(
+            station.y + min_off - ctx.label_offset - diagonal_label_offset()
+            if diag_above
+            else station.y + max_off + ctx.label_offset + diagonal_label_offset()
+        ),
+        above=diag_above,
+        angle=-ctx.label_angle if diag_above else ctx.label_angle,
         text_anchor="start",
         drawn_extent=graph.station_is_rail(station.id),
     )
@@ -2054,8 +2054,6 @@ def rail_tilted_label_boxes(
     (:func:`_apply_rail_label_angle`), the markers being the rails each
     station spans (:func:`rail_marker_span`).
     """
-    from nf_metro.layout.phases._common import rail_marker_span
-
     ids = [
         sid
         for sid in section.station_ids

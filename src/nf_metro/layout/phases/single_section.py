@@ -14,7 +14,7 @@ from nf_metro.layout.bypass_requests import (
     record_beside_label_sides,
     resolve_section_bypass_requests,
     seat_position,
-    skirted_stations,
+    skirted_sides,
     unseated_margin_loops,
 )
 from nf_metro.layout.constants import (
@@ -1049,7 +1049,7 @@ def _reserve_beside_label_room(
     """
     if lanes_run_along_y(section.direction or "LR"):
         return
-    skirted = skirted_stations(graph, section.id, sub.stations)
+    skirted = skirted_sides(graph, section.id, sub.stations)
     for _x, sid in sorted((s.x, s.id) for s in beside_labelled_stations(sub.stations)):
         s = sub.stations[sid]
         out = beside_label_side(graph, sid)

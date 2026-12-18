@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from conftest import laid_out
 from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
@@ -2017,8 +2018,8 @@ def test_the_settled_reroute_reports_the_widths_it_asks_for_afresh() -> None:
 
 LABEL_WRAP_ROW_GAP = TOPOLOGIES / "render_labelwrap_row_gap.mmd"
 
-# Fixtures whose render-time bbox growth leaves a row boundary short of the
-# clearance it owes, with no corridor reserved there to state the demand.
+# Fixtures that wrap a station label in the box above row boundary 1, with no
+# corridor reserved across that boundary.
 WRAP_GROWN_CLEARANCE_CORPUS = (
     TOPOLOGIES / "manual_rl_row_nonconsumer_bypass.mmd",
     TOPOLOGIES / "packed_cell_cellmate_bypass.mmd",
@@ -2089,9 +2090,7 @@ def test_a_wrapped_label_is_paid_for_at_placement(path: Path) -> None:
         if "\n" in place.text and "\n" not in stations[place.station_id].label
     ], "no label wrapped, so the box never needed room for one"
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        laid = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    laid = laid_out(path)
     assert measure_row_gap_clearance(laid, SECTION_Y_GAP) == ()
     assert _row_boundary_clearance(laid, 1) == pytest.approx(82.0)
 

@@ -58,6 +58,15 @@ from nf_metro.layout.constants import (
     graph_offset_step,
 )
 from nf_metro.layout.geometry import section_bbox_span, shift_section_rails
+from nf_metro.layout.labels import (
+    _RAIL_LABEL_PANEL_CLEARANCE,
+    _label_text_height,
+    _rail_above_threshold,
+    below_group_band_edge,
+    label_text_width,
+    rail_label_drawn_width,
+    rail_tilted_label_boxes,
+)
 from nf_metro.layout.pass_metrics import (
     active_metrics,
     inter_row_edge_clearance,
@@ -686,8 +695,6 @@ def _layout_section_rails(
     # head terminus's icons, before any column takes its x.
     head_label_extra = 0.0
     if graph.label_angle:
-        from nf_metro.layout.labels import rail_tilted_label_boxes
-
         label_boxes = rail_tilted_label_boxes(graph, section, placed, per_line_y)
         head_label_extra = max(
             [0.0]
@@ -789,8 +796,6 @@ def _fit_box_to_level_label_bands(
     """Grow the laid panel's box down to its below group bands
     (:func:`~nf_metro.layout.labels.below_group_band_edge`) hung off its level
     labels, each hanging :func:`_rail_label_hang` under the bottom rail."""
-    from nf_metro.layout.labels import below_group_band_edge
-
     bottom = max(rails.values(), default=0.0)
     spans = {
         sid: (bottom + hang[0], bottom + hang[0] + hang[1])
@@ -798,9 +803,13 @@ def _fit_box_to_level_label_bands(
         if (st := placed[sid]).label.strip()
         and (hang := _rail_label_hang(graph, st)) is not None
     }
-    band = below_group_band_edge(graph, section, spans, {}, placed)
-    if band is not None and band > section.bbox_y + section.bbox_h:
-        section.bbox_h = band - section.bbox_y
+    _grow_box_down(section, below_group_band_edge(graph, section, spans, {}, placed))
+
+
+def _grow_box_down(section: Section, edge: float | None) -> None:
+    """Grow *section*'s box down so its bottom reaches *edge*."""
+    if edge is not None and edge > section.bbox_y + section.bbox_h:
+        section.bbox_h = edge - section.bbox_y
 
 
 def _fit_box_to_tilted_labels(
@@ -813,7 +822,6 @@ def _fit_box_to_tilted_labels(
     labels draw in (:func:`~nf_metro.layout.labels.rail_tilted_label_boxes`),
     each with its box margin, and down to its below group bands
     (:func:`~nf_metro.layout.labels.below_group_band_edge`) hung off them."""
-    from nf_metro.layout.labels import below_group_band_edge, rail_tilted_label_boxes
     from nf_metro.layout.window_plan import grow_box_to_extent
 
     boxes = dict(rail_tilted_label_boxes(graph, section, placed, rails))
@@ -826,12 +834,8 @@ def _fit_box_to_tilted_labels(
     )
     spans = {sid: (box[1], box[3]) for sid, box in boxes.items()}
     band = below_group_band_edge(graph, section, spans, {}, placed)
-    low = max(
-        max(box[3] for box in boxes.values()) + LABEL_BBOX_MARGIN,
-        -math.inf if band is None else band,
-    )
-    if low > section.bbox_y + section.bbox_h:
-        section.bbox_h = low - section.bbox_y
+    low = max(box[3] for box in boxes.values()) + LABEL_BBOX_MARGIN
+    _grow_box_down(section, low if band is None else max(low, band))
 
 
 def _rail_label_band(
@@ -862,12 +866,6 @@ def _rail_label_hang(graph: MetroGraph, st: Station) -> tuple[float, float] | No
     """``(clearance, footprint)`` of *st*'s rail label off its rail, as
     :func:`_rail_label_band` describes, or None for a station that hangs no
     label off the rail panel."""
-    from nf_metro.layout.labels import (
-        _RAIL_LABEL_PANEL_CLEARANCE,
-        _label_text_height,
-        rail_label_drawn_width,
-    )
-
     if st.is_port or st.off_track or st.is_blank_terminus:
         return None
     h = _label_text_height(st.label)
@@ -895,7 +893,6 @@ def _rail_above_label_stations(
     excluded.  Uses each station's line rail Y (station ``y`` is not yet
     assigned when this runs).
     """
-    from nf_metro.layout.labels import _rail_above_threshold
 
     def _labelled(sid: str) -> bool:
         st = graph.stations.get(sid)
@@ -985,7 +982,6 @@ def _label_aware_x_spacing(
     keeps every label on one line while the rails stay evenly spaced.
     """
     from nf_metro.layout.constants import LABEL_MARGIN
-    from nf_metro.layout.labels import label_text_width
 
     # Diagonal labels are all drawn at the same angle, so adjacent columns'
     # labels are parallel and collide only by their perpendicular separation,

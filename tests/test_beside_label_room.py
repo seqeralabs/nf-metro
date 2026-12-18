@@ -10,15 +10,16 @@ box.
 from __future__ import annotations
 
 import warnings
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
-from conftest import lane_reach_param
+from conftest import laid_out, lane_reach_param
 
-from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.api import resolve_theme
 from nf_metro.layout import labels
-from nf_metro.layout.bypass_requests import beside_label_side, skirted_stations
-from nf_metro.layout.labels import LabelPlacement, _LabelCtx, label_text_width
+from nf_metro.layout.bypass_requests import beside_label_side, skirted_sides
+from nf_metro.layout.labels import label_text_width
 from nf_metro.layout.phases import ports, single_section
 from nf_metro.layout.phases.guards import PhaseInvariantError
 from nf_metro.layout.phases.single_section import _reserve_beside_label_room
@@ -26,8 +27,6 @@ from nf_metro.parser.model import MetroGraph, Section, Station
 from nf_metro.render import emit_render_plan, validate_render
 from nf_metro.render.svg import build_render_plan
 from nf_metro.render.validate import LABEL_STRIKE
-
-ROOT = Path(__file__).parents[1]
 
 # Each map has a label a request helper sends to the high-x side, away from
 # the low-x side a label takes by default.
@@ -42,34 +41,17 @@ RIGHT_SENT = (
     [lane_reach_param(Path(p)) for p in RIGHT_SENT],
     ids=lambda p: Path(p).stem,
 )
-def test_a_recorded_side_label_grows_no_box_and_is_struck_by_nothing(
-    path: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = ROOT / path
-    graph = prepare_graph(source.read_text(), source_dir=str(source.parent))
+def test_a_recorded_side_label_is_struck_by_nothing(path: str) -> None:
+    graph = laid_out(path)
     skirted = {
         sid
         for section_id in graph.sections
-        for sid in skirted_stations(graph, section_id, graph.stations)
+        for sid in skirted_sides(graph, section_id, graph.stations)
     }
     assert any(beside_label_side(graph, sid) == 1.0 for sid in skirted)
-    grown: list[tuple[str, tuple[float, float], tuple[float, float]]] = []
-    place = labels._place_tb_label
-
-    def spy(ctx: _LabelCtx, station: Station) -> LabelPlacement:
-        section = ctx.graph.sections[station.section_id or ""]
-        before = (section.bbox_x, section.bbox_w)
-        placed = place(ctx, station)
-        after = (section.bbox_x, section.bbox_w)
-        if after != before:
-            grown.append((station.id, before, after))
-        return placed
-
-    monkeypatch.setattr(labels, "_place_tb_label", spy)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         plan = build_render_plan(graph, resolve_theme(graph))
-    assert not grown
     strikes = [
         f.message
         for f in validate_render(emit_render_plan(plan))
@@ -98,7 +80,7 @@ def _label_beside_a_column(
         graph.add_station(station)
         section.station_ids.append(sid)
     graph._bypass_request_state.beside_label_sides["a"] = out
-    monkeypatch.setattr(single_section, "skirted_stations", lambda *_: {"a"})
+    monkeypatch.setattr(single_section, "skirted_sides", lambda *_: {"a": out})
     return graph, section
 
 
@@ -128,10 +110,7 @@ def test_a_trunk_shifted_under_its_drop_keeps_its_stations_and_label_room() -> N
     """Stage 3.4 moves ``sec2``'s trunk 142px right to sit under the exit X it
     drops from; the box the stations land in covers each of them with the
     label room on its recorded side."""
-    source = ROOT / "tests/data/canvas_placement/f8401369.mmd"
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        graph = prepare_graph(source.read_text(), source_dir=str(source.parent))
+    graph = laid_out("tests/data/canvas_placement/f8401369.mmd")
     section = graph.sections["sec2"]
     low, high = section.bbox_x, section.bbox_x + section.bbox_w
     for sid in section.station_ids:
@@ -154,12 +133,13 @@ def test_a_trunk_shift_may_not_grow_into_a_neighbouring_column(
         section = Section(id=sid, name=sid, grid_col=col)
         section.bbox_x, section.bbox_w, section.bbox_h = x, 100.0, 100.0
         graph.sections[sid] = section
-    check = ports._require_clear_of_neighbour_columns
-    if raises:
-        with pytest.raises(PhaseInvariantError, match="neighbouring column"):
-            check(graph, graph.sections["grown"])
-    else:
-        check(graph, graph.sections["grown"])
+    expectation = (
+        pytest.raises(PhaseInvariantError, match="neighbouring column")
+        if raises
+        else nullcontext()
+    )
+    with expectation:
+        ports._require_clear_of_neighbour_columns(graph, graph.sections["grown"])
 
 
 # Each map has a MARGIN loop whose lane lies beyond its vertical section's
@@ -174,10 +154,7 @@ MARGIN_LOOP_LANES = (
 
 @pytest.mark.parametrize("path", MARGIN_LOOP_LANES, ids=lambda p: Path(p).stem)
 def test_a_vertical_box_holds_its_margin_loop_lanes(path: str) -> None:
-    source = ROOT / path
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        graph = prepare_graph(source.read_text(), source_dir=str(source.parent))
+    graph = laid_out(path)
     outside = [
         (section.id, sid)
         for section in graph.sections.values()

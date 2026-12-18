@@ -311,7 +311,7 @@ def _discover_fixtures() -> list[str]:
 ALL_FIXTURES = _discover_fixtures()
 
 
-def _y55_fixtures() -> list[Any]:
+def _y_spacing_55_fixtures() -> list[Any]:
     """``ALL_FIXTURES`` for a check laid out at ``y_spacing=55``."""
     return [
         pytest.param(
@@ -8104,7 +8104,7 @@ def _snap_to_grid_offenders(
     return offenders
 
 
-@corpus_check(_y55_fixtures(), path_of=_resolve_fixture)
+@corpus_check(_y_spacing_55_fixtures(), path_of=_resolve_fixture)
 def test_all_stations_snap_to_grid(fixture):
     """Every on-track station's Y must be at ``trunk_y + k * y_spacing``
     for some integer ``k``.
@@ -9349,7 +9349,7 @@ def test_routed_paths_clear_next_row_headers(fixture):
 # ---------------------------------------------------------------------------
 
 
-@corpus_check(_y55_fixtures(), path_of=_resolve_fixture)
+@corpus_check(_y_spacing_55_fixtures(), path_of=_resolve_fixture)
 def test_section_entry_hub_on_grid(fixture):
     """Section entry/exit hub stations (``_hub`` suffix) must sit on the
     row's Y grid (integer or half-integer multiple of ``y_spacing``
@@ -11762,7 +11762,7 @@ graph LR
 # ---------------------------------------------------------------------------
 
 
-@corpus_check(_y55_fixtures(), path_of=_resolve_fixture)
+@corpus_check(_y_spacing_55_fixtures(), path_of=_resolve_fixture)
 def test_half_grid_stations_straddle_in_pairs(fixture):
     """A station sitting half a pitch off the trunk must have a partner
     mirrored across it.

@@ -289,8 +289,8 @@ def _edge_points(
 def _labelled_stations(graph: MetroGraph) -> list[tuple[Section, Station]]:
     """The stations whose labels a horizontal-flow box holds.
 
-    Angled labels and vertical-flow boxes are left out: their label growth is
-    decided elsewhere.  A rail panel holds its labels only in a rail-laid map.
+    Angled labels and vertical-flow boxes are left out: their label room is
+    reserved elsewhere.  A rail panel holds its labels only in a rail-laid map.
     """
     if graph.label_angle:
         return []
@@ -339,18 +339,19 @@ def _record_label_extents(graph: MetroGraph) -> None:
         label_angle=graph.label_angle or 0.0,
         read_recorded=True,
     )
-    graph.label_extents = {}
+    extents: dict[str, tuple[float, float, float, float]] = {}
     for placement in placements:
         station = graph.stations.get(placement.station_id or "")
         if station is None or not station.section_id:
             continue
         x0, y0, x1, y1 = _label_bbox(placement)
-        graph.label_extents[station.id] = (
+        extents[station.id] = (
             x0 - station.x,
             y0 - station.y,
             x1 - station.x,
             y1 - station.y,
         )
+    graph.label_extents = extents
 
 
 def grow_boxes_to_recorded_labels(graph: MetroGraph) -> None:

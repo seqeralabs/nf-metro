@@ -1511,7 +1511,7 @@ def _shift_section_trunk(
     moved station with the label room Stage 1.1 reserved on its recorded side,
     and a box that would grow into a neighbouring column raises.
     """
-    from nf_metro.layout.labels import beside_label_room
+    from nf_metro.layout.labels import beside_label_span
 
     bbox_right = section.bbox_x + section.bbox_w
     lo, hi = section_bbox_span(section, "x")
@@ -1529,8 +1529,8 @@ def _shift_section_trunk(
         reach_lo = reach_hi = st.x
         side = beside_label_side(graph, sid)
         if side is not None and st.label.strip():
-            _reach, room = beside_label_room(graph, section, st)
-            reach_lo, reach_hi = sorted((st.x, st.x + side * room))
+            _inner, outer = beside_label_span(graph, section, st, side)
+            reach_lo, reach_hi = sorted((st.x, outer))
         lo, hi = min(lo, reach_lo), max(hi, reach_hi)
     overrun = (exit_x + active_curve_radius()) - bbox_right
     if overrun > 0:

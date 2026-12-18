@@ -28,7 +28,7 @@ from nf_metro.layout.geometry import (
 )
 from nf_metro.layout.labels import (
     _label_text_height,
-    beside_label_room,
+    beside_label_span,
     label_text_width,
 )
 from nf_metro.layout.pass_metrics import (
@@ -2147,8 +2147,8 @@ def _off_track_fit_edge(
             side = beside_label_side(graph, sid)
             if station is None or side is None or side != sign:
                 continue
-            _reach, room = beside_label_room(graph, section, station)
-            target = combine(target, station.x + side * room)
+            _inner, outer = beside_label_span(graph, section, station, side)
+            target = combine(target, outer)
     return target
 
 

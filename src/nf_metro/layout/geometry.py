@@ -320,6 +320,16 @@ def lanes_run_along_x(direction: str) -> bool:
     return AxisFrame.axes_for_direction(direction)[1] == "x"
 
 
+def lane_run_box(
+    x: float, y: float, across: float, half_flat: float, lanes_along_x: bool
+) -> _Box:
+    """The box a lane run at ``(x, y)`` draws in: *half_flat* either way along
+    the flow and *across* either way across it."""
+    if lanes_along_x:
+        return (x - across, y - half_flat, x + across, y + half_flat)
+    return (x - half_flat, y - across, x + half_flat, y + across)
+
+
 def box_growth_sign(direction: str, axis: str) -> float:
     """Which way a section's box extent grows along *axis* from its anchored edge.
 

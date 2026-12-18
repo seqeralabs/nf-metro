@@ -1844,9 +1844,9 @@ def _guard_rail_above_label_band(graph: MetroGraph, phase: str) -> None:
     Single-rail stations on a panel's top rail are labelled above the top rail
     (``labels._rail_label_side``); the engine reserves a band for them by pushing
     the rails down (``rail_mode._layout_section_rails``).  If that band is smaller
-    than the labels' footprint, ``place_labels`` grows the panel box upward at
-    render time and can climb into the section stacked above it.  Verify the
-    reservation independently of the code that makes it.
+    than the labels' footprint, the labels draw above the panel box and can
+    climb into the section stacked above it.  Verify the reservation
+    independently of the code that makes it.
     """
     if not graph.has_rail_sections:
         return
@@ -1867,7 +1867,7 @@ def _guard_rail_above_label_band(graph: MetroGraph, phase: str) -> None:
             raise PhaseInvariantError(
                 f"{phase}: rail section {section.id!r} reserves {reserved:.1f}px "
                 f"above its top rail but its above-labels need {needed:.1f}px; "
-                f"render-time label growth would climb out of the box"
+                f"the labels would climb out of the box"
             )
 
 
@@ -1917,8 +1917,7 @@ def _guard_rail_interior_as_laid(graph: MetroGraph, phase: str) -> None:
     read that interior, so a moved rail station draws off its rails.  The
     engine runs this live at the seal and at layout end, so a mover no stage
     exempts fails closed on any input, and after every stage under validate
-    to name the stage that moved it.  It stays off the render chokepoint:
-    render-time label growth legitimately resizes a section box after layout.
+    to name the stage that moved it.
     """
     if graph.line_spread is LineSpread.RAILS:
         return

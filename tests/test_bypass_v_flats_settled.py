@@ -120,10 +120,12 @@ def test_a_loop_climbs_onto_its_row_a_straight_short_of_the_next_marker() -> Non
 
 def test_render_settlement_probes_label_obstacles_on_reanchored_junctions() -> None:
     """Render settlement moves ``sec2``, and the label obstacle probe routes
-    through the junction past ``sec2__exit_right``: it reads that junction
-    re-anchored level with the moved port."""
+    through the junction past ``sec2__exit_right``: the render completes with
+    that junction re-anchored level with the moved port."""
     graph = _settled(f"{DATA}/obstacle_box_label_side.mmd")
     plan = render_graph_result(
         graph, resolve_theme(graph, "light"), RenderConfig()
     ).plan
-    assert plan.routes
+    junction = plan.graph.stations["__junction_sec2__exit_right"]
+    port = plan.graph.stations["sec2__exit_right"]
+    assert junction.y == pytest.approx(port.y)

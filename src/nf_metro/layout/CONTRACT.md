@@ -2377,12 +2377,9 @@ They are design evidence, not part of this specification.
   plan is the ledger the last settlement consumed, projected through its
   translations, carrying the accepted record. An observation that accepted no
   plan has no record to publish, and one that published a requirement is
-  settled below, so neither is drawn. A drawn observation can replay
-  inputs from before the group-caption band was reserved, so the publish step
-  reserves the band again after placing labels; the reservation only grows a
-  box. An observation that is not drawn has its geometry (station
-  coordinates, section boxes, and bypass-label obstacles) discarded by
-  `_restoring_route_observation_geometry`. A
+  settled below, so neither is drawn. An observation that is not drawn has
+  its geometry (station coordinates, section boxes, and bypass-label
+  obstacles) discarded by `_restoring_route_observation_geometry`. A
   `CORRIDOR_COHORT_APERTURE` requirement it publishes is settled once against
   the observed plan, the grant is proven from that settlement's own
   translations to pay every measured deficit (`_assert_aperture_grant_closes`:

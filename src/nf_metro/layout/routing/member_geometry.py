@@ -2289,8 +2289,9 @@ def _allocate_bundle_around_claims(
         for item in items
     }
 
+    runs_beside = [item for item in items if own_strokes[item.key]]
+
     def joins_own_line(delta: float) -> bool:
-        runs_beside = [item for item in items if own_strokes[item.key]]
         return bool(runs_beside) and all(
             any(
                 abs(item.channel.x + delta - stroke) <= COORD_TOLERANCE

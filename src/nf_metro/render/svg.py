@@ -2156,10 +2156,9 @@ def _settle_render_geometry(
     :func:`settle_route_envelopes`, which widens any row or column boundary that
     the settled envelopes left short of what it owes: too narrow for a reserved
     corridor, or below the clearance its facing boxes owe each other after those
-    bites out of the gaps.  One translation pays both, so the row gap a label
-    wrap ate is restored by the same move that seats a corridor.  Settlement runs
-    last of the geometry steps; a translation moves whole rows and columns, so
-    routes and labels are derived again from the result.
+    bites out of the gaps.  One translation pays both.  Settlement runs last of
+    the geometry steps; a translation moves whole rows and columns, so routes
+    and labels are derived again from the result.
 
     The re-route is handed that same ledger.  A boundary settlement widened for
     a corridor is one the router must place that corridor inside, so it reads
@@ -2710,11 +2709,11 @@ def _settle_once_on_the_canvas(
 def _settled_render_graph(source_graph: MetroGraph, theme: Theme) -> MetroGraph:
     """A private copy of *source_graph* carrying the geometry a render draws.
 
-    ``render_svg`` finishes geometry -- label wrapping, the header reconcile,
-    envelope settlement, the move clear of the canvas margins -- on a copy, so
-    the caller's graph keeps the coordinates ``compute_layout`` left.  Callers
-    that need to reason about what was actually drawn ask for the settled copy
-    rather than re-deriving those steps.
+    ``render_svg`` finishes geometry -- envelope settlement and the move clear
+    of the canvas margins -- on a copy, so the caller's graph keeps the
+    coordinates ``compute_layout`` left.  Callers that need to reason about
+    what was actually drawn ask for the settled copy rather than re-deriving
+    those steps.
     """
     scaled_theme = _drawn_theme(theme, source_graph)
     section_y_gap = (
@@ -6263,10 +6262,17 @@ def _group_bands(
     whose members are all missing/hidden are skipped.
     """
 
+    marker_extents: dict[str, tuple[float, float, float, float]] = {}
+
+    def marker_extent(station: Station) -> tuple[float, float, float, float]:
+        if station.id not in marker_extents:
+            marker_extents[station.id] = _station_marker_extent(
+                station, graph, theme, station_offsets
+            )
+        return marker_extents[station.id]
+
     def marker_y(station: Station) -> tuple[float, float]:
-        _x0, _x1, top, bottom = _station_marker_extent(
-            station, graph, theme, station_offsets
-        )
+        _x0, _x1, top, bottom = marker_extent(station)
         return top, bottom
 
     out: list[_GroupBand] = []
@@ -6276,9 +6282,7 @@ def _group_bands(
         label_extents or {},
         theme.label_font_size * GROUP_LABEL_FONT_SCALE,
     ):
-        extents = [
-            _station_marker_extent(s, graph, theme, station_offsets) for s in members
-        ]
+        extents = [marker_extent(s) for s in members]
         above = group.position == "above"
         out.append(
             _GroupBand(

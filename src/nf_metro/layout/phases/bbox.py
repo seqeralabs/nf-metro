@@ -616,16 +616,39 @@ def _unseated_loop_extents(
     return extents
 
 
+_BandInputs = tuple[dict[str, tuple[float, float]], dict[tuple[str, str], float]]
+
+
+def _recorded_band_inputs(graph: MetroGraph) -> _BandInputs | None:
+    """The recorded labels' y spans and the station offsets the below group
+    bands are measured against; ``None`` for a map with no group or before the
+    Stage 6.12 record."""
+    if not (graph.groups and graph.label_extents):
+        return None
+    from nf_metro.layout.routing import compute_station_offsets
+
+    spans = {
+        sid: (graph.stations[sid].y + extent[1], graph.stations[sid].y + extent[3])
+        for sid, extent in graph.label_extents.items()
+    }
+    return spans, compute_station_offsets(graph)
+
+
 def recorded_label_edge(
-    graph: MetroGraph, section: Section, *, top: bool
+    graph: MetroGraph,
+    section: Section,
+    *,
+    top: bool,
+    band_inputs: _BandInputs | None = None,
 ) -> float | None:
     """The top (or bottom) edge *section*'s labels need, with their box margin,
     from the Stage 6.12 record (``graph.label_extents``); ``None`` before the
     record or for a section with no label.
 
     The bottom edge also holds the section's below group bands
-    (:func:`below_group_band_edge`), measured against the recorded labels.  A
-    rail panel's bands are its lay's, so it takes none here.
+    (:func:`below_group_band_edge`), measured against the recorded labels
+    (*band_inputs*, else :func:`_recorded_band_inputs`).  A rail panel's bands
+    are its lay's, so it takes none here.
     """
     edges = [
         graph.stations[sid].y + (extent[1] if top else extent[3])
@@ -635,18 +658,12 @@ def recorded_label_edge(
     if top:
         return min(edges) - LABEL_BBOX_MARGIN if edges else None
     edges = [edge + LABEL_BBOX_MARGIN for edge in edges]
-    if graph.groups and graph.label_extents and section.id not in graph._rail_lay:
-        from nf_metro.layout.routing import compute_station_offsets
-
-        spans = {
-            sid: (graph.stations[sid].y + extent[1], graph.stations[sid].y + extent[3])
-            for sid, extent in graph.label_extents.items()
-        }
-        band = below_group_band_edge(
-            graph, section, spans, compute_station_offsets(graph)
-        )
-        if band is not None:
-            edges.append(band)
+    if section.id not in graph._rail_lay:
+        inputs = band_inputs or _recorded_band_inputs(graph)
+        if inputs is not None:
+            band = below_group_band_edge(graph, section, *inputs)
+            if band is not None:
+                edges.append(band)
     return max(edges) if edges else None
 
 
@@ -872,9 +889,12 @@ def _contain_recorded_labels(graph: MetroGraph, *, top: bool) -> None:
     Labels are held to their box at the fine tolerance, every box a rail panel
     included; the edge's ports move with it.
     """
+    # Read once: an edge move carries only that edge's ports, which hold no
+    # recorded label, and the station offsets read no box.
+    band_inputs = None if top else _recorded_band_inputs(graph)
     for section in graph.sections.values():
         low, high = section_bbox_span(section, "y")
-        edge = recorded_label_edge(graph, section, top=top)
+        edge = recorded_label_edge(graph, section, top=top, band_inputs=band_inputs)
         if high <= low or edge is None:
             continue
         if top and edge < low - COORD_TOLERANCE_FINE:
@@ -1487,7 +1507,7 @@ def _tighten_lower_rows_after_shrink(graph: MetroGraph, section_y_gap: float) ->
     from nf_metro.layout.section_placement import (
         _inter_row_routing_minimums,
         _merge_trunk_row_minimums,
-        run_gap_shortfalls,
+        run_gap_measure,
     )
 
     # A horizontal run an inter-row gap must host -- an entry-wrap bundle or a
@@ -1497,6 +1517,7 @@ def _tighten_lower_rows_after_shrink(graph: MetroGraph, section_y_gap: float) ->
     # ``_enforce_min_row_gaps`` reserved at placement.
     routing_min = _inter_row_routing_minimums(graph)
     envelope_min = _merge_trunk_row_minimums(graph)
+    measure_runs = run_gap_measure(graph, path_known=True)
 
     sections_by_start_row: dict[int, list[Section]] = defaultdict(list)
     sections_by_end_row: dict[int, list[Section]] = defaultdict(list)
@@ -1594,9 +1615,7 @@ def _tighten_lower_rows_after_shrink(graph: MetroGraph, section_y_gap: float) ->
             # section pair records the two rows as related at all.
             envelope_top = min(ls.bbox_y for ls in lower)
             slack = min(slack, envelope_top - (global_floor + envelope_gap))
-        run = run_gap_shortfalls(
-            graph, _box_top, _structural_bottom, path_known=True
-        ).get(r)
+        run = measure_runs(_box_top, _structural_bottom).get(r)
         if run is not None:
             slack = min(slack, -run.deficit)
         if slack <= SAME_COORD_TOLERANCE:
