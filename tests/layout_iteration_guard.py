@@ -209,6 +209,7 @@ ROUTING_MODULES = frozenset(
         "route_topology.py",
         "seam_topology.py",
         "settlement_demand.py",
+        "trailing_exits.py",
     }
 )
 PLACEMENT_MODULES = frozenset(

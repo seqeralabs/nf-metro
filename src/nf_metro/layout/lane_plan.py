@@ -299,20 +299,15 @@ from nf_metro.layout.port_order_plan import (
     merge_orders,
     port_travel,
 )
-from nf_metro.layout.route_topology import divergence_junction_exit_ports
 from nf_metro.layout.routing.common import (
     ENTRY_SIDE_DIRECTION,
     EXIT_SIDE_DIRECTION,
     Direction,
     right_normal_axis_sign,
-    trailing_exit_section,
 )
-from nf_metro.layout.routing.context import (
-    _section_lane_frame,
-    stack_detour_side,
-    stack_diverted_junction_branches,
-)
+from nf_metro.layout.routing.context import _section_lane_frame
 from nf_metro.layout.routing.orientation import direction_vector
+from nf_metro.layout.trailing_exits import stack_detours
 from nf_metro.parser.model import (
     LineSpread,
     MetroGraph,
@@ -702,20 +697,7 @@ class _Tracks:
         }
         self.step = graph_offset_step(graph)
         self.builder = PortOrderBuilder(graph, self.exit_order, self.seam_order)
-        exit_ports = divergence_junction_exit_ports(graph)
-        self.stack_detours: dict[tuple[str, str, str], int] = {}
-        """``(exit, line, entry)`` of each junction branch diverting round its
-        column's stack, to the screen side it detours on
-        (:func:`stack_detour_side`)."""
-        for junction_id, edge in stack_diverted_junction_branches(
-            graph, exit_ports
-        ).items():
-            exit_id = exit_ports[junction_id]
-            section = trailing_exit_section(graph, graph.ports[exit_id])
-            assert section is not None
-            self.stack_detours[(exit_id, edge.line_id, edge.target)] = (
-                stack_detour_side(graph, section)
-            )
+        self.stack_detours = stack_detours(graph)
         self.lanes: dict[tuple[str, str], int] = {}
         self.seam_lanes: dict[str, dict[str, int]] = {}
         self.seam_sources: dict[tuple[str, str], str] = {}
@@ -1462,7 +1444,7 @@ class _Tracks:
         approach record read from the exit, or from a flow-side consumer entry
         when it states a side across a parallel travel.  A stack detour
         (:attr:`stack_detours`) takes its magnitude from that exit's approach
-        record and its sign from :func:`stack_detour_side`."""
+        record and its sign from the side it detours on."""
         graph, builder = self.graph, self.builder
         here = builder.cell_centre(exit_id)
         if here is None:

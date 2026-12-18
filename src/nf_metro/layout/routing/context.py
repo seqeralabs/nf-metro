@@ -20,9 +20,7 @@ from nf_metro.layout.fan_ordering import fanout_divergence_peel_order
 from nf_metro.layout.geometry import (
     AxisFrame,
     lane_delta,
-    lanes_run_along_x,
     section_lane_sign,
-    sections_share_a_column,
     station_lane_coord,
 )
 from nf_metro.layout.pass_metrics import bypass_clearance
@@ -41,9 +39,7 @@ from nf_metro.layout.routing.common import (
     _h_segment_penetrates_section,
     bypass_bottom_y,
     compute_bundle_info,
-    facing_perp_side,
     fan_corridor_band,
-    lines_by_section,
     max_grid_row_with_content,
     merge_trunk_force_cross_row,
     resolve_section,
@@ -51,7 +47,6 @@ from nf_metro.layout.routing.common import (
     right_normal_axis_sign,
     row_bottom_edge,
     row_top_edge,
-    trailing_exit_section,
     vertical_flow_sections,
 )
 from nf_metro.layout.routing.reserved_bands import ReservedCorridors
@@ -60,6 +55,7 @@ from nf_metro.layout.routing.reversal import (
     tb_positive_fan_sections,
 )
 from nf_metro.layout.settlement_demand import BoundaryClearanceRequirement
+from nf_metro.layout.trailing_exits import stack_diverted_junction_branches
 from nf_metro.parser.model import (
     Edge,
     MetroGraph,
@@ -799,57 +795,15 @@ def _has_intervening_sections(
     Along ``axis="y"`` the grid is read transposed: *src_col* and *tgt_col* are
     rows and *src_row* is the column the sections must share.
     """
-    return bool(_intervening_sections(graph, src_col, tgt_col, src_row, axis))
-
-
-def _intervening_sections(
-    graph: MetroGraph,
-    src_col: int,
-    tgt_col: int,
-    src_row: int | None = None,
-    axis: Literal["x", "y"] = "x",
-) -> list[Section]:
-    """The sections :func:`_has_intervening_sections` finds."""
     lo, hi = min(src_col, tgt_col), max(src_col, tgt_col)
-    found = []
     for s in graph.sections.values():
         along, lane = (
             (s.grid_col, s.grid_row) if axis == "x" else (s.grid_row, s.grid_col)
         )
-        if s.bbox_w > 0 and lo < along < hi and (src_row is None or lane == src_row):
-            found.append(s)
-    return found
-
-
-def column_stack_obstructs(
-    graph: MetroGraph,
-    col: int | None,
-    src_row: int | None,
-    tgt_row: int | None,
-    overlaid_line: str | None = None,
-) -> bool:
-    """Whether a run down grid column *col* between two rows would plough a
-    section stacked in a row between them.
-
-    With *overlaid_line*, a section that runs that line down its own vertical
-    (TB/BT) trunk does not count: the run overlays that trunk as one
-    continuous stroke.
-    """
-    if col is None or src_row is None or tgt_row is None or abs(tgt_row - src_row) <= 1:
-        return False
-    between = _intervening_sections(graph, src_row, tgt_row, col, axis="y")
-    if not between:
-        return False
-    if overlaid_line is None:
-        return True
-    section_lines = lines_by_section(graph)
-    return any(
-        not (
-            lanes_run_along_x(section.direction)
-            and overlaid_line in section_lines.get(section.id, ())
-        )
-        for section in between
-    )
+        if s.bbox_w > 0 and lo < along < hi:
+            if src_row is None or lane == src_row:
+                return True
+    return False
 
 
 def _intervening_section_obstructs(
@@ -884,65 +838,6 @@ def _intervening_section_obstructs(
         and tgt_lane != src_lane
         and _has_intervening_sections(graph, src, tgt, tgt_lane, axis)
     )
-
-
-def stack_diverted_junction_branches(
-    graph: MetroGraph, divergence_exit_ports: Mapping[str, str]
-) -> dict[str, Edge]:
-    """Per trailing-exit junction, the branch that diverts round its column's stack.
-
-    A divergence junction fed through a vertical-flow section's trailing exit
-    stands on that exit's column.  A branch into a facing entry further along
-    the same column diverts round the stack when the run down the column would
-    plough a section between the two (:func:`column_stack_obstructs`).  The
-    diversion owns the gap beside the column and the jogs into it outright, so
-    a junction is listed only when exactly one branch diverts and every branch
-    runs down the column into a facing entry.  *divergence_exit_ports* maps
-    each divergence junction to the exit port feeding it.
-    """
-    result: dict[str, Edge] = {}
-    for junction_id, exit_port_id in divergence_exit_ports.items():
-        src_sec = trailing_exit_section(graph, graph.ports.get(exit_port_id))
-        if src_sec is None:
-            continue
-        branch = _stack_diverted_branch(graph, junction_id, src_sec)
-        if branch is not None:
-            result[junction_id] = branch
-    return result
-
-
-def stack_detour_side(
-    graph: MetroGraph, section: Section, positive_fan: set[str] | None = None
-) -> int:
-    """Screen-axis sign of the side a trailing-exit run detours round the stack
-    in *section*'s column: the side its lanes fan to (the lane sign of
-    :func:`_section_lane_frame`, positive-fan aware), as a row hop's U-bypass
-    passes on its lane-fan side."""
-    return int(_section_lane_frame(graph, section, positive_fan).secondary_sign)
-
-
-def _stack_diverted_branch(
-    graph: MetroGraph, junction_id: str, src_sec: Section
-) -> Edge | None:
-    """The one branch off *junction_id* that diverts, or ``None`` when none or
-    several do, or any branch leaves the column or misses a facing entry."""
-    facing = facing_perp_side(src_sec.direction)
-    diverted: list[Edge] = []
-    for edge in graph.edges_from(junction_id):
-        port = graph.ports.get(edge.target)
-        tgt_sec = graph.sections.get(port.section_id) if port else None
-        if (
-            port is None
-            or tgt_sec is None
-            or port.side is not facing
-            or not sections_share_a_column(src_sec, tgt_sec)
-        ):
-            return None
-        if column_stack_obstructs(
-            graph, src_sec.grid_col, src_sec.grid_row, tgt_sec.grid_row, edge.line_id
-        ):
-            diverted.append(edge)
-    return diverted[0] if len(diverted) == 1 else None
 
 
 def _packed_cell_mate_obstructs(

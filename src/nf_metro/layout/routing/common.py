@@ -48,6 +48,7 @@ from nf_metro.layout.routing.reserved_bands import (
     corridor_clearance_band,
     held_in_reserved_band,
 )
+from nf_metro.layout.trailing_exits import trailing_exit_section
 from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide, Section, Station
 
 
@@ -256,29 +257,6 @@ def trailing_perp_side(direction: str) -> PortSide:
     Only meaningful for a vertical-flow (TB/BT) section.
     """
     return PortSide.BOTTOM if AxisFrame.flow_sign(direction) > 0 else PortSide.TOP
-
-
-def facing_perp_side(direction: str) -> PortSide:
-    """The TOP/BOTTOM side an entry faces a vertical-flow trailing exit from.
-
-    The opposite of :func:`trailing_perp_side`: an entry further along the
-    column meets the trunk through the edge turned towards the exit.
-    """
-    return PortSide.TOP if AxisFrame.flow_sign(direction) > 0 else PortSide.BOTTOM
-
-
-def trailing_exit_section(graph: MetroGraph, port: Port | None) -> Section | None:
-    """The vertical-flow section *port* is the trailing (flow-side) exit of."""
-    if port is None or port.is_entry:
-        return None
-    section = graph.sections.get(port.section_id)
-    if (
-        section is None
-        or not lanes_run_along_x(section.direction)
-        or port.side is not trailing_perp_side(section.direction)
-    ):
-        return None
-    return section
 
 
 def is_trailing_exit(graph: MetroGraph, port: Port | None) -> bool:

@@ -55,8 +55,9 @@ from nf_metro.layout.route_plan import (
     fan_lane_seat_keys,
     ordered_unique,
 )
-from nf_metro.layout.routing.common import lines_by_section, trailing_exit_section
+from nf_metro.layout.routing.common import lines_by_section
 from nf_metro.layout.routing.context import _section_lane_frame
+from nf_metro.layout.trailing_exits import trailing_exit_section
 from nf_metro.parser.commitments import FlowDirection, is_flow_direction
 from nf_metro.parser.model import LineSpread, MetroGraph, PortSide, Section
 from nf_metro.parser.route_topology import (

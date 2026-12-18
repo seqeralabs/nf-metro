@@ -132,11 +132,9 @@ from nf_metro.layout.routing.context import (
     _section_lane_frame,
     _tb_x_offset,
     boxed_fanout_junction,
-    column_stack_obstructs,
     fan_turning_slots,
     is_near_vertical_drop,
     packed_cell_same_row_bypass,
-    stack_detour_side,
 )
 from nf_metro.layout.routing.corners import (
     bypass_stagger,
@@ -173,6 +171,7 @@ from nf_metro.layout.settlement_demand import (
     BoundaryClearanceRequirement,
     SettlementAxis,
 )
+from nf_metro.layout.trailing_exits import column_stack_obstructs, stack_detour_side
 from nf_metro.parser.model import (
     Edge,
     MetroGraph,
