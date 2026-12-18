@@ -28,6 +28,9 @@ For someone changing nf-metro itself:
 | [`nf-metro-layout-fix`](nf-metro-layout-fix/SKILL.md) | Drive code-level fixes to nf-metro layout when a real pipeline render exposes a bug. Savepoint pattern, invariant-test-first-then-fix-then-runtime-validator loop, conditional gating, the "improvement ratchet". |
 | [`nf-metro-gate-triage`](nf-metro-gate-triage/SKILL.md) | Run a routing gate-arm triage slice: give every un-exercised branch in a `layout/routing/` module a verdict (reachable -> fixture, defensive, candidate-dead, or reachable-but-defective -> file a bug). Wraps the methodology in [`docs/dev/routing_gate_triage.md`](../../docs/dev/routing_gate_triage.md). |
 | [`pr-chain-vet`](pr-chain-vet/SKILL.md) | Per-PR vetting on a stacked PR chain: gallery diff vs `main`, classify every changed example, `/simplify` pass, sweep narrative comments, get CI green, post-merge cleanup in the right order. |
+| [`nf-metro-pr-review`](nf-metro-pr-review/SKILL.md) | Adversarial review of an nf-metro PR, ours or a contributor's: test every claim in the description, run the simplify reviewers plus an adversarial one, check the PR against the blockers and the layout planning rules, verify every finding, then post a short review with tested suggestion blocks. |
+| [`planning-step`](planning-step/SKILL.md) | Temporary. Take the next open step of the #2094 layout plan and land it on `main` as one small PR: activate the planned decision, delete its legacy twin, lower the iteration-allowlist ceiling, update #2094. Reuses fix-issue's agents and gates. Deleted when #2094 has no open steps. |
+| [`decision-page`](decision-page/SKILL.md) | Put a maintainer ruling with renders on one Claude artifact page: one plain question per decision, option cards with the recommended one marked, whole map renders labelled by the option they show, a comment box. Builds the page from a JSON spec, publishes it with a database, and reads the answers back. |
 
 ### Publishing / CI ops
 
@@ -64,6 +67,13 @@ explicitly):
   `pr-chain-vet` work is in flight.
 - `fix-issue` Step 4 references `render-topologies` for the optional
   pre-push local diff.
+- `planning-step` runs fix-issue's coordinator, agents and gates on a #2094
+  step instead of an issue. A fix-issue run that completes a planned piece
+  without activating it hands that activation to `planning-step` as the
+  next planning PR.
+- `nf-metro-pr-review` links to fix-issue's references for its blockers and
+  gates rather than restating them, and uses the same `pinin4fjords:simplify`
+  pass as `fix-issue-simplifier`.
 
 ## Conventions
 

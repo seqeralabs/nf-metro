@@ -6,6 +6,8 @@ on:
       - "website/public/playground/**"
       - "website/src/pages/playground.astro"
       - "website/playground-tests/**"
+      - "website/src/lib/playground-assets.mjs"
+      - "scripts/build_playground_lock.py"
       - "src/nf_metro/**"
       - ".github/workflows/playground-e2e.yml"
   workflow_dispatch:
@@ -31,6 +33,9 @@ jobs:
 
       - name: Install nf-metro (the manifest generator imports build_gallery)
         run: pip install -e ".[docs]"
+
+      - name: Pin the playground's runtime dependencies
+        run: python scripts/build_playground_lock.py
 
       - name: Build playground example manifest
         run: python scripts/build_playground_examples.py

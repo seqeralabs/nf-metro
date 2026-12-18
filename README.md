@@ -67,8 +67,8 @@ Write a two-line pipeline to `pipeline.mmd`:
 ```bash
 cat > pipeline.mmd <<'EOF'
 %%metro title: Simple Pipeline
-%%metro line: main | Main | #4CAF50
-%%metro line: qc | Quality Control | #2196F3 | dashed
+%%metro line: main | Main
+%%metro line: qc | Quality Control | dashed
 
 graph LR
     input[Input]

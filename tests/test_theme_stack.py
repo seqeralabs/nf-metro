@@ -271,10 +271,12 @@ def test_per_output_theme_rejects_an_unknown_name():
 
 
 def test_playground_lists_the_two_palette_built_ins():
+    """The picker starts from the markup's options and adds the names the
+    worker reports, which it filters to themes with both palettes."""
     paired = {name for name in STYLE_NAMES if is_adaptive(THEMES[name])}
-    app = (ROOT / "website" / "public" / "playground" / "app.js").read_text()
-    keys = re.search(r"const THEME_KEYS = \[(.*?)\];", app, re.S).group(1)
-    assert set(re.findall(r'"([^"]+)"', keys)) == paired
+    worker = (ROOT / "website" / "public" / "playground" / "worker.js").read_text()
+    names = re.search(r"def nfm_theme_names\(\):(.*?)\n\n", worker, re.S).group(1)
+    assert "if is_adaptive(THEMES[n])" in names
     page = (ROOT / "website" / "src" / "pages" / "playground.astro").read_text()
     picker = re.search(r'<select id="opt-theme">(.*?)</select>', page, re.S).group(1)
     assert set(re.findall(r'<option value="([^"]+)"', picker)) == paired
@@ -329,3 +331,27 @@ def test_directive_theme_file_sets_layout_relative_to_the_map(spacing_theme):
 
 def test_without_a_theme_option_layout_keeps_the_builtin_default():
     assert prepare_graph(MMD).x_spacing is None
+
+
+def test_theme_is_the_directive_spelling_and_style_is_an_alias():
+    import warnings
+
+    for key in ("theme", "style"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            graph = parse_metro_mermaid(f"%%metro {key}: seqera\n" + MMD)
+        assert graph.style == "seqera"
+
+
+def test_theme_directive_takes_a_comma_stack(tmp_path):
+    extra = write(tmp_path, "extra.yaml", "name: extra\nline_width: 7\n")
+    graph = parse_metro_mermaid(f"%%metro theme: london-tube, {extra}\n" + MMD)
+    graph.source_dir = str(tmp_path)
+    assert graph.style == f"london-tube, {extra}"
+
+
+def test_a_bad_theme_value_is_reported_under_the_spelling_used():
+    for key in ("theme", "style"):
+        with pytest.warns(UserWarning, match=rf"%%metro {key}: ignoring 'bogus'"):
+            graph = parse_metro_mermaid(f"%%metro {key}: bogus\n" + MMD)
+        assert graph.style == "default"

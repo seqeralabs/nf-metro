@@ -214,7 +214,7 @@ def test_title_block_starts_at_the_leftmost_ink(name: str, mode: str) -> None:
     leftmost painted x; the title never overlaps the logo."""
     plan, root, _ = _render(name, mode)
     label = f"{name} [{mode}]"
-    standalone = plan.show_logo and not plan.logo_in_legend
+    standalone = plan.logo_site == "title"
     ink = leftmost_ink(root, skip_images=standalone)
     title_x = float(_title(root).attrib["x"])
     if standalone:

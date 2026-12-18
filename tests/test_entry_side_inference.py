@@ -11,7 +11,7 @@ from __future__ import annotations
 import glob
 import warnings
 
-import pytest
+from corpus_sweep import corpus_check
 
 from nf_metro.parser import resolve
 from nf_metro.parser.mermaid import parse_metro_mermaid
@@ -138,7 +138,7 @@ def test_dominant_orders_same_cell_producer_upstream() -> None:
 _ALL_FIXTURES = sorted(glob.glob("examples/**/*.mmd", recursive=True))
 
 
-@pytest.mark.parametrize("path", _ALL_FIXTURES, ids=lambda p: p.rsplit("/", 1)[-1])
+@corpus_check(_ALL_FIXTURES)
 def test_one_entry_port_per_line_per_section(path: str) -> None:
     """Every line enters a section through at most one entry port (#1341 veto)."""
     graph = _parse(path)

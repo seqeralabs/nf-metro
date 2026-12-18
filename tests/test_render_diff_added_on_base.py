@@ -77,7 +77,7 @@ def test_new_map_identical_on_the_base_code_is_marked_as_such(tmp_path):
 def test_new_map_without_a_base_render_stays_new_only(tmp_path):
     entry = _entry(_page(tmp_path, tmp_path / "added"), "unrendered")
 
-    assert "<h4>New in PR</h4>" in entry
+    assert "<figcaption>New in PR</figcaption>" in entry
 
 
 def test_missing_base_added_directory_leaves_new_maps_new_only(tmp_path):
@@ -88,7 +88,10 @@ def test_missing_base_added_directory_leaves_new_maps_new_only(tmp_path):
     base.mkdir()
     _write(pr, "new.svg", 1)
     assert build_diff(base, pr, tmp_path / "o2", base_added_dir=tmp_path / "absent")
-    assert "<h4>New in PR</h4>" in (tmp_path / "o2" / "index.html").read_text()
+    assert (
+        "<figcaption>New in PR</figcaption>"
+        in (tmp_path / "o2" / "index.html").read_text()
+    )
 
 
 def test_driver_renders_what_the_pr_adds_and_records_what_aborts(tmp_path):

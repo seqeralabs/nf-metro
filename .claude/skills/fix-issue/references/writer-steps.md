@@ -65,7 +65,8 @@ worker buys no signal. A `PreToolUse` hook
 names no test file, so a bare `pytest`, `pytest tests/` or `pytest -n auto`
 is refused; the three cases below are run with `# full-suite-ok` appended to
 the command, which is the opt-out and the audit trail in one. Run a local full
-suite only when it earns its cost:
+suite only before the push, and only when it earns its cost; once CI has run on
+a SHA, its result is that SHA's full-suite signal:
 
 - shared orchestration, parser model, dispatch table, or widely used helper
   changed;

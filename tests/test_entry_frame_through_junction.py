@@ -73,7 +73,7 @@ def test_shifted_exit_reaches_its_junction_level() -> None:
     legs = {
         key: points
         for key, points in _polylines().items()
-        if key[0] == "s11__exit_right_2" and key[1].startswith("__junction")
+        if key[0] == "s11__exit_right" and key[1].startswith("__junction")
     }
     assert {line_id for _src, _tgt, line_id in legs} == {"l0", "l3", "l4"}
     for key, points in legs.items():

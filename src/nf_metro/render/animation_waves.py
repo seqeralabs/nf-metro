@@ -121,7 +121,11 @@ def plan_line_waves(edges: list[Edge]) -> LineWaves | None:
     for node, legs in children.items():
         graph.add_node(node)
         graph.add_edges_from((node, leg.target) for leg in legs)
-    order = list(nx.lexicographical_topological_sort(graph, key=str))
+    appearance = {_VIRTUAL_ROOT: -1}
+    for source, target in unique:
+        appearance.setdefault(source, len(appearance))
+        appearance.setdefault(target, len(appearance))
+    order = list(nx.lexicographical_topological_sort(graph, key=appearance.__getitem__))
     rank = {node: i for i, node in enumerate(order)}
     reach: dict[str, int] = {}
     for node in reversed(order):

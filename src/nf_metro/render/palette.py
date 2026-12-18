@@ -27,6 +27,7 @@ __all__ = [
     "extended_palette",
     "line_color",
     "line_color_pair",
+    "palette_color_pair",
     "luminance",
 ]
 
@@ -156,19 +157,28 @@ def extended_palette(
     return palette + _extras(palette, background, avoid, block)[:need]
 
 
-def _lighten_to(color: str, background: str) -> str:
-    """*color* lightened, keeping its hue, until it reaches 3:1 against
-    *background*."""
+@lru_cache(maxsize=1024)
+def _shift_to(color: str, background: str, step: float) -> str:
+    """*color* moved in lightness by *step* per iteration, keeping its hue,
+    until it reaches 3:1 against *background*."""
     rgb, bg = _rgb(color), _rgb(background)
     if rgb is None or bg is None or _contrast(rgb, bg) >= _MIN_CONTRAST:
         return color
     hue, lightness, saturation = colorsys.rgb_to_hls(*rgb)
-    while lightness < 1.0:
-        lightness = min(1.0, lightness + 0.01)
+    while lightness < 1.0 if step > 0 else lightness > 0.0:
+        lightness = min(1.0, max(0.0, lightness + step))
         candidate = colorsys.hls_to_rgb(hue, lightness, saturation)
         if _contrast(candidate, bg) >= _MIN_CONTRAST:
             return _hex(candidate)
     return _hex(colorsys.hls_to_rgb(hue, lightness, saturation))
+
+
+def _lighten_to(color: str, background: str) -> str:
+    return _shift_to(color, background, 0.01)
+
+
+def _darken_to(color: str, background: str) -> str:
+    return _shift_to(color, background, -0.01)
 
 
 def color_pair(theme: Theme, name: str) -> tuple[str, str]:
@@ -184,29 +194,40 @@ def _opaque(color: str, fallback: str) -> str:
     return color if _rgb(color) is not None else fallback
 
 
-def line_color_pair(theme: Theme, line: MetroLine) -> tuple[str, str]:
-    """``(light, dark)`` colour of *line* under *theme*: its palette colour by
-    declaration order, an extension colour past the palette's end, or its own
-    colour when the palette for that mode is empty."""
+def palette_color_pair(theme: Theme, line: MetroLine) -> tuple[str, str]:
+    """``(light, dark)`` colour *theme*'s palette gives *line*.
+
+    The light colour is the one at the line's declaration index, or a generated
+    extension colour past the palette's end (or from an empty palette). A theme
+    that gives only a dark palette has it darkened to 3:1 on the light
+    background for light mode. The dark colour is its own palette's, else the
+    light colour lightened to 3:1 on the dark background.
+    """
     light, dark = theme.mode_line_colors
     index = line.palette_index
-    base = light or dark
-    if not base:
-        return line.color, line.color
     bg_light, bg_dark = color_pair(theme, "background_fill")
     bg_light = _opaque(bg_light, _LIGHT_FALLBACK)
     bg_dark = _opaque(bg_dark, _DARK_FALLBACK)
-    avoid = color_pair(theme, "muted_line_color")
+    avoid = (*color_pair(theme, "muted_line_color"), *line.map_pins)
+    if not light:
+        light = tuple(_darken_to(c, bg_light) for c in dark)
+    light_pick = extended_palette(light, bg_light, avoid, index + 1)[index]
+    if index < len(dark):
+        return light_pick, dark[index]
+    return light_pick, _lighten_to(light_pick, bg_dark)
 
-    def pick(palette: tuple[str, ...], dark_mode: bool) -> str:
-        if not palette:
-            return line.color
-        if index < len(palette):
-            return palette[index]
-        extra = extended_palette(base, bg_light, avoid, index + 1)[index]
-        return _lighten_to(extra, bg_dark) if dark_mode else extra
 
-    return pick(light, False), pick(dark, True)
+def line_color_pair(theme: Theme, line: MetroLine) -> tuple[str, str]:
+    """``(light, dark)`` colour of *line* under *theme*: the colour its map
+    pins, else its palette colour. A pinned colour without a dark value takes
+    its light one, lightened to 3:1 on the dark background where it falls
+    short."""
+    if line.color is None:
+        return palette_color_pair(theme, line)
+    if line.dark_color is not None:
+        return line.color, line.dark_color
+    bg_dark = _opaque(color_pair(theme, "background_fill")[1], _DARK_FALLBACK)
+    return line.color, _lighten_to(line.color, bg_dark)
 
 
 def line_color(theme: Theme, line: MetroLine) -> str:

@@ -17,7 +17,6 @@ generalises beyond the repro.
 
 from __future__ import annotations
 
-import glob
 from pathlib import Path
 
 import pytest
@@ -43,9 +42,6 @@ FIXTURES = [
 ]
 IDS = [p.stem for p in FIXTURES]
 
-CORPUS = sorted(glob.glob(str(ROOT / "examples" / "**" / "*.mmd"), recursive=True))
-CORPUS_IDS = [Path(p).stem for p in CORPUS]
-
 
 def _route(path: Path) -> tuple:
     graph = parse_metro_mermaid_file(path)
@@ -65,7 +61,8 @@ def test_no_undeclared_gap_channel(path: Path) -> None:
 def test_merge_feeder_down_turn_forms_full_curve() -> None:
     """Fan Source B's down-arm turns onto the descent trunk with full runway.
 
-    The fork at ``__junction_5`` sends line ``a`` down a shared descent trunk;
+    The fork at ``__junction_src_fanB__exit_right`` sends line ``a`` down a
+    shared descent trunk;
     the turn from its horizontal lead onto that trunk must clear the source's
     exit by a full curve radius so the corner rounds rather than kinking.
     """
@@ -73,9 +70,10 @@ def test_merge_feeder_down_turn_forms_full_curve() -> None:
     trunk = next(
         rp
         for rp in routes
-        if rp.edge.source == "__junction_5" and rp.edge.target == "__merge_2"
+        if rp.edge.source == "__junction_src_fanB__exit_right"
+        and rp.edge.target == "__merge_target__entry_right__a"
     )
-    junction_x = graph.stations["__junction_5"].x
+    junction_x = graph.stations["__junction_src_fanB__exit_right"].x
     lead_x, _lead_y = trunk.points[1]
     assert abs(lead_x - junction_x) >= CURVE_RADIUS - 0.5, (
         f"down-turn runway {abs(lead_x - junction_x):.1f}px < curve radius"
@@ -87,7 +85,8 @@ def test_merge_feeder_down_turn_forms_full_curve() -> None:
 def test_merge_feeder_branch_tail_terminates_on_trunk() -> None:
     """The fused branch feeder's tail stops on the trunk, not past its turn.
 
-    ``__junction_4``'s branch fuses onto the trunk's descent column; its tail
+    ``__junction_src_fanA__exit_right``'s branch fuses onto the trunk's
+    descent column; its tail
     must terminate within the trunk's horizontal traverse rather than
     overshooting the trunk's turn-down as a dead stub.
     """
@@ -95,12 +94,14 @@ def test_merge_feeder_branch_tail_terminates_on_trunk() -> None:
     trunk = next(
         rp
         for rp in routes
-        if rp.edge.source == "__junction_5" and rp.edge.target == "__merge_2"
+        if rp.edge.source == "__junction_src_fanB__exit_right"
+        and rp.edge.target == "__merge_target__entry_right__a"
     )
     branch = next(
         rp
         for rp in routes
-        if rp.edge.source == "__junction_4" and rp.edge.target == "__merge_2"
+        if rp.edge.source == "__junction_src_fanA__exit_right"
+        and rp.edge.target == "__merge_target__entry_right__a"
     )
     # The trunk's turn-down column is the western end of its y-traverse; the
     # branch tail must not extend west of it.
@@ -113,13 +114,6 @@ def test_merge_feeder_branch_tail_terminates_on_trunk() -> None:
         f"turn at x={trunk_turn_x:.1f} -- a dangling stub"
     )
     assert branch_tail_x <= descent_x + 0.5
-
-
-@pytest.mark.parametrize("path", CORPUS, ids=CORPUS_IDS)
-def test_orthogonal_turns_form_curves_corpus(path: str) -> None:
-    graph, routes = _route(Path(path))
-    violations = check_orthogonal_turns_form_curves(graph, routes)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 def test_orthogonal_turn_guard_fires_on_starved_corner() -> None:

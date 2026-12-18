@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from importlib.resources import files
 
-DRIVER_CONTRACT_VERSION = "1.0"
+DRIVER_CONTRACT_VERSION = "1.1"
 
 
 def get_driver_js() -> str:

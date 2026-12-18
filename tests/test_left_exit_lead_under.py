@@ -30,7 +30,7 @@ FIXTURE = (
     / "regressions"
     / "perp_exit_single_feeder_landing.mmd"
 )
-EXIT_PORT = "sec2__exit_left_2"
+EXIT_PORT = "sec2__exit_left"
 FAR_SECTION = "sec4"
 BOTTOM_ROW = 1
 UPPER_ROW = 0

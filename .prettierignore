@@ -17,6 +17,7 @@ src/
 
 # Vendored Claude Code skills/tooling — not project source
 .claude/
+.agents/
 
 # Astro build output and generated types
 website/dist/

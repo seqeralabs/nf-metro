@@ -15,18 +15,26 @@ string.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from nf_metro.convert import InputFormat
+    from nf_metro.edits import ApplyReport, Edit
 
+from nf_metro.edits import apply_hand_edits
 from nf_metro.errors import EmptyGraphError, UnknownInactiveLineError
 from nf_metro.layout import PhaseInvariantError, compute_layout
 from nf_metro.layout.title_band import resolve_title_band_bottom
-from nf_metro.options import LAYOUT_OPTIONS, is_line_order
+from nf_metro.options import (
+    INVALID,
+    LAYOUT_OPTIONS,
+    coerce,
+    is_line_order,
+    validate_layout_options,
+)
 from nf_metro.parser import parse_metro_mermaid
 from nf_metro.parser.commitments import (
     CommitmentConflictError,
@@ -78,6 +86,9 @@ class RenderConfig:
     # set) replaces that default outright, so ``frozenset()`` forces every line
     # active regardless of the directive.
     inactive_line_ids: frozenset[str] | None = None
+    # Hand edits (nf_metro.edits) override the finished plan, after routing.
+    # ``None`` applies the map's own %%metro edits: line; ``()`` applies none.
+    edits: tuple[Edit, ...] | None = None
 
     @property
     def font_portability(self) -> Literal["embed", "paths"] | None:
@@ -104,6 +115,10 @@ def apply_layout_overrides(graph: MetroGraph, opts: Mapping[str, object]) -> Non
         if opt.parse_time:
             continue
         value = opts.get(opt.name)
+        if opt.parse is not None and isinstance(value, str):
+            value, expected = coerce(opt, value)
+            if value is INVALID:
+                raise ValueError(f"{opt.name}: expected {expected}")
         if value is not None:
             setattr(graph, opt.target_attr, value)
             if opt.name == "line_order" and is_line_order(value):
@@ -126,6 +141,7 @@ class RenderResult:
 
     content: str
     plan: RenderPlan
+    edit_report: ApplyReport | None = None
 
 
 def _emit_svg_plan(graph: MetroGraph, plan: RenderPlan, cfg: RenderConfig) -> str:
@@ -160,6 +176,7 @@ def render_graph_result(
             metrics_face=cfg.metrics_face,
             inactive_line_ids=effective_inactive,
         )
+        plan, report = apply_hand_edits(plan, cfg.edits, graph.hand_edits)
         content = emit_render_plan_html(
             plan,
             animate=graph.animate,
@@ -169,7 +186,7 @@ def render_graph_result(
             self_color_scheme=cfg.self_color_scheme,
             baked_mode=cfg.baked_mode,
         )
-        return RenderResult(content, plan)
+        return RenderResult(content, plan, report)
 
     plan = build_render_plan(
         graph,
@@ -180,7 +197,8 @@ def render_graph_result(
         metrics_face=cfg.metrics_face,
         inactive_line_ids=effective_inactive,
     )
-    return RenderResult(_emit_svg_plan(graph, plan, cfg), plan)
+    plan, report = apply_hand_edits(plan, cfg.edits, graph.hand_edits)
+    return RenderResult(_emit_svg_plan(graph, plan, cfg), plan, report)
 
 
 def render_graph(graph: MetroGraph, theme_obj: Theme, cfg: RenderConfig) -> str:
@@ -197,13 +215,16 @@ def _resolve_commitment_options(
     layout_options: Mapping[str, object] | None,
     layout_commitments: LayoutCommitmentOverlay | None,
 ) -> dict[str, object]:
-    """Merge *layout_options* with a caller's committed values, if any.
+    """Validate *layout_options* and merge a caller's committed values, if any.
 
+    Each supplied option must fall within its registry entry's declared range;
+    a directive or CLI flag is held to the same range when its text is parsed.
     A committed value must agree with an explicitly supplied option of the
     same name; a caller and its layout options disagreeing is a programming
     error in the caller, not a user-facing one.
     """
     opts = dict(layout_options or {})
+    validate_layout_options(opts)
     if layout_commitments is not None:
         for name, committed in (
             ("fold_threshold", layout_commitments.caller.fold_threshold),
@@ -354,7 +375,7 @@ def _prepare_graph_state(
     graph.title_band_bottom = resolve_title_band_bottom(
         graph,
         draws_chrome=html or not bare,
-        legend_drawn=not html and graph.legend_position != "none",
+        legend_drawn=not html and graph.legend_placement.position != "none",
     )
     return graph
 
@@ -394,7 +415,7 @@ def prepare_graph(
     off, so a configured logo is always standalone there.
 
     ``theme`` is the render's theme stack when the caller picks one (the CLI's
-    ``--theme``); without it the map's ``%%metro style:`` applies. Layout
+    ``--theme``); without it the map's ``%%metro theme:`` applies. Layout
     options the stack sets fill those the map's directives leave unset, and
     ``layout_options`` override both.
 
@@ -410,6 +431,9 @@ def prepare_graph(
     not through a dedicated type); catch ``ValueError`` separately to cover
     that case too.
 
+    - A *layout_options* value of the wrong type or outside the range its
+      :data:`~nf_metro.options.LAYOUT_OPTIONS` entry declares (for example a
+      ``track_gap`` above 3): :class:`ValueError`.
     - A source that parses to no stations at all (an empty file, or one whose
       ``graph`` block holds nothing the grammar recognises):
       :class:`~nf_metro.errors.EmptyGraphError` (also a :class:`ValueError`).
@@ -520,9 +544,8 @@ def render_string(
       :class:`~nf_metro.layout.routing.convergences.ConvergenceInvariantError`,
       :class:`~nf_metro.render.section_header.SectionHeaderClashError`,
       :class:`~nf_metro.render.section_header.SectionHeaderOverflowError`,
-      :class:`~nf_metro.render.section_header.SectionHeaderBandError`,
-      :class:`~nf_metro.render.bridges.BridgeInvariantError`, or
-      :class:`~nf_metro.layout.routing.offsets.OffsetAnchorError`. These are
+      :class:`~nf_metro.render.section_header.SectionHeaderBandError`, or
+      :class:`~nf_metro.render.bridges.BridgeInvariantError`. These are
       deliberately **not** part of the :class:`~nf_metro.NfMetroError`
       hierarchy: they signal a defect in nf-metro's own drawing of an
       otherwise-valid graph, not a problem with the caller's input, so they
@@ -556,3 +579,95 @@ def render_string(
         effective_cfg.baked_mode = graph.mode.strip() or None
     theme_obj = resolve_theme(graph, mode=mode)
     return render_graph(graph, theme_obj, effective_cfg)
+
+
+def editable_engine_plan(
+    graph: MetroGraph, theme_obj: Theme, *, debug: bool = False
+) -> RenderPlan:
+    """Return the engine's unedited plan as the playground draws it.
+
+    It is measured with the embedded font the playground ships, and it does
+    not depend on any edit, so a caller can keep it across edits to one map.
+    """
+    return build_render_plan(
+        graph,
+        theme_obj,
+        debug=debug,
+        metrics_face=metrics_face_for_portability("embed"),
+        inactive_line_ids=graph.resolve_inactive_line_ids(None),
+    )
+
+
+def render_editable(
+    engine_plan: RenderPlan,
+    edits: Sequence[Mapping[str, Any]] = (),
+    gestures: Sequence[Mapping[str, Any]] = (),
+    *,
+    include_baseline: bool = True,
+    rebase: bool = True,
+    anchor: Sequence[Mapping[str, Any]] | None = None,
+    engine_svg: bool = False,
+) -> dict[str, Any]:
+    """Render an engine plan with hand edits for the playground's editor.
+
+    *edits* is the current changeset as JSON edits and *gestures* new editor
+    gestures (edits naming only a target and ``after``) to fold into it, in
+    order.  *rebase* carries the changeset onto *engine_plan* first; a caller
+    whose changeset came back from this same plan can skip it.  *anchor*, when
+    given, is the changeset as the user last edited it, carried instead of
+    *edits*, so carrying is never chained through other layouts.  Returns
+    JSON-ready data: the SVG, the canonical changeset, the edited geometry,
+    the engine's geometry (``baseline``, when asked for), which edits were
+    skipped or found drifted, which geometry rules the result breaks, and why
+    any gesture was refused.  *engine_svg* also returns the engine's own
+    drawing (``engine_svg``), so the editor can show it without the edits.
+    """
+    from nf_metro.edits import (
+        EditsFormatError,
+        apply_edits,
+        edit_to_json,
+        edits_from_json_list,
+        fold_edit,
+        rebase_edits,
+        snapshot_geometry,
+    )
+
+    changeset = edits_from_json_list(edits)
+    drifted: tuple[Any, ...] = ()
+    if rebase:
+        source = changeset if anchor is None else edits_from_json_list(anchor)
+        changeset, drifted = rebase_edits(engine_plan, source)
+    gesture_errors: list[str] = []
+    for gesture in gestures:
+        try:
+            changeset = fold_edit(engine_plan, changeset, gesture)
+        except EditsFormatError as e:
+            gesture_errors.append(str(e))
+    plan, report = apply_edits(engine_plan, changeset)
+
+    def drawn(p: RenderPlan) -> str:
+        svg = emit_render_plan(
+            p, animate=p.graph.animate, responsive=True, self_color_scheme=False
+        )
+        return apply_font_portability(svg, "embed")
+
+    svg = drawn(plan)
+    geometry = snapshot_geometry(plan)
+    payload: dict[str, Any] = {
+        "svg": svg,
+        "edits": [edit_to_json(e) for e in changeset],
+        "geometry": geometry,
+        "skipped": [
+            {"edit": edit_to_json(s.edit), "reason": s.reason} for s in report.skipped
+        ],
+        "drifted": [edit_to_json(e) for e in (*drifted, *report.drifted)],
+        "rule_warnings": list(report.warnings),
+        "gesture_errors": gesture_errors,
+    }
+    if engine_svg:
+        payload["engine_svg"] = svg if plan is engine_plan else drawn(engine_plan)
+    if include_baseline:
+        payload["baseline"] = (
+            geometry if plan is engine_plan else snapshot_geometry(engine_plan)
+        )
+    return payload

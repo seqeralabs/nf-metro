@@ -1,0 +1,44 @@
+%%metro title: Junction fan passing a stacked left-exit serpentine
+%%metro line: a | A | #e6194b
+%%metro line: b | B | #3cb44b
+%%metro line: c | C | #4363d8
+%%metro line: d | D | #f58231
+%%metro grid: t | 1,0
+%%metro grid: m | 1,1
+%%metro grid: k | 1,2
+%%metro grid: u | 0,1
+%%metro grid: w | 0,2
+
+graph LR
+    subgraph t [T]
+        %%metro direction: RL
+        %%metro exit: left | a, b
+        t0[T0]
+        t1[T1]
+        t0 -->|a,b| t1
+    end
+    subgraph m [M]
+        %%metro direction: RL
+        %%metro exit: left | c, d
+        m0[M0]
+        m1[M1]
+        m0 -->|c,d| m1
+    end
+    subgraph k [K]
+        %%metro direction: LR
+        %%metro entry: left | c, d
+        k0[K0]
+        k1[K1]
+        k0 -->|c,d| k1
+    end
+    subgraph u [U]
+        %%metro direction: RL
+        u0[U0]
+    end
+    subgraph w [W]
+        %%metro direction: RL
+        w0[W0]
+    end
+    m1 -->|c,d| k0
+    t1 -->|a| u0
+    t1 -->|b| w0

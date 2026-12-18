@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from nf_metro.layout.bypass_requests import feed_y
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     ENTRY_SHIFT_TB,
@@ -13,7 +14,12 @@ from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
     STATION_ELBOW_TOLERANCE,
 )
-from nf_metro.layout.geometry import AxisFrame, lanes_run_along_x, lanes_run_along_y
+from nf_metro.layout.geometry import (
+    AxisFrame,
+    lanes_run_along_x,
+    lanes_run_along_y,
+    section_bbox_span,
+)
 from nf_metro.layout.layers import build_station_digraph
 from nf_metro.layout.ordering import split_output_spur_fan
 from nf_metro.layout.pass_metrics import (
@@ -36,6 +42,7 @@ from nf_metro.layout.phases._common import (
 )
 from nf_metro.layout.phases.bbox import _predict_section_content_bottom
 from nf_metro.layout.phases.guards import (
+    PhaseInvariantError,
     _exit_off_consumer_trunk,
 )
 from nf_metro.layout.phases.junctions import (
@@ -65,6 +72,16 @@ def _set_port_x(graph: MetroGraph, port_id: str, x: float) -> None:
     if port:
         port.x = x
 
+
+# Float slack for a coordinate tested against a box edge it was written onto;
+# any coarser tolerance would leave a real overhang ungrown.
+_EDGE_EPS = 1e-6
+
+SIDE_ENTRY_STAGE = "3.2"
+"""The stage that records the levelled side entries; every later close derives them."""
+
+BOXES_FINAL_STAGE = "4.8"
+"""The last stage a side entry's box may grow to keep its port on its edge."""
 
 _PORT_ANCHOR_EDGE = {
     PortSide.LEFT: 0,
@@ -182,36 +199,94 @@ def hold_port_anchored_edges(
         _set_box_edge(section, edge, was)
 
 
-def _align_entry_ports(graph: MetroGraph, vertical_only: bool = False) -> None:
-    """Align entry ports with their incoming connection's coordinates.
+def _align_entry_ports(graph: MetroGraph) -> None:
+    """Align entry ports with their incoming connection's coordinates (Stage 3.2).
 
     LEFT/RIGHT ports: align Y for straight horizontal runs.
     TOP/BOTTOM ports: align X for vertical drops or Y for cross-column.
 
-    With ``vertical_only`` set, only ports on vertical-flow (TB/BT) sections
-    are re-aligned -- used by the late re-alignment pass (Stage 6.16), which
-    targets the perpendicular-entry drift that the vertical-settling phases
-    introduce in vertical-flow sections.  Re-aligning the horizontal-flow
-    (LR/RL) sections there would instead drag their ports off the positions
-    those same phases deliberately settled them into.
+    Records, in full, each vertical-flow section's side entry levelled with a
+    same-row feeder (``graph._side_entry_sources``) and each one a mirrored
+    consumer takes from its feeder (``graph._side_entry_mirrors``); every later
+    stage close derives those ports from them
+    (:func:`derive_side_entry_ports`).
     """
     junction_ids = graph.junction_ids
+    graph._side_entry_sources = {}
+    graph._side_entry_mirrors = {}
 
     for port_id, port in graph.ports.items():
         if not port.is_entry:
             continue
 
         entry_section = graph.sections.get(port.section_id)
-        if not entry_section:
-            continue
-
-        if vertical_only and lanes_run_along_y(entry_section.direction):
+        if not entry_section or graph.is_rail_section(entry_section.id):
             continue
 
         if port.side in (PortSide.LEFT, PortSide.RIGHT):
             _align_lr_entry_port(graph, port_id, port, entry_section, junction_ids)
+            if not lanes_run_along_y(entry_section.direction):
+                _record_side_entry_source(graph, port_id, entry_section, junction_ids)
         elif port.side in (PortSide.TOP, PortSide.BOTTOM):
             _align_tb_entry_port(graph, port_id, port, entry_section, junction_ids)
+
+
+def _record_side_entry_source(
+    graph: MetroGraph, port_id: str, entry_section: Section, junction_ids: set[str]
+) -> None:
+    """Record the same-row feeder a vertical-flow side entry was levelled with."""
+    for edge in graph.edges_to(port_id):
+        src = graph.station_for_edge_source(edge)
+        if not (src.is_port or edge.source in junction_ids):
+            continue
+        src_section_id = _resolve_source_section_id(graph, edge.source, junction_ids)
+        src_section = graph.sections.get(src_section_id) if src_section_id else None
+        if src_section is None or src_section.grid_row != entry_section.grid_row:
+            return
+        xy = _resolve_source_xy(graph, edge.source, junction_ids)
+        if xy is not None and abs(graph.stations[port_id].y - xy[1]) <= 0.01:
+            graph._side_entry_sources[port_id] = edge.source
+        return
+
+
+def derive_side_entry_ports(graph: MetroGraph) -> None:
+    """Stand each levelled vertical-flow side entry on its feeder's level.
+
+    Runs at every stage close from Stage 3.2, which records the levelled
+    entries (``graph._side_entry_sources``) and the mirrored consumers
+    (``graph._side_entry_mirrors``).  Each recorded entry takes its feeder's
+    current Y, and up to the Stage 4.8 close its box grows to keep the port on
+    its edge.  Fail closed on what no stage may leave behind: a box that would
+    still have to grow after Stage 4.8, or a mirrored consumer whose first
+    station has left its feeder's trailing level.
+    """
+    for pid, src_id in graph._side_entry_mirrors.items():
+        delta = _seam_mirror_delta(graph, pid, src_id)
+        if delta is not None and abs(delta) > 1e-6:
+            raise PhaseInvariantError(
+                f"Stage {graph._stages_completed[-1]}: mirrored side entry {pid} "
+                f"left its feeder's trailing level by {delta}"
+            )
+    boxes_final = BOXES_FINAL_STAGE in graph._stages_completed[:-1]
+    junction_ids = graph.junction_ids
+    for pid, src_id in graph._side_entry_sources.items():
+        xy = _resolve_source_xy(graph, src_id, junction_ids)
+        if xy is None:
+            continue
+        y = xy[1]
+        section = graph.sections[graph.ports[pid].section_id]
+        if abs(graph.stations[pid].y - y) > 1e-9:
+            _set_port_y(graph, pid, y)
+        lo, hi = section_bbox_span(section, "y")
+        if lo - _EDGE_EPS <= y <= hi + _EDGE_EPS:
+            continue
+        if boxes_final:
+            raise PhaseInvariantError(
+                f"Stage {graph._stages_completed[-1]}: side entry {pid} left "
+                f"section {section.id}'s box after Stage 4.8 ({y} outside "
+                f"{lo}..{hi})"
+            )
+        _expand_bbox_for_y(section, y)
 
 
 def _entry_consumer_y(
@@ -373,7 +448,9 @@ def _align_lr_entry_port(
                         graph, entry_section, port_id, edge.source
                     )
                 )
-                if not mirrored:
+                if mirrored:
+                    graph._side_entry_mirrors[port_id] = edge.source
+                else:
                     _seat_perp_entry_port_before_stations(
                         graph, entry_section, port, port_id
                     )
@@ -399,8 +476,7 @@ def _align_lr_entry_port(
 
         target_y = src_y
 
-        # Clamp for TB sections with perpendicular entry
-        if entry_section.direction == "TB" and port.side in (
+        if lanes_run_along_x(entry_section.direction) and port.side in (
             PortSide.LEFT,
             PortSide.RIGHT,
         ):
@@ -412,26 +488,6 @@ def _align_lr_entry_port(
                 src,
                 junction_ids,
             )
-        elif lanes_run_along_x(entry_section.direction):
-            # A vertical flow not covered by the TB clamp above (i.e. BT): the
-            # source-aligned target_y can land at or past the section's own
-            # flow-start row, which would route the entry back through the
-            # section's stations to reach its target. Reseat before the row
-            # instead of trusting the raw source alignment.
-            internal_ys = _internal_station_ys(graph, entry_section)
-            if internal_ys:
-                downward = AxisFrame.flow_sign(entry_section.direction) > 0
-                flow_start_y = min(internal_ys) if downward else max(internal_ys)
-                seats_past_start = (
-                    target_y > flow_start_y - MIN_PORT_STATION_GAP
-                    if downward
-                    else target_y < flow_start_y + MIN_PORT_STATION_GAP
-                )
-                if seats_past_start:
-                    _seat_perp_entry_port_before_stations(
-                        graph, entry_section, port, port_id
-                    )
-                    break
 
         _set_port_y(graph, port_id, target_y)
         break
@@ -461,6 +517,27 @@ def _vertical_exit_trailing_y(graph: MetroGraph, exit_port_id: str) -> float | N
     return min(ys, key=lambda y: abs(y - exit_st.y))
 
 
+def _seam_mirror_delta(
+    graph: MetroGraph, entry_port_id: str, exit_port_id: str
+) -> float | None:
+    """Y from the station *entry_port_id* feeds to the one feeding *exit_port_id*.
+
+    ``None`` when either station cannot be resolved.
+    """
+    feeder_trailing_y = _vertical_exit_trailing_y(graph, exit_port_id)
+    consumer = next(
+        (
+            graph.stations[e.target]
+            for e in graph.edges_from(entry_port_id)
+            if e.target in graph.stations and not graph.stations[e.target].is_port
+        ),
+        None,
+    )
+    if feeder_trailing_y is None or consumer is None:
+        return None
+    return feeder_trailing_y - consumer.y
+
+
 def _mirror_entry_section_to_seam(
     graph: MetroGraph,
     entry_section: Section,
@@ -471,24 +548,19 @@ def _mirror_entry_section_to_seam(
 
     The consumer's leading station (the one its LEFT/RIGHT entry feeds) is
     shifted level with the feeder's trailing station, carrying the whole section
-    with it, then the entry port is seated on the feeding exit's Y (the seam).
-    The two vertical trunks then occupy one band either side of the gap.
-    Returns ``False`` (mirror not applied) when the feeder or consumer station
-    can't be resolved.
+    with it, then the entry port is seated on the seam: the feeder's full exit
+    runway (:func:`_exit_runway_seat_y`) beyond its trailing station, which by the
+    mirror is the same runway before the consumer's leading one.  The two
+    vertical trunks then occupy one band either side of the gap.  Returns
+    ``False`` (mirror not applied) when the feeder or consumer station can't
+    be resolved.
     """
     exit_st = graph.stations.get(exit_port_id)
-    feeder_trailing_y = _vertical_exit_trailing_y(graph, exit_port_id)
-    consumer = next(
-        (
-            graph.stations[e.target]
-            for e in graph.edges_from(entry_port_id)
-            if e.target in graph.stations and not graph.stations[e.target].is_port
-        ),
-        None,
-    )
-    if exit_st is None or feeder_trailing_y is None or consumer is None:
+    delta = _seam_mirror_delta(graph, entry_port_id, exit_port_id)
+    if exit_st is None or delta is None:
         return False
-    delta = feeder_trailing_y - consumer.y
+    feeder_section = graph.sections[graph.ports[exit_port_id].section_id]
+    seam_y = _exit_runway_seat_y(graph, feeder_section, exit_st.y)
     if abs(delta) > SAME_COORD_TOLERANCE:
         for sid in entry_section.station_ids:
             station = graph.stations.get(sid)
@@ -498,9 +570,10 @@ def _mirror_entry_section_to_seam(
             if p:
                 p.y += delta
         entry_section.bbox_y += delta
-    _set_port_y(graph, entry_port_id, exit_st.y)
-    if exit_st.y < entry_section.bbox_y:
-        _expand_bbox_for_y(entry_section, exit_st.y)
+    _set_port_y(graph, entry_port_id, seam_y)
+    lo, hi = section_bbox_span(entry_section, "y")
+    if not lo <= seam_y <= hi:
+        _expand_bbox_for_y(entry_section, seam_y)
     return True
 
 
@@ -859,7 +932,9 @@ def _align_ports_to_downstream(graph: MetroGraph) -> None:
         if not entry_port_obj:
             continue
         entry_section = graph.sections.get(entry_port_obj.section_id)
-        if not entry_section:
+        if not entry_section or graph.is_rail_section(entry_section.id):
+            continue
+        if graph.is_rail_section(exit_section.id):
             continue
 
         # Skip cross-row connections (different grid rows)
@@ -955,7 +1030,7 @@ def _snap_sole_layer_stations_to_ports(graph: MetroGraph) -> None:
     for section in graph.sections.values():
         # Only applies to horizontal (LR/RL) sections where ports
         # are on LEFT/RIGHT and the free axis is Y.
-        if section.direction not in ("LR", "RL"):
+        if section.direction not in ("LR", "RL") or graph.is_rail_section(section.id):
             continue
 
         # Skip grid-group sections: their stations are on a shared Y
@@ -1186,7 +1261,7 @@ def _snap_grid_group_exit_ports(graph: MetroGraph) -> None:
             exit_lines.add(edge.line_id)
             src = graph.station_for_edge_source(edge)
             if not src.is_port and src.section_id == section.id:
-                source_ys.append(src.y)
+                source_ys.append(feed_y(graph, edge, port_id, src))
 
         if not source_ys:
             continue
@@ -1236,10 +1311,15 @@ def _snap_grid_group_exit_ports(graph: MetroGraph) -> None:
             _set_port_y(graph, port_id, target_y)
 
 
-def _reconcile_flow_exit_carrier_anchors(graph: MetroGraph) -> None:
-    """Set each selected flow exit port's Y coordinate to its carrier row."""
+def _seat_flow_exit_carriers(graph: MetroGraph) -> dict[str, list[str]]:
+    """Seat each selected flow exit port on its carrier row; return its carriers.
+
+    The returned exit -> carrier station ids lets the Stage 4.8 seat move a
+    carrier with its exit as one unit.
+    """
     junction_ids = graph.junction_ids
     divergence_sources = divergence_junction_sources(graph)
+    carriers: dict[str, list[str]] = {}
     for section in graph.sections.values():
         flow_exits = flow_axis_exit_ports(section, graph)
         for port_id in section.exit_ports:
@@ -1254,6 +1334,8 @@ def _reconcile_flow_exit_carrier_anchors(graph: MetroGraph) -> None:
             )
             if anchor is not None:
                 _set_port_y(graph, port_id, anchor[0])
+                carriers[port_id] = list(anchor[1])
+    return carriers
 
 
 def _resolve_downstream_entry_y(
@@ -1585,20 +1667,18 @@ def _exit_row_icon_reach(
     return reach
 
 
-def _resolve_tb_exit_y(
-    graph: MetroGraph,
-    port: Port,
-    tgt: Station,
-    exit_section: Section,
+def _exit_runway_seat_y(
+    graph: MetroGraph, exit_section: Section, fallback_y: float
 ) -> float:
-    """Resolve the Y coordinate for a vertical-flow (TB/BT) section's exit port.
+    """Nearest Y a vertical-flow (TB/BT) section's LEFT/RIGHT exit may take.
 
     Mirrors the entry-side gap: finds how far the perpendicular entry port sits
-    before the leading station (against the flow), and places the exit port the
-    same distance beyond the trailing station (along the flow).  Pushes the
-    target section along the flow if needed so the inter-section line is
-    straight.  The flow sense follows the section's :attr:`primary_sign`: a
-    downward (TB) flow trails at the bottom, an upward (BT) one at the top.
+    before the leading station (against the flow), and seats the exit at least
+    that distance beyond the trailing station (along the flow), never closer
+    than the exit corner's radius plus a straight run.  The flow sense follows
+    the section's :attr:`primary_sign`: a downward (TB) flow trails at the
+    bottom, an upward (BT) one at the top.  *fallback_y* stands for both ends
+    of a section with no internal station.
     """
     flow = AxisFrame.flow_sign(exit_section.direction)
     internal_ys = [
@@ -1610,7 +1690,7 @@ def _resolve_tb_exit_y(
         trailing_y = max(internal_ys) if flow > 0 else min(internal_ys)
         leading_y = min(internal_ys) if flow > 0 else max(internal_ys)
     else:
-        trailing_y = leading_y = port.y
+        trailing_y = leading_y = fallback_y
 
     # Mirror the entry-side gap (distance from the entry port to the leading
     # station, measured against the flow).
@@ -1635,7 +1715,23 @@ def _resolve_tb_exit_y(
     if icon_reach > 0:
         min_exit_gap = max(min_exit_gap, icon_reach + exit_corridor_icon_clearance())
 
-    bound_exit_y = trailing_y + flow * min_exit_gap
+    return trailing_y + flow * min_exit_gap
+
+
+def _resolve_tb_exit_y(
+    graph: MetroGraph,
+    port: Port,
+    tgt: Station,
+    exit_section: Section,
+) -> float:
+    """Resolve the Y coordinate for a vertical-flow (TB/BT) section's exit port.
+
+    The exit takes its target entry's Y, no nearer the trailing station than
+    :func:`_exit_runway_seat_y`; the target section is pushed along the flow when
+    it sits nearer, so the inter-section line is straight.
+    """
+    flow = AxisFrame.flow_sign(exit_section.direction)
+    bound_exit_y = _exit_runway_seat_y(graph, exit_section, port.y)
     if flow * (tgt.y - bound_exit_y) >= 0:
         tgt_y = tgt.y
     else:
@@ -1829,9 +1925,10 @@ def _clamp_tb_entry_port(
     if not internal_ys:
         return target_y
 
-    first_y = min(internal_ys)
-    max_y = first_y - MIN_PORT_STATION_GAP
-    if target_y <= max_y:
+    sign = AxisFrame.flow_sign(entry_section.direction)
+    first_y = min(internal_ys) if sign > 0 else max(internal_ys)
+    max_y = first_y - sign * MIN_PORT_STATION_GAP
+    if sign * (target_y - max_y) <= 0:
         return target_y
 
     # Prefer the topmost source-side station feeding the exit port
@@ -1850,13 +1947,18 @@ def _clamp_tb_entry_port(
         if e3.target == exit_pid:
             s3 = graph.station_for_edge_source(e3)
             if not s3.is_port and e3.source not in junction_ids:
-                if top_src_y is None or s3.y < top_src_y:
+                if top_src_y is None or sign * (s3.y - top_src_y) < 0:
                     top_src_y = s3.y
 
-    if top_src_y is not None and top_src_y < max_y:
+    if top_src_y is not None and sign * (top_src_y - max_y) < 0:
         target_y = top_src_y
     else:
         target_y = max_y
+
+    # A rail section's ports are seated by the rail owner, so a run fed from
+    # one keeps its rail Y and meets the clamped port on a bend.
+    if graph.station_is_rail(exit_pid):
+        return target_y
 
     # Pull source up to maintain straight horizontal run
     src.y = target_y

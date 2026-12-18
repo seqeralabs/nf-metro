@@ -1,0 +1,31 @@
+%%metro title: Same-Row Section Level on Trunk
+%%metro line: qc | QC | #4363d8
+%%metro line: germ | Germline | #e6194b
+%%metro line: som | Somatic | #3cb44b
+
+graph LR
+    subgraph prep [Preprocessing]
+        reads[Reads]
+    end
+    subgraph align [Alignment]
+        %%metro direction: TB
+        bwa[BWA]
+        markdup[MarkDup]
+        bwa -->|germ,som| markdup
+    end
+    subgraph qcsec [Quality control]
+        mosdepth[Mosdepth]
+        samtools[Samtools]
+        multiqc[MultiQC]
+        mosdepth -->|qc| samtools
+        samtools -->|qc| multiqc
+    end
+    subgraph calling [Variant calling]
+        mutect[Mutect2]
+        vep[VEP]
+        mutect -->|germ,som,qc| vep
+    end
+    reads -->|som| bwa
+    markdup -->|qc| mosdepth
+    markdup -->|germ,som| mutect
+    multiqc -->|qc| mutect

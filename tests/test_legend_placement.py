@@ -57,9 +57,9 @@ def _place(text: str, source_dir: Path):
     polylines = [S.apply_route_offsets(route, offsets) for route in routes]
     content_origin = S._content_origin(graph, polylines, False, padding=CANVAS_PADDING)
     max_x, max_y = S._compute_canvas_bounds(graph, routes, False)
-    pos = graph.legend_position
+    placement = graph.legend_placement
     resolved_logo = S.resolve_logo_file(graph.logo_path, graph.source_dir)
-    logo_in_legend = bool(resolved_logo) and pos != "none"
+    logo_in_legend = bool(resolved_logo) and placement.position != "none"
     logo_w, logo_h = (
         S.compute_logo_dimensions(resolved_logo) if resolved_logo else (0.0, 0.0)
     )
@@ -72,7 +72,7 @@ def _place(text: str, source_dir: Path):
         logo_in_legend,
         logo_w,
         logo_h,
-        pos,
+        placement,
         routes,
         {},
         content_origin,
@@ -86,7 +86,7 @@ def test_legend_absolute_coordinates_land_exactly(fixture):
     graph, (lx, ly, _lw, _lh, show), *_ = _place(
         _with_legend(fixture, "137,529"), fixture.parent
     )
-    assert graph.legend_at == (137.0, 529.0)
+    assert graph.legend_placement.at == (137.0, 529.0)
     assert show
     assert lx == pytest.approx(137.0)
     assert ly == pytest.approx(529.0)
@@ -169,7 +169,7 @@ def test_default_bottom_legend_clears_a_wrapped_header():
         False,
         0.0,
         0.0,
-        graph.legend_position,
+        graph.legend_placement,
         routes,
         header_placements,
         S._content_origin(graph, polylines, False, padding=CANVAS_PADDING),

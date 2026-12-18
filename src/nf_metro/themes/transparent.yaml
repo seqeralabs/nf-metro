@@ -25,3 +25,4 @@ legend_font_size: 16
 animation_ball_stroke: "#333333"
 animation_ball_stroke_width: 1.5
 marker_stroke: "" # one outline on any page, not the default theme's pair for its own canvases
+line_colors: ["#2db572", "#0570b0", "#f5c542", "#e63946", "#9b59b6", "#ff9800", "#00bcd4", "#795548"]

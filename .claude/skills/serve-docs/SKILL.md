@@ -6,7 +6,7 @@ allowed-tools: Bash(scripts/serve_docs.sh*), Bash(./scripts/serve_docs.sh*), Bas
 
 # Serve the docs site locally
 
-The docs live in two places (see `CLAUDE.md`): `docs/` holds the hand-written
+The docs live in two places (see `AGENTS.md`): `docs/` holds the hand-written
 Markdown, and `website/` is the Astro / Starlight app that renders it. The
 Gallery, nf-core pipelines, and playground pages plus all rendered example SVGs
 are **generated** and git-ignored, so a bare `npm run dev` gives an incomplete

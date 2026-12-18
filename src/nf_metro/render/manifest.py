@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from nf_metro.manifest import build_manifest_data
+from nf_metro.render.constants import FALLBACK_LINE_COLOR
 
 if TYPE_CHECKING:
     from nf_metro.parser.model import MetroGraph
@@ -81,7 +82,7 @@ def build_manifest(
             {
                 "id": line.id,
                 "label": line.display_name,
-                "color": (line_colors or {}).get(line.id, line.color),
+                "color": (line_colors or {}).get(line.id, FALLBACK_LINE_COLOR),
             }
             for line in graph.lines.values()
         ],

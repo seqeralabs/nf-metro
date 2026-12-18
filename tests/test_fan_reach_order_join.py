@@ -27,7 +27,7 @@ import nf_metro.layout.routing.invariants as invariants
 from nf_metro.api import RenderConfig, prepare_graph, render_graph_result
 from nf_metro.layout.routing.common import RoutedPath
 from nf_metro.layout.routing.normalize import _fanout_descent_order_key, _VChannel
-from nf_metro.parser.model import Edge
+from nf_metro.parser.model import Edge, is_bypass_v
 from nf_metro.themes import resolve_theme
 
 REPO = Path(__file__).resolve().parent.parent
@@ -247,16 +247,37 @@ def test_unfused_blocked_fan_keeps_its_peel_off_band(
     assert found == []
 
 
+def test_rl_bypass_v_leg_clears_its_label_without_turning_back() -> None:
+    """An RL leg into a bypass V seats its diagonal clear of the bypassed label
+    on its far end's side, so the leg runs leftward all the way."""
+    with warnings.catch_warnings(), curve_abort_softened():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(PEELOFF_FAN_MMD)
+        plan = render_graph_result(
+            graph, resolve_theme(graph, "light"), RenderConfig()
+        ).plan
+    legs = [
+        points
+        for route, points in zip(plan.routes, plan.route_polylines)
+        if is_bypass_v(route.edge.target)
+        and not is_bypass_v(route.edge.source)
+        and graph.sections[graph.stations[route.edge.source].section_id].direction
+        == "RL"
+    ]
+    assert legs, "fixture lost its RL leg into a bypass V"
+    for points in legs:
+        xs = [x for x, _y in points]
+        assert all(b <= a + 0.5 for a, b in zip(xs, xs[1:])), points
+
+
 @known_curve_abort(
     "#2148",
     "#2149",
     "#2125",
     "#2126",
-    reason="sec3's TOP entry crosses l0 over l2 and l3 in its own turn and "
-    "overlays l2 and l3 on its drop; the junction-fed side entries into sec1 and "
-    "sec2 cross their bundles through non-concentric corners; l2's turn at "
-    "__junction_6 into sec1's RIGHT entry rounds to radius 1 of the 10 requested "
-    "and draws its corner at both radii",
+    reason="the junction-fed LEFT entry into sec2 bends l0 and l1 through a "
+    "non-concentric corner; l0's turn at __junction_sec0__exit_left into sec1's "
+    "RIGHT entry rounds to radius 1.5 of the 10 requested",
 )
 def test_peeloff_fan_map_renders_without_a_curve_abort() -> None:
     with warnings.catch_warnings():

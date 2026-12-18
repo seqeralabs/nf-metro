@@ -56,6 +56,8 @@ THEMEABLE_LAYOUT_OPTIONS: dict[str, LayoutOption] = {
         "logo_scale",
         "legend_min_height",
         "legend_logo_gap",
+        "legend_logo",
+        "legend_layout",
     }
 }
 
@@ -78,7 +80,8 @@ def _field_schema(field: dataclasses.Field[Any]) -> dict[str, Any]:
     if meta["palette"]:
         schema["type"] = "array"
         schema["items"] = {"type": "string", "pattern": COLOR_PATTERN, "x-colour": True}
-        schema["default"] = list(cast("tuple[str, ...]", field.default))
+        if field.default is not dataclasses.MISSING:
+            schema["default"] = list(cast("tuple[str, ...]", field.default))
         return schema
     if meta["choices"]:
         schema["enum"] = list(meta["choices"])

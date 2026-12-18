@@ -56,6 +56,9 @@ jobs:
           mv "$orig" "$wheel"
           printf '{"wheel": "%s"}\n' "$wheel" > index.json
 
+      - name: Pin the playground's runtime dependencies
+        run: python scripts/build_playground_lock.py
+
       - name: Write playground build info
         run: |
           printf '{"sha": "%s"}\n' "$GITHUB_SHA" > website/public/playground/build-info.json

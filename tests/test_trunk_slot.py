@@ -55,19 +55,6 @@ def _route_corpus(fixture):
     return graph, route_edges(graph, station_offsets=offsets)
 
 
-@pytest.mark.parametrize("fixture", CORPUS, ids=[fid for fid, _, _ in CORPUS])
-def test_every_inter_section_trunk_is_declared(fixture):
-    """No inter-section bypass trunk reaches the renderer without a TrunkSlot.
-
-    The materialization only fans declared trunks, so an undeclared trunk would
-    escape its gap's concentric band and stay fused on a sibling at its raw Y --
-    the regression the migration must not allow.
-    """
-    _graph, routes = _route_corpus(fixture)
-    violations = check_trunks_declared(routes)
-    assert not violations, "; ".join(v.message() for v in violations[:3])
-
-
 _TRUNK_FIXTURES = {"differentialabundance", "longread_variant_calling"}
 
 

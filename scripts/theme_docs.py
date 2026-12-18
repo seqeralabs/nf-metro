@@ -36,9 +36,9 @@ def _kind(schema: dict[str, Any]) -> str:
     if "enum" in schema:
         return " \\| ".join(f"`{c}`" for c in schema["enum"])
     if schema.get("x-colour"):
-        return "colour"
+        return "color"
     if schema["type"] == "array":
-        return "list of colours"
+        return "list of colors"
     return _KINDS[schema["type"]]
 
 

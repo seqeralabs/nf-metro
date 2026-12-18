@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import partial
 
+from nf_metro.layout.bypass_requests import (
+    margin_seats,
+    seat_position,
+    section_seats,
+    unseated_margin_loops,
+)
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     MIN_BUNDLE_EDGE_CLEARANCE,
@@ -48,7 +54,6 @@ from nf_metro.layout.phases._common import (
     port_edge_inset,
     section_anchor_edge,
 )
-from nf_metro.layout.phases.junctions import _position_junctions
 from nf_metro.layout.phases.single_section import (
     _terminus_y_overhang,
     angled_label_reach,
@@ -160,8 +165,6 @@ def _shift_rows_from(
     graph: MetroGraph,
     from_row: int,
     deficit: float,
-    *,
-    reposition_junctions: bool = True,
 ) -> None:
     """Shift every section at or below *from_row* down by *deficit*.
 
@@ -170,19 +173,12 @@ def _shift_rows_from(
     per-boundary amount locally and then hands it here, so what those passes
     write outside their own boxes is exactly the calls to this function.
 
-    Moves the sections' bboxes and their stations/ports together.  With
-    *reposition_junctions*, junction placement is re-derived from the moved
-    ports: a junction's coordinates are a function of the ports it joins (a
-    fan-out junction is pinned to its exit port's Y, a merge junction to its
-    entry port's Y), so a translation that left junctions behind would strand
-    them off the bundle they belong to.  A caller running before any routing
-    pass reads a junction coordinate can leave them for routing to recompute.
+    Moves the sections' bboxes and their stations/ports together.  Junctions
+    are derived from ports and follow at the stage close.
     """
     for s in graph.sections.values():
         if s.grid_row >= from_row:
             shift_section(graph, s, dy=deficit)
-    if reposition_junctions:
-        _position_junctions(graph)
 
 
 def measure_row_gap_clearance(
@@ -313,15 +309,15 @@ def push_lower_rows_after_bbox_grow(graph: MetroGraph, section_y_gap: float) -> 
     """Push lower-row sections down when an upper-row bbox grows.
 
     Shared helper called by layout stages that may grow a section's ``bbox_h``
-    downward after row offsets are already fixed (``_shift_and_propagate_loop_
-    stations`` at Stage 6.14, and the Stage 6.15a top-padding restore).  Row
+    downward after row offsets are already fixed (Stage 6.14, after the Stage
+    6.12 sparse loop shift, and the Stage 6.15a top-padding restore).  Row
     offsets were fixed earlier by ``_compute_section_offsets`` from pre-grow
     bbox heights, so the section below a grown one can end up sitting closer
     than the gap the boundary owes.
 
     Measures with :func:`measure_row_gap_clearance` and pays each deficit by
-    shifting that row and below down (sections + stations + ports + the
-    junctions those ports anchor).  Returns ``True`` when any row was shifted.
+    shifting that row and below down (sections + stations + ports).  Returns
+    ``True`` when any row was shifted.
 
     Callers that run after routing has published its reservation ledger hand the
     measurement to envelope settlement instead, so that one translation settles a
@@ -468,7 +464,7 @@ def _shrink_and_tighten_rows(
       row-mate (another section whose ``grid_row`` equals this
       section's starting row, accounting for the other section's
       ``grid_row_span``); trimming below a row-mate would undo
-      intentional bottom alignment from Stage 6.5 or TB-rowspan
+      intentional bottom alignment from Stage 6.12c or TB-rowspan
       neighbours.  The check is keyed on this section's STARTING row
       rather than its full row-span -- a rowspan>1 LR sidebar whose
       content fits in one row is not pinned to neighbours in the
@@ -536,6 +532,58 @@ def _bypass_v_lane_reach(
         return 0.0, 0.0
     min_off, max_off = _station_bundle_offset_span(graph, sid, offsets)
     return max(0.0, -min_off), max(0.0, max_off)
+
+
+def row_flush_tops(graph: MetroGraph, sections: list[Section]) -> dict[str, float]:
+    """The top each of *sections* takes in a grid row's header line.
+
+    A box's top, except where a MARGIN loop holds it above its content: the
+    loop is the section's own detour, read off the Stage 1.1 seat record, not a
+    header its row-mates flush to, so that box stands at
+    ``max(box top, content top)``, the content top leaving its MARGIN loops
+    out.  Reading the loop as header would undo the Stage 6.15a hug of a
+    row-mate's empty band.
+
+    Every flush runs before the lane plan is sealed, so the content top reads
+    no lanes: each line is taken on its station's centre, and a pill's reach
+    above its anchor is left out.
+    """
+    tops = {section.id: section_anchor_edge(section, "y", 1.0) for section in sections}
+    looped = [s for s in sections if margin_seats(section_seats(graph, s.id))]
+    if not looped:
+        return tops
+    pad = active_metrics().section_y_padding
+    for section in looped:
+        content_top = _section_content_hug_top(
+            graph, section, pad, offsets={}, margin_loops=False
+        )
+        if content_top is not None:
+            tops[section.id] = max(tops[section.id], content_top)
+    return tops
+
+
+def _unseated_loop_extents(
+    graph: MetroGraph,
+    section: Section,
+    offsets: dict[tuple[str, str], float],
+    is_horizontal: bool,
+) -> list[tuple[float, float, float]]:
+    """``(y, reach above, reach below)`` of each request loop of *section*
+    that is no station yet, at its seat.
+
+    The loop is drawn through its helper like any bypass helper
+    (:func:`_bypass_v_lane_reach`); its lines keep their offsets on its lane
+    anchor's row, which it rides.
+    """
+    extents: list[tuple[float, float, float]] = []
+    for seat in unseated_margin_loops(graph, section.id):
+        y = seat_position(graph, seat)[1]
+        if not is_horizontal:
+            extents.append((y, 0.0, 0.0))
+            continue
+        line_offs = [offsets.get((seat.lane_anchor, lid), 0.0) for lid in seat.lines]
+        extents.append((y, max(0.0, -min(line_offs)), max(0.0, max(line_offs))))
+    return extents
 
 
 def _predict_section_content_bottom(
@@ -622,6 +670,11 @@ def _predict_section_content_bottom(
         + _bypass_v_lane_reach(graph, sid, offsets, is_horizontal)[1]
         for sid in section.station_ids
         if sid in graph.stations and is_bypass_v(sid)
+    ] + [
+        y + below
+        for y, _above, below in _unseated_loop_extents(
+            graph, section, offsets, is_horizontal
+        )
     ]
     port_max_ys = [
         graph.stations[sid].y
@@ -681,7 +734,7 @@ def _shrink_bboxes_to_content_bottom(
     """
 
     def _shares_bottom_with_row_mate(section: Section) -> bool:
-        # A bottom edge shared with a row-mate is deliberate -- Stage 6.5
+        # A bottom edge shared with a row-mate is deliberate -- Stage 6.12c
         # bottom-aligns row-mates, a TB fold's bbox is grown by
         # ``section_y_gap`` so it reaches its target's bottom, and a rowspan
         # section meets the bottom of the row it spans into -- so the shrink
@@ -716,7 +769,7 @@ def _shrink_bboxes_to_content_bottom(
 
     offsets = compute_station_offsets(graph)
     for section in graph.sections.values():
-        if section.bbox_h <= 0:
+        if section.bbox_h <= 0 or graph.is_rail_section(section.id):
             continue
         content_bot = _predict_section_content_bottom(
             graph, section, section_y_padding, offsets
@@ -789,6 +842,8 @@ def _section_content_hug_top(
     section: Section,
     section_y_padding: float,
     offsets: dict[tuple[str, str], float] | None = None,
+    *,
+    margin_loops: bool = True,
 ) -> float | None:
     """Ceiling-free content-hug top for ``section``.
 
@@ -808,6 +863,9 @@ def _section_content_hug_top(
     the smaller curve clearance.  Pass a pre-computed ``offsets``
     (:func:`nf_metro.layout.routing.compute_station_offsets`) to avoid
     recomputing it once per section in a per-section caller's loop.
+
+    ``margin_loops=False`` leaves out the section's MARGIN loops, seated or
+    not: the top its content alone would take.
 
     Returns ``None`` when the section has no real content to anchor to.
     """
@@ -850,12 +908,22 @@ def _section_content_hug_top(
         )
 
     content_min_ys = [_content_min_y(sid) for sid in content_ids]
+    left_out = (
+        set() if margin_loops else set(margin_seats(section_seats(graph, section.id)))
+    )
     bypass_min_ys = [
         graph.stations[sid].y
         - _bypass_v_lane_reach(graph, sid, offsets, is_horizontal)[0]
         for sid in section.station_ids
-        if sid in graph.stations and is_bypass_v(sid)
+        if sid in graph.stations and is_bypass_v(sid) and sid not in left_out
     ]
+    if margin_loops:
+        bypass_min_ys += [
+            y - above
+            for y, above, _below in _unseated_loop_extents(
+                graph, section, offsets, is_horizontal
+            )
+        ]
     port_min_ys = [
         graph.stations[sid].y
         - port_edge_inset(
@@ -993,23 +1061,29 @@ def _shared_anchor_runway_runs(
     instead.
 
     Two kinds of section break the run either way.  A rail-flagged one, because
-    its internal geometry is re-derived from its bbox downstream
-    (:func:`...engine._retrofit_section_rails_phase`), so growing its anchored
-    edge slides its stations along with it rather than widening a runway in front
-    of them.  And one whose exit port rides the edge under test, because that
-    port's coordinate is where the inter-section route leaves and the clearances
-    downstream of it are measured from there -- a cosmetic levelling must not
-    move it.
+    its box size is the rail lay's decision (the rail-interior guard holds it),
+    so it has no runway for a column mate to level.  And one with a port on the
+    edge under test that is an exit or ends a diagonal whose window Stage 6.12
+    sealed, because an exit's coordinate is where the inter-section route
+    leaves and the clearances downstream of it are measured from there, and a
+    sealed window is measured from its port, so a cosmetic levelling must not
+    move either.
     """
     runs: list[list[Section]] = []
     current: list[Section] = []
     anchor = 0.0
     edge_side = PortSide.LEFT if sign > 0 else PortSide.RIGHT
+    window_ports = _window_port_ids(graph)
     for section in group:
         xs = [graph.stations[sid].x for sid in _content_station_ids(graph, section)]
         exits_on_edge = any(
             (port := graph.ports.get(pid)) is not None and port.side == edge_side
             for pid in section.exit_ports
+        ) or any(
+            (port := graph.ports.get(pid)) is not None
+            and port.side == edge_side
+            and pid in window_ports
+            for pid in section.port_ids
         )
         if graph.is_rail_section(section.id) or exits_on_edge or not xs:
             if len(current) >= 2:
@@ -1034,6 +1108,7 @@ def level_group_anchor_edges(
     axis: str,
     sign: float,
     limit: Callable[[Section], float] | None = None,
+    anchors: Mapping[str, float] | None = None,
 ) -> None:
     """Grow every box in *run* out to the run's outermost *sign*-anchored edge.
 
@@ -1045,8 +1120,12 @@ def level_group_anchor_edges(
 
     *limit* bounds each box's reach on the anchored side, for callers whose
     growth can eat into a neighbour's corridor; ``None`` leaves it unbounded.
+    *anchors* overrides the edge a box contributes to the run's outermost one,
+    by section id.
     """
-    outermost = [section_anchor_edge(s, axis, sign) for s in run]
+    outermost = [
+        (anchors or {}).get(s.id, section_anchor_edge(s, axis, sign)) for s in run
+    ]
     target = min(outermost) if sign > 0 else max(outermost)
     for section in run:
         reach = target
@@ -1057,6 +1136,12 @@ def level_group_anchor_edges(
 
 
 COLUMN_ANCHOR_SIGNS = (1.0, -1.0)
+
+
+def _window_port_ids(graph: MetroGraph) -> set[str]:
+    """The ports that end a diagonal whose window the Stage 6.12 plan sealed."""
+    windows = graph._diagonal_windows or {}
+    return {end for key in windows for end in key[:2] if end in graph.ports}
 
 
 def _level_column_anchor_edges(graph: MetroGraph) -> None:
@@ -1089,9 +1174,8 @@ def _section_band_is_empty(graph: MetroGraph, section: Section) -> bool:
     content_min_ys = _content_station_ys(graph, section)
     if not content_min_ys:
         return False
-    # The side entry's approach occupies the band above the first station, and
-    # Stage 6.16 has not yet lifted the entry port off that station when this
-    # shrink runs at Stage 6.15a, so key off structure rather than the port Y.
+    # The side entry's approach occupies the band above the first station, so
+    # key off structure rather than the port Y.
     if _is_side_entered_vertical_section(graph, section):
         return False
     topmost = min(content_min_ys)
@@ -1101,14 +1185,16 @@ def _section_band_is_empty(graph: MetroGraph, section: Section) -> bool:
             continue
         if (st.is_port or is_bypass_v(sid)) and st.y < topmost - SAME_COORD_TOLERANCE:
             return False
-    return True
+    return all(
+        seat_position(graph, seat)[1] >= topmost - SAME_COORD_TOLERANCE
+        for seat in unseated_margin_loops(graph, section.id)
+    )
 
 
 def _reserve_row_gap_for_top_padding(
     graph: MetroGraph,
     section_y_padding: float,
     section_y_gap: float,
-    section_ids: set[str] | None = None,
 ) -> None:
     """Push a stacked row down when the row above blocks its top padding.
 
@@ -1128,11 +1214,6 @@ def _reserve_row_gap_for_top_padding(
     against the box top.  The full-band target and its row-above ceiling both come
     from :func:`_section_fit_top` (``fit_top - hug`` is the shortfall the ceiling
     imposed), so the ceiling formula lives in one place.
-
-    ``section_ids`` narrows which sections may raise a deficit, so a caller
-    downstream of a scoped late placement widens a row only for the content
-    that placement owns.  The shift stays whole-row either way: the widened gap
-    belongs to the row boundary, not to one box.
     """
     from nf_metro.layout.routing import compute_station_offsets
 
@@ -1145,8 +1226,6 @@ def _reserve_row_gap_for_top_padding(
         deficit = 0.0
         for sec in graph.sections.values():
             if sec.grid_row != r or sec.bbox_h <= 0:
-                continue
-            if section_ids is not None and sec.id not in section_ids:
                 continue
             port_ids = set(sec.entry_ports) | set(sec.exit_ports)
             marker_ys = [
@@ -1180,10 +1259,10 @@ def _fit_bboxes_to_content_top(
     """Fit section bbox tops to content: grow to keep a full padding band,
     and shrink to reclaim a genuinely empty flush band.
 
-    Grow side (issue #406): fan-redistribution passes (Stages 4.9 / 4.10 /
-    6.7 / 6.11) can lift a branch above the content-top line the bbox was
-    sized for, crowding the topmost marker against the bbox top while the
-    bottom keeps its full ``section_y_padding`` band.  Growing the top to
+    Grow side (issue #406): fan-redistribution passes (Stage 4.9 and the Stage
+    4.8 close) can lift a branch above the content-top line
+    the bbox was sized for, crowding the topmost marker against the bbox top
+    while the bottom keeps its full ``section_y_padding`` band.  Growing the top to
     :func:`_section_fit_top` (content-hug, bounded by the row-above
     ceiling) restores the band.
 
@@ -1205,7 +1284,7 @@ def _fit_bboxes_to_content_top(
 
     offsets = compute_station_offsets(graph)
     for section in graph.sections.values():
-        if section.bbox_h <= 0:
+        if section.bbox_h <= 0 or graph.is_rail_section(section.id):
             continue
         target = _section_fit_top(
             graph, section, section_y_padding, section_y_gap, offsets
@@ -1222,86 +1301,17 @@ def _fit_bboxes_to_content_top(
             move_section_bbox_min_edge(graph, section, "y", hug)
 
 
-def refit_empty_section_tops_to_content(
-    graph: MetroGraph,
-    section_ids: set[str],
-    section_y_padding: float,
-    offsets: dict[tuple[str, str], float] | None = None,
-) -> None:
-    """Remove empty top slack after a scoped late content placement.
-
-    A late semantic owner may move section content after the corpus-wide bbox
-    fit.  Only sections named by that owner are eligible here, and only when the
-    band above their highest content carries no port or bypass approach.
-    """
-    if offsets is None:
-        from nf_metro.layout.routing import compute_station_offsets
-
-        offsets = compute_station_offsets(graph)
-
-    for section_id in section_ids:
-        section = graph.sections.get(section_id)
-        if (
-            section is None
-            or section.bbox_h <= 0
-            or not _section_band_is_empty(graph, section)
-        ):
-            continue
-        hug = _section_content_hug_top(graph, section, section_y_padding, offsets)
-        if hug is not None and hug > section.bbox_y + SAME_COORD_TOLERANCE:
-            move_section_bbox_min_edge(graph, section, "y", hug)
-
-
-def grow_section_bands_to_content(
-    graph: MetroGraph,
-    section_ids: set[str],
-    section_y_padding: float,
-    section_y_gap: float,
-    offsets: dict[tuple[str, str], float] | None = None,
-) -> None:
-    """Restore the padding band of sections a late content placement resized.
-
-    The corpus-wide top fit and bottom shrink size each box around where the
-    content stood when they ran.  A later owner that re-seats content inside a
-    named section leaves the box stating the old band, so the marker it moved
-    outward crowds an edge.  Growing each named box back to the same two
-    targets the padding contract is written in -- the row-bounded content top
-    and the pill-aware content bottom -- restores the band without moving
-    anything the placement decided.
-    """
-    if offsets is None:
-        from nf_metro.layout.routing import compute_station_offsets
-
-        offsets = compute_station_offsets(graph)
-
-    for section_id in section_ids:
-        section = graph.sections.get(section_id)
-        if section is None or section.bbox_h <= 0:
-            continue
-        top = _section_fit_top(
-            graph, section, section_y_padding, section_y_gap, offsets
-        )
-        if top is not None:
-            grow_section_bbox_min_edge(graph, section, "y", top)
-        bottom = _predict_section_content_bottom(
-            graph, section, section_y_padding, offsets
-        )
-        if bottom is not None:
-            grow_section_bbox_max_edge(graph, section, "y", bottom)
-
-
 def refit_tops_after_entry_resnap(
     graph: MetroGraph,
     section_ids: set[str],
     section_y_padding: float,
     offsets: dict[tuple[str, str], float] | None = None,
 ) -> None:
-    """Give back top slack a re-snapped perpendicular entry port no longer needs.
+    """Give back the top slack of each section in *section_ids*.
 
-    Stage 6.16 is the last mover of these ports.  A section whose port it shifts
-    *down* keeps the taller top it was given while the port sat higher, so it ends
-    up carrying more space above its content than a mirror-image row-mate whose
-    port -- being an exit -- that stage never touches.
+    Stage 4.8a drops these sections' content to clear a side entry's carrier
+    without lowering their box tops, so each carries more space above its
+    content than a row-mate whose content stayed put.
 
     Lowers the top to :func:`_section_content_hug_top`, which reserves
     ``PERP_PORT_EDGE_INSET`` beyond the port itself, so this cannot shrink into
@@ -1487,7 +1497,7 @@ def _tighten_lower_rows_after_shrink(graph: MetroGraph, section_y_gap: float) ->
         if slack <= SAME_COORD_TOLERANCE:
             continue
 
-        _shift_rows_from(graph, r, -slack, reposition_junctions=False)
+        _shift_rows_from(graph, r, -slack)
 
 
 def _min_section_bbox_top(graph: MetroGraph, default: float) -> float:

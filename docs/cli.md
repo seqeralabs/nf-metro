@@ -24,10 +24,10 @@ Every command also takes `--help`.
 
 ## Terminal output
 
-Help, errors, warnings, and progress are rendered in colour with [rich-click](https://ewels.github.io/rich-click/), with warnings and errors grouped into yellow and red panels.
+Help, errors, warnings, and progress are rendered in color with [rich-click](https://ewels.github.io/rich-click/), with warnings and errors grouped into yellow and red panels.
 `render`'s and `info`'s YAML results go to stdout, with warnings, summaries, and progress on stderr, so a caller can parse either command's stdout without picking through human-readable text.
 Other commands print their result to stdout as they always have.
-Piped stdout is never coloured.
+Piped stdout is never colored.
 
 ![`nf-metro --help`](assets/img/nf-metro-help.svg)
 
@@ -77,9 +77,7 @@ See the [precedence table](/nf-metro/guide/#cli-flags-and-directive-precedence) 
 
 #### Per-output render overrides
 
-A `%%metro output:` path may carry its own render settings after a `|`, so one
-`nf-metro render` pass writes several differently-configured files with no CLI
-flags at all:
+A `%%metro output:` path may carry its own render settings after a `|`, so one `nf-metro render` pass writes several differently-configured files with no CLI flags at all:
 
 ```metro
 %%metro output: nf-core-demo_metro_map.svg
@@ -90,12 +88,9 @@ flags at all:
 %%metro output: nf-core-demo_metro_map_light.png    | mode=light
 ```
 
-Right of the first `|` is a space- or comma-separated list of `key=value`
-tokens; `animate` may also be written bare, meaning `animate=true`. An
-override applies to every path on its own line and beats the matching global
-flag for that output alone. Only options that change how the map is _drawn_
-are accepted — nothing here can change what the map _is_, so every declared
-output is the same diagram:
+Right of the first `|` is a space- or comma-separated list of `key=value` tokens; `animate` may also be written bare, meaning `animate=true`.
+An override applies to every path on its own line and beats the matching global flag for that output alone.
+Only options that change how the map is _drawn_ are accepted, and nothing here can change what the map _is_, so every declared output is the same diagram:
 
 | Key            | Equivalent flag  | Example                    |
 | -------------- | ---------------- | -------------------------- |
@@ -105,22 +100,18 @@ output is the same diagram:
 | `scale`        | `--scale`        | `scale=3`                  |
 | `raster_width` | `--raster-width` | `raster_width=800`         |
 
-An unknown key, or a value the matching flag would reject, is warned about and
-ignored; the output renders under the run's global options.
+An unknown key, or a value the matching flag would reject, is warned about and ignored; the output renders under the run's global options.
 
-`mode` is baked when the SVG is serialized rather than when the map is laid
-out, so the static SVG and both PNGs above share a single layout run — only the
-animated SVG needs one of its own. Four files, two layouts. Outputs with
-different `theme` values are laid out separately, because a theme can set
-layout options. `theme` takes the same stacks and theme files as `--theme`:
-quote a stack (`theme="seqera, london-tube"`), and theme files resolve against
-the `.mmd`.
+`mode` is baked when the SVG is serialized rather than when the map is laid out, so the static SVG and both PNGs above share a single layout run, and only the animated SVG needs one of its own.
+Four files, two layouts.
+Outputs with different `theme` values are laid out separately, because a theme can set layout options.
+`theme` takes the same stacks and theme files as `--theme`: quote a stack (`theme="seqera, london-tube"`), and theme files resolve against the `.mmd`.
 
 ### Theme and branding
 
 | Option                 | Default                       | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ---------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--theme THEMES`       | from `style:`, else `default` | Visual theme: a built-in name (`default`, `seqera`, `transparent`, `london-tube`, `nyc-subway`, `paris-metro`, `tokyo-metro`, `washington-metro`), a `.yaml` theme file, or a comma-separated list of both, merged left to right over `default` (see [Themes](/nf-metro/themes/)). `--mode` picks the palette a PNG bakes. Takes the same values as its directive twin `%%metro style:`, whose theme files resolve against the `.mmd` rather than the working directory. An unknown name or missing file exits with an error, where the directive warns and falls back |
+| `--theme THEMES`       | from `theme:`, else `default` | Visual theme: a built-in name (`default`, `seqera`, `transparent`, `london-tube`, `nyc-subway`, `paris-metro`, `tokyo-metro`, `washington-metro`), a `.yaml` theme file, or a comma-separated list of both, merged left to right over `default` (see [Themes](/nf-metro/themes/)). `--mode` picks the palette a PNG bakes. Takes the same values as its directive twin `%%metro theme:`, whose theme files resolve against the `.mmd` rather than the working directory. An unknown name or missing file exits with an error, where the directive warns and falls back |
 | `--mode [light\|dark]` | from `mode:`, else `dark`     | Display mode, independent of the brand. Bakes the chosen mode's palette. Use it for light or dark PNG export. Directive twin: `%%metro mode:`                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `--logo PATH`          | none                          | Logo image path (errors if the path does not exist). Directive twin: `%%metro logo:`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `--title TEXT`         | from `title:`                 | Pipeline title. Directive twin: `%%metro title:`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -131,12 +122,18 @@ Because it has one palette, `--mode` does not apply to it.
 
 ### Legend and logo
 
-| Option                      | Default | Description                                                                                                                                               |
-| --------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--legend TEXT`             | auto    | Position the legend and logo block: keyword (`bl`/`br`/`tl`/`tr`/`bottom`/`right`/`none`), `<keyword> \| canvas`, `<keyword> \| dx,dy`, or absolute `x,y` |
-| `--logo-scale FLOAT`        | 1.0     | Scale the logo, in the legend block or standalone (1.0 = default auto-size)                                                                               |
-| `--legend-min-height FLOAT` | 0       | Minimum legend content height in pixels (useful for single-line maps where the logo would otherwise be tiny)                                              |
-| `--legend-logo-gap FLOAT`   | auto    | Horizontal gap in pixels between the logo and the legend entries                                                                                          |
+| Option                                                  | Default    | Description                                                                                                                                                                                                        |
+| ------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--legend TEXT`                                         | auto       | Position the legend and logo block: keyword (`bl`/`br`/`tl`/`tr`/`bottom`/`right`/`none`), `<keyword> \| canvas`, `<keyword> \| dx,dy`, or absolute `x,y`                                                          |
+| `--legend-layout [vertical\|horizontal]`                | `vertical` | Stack the legend entries, or lay them out in rows that wrap at the map's width                                                                                                                                     |
+| `--legend-align [left\|right\|center\|between\|evenly]` | left       | Where the legend entries sit in the box: left, right, center, or with the spare room shared between them or evenly round them                                                                                      |
+| `--legend-width FLOAT`                                  | auto       | Legend box width in pixels; the entries flow to fit it                                                                                                                                                             |
+| `--legend-height FLOAT`                                 | auto       | Legend box height in pixels; the entries flow to fit it                                                                                                                                                            |
+| `--legend-logo [left\|top\|right\|bottom]`              | `left`     | Side of the legend entries the logo sits on                                                                                                                                                                        |
+| `--logo-position TEXT`                                  | `legend`   | Where the logo goes: `legend`, `title` (top-left, beside the title), or its own block placed like `--legend` (`tl`/`tr`/`bl`/`br`/`bottom`/`right`, with an optional `\| canvas` or `\| dx,dy`, or absolute `x,y`) |
+| `--logo-scale FLOAT`                                    | 1.0        | Scale the logo, in the legend block or standalone (1.0 = default auto-size)                                                                                                                                        |
+| `--legend-min-height FLOAT`                             | 0          | Minimum legend content height in pixels (useful for single-line maps where the logo would otherwise be tiny)                                                                                                       |
+| `--legend-logo-gap FLOAT`                               | auto       | Gap in pixels between the logo and the legend entries                                                                                                                                                              |
 
 ### Layout
 
@@ -159,7 +156,7 @@ Because it has one palette, `--mode` does not apply to it.
 | `--label-angle FLOAT`                      | theme default (0)      | Angle in degrees for station labels (0 = horizontal). Useful for dense trunks where horizontal labels collide                                                                                                                                                                       |
 | `--label-offset FLOAT`                     | 11                     | Gap between a station marker and its label                                                                                                                                                                                                                                          |
 | `--diagonal-run FLOAT`                     | 30                     | Length of the 45-degree transition between two tracks                                                                                                                                                                                                                               |
-| `--curve-radius-ratio FLOAT`               | from theme (10 px)     | Corner radius at the line centre, in multiples of the line width; `--stroke-scale` scales it                                                                                                                                                                                        |
+| `--curve-radius-ratio FLOAT`               | from theme (10 px)     | Corner radius at the line center, in multiples of the line width; `--stroke-scale` scales it                                                                                                                                                                                        |
 | `--font-scale FLOAT`                       | 1.0                    | Scale every text size and the label-width metrics that drive layout spacing                                                                                                                                                                                                         |
 | `--stroke-scale FLOAT`                     | 1.0                    | Scale track stroke weight and station pill size, widening bundle spacing, marker clearance, corner radius and rail pitch to match                                                                                                                                                   |
 | `--scale FLOAT`                            | `2.0` png, `1.0` video | Raster formats only: multiply the rendered pixel dimensions                                                                                                                                                                                                                         |
@@ -184,6 +181,27 @@ A flag given an out-of-range value exits with an error, while the equivalent `%%
 | `--fps FLOAT`                      | `12`                    | Video formats only: frames per second of the exported loop                                                                                                                                                                                                                                                                |
 | `--duration FLOAT`                 | the map's loop          | Video formats only: length of one loop in seconds, compressing (or stretching) the map's own animation loop into it                                                                                                                                                                                                       |
 | `--directional / --no-directional` | off                     | Draw static chevrons along each route pointing in the flow direction (source to target)                                                                                                                                                                                                                                   |
+
+### Hand edits
+
+A map saved from the playground keeps its hand edits on its last line (`%%metro edits:`).
+`nf-metro render map.mmd` applies them, with no option needed.
+
+A **Hand edits report** (`.edits.json`) carries its map, so it renders on its own:
+
+```bash frame="terminal"
+nf-metro render map.edits.json
+```
+
+This writes `map.svg` unless the map declares its outputs.
+It uses the theme and layout options the edits were made with, unless you set them on the command line.
+
+`--edits` applies an edits file to a map instead of the map's own edits, and `--no-edits` draws the engine's layout without them:
+
+| Option         | Default | Description                                                                                                                                                                                                                           |
+| -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--edits PATH` | none    | Apply a playground edits file (`*.edits.json`). Single input file only. Warns if the file was made for another version of the map or of nf-metro, and lists edits whose target is missing. See [Hand edits](/nf-metro/dev/free_edit/) |
+| `--no-edits`   | off     | Ignore the map's own `%%metro edits:` line and draw the engine's layout. Cannot be combined with `--edits`                                                                                                                            |
 
 ### Live-progress metadata
 
@@ -247,7 +265,7 @@ Clicking a line isolates it.
 Stations and sections that do not carry that line are hidden, and the view zooms to the bounding box of what remains.
 Click again, press `Esc`, or select **Reset** to restore the full view.
 
-The page's colours follow the map's mode.
+The page's colors follow the map's mode.
 `--mode` fixes them, and with no mode they follow the viewer's light/dark preference.
 [Embedding](/nf-metro/embedding/#the-self-contained-interactive-page) covers the snippet's theming on a host page.
 
@@ -333,6 +351,7 @@ Each job is an object with the required `input` and `output` keys, plus any subs
 | `bare`                 | Omit the title and outer padding (default `false`)                                                                                                                           |
 | `validate`             | Run the render-geometry guards (default `false`)                                                                                                                             |
 | `inactive_lines`       | Line IDs to render inactive, as a comma-separated string or a JSON list. Omit the key to use the map's own inactive-by-directive lines. Give `[]` to force every line active |
+| `no_edits`             | Ignore the map's own `%%metro edits:` line (default `false`)                                                                                                                 |
 | `layout_options`       | Object of layout overrides, for example `{"manifest": false, "x_spacing": 60}`                                                                                               |
 
 <!-- prettier-ignore -->
@@ -444,7 +463,7 @@ nf-metro serve [OPTIONS] INPUT_FILE [-- LAUNCH_CMD...]
 | ----------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------ |
 | `--port INTEGER`                    | 8080          | Port to listen on                                                                                      |
 | `--host TEXT`                       | `127.0.0.1`   | Interface to bind. The default is local only. Use `0.0.0.0` to accept connections from other hosts     |
-| `--theme THEMES`                    | from `style:` | Visual theme, the same values as `render --theme`                                                      |
+| `--theme THEMES`                    | from `theme:` | Visual theme, the same values as `render --theme`                                                      |
 | `--overlay [ring\|pulse\|dot\|led]` | `ring`        | Status-overlay style shown until a viewer picks another in the page                                    |
 | `--token TEXT`                      | none          | If set, `/events` POSTs must supply `?token=...` or an `X-Metro-Token` header                          |
 | `--open`                            | off           | Open the live page in a browser                                                                        |
@@ -506,6 +525,23 @@ nf-metro check-mapping [OPTIONS] INPUT_FILE
 | `--dag PATH`       | none    | Nextflow `-with-dag` Mermaid file. Process names are read from its stadium nodes                       |
 | `--processes PATH` | none    | Newline-delimited process names, for example captured from a run. Authoritative alternative to `--dag` |
 | `--ignore TEXT`    | none    | Regex for processes deliberately left unmapped (plumbing). Repeatable                                  |
+
+## `nf-metro check-edits`
+
+Measure how close the current engine gets to a user's hand edits.
+It renders the map without the edits, from a map with a `%%metro edits:` line or from an edits file (with the file's theme and options).
+For each edit it reports how far the engine's layout is from the user's, in pixels, or in lanes out of place for a bundle.
+Use it to test a layout change; see [Hand edits](/nf-metro/dev/free_edit/).
+
+```bash frame="terminal"
+nf-metro check-edits [OPTIONS] EDITS_FILE
+```
+
+| Option              | Default                    | Description                                                                           |
+| ------------------- | -------------------------- | ------------------------------------------------------------------------------------- |
+| `--source-dir DIR`  | the edits file's directory | Directory the embedded map's relative paths (such as logos) resolve against           |
+| `--tolerance FLOAT` | `2.0`                      | Largest distance in pixels that counts as reproduced. Bundle order must match exactly |
+| `--json`            | off                        | Emit the results as JSON                                                              |
 
 ## `nf-metro validate-svg`
 

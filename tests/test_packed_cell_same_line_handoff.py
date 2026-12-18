@@ -36,9 +36,9 @@ def _routed():
 
 def test_adjacent_continuation_stays_level_while_branch_peels_below() -> None:
     _graph, routes, _routed_paths, _offsets = _routed()
-    ont = routes[("__junction_11", "assemble__entry_left_5", "ont")]
-    hifi = routes[("__junction_11", "assemble__entry_left_5", "hifi")]
-    short = routes[("__junction_11", "qc__entry_left_6", "short")]
+    ont = routes[("__junction_prep__exit_right", "assemble__entry_left", "ont")]
+    hifi = routes[("__junction_prep__exit_right", "assemble__entry_left", "hifi")]
+    short = routes[("__junction_prep__exit_right", "qc__entry_left", "short")]
 
     assert ont[0][1] == pytest.approx(ont[-1][1])
     assert hifi[0][1] == pytest.approx(hifi[-1][1])
@@ -50,8 +50,10 @@ def test_adjacent_continuation_stays_level_while_branch_peels_below() -> None:
 
 def test_far_packed_cell_branch_reuses_near_sibling_corridor() -> None:
     graph, routes, _routed_paths, _offsets = _routed()
-    qc = routes[("__junction_10", "qc__entry_left_6", "reference")]
-    annotation = routes[("__junction_10", "annot__entry_left_9", "reference")]
+    qc = routes[("__junction_input__exit_right", "qc__entry_left", "reference")]
+    annotation = routes[
+        ("__junction_input__exit_right", "annot__entry_left", "reference")
+    ]
     qc_section = graph.sections["qc"]
 
     assert [c for p in annotation[:3] for c in p] == pytest.approx(
@@ -62,7 +64,7 @@ def test_far_packed_cell_branch_reuses_near_sibling_corridor() -> None:
     assert gap_left <= min(qc[3][0], annotation[3][0])
     assert max(qc[3][0], annotation[3][0]) <= gap_right
     assert min(y for _x, y in annotation) >= (
-        graph.stations["annot__entry_left_9"].y - 0.1
+        graph.stations["annot__entry_left"].y - 0.1
     )
 
     qc_bottom = qc_section.bbox_y + qc_section.bbox_h
@@ -90,15 +92,15 @@ def test_packed_cell_handoff_guard_rejects_opposite_opening_directions() -> None
             route.edge.target,
             route.line_id,
         )
-        == ("__junction_10", "annot__entry_left_9", "reference")
+        == ("__junction_input__exit_right", "annot__entry_left", "reference")
     )
     turn_x, turn_y = annotation.points[1]
     annotation.points[2] = (turn_x, turn_y - 40.0)
 
     violations = check_packed_cell_same_line_handoff(graph, routed_paths, offsets)
     assert len(violations) == 1
-    assert violations[0].near_target == "qc__entry_left_6"
-    assert violations[0].far_target == "annot__entry_left_9"
+    assert violations[0].near_target == "qc__entry_left"
+    assert violations[0].far_target == "annot__entry_left"
 
 
 def test_straight_polish_diamond_uses_a_branch_as_its_trunk() -> None:

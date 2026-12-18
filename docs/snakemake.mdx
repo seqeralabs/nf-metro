@@ -18,20 +18,21 @@ For a real workflow, expect to edit the converted `.mmd` by hand.
 
 Snakemake prints its workflow graph without running any jobs:
 
-```bash
+```bash frame="terminal"
 snakemake --rulegraph > rules.dot
 ```
 
 nf-metro accepts all four forms of this output:
 
-- `--rulegraph` (one node per rule) or `--dag` (one node per job). A rule that runs many jobs becomes one station.
+- `--rulegraph` (one node per rule) or `--dag` (one node per job).
+  A rule that runs many jobs becomes one station.
 - DOT (the default) or `--rulegraph mermaid-js`.
 
-## Direct rendering
+## Render directly
 
 Convert and render in one step with the `--from snakemake` flag:
 
-```bash
+```bash frame="terminal" placeholder="rules.dot"
 nf-metro render rules.dot -o workflow.svg --from snakemake
 ```
 
@@ -85,7 +86,7 @@ The GATK branch and the FastQC route each get their own line, so the legend tell
 
 To put every rule on a single `main` line instead, convert with `--lines sections`:
 
-```bash
+```bash frame="terminal" placeholder="rules.dot"
 nf-metro convert rules.dot -o workflow.mmd --lines sections
 nf-metro render workflow.mmd -o workflow.svg
 ```
@@ -101,10 +102,16 @@ nf-metro render workflow.mmd -o workflow.svg
 
 Snakemake's graph output contains rules and dependencies only:
 
-- **One section.** The output has no grouping (job `group:` directives do not appear in it), so every rule goes into one section. nf-metro folds a long section onto more rows.
-- **Lines from the graph's shape.** The `main` line is the longest chain of rules into the main final rule: the one with the most rules upstream. Ties go to the rule with more direct inputs, then to the first by name. Each other chain of rules, longest first, becomes its own line, named after its first rule not already on a line, or after its last rule when every rule on it already is. Line colours repeat after eight lines, but never reuse the colour of `main`. Rename lines or regroup them by hand if your workflow's routes differ, or convert with `--lines sections` for a single `main` line.
+- **One section.** The output has no grouping (job `group:` directives do not appear in it), so every rule goes into one section.
+  nf-metro folds a long section onto more rows.
+- **Lines from the graph's shape.** The `main` line is the longest chain of rules into the main final rule: the one with the most rules upstream.
+  Ties go to the rule with more direct inputs, then to the first by name.
+  Each other chain of rules, longest first, becomes its own line, named after its first rule not already on a line, or after its last rule when every rule on it already is.
+  Lines carry no color, so the theme's palette colors them.
+  Rename lines or regroup them by hand if your workflow's routes differ, or convert with `--lines sections` for a single `main` line.
 - **Rule names as labels.** The converter turns `bwa_mem` into Bwa Mem.
-- **No shortcut connections.** When a rule reads from both an earlier rule and a rule in between, only the path through the rule in between is drawn. The longer path already shows that order, so the direct dependency would only duplicate it.
+- **No shortcut connections.** When a rule reads from both an earlier rule and a rule in between, only the path through the rule in between is drawn.
+  The longer path already shows that order, so the direct dependency would only duplicate it.
 
 ## Hand-tune the output
 

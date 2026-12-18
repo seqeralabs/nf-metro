@@ -21,21 +21,6 @@ import networkx as nx
 
 from nf_metro.graph_views import directed_graph, longest_path_layers
 
-# ---------------------------------------------------------------------------
-# Colour palette for auto-generated metro lines
-# ---------------------------------------------------------------------------
-LINE_COLORS = [
-    "#2db572",  # green (main)
-    "#0570b0",  # blue
-    "#f5c542",  # yellow
-    "#e63946",  # red
-    "#9b59b6",  # purple
-    "#ff9800",  # orange
-    "#00bcd4",  # cyan
-    "#795548",  # brown
-]
-
-
 FEEDBACK_COMMENT_HEADER = (
     "%% Feedback removed: the process graph loops back here, and nf-metro's",
     "%% layout requires a DAG, so these connections were left out of the map.",
@@ -557,18 +542,18 @@ class _LineAssignment:
     """Metro lines and the edge groupings that feed emission.
 
     ``main`` carries adjacent flow; ``bypass_lines`` keys a ``(src_sec,
-    tgt_sec)`` section pair to its ``(id, name, color)``; ``spur`` (when
+    tgt_sec)`` section pair to its ``(id, name)``; ``spur`` (when
     present) carries dead-end branches; ``side`` lists the further lines a
     front end planned (see :data:`LinePlan`). ``edge_line`` maps every emitted
     edge to its line id. Intra-section edges are emitted in their section's
     order; inter-section edges in ``edge_line``'s insertion order.
     """
 
-    main: tuple[str, str, str]
-    spur: tuple[str, str, str] | None
-    bypass_lines: dict[tuple[str, str], tuple[str, str, str]]
+    main: tuple[str, str]
+    spur: tuple[str, str] | None
+    bypass_lines: dict[tuple[str, str], tuple[str, str]]
     edge_line: dict[tuple[str, str], str]
-    side: list[tuple[str, str, str]] = field(default_factory=list)
+    side: list[tuple[str, str]] = field(default_factory=list)
 
 
 LineMode = Literal["graph", "sections"]
@@ -582,8 +567,8 @@ in a one-section map only; ``sections`` derives ``main``, ``spur`` and
 LINE_MODES: tuple[LineMode, ...] = get_args(LineMode)
 
 
-LinePlan = list[tuple[tuple[str, str, str], list[tuple[str, str]]]]
-"""Lines a front end draws itself: each ``(id, name, colour)`` with its edges.
+LinePlan = list[tuple[tuple[str, str], list[tuple[str, str]]]]
+"""Lines a front end draws itself: each ``(id, name)`` with its edges.
 
 The first line is the trunk. Every edge must be on exactly one line.
 """
@@ -647,12 +632,10 @@ def _assign_lines(
         else:
             main_inter_edges.append((src, tgt))
 
-    color_idx = 0
     main_line_id = "main"
-    main = (main_line_id, "Main", LINE_COLORS[color_idx % len(LINE_COLORS)])
-    color_idx += 1
+    main = (main_line_id, "Main")
 
-    bypass_lines: dict[tuple[str, str], tuple[str, str, str]] = {}
+    bypass_lines: dict[tuple[str, str], tuple[str, str]] = {}
     used_line_ids = {main_line_id, "spur"}
     for src_sec, tgt_sec in sorted(bypass_groups.keys()):
         src_name = _humanize_label(section_names[src_sec], abbreviate=False)
@@ -663,16 +646,13 @@ def _assign_lines(
             "bypass",
         )
         line_name = f"{src_name} - {tgt_name}"
-        line_color = LINE_COLORS[color_idx % len(LINE_COLORS)]
-        color_idx += 1
-        bypass_lines[(src_sec, tgt_sec)] = (line_id, line_name, line_color)
+        bypass_lines[(src_sec, tgt_sec)] = (line_id, line_name)
 
-    spur: tuple[str, str, str] | None = None
+    spur: tuple[str, str] | None = None
     spur_line_id = ""
     if spur_edges:
         spur_line_id = "spur"
-        spur = (spur_line_id, "Spur", LINE_COLORS[color_idx % len(LINE_COLORS)])
-        color_idx += 1
+        spur = (spur_line_id, "Spur")
 
     edge_line: dict[tuple[str, str], str] = {}
     for _sec_key, sec_edges in intra_edges.items():
@@ -733,21 +713,21 @@ def _emit_mmd(
     plain comments, so the file still renders, and the loop stays visible to
     whoever hand-tunes the output.
     """
-    main_line_id, main_line_name, main_color = lines.main
+    main_line_id, main_line_name = lines.main
 
     out: list[str] = []
     out.append(f"%%metro title: {title}")
     out.append("%%metro line_order: span")
-    out.append(f"%%metro line: {main_line_id} | {main_line_name} | {main_color}")
+    out.append(f"%%metro line: {main_line_id} | {main_line_name}")
     if lines.spur:
-        spur_id, spur_name, spur_color = lines.spur
-        out.append(f"%%metro line: {spur_id} | {spur_name} | {spur_color}")
-    for lid, lname, lcolor in lines.side:
-        out.append(f"%%metro line: {lid} | {lname} | {lcolor}")
-    for (_src_sec, _tgt_sec), (lid, lname, lcolor) in sorted(
+        spur_id, spur_name = lines.spur
+        out.append(f"%%metro line: {spur_id} | {spur_name}")
+    for lid, lname in lines.side:
+        out.append(f"%%metro line: {lid} | {lname}")
+    for (_src_sec, _tgt_sec), (lid, lname) in sorted(
         lines.bypass_lines.items(), key=lambda x: x[1][0]
     ):
-        out.append(f"%%metro line: {lid} | {lname} | {lcolor}")
+        out.append(f"%%metro line: {lid} | {lname}")
     out.append("")
     out.append("graph LR")
 
@@ -858,8 +838,7 @@ def branch_line_planner(
     the most upstream nodes, ties going to the one with more direct inputs,
     then to the first by label. Each remaining chain, longest first, becomes
     its own line, named after its first node not already on a line, or after
-    its last node when every node is. Side lines cycle through the palette
-    after the trunk's colour, which they never reuse. Ties break on node
+    its last node when every node is. Ties break on node
     labels, then ids, so the plan does not depend on hash order.
     """
     if not edges:
@@ -874,7 +853,7 @@ def branch_line_planner(
         key=lambda n: (-len(nx.ancestors(graph, n)), -graph.in_degree(n), key(n)),
     )
     trunk = _longest_path(graph, key, sink)
-    lines: LinePlan = [(("main", "Main", LINE_COLORS[0]), list(pairwise(trunk)))]
+    lines: LinePlan = [(("main", "Main"), list(pairwise(trunk)))]
     used_ids = {"main"}
     on_line = set(trunk)
     while True:
@@ -885,10 +864,7 @@ def branch_line_planner(
         path = _longest_path(graph, key)
         first = next((n for n in path if n not in on_line), path[-1])
         line_id = _allocate_unique_id(nodes[first].label, used_ids, "line")
-        color = LINE_COLORS[1 + (len(lines) - 1) % (len(LINE_COLORS) - 1)]
-        lines.append(
-            ((line_id, _display_label(nodes[first]), color), list(pairwise(path)))
-        )
+        lines.append(((line_id, _display_label(nodes[first])), list(pairwise(path))))
         on_line.update(path)
 
 

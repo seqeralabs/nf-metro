@@ -430,8 +430,9 @@ def test_a_big_loop_is_quoted_rather_than_refused(
 
 # --- pixel correctness -------------------------------------------------------
 
-# Declared in variant_calling.mmd's `%%metro line:` directives.
-_LINE_COLORS = ("#2db572", "#0570b0")
+# Declared in variant_calling.mmd's `%%metro line:` directives; the blue is
+# lightened to 3:1 on the dark background the render bakes.
+_LINE_COLORS = ("#2db572", "#0579BF")
 
 
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:

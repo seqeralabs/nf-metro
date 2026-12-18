@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict
 
 from nf_metro.errors import NfMetroError, UnknownInactiveLineError
+from nf_metro.options import Placement
 from nf_metro.parser.provenance import LayoutProvenance
 
 if TYPE_CHECKING:
+    from nf_metro.edits.model import Edit
+    from nf_metro.layout.bypass_requests import SectionSeats
     from nf_metro.layout.fan_plans import FanPlanExecution, FanPlanQuery
+    from nf_metro.layout.lane_plan import LanePlan
     from nf_metro.layout.pass_metrics import LayoutMetrics
+    from nf_metro.layout.rail_mode import RailLay
     from nf_metro.layout.route_plan import FanPlan
+    from nf_metro.layout.window_plan import CoRowWindowRecord
     from nf_metro.parser.route_topology import (
+        ResolvedEdge,
         RouteResolutionTrace,
         RouteTopology,
         RouteTopologyQuery,
@@ -30,19 +37,6 @@ class RowGridInfo(TypedDict):
     slot_count: int
     slot_spacing: float
     max_y_pad: float
-
-
-class PartialTrunkDescent(NamedTuple):
-    """A partial row-mate's Stage 4.8 handover descent and its two endpoint ports.
-
-    Stage 6.4 re-seats the partial's handover port ``descent`` below the carrier
-    port it hands to; carrying both port IDs lets that restore work from the
-    carrier's post-snap Y instead of blindly re-adding the descent.
-    """
-
-    partial_port: str
-    carrier_port: str
-    descent: float
 
 
 class LayoutGeometryWarning(UserWarning):
@@ -162,7 +156,10 @@ class MetroLine:
 
     id: str
     display_name: str
-    color: str
+    # The light colour the map pins this line to; ``None`` leaves the line to
+    # its theme's palette. ``dark_color`` is the authored dark value, or
+    # ``None`` to derive it from ``color`` against the theme's dark background.
+    color: str | None = None
     style: str = "solid"
     # Marked inactive by the ``%%metro line:`` directive's optional ``inactive``
     # field. A render greys such lines unless a caller override (the
@@ -172,6 +169,15 @@ class MetroLine:
     # Declaration order, which picks the line's colour from a theme's
     # ``line_colors``; layout may reorder ``MetroGraph.lines``, this never.
     palette_index: int = 0
+    dark_color: str | None = None
+    # The colours every line of the map pins, which generated palette extras
+    # steer clear of; kept current by ``MetroGraph.add_line``.
+    map_pins: tuple[str, ...] = ()
+
+    @property
+    def pinned(self) -> bool:
+        """Whether the map fixes this line's colour instead of the theme."""
+        return self.color is not None
 
 
 @dataclass(frozen=True)
@@ -210,6 +216,58 @@ def is_bypass_v(station_id: str) -> bool:
     the one place the prefix is interpreted.
     """
     return station_id.startswith(BYPASS_V_PREFIX)
+
+
+@dataclass(frozen=True, slots=True)
+class BypassRequest:
+    """An edge of one line that skips stations its line also runs through.
+
+    Whether the edge detours, and where, needs the section's tracks, so the
+    parser records the request and leaves the authored edge direct; the layout
+    resolves it once the skipped stations are seated.  ``skipped`` holds the
+    stations of the columns no other helper serves, and ``chain`` the helpers
+    the parser already routed the edge through, in flow order.  ``dead_ends``
+    holds the stations the edge passes where its line stops: a loop the edge
+    already rides runs on past them rather than rejoining through them.
+    """
+
+    source: str
+    target: str
+    line_id: str
+    section_id: str
+    skipped: frozenset[str]
+    chain: tuple[str, ...] = ()
+    dead_ends: frozenset[str] = frozenset()
+
+
+@dataclass
+class BypassRequestState:
+    """The helpers one layout pass resolved its bypass requests to."""
+
+    # Request helpers present in the graph.
+    helper_ids: set[str] = field(default_factory=set)
+    # Every request helper id any pass has made.
+    known_ids: set[str] = field(default_factory=set)
+    # (helper, line) for each parser chain helper a request spliced into
+    # another line's path: withdrawn like a request helper, on that line only.
+    spliced: set[tuple[str, str]] = field(default_factory=set)
+    # Each section's seat record, decided at Stage 1.1.
+    seats: dict[str, SectionSeats] = field(default_factory=dict)
+    # Whether Stage 6.12 has seated the MARGIN helpers.
+    margin_seated: bool = False
+    # Each vertical-flow station a request helper skirts, and the side along X
+    # the helper sits on, decided at its section's Stage 1.1.
+    beside_label_sides: dict[str, float] = field(default_factory=dict)
+    # The graph's edges and trace before the pass resolved any request, and its
+    # edges after: the next pass restores the authored edges exactly when
+    # nothing else rewrote them in between.
+    authored_edges: list[Edge] | None = None
+    resolved_edges: list[Edge] | None = None
+    authored_trace: RouteResolutionTrace | None = None
+    # Each authored hop the pass rewrote, with the hops through its helpers.
+    replacements: dict[ResolvedEdge, tuple[ResolvedEdge, ...]] = field(
+        default_factory=dict
+    )
 
 
 CONVERGE_PREFIX = "__converge_"
@@ -382,6 +440,47 @@ class Port:
     y: float = 0.0
 
 
+# Synthetic node ids are built from the node's section, side, port and line,
+# so a hand edit addressed to one survives changes elsewhere in the source.
+# A section has at most one entry and one exit port per side, an exit port at
+# most one fork junction, and an entry port at most one merge junction per
+# line.
+
+FORK_JUNCTION_PREFIX = "__junction_"
+MERGE_JUNCTION_PREFIX = "__merge_"
+
+
+def section_port_id(section_id: str, side: PortSide, *, is_entry: bool) -> str:
+    """Return the id of *section_id*'s entry or exit port on *side*."""
+    kind = "entry" if is_entry else "exit"
+    return f"{section_id}__{kind}_{side.value}"
+
+
+def fork_junction_id(exit_port_id: str) -> str:
+    """Return the id of the junction where *exit_port_id*'s lines split."""
+    return f"{FORK_JUNCTION_PREFIX}{exit_port_id}"
+
+
+def merge_junction_id(entry_port_id: str, line_id: str) -> str:
+    """Return the id of the junction where *line_id* merges into *entry_port_id*."""
+    return f"{MERGE_JUNCTION_PREFIX}{entry_port_id}__{line_id}"
+
+
+def converge_junction_id(terminus_id: str, step: int) -> str:
+    """Return the id of the *step*-th convergence in front of *terminus_id*."""
+    return f"{CONVERGE_PREFIX}{terminus_id}_{step}"
+
+
+def unique_node_id(base: str, taken: Container[str]) -> str:
+    """Return *base*, or *base* with the first free ``_n`` suffix if taken."""
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}_{n}" in taken:
+        n += 1
+    return f"{base}_{n}"
+
+
 @dataclass
 class Section:
     """A first-class visual grouping of stations (subgraph).
@@ -543,8 +642,12 @@ class MetroGraph:
     fan_plan_execution: FanPlanExecution | None = field(
         default=None, compare=False, repr=False
     )
-    _linear_entry_pill_lines_cache: dict[str, tuple[str, ...]] = field(
-        default_factory=dict, compare=False, repr=False
+    _lane_plan: LanePlan | None = field(default=None, compare=False, repr=False)
+    bypass_requests: tuple[BypassRequest, ...] = field(
+        default=(), compare=False, repr=False
+    )
+    _bypass_request_state: BypassRequestState = field(
+        default_factory=BypassRequestState, compare=False, repr=False
     )
     groups: list[StationGroup] = field(default_factory=list)
     grid_overrides: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
@@ -637,7 +740,7 @@ class MetroGraph:
     # ``%%metro interchange:`` or inferred by auto-layout; expanded into
     # co-column sub-stations in ``resolve._expand_interchanges``.
     interchanges: list["Interchange"] = field(default_factory=list)
-    legend_position: str = "bottom"
+    legend_placement: Placement = Placement("bottom")
     legend_min_height: float = 0.0
     # Opt-in diagonal station labels. None means "use the theme
     # default" (0 = horizontal); a directive value overrides the theme.
@@ -658,11 +761,6 @@ class MetroGraph:
     _pending_legend_combos: list[tuple[list[str], str]] = field(
         default_factory=list, repr=False
     )
-    # Placement modifiers for the bundled legend+logo block. The corner/edge
-    # keyword lives in legend_position; these refine where that block lands.
-    legend_anchor: str = "content"  # "content" (section bbox) or "canvas"
-    legend_offset: tuple[float, float] | None = None  # nudge applied to anchor
-    legend_at: tuple[float, float] | None = None  # absolute top-left override
     logo_path: str = ""
     logo_path_light: str = ""
     logo_path_dark: str = ""
@@ -672,6 +770,9 @@ class MetroGraph:
         "logo_path_dark",
     )
     source_dir: str = ""
+    # Hand edits from a %%metro edits: line, applied over the finished render
+    # plan unless the caller passes its own (nf_metro.edits).
+    hand_edits: tuple[Edit, ...] = ()
     # Output paths from %%metro output:, exactly as written, each paired with
     # the per-output render overrides declared after its `|` (empty for a bare
     # path). Consumed only by the CLI's job planning, which resolves each path
@@ -680,6 +781,14 @@ class MetroGraph:
     declared_outputs: list[tuple[str, dict[str, object]]] = field(default_factory=list)
     logo_scale: float = 1.0  # multiplies the logo size, in the legend or standalone
     legend_logo_gap: float | None = None  # px gap between logo and legend entries
+    legend_logo: str = "left"  # side of the entries the bundled logo sits on
+    legend_layout: str = "vertical"  # entries stacked, or "horizontal" in rows
+    # Where entries sit in the room the box leaves: left, right, center,
+    # between or evenly; None is left, or centred by a top or bottom logo.
+    legend_align: str | None = None
+    legend_width: float | None = None  # legend box size in px; None fits the entries
+    legend_height: float | None = None
+    logo_position: Placement = Placement("legend")
     # Multiplies every text size for the render (station labels, title,
     # section labels, legend, terminus/icon captions) and the label-width
     # metrics that drive layout spacing, so render and layout scale together.
@@ -748,20 +857,47 @@ class MetroGraph:
     # (``_snap_all_y_to_grid``) skips them rather than dragging them onto the row
     # group's grid origin, which a rowspan neighbour can leave fractional.
     symfan_trunk_station_ids: set[str] = field(default_factory=set, repr=False)
-    # Cross-phase channel: {section_id: PartialTrunkDescent} for a partial
-    # row-mate whose trunk Stage 4.8 (``_align_row_trunk_ys``) seats one handover
-    # lane below the row carrier so a direct port-to-port connector runs flat.
-    # Stage 6.4 (``_snap_all_y_to_grid``) may snap that sub-grid offset onto the
-    # carrier slot; the restore re-seats the partial's handover port from the
-    # carrier port's post-snap Y, so it lands right whether the snap collapsed the
-    # descent (shared row grid) or preserved it (explicit-grid solo section).
-    _partial_trunk_descents: dict[str, PartialTrunkDescent] = field(
-        default_factory=dict, repr=False
-    )
+    # Cross-phase channel: flow-side exit port IDs Stage 3.1
+    # (``_position_ports_on_boundary``) placed on their downstream bundle Y.
+    # Stage 6.4's grid snap reads it: rounding such an exit onto its own
+    # section's grid breaks the level run into its consumer by up to half a
+    # pitch, which is too short for a full-radius S.
+    downstream_anchored_exit_ids: set[str] = field(default_factory=set, repr=False)
     # Sections whose content Stage 4.8a dropped to reserve a side-entered
     # vertical consumer's entry clearance.  Their box top stayed put while the
-    # content moved, so Stage 6.16 folds them into its top-refit set.
+    # content moved, so Stage 6.15 refits their tops.
     _carrier_clearance_shifted: set[str] = field(default_factory=set, repr=False)
+    # Stage 4.8 close: each symmetric-fork branch file -> True when it sits on
+    # the fan side of its fork centre; Stage 5.2 and the reanchor read it.
+    _fork_file_below: dict[str, bool] = field(default_factory=dict, repr=False)
+    # Stage 3.2, in full each pass: each vertical-flow side entry port levelled
+    # with a same-row feeder -> that feeder (a port or junction id), and each
+    # side entry whose consumer mirrors its feeder across the seam -> the
+    # feeder's exit port.  Every later stage close derives the levelled ports
+    # from their feeders and checks the mirrors.
+    _side_entry_sources: dict[str, str] = field(default_factory=dict, repr=False)
+    _side_entry_mirrors: dict[str, str] = field(default_factory=dict, repr=False)
+    # Stage 6.12 window plan: each horizontal-flow diagonal's
+    # (source, target, line) -> its window's start and end as offsets from the
+    # source's x, which routing emits as recorded; ``None`` until the plan runs.
+    _diagonal_windows: dict[tuple[str, str, str], tuple[float, float]] | None = field(
+        default=None, repr=False
+    )
+    # Stage 6.12 window plan: each co-row diagonal group member's
+    # (source, target, line) -> its group and window, which routing's own groups
+    # must match under validate; ``None`` until the plan runs.
+    _co_row_groups: dict[tuple[str, str, str], CoRowWindowRecord] | None = field(
+        default=None, repr=False
+    )
+    # Stage 6.12 window plan: each horizontal-flow station label's x offset from
+    # its station, decided with the station's x; the render places the label
+    # there.
+    label_offsets: dict[str, float] = field(default_factory=dict, repr=False)
+    # The Stage 4.8 seat's hand-off to Stage 6.4, port ids only: "hold" is the
+    # divergence-restore group's ports (the only LR/RL ports Stage 6.4 may
+    # write) and "refs" maps each seated snap group (its sorted section ids) to
+    # the port whose Y carries the group's grid origin.
+    _row_seat_refs: dict[str, Any] = field(default_factory=dict, repr=False)
     # Precondition flag for the off-track reanchor: set True right after the
     # Stage 6.4 grid snap so on-track consumer Ys are final.  The reanchor
     # (``_reanchor_off_track_to_consumer``) refuses to run while False,
@@ -798,6 +934,9 @@ class MetroGraph:
     # rail-mode layout so the dedicated router can resolve a port's per-line
     # rail Y.  Empty when rail mode is off.
     _rail_y: dict[str, dict[str, float]] = field(default_factory=dict, repr=False)
+    # Each per-section rail panel as its rail owner laid it, relative to its
+    # box; the rail-interior guard holds every later stage to it.
+    _rail_lay: dict[str, RailLay] = field(default_factory=dict, repr=False)
     # Content pitch from compute_min_y_spacing, before the spread loop widens
     # y_spacing for diagonal labels.  A single-trunk section's off-track lift
     # step uses this base pitch so a widened pitch doesn't strand the icon far
@@ -840,6 +979,15 @@ class MetroGraph:
         known = self.lines.get(line.id)
         line.palette_index = known.palette_index if known else len(self.lines)
         self.lines[line.id] = line
+        pins = tuple(
+            c
+            for peer in self.lines.values()
+            if peer.color is not None
+            for c in (peer.color, peer.dark_color)
+            if c is not None
+        )
+        for peer in self.lines.values():
+            peer.map_pins = pins
 
     def default_inactive_line_ids(self) -> frozenset[str]:
         """Line IDs the map declares inactive via the ``line:`` directive.

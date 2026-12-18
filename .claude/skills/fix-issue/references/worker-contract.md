@@ -86,8 +86,9 @@ quietly adds a third or fourth hand-mirrored variant is re-accumulating it.
 ## Commands you never run
 
 - The full test suite. Name the test file, or `-k` / `--lf`; the hook refuses
-  a bare `pytest`. The coordinator runs the one late full suite, with the
-  `# full-suite-ok` marker, when Step 7's cases apply.
+  a bare `pytest`. The coordinator runs a full suite, with the
+  `# full-suite-ok` marker, only before the push and only when Step 7's cases
+  apply.
 - Anything that destroys state or triggers a permission prompt: `rm -rf`
   outside your artifact directory, `git clean`, `git reset --hard`,
   `git branch -D`, `git worktree remove`, `git stash`. A prompt the user is not

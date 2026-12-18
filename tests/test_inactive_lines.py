@@ -18,9 +18,13 @@ from nf_metro.render.constants import (
     effective_line_color,
     station_is_muted,
 )
+from nf_metro.render.palette import line_color
 from nf_metro.render.plan import FrozenRecord, freeze_render_value
 from nf_metro.render.svg import _muted_line_theme, render_svg
 from nf_metro.themes import DEFAULT_DARK_THEME, resolve_theme
+
+# #0000ff, lightened to 3:1 on the default dark background the SVG bakes.
+_DARK_BLUE = "#6161FF"
 
 MUTED = DEFAULT_DARK_THEME.muted_line_color
 
@@ -92,7 +96,9 @@ def test_effective_line_color_mutes_inactive_only():
     b = graph.lines["b"]
     inactive = frozenset({"a"})
     assert effective_line_color(a, DEFAULT_DARK_THEME, inactive) == MUTED
-    assert effective_line_color(b, DEFAULT_DARK_THEME, inactive) == b.color
+    assert effective_line_color(b, DEFAULT_DARK_THEME, inactive) == line_color(
+        DEFAULT_DARK_THEME, b
+    )
     assert (
         effective_line_color(None, DEFAULT_DARK_THEME, inactive) == FALLBACK_LINE_COLOR
     )
@@ -392,7 +398,7 @@ def test_cli_empty_override_forces_all_active():
         DECLARED_INACTIVE_MAP, config=RenderConfig(inactive_line_ids=frozenset())
     )
     assert 'stroke="#ff0000"' in svg
-    assert 'stroke="#0000ff"' in svg
+    assert f'stroke="{_DARK_BLUE}"' in svg
     rects = _rects_by_station(svg)
     assert MUTED not in rects["x"]
     assert MUTED not in rects["z"]
@@ -549,7 +555,7 @@ def test_render_svg_empty_override_forces_all_active():
     theme = resolve_theme(graph)
     svg = render_svg(graph, theme, inactive_line_ids=frozenset())
     assert 'stroke="#ff0000"' in svg
-    assert 'stroke="#0000ff"' in svg
+    assert f'stroke="{_DARK_BLUE}"' in svg
     rects = _rects_by_station(svg)
     assert theme.muted_line_color not in rects["x"]
     assert theme.muted_line_color not in rects["z"]
@@ -573,3 +579,59 @@ def test_muted_theme_overrides_every_field_on_a_frozen_theme():
     assert muted.icon_text_color == MUTED
     assert muted.label_color == MUTED
     assert muted.station_fill == DEFAULT_DARK_THEME.station_fill
+
+
+_PINNED_INACTIVE = (
+    "%%metro line: a | A | #123456 | inactive\n"
+    "%%metro line: b | B | #ab1234\n"
+    "graph LR\n    s[S] -->|a,b| t[T]\n"
+)
+
+
+def _edge_stroke_colours(svg: str) -> set[str]:
+    return set(
+        re.findall(r'<path d="[^"]*" stroke="(#[0-9A-Fa-f]{6})"[^>]*data-line-id', svg)
+    )
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_a_pinned_inactive_line_draws_in_the_muted_grey_in_svg(mode):
+    svg = render_string(_PINNED_INACTIVE, mode=mode)
+    muted = resolve_theme(prepare_graph(_PINNED_INACTIVE), mode).muted_line_color
+    colours = _edge_stroke_colours(svg)
+    assert muted in colours
+    assert "#123456" not in svg.split("</style>")[-1].lower()
+    assert "#123456" not in colours
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_inactive_lines_flag_mutes_a_pinned_colour_in_svg(mode):
+    text = _PINNED_INACTIVE.replace(" | inactive", "")
+    svg = render_string(
+        text, mode=mode, config=RenderConfig(inactive_line_ids=frozenset({"a"}))
+    )
+    assert "#123456" not in _edge_stroke_colours(svg)
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+@pytest.mark.parametrize("via_flag", [False, True])
+def test_a_pinned_inactive_line_is_grey_in_the_png(tmp_path, mode, via_flag):
+    from click.testing import CliRunner
+    from PIL import Image
+
+    from nf_metro.cli import cli
+
+    text = _PINNED_INACTIVE.replace(" | inactive", "") if via_flag else _PINNED_INACTIVE
+    src = tmp_path / "m.mmd"
+    src.write_text(text)
+    out = tmp_path / "m.png"
+    args = ["render", str(src), "-o", str(out), "--mode", mode]
+    if via_flag:
+        args += ["--inactive-lines", "a"]
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    pixels = {rgb for _, rgb in Image.open(out).convert("RGB").getcolors(1 << 20)}
+    assert (0x12, 0x34, 0x56) not in pixels
+    muted = resolve_theme(prepare_graph(text), mode).muted_line_color
+    grey = tuple(int(muted[i : i + 2], 16) for i in (1, 3, 5))
+    assert grey in pixels

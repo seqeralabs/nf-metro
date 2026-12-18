@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 from conftest import parse_and_layout
 
-from nf_metro.layout.constants import SAME_COORD_TOLERANCE, resolve_offset_step
+from nf_metro.layout.constants import SAME_COORD_TOLERANCE, graph_offset_step
 from nf_metro.layout.phases.guards import _ensure_routes
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.common import RoutedPath
@@ -83,7 +83,7 @@ def test_guard_and_render_routes_dispatch_identically(fixture: str) -> None:
 
     theme = THEMES["default"]
     render_offsets = compute_station_offsets(
-        graph, offset_step=resolve_offset_step(graph.track_gap, theme.line_width)
+        graph, offset_step=graph_offset_step(graph, theme.line_width)
     )
     render_routes = _by_edge(route_edges(graph, station_offsets=render_offsets))
 

@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+from collections.abc import Iterable
 from importlib.resources import files
 from string import Template
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from nf_metro.options import MODES
 from nf_metro.parser.model import MetroGraph
@@ -17,6 +18,9 @@ from nf_metro.render.plan import RenderPlan
 from nf_metro.render.style import Theme, adaptive_value, line_color_pair
 from nf_metro.render.svg import build_render_plan, emit_render_plan
 from nf_metro.text_metrics import metrics_face_for_portability
+
+if TYPE_CHECKING:
+    from nf_metro.edits.model import Edit
 
 _pkg = files(__package__)
 
@@ -43,13 +47,16 @@ def render_html(
     inject_dark_mode_css: bool = True,
     self_color_scheme: bool = True,
     baked_mode: str | None = None,
+    edits: Iterable[Edit] | None = None,
 ) -> str:
     """Render the graph to an interactive standalone HTML page.
 
     The HTML side panel replaces the SVG legend in interactive mode.
 
     ``font_portability``, ``inject_dark_mode_css``, ``self_color_scheme`` and
-    ``baked_mode`` are forwarded to :func:`emit_render_plan_html`.
+    ``baked_mode`` are forwarded to :func:`emit_render_plan_html`.  ``edits``
+    is a hand-edit changeset; ``None`` applies the map's own
+    ``%%metro edits:`` line.
     """
     plan = build_render_plan(
         graph,
@@ -60,6 +67,9 @@ def render_html(
         legend_position="none",
         metrics_face=metrics_face_for_portability(font_portability),
     )
+    from nf_metro.edits.apply import apply_hand_edits
+
+    plan, _ = apply_hand_edits(plan, edits, graph.hand_edits)
     return emit_render_plan_html(
         plan,
         animate=graph.animate if animate is None else animate,

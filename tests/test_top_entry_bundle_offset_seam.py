@@ -112,9 +112,9 @@ def test_top_entry_descent_lands_on_port_x() -> None:
     continues the same stroke.
     """
     graph, routes, offsets = _route(REPRO)
-    port = graph.ports["dst__entry_top_3"]
+    port = graph.ports["dst__entry_top"]
     descent = next(
-        r for r in routes if r.line_id == "b" and r.edge.target == "dst__entry_top_3"
+        r for r in routes if r.line_id == "b" and r.edge.target == "dst__entry_top"
     )
     landing_x = apply_route_offsets(descent, offsets)[-1][0]
     assert landing_x == pytest.approx(port.x, abs=1.0)
@@ -131,8 +131,8 @@ def test_horizontal_exit_drop_turns_once_onto_the_port_column() -> None:
     port's own X.
     """
     graph, routes, offsets = _route(HORIZONTAL_EXIT_REPRO)
-    exit_st = graph.stations["upstream__exit_right_0"]
-    port = graph.ports["annotation__entry_top_2"]
+    exit_st = graph.stations["upstream__exit_right"]
+    port = graph.ports["annotation__entry_top"]
     assert port.x == pytest.approx(exit_st.x + outer_lane_radius(1), abs=1.0)
     descent = next(r for r in routes if r.edge.target == port.id)
     expected = [(exit_st.x, exit_st.y), (port.x, exit_st.y), (port.x, port.y)]
@@ -145,7 +145,7 @@ def test_horizontal_exit_drop_turns_once_onto_the_port_column() -> None:
 
 def test_perpendicular_exit_wraps_to_left_entry_outward_side() -> None:
     graph, routes, offsets = _route(HORIZONTAL_EXIT_REPRO)
-    port = graph.ports["downstream__entry_left_3"]
+    port = graph.ports["downstream__entry_left"]
     approach = next(r for r in routes if r.edge.target == port.id)
     assert not _entry_approach_offenders(graph, [approach])
 
@@ -220,7 +220,7 @@ def test_bottom_entry_bundle_lands_on_the_drop_lanes() -> None:
     bundle-mate's lane and cross the pair at the section's bottom edge.
     """
     graph, routes, offsets = _route(BOTTOM_BUNDLE)
-    port = graph.ports["proc__entry_bottom_2"]
+    port = graph.ports["proc__entry_bottom"]
     landings = {}
     for line_id in ("qc", "main"):
         approach = next(

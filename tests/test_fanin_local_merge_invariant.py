@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.phases.guards import _converge_sibling_merge_violations
@@ -47,13 +47,11 @@ def _layout(path: Path):
     return graph
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_fanin_siblings_merge_locally_in_gallery(path: Path) -> None:
     """No shipped fixture leaves same-layer fan-in siblings running parallel to
     a distant terminus."""
-    graph = _layout(path)
+    graph = corpus_layout(path)
     violations = list(_converge_sibling_merge_violations(graph))
     assert not violations, f"{path.name}: late fan-in merges " + ", ".join(
         f"junction {jid} (layer {jl}) merges {n} siblings at layer {sl}"

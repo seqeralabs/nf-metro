@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import textwrap
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -18,6 +19,17 @@ MMD = textwrap.dedent("""\
         b -->|main| c
         b -->|alt| d
 """)
+
+
+def uncoloured(text: str) -> str:
+    """*text* with the colour field removed from every ``%%metro line:``."""
+    return re.sub(
+        r"^(%%metro line:[^|\n]*\|[^|\n]*?)"
+        r"[ \t]*\|[ \t]*#[0-9a-fA-F]{3,8}[ \t]*(?=\||$)",
+        r"\1",
+        text,
+        flags=re.MULTILINE,
+    )
 
 
 def write(tmp_path: Path, name: str, body: str) -> Path:

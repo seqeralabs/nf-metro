@@ -5,7 +5,7 @@ description: "Produce, size, theme, and drive an nf-metro SVG map inside your ow
 
 :::note[Stable as of nf-metro 1.0]
 The embedding surface (the `--nfm-*` properties, the `data-*` contract, and the manifest schema) is a public, versioned surface.
-The manifest schema version (`MANIFEST_SCHEMA_VERSION`) and driver contract version (`DRIVER_CONTRACT_VERSION`) are both `1.0` and change under `major.minor` semantics.
+The manifest schema version (`MANIFEST_SCHEMA_VERSION`, `1.0`) and driver contract version (`DRIVER_CONTRACT_VERSION`, `1.1`) change under `major.minor` semantics.
 See [Versioning and stability](#versioning-and-stability).
 :::
 
@@ -55,7 +55,7 @@ nf-metro render pipeline.mmd -o pipeline.svg --responsive
 ```
 
 Use this for any fluid layout.
-The `viewBox` stays `0 0 <width> <height>`, and overlays built from the manifest still line up (see [Progress overlays](#progress-overlays)).
+The `viewBox` matches the manifest's `x`, `y`, `width` and `height`, so overlays built from the manifest line up (see [Progress overlays](#progress-overlays)).
 
 ### Font portability - `--embed-font` / `--text-to-paths`
 
@@ -175,7 +175,8 @@ See [Light and dark mode](/nf-metro/light-dark/) for why the two mechanisms diff
 
 ### Raster export (PNG)
 
-`nf-metro` writes PNG itself. A `.png` output path is enough, or pass `--format png`:
+`nf-metro` writes PNG itself.
+A `.png` output path is enough, or pass `--format png`:
 
 ```bash
 nf-metro render pipeline.mmd -o pipeline.png --mode light
@@ -194,7 +195,8 @@ For an exact width, use `--raster-width`, which scales the height with it:
 nf-metro render pipeline.mmd -o pipeline.png --mode light --raster-width 2265
 ```
 
-Do not reach for `--width` here. That grows the SVG canvas around a map drawn at its natural size, padding the extra space; it does not resize the picture.
+Do not reach for `--width` here.
+That grows the SVG canvas around a map drawn at its natural size, padding the extra space; it does not resize the picture.
 
 #### Looping video (GIF, WebP, MP4, WebM)
 
@@ -369,7 +371,7 @@ The parser raises a plain `ValueError` ad hoc for most grammar and directive pro
 
 Catch a specific row instead of the base class when the distinction matters, for example to offer "fix your fold threshold" only for `FoldThresholdError`, or to fall back to `%%metro permissive: true` semantics only for `PhaseInvariantError`.
 
-**Not** part of this hierarchy: the render step of `render_string()` also runs six self-checks (`CurveInvariantError`, `BridgeInvariantError`, `SectionHeaderClashError`, `SectionHeaderOverflowError`, `SectionHeaderBandError`, `OffsetAnchorError`) that indicate a defect in the nf-metro drawing code rather than a problem with your input.
+**Not** part of this hierarchy: the render step of `render_string()` also runs six self-checks (`CurveInvariantError`, `ConvergenceInvariantError`, `BridgeInvariantError`, `SectionHeaderClashError`, `SectionHeaderOverflowError`, `SectionHeaderBandError`) that indicate a defect in the nf-metro drawing code rather than a problem with your input.
 They stay out of `NfMetroError` on purpose.
 See the `render_string` docstring for the full list and the rationale.
 Report one if you encounter it.

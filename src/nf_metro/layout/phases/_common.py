@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import heapq
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
+from nf_metro.layout.bypass_requests import request_helper_at
 from nf_metro.layout.constants import (
     BOUNDARY_CROSSING_INSET,
     COORD_GROUP_DIGITS_COARSE,
@@ -18,21 +19,23 @@ from nf_metro.layout.constants import (
     PERP_PORT_EDGE_INSET,
     PORT_BOUNDARY_CROSSING_TOL,
     SAME_COORD_TOLERANCE,
-    graph_offset_step,
 )
 from nf_metro.layout.geometry import (
     AxisFrame,
     lanes_run_along_x,
     lanes_run_along_y,
+    perpendicular_port_sides,
     quantize_coord,
 )
 from nf_metro.layout.pass_metrics import active_metrics, perp_port_edge_clearance
 from nf_metro.layout.phase_state import require_phase_field
 from nf_metro.layout.route_topology import divergence_junction_sources
 from nf_metro.parser.model import (
+    BYPASS_V_PREFIX,
     FLOW_DIRECTIONS,
+    FORK_JUNCTION_PREFIX,
+    MERGE_JUNCTION_PREFIX,
     Edge,
-    LineSpread,
     MetroGraph,
     Port,
     PortSide,
@@ -95,25 +98,150 @@ def iter_sole_trunk_continuations(
         yield section_id, predecessor, node
 
 
+def continuation_track_slots(graph: MetroGraph) -> dict[tuple[str, int], list[str]]:
+    """Visible non-port station ids grouped by (section, layer), in graph order.
+
+    Membership is structural, so one index serves every pair a carry checks;
+    :func:`continuation_track_is_realizable` reads the stations' Ys live.
+    """
+    slots: dict[tuple[str, int], list[str]] = defaultdict(list)
+    for station_id, station in graph.stations.items():
+        if station.section_id is None or station.is_port or station.is_hidden:
+            continue
+        slots[station.section_id, station.layer].append(station_id)
+    return slots
+
+
 def continuation_track_is_realizable(
-    graph: MetroGraph, node: str, predecessor: str
+    graph: MetroGraph,
+    node: str,
+    predecessor: str,
+    slots: Mapping[tuple[str, int], Sequence[str]] | None = None,
 ) -> bool:
-    """Whether a continuation can occupy its predecessor's track at its layer."""
+    """Whether a continuation can occupy its predecessor's track at its layer.
+
+    The track must be free of another station at the node's layer, and a node
+    off the track may not move onto it while another line into the node runs
+    along it through the predecessor (:func:`_joining_run_passes_predecessor`).
+    *slots* is :func:`continuation_track_slots` for a caller checking many
+    pairs.
+    """
     station = graph.stations[node]
     predecessor_station = graph.stations[predecessor]
     section_id = station.section_id
     if section_id is None or predecessor_station.section_id != section_id:
         return False
+    if slots is None:
+        slots = continuation_track_slots(graph)
     target = predecessor_station.y
-    return not any(
-        other_id not in {node, predecessor}
-        and other.section_id == section_id
-        and other.layer == station.layer
-        and not other.is_port
-        and not other.is_hidden
-        and abs(other.y - target) < SAME_COORD_TOLERANCE
-        for other_id, other in graph.stations.items()
+    if any(
+        other_id not in (node, predecessor)
+        and abs(graph.stations[other_id].y - target) < SAME_COORD_TOLERANCE
+        for other_id in slots.get((section_id, station.layer), ())
+    ):
+        return False
+    if abs(station.y - target) < COORD_TOLERANCE_FINE:
+        return True
+    return not _joining_run_passes_predecessor(graph, node, predecessor)
+
+
+def _joining_run_passes_predecessor(
+    graph: MetroGraph, node: str, predecessor: str
+) -> bool:
+    """Whether another line into *node* would run along the lane through *predecessor*.
+
+    The line starts on the far side of the predecessor along the section's flow
+    and already sits on the predecessor's lane: a station source on it, or a
+    LEFT/RIGHT entry port all of whose internal consumers sit on it once *node*
+    takes it (an entry port's lane is its consumers' lane).
+    """
+    section = graph.sections.get(graph.stations[node].section_id or "")
+    if section is None or not lanes_run_along_y(section.direction):
+        return False
+    sign = AxisFrame.flow_sign(section.direction)
+    pred_at = sign * graph.stations[predecessor].x
+    if pred_at >= sign * graph.stations[node].x - COORD_TOLERANCE_FINE:
+        return False
+    lane = graph.stations[predecessor].y
+    for edge in graph.edges_to(node):
+        source = edge.source
+        if source == predecessor or source not in graph.stations:
+            continue
+        if sign * graph.stations[source].x >= pred_at - COORD_TOLERANCE_FINE:
+            continue
+        port = graph.ports.get(source)
+        if port is None:
+            if abs(graph.stations[source].y - lane) < COORD_TOLERANCE_FINE:
+                return True
+            continue
+        if not port.is_entry or port.side not in (PortSide.LEFT, PortSide.RIGHT):
+            continue
+        consumer_ys = {
+            lane if out.target == node else graph.stations[out.target].y
+            for out in graph.edges_from(source)
+            if out.target in section.station_ids
+            and not graph.stations[out.target].is_port
+        }
+        if consumer_ys and all(
+            abs(y - lane) < COORD_TOLERANCE_FINE for y in consumer_ys
+        ):
+            return True
+    return False
+
+
+def _exit_perp_to_flow(src_port: Port, src_section: Section) -> bool:
+    """Whether an exit port sits on a side perpendicular to its section's flow.
+
+    A perpendicular exit lies on a boundary edge rather than on a trunk (a TB
+    section's exit dips below its last station), so its Y is a structural
+    boundary, not a row that aligns with the downstream consumer.  A section
+    with no recognised flow direction has no perpendicular side.
+    """
+    return src_section.direction in FLOW_DIRECTIONS and (
+        src_port.side in perpendicular_port_sides(src_section.direction)
     )
+
+
+def _perp_fed_entry_consumer_y(
+    graph: MetroGraph, port_id: str, port: Port
+) -> float | None:
+    """Consumer Y a LEFT/RIGHT entry fed by a perpendicular exit must anchor to.
+
+    Returns the Y of the single internal consumer station when *port* is a
+    LEFT/RIGHT entry whose sole feed is a same-row exit port sitting
+    perpendicular to its section's flow, and whose consumers share one Y.
+    Anchoring the entry there keeps the inter-section climb a riser in the
+    column gap with a horizontal turn-in, rather than a diagonal into the
+    first station (#908).  Returns ``None`` when the port is out of scope.
+
+    A vertical-flow (TB/BT) entry section is exempt: a LEFT/RIGHT entry is
+    perpendicular to its trunk, so it must sit a station gap above the trunk
+    head, not on the consumer's own row -- pinning it there leaves no drop room
+    and slants a multi-line bundle into the trunk.
+    """
+    if not port.is_entry or port.side not in (PortSide.LEFT, PortSide.RIGHT):
+        return None
+    entry_section = graph.sections.get(port.section_id)
+    if entry_section is None or lanes_run_along_x(entry_section.direction):
+        return None
+    if not any(
+        not src_port.is_entry
+        and (src_section := graph.sections.get(src_port.section_id)) is not None
+        and src_section.grid_row == entry_section.grid_row
+        and _exit_perp_to_flow(src_port, src_section)
+        for edge in graph.edges_to(port_id)
+        if (src_port := graph.ports.get(edge.source)) is not None
+    ):
+        return None
+    consumer_ys = {
+        round(st.y, 1)
+        for edge in graph.edges_from(port_id)
+        if not (st := graph.station_for_edge_target(edge)).is_port
+        and st.section_id == entry_section.id
+    }
+    if len(consumer_ys) != 1:
+        return None
+    return consumer_ys.pop()
 
 
 def _topological_station_order(
@@ -492,29 +620,11 @@ def iter_corridor_fed_solo_entries(
     bypass riser.  Such a section has no bundle to keep ordered, so its lone
     consumer must ride offset 0 rather than the lane the line held in the
     upstream multi-line section: the vertical leg absorbs the lane step with no
-    sloped segment.  A flat seam is excluded here; see
-    :func:`iter_flat_seam_solo_entries` for that case.  An entry fed both ways
-    is in neither set: its level feeder pins the lane the port can take.
+    sloped segment.  A flat seam is excluded here, and so is an entry fed both
+    ways: its level feeder pins the lane the port can take.
     """
     for sec_id, pid, line_id, corridor in _iter_solo_lr_entries(graph, tol):
         if all(corridor):
-            yield sec_id, pid, line_id
-
-
-def iter_flat_seam_solo_entries(
-    graph: MetroGraph, tol: float
-) -> Iterator[tuple[str, str, str]]:
-    """Yield ``(section_id, entry_port_id, line_id)`` for flat-seam solos.
-
-    The complement of :func:`iter_corridor_fed_solo_entries`: a solo LEFT/RIGHT
-    entry whose every feeder runs level into the port (within ``tol``, and not
-    on a same-row bypass), so the junction-to-port run is horizontal.
-    Such a run carries the lane step as a slope rather than absorbing it in a
-    vertical leg; the caller re-bases it to the trunk only when the feeder
-    already rides the trunk, so the seam lands flat instead of tilting.
-    """
-    for sec_id, pid, line_id, corridor in _iter_solo_lr_entries(graph, tol):
-        if not any(corridor):
             yield sec_id, pid, line_id
 
 
@@ -531,6 +641,17 @@ def flow_axis_exit_ports(section: Section, graph: MetroGraph) -> set[str]:
         if (p := graph.ports.get(pid)) is not None
         and p.side in (PortSide.LEFT, PortSide.RIGHT)
     }
+
+
+def flow_axis_port_ids(graph: MetroGraph, section: Section) -> list[str]:
+    """Sorted ids of *section*'s placed LEFT/RIGHT ports."""
+    return sorted(
+        pid
+        for pid in section.port_ids
+        if (port := graph.ports.get(pid)) is not None
+        and pid in graph.stations
+        and port.side in (PortSide.LEFT, PortSide.RIGHT)
+    )
 
 
 def _is_fold_section(section: Section) -> bool:
@@ -850,50 +971,14 @@ def _trunk_symmetric_fan_ids(graph: MetroGraph, section: Section) -> set[str]:
     return result
 
 
-def _linear_entry_pill_lines(
-    graph: MetroGraph,
-    sid: str,
-    offsets: Mapping[tuple[str, str], float],
-) -> tuple[str, ...] | None:
-    """Return the inherited cohort defining an accepted entry-frame pill."""
-    if graph.compact_offsets or graph.line_spread is LineSpread.RAILS:
-        return None
-    station = graph.stations.get(sid)
-    if station is None or station.section_id is None or station.is_port:
-        return None
-    inherited = graph._linear_entry_pill_lines_cache.get(sid)
-    # Mirrors the >=2-lane guard in _cache_linear_entry_pill_lines (offsets.py).
-    if inherited is None or len(inherited) < 2:
-        return None
-    inherited_set = set(inherited)
-    served = tuple(graph.station_lines(sid))
-    local = tuple(line_id for line_id in served if line_id not in inherited_set)
-    if len(local) != 1 or not inherited_set.issubset(served):
-        return None
-    try:
-        ordered = sorted(offsets[sid, line_id] for line_id in inherited)
-    except KeyError:
-        return None
-    step = graph_offset_step(graph)
-    if any(
-        abs(right - left - step) > COORD_TOLERANCE_FINE
-        for left, right in zip(ordered, ordered[1:])
-    ):
-        return None
-    local_offset = offsets.get((sid, local[0]))
-    if local_offset is None or not (
-        abs(local_offset - (ordered[0] - step)) <= COORD_TOLERANCE_FINE
-        or abs(local_offset - (ordered[-1] + step)) <= COORD_TOLERANCE_FINE
-    ):
-        return None
-    return inherited
-
-
 def _station_bundle_offset_span(
-    graph: MetroGraph, sid: str, offsets: dict[tuple[str, str], float]
+    graph: MetroGraph, sid: str, offsets: Mapping[tuple[str, str], float]
 ) -> tuple[float, float]:
     """Min/max per-line Y offset ``sid``'s drawn bundle pill spans around
     its anchor lane, ``(0.0, 0.0)`` for a station with no lines.
+
+    The pill covers every line that stops at the station, one beginning or
+    ending there included; a line only passing the station's lane is not one.
 
     A multi-line bundle's per-line offsets need not be centred on the
     anchor -- the default non-compact assignment gives each line a
@@ -903,10 +988,7 @@ def _station_bundle_offset_span(
     targets in :mod:`...bbox`, so the room a padding constant reserves
     matches what the marker pill actually spans.
     """
-    line_ids = _linear_entry_pill_lines(graph, sid, offsets)
-    if line_ids is None:
-        line_ids = tuple(graph.station_lines(sid))
-    line_offs = [offsets.get((sid, lid), 0.0) for lid in line_ids]
+    line_offs = [offsets.get((sid, lid), 0.0) for lid in graph.station_lines(sid)]
     if not line_offs:
         return 0.0, 0.0
     return min(line_offs), max(line_offs)
@@ -1056,7 +1138,9 @@ def _route_crosses_section_boundary(
         return hits
 
     def is_bundle_node(node_id: str) -> bool:
-        return node_id.startswith(("__junction", "__merge", "__bypass"))
+        return node_id.startswith(
+            (FORK_JUNCTION_PREFIX, MERGE_JUNCTION_PREFIX, BYPASS_V_PREFIX)
+        )
 
     boxes = [
         (
@@ -1259,8 +1343,9 @@ def _runs_along_section_line_trunk(
 
 def is_loop_side_branch_station(graph: MetroGraph, sid: str) -> bool:
     """Mirror ``_recenter_loop_side_stations``'s precondition: a station
-    with exactly one in-edge and one out-edge, whose predecessor and
-    successor share Y, sitting off the trunk Y between them in X.
+    with one distinct predecessor and one distinct successor (any number of
+    co-travelling line edges to each), which share Y, sitting off the trunk
+    Y between them in X.
 
     The engine moves such stations to the midpoint of their loop's
     diagonal corners; that move legitimately decouples their X from the
@@ -1271,12 +1356,12 @@ def is_loop_side_branch_station(graph: MetroGraph, sid: str) -> bool:
     st = graph.stations.get(sid)
     if st is None:
         return False
-    ins = graph.edges_to(sid)
-    outs = graph.edges_from(sid)
-    if len(ins) != 1 or len(outs) != 1:
+    source_ids = {edge.source for edge in graph.edges_to(sid)}
+    target_ids = {edge.target for edge in graph.edges_from(sid)}
+    if len(source_ids) != 1 or len(target_ids) != 1:
         return False
-    src = graph.stations.get(ins[0].source)
-    tgt = graph.stations.get(outs[0].target)
+    src = graph.stations.get(next(iter(source_ids)))
+    tgt = graph.stations.get(next(iter(target_ids)))
     if src is None or tgt is None:
         return False
     if abs(src.y - tgt.y) > SAME_COORD_TOLERANCE:
@@ -1310,20 +1395,24 @@ def _grid_group_section_ids(graph: MetroGraph) -> set[str]:
 
 
 def _classify_multi_station_ys(
-    sub: MetroGraph,
+    sub: MetroGraph, riders: Collection[str] = ()
 ) -> tuple[dict[int, list[float]], set[float]]:
     """Classify Y values by layer and identify multi-station-layer Ys.
 
     Returns (layer_stations, multi_layer_ys) where layer_stations maps
     layer -> list of Y values, and multi_layer_ys is the set of Y values
-    that appear in layers with >1 station.
+    that appear in layers with >1 station.  A station in *riders* rides a
+    layer without making it multi-station: its Y joins the grid only where
+    the stations it rides beside already form one.
     """
     layer_stations: dict[int, list[float]] = defaultdict(list)
+    counted: dict[int, int] = defaultdict(int)
     for s in sub.stations.values():
         layer_stations[s.layer].append(s.y)
+        counted[s.layer] += s.id not in riders
     multi_layer_ys: set[float] = set()
-    for ys_at_layer in layer_stations.values():
-        if len(ys_at_layer) > 1:
+    for layer, ys_at_layer in layer_stations.items():
+        if counted[layer] > 1:
             multi_layer_ys.update(ys_at_layer)
     return layer_stations, multi_layer_ys
 
@@ -1451,14 +1540,16 @@ def _side_entered_vertical_feeder_pairs(
 
 
 def _section_lr_port_anchor_y(graph: MetroGraph, section: Section) -> float | None:
-    """The section's frozen trunk anchor: its LR/RL entry port Y, or the
-    exit port Y when there is no LR/RL entry port.
+    """The section's trunk anchor: its LR/RL entry port Y, or the exit port
+    Y when there is no LR/RL entry port.
 
     Unlike :func:`_section_trunk_y` (which reads an internal station's
-    current Y), this returns a port station's Y -- a frozen inter-section
-    anchor held fixed through content placement -- so content phases can
-    centre on the trunk without depending on mutable station positions.
-    Returns ``None`` when the section has no LR/RL port.
+    current Y), this returns a port station's Y, an inter-section anchor
+    content placement does not move, so content phases can centre on the
+    trunk without depending on mutable station positions.  An entry port
+    keeps its place relative to its section for the rest of the layout; an
+    exit port may not.  Returns ``None`` when the section has no
+    LR/RL port.
     """
     for ports in (section.entry_ports, section.exit_ports):
         for pid in ports:
@@ -2240,11 +2331,20 @@ def exit_entry_ports_face(
 def _in_section_exit_carriers(
     graph: MetroGraph, exit_port_id: str, section: Section
 ) -> dict[str, float]:
-    """Y of each non-port station inside *section* that feeds *exit_port_id*."""
+    """Y of each non-port station inside *section* that feeds *exit_port_id*.
+
+    A request loop rides a lane of its seat's lane anchor, so it rejoins on
+    that station's row: a feed through a loop counts as that station.
+    """
     carriers: dict[str, float] = {}
     for e in graph.edges_to(exit_port_id):
         s = graph.station_for_edge_source(e)
-        if not s.is_port and s.section_id == section.id:
+        if s.is_port or s.section_id != section.id:
+            continue
+        seat = request_helper_at(graph, e, exit_port_id)
+        if seat is not None:
+            carriers[seat.lane_anchor] = graph.stations[seat.lane_anchor].y
+        else:
             carriers[e.source] = s.y
     return carriers
 

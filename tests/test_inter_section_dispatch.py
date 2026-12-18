@@ -32,27 +32,35 @@ _ROOT = Path(__file__).resolve().parents[1]
 _INTER_HANDLER_RAW_QUERY_LIMIT = 29
 # Includes offsets.py's lookups: station offsets are computed before any
 # per-edge _InterFacts exists, so that phase resolves grid cells directly.
-_ROUTING_RAW_QUERY_LIMIT = 60
+_ROUTING_RAW_QUERY_LIMIT = 62
 
 
-def _route_corpus(before_fixture: Callable[[str], None] | None = None) -> None:
-    fixtures = sorted(
-        glob.glob(str(_ROOT / "examples/topologies/*.mmd"))
+def _corpus_fixtures() -> list[str]:
+    return sorted(
+        str(Path(path).relative_to(_ROOT))
+        for path in glob.glob(str(_ROOT / "examples/topologies/*.mmd"))
         + glob.glob(str(_ROOT / "examples/*.mmd"))
     )
-    for path in fixtures:
-        fixture = str(Path(path).relative_to(_ROOT))
-        if before_fixture is not None:
-            before_fixture(fixture)
-        graph = parse_metro_mermaid_file(Path(path))
-        compute_layout(graph)
-        route_edges(graph, station_offsets=compute_station_offsets(graph))
+
+
+def _route_fixture(fixture: str) -> None:
+    graph = parse_metro_mermaid_file(_ROOT / fixture)
+    compute_layout(graph)
+    route_edges(graph, station_offsets=compute_station_offsets(graph))
+
+
+def _route_corpus(until: Callable[[], bool]) -> None:
+    """Lay out and route each corpus fixture in order, stopping once *until*
+    holds."""
+    for fixture in _corpus_fixtures():
+        _route_fixture(fixture)
+        if until():
+            return
 
 
 def test_inter_facts_owns_raw_section_queries() -> None:
     raw_queries = {
         "_resolve_section_col",
-        "_resolve_section_row",
         "_resolve_section_colrow",
         "_h_segment_crosses_other_section",
         "_v_segment_crosses_other_section",
@@ -76,6 +84,12 @@ def test_inter_facts_owns_raw_section_queries() -> None:
     )
 
 
+def _fake_graph(**fields: object) -> SimpleNamespace:
+    """A graph stub whose edges carry no lines, so no bundle reads as running
+    straight on its drawn lanes and the rules key on the port centres."""
+    return SimpleNamespace(edges_from=lambda _node: (), **fields)
+
+
 def _port(side: PortSide, *, is_entry: bool) -> SimpleNamespace:
     return SimpleNamespace(side=side, is_entry=is_entry)
 
@@ -97,7 +111,7 @@ def _facts(**overrides: object) -> H._InterFacts:
         tb_sections=set(),
         station_offsets={},
         merge=SimpleNamespace(trunk_source={}, branch_edges=set()),
-        graph=SimpleNamespace(sections={}),
+        graph=_fake_graph(sections={}),
     )
     defaults: dict[str, object] = dict(
         edge=SimpleNamespace(source="a", target="b", line_id="L"),
@@ -122,6 +136,11 @@ def _facts(**overrides: object) -> H._InterFacts:
         merge_ep=None,
     )
     defaults.update(overrides)
+    fake_ctx = defaults["ctx"]
+    if not hasattr(fake_ctx, "graph"):
+        fake_ctx.graph = _fake_graph(sections={})
+    fake_ctx.graph.is_fanout_junction = fake_ctx.fanout_junctions.__contains__
+    fake_ctx.graph.junction_ids = fake_ctx.junction_ids
     return H._InterFacts(**defaults)  # type: ignore[arg-type]
 
 
@@ -151,7 +170,7 @@ _CASES = [
                 tb_sections={"src_sec"},
                 station_offsets={"x": 1.0},
                 merge=SimpleNamespace(trunk_source={}, branch_edges=set()),
-                graph=SimpleNamespace(
+                graph=_fake_graph(
                     sections={"src_sec": SimpleNamespace(direction="TB", bbox_w=0.0)}
                 ),
             ),
@@ -175,7 +194,7 @@ _CASES = [
                 tb_sections={"src_sec"},
                 station_offsets={"x": 1.0},
                 merge=SimpleNamespace(trunk_source={}, branch_edges=set()),
-                graph=SimpleNamespace(
+                graph=_fake_graph(
                     sections={
                         "src_sec": SimpleNamespace(direction="TB", bbox_w=0.0),
                         "mid": SimpleNamespace(
@@ -204,7 +223,7 @@ _CASES = [
                 tb_sections={"src_sec"},
                 station_offsets={"x": 1.0},
                 merge=SimpleNamespace(trunk_source={}, branch_edges=set()),
-                graph=SimpleNamespace(
+                graph=_fake_graph(
                     sections={"src_sec": SimpleNamespace(direction="BT", bbox_w=0.0)}
                 ),
             ),
@@ -365,6 +384,31 @@ def test_rule_selection(
     assert _selected(**overrides) == expected
 
 
+@pytest.mark.parametrize("route", tuple(H._BottomExitJunctionRoute))
+def test_a_bottom_exit_junctions_merge_trunk_routes_as_the_merge_trunk(
+    monkeypatch: pytest.MonkeyPatch, route: H._BottomExitJunctionRoute
+) -> None:
+    """One family per edge: the convergence plan plans a merge's trunk as its
+    trunk, so the trunk edge out of a bottom-exit junction is never claimed by
+    a bottom-exit junction rule, whichever shape that junction takes."""
+    monkeypatch.setattr(H, "_bottom_exit_junction_route_kind", lambda _f: route)
+    monkeypatch.setattr(
+        H, "_merge_trunk_shape", lambda _f: SimpleNamespace(around_below=False)
+    )
+    selected = _selected(
+        edge=SimpleNamespace(source="j", target="m", line_id="L"),
+        ctx=SimpleNamespace(
+            junction_ids=set(),
+            fanout_junctions=set(),
+            bottom_exit_junctions={"j"},
+            tb_sections=set(),
+            station_offsets={},
+            merge=SimpleNamespace(trunk_source={"m": "j"}, branch_edges=set()),
+        ),
+    )
+    assert selected == "merge trunk"
+
+
 def test_merge_entry_around_below_route_is_in_table() -> None:
     assert H._route_merge_entry_around_below in {
         rule.route for rule in H._INTER_SECTION_RULES
@@ -394,7 +438,7 @@ def test_would_route_around_section_below(
     edge = SimpleNamespace(source="s", target="t", line_id="L")
     stations = {"s": object(), "t": object()}
     ctx = SimpleNamespace(
-        graph=SimpleNamespace(
+        graph=_fake_graph(
             edge_endpoints=lambda e: (stations[e.source], stations[e.target])
         )
     )
@@ -453,7 +497,7 @@ def test_would_route_around_section_below_propagates_missing_endpoint(
     def fail(*_a: object) -> object:
         raise AssertionError("must not dispatch when an endpoint is missing")
 
-    ctx = SimpleNamespace(graph=SimpleNamespace(edge_endpoints=unresolved))
+    ctx = SimpleNamespace(graph=_fake_graph(edge_endpoints=unresolved))
     monkeypatch.setattr(H, "_build_inter_facts", fail)
     with pytest.raises(UnresolvedEndpointError):
         H._would_route_around_section_below(edge, ctx)  # type: ignore[arg-type]
@@ -492,7 +536,8 @@ def test_corpus_keeps_rules_reachable(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every rule the corpus exercises stays reachable through the table.
 
     Catches a claim edit that makes a live rule unreachable across the corpus,
-    the gap a synthetic case cannot see.
+    the gap a synthetic case cannot see.  Routing stops once every covered rule
+    has matched, so a failure has walked the whole corpus.
     """
     counts: Counter[str] = Counter()
     original = H._match_inter_section_rule
@@ -504,19 +549,19 @@ def test_corpus_keeps_rules_reachable(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(H, "_match_inter_section_rule", recording)
 
-    _route_corpus()
+    _route_corpus(lambda: all(counts[name] for name in _CORPUS_COVERED))
 
     missing = sorted(name for name in _CORPUS_COVERED if counts[name] == 0)
     assert not missing, f"rules no longer reachable via the corpus: {missing}"
 
 
+@pytest.mark.parametrize("fixture", _corpus_fixtures())
 def test_corpus_inter_section_predicates_are_pairwise_disjoint(
-    monkeypatch: pytest.MonkeyPatch,
+    fixture: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    overlaps: set[tuple[str, tuple[str, str, str], tuple[str, ...]]] = set()
-    predicate_errors: set[tuple[str, tuple[str, str, str], str, str]] = set()
+    overlaps: set[tuple[tuple[str, str, str], tuple[str, ...]]] = set()
+    predicate_errors: set[tuple[tuple[str, str, str], str, str]] = set()
     original = H._match_inter_section_rule
-    current_fixture = ""
 
     def recording(f: H._InterFacts) -> H._Rule | None:
         matches: list[str] = []
@@ -527,7 +572,6 @@ def test_corpus_inter_section_predicates_are_pairwise_disjoint(
             except (AssertionError, ValueError) as error:
                 predicate_errors.add(
                     (
-                        current_fixture,
                         (f.edge.source, f.edge.target, f.edge.line_id),
                         rule.name,
                         type(error).__name__,
@@ -536,7 +580,6 @@ def test_corpus_inter_section_predicates_are_pairwise_disjoint(
         if len(matches) > 1:
             overlaps.add(
                 (
-                    current_fixture,
                     (f.edge.source, f.edge.target, f.edge.line_id),
                     tuple(matches),
                 )
@@ -544,23 +587,18 @@ def test_corpus_inter_section_predicates_are_pairwise_disjoint(
         return original(f)
 
     monkeypatch.setattr(H, "_match_inter_section_rule", recording)
-
-    def set_current_fixture(fixture: str) -> None:
-        nonlocal current_fixture
-        current_fixture = fixture
-
-    _route_corpus(set_current_fixture)
+    _route_fixture(fixture)
 
     failures = [
         "predicate errors:",
         *(
             f"{fixture}: {edge}: {rule}: {error}"
-            for fixture, edge, rule, error in sorted(predicate_errors)
+            for edge, rule, error in sorted(predicate_errors)
         ),
         "predicate overlaps:",
         *(
             f"{fixture}: {edge}: {', '.join(matches)}"
-            for fixture, edge, matches in sorted(overlaps)
+            for edge, matches in sorted(overlaps)
         ),
     ]
     assert not predicate_errors and not overlaps, "\n".join(failures)

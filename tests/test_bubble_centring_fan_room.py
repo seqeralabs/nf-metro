@@ -1,4 +1,5 @@
-"""Bubble centring leaves every fanned diagonal its stagger room in all phases."""
+"""The window plan's bubble centring leaves every fanned diagonal its stagger
+room in all phases."""
 
 from __future__ import annotations
 
@@ -6,7 +7,12 @@ import pytest
 
 from nf_metro.layout.phases.fan_stagger import graph_fan_stagger_needs
 from nf_metro.layout.routing.common import RoutedPath
-from nf_metro.layout.routing.postprocess import _center_bubble_stations
+from nf_metro.layout.routing.postprocess import (
+    _align_uncentered_siblings,
+    _apply_station_moves,
+    _build_bubble_ctx,
+    _collect_centering_candidates,
+)
 from nf_metro.parser.model import Edge, MetroGraph, Section, Station
 
 _FAN = ("l1", "l2")
@@ -45,7 +51,15 @@ class _Map:
 
     def centre(self) -> tuple[dict[str, float], dict[tuple[str, str], float]]:
         need = graph_fan_stagger_needs(self.graph)
-        moves = _center_bubble_stations(self.routes, self.graph)
+        bubbles = _build_bubble_ctx(self.routes, self.graph)
+        candidates = _collect_centering_candidates(self.graph, bubbles)
+        moves: dict[str, float] = {}
+        _apply_station_moves(
+            self.graph, candidates, bubbles.original_x, moves, bubbles.fan_room
+        )
+        _align_uncentered_siblings(
+            self.routes, self.graph, bubbles.original_x, moves, bubbles.fan_room
+        )
         settled = {sid: moves.get(sid, st.x) for sid, st in self.graph.stations.items()}
         return settled, need
 

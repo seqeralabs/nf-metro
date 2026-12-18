@@ -7,7 +7,10 @@ The per-handler families and post-routing passes live in sibling modules
 
 from __future__ import annotations
 
+from collections.abc import Callable, Container
 from contextlib import nullcontext
+from dataclasses import dataclass
+from enum import Enum, auto
 from typing import TYPE_CHECKING
 
 from nf_metro.layout.pass_metrics import (
@@ -18,22 +21,28 @@ from nf_metro.layout.pass_metrics import (
 )
 from nf_metro.layout.route_plan import RouteSystemId
 from nf_metro.layout.route_reservations import reservation_ids_by_claimant_member
+from nf_metro.layout.routing.co_row import CoRowFeeder, plan_co_row_diagonal_groups
 from nf_metro.layout.routing.common import (
     RoutedPath,
 )
 from nf_metro.layout.routing.context import (
     _build_routing_context,
+    _EdgeKey,
     _RoutingCtx,
 )
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.inter_section_handlers import (
     _route_inter_section,
     classify_inter_section_family,
+    is_inter_section_edge,
 )
 from nf_metro.layout.routing.intra_handlers import (
+    _INTRA_SECTION_SHAPES,
+    _route_diagonal,
     _route_entry_runway,
-    _route_intra_section,
+    intra_co_row_feeder,
 )
+from nf_metro.layout.routing.landing_deal import planned_landing_orders
 from nf_metro.layout.routing.normalize import (
     _align_merge_fed_confluence_to_band,
     _bundle_divergent_distinct_traverses,
@@ -57,19 +66,26 @@ from nf_metro.layout.routing.normalize import (
 )
 from nf_metro.layout.routing.planning import prepare_route_system_planning
 from nf_metro.layout.routing.postprocess import (
-    _center_bubble_stations,
     _clear_bypass_v_label_strikes,
     _spread_diagonal_bundles,
 )
-from nf_metro.layout.routing.reserved_bands import build_reserved_corridors
+from nf_metro.layout.routing.reserved_bands import (
+    ReservedCorridors,
+    build_reserved_corridors,
+)
 from nf_metro.layout.routing.tb_handlers import (
     _route_tb_section,
+    section_link_co_row_feeder,
 )
-from nf_metro.layout.settlement_demand import BoundaryClearanceRequirement
+from nf_metro.layout.settlement_demand import (
+    BoundaryClearanceRequirement,
+    BoundaryClearanceRequirementKind,
+)
 from nf_metro.parser.model import (
     Edge,
     LineSpread,
     MetroGraph,
+    Station,
 )
 
 if TYPE_CHECKING:
@@ -82,15 +98,92 @@ if TYPE_CHECKING:
     from nf_metro.layout.route_reservations import ReservationCoordinateTranslation
 
 
+def _self_published_clearance_requirement(
+    requirement: BoundaryClearanceRequirement,
+) -> bool:
+    """Whether a requirement publishes itself without a route-system grant.
+
+    A corridor-cohort aperture requirement is owned by the corridor component
+    that failed to allocate, not by a route system, so its owner id never
+    matches a planned system: it always reaches the plan and never mints an
+    owner-id grant.  Every other kind is gated by the legacy owner-id grant.
+    """
+    return requirement.kind is BoundaryClearanceRequirementKind.CORRIDOR_COHORT_APERTURE
+
+
 def _published_boundary_clearance_owner_ids(
     inherited_owner_ids: frozenset[str],
     planned_system_ids: frozenset[RouteSystemId],
     requirements: tuple[BoundaryClearanceRequirement, ...],
 ) -> frozenset[str]:
-    """Publish granted owners that survive this planning generation."""
+    """Publish granted owners that survive this planning generation.
+
+    Takes the whole member-requirement set and mints an owner id only for a
+    grant-gated requirement of a planned system; a self-published requirement
+    contributes none.
+    """
     planned_owner_ids = frozenset(str(system_id) for system_id in planned_system_ids)
-    new_owner_ids = frozenset(requirement.owner_id for requirement in requirements)
+    new_owner_ids = frozenset(
+        requirement.owner_id
+        for requirement in requirements
+        if requirement.owner_id in planned_owner_ids
+        and not _self_published_clearance_requirement(requirement)
+    )
     return (inherited_owner_ids & planned_owner_ids) | new_owner_ids
+
+
+_LocalHandler = Callable[[Edge, Station, Station, _RoutingCtx], RoutedPath | None]
+_FeederBuilder = Callable[[Edge, Station, Station, _RoutingCtx], CoRowFeeder | None]
+
+# First match wins.  A builder answers for its handler when that handler draws
+# the edge as a co-row diagonal: ``section_link_co_row_feeder`` describes
+# ``_route_tb_internal``, the first of ``_route_tb_section``'s shapes, and
+# ``_route_diagonal`` is total, so the chain never falls off the end.
+_LOCAL_EDGE_DISPATCH: tuple[tuple[_LocalHandler, _FeederBuilder | None], ...] = (
+    (_route_tb_section, section_link_co_row_feeder),
+    (_route_entry_runway, None),
+    *((shape, None) for shape in _INTRA_SECTION_SHAPES),
+    (_route_diagonal, intra_co_row_feeder),
+)
+
+
+class _SkipReason(Enum):
+    MERGED = auto()
+    CONVERGENCE = auto()
+    RAIL = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class _EmissionSkip:
+    """Why emission draws no route for an edge.
+
+    *covering* is the planned convergence edge that draws it instead.
+    """
+
+    reason: _SkipReason
+    covering: _EdgeKey | None = None
+
+
+def _emission_skip(
+    edge: Edge, ctx: _RoutingCtx, rail_internal: Container[_EdgeKey]
+) -> _EmissionSkip | None:
+    """Why emission leaves *edge* to another owner, or ``None`` when it routes it."""
+    key = (edge.source, edge.target, edge.line_id)
+    if key in ctx.skip_edges:
+        return _EmissionSkip(_SkipReason.MERGED)
+    covering = (
+        ctx.convergences.covering_edge_for_edge(edge)
+        if ctx.convergences is not None
+        else None
+    )
+    if covering is not None:
+        return _EmissionSkip(
+            _SkipReason.CONVERGENCE,
+            (covering.source, covering.target, covering.line_id),
+        )
+    if key in rail_internal:
+        return _EmissionSkip(_SkipReason.RAIL)
+    return None
 
 
 def _route_classified_edge(
@@ -114,12 +207,66 @@ def _route_classified_edge(
             observer=observer,
             planned_family_id=selected_family,
         )
-    for handler in (_route_tb_section, _route_entry_runway, _route_intra_section):
+    for handler, _builder in _LOCAL_EDGE_DISPATCH:
         route = handler(edge, source, target, ctx)
-        if route is None:
-            continue
-        return route
+        if route is not None:
+            return route
     return None
+
+
+def _co_row_feeder(
+    edge: Edge, ctx: _RoutingCtx, rail_internal: Container[_EdgeKey]
+) -> CoRowFeeder | None:
+    """*edge* as a co-row feeder when emission draws it as a local diagonal.
+
+    Walks the emission's ownership checks and :data:`_LOCAL_EDGE_DISPATCH`;
+    every handler it consults is pure.
+    """
+    if _emission_skip(edge, ctx, rail_internal) is not None:
+        return None
+    member = (
+        ctx.route_systems.member_for_edge(edge)
+        if ctx.route_systems is not None
+        else None
+    )
+    if member is not None and (
+        member.geometry_plan is not None or member.family_id is not None
+    ):
+        return None
+    source, target = ctx.graph.edge_endpoints(edge)
+    if is_inter_section_edge(edge, source, target, ctx):
+        return None
+    for handler, builder in _LOCAL_EDGE_DISPATCH:
+        if builder is not None:
+            feeder = builder(edge, source, target, ctx)
+            if feeder is not None:
+                return feeder
+        if handler(edge, source, target, ctx) is not None:
+            return None
+    return None
+
+
+def _rail_section_edges(graph: MetroGraph) -> list[Edge]:
+    """The edges the rail router draws inside a per-section rail panel.
+
+    An edge belongs to a rail section when both endpoints sit in it and at most
+    one of them is a boundary port: a port-to-station leg carries the fan
+    between the section's single gateway and the rails, so the rail router owns
+    it too; a port-to-port leg crosses between sections and stays with the
+    normal router.
+    """
+    edges = []
+    for edge in graph.edges:
+        src, tgt = graph.edge_endpoints(edge)
+        if src.is_port and tgt.is_port:
+            continue
+        if (
+            src.section_id == tgt.section_id
+            and src.section_id is not None
+            and graph.is_rail_section(src.section_id)
+        ):
+            edges.append(edge)
+    return edges
 
 
 def _route_edges(
@@ -131,15 +278,14 @@ def _route_edges(
     offset_step: float | None = None,
     reservations: RoutePlan | None = None,
     reservation_translations: tuple[ReservationCoordinateTranslation, ...] = (),
+    reserved_bands: ReservedCorridors | None = None,
     validate_final_route_frames: bool = True,
     allow_convergence_clearance_requirements: bool = False,
-) -> tuple[list[RoutedPath], dict[str, float], RoutePlan | None]:
-    """Route all edges, returning the paths and the bubble-centring moves.
+) -> tuple[list[RoutedPath], RoutePlan | None]:
+    """Route all edges, returning the paths and, when *observe_plan*, their plan.
 
-    Shared body behind :func:`route_edges` (pure) and
-    :func:`route_edges_centred` (applies the moves).  The ``moves`` are the
-    per-station X-targets the bubble-centring pass produced as ``{station_id:
-    x}`` requests; the route points are adjusted in place either way.
+    Corridors are seated in *reserved_bands* when given, and otherwise in the
+    bands *reservations* reserves, projected through *reservation_translations*.
 
     Routes at the radius *graph* was laid out with unless *curve_radius* says
     otherwise; either way the radius is the one every clearance helper reads.
@@ -155,6 +301,7 @@ def _route_edges(
             offset_step=offset_step,
             reservations=reservations,
             reservation_translations=reservation_translations,
+            reserved_bands=reserved_bands,
             validate_final_route_frames=validate_final_route_frames,
             allow_convergence_clearance_requirements=(
                 allow_convergence_clearance_requirements
@@ -170,9 +317,10 @@ def _route_edges_in_context(  # noqa: C901
     offset_step: float | None,
     reservations: RoutePlan | None,
     reservation_translations: tuple[ReservationCoordinateTranslation, ...],
+    reserved_bands: ReservedCorridors | None,
     validate_final_route_frames: bool,
     allow_convergence_clearance_requirements: bool,
-) -> tuple[list[RoutedPath], dict[str, float], RoutePlan | None]:
+) -> tuple[list[RoutedPath], RoutePlan | None]:
     observer: RoutePlanObserver | None
     if graph.line_spread is LineSpread.RAILS:
         from nf_metro.layout.route_plan import (
@@ -230,36 +378,20 @@ def _route_edges_in_context(  # noqa: C901
             )
 
             validate_published_route_attribution(rail_graph_routes, plan)
-        return (
-            rail_graph_routes,
-            {},
-            plan,
-        )
+        return rail_graph_routes, plan
 
     # Per-section rail mode: route each rail section's own edges with the
     # dedicated rail router (straight rails, no bundling) and let the normal
-    # router handle every other edge.  An edge belongs to a rail section when
-    # both endpoints sit in it and at most one of them is a boundary port: a
-    # port-to-station leg carries the fan between the section's single gateway
-    # and the rails, so the rail router owns it too; a port-to-port leg crosses
-    # between sections and stays with the normal router.
+    # router handle every other edge.
     rail_routes: list[RoutedPath] = []
     rail_internal: set[tuple[str, str, str]] = set()
     if graph.has_rail_sections:
         from nf_metro.layout.routing.rail import route_rail_edges
 
-        rail_edges = []
-        for edge in graph.edges:
-            src, tgt = graph.edge_endpoints(edge)
-            if src.is_port and tgt.is_port:
-                continue
-            if (
-                src.section_id == tgt.section_id
-                and src.section_id is not None
-                and graph.is_rail_section(src.section_id)
-            ):
-                rail_edges.append(edge)
-                rail_internal.add((edge.source, edge.target, edge.line_id))
+        rail_edges = _rail_section_edges(graph)
+        rail_internal = {
+            (edge.source, edge.target, edge.line_id) for edge in rail_edges
+        }
         rail_routes = route_rail_edges(graph, rail_edges, station_offsets)
 
     ctx = _build_routing_context(
@@ -270,8 +402,8 @@ def _route_edges_in_context(  # noqa: C901
         offset_step=offset_step,
         validate_final_route_frames=validate_final_route_frames,
         reserved_bands=(
-            None
-            if reservations is None
+            reserved_bands
+            if reserved_bands is not None or reservations is None
             else build_reserved_corridors(graph, reservations, reservation_translations)
         ),
         prior_exit_turn_dispositions=(
@@ -283,6 +415,7 @@ def _route_edges_in_context(  # noqa: C901
         fresh_member_route,
         validate_member_geometry_emission,
     )
+    from nf_metro.layout.window_plan import require_recorded_co_row_groups
 
     reservation_ids_by_member = (
         None
@@ -303,7 +436,16 @@ def _route_edges_in_context(  # noqa: C901
             allow_convergence_clearance_requirements
         ),
         granted_clearance_owner_ids=boundary_clearance_owner_ids,
+        prior_plan=reservations,
+        coordinate_translations=reservation_translations,
     )
+    ctx.co_row_diagonal_groups = plan_co_row_diagonal_groups(
+        ctx,
+        feeder_for=lambda edge: _co_row_feeder(edge, ctx, rail_internal),
+    )
+    # Routing plans the groups again because the route systems that exclude
+    # members are decided only here, from geometry the window plan cannot see.
+    require_recorded_co_row_groups(graph, ctx.co_row_diagonal_groups, station_offsets)
     execution = planning.exit_turns
     member_geometry = planning.member_geometry
     convergence_execution = planning.convergences
@@ -323,11 +465,12 @@ def _route_edges_in_context(  # noqa: C901
             requirement
             for requirement in member_geometry.clearance_requirements
             if requirement.owner_id in planned_owner_ids
+            or _self_published_clearance_requirement(requirement)
         )
         published_owner_ids = _published_boundary_clearance_owner_ids(
             boundary_clearance_owner_ids,
             planned_system_ids,
-            published_member_requirements,
+            member_geometry.clearance_requirements,
         )
         observer = build_route_plan_observer(
             graph,
@@ -356,6 +499,8 @@ def _route_edges_in_context(  # noqa: C901
             boundary_clearance_owner_ids=published_owner_ids,
             member_geometry_plans=published_member_geometry,
             exit_turn_dispositions=planning.exit_turn_dispositions,
+            corridor_cohort_ledger=planning.corridor_cohort_ledger,
+            accepted_corridor_cohort_plan=planning.accepted_corridor_cohort_plan,
         )
     # Route into the context's own list so handlers can read the routes settled
     # so far (a wrap clearing an already-placed sibling channel); it grows as
@@ -368,37 +513,17 @@ def _route_edges_in_context(  # noqa: C901
         planned_family_id: RouteFamilyId | None = None,
         geometry_plan: RouteMemberGeometryPlan | None = None,
     ) -> None:
-        if (
-            edge.source,
-            edge.target,
-            edge.line_id,
-        ) in ctx.skip_edges:
-            if observer is not None:
-                observer.record_merge_skip(
-                    (edge.source, edge.target, edge.line_id),
-                    observer.covering_edge((edge.source, edge.target, edge.line_id)),
-                )
-            return
-        planned_covering_edge = (
-            ctx.convergences.covering_edge_for_edge(edge)
-            if ctx.convergences is not None
-            else None
-        )
-        if planned_covering_edge is not None:
-            if observer is not None:
-                observer.record_merge_skip(
-                    (edge.source, edge.target, edge.line_id),
-                    (
-                        planned_covering_edge.source,
-                        planned_covering_edge.target,
-                        planned_covering_edge.line_id,
-                    ),
-                )
-            return
-        if (edge.source, edge.target, edge.line_id) in rail_internal:
-            return
-
         edge_key = (edge.source, edge.target, edge.line_id)
+        skip = _emission_skip(edge, ctx, rail_internal)
+        if skip is not None:
+            if observer is not None:
+                if skip.reason is _SkipReason.MERGED:
+                    observer.record_merge_skip(
+                        edge_key, observer.covering_edge(edge_key)
+                    )
+                elif skip.reason is _SkipReason.CONVERGENCE:
+                    observer.record_merge_skip(edge_key, skip.covering)
+            return
 
         result = (
             fresh_member_route(geometry_plan, edge)
@@ -480,8 +605,6 @@ def _route_edges_in_context(  # noqa: C901
         else ()
     )
     planned_segments = snapshot_exit_turn_segments(routes, emitted_exit_turn_plans)
-    moves = _center_bubble_stations(routes, graph)
-    assert_exit_turn_snapshot(routes, planned_segments, "bubble centring")
     _spread_diagonal_bundles(routes, ctx)
     assert_exit_turn_snapshot(routes, planned_segments, "diagonal spreading")
     _materialize_gap_slots(routes, ctx)
@@ -496,8 +619,12 @@ def _route_edges_in_context(  # noqa: C901
     _separate_opposing_inter_row_trunks(routes, ctx)
     assert_exit_turn_snapshot(routes, planned_segments, "opposing-trunk separation")
     # Re-stack peel-off risers against the settled trunk depths, so each rises
-    # on the concentric slot its post-repack depth earns.
-    _reconcile_port_peeloff_risers(routes, ctx)
+    # on the concentric slot its post-repack depth earns, in the order the plan
+    # landed a port it landed whole.
+    landing_orders = planned_landing_orders(
+        graph, planning.accepted_corridor_cohort_plan
+    )
+    _reconcile_port_peeloff_risers(routes, ctx, landing_orders)
     assert_exit_turn_snapshot(routes, planned_segments, "port-peeloff reconciliation")
     # Peel-off reconciliation can transpose riser order, so symmetric
     # divergences must be joined against those final columns.
@@ -557,7 +684,7 @@ def _route_edges_in_context(  # noqa: C901
     # The separation pass rewrites only the band Y, so a merge-fed convergence
     # whose band it reorders is left with its flanking descent-X and port-Y on
     # the old order; re-nest them onto the band so the bundle stays concentric.
-    _align_merge_fed_confluence_to_band(routes, ctx)
+    _align_merge_fed_confluence_to_band(routes, ctx, landing_orders)
     assert_exit_turn_snapshot(routes, planned_segments, "merge confluence alignment")
     # Planned same-line corner cohorts are immutable here.  This final pass is
     # limited to wholly unowned legacy cohorts.
@@ -633,7 +760,7 @@ def _route_edges_in_context(  # noqa: C901
         )
 
         validate_published_route_attribution(routes, plan)
-    return routes, moves, plan
+    return routes, plan
 
 
 def route_edges(
@@ -648,13 +775,9 @@ def route_edges(
     Detects cross-row edges (large Y gap relative to X gap) and routes
     them through a vertical connector at the fold edge.
 
-    Routing is pure with respect to placement: it never moves stations.  The
-    bubble-centring pass emits its per-station X-targets as move requests,
-    which this entry point discards; :func:`route_edges_centred` is the variant
-    that applies them.  Callers get a route they can inspect without perturbing
-    ``graph.stations``.
+    Routing is pure with respect to placement: it never moves stations.
     """
-    routes, _moves, _plan = _route_edges(
+    routes, _plan = _route_edges(
         graph,
         curve_radius,
         station_offsets,
@@ -670,12 +793,12 @@ def route_edges_for_placement_guards(
 ) -> list[RoutedPath]:
     """Route transient placement geometry for Pass C bisection guards.
 
-    Fan and convergence endpoint frames become final after Stage 6.16. The
-    earlier Pass C checkpoints need routed paths for their own geometric
+    Fan and convergence endpoint frames become final only once the layout
+    completes. The earlier Pass C checkpoints need routed paths for their own geometric
     guards, so they retain semantic emission validation without asserting
     those later frames.
     """
-    routes, _moves, _plan = _route_edges(
+    routes, _plan = _route_edges(
         graph,
         None,
         station_offsets,
@@ -696,7 +819,7 @@ def observe_route_edges(
     """Route once and return the context-local semantic observation."""
     from nf_metro.layout.route_plan import RouteObservation
 
-    routes, _moves, plan = _route_edges(
+    routes, plan = _route_edges(
         graph,
         curve_radius,
         station_offsets,
@@ -710,44 +833,16 @@ def observe_route_edges(
     return RouteObservation(routes, plan)
 
 
-def _settle_station_moves(graph: MetroGraph, moves: dict[str, float]) -> None:
-    for sid, x in moves.items():
-        graph.stations[sid].x = x
-
-
 def route_edges_centred(
     graph: MetroGraph,
     curve_radius: float | None = None,
     station_offsets: dict[tuple[str, str], float] | None = None,
     *,
     offset_step: float | None = None,
-    reservations: RoutePlan | None = None,
-    reservation_translations: tuple[ReservationCoordinateTranslation, ...] = (),
 ) -> list[RoutedPath]:
-    """Route, then settle the bubble-centred markers onto ``graph.stations``.
-
-    The drawn variant of :func:`route_edges`: it applies the centring move
-    requests so any reader of marker / label geometry after routing (the SVG
-    render, the label-overlap spacing search, the render-output strike guards)
-    sees the markers on their centred flats.  Unlike :func:`route_edges` this
-    is *not* placement-pure -- it is the single named home for that mutation.
-
-    Inside a ``_restoring_layout_geometry`` scope the move is undone on exit,
-    so a probe can inspect the drawn geometry without perturbing the settled
-    layout.  Bisection / placement guards that must read the *un-centred*
-    placement geometry call :func:`route_edges` directly instead.
-    """
-    routes, moves, _plan = _route_edges(
-        graph,
-        curve_radius,
-        station_offsets,
-        observe_plan=False,
-        offset_step=offset_step,
-        reservations=reservations,
-        reservation_translations=reservation_translations,
-    )
-    _settle_station_moves(graph, moves)
-    return routes
+    """The drawn routes: :func:`route_edges`, whose markers already sit on their
+    centred flats (the Stage 6.12 window plan decides each station's x)."""
+    return route_edges(graph, curve_radius, station_offsets, offset_step=offset_step)
 
 
 def observe_route_edges_centred(
@@ -758,12 +853,17 @@ def observe_route_edges_centred(
     offset_step: float | None = None,
     reservations: RoutePlan | None = None,
     reservation_translations: tuple[ReservationCoordinateTranslation, ...] = (),
+    reserved_bands: ReservedCorridors | None = None,
     allow_convergence_clearance_requirements: bool = False,
 ) -> RouteObservation:
-    """Route drawn geometry and return its context-local semantic observation."""
+    """Route drawn geometry and return its context-local semantic observation.
+
+    *reserved_bands*, when given, are the corridors routing seats in instead
+    of the bands *reservations* reserves.
+    """
     from nf_metro.layout.route_plan import RouteObservation
 
-    routes, moves, plan = _route_edges(
+    routes, plan = _route_edges(
         graph,
         curve_radius,
         station_offsets,
@@ -771,10 +871,10 @@ def observe_route_edges_centred(
         offset_step=offset_step,
         reservations=reservations,
         reservation_translations=reservation_translations,
+        reserved_bands=reserved_bands,
         allow_convergence_clearance_requirements=(
             allow_convergence_clearance_requirements
         ),
     )
-    _settle_station_moves(graph, moves)
     assert plan is not None
     return RouteObservation(routes, plan)

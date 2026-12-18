@@ -4,21 +4,22 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-import warnings
-from collections.abc import Mapping
+import inspect
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
+from typing import Any
 
 import pytest
+from corpus_sweep import corpus_check, corpus_observed_render
 
 import nf_metro.layout.routing.core as routing_core
 import nf_metro.layout.routing.exit_turns as exit_turns
 import nf_metro.layout.routing.inter_section_handlers as inter_handlers
 import nf_metro.layout.routing.normalize as normalize
-import nf_metro.layout.routing.offsets as routing_offsets
-from nf_metro.api import prepare_graph, render_string, resolve_theme
+from nf_metro.api import prepare_graph, render_string
 from nf_metro.layout.constants import CURVE_RADIUS, DIAGONAL_RUN, OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.geometry import AxisFrame
@@ -62,10 +63,8 @@ from nf_metro.layout.routing.exit_turns import (
     validate_exit_turn_plans,
 )
 from nf_metro.layout.routing.invariants import check_planned_fan_landing_radius
-from nf_metro.layout.routing.postprocess import _build_bubble_ctx
 from nf_metro.parser.mermaid import parse_metro_mermaid
-from nf_metro.parser.model import LineSpread, PortSide
-from nf_metro.parser.route_topology import build_route_topology_query
+from nf_metro.parser.model import PortSide
 from nf_metro.render.plan import freeze_render_value
 from nf_metro.render.svg import station_marker_box
 from nf_metro.themes import DEFAULT_DARK_THEME
@@ -74,6 +73,9 @@ ROOT = Path(__file__).parents[1]
 TOPOLOGIES = ROOT / "examples" / "topologies"
 FIXTURES = ROOT / "tests" / "fixtures"
 FROZEN = FIXTURES / "hash_seed_determinism"
+# A corpus map whose exit bundle hands its lanes over through planned
+# lane-transition templates.
+LANE_TRANSITION = ROOT / "tests" / "data" / "exit_lane_transition" / "f8400149.mmd"
 REDUCED = (
     TOPOLOGIES / "leftward_up_exit_turn_order.mmd",
     TOPOLOGIES / "terminated_exit_lane_compaction.mmd",
@@ -91,7 +93,7 @@ STRICT_RENDER_REGRESSIONS = (
 def _observe(path: Path, stale: Mapping[tuple[str, str], float] | None = None):
     """Observe *path*'s routes, first overwriting the offsets *stale* names.
 
-    *stale* hands the planner a lane the offset phase would have settled, so a
+    *stale* hands the planner a lane other than the lane plan's, so a
     test can drive the planner's own repair of it.
     """
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
@@ -143,25 +145,10 @@ def test_exit_turn_execution_is_recursively_immutable() -> None:
     _assert_recursively_immutable(execution)
 
 
-def _provisional_groups(path: Path):
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    offsets = compute_station_offsets(graph)
-    ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
-    scaffold = exit_turns.build_route_semantic_scaffold(graph, ctx.topology)
-    assert scaffold is not None
-    groups = exit_turns._build_group_plans(
-        graph,
-        ctx,
-        scaffold,
-        exit_turns._build_planner_indexes(scaffold),
-        exit_turns._plan_provenance(graph, scaffold.topology.connectors),
-    )
-    return graph, offsets, groups
-
-
 def _plan_for_source(observation, source_id: str):
-    query = build_route_plan_query(observation.plan)
-    (plan,) = query.exit_turn_plans_for_source(source_id)
+    (plan,) = (
+        item for item in observation.plan.exit_turn_plans if item.source_id == source_id
+    )
     return plan
 
 
@@ -189,7 +176,7 @@ def test_three_family_exit_bundle_has_one_complete_turn_plan() -> None:
     graph, offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
     system = next(
@@ -199,8 +186,8 @@ def test_three_family_exit_bundle_has_one_complete_turn_plan() -> None:
     assert len(plan.system_member_ids) > len(plan.member_ids)
     assert tuple(lane.line_id for lane in plan.source_lanes) == (
         "main",
-        "report",
         "sheets",
+        "report",
     )
     assert set(plan.member_ids) >= {
         assignment.member_id for assignment in plan.assignments
@@ -237,20 +224,19 @@ def test_three_family_exit_bundle_has_one_complete_turn_plan() -> None:
     }
 
     axes = {axis.line_id: axis for axis in plan.axes}
-    assert axes["report"].fixed_anchor_id == "__merge_4"
+    assert axes["report"].fixed_anchor_id == "__merge_e__entry_left__report"
     assert axes["report"].fixed_anchor_offset == pytest.approx(
-        offsets[("__merge_4", "report")]
+        offsets[("__merge_e__entry_left__report", "report")]
     )
     assert axes["report"].coordinate == pytest.approx(
-        graph.stations["__merge_4"].x + offsets[("__merge_4", "report")]
+        graph.stations["__merge_e__entry_left__report"].x
+        + offsets[("__merge_e__entry_left__report", "report")]
     )
     assert axes["main"].coordinate > axes["report"].coordinate
     plan_query = build_route_plan_query(observation.plan)
     assert plan.reference_id is not None
-    assert (
-        plan_query.shared_reference(plan.reference_id).kind
-        is SharedReferenceKind.ORDERED_TURNS
-    )
+    references = {item.id: item for item in observation.plan.shared_references}
+    assert references[plan.reference_id].kind is SharedReferenceKind.ORDERED_TURNS
     assert tuple(plan_query.demand(item).kind for item in plan.demand_ids) == (
         DemandKind.ORDERED_TURNS,
         DemandKind.RUNWAY,
@@ -350,8 +336,8 @@ def test_shared_destination_entry_keeps_target_bundle_concentric() -> None:
     routes = [
         route
         for route in observation.routes
-        if route.edge.source == "side_work__exit_left_5"
-        and route.edge.target == "side_report__entry_right_14"
+        if route.edge.source == "side_work__exit_left"
+        and route.edge.target == "side_report__entry_right"
     ]
     assignments = {
         str(assignment.member_id): assignment
@@ -387,8 +373,8 @@ def test_merge_feeder_does_not_compress_a_terminal_landing_curve() -> None:
     route = next(
         route
         for route in observation.routes
-        if route.edge.source == "__junction_9"
-        and route.edge.target == "e__entry_left_5"
+        if route.edge.source == "__junction_c__exit_right"
+        and route.edge.target == "e__entry_left"
         and route.line_id == "main"
     )
     rank = route.exit_turn_segment_rank
@@ -451,7 +437,7 @@ def test_leftward_upturn_preserves_source_lane_order() -> None:
     )
     execution = exit_turns.build_exit_turn_execution(planning_graph, ctx)
     plan = next(
-        item for item in execution.plans if item.source_id == "source__exit_left_0"
+        item for item in execution.plans if item.source_id == "source__exit_left"
     )
     system = next(
         item for item in observation.plan.systems if item.id == plan.system_id
@@ -498,7 +484,7 @@ def test_seed_72_leftward_straight_preserves_source_lane_order() -> None:
     _raw_graph, _raw_offsets, _original_offsets, execution = _build_execution(
         FROZEN / "seed_72.mmd"
     )
-    plan = next(item for item in execution.plans if item.source_id == "s7__exit_left_5")
+    plan = next(item for item in execution.plans if item.source_id == "s7__exit_left")
     system = next(
         item for item in observation.plan.systems if item.id == plan.system_id
     )
@@ -506,7 +492,7 @@ def test_seed_72_leftward_straight_preserves_source_lane_order() -> None:
     assert plan.disposition is ExitTurnDisposition.PLANNED
     assert system.disposition is RouteSystemDisposition.PLANNED
     assert not system.compatibility_reasons
-    assert tuple(lane.line_id for lane in plan.source_lanes) == ("l6", "l2")
+    assert tuple(lane.line_id for lane in plan.source_lanes) == ("l2", "l6")
     assert all(
         assignment.run_direction is Direction.L
         and assignment.turn_direction is None
@@ -525,7 +511,7 @@ def test_seed_72_leftward_straight_preserves_source_lane_order() -> None:
         for line_id, route in routes.items()
     } == {
         "l2": [(250.0, 664.0), (190.0, 664.0)],
-        "l6": [(250.0, 668.0), (190.0, 668.0)],
+        "l6": [(250.0, 660.0), (190.0, 660.0)],
     }
     validate_exit_turn_plans(graph, observation.routes, observation.plan, offsets)
 
@@ -538,7 +524,7 @@ def test_compacted_leftward_source_stays_planned_as_a_straight_group() -> None:
         TOPOLOGIES / "leftward_up_exit_turn_order.mmd"
     )
     plan = next(
-        item for item in execution.plans if item.source_id == "source__exit_left_3"
+        item for item in execution.plans if item.source_id == "source__exit_left"
     )
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
@@ -574,81 +560,6 @@ def test_linear_leftward_source_uses_one_secondary_track() -> None:
     assert len(secondary) == 1
 
 
-def test_linear_entry_frame_requires_one_upstream_carrier() -> None:
-    text = """
-%%metro line: first | First | #3779b1
-%%metro line: second | Second | #6ef362
-%%metro grid: upstream_a | 0,0
-%%metro grid: upstream_b | 0,1
-%%metro grid: target | 1,0
-graph LR
-    subgraph upstream_a [Upstream A]
-        first_source[First]
-    end
-    subgraph upstream_b [Upstream B]
-        second_source[Second]
-    end
-    subgraph target [Target]
-        %%metro entry: left | first, second
-        %%metro exit: right | first, second
-        target_step[Target]
-    end
-    first_source -->|first| target_step
-    second_source -->|second| target_step
-"""
-    graph = prepare_graph(text)
-    offsets = compute_station_offsets(graph)
-
-    ownership = routing_offsets.capture_linear_entry_frame_ownership(graph, offsets)
-
-    assert not any(
-        assignment.section_id == "target" for assignment in ownership.assignments
-    )
-    assert not any(
-        station_id in graph._linear_entry_pill_lines_cache
-        for station_id in graph.sections["target"].station_ids
-    )
-
-
-def test_linear_entry_frame_settlement_restores_offsets_if_owner_disappears(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    graph = parse_metro_mermaid(
-        """
-%%metro line: line | Line | #3779b1
-graph LR
-    subgraph section [Section]
-        first[First]
-        second[Second]
-        first -->|line| second
-    end
-"""
-    )
-    ctx = routing_offsets._build_offset_ctx(graph, 4.0)
-    ctx.offsets[("first", "line")] = 0.0
-    calls = 0
-
-    def transient_frame(_ctx, section, snapshot=None):
-        nonlocal calls
-        calls += 1
-        if calls > 1:
-            return None
-        return routing_offsets._LinearEntryFrame(
-            section_id=section.id,
-            entry_port_id="entry",
-            feeder_section_id="feeder",
-            feeder_station_id="source",
-            continuing=(("line", 12.0),),
-            assignments=(("line", 12.0),),
-            carrier_ids=("first",),
-        )
-
-    monkeypatch.setattr(routing_offsets, "_linear_entry_frame", transient_frame)
-
-    assert routing_offsets._materialize_linear_entry_frames(ctx) == ()
-    assert ctx.offsets == {("first", "line"): 0.0}
-
-
 def test_exit_turn_planner_reuses_fan_semantic_scaffold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -668,134 +579,6 @@ def test_exit_turn_planner_reuses_fan_semantic_scaffold(
     execution = exit_turns.build_exit_turn_execution(graph, ctx)
 
     assert execution.scaffold is fan_execution.scaffold
-
-
-def test_linear_entry_frame_requires_a_materialized_upstream_slot() -> None:
-    path = TOPOLOGIES / "target_lane_transition.mmd"
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    offsets = compute_station_offsets(graph)
-    entry_port = graph.sections["source"].entry_ports[0]
-    topology = build_route_topology_query(graph)
-    connector_id = next(
-        connector_id
-        for connector_id in topology.connector_ids_for_port(entry_port)
-        if topology.connector(connector_id).line_id == "third"
-    )
-    exit_port = topology.exit_port(topology.connector(connector_id).exit_group_id)
-    offsets.pop((exit_port, "third"))
-
-    ownership = routing_offsets.capture_linear_entry_frame_ownership(graph, offsets)
-
-    assert not any(
-        assignment.section_id == "source" for assignment in ownership.assignments
-    )
-
-
-def test_linear_entry_frame_excludes_far_side_entry_routes() -> None:
-    path = TOPOLOGIES / "bypass_leftward_far_side_entry.mmd"
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    offsets = compute_station_offsets(graph)
-
-    ownership = routing_offsets.capture_linear_entry_frame_ownership(graph, offsets)
-
-    assert not any(
-        assignment.section_id == "tgt_sec" for assignment in ownership.assignments
-    )
-    assert [offsets[("tgt_sec__entry_left_1", f"l{rank}")] for rank in range(1, 8)] == [
-        24.0,
-        20.0,
-        16.0,
-        12.0,
-        8.0,
-        4.0,
-        0.0,
-    ]
-
-
-def test_linear_entry_frame_reads_a_merge_fed_seam_from_its_feeders() -> None:
-    """A merge junction level with its port does not make a corridor seam flat.
-
-    Both feeders of ``tgt``'s RIGHT entry reach it through ``__merge_2`` on
-    vertical legs, one from the row above and one from below, so the seam
-    absorbs any lane step there.  Framing the section onto the upstream lane
-    would move the port and its stations while the merge stays behind, and the
-    line would step where it crosses into the section.
-    """
-    path = TOPOLOGIES / "merge_right_entry_cross_row_wrap.mmd"
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    offsets = compute_station_offsets(graph)
-
-    ownership = routing_offsets.capture_linear_entry_frame_ownership(graph, offsets)
-
-    assert not any(
-        assignment.section_id == "tgt" for assignment in ownership.assignments
-    )
-    (merge,) = {edge.source for edge in graph.edges_to("tgt__entry_right_3")}
-    assert offsets[(merge, "main")] == offsets[("tgt__entry_right_3", "main")]
-
-
-def test_exit_plan_falls_back_before_changing_a_linear_entry_frame(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    real_build = exit_turns._build_group_plans
-
-    def conflict(*args, **kwargs):
-        built = list(real_build(*args, **kwargs))
-        for rank, item in enumerate(built):
-            if item.plan.source_id != "__junction_7":
-                continue
-            lanes = tuple(
-                replace(lane, planned_offset=lane.planned_offset + 4.0)
-                if lane.line_id == "third"
-                else lane
-                for lane in item.plan.source_lanes
-            )
-            built[rank] = replace(item, plan=replace(item.plan, source_lanes=lanes))
-        return tuple(built)
-
-    monkeypatch.setattr(exit_turns, "_build_group_plans", conflict)
-    _graph, offsets, _original_offsets, execution = _build_execution(
-        TOPOLOGIES / "target_lane_transition.mmd"
-    )
-    plan = next(item for item in execution.plans if item.source_id == "__junction_7")
-    affected = [item for item in execution.plans if item.system_id == plan.system_id]
-
-    assert all(item.disposition is ExitTurnDisposition.LEGACY for item in affected)
-    assert all(
-        item.legacy_reason == "linear-entry-frame-ownership-conflict"
-        for item in affected
-    )
-    assert offsets[("source__exit_right_1", "third")] == pytest.approx(8.0)
-
-
-def test_exit_plan_publication_is_transactional(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    path = TOPOLOGIES / "exit_lane_swap_shared_exit_port.mmd"
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    offsets = compute_station_offsets(graph)
-    original = dict(offsets)
-    ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
-
-    def reject_publication(
-        trial: dict[tuple[str, str], float],
-        ownership: routing_offsets.LinearEntryFrameOwnership,
-    ) -> None:
-        del ownership
-        assert trial is not offsets
-        assert trial != offsets
-        raise routing_offsets.LaneFrameInvariantError("rejected trial publication")
-
-    monkeypatch.setattr(
-        exit_turns, "validate_linear_entry_frame_ownership", reject_publication
-    )
-
-    with pytest.raises(
-        routing_offsets.LaneFrameInvariantError, match="rejected trial publication"
-    ):
-        exit_turns.build_exit_turn_execution(graph, ctx)
-
-    assert offsets == original
 
 
 @pytest.mark.parametrize(
@@ -853,35 +636,20 @@ def test_linear_entry_cohort_keeps_one_lane_frame(
         )
 
 
-def test_adjacent_local_terminator_does_not_inflate_entry_frame_pills() -> None:
+def test_a_pill_covers_the_local_line_beginning_or_ending_at_its_station() -> None:
     graph, offsets, _observation = _observe(
         TOPOLOGIES / "external_owner_exit_lane_frame.mmd"
     )
-    inherited = ("lower", "straight", "wrap")
-    inherited_span = max(offsets["before", line_id] for line_id in inherited) - min(
-        offsets["before", line_id] for line_id in inherited
-    )
-
     for station_id in ("before", "split"):
+        served = graph.station_lines(station_id)
+        assert "ends" in served
+        span = max(offsets[station_id, lid] for lid in served) - min(
+            offsets[station_id, lid] for lid in served
+        )
         _cx, _cy, _width, height, _radius = station_marker_box(
             graph, DEFAULT_DARK_THEME, graph.stations[station_id], offsets
         )
-        assert height == pytest.approx(
-            inherited_span + 2 * DEFAULT_DARK_THEME.station_radius
-        )
-
-
-def test_station_offset_rebuild_clears_entry_pill_metadata_for_rail_mode() -> None:
-    graph = prepare_graph(
-        (TOPOLOGIES / "external_owner_exit_lane_frame.mmd").read_text(),
-        source_dir=str(TOPOLOGIES),
-    )
-    compute_station_offsets(graph)
-    assert graph._linear_entry_pill_lines_cache
-
-    graph.line_spread = LineSpread.RAILS
-    assert compute_station_offsets(graph) == {}
-    assert graph._linear_entry_pill_lines_cache == {}
+        assert height == pytest.approx(span + 2 * DEFAULT_DARK_THEME.station_radius)
 
 
 @pytest.mark.parametrize(
@@ -943,119 +711,6 @@ graph LR
         assert len({offsets[station_id, line_id] for station_id in carriers}) == 1
 
 
-def test_linear_entry_frame_runtime_guard_rejects_owner_drift() -> None:
-    path = TOPOLOGIES / "target_lane_transition.mmd"
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    offsets = compute_station_offsets(graph)
-    ownership = routing_offsets.capture_linear_entry_frame_ownership(graph, offsets)
-    assert ownership.assignments
-    offsets[("enter", "third")] += 4.0
-
-    with pytest.raises(routing_offsets.LaneFrameInvariantError):
-        routing_offsets.validate_linear_entry_frame_ownership(offsets, ownership)
-
-
-# A junction holding ``l0`` one lane past the lane ``l3`` vacates when it ends
-# at the exit port: the slot the planner compacts away.
-PHANTOM_SLOT_JUNCTION = {("__junction_37", "l0"): 12.0}
-
-
-def test_terminated_source_lane_does_not_leave_a_phantom_slot() -> None:
-    _graph, offsets, observation = _observe(
-        FROZEN / "seed_77.mmd", PHANTOM_SLOT_JUNCTION
-    )
-    plan = _plan_for_source(observation, "__junction_37")
-
-    assert plan.disposition is ExitTurnDisposition.PLANNED
-    assert tuple(lane.line_id for lane in plan.source_lanes) == ("l4", "l1", "l0")
-    assert tuple(lane.input_offset for lane in plan.source_lanes) == (0.0, 4.0, 12.0)
-    assert tuple(lane.planned_offset for lane in plan.source_lanes) == (0.0, 4.0, 8.0)
-    assert offsets[("s2__exit_right_2", "l4")] == pytest.approx(0.0)
-    assert offsets[("__junction_37", "l4")] == pytest.approx(0.0)
-    assert offsets[("n2_1", "l4")] == pytest.approx(0.0)
-    assert all(
-        transition.edge.target != "s2__exit_right_2" or transition.edge.line_id != "l4"
-        for transition in plan.lane_transitions
-    )
-    assert all(lane.line_id != "l3" for lane in plan.source_lanes)
-    route = next(
-        item
-        for item in observation.routes
-        if item.edge.source == "s2__exit_right_2"
-        and item.edge.target == "__junction_37"
-        and item.line_id == "l4"
-    )
-    points = apply_route_offsets(route, offsets)
-    assert points[0][1] == pytest.approx(points[-1][1])
-    l1 = next(
-        item
-        for item in observation.routes
-        if item.edge.source == "__junction_37" and item.line_id == "l1"
-    )
-    assert l1.normalize_exempt
-    assert l1.exit_turn_plan_id == str(plan.id)
-    assert any(
-        assignment.member_id == l1.exit_turn_member_id
-        for assignment in plan.assignments
-    )
-
-
-def test_compacted_straight_continuation_keeps_its_lane_across_the_seam() -> None:
-    graph, offsets, observation = _observe(
-        TOPOLOGIES / "terminated_exit_lane_compaction.mmd"
-    )
-    _raw_graph, _raw_offsets, _original_offsets, execution = _build_execution(
-        TOPOLOGIES / "terminated_exit_lane_compaction.mmd"
-    )
-    plans = {
-        plan.source_id: plan
-        for plan in execution.plans
-        if any(lane.line_id == "straight" for lane in plan.source_lanes)
-    }
-
-    assert set(plans) == {"__junction_8", "__junction_9"}
-    assert all(
-        plan.disposition is ExitTurnDisposition.PLANNED for plan in plans.values()
-    )
-    assert all(
-        plan.lane_order_source is ExitLaneOrderSource.STATION_OFFSETS
-        for plan in plans.values()
-    )
-    assert all(
-        tuple(lane.line_id for lane in plan.source_lanes)
-        == ("lower", "wrap", "straight")
-        for plan in plans.values()
-    )
-    assert all(
-        tuple(lane.planned_offset for lane in plan.source_lanes)
-        == pytest.approx((0.0, 4.0, 8.0))
-        for plan in plans.values()
-    )
-    assert all(
-        transition.edge.line_id != "straight"
-        for plan in plans.values()
-        for transition in plan.lane_transitions
-    )
-    assert offsets[("before", "straight")] == pytest.approx(8.0)
-    assert offsets[("split", "straight")] == pytest.approx(8.0)
-    assert offsets[("before", "ends")] == pytest.approx(12.0)
-    assert offsets[("split", "ends")] == pytest.approx(12.0)
-    assert offsets[("prelude_b", "wrap")] == pytest.approx(offsets[("feed", "wrap")])
-
-    route_ys = {
-        round(y, 6)
-        for route in observation.routes
-        if route.line_id == "straight"
-        for _x, y in apply_route_offsets(route, offsets)
-    }
-    assert route_ys == {
-        round(
-            graph.stations["before"].y + offsets[("before", "straight")],
-            6,
-        )
-    }
-
-
 def test_normal_planning_builds_each_exit_group_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1078,22 +733,12 @@ def test_normal_planning_builds_each_exit_group_once(
     assert len(calls) == len(set(calls))
 
 
-def test_lane_order_inversion_uses_whole_group_legacy() -> None:
-    _graph, _offsets, observation = _observe(
-        FIXTURES / "tb_right_exit_feeder_slots.mmd"
-    )
-    plan = _plan_for_source(observation, "src__exit_right_0")
-
-    assert plan.disposition is ExitTurnDisposition.LEGACY
-    assert plan.legacy_reason == "lane-transition-order-inversion"
-
-
 @pytest.mark.parametrize(
     ("fixture", "source_id", "reason"),
     (
         (
             "compact_continuation_slot_conflict.mmd",
-            "src__exit_right_0",
+            "src__exit_right",
             "continuation-transition-has-no-runway",
         ),
     ),
@@ -1117,7 +762,11 @@ def test_lane_arms_a_corner_apart_fork_off_one_stroke() -> None:
     _graph, _offsets, _original_offsets, execution = _build_execution(
         TOPOLOGIES / "riboseq_fold_two_dir_entry.mmd"
     )
-    plan = next(item for item in execution.plans if item.source_id == "__junction_10")
+    plan = next(
+        item
+        for item in execution.plans
+        if item.source_id == "__junction_quantification__exit_right"
+    )
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
     columns = sorted(axis.coordinate for axis in plan.axes if axis.line_id == "ribo")
@@ -1132,21 +781,42 @@ def test_lane_arms_inside_one_corner_are_not_one_stroke() -> None:
     assert not exit_turns._lane_arms_read_as_one_stroke((1075.0,), 1079.0, CURVE_RADIUS)
 
 
+def _turn_axis_calls(
+    monkeypatch: pytest.MonkeyPatch,
+    route: Callable[[], object],
+    source_id: str | None = None,
+) -> list[tuple[dict[str, Any], Any]]:
+    """Each ``_plan_turn_axes`` call *route* makes, as its arguments by name
+    and its result, kept only for *source_id*'s turns when one is named."""
+    real_plan = exit_turns._plan_turn_axes
+    signature = inspect.signature(real_plan)
+    calls = []
+
+    def capture(*args: Any) -> Any:
+        result = real_plan(*args)
+        arguments = dict(signature.bind(*args).arguments)
+        if source_id is None or any(
+            seed.edge.source == source_id for seed in arguments["seeds"]
+        ):
+            calls.append((arguments, result))
+        return result
+
+    monkeypatch.setattr(exit_turns, "_plan_turn_axes", capture)
+    route()
+    monkeypatch.setattr(exit_turns, "_plan_turn_axes", real_plan)
+    assert calls
+    return calls
+
+
 def test_free_lane_arm_overlapping_a_pinned_corner_uses_legacy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    real_plan = exit_turns._plan_turn_axes
-    captured = []
-
-    def capture(*args):
-        if args[3] == "__junction_10":
-            captured.append(args)
-        return real_plan(*args)
-
-    monkeypatch.setattr(exit_turns, "_plan_turn_axes", capture)
-    _build_execution(TOPOLOGIES / "riboseq_fold_two_dir_entry.mmd")
-    assert captured
-    graph, ctx, plan_id, source_id, exit_port_id, source_run, lanes, seeds = captured[0]
+    (arguments, _result), *_ = _turn_axis_calls(
+        monkeypatch,
+        lambda: _build_execution(TOPOLOGIES / "riboseq_fold_two_dir_entry.mmd"),
+        "__junction_quantification__exit_right",
+    )
+    ctx, seeds = arguments["ctx"], arguments["seeds"]
     pinned = next(seed for seed in seeds if seed.fixed_axis is not None)
     assert pinned.fixed_axis is not None
     assert pinned.run_direction is not None
@@ -1163,16 +833,7 @@ def test_free_lane_arm_overlapping_a_pinned_corner_uses_legacy(
         fixed_axis=None,
     )
 
-    result = real_plan(
-        graph,
-        ctx,
-        plan_id,
-        source_id,
-        exit_port_id,
-        source_run,
-        lanes,
-        (*seeds, free),
-    )
+    result = exit_turns._plan_turn_axes(**{**arguments, "seeds": (*seeds, free)})
 
     assert result.legacy_reason == "lane-arms-pinned-to-overlapping-corners"
 
@@ -1209,37 +870,33 @@ def test_split_stacked_left_entry_drop_is_planned() -> None:
     validate_exit_turn_plans(graph, observation.routes, observation.plan, offsets)
 
 
-def test_owners_pinning_one_corner_apart_defer_to_gap_allocation() -> None:
-    """Owners pinning columns inside one corner defer their shared axis.
-
-    Several families pin this source's turn columns within a single corner's
-    runway, each to a column of its own.  Columns that close together belong to
-    one bundle turning one corner, which nests from a single origin, so the
-    plan may not hand each owner a centre of its own; with no origin the pins
-    agree on, it declines wholesale and the emitter draws the nested corner.
-    """
-    _graph, _offsets, _original_offsets, execution = _build_execution(
-        FIXTURES / "target_entry_runway_bypass.mmd"
-    )
-    plan = next(item for item in execution.plans if item.source_id == "__junction_13")
-
-    assert plan.disposition is ExitTurnDisposition.LEGACY
-    assert plan.legacy_reason == exit_turns.GAP_ALLOCATION_PENDING
-
-
 @pytest.mark.parametrize(
     ("path", "source_id"),
     (
-        (ROOT / "examples" / "genomeassembly_staggered.mmd", "__junction_8"),
-        (FIXTURES / "planned_compatibility_channel_collision.mmd", "__junction_8"),
-        (TOPOLOGIES / "disjoint_sameline_trunks.mmd", "__junction_8"),
-        (ROOT / "examples" / "differentialabundance.mmd", "__junction_7"),
+        (
+            ROOT / "examples" / "genomeassembly_staggered.mmd",
+            "__junction_raw_asm__exit_right",
+        ),
+        (
+            FIXTURES / "planned_compatibility_channel_collision.mmd",
+            "__junction_src__exit_right",
+        ),
+        (TOPOLOGIES / "disjoint_sameline_trunks.mmd", "__junction_secA__exit_right"),
+        (
+            ROOT / "examples" / "differentialabundance.mmd",
+            "__junction_differential__exit_right",
+        ),
+        (
+            TOPOLOGIES / "entry_cohort_interleaved_fixed_lane.mmd",
+            "__junction_z0__exit_right",
+        ),
     ),
     ids=(
         "fixed-axis",
         "compatibility-channel",
         "chained-trunk",
         "descent-seating-group",
+        "record-ordered-fan-pins",
     ),
 )
 def test_gap_allocated_exit_turns_are_planned(path: Path, source_id: str) -> None:
@@ -1256,13 +913,13 @@ def test_genomeassembly_fan_plan_states_each_emitted_member_column() -> None:
     _graph, offsets, observation = _observe(
         ROOT / "examples" / "genomeassembly_staggered.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_8")
+    plan = _plan_for_source(observation, "__junction_raw_asm__exit_right")
     routes = tuple(
         route
         for route in observation.routes
         if route.edge.source == plan.source_id
         and route.line_id in {"assemblies", "long_reads", "hic_reads"}
-        and route.edge.target != "raw_asm__exit_right_0"
+        and route.edge.target != "raw_asm__exit_right"
     )
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
@@ -1285,7 +942,7 @@ def test_gap_plan_validator_rejects_a_changed_corner_radius(
         route = next(
             item
             for item in routes
-            if item.edge.source == "__junction_8"
+            if item.edge.source == "__junction_raw_asm__exit_right"
             and item.exit_turn_segment_rank is not None
             and item.curve_radii is not None
             and (item.edge.source, item.edge.target, item.line_id)
@@ -1494,13 +1151,13 @@ def test_gap_allocated_turns_hold_each_destination_to_its_own_ladder(
     _graph, offsets, observation = _observe(TOPOLOGIES / fixture)
     approaches: dict[str, list[float]] = {}
     for route in observation.routes:
-        if route.edge.source != "__junction_15":
+        if route.edge.source != "__junction_integration__exit_bottom":
             continue
         approaches.setdefault(route.edge.target, []).append(
             apply_route_offsets(route, offsets)[-1][1]
         )
-    interpretation = sorted(approaches["bio_interp__entry_right_11"])
-    technical_qc = sorted(approaches["tech_qc__entry_right_12"])
+    interpretation = sorted(approaches["bio_interp__entry_right"])
+    technical_qc = sorted(approaches["tech_qc__entry_right"])
 
     assert len(interpretation) == 2
     assert interpretation[1] - interpretation[0] == pytest.approx(OFFSET_STEP)
@@ -1513,7 +1170,11 @@ def test_several_turnless_members_each_state_their_own_landing() -> None:
     _graph, _offsets, _original_offsets, execution = _build_execution(
         TOPOLOGIES / "tb_bottom_exit_fork_diamond.mmd"
     )
-    plan = next(item for item in execution.plans if item.source_id == "__junction_6")
+    plan = next(
+        item
+        for item in execution.plans
+        if item.source_id == "__junction_feed__exit_bottom"
+    )
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
     continuations = tuple(
@@ -1534,7 +1195,7 @@ def test_opposed_travel_on_one_column_uses_whole_group_legacy() -> None:
     contested = tuple(
         item
         for item in execution.plans
-        if item.source_id in {"__junction_4", "__junction_5"}
+        if item.source_id in {"__junction_s1__exit_right", "__junction_s2__exit_right"}
     )
 
     assert len(contested) == 2
@@ -1551,7 +1212,7 @@ def test_branches_gathering_on_one_column_keep_their_plans() -> None:
     gathering = tuple(
         item
         for item in execution.plans
-        if item.source_id in {"branch_b__exit_right_2", "branch_c__exit_right_3"}
+        if item.source_id in {"branch_b__exit_right", "branch_c__exit_right"}
     )
 
     assert len(gathering) == 2
@@ -1632,9 +1293,6 @@ graph LR
         RouteFamilyId.SAME_Y_STRAIGHT
     }
     assert all(assignment.axis_id is None for assignment in plan.assignments)
-    assert (
-        _build_bubble_ctx(observation.routes, graph).planned_geometry_stations == set()
-    )
     build_route_plan_query(observation.plan)
     validate_exit_turn_plans(graph, observation.routes, observation.plan, offsets)
 
@@ -1657,7 +1315,7 @@ def test_straight_requirement_rejects_a_perpendicular_source_run(
     horizontal_edge = next(
         item
         for item in graph.edges
-        if item.source == "__junction_9" and item.line_id == "sheets"
+        if item.source == "__junction_c__exit_right" and item.line_id == "sheets"
     )
 
     horizontal = exit_turns._source_turn_requirement(
@@ -1684,21 +1342,21 @@ def test_straight_requirement_rejects_a_perpendicular_source_run(
     [
         (
             TOPOLOGIES / "lr_perpendicular_ports_overflow.mmd",
-            ("annotation__exit_bottom_1", "downstream__entry_left_3", "l1"),
+            ("annotation__exit_bottom", "downstream__entry_left", "l1"),
             RouteFamilyId.PERP_EXIT_FAR_SIDE_WRAP,
             Direction.D,
             True,
         ),
         (
             FIXTURES / "tb_exit_terminal_on_carrier.mmd",
-            ("psite_id__exit_bottom_2", "te__entry_left_7", "riboseq"),
+            ("psite_id__exit_bottom", "te__entry_left", "riboseq"),
             RouteFamilyId.PERP_EXIT_FAR_SIDE_WRAP,
             Direction.D,
             True,
         ),
         (
             TOPOLOGIES / "samerow_left_exit_far_left_entry.mmd",
-            ("psite_id__exit_left_4", "te__entry_left_9", "ribo"),
+            ("psite_id__exit_left", "te__entry_left", "ribo"),
             RouteFamilyId.LEFT_EXIT_FAR_SIDE_WRAP,
             Direction.L,
             False,
@@ -1755,7 +1413,7 @@ def test_wrap_family_requirement_states_the_corner_its_emitter_draws(
 
 def test_vertical_bottom_exit_owns_ordered_turn_rows() -> None:
     graph, offsets, observation = _observe(TOPOLOGIES / "tb_bottom_exit_bundle_jog.mmd")
-    plan = _plan_for_source(observation, "up__exit_bottom_0")
+    plan = _plan_for_source(observation, "up__exit_bottom")
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
     assert plan.source_run_direction is Direction.D
@@ -1788,7 +1446,7 @@ def test_vertical_axis_overlap_range_matches_the_emitted_turn(
 
     monkeypatch.setattr(exit_turns, "build_exit_turn_execution", capture)
     graph, offsets, observation = _observe(TOPOLOGIES / "tb_bottom_exit_bundle_jog.mmd")
-    plan = _plan_for_source(observation, "up__exit_bottom_0")
+    plan = _plan_for_source(observation, "up__exit_bottom")
     member_edges = {item.id: item.edge for item in observation.plan.members}
     assignments = {member_edges[item.member_id]: item for item in plan.assignments}
 
@@ -1844,7 +1502,11 @@ def test_noncontiguous_source_lanes_compact_the_turning_cohort() -> None:
     _raw_graph, _raw_offsets, _original_offsets, execution = _build_execution(
         TOPOLOGIES / "complex_multipath.mmd"
     )
-    plan = next(item for item in execution.plans if item.source_id == "__junction_11")
+    plan = next(
+        item
+        for item in execution.plans
+        if item.source_id == "__junction_full_preprocess__exit_right"
+    )
     ordered_turns = next(
         item
         for item in execution.demands
@@ -1877,7 +1539,7 @@ def test_planned_bundle_pins_consistent_same_line_attachments() -> None:
     _graph, offsets, observation = _observe(
         ROOT / "examples" / "variantbenchmarking.mmd"
     )
-    target_id = "normalization__entry_left_7"
+    target_id = "normalization__entry_left"
     routes = [route for route in observation.routes if route.edge.target == target_id]
 
     def target_axis(route) -> float:
@@ -1897,17 +1559,10 @@ def test_planned_bundle_pins_consistent_same_line_attachments() -> None:
 def test_free_vertical_turn_axes_choose_origin_in_the_run_direction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    real_plan = exit_turns._plan_turn_axes
-    captured = []
-
-    def capture(*args):
-        captured.append(args)
-        return real_plan(*args)
-
-    monkeypatch.setattr(exit_turns, "_plan_turn_axes", capture)
-    _observe(TOPOLOGIES / "tb_bottom_exit_bundle_jog.mmd")
-    assert captured
-    graph, ctx, plan_id, source_id, exit_port_id, _run, lanes, seeds = captured[0]
+    (arguments, _result), *_ = _turn_axis_calls(
+        monkeypatch, lambda: _observe(TOPOLOGIES / "tb_bottom_exit_bundle_jog.mmd")
+    )
+    seeds = arguments["seeds"]
 
     for run_direction, turn_direction in (
         (Direction.D, Direction.R),
@@ -1924,15 +1579,12 @@ def test_free_vertical_turn_axes_choose_origin_in_the_run_direction(
             )
             for seed in seeds
         )
-        result = real_plan(
-            graph,
-            ctx,
-            plan_id,
-            source_id,
-            exit_port_id,
-            run_direction,
-            lanes,
-            synthetic,
+        result = exit_turns._plan_turn_axes(
+            **{
+                **arguments,
+                "source_run_direction": run_direction,
+                "seeds": synthetic,
+            }
         )
 
         assert result.legacy_reason is None
@@ -1947,7 +1599,7 @@ def test_free_vertical_turn_axes_choose_origin_in_the_run_direction(
 
 def test_straight_upward_exit_owns_no_false_turn_resources() -> None:
     graph, offsets, observation = _observe(TOPOLOGIES / "bt_exit_top_above_2line.mmd")
-    plan = _plan_for_source(observation, "work__exit_top_0")
+    plan = _plan_for_source(observation, "work__exit_top")
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
     assert plan.source_run_direction is Direction.U
@@ -1969,7 +1621,9 @@ def test_one_unsupported_member_keeps_the_whole_group_on_legacy(
     _graph, _offsets, _original_offsets, execution = _build_execution(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = next(item for item in execution.plans if item.source_id == "__junction_9")
+    plan = next(
+        item for item in execution.plans if item.source_id == "__junction_c__exit_right"
+    )
 
     assert plan.disposition is ExitTurnDisposition.LEGACY
     assert plan.legacy_reason is not None
@@ -2013,7 +1667,7 @@ def test_unclassifiable_member_has_an_explicit_whole_group_fallback(
     real_classify = exit_turns.classify_inter_section_family
 
     def classify(edge, src, tgt, ctx):
-        if edge.source == "__junction_9" and edge.line_id == "main":
+        if edge.source == "__junction_c__exit_right" and edge.line_id == "main":
             return None
         return real_classify(edge, src, tgt, ctx)
 
@@ -2021,7 +1675,9 @@ def test_unclassifiable_member_has_an_explicit_whole_group_fallback(
     _graph, _offsets, _original_offsets, execution = _build_execution(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = next(item for item in execution.plans if item.source_id == "__junction_9")
+    plan = next(
+        item for item in execution.plans if item.source_id == "__junction_c__exit_right"
+    )
 
     assert plan.disposition is ExitTurnDisposition.LEGACY
     assert plan.legacy_reason == "missing-production-family"
@@ -2054,13 +1710,66 @@ def test_a_left_exit_drop_is_built_on_the_column_it_is_drawn_on() -> None:
     drawn = [
         [(x, y) for x, y in route.points]
         for route in observation.routes
-        if route.edge.source == "sec1__exit_left_0"
+        if route.edge.source == "sec1__exit_left"
     ]
     assert built and drawn == built[-1:]
     assert all(
         system.disposition is RouteSystemDisposition.PLANNED
         for system in observation.plan.systems
     )
+
+
+@pytest.mark.parametrize("closer", [0.0, 4.0])
+def test_a_seated_u_bypass_descent_opens_where_its_plan_launches_it(
+    closer: float,
+) -> None:
+    """A U-bypass descent seat moved toward its junction opens where its plan
+    launches it.
+
+    ``riboseq_metro`` seats one junction's descent exactly a corner radius
+    from the junction; *closer* moves that seat toward the junction so its
+    lead-in is too short for the corner.
+    """
+    junction = "__junction_alignment__exit_right"
+    seated_descent = inter_handlers.seated_bypass_descent
+
+    def seat(edge, geometry, ctx):  # noqa: ANN001, ANN202
+        seated = seated_descent(edge, geometry, ctx)
+        if seated is None or edge.source != junction:
+            return seated
+        toward_source = -geometry.seam.run_direction.sign * closer
+        return seated._replace(column=seated.column + toward_source)
+
+    drawn: list[tuple[tuple[str, str, str], float, float | None]] = []
+    seat_descent = inter_handlers._seat_bypass_descent
+
+    def record(route, edge, geometry, ctx):  # noqa: ANN001, ANN202
+        seat_descent(route, edge, geometry, ctx)
+        membership = ctx.exit_turns and ctx.exit_turns.membership_for_edge(edge)
+        if (
+            membership
+            and membership.plan.disposition is ExitTurnDisposition.PLANNED
+            and membership.assignment is not None
+        ):
+            drawn.append(
+                (
+                    (edge.source, edge.target, edge.line_id),
+                    route.points[0][0],
+                    membership.assignment.launch_coordinate,
+                )
+            )
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(inter_handlers, "seated_bypass_descent", seat)
+        patch.setattr(exit_turns, "seated_bypass_descent", seat)
+        patch.setattr(inter_handlers, "_seat_bypass_descent", record)
+        _observe(ROOT / "examples" / "riboseq_metro.mmd")
+
+    assert any(key[0] == junction for key, _start, _launch in drawn)
+    mismatched = [
+        entry for entry in drawn if entry[2] is None or abs(entry[1] - entry[2]) > 0.5
+    ]
+    assert not mismatched, mismatched
 
 
 def test_a_chained_trunk_descent_is_seated_off_the_column_it_is_built_on() -> None:
@@ -2077,7 +1786,7 @@ def test_a_chained_trunk_descent_is_seated_off_the_column_it_is_built_on() -> No
 
     def record(edge, *args, **kwargs):
         route = original(edge, *args, **kwargs)
-        if route is not None and route.edge.source == "secC__exit_right_2":
+        if route is not None and route.edge.source == "secC__exit_right":
             built[route.line_id] = route.points[1][0]
         return route
 
@@ -2088,7 +1797,7 @@ def test_a_chained_trunk_descent_is_seated_off_the_column_it_is_built_on() -> No
     drawn = {
         route.line_id: route.points[1][0]
         for route in observation.routes
-        if route.edge.source == "secC__exit_right_2"
+        if route.edge.source == "secC__exit_right"
     }
     assert built == {"a": 556.0, "b": 560.0}
     assert drawn == {"a": 552.0, "b": 556.0}
@@ -2105,7 +1814,7 @@ def test_a_gap_seated_axis_uses_the_allocated_coordinate() -> None:
     _graph, _offsets, observation = _observe(
         FIXTURES / "planned_compatibility_channel_collision.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_8")
+    plan = _plan_for_source(observation, "__junction_src__exit_right")
     assert plan.disposition is ExitTurnDisposition.PLANNED
     assert plan.legacy_reason is None
 
@@ -2115,18 +1824,19 @@ def test_a_gap_seated_axis_uses_the_allocated_coordinate() -> None:
             for route in observation.routes
             if route.edge.source == source
             and route.line_id == line_id
-            and route.edge.target == "branch_b__entry_left_5"
+            and route.edge.target == "branch_b__entry_left"
         ]
         return route.points[1][0]
 
     around_stack = {
         route.line_id: route.points[2][0]
         for route in observation.routes
-        if route.edge.source == "branch_a__exit_bottom_1"
+        if route.edge.source == "branch_a__exit_bottom"
     }
     assert around_stack == {"alpha": 226.0, "beta": 222.0, "gamma": 218.0}
     assert {
-        line_id: descent_x("__junction_8", line_id) for line_id in around_stack
+        line_id: descent_x("__junction_src__exit_right", line_id)
+        for line_id in around_stack
     } == around_stack
 
 
@@ -2134,7 +1844,7 @@ def test_planned_turn_owns_the_channel_seat() -> None:
     graph, offsets, observation = _observe(
         FIXTURES / "planned_compatibility_channel_collision.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_8")
+    plan = _plan_for_source(observation, "__junction_src__exit_right")
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
     assert plan.legacy_reason is None
@@ -2191,7 +1901,7 @@ def test_disjoint_compatibility_channel_does_not_force_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     graph, offsets, baseline = _observe(TOPOLOGIES / "exit_run_three_drop_columns.mmd")
-    baseline_plan = _plan_for_source(baseline, "__junction_9")
+    baseline_plan = _plan_for_source(baseline, "__junction_c__exit_right")
     axis = baseline_plan.axes[0]
     claim = exit_turns._CompatibilityChannelClaim(
         "unrelated-line",
@@ -2207,7 +1917,7 @@ def test_disjoint_compatibility_channel_does_not_force_fallback(
     )
 
     observation = observe_route_edges(graph, station_offsets=offsets)
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
 
@@ -2228,7 +1938,9 @@ def test_missing_outbound_members_have_a_valid_legacy_lane_record(
         return replace(
             scaffold,
             edge_order=tuple(
-                edge for edge in scaffold.edge_order if edge.source != "__junction_9"
+                edge
+                for edge in scaffold.edge_order
+                if edge.source != "__junction_c__exit_right"
             ),
         )
 
@@ -2241,7 +1953,7 @@ def test_missing_outbound_members_have_a_valid_legacy_lane_record(
     ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
     execution = exit_turns.build_exit_turn_execution(graph, ctx)
     (plan,) = tuple(
-        item for item in execution.plans if item.source_id == "__junction_9"
+        item for item in execution.plans if item.source_id == "__junction_c__exit_right"
     )
 
     assert plan.disposition is ExitTurnDisposition.LEGACY
@@ -2250,36 +1962,6 @@ def test_missing_outbound_members_have_a_valid_legacy_lane_record(
     assert sorted(
         member_id for lane in plan.source_lanes for member_id in lane.member_ids
     ) == sorted(plan.member_ids)
-
-
-def test_unsupported_family_after_tentative_compaction_uses_whole_group_legacy(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    real_classify = exit_turns.classify_inter_section_family
-
-    def classify(edge, src, tgt, ctx):
-        family = real_classify(edge, src, tgt, ctx)
-        if (
-            edge.source == "__junction_37"
-            and edge.line_id == "l0"
-            and ctx.station_offsets is not None
-            and ctx.station_offsets[(edge.source, edge.line_id)] == pytest.approx(8.0)
-        ):
-            return RouteFamilyId.NEAR_VERTICAL_JUNCTION
-        return family
-
-    monkeypatch.setattr(exit_turns, "classify_inter_section_family", classify)
-    _graph, _offsets, observation = _observe(
-        FROZEN / "seed_77.mmd", PHANTOM_SLOT_JUNCTION
-    )
-    plan = _plan_for_source(observation, "__junction_37")
-
-    assert plan.disposition is ExitTurnDisposition.LEGACY
-    assert plan.legacy_reason == "unsupported-family:near-vertical-same-col-junction"
-    assert plan.axes == ()
-    assert plan.lane_transitions == ()
-    assert all(lane.station_ids == () for lane in plan.source_lanes)
-    build_route_plan_query(observation.plan)
 
 
 def test_cross_plan_station_lane_ownership_falls_back_atomically(
@@ -2309,8 +1991,8 @@ def test_cross_plan_station_lane_ownership_falls_back_atomically(
             run_direction,
             ctx,
         )
-        if exit_port_id == "b__exit_right_1" and line_id == "main" and reason is None:
-            stations = (*stations, "c__exit_right_2")
+        if exit_port_id == "b__exit_right" and line_id == "main" and reason is None:
+            stations = (*stations, "c__exit_right")
         return stations, transitions, reason
 
     monkeypatch.setattr(exit_turns, "_source_lane_ownership", share_station)
@@ -2320,7 +2002,7 @@ def test_cross_plan_station_lane_ownership_falls_back_atomically(
     affected = [
         item
         for item in execution.plans
-        if item.source_id in {"__junction_8", "__junction_9"}
+        if item.source_id in {"__junction_b__exit_right", "__junction_c__exit_right"}
     ]
 
     assert len(affected) == 2
@@ -2328,7 +2010,7 @@ def test_cross_plan_station_lane_ownership_falls_back_atomically(
     assert all(
         item.legacy_reason == "shared-source-ownership-conflict" for item in affected
     )
-    assert offsets[("c__exit_right_2", "main")] == pytest.approx(0.0)
+    assert offsets[("c__exit_right", "main")] == pytest.approx(0.0)
 
 
 def test_cross_plan_station_lane_slots_are_checked_after_all_compaction(
@@ -2345,15 +2027,15 @@ def test_cross_plan_station_lane_slots_are_checked_after_all_compaction(
     graph, _offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    first = _plan_for_source(observation, "__junction_8")
-    second = _plan_for_source(observation, "__junction_9")
+    first = _plan_for_source(observation, "__junction_b__exit_right")
+    second = _plan_for_source(observation, "__junction_c__exit_right")
     synthetic_lane = replace(
         first.source_lanes[0],
         line_id="synthetic",
         rank=len(first.source_lanes),
         member_ids=(),
-        station_ids=("c__exit_right_2",),
-        planned_offset=second.source_lanes[0].planned_offset,
+        station_ids=("c__exit_right",),
+        input_offset=second.source_lanes[0].input_offset,
     )
     modified_first = replace(
         first,
@@ -2438,7 +2120,7 @@ def test_declined_planned_emitter_names_the_system_and_connectors(
         expected_graph,
         station_offsets=expected_offsets,
     )
-    plan = _plan_for_source(expected_observation, "__junction_9")
+    plan = _plan_for_source(expected_observation, "__junction_c__exit_right")
     real_route = inter_handlers._route_l_shape
 
     def decline(edge, src, tgt, i, n, ctx):
@@ -2558,8 +2240,10 @@ def test_post_pass_snapshot_preserves_owned_corner_radius(
 
 def test_runtime_invariant_checks_every_station_owner() -> None:
     graph, offsets, observation = _observe(FROZEN / "seed_77.mmd")
-    plan = _plan_for_source(observation, "__junction_37")
+    plan = _plan_for_source(observation, "__junction_s0__exit_right")
+    assert plan.disposition is ExitTurnDisposition.PLANNED
     lane = plan.source_lanes[-1]
+    assert lane.station_ids
     malformed_lane = replace(lane, station_ids=(*lane.station_ids, "not-a-station"))
     malformed_plan = replace(
         plan,
@@ -2582,7 +2266,7 @@ def test_runtime_invariant_rejects_a_missing_planned_offset() -> None:
     graph, offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     lane = plan.source_lanes[0]
     malformed_offsets = dict(offsets)
     malformed_offsets.pop((lane.station_ids[0], lane.line_id))
@@ -2597,7 +2281,7 @@ def test_runtime_invariant_rejects_a_missing_planned_offset() -> None:
 
 
 def test_runtime_invariant_rejects_a_changed_lane_transition() -> None:
-    graph, offsets, observation = _observe(FROZEN / "seed_41.mmd")
+    graph, offsets, observation = _observe(LANE_TRANSITION)
     routes = copy.deepcopy(observation.routes)
     route = next(
         item for item in routes if item.exit_lane_transition_plan_id is not None
@@ -2613,7 +2297,7 @@ def test_runtime_invariant_checks_rendered_turn_direction() -> None:
     graph, offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     routes = copy.deepcopy(observation.routes)
     route = next(
         item
@@ -2642,7 +2326,7 @@ def test_runtime_invariant_rejects_an_unsatisfied_runway_demand() -> None:
     graph, offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     assignment = next(item for item in plan.assignments if item.axis_id is not None)
     assert assignment.minimum_runway is not None
     malformed_assignment = replace(
@@ -2673,7 +2357,7 @@ def test_runtime_invariant_rejects_a_shifted_straight_continuation() -> None:
     graph, offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     assignment = next(
         item
         for item in plan.assignments
@@ -2696,7 +2380,7 @@ def test_route_plan_query_rejects_a_tampered_exit_turn_reference() -> None:
     _graph, _offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     assert plan.reference_id is not None
     reference = next(
         item
@@ -2721,7 +2405,7 @@ def test_route_plan_query_rejects_incomplete_system_membership() -> None:
     _graph, _offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     malformed_plan = replace(
         plan,
         system_member_ids=plan.system_member_ids[:-1],
@@ -2784,7 +2468,7 @@ def test_route_plan_query_rejects_changed_direction_semantics() -> None:
     _graph, _offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     assignment = next(item for item in plan.assignments if item.axis_id is not None)
     malformed_assignment = replace(assignment, handedness=None)
     malformed_plan = replace(
@@ -2811,7 +2495,7 @@ def test_route_plan_query_rejects_changed_axis_spacing() -> None:
     _graph, _offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     axis = plan.axes[-1]
     malformed_axis = replace(axis, coordinate=axis.coordinate + 1.0)
     malformed_plan = replace(
@@ -2835,7 +2519,7 @@ def test_exit_turn_axis_rejects_nonfinite_geometry() -> None:
     _graph, _offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
 
     with pytest.raises(ValueError, match="coordinate must be finite"):
         replace(plan.axes[0], coordinate=float("nan"))
@@ -2845,7 +2529,7 @@ def test_route_plan_query_rejects_fallback_lane_order_for_planned_group() -> Non
     _graph, _offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     malformed_plan = replace(
         plan,
         lane_order_source=ExitLaneOrderSource.GRAPH_LINE_ORDER_FALLBACK,
@@ -2881,7 +2565,7 @@ def test_runtime_invariant_rejects_a_shifted_fixed_axis_anchor() -> None:
     graph, offsets, observation = _observe(
         TOPOLOGIES / "peeloff_straight_drop_near_wall.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_7")
+    plan = _plan_for_source(observation, "__junction_alignment__exit_right")
     axis = next(item for item in plan.axes if item.fixed_anchor_id is not None)
     assert axis.fixed_anchor_offset is not None
     malformed_axis = replace(
@@ -2917,7 +2601,7 @@ def test_runtime_invariant_derives_merge_anchor_offset_from_runtime_state() -> N
     graph, offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     axis = next(item for item in plan.axes if item.line_id == "report")
     assert axis.fixed_anchor_offset is not None
     malformed_axis = replace(
@@ -2948,7 +2632,7 @@ def test_route_plan_query_rejects_a_tampered_exit_lane_owner() -> None:
     _graph, _offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     first_lane = plan.source_lanes[0]
     malformed_lane = replace(first_lane, line_id="not-the-member-line")
     malformed_plan = replace(
@@ -2971,7 +2655,7 @@ def test_route_plan_query_rejects_a_noncanonical_foreign_conflict() -> None:
     _graph, _offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_9")
+    plan = _plan_for_source(observation, "__junction_c__exit_right")
     same_system_reference = next(
         item.reference_id
         for item in observation.plan.exit_turn_plans
@@ -3072,7 +2756,7 @@ def test_vertical_source_axes_conflict_with_horizontal_corridors() -> None:
     _graph, _offsets, observation = _observe(
         TOPOLOGIES / "tb_bottom_exit_bundle_jog.mmd"
     )
-    plan = _plan_for_source(observation, "up__exit_bottom_0")
+    plan = _plan_for_source(observation, "up__exit_bottom")
     reservation = next(
         item
         for item in observation.plan.reservations
@@ -3175,19 +2859,21 @@ def test_custom_spacing_is_shared_by_offsets_plan_and_routes() -> None:
     _raw_graph, _raw_offsets, _original_offsets, execution = _build_execution(
         path, offset_step=10.0
     )
-    plan = next(item for item in execution.plans if item.source_id == "__junction_9")
+    plan = next(
+        item for item in execution.plans if item.source_id == "__junction_c__exit_right"
+    )
 
     assert plan.spacing == pytest.approx(10.0)
     assert all(
-        abs(right.planned_offset - left.planned_offset) == pytest.approx(10.0)
+        abs(right.input_offset - left.input_offset) == pytest.approx(10.0)
         for left, right in zip(plan.source_lanes, plan.source_lanes[1:])
     )
-    ordered_axes = sorted(plan.axes, key=lambda item: item.rank)
-    assert all(
-        abs(right.coordinate - left.coordinate)
-        == pytest.approx((right.rank - left.rank) * 10.0)
-        for left, right in zip(ordered_axes, ordered_axes[1:])
-    )
+    # ``sheets`` runs straight between the two turning lanes and takes no
+    # column, so the turning columns sit one spacing apart.
+    assert {axis.line_id: axis.coordinate for axis in plan.axes} == {
+        "main": pytest.approx(830.0),
+        "report": pytest.approx(820.0),
+    }
     system = next(
         item for item in observation.plan.systems if item.id == plan.system_id
     )
@@ -3245,22 +2931,22 @@ def test_merge_families_use_their_source_side_geometry_direction() -> None:
     (
         (
             TOPOLOGIES / "bottom_exit_stacked_right_entry_fan.mmd",
-            "__junction_3",
+            "__junction_source__exit_bottom",
             RouteFamilyId.BOTTOM_EXIT_JUNCTION_RIGHT_LANDINGS,
         ),
         (
             TOPOLOGIES / "bottom_exit_junction_offset_target.mmd",
-            "__junction_3",
+            "__junction_src__exit_bottom",
             RouteFamilyId.BOTTOM_EXIT_JUNCTION_VIA_GAP,
         ),
         (
             ROOT / "examples" / "genomic_pipeline.mmd",
-            "__junction_8",
+            "__junction_preprocessing__exit_right",
             RouteFamilyId.MERGE_ENTRY_CORRIDOR,
         ),
         (
             TOPOLOGIES / "merge_around_below_leftmost.mmd",
-            "__junction_5",
+            "__junction_src2__exit_right",
             RouteFamilyId.MERGE_TRUNK_AROUND_BELOW,
         ),
     ),
@@ -3322,7 +3008,7 @@ graph LR
     )
     offsets = compute_station_offsets(graph)
     observation = observe_route_edges(graph, station_offsets=offsets)
-    plan = _plan_for_source(observation, "__junction_5")
+    plan = _plan_for_source(observation, "__junction_two__exit_right")
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
     assert RouteFamilyId.MERGE_ENTRY_PERPENDICULAR in {
@@ -3338,7 +3024,7 @@ def test_merge_branch_on_the_trunk_descent_plans_its_exit_group() -> None:
     graph, offsets, observation = _observe(
         TOPOLOGIES / "merge_feeder_shared_channel_gap.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_4")
+    plan = _plan_for_source(observation, "__junction_src_fanA__exit_right")
 
     assert plan.disposition is ExitTurnDisposition.PLANNED
     assert plan.legacy_reason is None
@@ -3355,7 +3041,7 @@ def test_aligned_top_entry_peeloff_keeps_its_structural_axis() -> None:
     graph, offsets, observation = _observe(
         TOPOLOGIES / "peeloff_straight_drop_near_wall.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_7")
+    plan = _plan_for_source(observation, "__junction_alignment__exit_right")
     assignment = next(
         item
         for item in plan.assignments
@@ -3368,12 +3054,12 @@ def test_aligned_top_entry_peeloff_keeps_its_structural_axis() -> None:
         if item.exit_turn_member_id == str(assignment.member_id)
     )
 
-    port_x = graph.stations["novel_transcripts__entry_top_5"].x
+    port_x = graph.stations["novel_transcripts__entry_top"].x
     assert plan.disposition is ExitTurnDisposition.PLANNED
     assert assignment.run_direction is Direction.R
     assert assignment.turn_direction is Direction.D
     assert axis.coordinate == pytest.approx(port_x)
-    assert axis.fixed_anchor_id == "novel_transcripts__entry_top_5"
+    assert axis.fixed_anchor_id == "novel_transcripts__entry_top"
     assert plan.minimum_runway == pytest.approx(10.0)
     assert route.points[:2] == [(port_x - 10.0, 124.0), (port_x, 124.0)]
     assert route.exit_turn_segment_rank == 1
@@ -3408,7 +3094,7 @@ graph LR
     )
     offsets = compute_station_offsets(graph)
     observation = observe_route_edges(graph, station_offsets=offsets)
-    plan = _plan_for_source(observation, "__junction_3")
+    plan = _plan_for_source(observation, "__junction_source__exit_right")
     assignment = next(
         item
         for item in plan.assignments
@@ -3419,8 +3105,8 @@ graph LR
     assert tuple(lane.line_id for lane in plan.source_lanes) == ("branch", "main")
     assert assignment.run_direction is Direction.R
     assert assignment.turn_direction is Direction.U
-    assert axis.coordinate == pytest.approx(graph.stations["rise__entry_bottom_2"].x)
-    assert axis.fixed_anchor_id == "rise__entry_bottom_2"
+    assert axis.coordinate == pytest.approx(graph.stations["rise__entry_bottom"].x)
+    assert axis.fixed_anchor_id == "rise__entry_bottom"
     validate_exit_turn_plans(graph, observation.routes, observation.plan, offsets)
 
 
@@ -3433,7 +3119,7 @@ def test_structural_peeloff_without_curve_runway_uses_whole_group_legacy() -> No
         curve_radius=20.0,
         station_offsets=offsets,
     )
-    plan = _plan_for_source(observation, "__junction_7")
+    plan = _plan_for_source(observation, "__junction_alignment__exit_right")
 
     assert plan.disposition is ExitTurnDisposition.LEGACY
     assert plan.legacy_reason == "insufficient-structural-runway"
@@ -3451,7 +3137,10 @@ def test_fixed_merge_without_curve_runway_uses_whole_group_legacy(
         ctx,
         exit_port_id=None,
     ):
-        if edge.source == "__junction_8" and family_id is RouteFamilyId.MERGE_BRANCH:
+        if (
+            edge.source == "__junction_b__exit_right"
+            and family_id is RouteFamilyId.MERGE_BRANCH
+        ):
             requirement = real_requirement(
                 edge,
                 family_id,
@@ -3475,7 +3164,7 @@ def test_fixed_merge_without_curve_runway_uses_whole_group_legacy(
     _graph, _offsets, observation = _observe(
         TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
-    plan = _plan_for_source(observation, "__junction_8")
+    plan = _plan_for_source(observation, "__junction_b__exit_right")
 
     assert plan.disposition is ExitTurnDisposition.LEGACY
     assert plan.legacy_reason == "insufficient-fixed-runway"
@@ -3514,41 +3203,46 @@ def test_existing_exit_bundle_regressions_render_through_the_public_api(
 # pins how often the corpus actually exercises that override (as opposed to
 # the frozen and fresh verdicts simply agreeing) so a change that makes it
 # common trips an assertion instead of passing unnoticed.  Fixture path ->
-# override count; regenerate by running ``_corpus_disposition_overrides``.
+# override count, as ``_disposition_overrides`` reports it; unlisted maps have
+# none.
 EXPECTED_ADOPTED_DISPOSITION_OVERRIDES: dict[str, int] = {}
 
-
-def _corpus_disposition_overrides() -> dict[str, int]:
-    """{fixture path: count} of ``exit-turn-disposition-adopted`` diagnostics."""
-    from nf_metro.render.svg import build_observed_render_plan
-
-    paths = sorted((ROOT / "examples").rglob("*.mmd"))
-    paths += sorted((ROOT / "tests" / "fixtures").rglob("*.mmd"))
-    paths += sorted((ROOT / "tests" / "fixtures").rglob("*.metro"))
-    counts: dict[str, int] = {}
-    for path in paths:
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-                observed = build_observed_render_plan(graph, resolve_theme(graph))
-        except Exception:  # noqa: BLE001 - erroring fixtures have their own tests
-            continue
-        plan = observed.route_plan
-        if plan is None:
-            continue
-        n = sum(
-            1
-            for item in plan.diagnostics
-            if item.code == "exit-turn-disposition-adopted"
-        )
-        if n:
-            counts[str(path.relative_to(ROOT))] = n
-    return counts
+_DISPOSITION_OVERRIDE_CORPUS = (
+    *sorted((ROOT / "examples").rglob("*.mmd")),
+    *sorted((ROOT / "tests" / "fixtures").rglob("*.mmd")),
+    *sorted((ROOT / "tests" / "fixtures").rglob("*.metro")),
+)
 
 
-def test_settlement_rarely_overrides_a_fresh_exit_turn_disposition() -> None:
-    assert _corpus_disposition_overrides() == EXPECTED_ADOPTED_DISPOSITION_OVERRIDES
+def _disposition_overrides(path: Path) -> int | None:
+    """Count of ``exit-turn-disposition-adopted`` diagnostics on *path*'s
+    observed render plan, or ``None`` when it does not render to a route plan."""
+    observed = corpus_observed_render(path)
+    if observed is None:
+        return None
+    plan = observed.route_plan
+    if plan is None:
+        return None
+    return sum(
+        1 for item in plan.diagnostics if item.code == "exit-turn-disposition-adopted"
+    )
+
+
+@corpus_check(_DISPOSITION_OVERRIDE_CORPUS)
+def test_settlement_rarely_overrides_a_fresh_exit_turn_disposition(path: Path) -> None:
+    key = str(path.relative_to(ROOT))
+    expected = EXPECTED_ADOPTED_DISPOSITION_OVERRIDES.get(key)
+    count = _disposition_overrides(path)
+    if count is None:
+        assert expected is None, f"{key} is listed but no longer renders a plan"
+        pytest.skip("no route plan to inspect")
+    assert count == (expected or 0)
+
+
+def test_every_listed_disposition_override_is_a_corpus_map() -> None:
+    corpus = {str(path.relative_to(ROOT)) for path in _DISPOSITION_OVERRIDE_CORPUS}
+    assert set(EXPECTED_ADOPTED_DISPOSITION_OVERRIDES) <= corpus
+    assert all(count > 0 for count in EXPECTED_ADOPTED_DISPOSITION_OVERRIDES.values())
 
 
 def test_a_handover_station_seats_its_two_names_on_adjacent_lanes() -> None:

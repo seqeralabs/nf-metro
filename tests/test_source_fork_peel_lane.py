@@ -22,16 +22,23 @@ from itertools import combinations
 from pathlib import Path
 from typing import NamedTuple
 
+import networkx as nx
 import pytest
-from conftest import render_with_downgrades
+from conftest import render_with_downgrades, route_graph
 from layout_validator import _segments_cross, validate_layout
 from orientation_transform import Orientation, all_orientations, transform_source
 
+from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.geometry import lanes_run_along_y, segment_intersects_bbox
-from nf_metro.layout.ordering import _seat_contender
+from nf_metro.layout.ordering import _claimed_peel_lane, _seat_contender
 from nf_metro.layout.phases._common import _station_marker_bbox
 from nf_metro.layout.routing import compute_station_offsets
-from nf_metro.parser.model import MetroGraph
+from nf_metro.layout.routing.invariants import (
+    BypassClause,
+    check_bypass_is_one_whole_lane_detour,
+)
+from nf_metro.parser import parse_metro_mermaid
+from nf_metro.parser.model import MetroGraph, is_bypass_v
 from nf_metro.render.validate import drawn_segments, parse_route_polylines
 
 TOPOLOGIES = Path(__file__).parent.parent / "examples" / "topologies"
@@ -61,8 +68,8 @@ FIXTURES = {
     "terminal_peel": _fixture("source_vs_terminal_peel_lane.mmd"),
 }
 
-_QC_DECL = "%%metro line: qc | QC | #0570b0\n"
-_REF_DECL = "%%metro line: ref | Reference | #f5c542\n"
+_QC_DECL = "%%metro line: qc | QC\n"
+_REF_DECL = "%%metro line: ref | Reference\n"
 
 
 def _sibling_declared_first(source: str) -> str:
@@ -96,9 +103,6 @@ _KNOWN_DEFECTS = {
     "test_no_guard_downgrade": {
         ("fed_fork_across_sections", o): _CORRIDOR for o in _TB + _BT
     },
-    "test_no_line_crosses_another": {
-        ("fed_fork_across_sections", o): _CORRIDOR for o in _TB
-    },
     "test_contender_shapes_stay_clear": {
         **{
             (f"centered_{order}", o): _CENTRED_TB_ABORT
@@ -107,11 +111,7 @@ _KNOWN_DEFECTS = {
         },
         **{
             (shape, o): _STACKED_FEED
-            for shape in [
-                *(f"flat_frame_{order}" for order in DECLARATION_ORDERS),
-                *_FED_SHAPES,
-                _AUTO_GRID,
-            ]
+            for shape in [*_FED_SHAPES, _AUTO_GRID]
             for o in _TB
         },
         **{
@@ -518,11 +518,38 @@ def test_contender_lines_to_one_join_share_a_row(orientation: Orientation) -> No
         _oriented(_BUNDLE_TO_ONE_JOIN, orientation)
     )
     assert not downgrades, downgrades
-    helpers = [st for sid, st in graph.stations.items() if "_n6_" in sid]
+    helpers = [
+        graph.stations[sid]
+        for sid in {e.target for e in graph.edges if e.line_id in {"l1", "l2"}}
+        if is_bypass_v(sid)
+    ]
     spots = {(round(st.x), round(st.y)) for st in helpers}
     assert 2 * len(spots) == len(helpers), (
         f"'n6' lines split across rows: {sorted(spots)}"
     )
+
+
+@pytest.mark.parametrize("with_sibling", [True, False])
+def test_a_fork_claims_a_peel_lane_only_beside_a_sibling_source(
+    with_sibling: bool,
+) -> None:
+    fixture = FIXTURES["source_fork"]
+    graph = parse_metro_mermaid(fixture.path.read_text())
+    section = nx.DiGraph(
+        (e.source, e.target)
+        for e in graph.edges
+        if graph.stations[e.source].section_id == "analysis"
+        and graph.stations[e.target].section_id == "analysis"
+    )
+    if not with_sibling:
+        section.remove_node(fixture.sibling)
+    line_base = {"main": 0.0, "qc": 1.0, "ref": 2.0}
+
+    lane = _claimed_peel_lane(
+        fixture.peel, 1.0, section, {fixture.fork: 0.0}, graph, line_base
+    )
+
+    assert lane == (1.0 if with_sibling else None)
 
 
 @contextmanager
@@ -646,3 +673,26 @@ def test_contender_edge_shapes_render(shape: str, orientation: Orientation) -> N
     if spec.no_crossings:
         crossings = _ink_crossings(svg)
         assert not crossings, f"lines cross: {crossings}"
+
+
+def test_a_source_seats_off_a_neighbour_forks_peel_lane() -> None:
+    """A source sharing a column with a fork seats clear of the fork's peel lane.
+
+    Seated on the claimed lane, the lines the source and the fork's branch feed
+    run through the markers of stations on the trunk they do not stop at.
+    """
+    path = (
+        Path(__file__).parent
+        / "fixtures"
+        / "regressions"
+        / "source_seat_off_foreign_peel_lane.mmd"
+    )
+    graph = parse_metro_mermaid(path.read_text())
+    compute_layout(graph)
+    routes, offsets = route_graph(graph)
+    strikes = {
+        (v.line_id, v.station_id)
+        for v in check_bypass_is_one_whole_lane_detour(graph, routes, offsets)
+        if v.clause == BypassClause.MARKER_STRIKE
+    }
+    assert not strikes & {("filter", "gather"), ("trim", "fastqc")}, strikes

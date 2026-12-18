@@ -69,7 +69,7 @@ def test_fold_bypass_creep_qc_feed_descends_straight():
         for r in routes
         if r.line_id == "qc"
         and "junction" in r.edge.source
-        and r.edge.target == "report__entry_right_3"
+        and r.edge.target == "report__entry_right"
     )
     pts = feed.points
     descent_x = pts[-2][0]

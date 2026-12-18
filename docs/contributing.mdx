@@ -34,8 +34,11 @@ git clone --single-branch --branch main https://github.com/seqeralabs/nf-metro
 pytest
 
 # Single test file or case
-pytest tests/test_topology_validation.py
+pytest tests/test_parser.py
 pytest tests/test_parser.py::test_parse_title
+
+# Corpus checks run one test per map in test_corpus_sweep.py; focus on a module's
+pytest tests/test_corpus_sweep.py --corpus-check test_topology_validation
 
 # Lint and types (match CI exactly)
 ruff check src/ tests/
@@ -102,7 +105,7 @@ You need no wiring, because the suite picks up every file in the directory autom
 
 1. Write a minimal `.mmd` that exercises the topology.
 2. Save it in `examples/topologies/`.
-3. Run `pytest tests/test_topology_validation.py` to confirm it passes (or fails, if you are pinning a known issue).
+3. Run `pytest tests/test_corpus_sweep.py -k <name>` to run every corpus check on it and confirm it passes (or fails, if you are pinning a known issue).
 
 </Steps>
 
@@ -126,6 +129,9 @@ Pick the mix with `purpose`, or override a single section by setting `mmd`, `com
 | `teach` (default) | open      | hidden    | open |
 | `showcase`        | collapsed | collapsed | open |
 | `reference`       | collapsed | open      | open |
+
+A map with hand edits (a `%%metro edits:` line) shows its rendered map on two tabs, **With hand edits** and **Without edits**, so readers can compare it with the engine's layout.
+`clean`, `debug`, `animate`, the converted formats and the raster formats show the edited map only.
 
 ```mdx title="docs/mypage.mdx"
 {/* map only, no source block */}
@@ -196,7 +202,7 @@ They cannot verify that the result _looks_ right.
 Review layout and rendering changes by eye.
 
 **Via CI (preferred):** push to a PR.
-Once lint and format pass, CI invokes `.github/workflows/pr-renders.yml`, which renders the gallery on both the PR branch and the base, builds a side-by-side before/after for every SVG that changed, and publishes the diff.
+Once lint and format pass, CI invokes `.github/workflows/pr-renders.yml`, which renders every map under `examples/` and `tests/fixtures/` on both the PR branch and the base, builds a side-by-side before/after for every SVG that changed, and publishes the diff.
 The comment on your PR links to it.
 Scroll through and confirm nothing regressed.
 

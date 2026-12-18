@@ -491,3 +491,50 @@ def test_the_animation_does_not_depend_on_the_hash_seed():
         )
         digests.add(out.stdout.strip())
     assert len(digests) == 1
+
+
+_RENAME_FIXTURES = [
+    TOPOLOGIES_DIR / "fan_in_merge.mmd",
+    EXAMPLES_DIR / "genomeassembly.mmd",
+]
+
+
+@pytest.mark.parametrize("path", _RENAME_FIXTURES, ids=_ids(_RENAME_FIXTURES))
+def test_wave_order_does_not_depend_on_synthetic_node_names(path: Path) -> None:
+    """Renaming the engine's hidden nodes leaves every line's waves unchanged."""
+    from dataclasses import replace
+
+    for edges in _line_edges(path).values():
+        hidden = sorted(
+            {n for e in edges for n in (e.source, e.target) if n[:2] == "__"}
+        )
+        alias = {name: f"~{len(hidden) - i:04d}" for i, name in enumerate(hidden)}
+        back = {v: k for k, v in alias.items()}
+        renamed = [
+            replace(
+                e,
+                source=alias.get(e.source, e.source),
+                target=alias.get(e.target, e.target),
+            )
+            for e in edges
+        ]
+        plan, renamed_plan = plan_line_waves(edges), plan_line_waves(renamed)
+        if plan is None:
+            continue
+        assert renamed_plan is not None
+        count = plan.round_waves
+
+        def keys(waves, names=None):
+            names = names or {}
+            return [
+                [
+                    tuple(
+                        (names.get(e.source, e.source), names.get(e.target, e.target))
+                        for e in route
+                    )
+                    for route in wave
+                ]
+                for wave in waves
+            ]
+
+        assert keys(renamed_plan.waves(count), back) == keys(plan.waves(count))

@@ -68,7 +68,7 @@ def test_source_beyond_channel_turns_into_bottom_entry_once(path: Path) -> None:
     routes = [
         route
         for route in route_edges(graph, station_offsets=offsets)
-        if route.edge.target == "z3__entry_bottom_3"
+        if route.edge.target == "z3__entry_bottom"
     ]
     assert {route.line_id for route in routes} == {"m0", "m1", "m2"}
     for route in routes:

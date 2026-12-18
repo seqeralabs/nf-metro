@@ -46,6 +46,7 @@ def test_info_has_all_top_level_keys(fixture: str) -> None:
         "stations",
         "ports",
         "junctions",
+        "hand_edits",
         "section_dag",
         "layout",
     }
@@ -451,3 +452,74 @@ def test_yaml_scalar_escapes_characters_yaml_forbids_or_folds(char: str) -> None
     text = f"a{char}b"
     lines = to_yaml({"key": text})
     assert yaml.safe_load("\n".join(lines)) == {"key": text}
+
+
+def test_info_survives_a_missing_theme_file_and_says_colours_are_unresolved():
+    graph = parse_metro_mermaid(
+        "%%metro theme: nothere.yaml\n"
+        "%%metro line: a | A\n"
+        "%%metro line: b | B | #123456\n"
+        "graph LR\n  n1[N1] -->|a,b| n2[N2]\n"
+    )
+    graph.style = "nothere.yaml"
+    info = build_info(graph)
+    colours = {ln["id"]: ln["color"] for ln in info["lines"]}
+    assert colours == {"a": None, "b": "#123456"}
+    assert any("not resolved from the theme" in w for w in info["warnings"])
+
+
+_THEMED_MAP = (
+    "%%metro theme: seqera\n"
+    "%%metro line: a | A\n"
+    "%%metro line: b | B | #123456\n"
+    "graph LR\n  n1[N1] -->|a,b| n2[N2]\n"
+)
+
+
+def _info_cli(tmp_path: Path, *args: str) -> str:
+    from click.testing import CliRunner
+
+    from nf_metro.cli import cli
+
+    path = tmp_path / "m.mmd"
+    path.write_text(_THEMED_MAP)
+    result = CliRunner().invoke(cli, ["info", str(path), *args])
+    assert result.exit_code == 0, result.output
+    return result.stdout
+
+
+def test_info_json_resolves_uncoloured_lines_from_the_theme(tmp_path: Path) -> None:
+    lines = {ln["id"]: ln for ln in json.loads(_info_cli(tmp_path, "--json"))["lines"]}
+    assert (lines["a"]["color"], lines["a"]["pinned"]) == ("#31C9AC", False)
+    assert lines["a"]["dark_color"] == "#31C9AC"
+    assert (lines["b"]["color"], lines["b"]["pinned"]) == ("#123456", True)
+    assert lines["b"]["dark_color"]
+
+
+def test_info_text_shows_where_each_colour_comes_from(tmp_path: Path) -> None:
+    text = _info_cli(tmp_path)
+    assert "#31C9AC (theme)" in text
+    assert "#123456 (pinned) / #256AAF dark" in text
+    assert "null" not in text.split("sections:")[0].split("lines:")[1]
+
+
+def test_info_text_shows_both_colours_of_a_pinned_pair(tmp_path: Path) -> None:
+    from click.testing import CliRunner
+
+    from nf_metro.cli import cli
+
+    path = tmp_path / "m.mmd"
+    path.write_text(
+        "%%metro line: a | A | #0570b0, #7ab8e6\n%%metro line: b | B\n"
+        "graph LR\n  n1[N1] -->|a,b| n2[N2]\n"
+    )
+    result = CliRunner().invoke(cli, ["info", str(path)])
+    assert result.exit_code == 0, result.output
+    assert "#0570b0 (pinned) / #7ab8e6 dark" in result.stdout
+    assert "#0570b0 (theme) / #0579BF dark" in result.stdout
+    assert (
+        json.loads(CliRunner().invoke(cli, ["info", str(path), "--json"]).stdout)[
+            "lines"
+        ][0]["color"]
+        == "#0570b0"
+    )

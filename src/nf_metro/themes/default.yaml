@@ -26,6 +26,8 @@ light:
   legend_fill: "rgba(255, 255, 255, 0.8)"
   legend_text_color: "#333333"
   marker_stroke: "#333333"
+  line_colors:
+    ["#2db572", "#0570b0", "#f5c542", "#e63946", "#9b59b6", "#ff9800", "#00bcd4", "#795548"]
 
 dark:
   background_fill: "#2b2b2b"
@@ -37,3 +39,5 @@ dark:
   legend_fill: "rgba(0, 0, 0, 0.3)"
   legend_text_color: "#e0e0e0"
   marker_stroke: "#f0f0f0"
+  line_colors:
+    ["#2db572", "#0579BF", "#f5c542", "#e63946", "#9b59b6", "#ff9800", "#00bcd4", "#966959"]

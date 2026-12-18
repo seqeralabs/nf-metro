@@ -10,8 +10,8 @@ Covers:
 
 * Happy-path: every gallery fixture and example routes with zero
   fan-out tail gaps.
-* Targeted: ``variant_calling_tuned`` ``__junction_6`` (the reported
-  defect) joins continuously for both ``main`` and ``qc``.
+* Targeted: ``variant_calling_tuned`` ``__junction_preprocess__exit_right``
+  (the reported defect) joins continuously for both ``main`` and ``qc``.
 * Structural: the handoff join runs within ``_coincide_same_line_tracks``,
   so all same-line track snapping lives in one stage.
 """
@@ -63,19 +63,21 @@ def test_no_fanout_tail_gaps_in_gallery(path: Path) -> None:
     assert not gaps, "\n".join(g.message() for g in gaps)
 
 
-def test_variant_calling_tuned_junction6_joins() -> None:
-    """The reported defect: __junction_6 in variant_calling_tuned, where
+def test_variant_calling_tuned_preprocess_fanout_joins() -> None:
+    """The reported defect: __junction_preprocess__exit_right in
+    variant_calling_tuned, where
     main (green) and qc (blue) fan out together, must hand off
     continuously between the upstream and downstream routes."""
     path = EXAMPLES / "variant_calling_tuned.mmd"
     graph, routes = _route(path)
 
-    # Sanity: __junction_6 is a genuine single-source fan-out junction.
+    # Sanity: __junction_preprocess__exit_right is a genuine single-source
+    # fan-out junction.
     fanouts = fanout_junctions(graph)
-    assert "__junction_6" in fanouts
+    assert "__junction_preprocess__exit_right" in fanouts
 
     gaps = check_fanout_tail_join(routes, graph)
-    j6_gaps = [g for g in gaps if g.junction_id == "__junction_6"]
+    j6_gaps = [g for g in gaps if g.junction_id == "__junction_preprocess__exit_right"]
     assert not j6_gaps, "\n".join(g.message() for g in j6_gaps)
 
 

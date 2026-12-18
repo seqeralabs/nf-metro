@@ -15,7 +15,6 @@ from click.testing import CliRunner
 from nf_metro.api import render_string
 from nf_metro.cli import SNAKEMAKE_QUIPS, cli
 from nf_metro.convert import (
-    LINE_COLORS,
     ExperimentalInputWarning,
     FeedbackEdgesDroppedWarning,
     convert_dag,
@@ -48,7 +47,7 @@ def _edge_lines(mmd: str) -> dict[tuple[str, str], str]:
 
 
 def _declared_lines(mmd: str) -> list[tuple[str, str]]:
-    return re.findall(r"^%%metro line: (\w+) \| ([^|]+?) \|", mmd, flags=re.MULTILINE)
+    return re.findall(r"^%%metro line: (\w+) \| ([^|\n]+?)$", mmd, flags=re.MULTILINE)
 
 
 def _stations(mmd: str) -> list[str]:
@@ -191,15 +190,14 @@ def test_the_trunk_ends_at_the_sink_with_the_most_upstream_rules():
     assert lines[("stats", "multiqc")] == "stats"
 
 
-def test_side_lines_never_reuse_the_trunk_colour():
-    qc = [f"qc_{i}" for i in range(len(LINE_COLORS) + 2)]
+def test_side_lines_are_left_to_the_theme_palette():
+    qc = [f"qc_{i}" for i in range(10)]
     edges = [("align", q) for q in qc] + [(q, "report") for q in qc]
     mmd = _convert(_dot(["align", *qc, "report"], edges))
 
-    colours = re.findall(r"^%%metro line: .* \| (#\w+)$", mmd, flags=re.MULTILINE)
-    assert len(colours) == len(qc)
-    assert colours[0] == LINE_COLORS[0]
-    assert LINE_COLORS[0] not in colours[1:]
+    declarations = re.findall(r"^%%metro line: (.*)$", mmd, flags=re.MULTILINE)
+    assert len(declarations) == len(qc)
+    assert all(d.count("|") == 1 and "#" not in d for d in declarations)
 
 
 def test_a_plan_that_misses_an_edge_is_rejected():

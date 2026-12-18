@@ -5,8 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from nf_metro.options import Placement
 from nf_metro.parser.mermaid import parse_metro_mermaid
-from nf_metro.parser.model import LineSpread
+from nf_metro.parser.model import LineSpread, unique_node_id
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -1155,47 +1156,34 @@ def test_parse_legend_min_height_invalid_ignored():
 
 def test_parse_legend_keyword_defaults():
     graph = parse_metro_mermaid("%%metro legend: br\ngraph LR\n")
-    assert graph.legend_position == "br"
-    assert graph.legend_anchor == "content"
-    assert graph.legend_offset is None
-    assert graph.legend_at is None
+    assert graph.legend_placement == Placement("br")
 
 
 def test_parse_legend_canvas_anchor():
     graph = parse_metro_mermaid("%%metro legend: br | canvas\ngraph LR\n")
-    assert graph.legend_position == "br"
-    assert graph.legend_anchor == "canvas"
+    assert graph.legend_placement == Placement("br", anchor="canvas")
 
 
 def test_parse_legend_offset():
     graph = parse_metro_mermaid("%%metro legend: br | +0,120\ngraph LR\n")
-    assert graph.legend_position == "br"
-    assert graph.legend_offset == (0.0, 120.0)
+    assert graph.legend_placement == Placement("br", offset=(0.0, 120.0))
 
 
 def test_parse_legend_offset_negative():
     graph = parse_metro_mermaid("%%metro legend: tr | -10,-20\ngraph LR\n")
-    assert graph.legend_offset == (-10.0, -20.0)
+    assert graph.legend_placement.offset == (-10.0, -20.0)
 
 
 def test_parse_legend_absolute_coordinates():
     graph = parse_metro_mermaid("%%metro legend: 40,560\ngraph LR\n")
-    assert graph.legend_position == "free"
-    assert graph.legend_at == (40.0, 560.0)
+    assert graph.legend_placement == Placement("free", at=(40.0, 560.0))
 
 
-def test_parse_legend_unknown_keyword_warns_and_ignores():
+@pytest.mark.parametrize("value", ["middle", "br | sideways", "40,560 | canvas"])
+def test_parse_legend_malformed_warns_and_ignores(value):
     with pytest.warns(UserWarning):
-        graph = parse_metro_mermaid("%%metro legend: middle\ngraph LR\n")
-    assert graph.legend_position == "bottom"  # default unchanged
-
-
-def test_parse_legend_unknown_qualifier_warns():
-    with pytest.warns(UserWarning):
-        graph = parse_metro_mermaid("%%metro legend: br | sideways\ngraph LR\n")
-    assert graph.legend_position == "br"
-    assert graph.legend_anchor == "content"
-    assert graph.legend_offset is None
+        graph = parse_metro_mermaid(f"%%metro legend: {value}\ngraph LR\n")
+    assert graph.legend_placement == Placement("bottom")  # default unchanged
 
 
 def test_parse_logo_single_path():
@@ -1669,11 +1657,11 @@ def test_rejected_line_declaration_leaves_its_id_undeclared():
 
 @pytest.mark.parametrize(
     "declaration",
-    ["| One | #ff0000", "l1 | One |", "l1 |  | #ff0000"],
+    ["| One | #ff0000", "l1 |  | #ff0000"],
 )
 def test_line_declaration_with_an_empty_field_is_rejected(declaration):
-    """An id, a name and a colour are all required, so a blank one is dropped
-    whole rather than reaching the SVG as an empty attribute."""
+    """An id and a name are required, so a blank one is dropped whole rather
+    than reaching the SVG as an empty attribute."""
     src = f"%%metro line: {declaration}\ngraph LR\n    a[A] -->|l1| b[B]\n"
     with pytest.warns(UserWarning, match="expected 'id | name | #color'"):
         with pytest.raises(ValueError, match="undeclared metro lines: 'l1'"):
@@ -1706,11 +1694,11 @@ def test_line_spread_with_an_empty_section_list_is_rejected():
     assert graph.line_spread_overrides == {}
 
 
-def test_line_unrecognised_colour_warns_and_keeps_the_value():
+def test_line_unrecognised_colour_warns_and_follows_the_theme():
     src = "%%metro line: l1 | One | notacolour\ngraph LR\n    a[A] -->|l1| b[B]\n"
     with pytest.warns(UserWarning, match="'notacolour' is not a recognised colour"):
         graph = parse_metro_mermaid(src)
-    assert graph.lines["l1"].color == "notacolour"
+    assert graph.lines["l1"].color is None
 
 
 @pytest.mark.parametrize("color", ["#f00", "#ff0000", "#ff000080", "red", "rgb(1,2,3)"])
@@ -1722,9 +1710,7 @@ def test_line_accepted_colour_forms_are_silent(color):
     assert graph.lines["l1"].color == color
 
 
-@pytest.mark.parametrize(
-    "color", ["light-dark(#fff, #000)", "var(--line)", "transparent", "currentColor"]
-)
+@pytest.mark.parametrize("color", ["var(--line)", "transparent", "currentColor"])
 def test_line_unmodelled_colour_forms_are_silent(color):
     src = f"%%metro line: l1 | One | {color}\ngraph LR\n    a[A] -->|l1| b[B]\n"
     with warnings.catch_warnings():
@@ -1778,3 +1764,29 @@ def test_line_declaration_with_a_valid_identifier_id_is_accepted():
     )
     graph = parse_metro_mermaid(src)
     assert "valid_id1" in graph.lines
+
+
+def test_unique_node_id_suffixes_only_a_taken_id():
+    assert unique_node_id("__bypass_a__p", {"x"}) == "__bypass_a__p"
+    assert unique_node_id("__bypass_a__p", {"__bypass_a__p"}) == "__bypass_a__p_2"
+    taken = {"__bypass_a__p", "__bypass_a__p_2"}
+    assert unique_node_id("__bypass_a__p", taken) == "__bypass_a__p_3"
+
+
+def test_a_station_named_like_a_port_keeps_its_name():
+    graph = parse_metro_mermaid(
+        "%%metro line: l1 | L1 | #ff0000\n"
+        "graph LR\n"
+        "    subgraph a [A]\n"
+        "        a__exit_right[Trim]\n"
+        "        x[X]\n"
+        "        a__exit_right -->|l1| x\n"
+        "    end\n"
+        "    subgraph b [B]\n"
+        "        y[Y]\n"
+        "    end\n"
+        "    x -->|l1| y\n"
+    )
+    assert graph.stations["a__exit_right"].label == "Trim"
+    assert "a__exit_right" not in graph.ports
+    assert [p.id for p in graph.ports.values() if not p.is_entry] == ["a__exit_right_2"]

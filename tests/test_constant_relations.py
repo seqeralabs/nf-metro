@@ -21,10 +21,6 @@ def test_same_coord_tolerance_below_offset_step():
     assert c.SAME_COORD_TOLERANCE < c.OFFSET_STEP
 
 
-def test_offset_step_below_bypass_nest_step():
-    assert c.OFFSET_STEP < c.BYPASS_NEST_STEP
-
-
 def test_station_elbow_tolerance_at_least_offset_step():
     assert c.STATION_ELBOW_TOLERANCE >= c.OFFSET_STEP
 
@@ -33,7 +29,7 @@ def test_station_elbow_tolerance_at_least_offset_step():
     "attr, bad_value",
     [
         ("SAME_COORD_TOLERANCE", 5.0),  # exceeds OFFSET_STEP and COORD_TOLERANCE
-        ("OFFSET_STEP", 99.0),  # exceeds BYPASS_NEST_STEP
+        ("OFFSET_STEP", 99.0),  # exceeds STATION_ELBOW_TOLERANCE
         ("STATION_ELBOW_TOLERANCE", 0.0),  # below OFFSET_STEP
     ],
 )

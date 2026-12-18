@@ -161,7 +161,8 @@ def test_inter_row_drop_balanced_between_packed_sections() -> None:
 def test_collector_merge_descent_clears_source_right_edge() -> None:
     """Targeted check for #423.
 
-    The ``__junction_8 -> __merge_*`` MultiQC fan-in descent must sit at
+    The ``__junction_preprocessing__exit_right -> __merge_*`` MultiQC fan-in
+    descent must sit at
     least ``EDGE_TO_BUNDLE_CLEARANCE`` outside preprocessing's right edge.
     """
     graph, routes = _route(STACKED_FIXTURE)
@@ -170,7 +171,7 @@ def test_collector_merge_descent_clears_source_right_edge() -> None:
 
     descents: list[float] = []
     for route in routes:
-        if route.edge.source != "__junction_8":
+        if route.edge.source != "__junction_preprocessing__exit_right":
             continue
         if not route.edge.target.startswith("__merge_"):
             continue
