@@ -9,11 +9,14 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from enum import Enum
 from functools import cached_property
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from nf_metro.options import LogoSite
 from nf_metro.parser.model import LineSpread, MetroGraph
 from nf_metro.text_metrics import MetricsFace
+
+if TYPE_CHECKING:
+    from nf_metro.render.canvas_text import TextBlock
 
 
 @dataclass(frozen=True)
@@ -236,6 +239,7 @@ class RenderPlan:
     # One entry per route, in ``routes`` order; empty unless the map is
     # directional.
     directional_chevrons: tuple[tuple[ChevronVertices, ...], ...] = ()
+    text_blocks: tuple[TextBlock, ...] = ()
     # Width a horizontal legend's rows wrap at; None for a vertical legend.
     legend_wrap: float | None = None
 

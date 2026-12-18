@@ -1361,7 +1361,7 @@ function refreshLineColors() {
       label.className = "swatch";
       const input = document.createElement("input");
       input.type = "color";
-      wireColorInput(input, def.id);
+      wireLineColorInput(input, def.id);
       const span = document.createElement("span");
       span.textContent = def.id;
       label.append(input, span);
@@ -1498,20 +1498,31 @@ function setLineColor(lineId, hex, origin) {
   doRender();
 }
 
-let colorDrags = 0;
+let originSeq = 0;
 
-// A colour picker fires `input` continuously while dragged; the source is
-// rewritten at most every 100 ms. CodeMirror folds consecutive changes whose
-// shared origin starts with "*" into one undo step, so each drag (ended by
-// `change`) undoes at once.
-function wireColorInput(input, lineId) {
-  let origin = `*line-colour-${++colorDrags}`;
-  const apply = throttle(() => setLineColor(lineId, input.value, origin), 100);
+// CodeMirror folds consecutive changes whose shared origin starts with "*"
+// into one undo step.
+function foldingOrigin(tag) {
+  return `*${tag}-${++originSeq}`;
+}
+
+// A colour picker fires `input` continuously while dragged, so the source is
+// rewritten at most every 100 ms: `write(value, origin)` is called as the
+// picker moves, every call of one drag sharing an origin (one undo step), and
+// `done` fires when the drag ends.
+function wireColorInput(input, write, done = () => {}) {
+  let origin = foldingOrigin("colour");
+  const apply = throttle(() => write(input.value, origin), 100);
   input.addEventListener("input", apply);
   input.addEventListener("change", () => {
     apply.flush();
-    origin = `*line-colour-${++colorDrags}`;
+    done();
+    origin = foldingOrigin("colour");
   });
+}
+
+function wireLineColorInput(input, lineId) {
+  wireColorInput(input, (value, origin) => setLineColor(lineId, value, origin));
 }
 
 /* ------------------------------- snippets ------------------------------ */
@@ -1722,7 +1733,7 @@ function existingIds() {
   });
   parseLineDefs().forEach((d) => ids.add(d.id));
   docLines().forEach((line) => {
-    const id = standaloneDeclId(line);
+    const id = standaloneDeclId(line) ?? textIdOf(line);
     if (id) ids.add(id);
   });
   return ids;
@@ -1831,23 +1842,30 @@ function asOneEdit(fn) {
   return (...args) => editor.operation(() => fn(...args));
 }
 
-function replaceLine(n, text) {
+// `origin` groups writes into one CodeMirror undo step ("*" prefix).
+function replaceLine(n, text, origin) {
   editor.replaceRange(
     text,
     { line: n, ch: 0 },
     { line: n, ch: editor.getLine(n).length },
+    origin,
   );
 }
 
-function insertLineAt(n, text) {
-  editor.replaceRange(text + "\n", { line: n, ch: 0 });
+function insertLineAt(n, text, origin) {
+  editor.replaceRange(text + "\n", { line: n, ch: 0 }, undefined, origin);
 }
 
-function removeLines(indices) {
+function removeLines(indices, origin) {
   [...new Set(indices)]
     .sort((a, b) => b - a)
     .forEach((n) =>
-      editor.replaceRange("", { line: n, ch: 0 }, { line: n + 1, ch: 0 }),
+      editor.replaceRange(
+        "",
+        { line: n, ch: 0 },
+        { line: n + 1, ch: 0 },
+        origin,
+      ),
     );
 }
 
@@ -2240,6 +2258,7 @@ function selectorFor(sel) {
 
 function setSelection(sel) {
   selection = sel;
+  selectedText = null;
   highlightSelection();
   renderPropPanel();
   if (sel && sel.kind === "station") jumpToStation(sel.id);
@@ -2247,6 +2266,7 @@ function setSelection(sel) {
 
 function clearSelection() {
   selection = null;
+  selectedText = null;
   pendingSource = null;
   highlightSelection();
   renderPropPanel();
@@ -2255,6 +2275,7 @@ function clearSelection() {
 // Drop a selection whose element no longer exists in the freshly drawn SVG
 // (after a delete, or loading a different map), so the panel never goes stale.
 function reapplySelection() {
+  if (selectedText && !textDef(selectedText)) selectedText = null;
   if (selection) {
     if (selection.kind === "edge") {
       if (findEdgeLineNo(selection.src, selection.tgt, selection.line) < 0)
@@ -2301,6 +2322,7 @@ function jumpToStation(id) {
 
 function setMode(mode) {
   editMode = mode;
+  if (mode !== "select" && mode !== "free-edit") selectedText = null;
   pendingSource = null;
   closeLinePicker();
   document
@@ -2364,6 +2386,11 @@ const MODE_HINTS = {
   "free-edit": "",
 };
 
+const TEXT_HELP = [
+  "Add text, then click the map (or drag to set the wrap width) to place a text box; type into it straight away.",
+  "Drag a text box to move it, its side handles to change the wrap width; double-click or Enter edits its text; Delete removes it. Each change rewrites its %%metro text: line.",
+];
+
 const MODE_HELP = [
   [
     "select",
@@ -2374,6 +2401,7 @@ const MODE_HELP = [
       "Drag a selected section's right or bottom edge to make it span more cells.",
       "Double-click a station label, section name, legend entry or the title to rename it on the map; Enter saves and Escape cancels.",
       "Cmd/Ctrl+Z undoes a source change; Escape clears the selection.",
+      ...TEXT_HELP,
     ],
   ],
   ["add-station", "Add station", ["Click a section to add a station to it."]],
@@ -2397,6 +2425,7 @@ const MODE_HELP = [
       "Double-click drawn text to rename it in the source.",
       "Cmd/Ctrl+Z undoes a hand edit and Cmd/Ctrl+Shift+Z redoes it.",
       "Engine layout (or the E key) flips to the layout without your hand edits and back; the edits are kept.",
+      ...TEXT_HELP,
     ],
   ],
 ];
@@ -2445,6 +2474,18 @@ function hitTest(target) {
 function onPreviewClick(e) {
   if (suppressNextClick) {
     suppressNextClick = false;
+    return;
+  }
+  const svg = previewSvg();
+  if (placingText && svg) {
+    const p = svgPoint(svg, e);
+    applyTextDrop({ add: true, ...placedBox(p, p) });
+    return;
+  }
+  const text = textTarget(e.target);
+  if (text) {
+    selectText(text.id);
+    if (e.detail >= 2 && text.kind === "text") openInlineText(text.id);
     return;
   }
   if (editMode === "free-edit") {
@@ -2633,7 +2674,9 @@ function renderPropPanel() {
   const panel = el("prop-panel");
   const body = el("prop-body");
   const free = editMode === "free-edit";
-  const selected = free ? freeSelected.length > 0 : Boolean(selection);
+  const selected =
+    Boolean(selectedText) ||
+    (free ? freeSelected.length > 0 : Boolean(selection));
   const showMap = !selected && mapSettingsOpen;
   panel.classList.toggle("hidden", !selected && !showMap);
   panel.classList.toggle("map-mode", showMap);
@@ -2645,6 +2688,9 @@ function renderPropPanel() {
   const fresh = document.createElement("div");
   if (showMap) {
     el("prop-kind").textContent = "Map";
+  } else if (selectedText) {
+    el("prop-kind").textContent = "text";
+    renderTextProps(fresh, selectedText);
   } else if (selected && free) {
     el("prop-kind").textContent =
       freeSelected.length > 1 ? "selection" : primarySelection().kind;
@@ -2659,7 +2705,11 @@ function renderPropPanel() {
   }
   // The same selection is patched in place, so a render never takes focus
   // or a half-typed value from the panel; a new selection starts afresh.
-  const key = JSON.stringify([free, showMap, free ? freeSelected : selection]);
+  const key = JSON.stringify([
+    free,
+    showMap,
+    selectedText || (free ? freeSelected : selection),
+  ]);
   if (key === panelKey) patchChildren(body, fresh);
   else body.replaceChildren(...fresh.childNodes);
   panelKey = key;
@@ -2833,7 +2883,7 @@ function renderLineProps(body, id) {
     const color = document.createElement("input");
     color.type = "color";
     color.value = swatchColor(def);
-    wireColorInput(color, def.id);
+    wireLineColorInput(color, def.id);
     const reset = document.createElement("button");
     reset.type = "button";
     reset.textContent = "Use theme colour";
@@ -2973,10 +3023,12 @@ function wireEditTools() {
   el("preview").addEventListener("click", onPreviewClick);
   el("preview").addEventListener("dblclick", onPreviewDblClick);
   wireFreeEdit();
+  wireCanvasText();
   el("prop-close").addEventListener("click", () => {
     const selected =
       editMode === "free-edit" ? freeSelected.length > 0 : Boolean(selection);
-    if (!selected) setMapSettingsOpen(false);
+    if (selectedText) selectText(null);
+    else if (!selected) setMapSettingsOpen(false);
     else if (editMode === "free-edit") setFreeSelection([]);
     else clearSelection();
   });
@@ -3082,7 +3134,7 @@ function openTextEditor({
   fitTextArea(input);
   input.focus();
   input.select();
-  return input;
+  return { input, close };
 }
 
 function onPreviewDblClick(e) {
@@ -3123,7 +3175,11 @@ function onPreviewDblClick(e) {
 // Escape steps back one level: the line picker, then the selection, then the
 // mode.
 function editEscape() {
-  if (linePickerOpen()) {
+  if (placingText) {
+    setPlacingText(false);
+  } else if (selectedText) {
+    selectText(null);
+  } else if (linePickerOpen()) {
     closeLinePicker();
     pendingSource = null;
     highlightSelection();
@@ -3338,11 +3394,16 @@ function sectionBox(id) {
   return { ...sec.bbox, x: sec.bbox.x + shift[0], y: sec.bbox.y + shift[1] };
 }
 
+function pushCapped(stack, entry) {
+  stack.push(entry);
+  if (stack.length > UNDO_LIMIT) stack.shift();
+}
+
+// Undo entries are `{ edits }` (a changeset snapshot) or `{ text }` (one
+// text-box line change).
 function pushUndo(stack, edits) {
   const snapshot = JSON.stringify(edits);
-  if (stack[stack.length - 1] === snapshot) return;
-  stack.push(snapshot);
-  if (stack.length > UNDO_LIMIT) stack.shift();
+  if (stack.at(-1)?.edits !== snapshot) pushCapped(stack, { edits: snapshot });
 }
 
 function setFreeEdits(edits, { record = true } = {}) {
@@ -3358,19 +3419,23 @@ function setFreeEdits(edits, { record = true } = {}) {
   doRender();
 }
 
-function undoFreeEdit() {
-  if (pendingGestures.length || !editUndo.length) return false;
-  pushUndo(editRedo, freeEdits);
-  setFreeEdits(JSON.parse(editUndo.pop()), { record: false });
+// Moves one entry from `from` to `to`: a snapshot restores the changeset, a
+// text entry replays its line (`side` is "before" or "after").
+function stepFreeEdit(from, to, side) {
+  if (pendingGestures.length || !from.length) return false;
+  const entry = from.pop();
+  if (entry.text) {
+    to.push(entry);
+    replayTextChange(entry.text, side);
+    return true;
+  }
+  pushUndo(to, freeEdits);
+  setFreeEdits(JSON.parse(entry.edits), { record: false });
   return true;
 }
 
-function redoFreeEdit() {
-  if (pendingGestures.length || !editRedo.length) return false;
-  pushUndo(editUndo, freeEdits);
-  setFreeEdits(JSON.parse(editRedo.pop()), { record: false });
-  return true;
-}
+const undoFreeEdit = () => stepFreeEdit(editUndo, editRedo, "before");
+const redoFreeEdit = () => stepFreeEdit(editRedo, editUndo, "after");
 
 // Undo follows the mode: hand edits in free edit, the source everywhere else.
 function undoAny() {
@@ -3624,6 +3689,7 @@ function onFreeEditRender(id, res) {
   updateFreeEditStatus();
   drawOverlay();
   if (editMode === "free-edit") renderPropPanel();
+  onTextRender();
 }
 
 function geometryEntry(kind, id, geometry = lastGeometry) {
@@ -4113,11 +4179,13 @@ function drawOverlay() {
   if (!lastGeometry) return;
   const free = editMode === "free-edit";
   if (free && engineView) return;
-  if (!free && !(editMode === "select" && selection)) return;
+  const texts = Object.keys(lastGeometry.texts || {}).length > 0;
+  if (!free && !(editMode === "select" && (selection || texts))) return;
   const g = svgEl("g", { id: "nfm-overlay" }, svg);
   const s = handleSize();
   if (free) drawFreeHandles(g, s);
-  else drawSelectionMarks(g, s, selection);
+  else if (selection) drawSelectionMarks(g, s, selection);
+  drawTextHandles(g, s);
 }
 
 // Select mode marks its selection with the same shapes free edit uses, so a
@@ -4497,8 +4565,20 @@ function resizedLogo(b, edge, dx, dy) {
 function onOverlayPointerDown(e) {
   const svg = previewSvg();
   if (!svg || e.button !== 0) return;
+  if (placingText) {
+    startDrag(e, { kind: "text-place" });
+    return;
+  }
   const handle = e.target.closest("[data-h]");
   if (editMode === "free-edit" && engineView) return;
+  const text = textTarget(e.target);
+  if (text) {
+    // startDrag cancels the pointerdown, so focus would never leave the
+    // editor and it would keep editing the previous box.
+    closeInlineText();
+    startDrag(e, text);
+    return;
+  }
   if (editMode === "free-edit") {
     const section =
       !handle &&
@@ -4635,7 +4715,8 @@ function onOverlayPointerUp(e) {
   }
   const result = dragResult(drag, p);
   if (!result) return;
-  if (result.grid) applyGridDrop(result.grid);
+  if (result.text) applyTextDrop(result.text);
+  else if (result.grid) applyGridDrop(result.grid);
   else sendGesture(result.gestures);
 }
 
@@ -4725,6 +4806,7 @@ function boxEdges(b) {
 function dragResult(drag, p) {
   const geo = lastGeometry;
   if (!geo) return null;
+  if (drag.kind.startsWith("text")) return textDragResult(drag, p);
   const rawDx = p.x - drag.start.x;
   const rawDy = p.y - drag.start.y;
   const free = drag.free;
@@ -5301,6 +5383,7 @@ function clickTarget(target) {
 
 function setFreeSelection(selected) {
   freeSelected = selected;
+  selectedText = null;
   drawOverlay();
   renderPropPanel();
 }
@@ -5793,9 +5876,14 @@ function numberInputs(values, onCommit) {
     input.type = "number";
     input.step = "1";
     input.value = String(v);
-    input.addEventListener("change", () =>
-      onCommit(inputs.map((i) => Number(i.value))),
-    );
+    // The panel is patched in place across renders, so the value to return to
+    // is the one the field showed when editing began.
+    let shown = input.value;
+    input.addEventListener("focus", () => (shown = input.value));
+    input.addEventListener("change", () => {
+      if (input.value.trim() === "") input.value = shown;
+      else onCommit(inputs.map((i) => Number(i.value)));
+    });
     wrap.append(input);
     return input;
   });
@@ -6330,6 +6418,580 @@ function wireFreeEdit() {
   el("btn-show-source").addEventListener("click", () => setSourceHidden(false));
   document.addEventListener("keydown", onFreeEditKey);
   updateFreeEditStatus();
+}
+
+/* ----------------------------- canvas text ----------------------------- */
+
+// Free text boxes are `%%metro text:` lines. The line is their only record,
+// so moving, resizing, typing and styling all rewrite it, in either mode.
+const TEXT_LINE_RE =
+  /^\s*%%metro\s+text:\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?(?=\s|\|)([^|]*)\|(.*)$/;
+// The renderer's limits (parser/model.py): beyond them it clamps or ignores.
+const TEXT_MAX_COORD = 20000;
+const TEXT_MAX_SIZE = 500;
+const TEXT_ALIGNS = ["left", "center", "right"];
+const TEXT_DEFAULT_WIDTH = 160;
+const TEXT_MIN_WIDTH = 20;
+
+let selectedText = null;
+let placingText = false;
+let textSession = null;
+let inlineText = null;
+let inlineTextPending = null;
+
+// Whitespace-separated options; a space inside parentheses or after a comma
+// stays within the option, as in the Python parser.
+function splitTextOptions(text) {
+  const options = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of text.replace(/,\s+/g, ",")) {
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    if (/\s/.test(ch) && depth <= 0) {
+      if (current) options.push(current);
+      current = "";
+    } else current += ch;
+  }
+  if (current) options.push(current);
+  return options;
+}
+
+function textIdOf(line) {
+  return TEXT_LINE_RE.exec(line)?.[1];
+}
+
+function parseTextLine(line) {
+  const m = line.match(TEXT_LINE_RE);
+  if (!m) return null;
+  const def = {
+    id: m[1],
+    x: Number(m[2]),
+    y: Number(m[3]),
+    w: m[4] ? Number(m[4]) : null,
+    size: null,
+    bold: false,
+    italic: false,
+    align: "left",
+    color: null,
+    dark: null,
+    extra: [],
+    text: m[6].trim().replace(/\\n/g, "\n"),
+  };
+  for (const option of splitTextOptions(m[5])) {
+    const at = option.indexOf("=");
+    const key = (at < 0 ? option : option.slice(0, at)).toLowerCase();
+    const value = at < 0 ? "" : option.slice(at + 1);
+    if ((key === "bold" || key === "italic") && !value) def[key] = true;
+    else if (
+      key === "size" &&
+      Number(value) > 0 &&
+      Number(value) <= TEXT_MAX_SIZE
+    )
+      def.size = Number(value);
+    else if (key === "align" && TEXT_ALIGNS.includes(value.toLowerCase()))
+      def.align = value.toLowerCase();
+    else if (key === "color" && value) {
+      [def.color, def.dark = null] = splitColorField(value);
+    } else if (!["size", "align", "color"].includes(key))
+      def.extra.push(option);
+  }
+  return def;
+}
+
+function formatTextLine(def) {
+  const num = (v) => String(round2(v));
+  const clamp = (v) => Math.min(Math.max(0, v), TEXT_MAX_COORD);
+  const where = [def.x, def.y, ...(def.w ? [def.w] : [])]
+    .map((v) => num(clamp(v)))
+    .join(",");
+  const options = [
+    def.size ? `size=${num(def.size)}` : "",
+    def.bold ? "bold" : "",
+    def.italic ? "italic" : "",
+    def.align !== "left" ? `align=${def.align}` : "",
+    def.color ? `color=${def.color}${def.dark ? "," + def.dark : ""}` : "",
+    ...def.extra,
+  ].filter(Boolean);
+  const text = def.text.replace(/\r?\n/g, "\\n");
+  return `%%metro text: ${def.id} | ${[where, ...options].join(" ")} | ${text}`;
+}
+
+function textLineNo(id, lines = docLines()) {
+  return lines.findLastIndex((line) => textIdOf(line) === id);
+}
+
+function textDef(id) {
+  const line = lineOf(id);
+  return line == null ? null : parseTextLine(line);
+}
+
+// Rewrites (or with `text` null removes) the text box's line; a new box goes
+// after the directives at the top, before the graph.
+function writeTextLine(id, text, origin) {
+  const lines = docLines();
+  const n = textLineNo(id, lines);
+  if (n >= 0 && text === null) removeLines([n], origin);
+  else if (n >= 0) replaceLine(n, text, origin);
+  else if (text !== null) {
+    const graph = lines.findIndex((l) => /^\s*(graph|flowchart)\b/.test(l));
+    const head = graph < 0 ? lines.length : graph;
+    let at = 0;
+    for (let i = 0; i < head; i++)
+      if (/^\s*%%metro\b/.test(lines[i])) at = i + 1;
+    insertLineAt(at, text, origin);
+  }
+}
+
+// One undoable change to a text box, however many writes it takes (a typing
+// burst, a colour drag): CodeMirror folds writes with one "*" origin into one
+// step, and free edit records one entry on its own undo stack.
+function beginTextChange(id) {
+  if (textSession?.id !== id) {
+    endTextChange();
+    textSession = {
+      id,
+      before: lineOf(id),
+      origin: foldingOrigin("text"),
+    };
+  }
+  return textSession;
+}
+
+function endTextChange() {
+  const session = textSession;
+  textSession = null;
+  if (!session || editMode !== "free-edit") return;
+  const after = lineOf(session.id);
+  if (after === session.before) return;
+  pushCapped(editUndo, {
+    text: { id: session.id, before: session.before, after },
+  });
+  editRedo = [];
+  updateFreeEditStatus();
+}
+
+function lineOf(id) {
+  const n = textLineNo(id);
+  return n < 0 ? null : editor.getLine(n);
+}
+
+// Undoes (`side` "before") or redoes ("after") a free-edit text entry.
+function replayTextChange(change, side) {
+  // Skipped unless the line still matches the entry: the source was edited
+  // since.
+  const expected = change[side === "before" ? "after" : "before"];
+  if (lineOf(change.id) === expected)
+    writeTextLine(change.id, change[side], foldingOrigin("text-replay"));
+  else toast("That text box changed in the source, so this step was skipped.");
+  doRender();
+  updateFreeEditStatus();
+}
+
+function updateText(id, patch, { ongoing = false } = {}) {
+  const def = textDef(id);
+  if (!def) return;
+  const line = formatTextLine({ ...def, ...patch });
+  if (line === lineOf(id)) return;
+  const session = beginTextChange(id);
+  writeTextLine(id, line, session.origin);
+  if (!ongoing) endTextChange();
+  doRender();
+}
+
+function addText(x, y, w) {
+  const id = uniqueId("text");
+  const session = beginTextChange(id);
+  writeTextLine(
+    id,
+    formatTextLine({ id, x, y, w, align: "left", extra: [], text: "Text" }),
+    session.origin,
+  );
+  endTextChange();
+  setPlacingText(false);
+  doRender();
+  selectText(id);
+  inlineTextPending = id;
+}
+
+function deleteText(id) {
+  closeInlineText();
+  const session = beginTextChange(id);
+  writeTextLine(id, null, session.origin);
+  endTextChange();
+  selectText(null);
+  doRender();
+}
+
+// The text box a pointer event landed on: its drawn glyphs, its outline once
+// selected, or one of its resize handles. Unselected outlines pass clicks
+// through to what lies beneath.
+function textTarget(target) {
+  if (editMode !== "select" && editMode !== "free-edit") return null;
+  if (editMode === "free-edit" && engineView) return null;
+  const handle = target.closest('[data-h="text"], [data-h="text-resize"]');
+  if (handle)
+    return {
+      kind: handle.dataset.h,
+      id: handle.dataset.id,
+      edge: handle.dataset.edge,
+    };
+  const drawn = target.closest("[data-text-id]");
+  return drawn ? { kind: "text", id: drawn.dataset.textId } : null;
+}
+
+function selectText(id) {
+  selectedText = id;
+  if (id) {
+    selection = null;
+    freeSelected = [];
+    pendingSource = null;
+  }
+  highlightSelection();
+  renderPropPanel();
+}
+
+function setPlacingText(on) {
+  placingText = on;
+  el("btn-add-text").setAttribute("aria-pressed", String(on));
+  el("preview").classList.toggle("placing-text", on);
+  setEditHint(
+    on ? "Click the map to place a text box, or drag to set its width." : "",
+  );
+}
+
+function textBox(id) {
+  return lastGeometry?.texts?.[id] || null;
+}
+
+// The new box a drag (or a click, with the default width) places.
+function placedBox(start, p) {
+  const w = Math.abs(p.x - start.x);
+  const dragged = w >= TEXT_MIN_WIDTH;
+  return {
+    x: Math.max(0, Math.round(dragged ? Math.min(start.x, p.x) : start.x)),
+    y: Math.max(0, Math.round(start.y)),
+    w: Math.round(dragged ? w : TEXT_DEFAULT_WIDTH),
+  };
+}
+
+// What a text drag ends in, as the drag code's result: the box to write
+// (`text`) and its ghost.
+function textDragResult(drag, p) {
+  const dx = p.x - drag.start.x;
+  const dy = p.y - drag.start.y;
+  if (drag.kind === "text-place") {
+    const box = placedBox(drag.start, p);
+    return { text: { add: true, ...box }, boxes: [{ ...box, h: 20 }] };
+  }
+  const b = textBox(drag.id);
+  if (!b) return null;
+  if (drag.kind === "text") {
+    const x = Math.max(0, Math.round(b.x + dx));
+    const y = Math.max(0, Math.round(b.y + dy));
+    return { text: { id: drag.id, x, y }, boxes: [{ ...b, x, y }] };
+  }
+  let w = Math.round(
+    Math.max(TEXT_MIN_WIDTH, drag.edge === "w" ? b.w - dx : b.w + dx),
+  );
+  if (drag.edge === "w") w = Math.min(w, Math.round(b.x + b.w));
+  const x = drag.edge === "w" ? Math.round(b.x + b.w - w) : b.x;
+  return { text: { id: drag.id, x, w }, boxes: [{ ...b, x, w }] };
+}
+
+function applyTextDrop(result) {
+  if (result.add) addText(result.x, result.y, result.w);
+  else {
+    const { id, ...patch } = result;
+    updateText(id, patch);
+    selectText(id);
+  }
+}
+
+function drawTextHandles(g, s) {
+  Object.entries(lastGeometry.texts || {}).forEach(([id, b]) => {
+    const selected = selectedText === id;
+    svgEl(
+      "rect",
+      {
+        x: b.x,
+        y: b.y,
+        width: b.w,
+        height: b.h,
+        class: "nfm-h nfm-h-text" + (selected ? " nfm-h-selected" : ""),
+        "data-h": "text",
+        "data-id": id,
+      },
+      g,
+    );
+    if (!selected) return;
+    ["w", "e"].forEach((edge) =>
+      squareHandle(g, edge === "w" ? b.x : b.x + b.w, b.y + b.h / 2, s, {
+        class: "nfm-h nfm-h-resize",
+        "data-h": "text-resize",
+        "data-edge": edge,
+        "data-id": id,
+      }),
+    );
+  });
+  if (inlineText) {
+    previewSvg()
+      ?.querySelector(`[data-text-id="${cssEsc(inlineText.id)}"]`)
+      ?.setAttribute("visibility", "hidden");
+  }
+}
+
+// Pushes typed text into the source, one undo step per burst. `commit` ends
+// the burst; a box left empty is removed. Edits apply as they are typed, so
+// closing the editor, Escape included, keeps what was typed and undo reverts it.
+function textPusher(id) {
+  const push = debounce(
+    (text) => updateText(id, { text }, { ongoing: true }),
+    300,
+  );
+  const commit = () => {
+    push.flush();
+    if (textDef(id)?.text === "") deleteText(id);
+    else endTextChange();
+  };
+  return { push, commit };
+}
+
+function openInlineText(id) {
+  closeInlineText();
+  const svg = previewSvg();
+  const box = textBox(id);
+  const def = textDef(id);
+  const ctm = svg?.getScreenCTM();
+  if (!box || !def || !ctm) return;
+  selectText(id);
+  const shell = el("drop-target").getBoundingClientRect();
+  const at = new DOMPoint(box.x, box.y).matrixTransform(ctm);
+  const drawn = svg.querySelector(`[data-text-id="${cssEsc(id)}"]`);
+  const style = drawn ? getComputedStyle(drawn) : null;
+  const { push, commit } = textPusher(id);
+  const { input, close } = openTextEditor({
+    className: "nfm-inline-text",
+    host: el("drop-target"),
+    value: def.text,
+    style: {
+      left: `${at.x - shell.left}px`,
+      top: `${at.y - shell.top}px`,
+      width: `${Math.max(box.w, 60) * ctm.a + 4}px`,
+      fontSize: `${box.size * ctm.a}px`,
+      fontFamily: drawn?.getAttribute("font-family") || "inherit",
+      fontWeight: def.bold ? "bold" : "normal",
+      fontStyle: def.italic ? "italic" : "normal",
+      textAlign: def.align,
+      color: style?.fill || "inherit",
+    },
+    commitsOn: (k) => k.key === "Enter" && (k.metaKey || k.ctrlKey),
+    onInput: push,
+    onClose: () => {
+      inlineText = null;
+      commit();
+      previewSvg()
+        ?.querySelector(`[data-text-id="${cssEsc(id)}"]`)
+        ?.removeAttribute("visibility");
+    },
+  });
+  input.wrap = def.w ? "soft" : "off";
+  input.setAttribute("aria-label", "Text");
+  fitTextArea(input);
+  inlineText = { id, close };
+  drawOverlay();
+}
+
+function closeInlineText() {
+  inlineText?.close(true);
+}
+
+// Opens the editor on a box just placed, once a render has drawn it.
+function onTextRender() {
+  if (inlineTextPending && textBox(inlineTextPending)) {
+    const id = inlineTextPending;
+    inlineTextPending = null;
+    openInlineText(id);
+  }
+}
+
+function hexOf(color) {
+  if (!color) return null;
+  const hex6 = expandHex(color);
+  if (hex6) return hex6.toLowerCase();
+  const probe = document.createElement("span");
+  probe.style.color = color;
+  document.body.append(probe);
+  const resolved = rgbToHex(getComputedStyle(probe).color);
+  probe.remove();
+  return resolved;
+}
+
+function textColorControl(id, def, side) {
+  const input = document.createElement("input");
+  input.type = "color";
+  const drawn = previewSvg()?.querySelector(`[data-text-id="${cssEsc(id)}"]`);
+  const shown = side === "dark" ? def.dark || def.color : def.color;
+  input.value =
+    hexOf(shown) ||
+    (drawn && rgbToHex(getComputedStyle(drawn).fill)) ||
+    "#888888";
+  input.title = side === "dark" ? "Colour in dark mode" : "Colour";
+  if (side === "dark" && !def.color) {
+    input.disabled = true;
+    input.title = "Set a colour first; dark mode follows it until you pick one";
+  }
+  input.setAttribute("aria-label", input.title);
+  wireColorInput(
+    input,
+    (value) => {
+      const now = textDef(id);
+      if (!now) return;
+      const patch =
+        side === "dark"
+          ? { color: now.color || value, dark: value }
+          : { color: value };
+      updateText(id, patch, { ongoing: true });
+    },
+    endTextChange,
+  );
+  return input;
+}
+
+function numberField(value, placeholder, onCommit) {
+  const input = numControl(value ?? "");
+  input.placeholder = placeholder;
+  input.addEventListener("change", () =>
+    onCommit(input.value.trim() === "" ? null : Number(input.value)),
+  );
+  return input;
+}
+
+function renderTextProps(body, id) {
+  const def = textDef(id);
+  if (!def) return;
+  body.append(idRow("id: " + id));
+
+  const area = document.createElement("textarea");
+  area.className = "prop-text";
+  area.rows = 3;
+  area.value = def.text;
+  const { push, commit } = textPusher(id);
+  area.addEventListener("input", () => push(area.value));
+  area.addEventListener("blur", commit);
+  body.append(propRow("Text", area));
+
+  const box = textBox(id);
+  const size = numberField(def.size, box ? String(box.size) : "", (v) =>
+    updateText(id, { size: v > 0 ? Math.min(v, TEXT_MAX_SIZE) : null }),
+  );
+  size.min = "1";
+  size.max = String(TEXT_MAX_SIZE);
+  const width = numberField(def.w, "no wrap", (v) =>
+    updateText(id, { w: v > 0 ? v : null }),
+  );
+  width.min = "0";
+  const sizes = document.createElement("div");
+  sizes.className = "prop-grid";
+  sizes.append(size, width);
+  body.append(propRow("Font size, wrap width", sizes));
+
+  const styles = document.createElement("div");
+  styles.className = "prop-grid prop-text-styles";
+  [
+    ["bold", "B", "Bold"],
+    ["italic", "I", "Italic"],
+  ].forEach(([key, text, title]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `prop-toggle prop-${key}`;
+    button.textContent = text;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.setAttribute("aria-pressed", String(def[key]));
+    button.addEventListener("click", () =>
+      updateText(id, { [key]: !textDef(id)?.[key] }),
+    );
+    styles.append(button);
+  });
+  const align = document.createElement("select");
+  align.title = "Alignment";
+  align.setAttribute("aria-label", "Alignment");
+  TEXT_ALIGNS.forEach((value) => {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = value;
+    opt.selected = def.align === value;
+    align.append(opt);
+  });
+  align.addEventListener("change", () =>
+    updateText(id, { align: align.value }),
+  );
+  styles.append(align);
+  body.append(propRow("Style", styles));
+
+  const colors = document.createElement("div");
+  colors.className = "prop-grid prop-text-colors";
+  colors.append(
+    textColorControl(id, def, "light"),
+    textColorControl(id, def, "dark"),
+  );
+  const reset = document.createElement("button");
+  reset.type = "button";
+  reset.textContent = "Theme colour";
+  reset.hidden = !def.color;
+  reset.addEventListener("click", () =>
+    updateText(id, { color: null, dark: null }),
+  );
+  colors.append(reset);
+  body.append(propRow("Colour (light, dark)", colors));
+
+  body.append(
+    propRow(
+      "Position x, y",
+      numberInputs([def.x, def.y], ([x, y]) => updateText(id, { x, y })),
+    ),
+  );
+
+  body.append(deleteControl("Delete text", () => deleteText(id)));
+}
+
+function onTextKey(e) {
+  if (!selectedText || isTypingTarget(e.target)) return;
+  if (e.target.closest("button, [role='button']")) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "Delete" || e.key === "Backspace") {
+    e.preventDefault();
+    deleteText(selectedText);
+    return;
+  }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    openInlineText(selectedText);
+    return;
+  }
+  const dir = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+  }[e.key];
+  const def = dir && textDef(selectedText);
+  if (!def) return;
+  e.preventDefault();
+  const step = e.shiftKey ? 10 : 1;
+  updateText(selectedText, {
+    x: def.x + dir[0] * step,
+    y: def.y + dir[1] * step,
+  });
+}
+
+function wireCanvasText() {
+  el("btn-add-text").addEventListener("click", () =>
+    setPlacingText(!placingText),
+  );
+  el("preview").addEventListener("scroll", closeInlineText);
+  document.addEventListener("keydown", onTextKey);
 }
 
 /* -------------------------------- export ------------------------------- */

@@ -16,6 +16,10 @@ It is stored in two ways, one for each job:
 - **In the map file**, to reproduce the user's map: one `%%metro edits:` line that every render applies (see [Edits in the map file](#edits-in-the-map-file)).
 - **In an edits file** (`.edits.json`), to show the engine's developers what the user wanted.
 
+Text boxes are not hand edits.
+They are authored content with no engine position to differ from, so moving, resizing or restyling one in either mode rewrites its `%%metro text:` line.
+In Free edit those changes still take their turn on the hand edits' undo stack.
+
 ## How edits apply
 
 Edits override the finished `RenderPlan`.

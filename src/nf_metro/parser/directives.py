@@ -12,7 +12,7 @@ import difflib
 import re
 import warnings
 from collections.abc import Callable, Collection, Iterator
-from typing import Literal
+from typing import Literal, cast
 
 from nf_metro.options import (
     INVALID,
@@ -36,9 +36,13 @@ from nf_metro.parser.model import (
     MARKER_FILL_OPEN,
     MARKER_FILL_SOLID,
     MARKER_SHAPE_CIRCLE,
+    TEXT_ALIGNS,
+    TEXT_MAX_COORD,
+    TEXT_MAX_SIZE,
     VALID_ICON_TYPES,
     VALID_LINE_STYLES,
     VALID_MARKER_SHAPES,
+    CanvasText,
     Interchange,
     LineSpread,
     MarkerLegendEntry,
@@ -47,6 +51,7 @@ from nf_metro.parser.model import (
     MetroLine,
     PortSide,
     StationGroup,
+    TextAlign,
 )
 
 
@@ -371,8 +376,10 @@ def _unreadable_hint(text: str) -> str:
     return f"is not a recognised colour; expected {_LINE_FIELD_EXPECTED}"
 
 
-def _parse_line_color(line_id: str, text: str) -> tuple[str | None, str | None] | None:
-    """The ``(light, dark)`` a ``%%metro line:`` colour field pins.
+def _parse_line_color(
+    line_id: str, text: str, key: str = "line"
+) -> tuple[str | None, str | None] | None:
+    """The ``(light, dark)`` a ``%%metro line:`` (or *key*) colour field pins.
 
     An empty field leaves the line to its theme: ``(None, None)``. One colour
     is the light value, its dark value derived from it at render time
@@ -385,23 +392,21 @@ def _parse_line_color(line_id: str, text: str) -> tuple[str | None, str | None] 
     pair = _split_color_pair(alias.group(1) if alias else text)
     if alias and len(pair) != 2:
         _warn_directive(
-            "line",
+            key,
             f"{line_id!r} colour {text!r} is not 'light-dark(light, dark)'; "
             "using the theme colour",
         )
         return None
     if len(pair) > 2 or not all(pair) or any(_LIGHT_DARK.match(c) for c in pair):
         _warn_directive(
-            "line",
+            key,
             f"{line_id!r} colour {text!r} is not a colour or a 'light, dark' "
             "pair; using the theme colour",
         )
         return None
     unreadable = [c for c in pair if not _is_color(c)]
     for color in unreadable:
-        _warn_directive(
-            "line", f"{line_id!r} field {color!r} {_unreadable_hint(color)}"
-        )
+        _warn_directive(key, f"{line_id!r} field {color!r} {_unreadable_hint(color)}")
     if unreadable:
         return None
     return pair[0], pair[1] if len(pair) == 2 else None
@@ -639,6 +644,80 @@ def _parse_group_directive(value: str, graph: MetroGraph) -> None:
     )
 
 
+_TEXT_WHERE = re.compile(
+    r"(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?(?=\s|$)"
+)
+
+
+def _parse_text_directive(value: str, graph: MetroGraph) -> None:
+    """Parse ``%%metro text: id | x,y[,width] [option...] | text``.
+
+    The text is everything after the second ``|``, so it may hold pipes; a
+    ``\\n`` breaks the line. Options: ``size=<px>``, ``bold``, ``italic``,
+    ``align=left|center|right`` and ``color=<colour>[,<dark colour>]``. A
+    re-declared id replaces the earlier box. Negative coordinates clamp to 0:
+    the canvas grows right and down only. Coordinates and widths clamp to
+    ``TEXT_MAX_COORD``; a ``size`` above ``TEXT_MAX_SIZE`` is ignored.
+    """
+    parts = [part.strip() for part in value.split("|", 2)]
+    expected = "'id | x,y[,width] [options] | text'"
+    where = _TEXT_WHERE.match(parts[1]) if len(parts) == 3 else None
+    if where is None or not re.fullmatch(_IDENTIFIER_CHARSET, parts[0]):
+        _warn_malformed("text", value, expected)
+        return
+    text_id = parts[0]
+    width = min(float(where.group(3)), TEXT_MAX_COORD) if where.group(3) else None
+    box = CanvasText(
+        id=text_id,
+        text=_normalize_multiline_text(parts[2]),
+        x=min(max(0.0, float(where.group(1))), TEXT_MAX_COORD),
+        y=min(max(0.0, float(where.group(2))), TEXT_MAX_COORD),
+        width=width if width else None,
+    )
+    for option in _split_text_options(parts[1][where.end() :]):
+        key, _, raw = option.partition("=")
+        key = key.lower()
+        if key in ("bold", "italic") and not raw:
+            setattr(box, key, True)
+        elif key == "size" and (size := _positive(raw, TEXT_MAX_SIZE)) is not None:
+            box.font_size = size
+        elif key == "align" and raw.lower() in TEXT_ALIGNS:
+            box.align = cast(TextAlign, raw.lower())
+        elif key == "color" and raw:
+            pair = _parse_line_color(text_id, raw, key="text")
+            if pair is not None:
+                box.color, box.dark_color = pair
+        else:
+            _warn_directive("text", f"{text_id!r}: ignoring option {option!r}")
+    graph.texts = [t for t in graph.texts if t.id != text_id] + [box]
+
+
+def _split_text_options(text: str) -> list[str]:
+    """Split *text* on whitespace outside parentheses, so ``rgb(1, 2, 3)`` and
+    ``color=#f00, #0af`` each stay one option."""
+    options: list[str] = []
+    depth = 0
+    current = ""
+    for ch in re.sub(r",\s+", ",", text):
+        depth += (ch == "(") - (ch == ")")
+        if ch.isspace() and depth <= 0:
+            if current:
+                options.append(current)
+            current = ""
+        else:
+            current += ch
+    return [*options, current] if current else options
+
+
+def _positive(raw: str, maximum: float) -> float | None:
+    """*raw* as a number in ``(0, maximum]``, or ``None``."""
+    try:
+        number = float(raw)
+    except ValueError:
+        return None
+    return number if 0 < number <= maximum else None
+
+
 def _parse_interchange_directive(value: str, graph: MetroGraph) -> None:
     """Parse %%metro interchange: node_id | rail-1 lines | rail-2 lines [| ...].
 
@@ -824,6 +903,7 @@ _GLOBAL_DIRECTIVE_HANDLERS.update(
         "legend_combo": _parse_legend_combo_directive,
         "legend": apply_legend_directive,
         "group": _parse_group_directive,
+        "text": _parse_text_directive,
         "interchange": _parse_interchange_directive,
         "marker_legend": _parse_marker_legend_directive,
         "marker": _parse_marker_directive,
