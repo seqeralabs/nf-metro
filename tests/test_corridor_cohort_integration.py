@@ -149,7 +149,6 @@ def _render(relative_path: str):
             (
                 SettlementStage.DISCOVERY,
                 SettlementStage.GENERAL_SETTLEMENT,
-                SettlementStage.GENERAL_SETTLEMENT,
                 SettlementStage.COHORT_FINAL,
                 SettlementStage.VALIDATION,
             ),

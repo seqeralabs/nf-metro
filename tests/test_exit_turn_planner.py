@@ -103,8 +103,15 @@ def _observe(path: Path, stale: Mapping[tuple[str, str], float] | None = None):
     return graph, offsets, observation
 
 
-def _build_execution(path: Path, *, offset_step: float | None = None):
+def _build_execution(
+    path: Path,
+    *,
+    offset_step: float | None = None,
+    after_layout: Callable[[], None] | None = None,
+):
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    if after_layout is not None:
+        after_layout()
     offsets = compute_station_offsets(graph, offset_step=offset_step)
     original_offsets = dict(offsets)
     ctx = _build_routing_context(
@@ -1613,13 +1620,13 @@ def test_straight_upward_exit_owns_no_false_turn_resources() -> None:
 def test_one_unsupported_member_keeps_the_whole_group_on_legacy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        exit_turns,
-        "PLANNED_EXIT_FAMILIES",
-        exit_turns.PLANNED_EXIT_FAMILIES - {RouteFamilyId.MERGE_BRANCH},
-    )
     _graph, _offsets, _original_offsets, execution = _build_execution(
-        TOPOLOGIES / "exit_run_three_drop_columns.mmd"
+        TOPOLOGIES / "exit_run_three_drop_columns.mmd",
+        after_layout=lambda: monkeypatch.setattr(
+            exit_turns,
+            "PLANNED_EXIT_FAMILIES",
+            exit_turns.PLANNED_EXIT_FAMILIES - {RouteFamilyId.MERGE_BRANCH},
+        ),
     )
     plan = next(
         item for item in execution.plans if item.source_id == "__junction_c__exit_right"
@@ -2128,8 +2135,8 @@ def test_declined_planned_emitter_names_the_system_and_connectors(
             return None
         return real_route(edge, src, tgt, i, n, ctx)
 
-    monkeypatch.setattr(inter_handlers, "_route_l_shape", decline)
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    monkeypatch.setattr(inter_handlers, "_route_l_shape", decline)
     offsets = compute_station_offsets(graph)
 
     with pytest.raises(ExitTurnInvariantError) as error:

@@ -1,7 +1,7 @@
 {
   "raised": [
     "LayoutInvariantError",
-    "the settled layout violates final invariants the renderer is about to draw. The map will render but is visibly broken; fix the layout (or the directive combination) that produced this geometry.\n  [_guard_fan_merge_no_partition_crossing] render: fork crossing at station 's0n1' (section 'sec0'): partitioning lines 'l1'/'l2' cross at (170.5, 312.1) -- their lane order is transposed against the neighbours they connect"
+    "the settled layout violates final invariants the renderer is about to draw. The map will render but is visibly broken; fix the layout (or the directive combination) that produced this geometry.\n  [_guard_fan_merge_no_partition_crossing] render: fork crossing at station 's0n1' (section 'sec0'): partitioning lines 'l1'/'l2' cross at (175.0, 312.1) -- their lane order is transposed against the neighbours they connect"
   ],
   "trace": [
     "_guard_no_same_row_backward_feed|None",

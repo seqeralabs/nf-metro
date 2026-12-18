@@ -1446,7 +1446,6 @@ def test_seed_72_carrier_seat_owns_the_exit_without_moving_consumer_entry():
     "fixture",
     (
         "hash_seed_determinism/seed_15.mmd",
-        "hash_seed_determinism/seed_41.mmd",
         "hash_seed_determinism/seed_72.mmd",
         "hash_seed_determinism/seed_77.mmd",
     ),

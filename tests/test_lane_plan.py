@@ -34,6 +34,7 @@ from itertools import combinations
 from pathlib import Path
 
 import pytest
+from conftest import PROBE_LAYOUT_ABORTS
 from corpus_sweep import corpus_check, per_map_cache
 from test_u_turn_corridors import PARTNERED
 
@@ -2848,8 +2849,11 @@ RECORD_EXTRAS: dict[Callable[[Path], None], list[Path]] = {
 
 # Per map whose layout aborts, its exception type and message start.
 LAYOUT_ABORTS: dict[str, Abort] = {
-    _rel(p): (ValueError, "This looks like raw Nextflow DAG output")
-    for p in sorted((FIXTURES / "nextflow").glob("*.mmd"))
+    **{
+        _rel(p): (ValueError, "This looks like raw Nextflow DAG output")
+        for p in sorted((FIXTURES / "nextflow").glob("*.mmd"))
+    },
+    **PROBE_LAYOUT_ABORTS,
 }
 
 

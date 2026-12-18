@@ -14,6 +14,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+from conftest import PROBE_LAYOUT_ABORTS, layout_at_probe
 
 import nf_metro.api as api
 from nf_metro.layout import engine as engine_module
@@ -288,6 +289,11 @@ WITNESSES = ROOT / "tests" / "data" / "rail_witnesses"
 
 def _witness(name: str, **opts: object) -> MetroGraph:
     path = WITNESSES / name
+    rel = path.relative_to(ROOT).as_posix()
+    if rel in PROBE_LAYOUT_ABORTS:
+        return layout_at_probe(
+            path.read_text(), PROBE_LAYOUT_ABORTS[rel], layout_options=opts or None
+        )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return api.prepare_graph(path.read_text(), layout_options=opts or None)

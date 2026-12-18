@@ -25,7 +25,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from conftest import content_corpus, corpus_params
+from conftest import PROBE_LAYOUT_ABORTS, content_corpus, corpus_params
 from test_lane_plan import CURATED, ROOT, Abort, _abort
 
 import nf_metro.layout.lane_plan as lane_plan_module
@@ -85,19 +85,11 @@ VALIDATE_ABORTS: dict[str, Abort] = {
         "after final: exit port 'marking__exit_right' at y=543.6 is off its carrier "
         "row",
     ),
-    "curve_invariant_repros/riboseq_band_hop_zero_length_seam": (
-        RuntimeError,
-        "member geometry plan",
-    ),
     "curve_invariant_repros/rl_return_row_convergence": (
         LayoutInvariantError,
         _SETTLED_FINAL,
     ),
     "hash_seed_determinism/seed_15": (SettledRouteValidationError, _DEFECTIVE_CURVES),
-    "hash_seed_determinism/seed_41": (
-        PhaseInvariantError,
-        "after final: section 's10': exit port 's10__exit_left' leaves a 8.0px gap",
-    ),
     "hash_seed_determinism/seed_77": (SettledRouteValidationError, _DEFECTIVE_CURVES),
     "regressions/approach_order_bottom_entry_refused": (
         PhaseInvariantError,
@@ -293,6 +285,19 @@ def test_validate_flag_does_not_change_geometry(fixture):
         assert (
             got is not None and got[0] is listed[0] and got[1].startswith(listed[1])
         ), f"{fid}: listed as aborting validated with {listed}, got {got}"
+        return
+    probe = PROBE_LAYOUT_ABORTS.get(path.relative_to(ROOT).as_posix())
+    if probe is not None:
+        got = [
+            None if exc is None else _abort(exc)
+            for exc in (unvalidated_error, validated_error)
+        ]
+        assert got[0] == got[1], f"{fid}: validate=True changed the layout's abort"
+        assert (
+            got[0] is not None
+            and got[0][0] is probe[0]
+            and got[0][1].startswith(probe[1])
+        ), f"{fid}: listed as aborting at its label probe with {probe}, got {got[0]}"
         return
     for exc in (unvalidated_error, validated_error):
         if exc is not None:

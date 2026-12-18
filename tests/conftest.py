@@ -157,6 +157,72 @@ KNOWN_FINAL_GUARD_ABORTS: dict[str, str] = {
 }
 
 
+def _probe_layout_aborts() -> dict[str, tuple[type[BaseException], str]]:
+    from nf_metro.layout.fan_plans import FanRouteInvariantError
+    from nf_metro.layout.routing.convergences import ConvergenceInvariantError
+    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
+
+    return {
+        "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd": (
+            RuntimeError,
+            "member geometry plan route-member-geometry|",
+        ),
+        "tests/fixtures/hash_seed_determinism/seed_41.mmd": (
+            ConvergenceInvariantError,
+            "convergence system route-system|",
+        ),
+        "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
+            ExitTurnInvariantError,
+            "exit-turn plan exit-turn-plan|",
+        ),
+        "tests/data/hash_seed_determinism/fan_boundary_drift_report.mmd": (
+            FanRouteInvariantError,
+            "planned fan fan-plan|",
+        ),
+        "tests/data/rail_witnesses/rail_exit_feeds_fold_entry.mmd": (
+            ExitTurnInvariantError,
+            "exit-turn plan exit-turn-plan|",
+        ),
+        "tests/data/rail_witnesses/rail_section_on_fold_column.mmd": (
+            ExitTurnInvariantError,
+            "exit-turn plan exit-turn-plan|",
+        ),
+    }
+
+
+# Maps whose routing aborts at their laid-out geometry: the layout's label probe
+# routes that geometry and raises the render's abort, by type and message start.
+PROBE_LAYOUT_ABORTS = _probe_layout_aborts()
+
+
+def layout_at_probe(
+    text: str, abort: tuple[type[BaseException], str], **prepare_kwargs: Any
+) -> MetroGraph:
+    """The layout a map reaches when its label probe raises *abort*, for a
+    placement property of a map whose routing aborts."""
+    import copy
+    import re
+
+    from nf_metro.api import prepare_graph
+    from nf_metro.layout import engine
+
+    seen: list[MetroGraph] = []
+    real = engine._residual_label_overlaps
+
+    def probe(graph: MetroGraph) -> Any:
+        seen.append(copy.deepcopy(graph))
+        return real(graph)
+
+    with (
+        warnings.catch_warnings(),
+        mock.patch.object(engine, "_residual_label_overlaps", probe),
+        pytest.raises(abort[0], match=re.escape(abort[1])),
+    ):
+        warnings.simplefilter("ignore")
+        prepare_graph(text, **prepare_kwargs)
+    return seen[-1]
+
+
 def _lane_reach_abort(*, raised: bool = True) -> pytest.MarkDecorator:
     from nf_metro.layout.phases.guards import PhaseInvariantError
 
