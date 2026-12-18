@@ -241,6 +241,7 @@ RENDER_MODULES = frozenset(
         "animate.py",
         "animation_waves.py",
         "bridges.py",
+        "canvas_text.py",
         "constants.py",
         "driver.py",
         "font_embed.py",
