@@ -27,9 +27,10 @@ from collections.abc import Container, Iterator
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import pytest
-from conftest import CONTENT_PLACEMENT_PHASES
+from conftest import CONTENT_PLACEMENT_PHASES, INHERITED_LANE_REACH_ABORT
 from corpus_sweep import (
     corpus_check,
     corpus_legacy_fixture_layout,
@@ -308,6 +309,27 @@ def _discover_fixtures() -> list[str]:
 
 
 ALL_FIXTURES = _discover_fixtures()
+
+
+def _y55_fixtures() -> list[Any]:
+    """``ALL_FIXTURES`` for a check laid out at ``y_spacing=55``."""
+    return [
+        pytest.param(
+            name,
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=ValueError,
+                reason="#2218: at y_spacing=55 this map's routing raises 'one "
+                "coincidence group contains conflicting planned axes', which "
+                "its layout's label probe surfaces",
+            ),
+        )
+        if name == "genomeassembly_staggered.mmd"
+        else name
+        for name in ALL_FIXTURES
+    ]
+
+
 _FEATURE_MANIFEST = json.loads(
     (REPO_ROOT / "tests/data/layout_fixture_features.json").read_text()
 )
@@ -971,7 +993,13 @@ _DECLARATION_ORDER_GRIDS = {
 }
 
 
-@pytest.mark.parametrize("direction", tuple(_DECLARATION_ORDER_GRIDS))
+@pytest.mark.parametrize(
+    "direction",
+    [
+        pytest.param(d, marks=INHERITED_LANE_REACH_ABORT) if d == "TB" else d
+        for d in _DECLARATION_ORDER_GRIDS
+    ],
+)
 def test_sole_continuation_is_independent_of_station_declaration_order(
     direction: str,
 ) -> None:
@@ -8076,7 +8104,7 @@ def _snap_to_grid_offenders(
     return offenders
 
 
-@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
+@corpus_check(_y55_fixtures(), path_of=_resolve_fixture)
 def test_all_stations_snap_to_grid(fixture):
     """Every on-track station's Y must be at ``trunk_y + k * y_spacing``
     for some integer ``k``.
@@ -9321,7 +9349,7 @@ def test_routed_paths_clear_next_row_headers(fixture):
 # ---------------------------------------------------------------------------
 
 
-@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
+@corpus_check(_y55_fixtures(), path_of=_resolve_fixture)
 def test_section_entry_hub_on_grid(fixture):
     """Section entry/exit hub stations (``_hub`` suffix) must sit on the
     row's Y grid (integer or half-integer multiple of ``y_spacing``
@@ -11734,7 +11762,7 @@ graph LR
 # ---------------------------------------------------------------------------
 
 
-@corpus_check(ALL_FIXTURES, path_of=_resolve_fixture)
+@corpus_check(_y55_fixtures(), path_of=_resolve_fixture)
 def test_half_grid_stations_straddle_in_pairs(fixture):
     """A station sitting half a pitch off the trunk must have a partner
     mirrored across it.

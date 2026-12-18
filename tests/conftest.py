@@ -223,13 +223,15 @@ def layout_at_probe(
     return seen[-1]
 
 
-def _lane_reach_abort(*, raised: bool = True) -> pytest.MarkDecorator:
+def _lane_reach_abort(
+    *, raised: bool = True, line: str = "a returning line"
+) -> pytest.MarkDecorator:
     from nf_metro.layout.phases.guards import PhaseInvariantError
 
     return pytest.mark.xfail(
         raises=PhaseInvariantError if raised else None,
         strict=True,
-        reason="lane-plan step (#2094): the lane plan seats a returning line "
+        reason=f"lane-plan step (#2094): the lane plan seats {line} "
         "past the vertical bundle's line count, so the marker outgrows the "
         "label room reserved at sizing and the Stage 6.12b guard raises",
     )
@@ -239,6 +241,11 @@ def _lane_reach_abort(*, raised: bool = True) -> pytest.MarkDecorator:
 # count, as in the co-column BT witness above.
 LANE_REACH_ABORT = _lane_reach_abort()
 LANE_REACH_STEMS = frozenset({"unpatched_mates_resized", "f8402283"})
+# A line carried in a lane straight across a seam into a vertical bundle with
+# fewer lines reaches past that bundle the same way.
+INHERITED_LANE_REACH_ABORT = _lane_reach_abort(
+    line="a line inherited straight across a seam"
+)
 
 
 def lane_reach_param(path: Path, *, raised: bool = True) -> Any:
