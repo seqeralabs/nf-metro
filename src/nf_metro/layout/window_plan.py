@@ -48,7 +48,6 @@ from nf_metro.layout.pass_metrics import (
     graph_radius_context,
 )
 from nf_metro.layout.phases.ports import (
-    _EDGE_EPS,
     _box_edges,
     _set_box_edge,
     carry_ports_with_section_edges,
@@ -117,10 +116,10 @@ def place_window_stations(graph: MetroGraph, decided: LanePlan | None) -> None:
             if graph.line_spread is LineSpread.RAILS
             else _centre_stations(graph, labelled)
         )
-        reach = _record_label_offsets(graph, labelled)
+        spans = _record_label_offsets(graph, labelled)
     graph._diagonal_windows = windows
     graph._co_row_groups = co_row
-    _grow_to_label_extent(graph, reach)
+    _grow_boxes_to_label_spans(graph, spans)
     if decided is not None:
         with reading_decided_lane_plan(graph, decided):
             _record_label_extents(graph)
@@ -312,20 +311,18 @@ def _labelled_stations(graph: MetroGraph) -> list[tuple[Section, Station]]:
 def _record_label_offsets(
     graph: MetroGraph, labelled: list[tuple[Section, Station]]
 ) -> LabelReach:
-    """Record each held label's x offset from its station; return its reach.
-
-    The reach is how far the label, with its box margin, extends behind and
-    ahead of the station's x.
-    """
+    """Record each held label's x offset from its station; return the x span
+    each label covers with its box margin."""
     offsets = compute_station_offsets(graph)
     label_x = route_free_label_xs(graph, offsets, _icon_label_obstacles(graph, offsets))
     graph.label_offsets = {}
-    reach = {}
+    spans = {}
     for _, st in labelled:
         lx, text = label_x.get(st.id, (st.x, st.label))
         graph.label_offsets[st.id] = lx - st.x
-        reach[st.id] = _reach(text, lx - st.x)
-    return reach
+        behind, ahead = _reach(text, lx - st.x)
+        spans[st.id] = (st.x - behind, st.x + ahead)
+    return spans
 
 
 def _record_label_extents(graph: MetroGraph) -> None:
@@ -361,35 +358,34 @@ def grow_boxes_to_recorded_labels(graph: MetroGraph) -> None:
     vertical-flow box holds its labels' x from Stage 1.1, so one that would
     grow past the fine tolerance raises instead.
     """
+    spans = {
+        sid: (
+            graph.stations[sid].x + extent[0] - LABEL_BBOX_MARGIN,
+            graph.stations[sid].x + extent[2] + LABEL_BBOX_MARGIN,
+        )
+        for sid, extent in graph.label_extents.items()
+    }
     for section in graph.sections.values():
-        reach = {
-            sid: (
-                graph.stations[sid].x + extent[0] - LABEL_BBOX_MARGIN,
-                graph.stations[sid].x + extent[2] + LABEL_BBOX_MARGIN,
-            )
-            for sid in section.station_ids
-            if (extent := graph.label_extents.get(sid)) is not None
-        }
-        if not reach or section.bbox_w <= 0:
+        if section.bbox_w <= 0 or not lanes_run_along_x(section.direction or "LR"):
             continue
-        lo = min(x0 for x0, _ in reach.values())
-        hi = max(x1 for _, x1 in reach.values())
-        if lanes_run_along_x(section.direction or "LR"):
-            low, high = section_bbox_span(section, "x")
-            overflow, sid = max(
-                (max(low - x0, x1 - high), sid) for sid, (x0, x1) in reach.items()
-            )
-            if overflow > COORD_TOLERANCE_FINE:
-                from nf_metro.layout.phases.guards import PhaseInvariantError
+        low, high = section_bbox_span(section, "x")
+        overflow, sid = max(
+            (
+                (max(low - spans[sid][0], spans[sid][1] - high), sid)
+                for sid in section.station_ids
+                if sid in spans
+            ),
+            default=(0.0, ""),
+        )
+        if overflow > COORD_TOLERANCE_FINE:
+            from nf_metro.layout.phases.guards import PhaseInvariantError
 
-                raise PhaseInvariantError(
-                    f"Stage 6.12b: the label of {sid!r} overflows vertical-flow "
-                    f"box {section.id!r} by {overflow:.2f}px along x; Stage 1.1 "
-                    "reserves a vertical box's label room"
-                )
-        before = {section.id: _box_edges(section)}
-        grow_box_to_extent(section, lo, hi)
-        carry_ports_with_section_edges(graph, before)
+            raise PhaseInvariantError(
+                f"Stage 6.12b: the label of {sid!r} overflows vertical-flow "
+                f"box {section.id!r} by {overflow:.2f}px along x; Stage 1.1 "
+                "reserves a vertical box's label room"
+            )
+    _grow_boxes_to_label_spans(graph, spans)
 
 
 def half_reach(text: str) -> float:
@@ -424,19 +420,17 @@ def grow_box_to_extent(section: Section, lo: float, hi: float) -> None:
         _set_box_edge(section, 2, hi)
 
 
-def _grow_to_label_extent(
-    graph: MetroGraph, reach: Mapping[str, tuple[float, float]]
+def _grow_boxes_to_label_spans(
+    graph: MetroGraph, spans: Mapping[str, tuple[float, float]]
 ) -> None:
-    """Grow each box's x edges to its labels' reach; the edge ports ride them."""
+    """Grow each box's x edges to cover its stations' label *spans* (low and
+    high x, box margin included); the edge ports ride them."""
     for sec in graph.sections.values():
-        members = [sid for sid in sec.station_ids if sid in reach]
-        if not members:
+        members = [spans[sid] for sid in sec.station_ids if sid in spans]
+        if not members or sec.bbox_w <= 0:
             continue
-        lo = min(graph.stations[sid].x - reach[sid][0] for sid in members)
-        hi = max(graph.stations[sid].x + reach[sid][1] for sid in members)
-        edge_lo, edge_hi = section_bbox_span(sec, "x")
-        if lo >= edge_lo - _EDGE_EPS and hi <= edge_hi + _EDGE_EPS:
-            continue
+        lo = min(x0 for x0, _ in members)
+        hi = max(x1 for _, x1 in members)
         before = {sec.id: _box_edges(sec)}
         grow_box_to_extent(sec, lo, hi)
         carry_ports_with_section_edges(graph, before)
