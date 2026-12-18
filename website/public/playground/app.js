@@ -1677,20 +1677,31 @@ function standaloneDeclId(line) {
   return line.match(BARE_DECL_RE)?.[1] ?? null;
 }
 
-// The two node parts of an edge line the parser accepts: exactly one arrow
-// outside any label's brackets. Chains and `-.->` lines are dropped by the
-// parser, so they declare nothing.
+const ARROW_IN_SHAPE = new RegExp(EDGE_TOKEN.source);
+const EDGE_ENDPOINT_RE = new RegExp(
+  "^\\s*[A-Za-z_][A-Za-z0-9_]*\\s*(?:" + SHAPE.replace(/\*/g, "+") + ")?\\s*$",
+);
+
+// The two endpoints of an edge line the parser accepts: exactly one arrow
+// outside any label, each side a bare id with an optional non-empty shape
+// that holds no arrow. Anything else (chains, `-.->`, trailing text, invalid
+// ids) is dropped by the parser and declares nothing.
 function edgeSegments(line) {
-  const masked = line.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, (m) =>
-    "x".repeat(m.length),
+  const masked = line.replace(
+    /\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|\n]*\|/g,
+    (m) => "x".repeat(m.length),
   );
   const arrows = [...masked.matchAll(new RegExp(EDGE_TOKEN.source, "g"))];
   if (arrows.length !== 1) return [];
   const [arrow] = arrows;
-  return [
+  const parts = [
     line.slice(0, arrow.index),
-    line.slice(arrow.index + arrow[0].length),
+    line.slice(arrow.index + arrow[0].length).replace(/^\s*\|[^|\n]*\|/, ""),
   ];
+  const whole = parts.every(
+    (p) => EDGE_ENDPOINT_RE.test(p) && !ARROW_IN_SHAPE.test(p),
+  );
+  return whole ? parts : [];
 }
 
 // Every declaration of station `id`, in source order: a line of its own, or

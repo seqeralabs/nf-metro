@@ -3020,6 +3020,7 @@ test("an on-map rename in free edit undoes and redoes, unless the source changed
   await page.locator(".inline-text-edit").fill("Renamed");
   await page.keyboard.press("Enter");
   await expect.poll(getValue).toContain("n1[Renamed]");
+  await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(getValue).toContain("n1[N1]");
   await page.keyboard.press("ControlOrMeta+Shift+z");
@@ -3041,7 +3042,7 @@ test("lines the parser drops declare nothing; the palette shows an inline label"
     (m) => window.__nfMetro.setValue(m),
     FREE_MAP.replace(
       "    n1 -->|a,b| n2\n",
-      "    n1 -->|a,b| n2\n    n1 -->|a| n3[Dropped] -->|a| n2\n",
+      "    n1 -->|a,b| n2\n    n1 -->|a| n3[Dropped] -->|a| n2\n    n1-1 -->|a| n2[Dropped]\n    n1 -.->|a| n2[Dropped]\n",
     ).replace("    n4[N4]\n", "    n4[N4]\n    n3 -->|a| n4[Late]\n"),
   );
   await renderIdle();
@@ -3054,5 +3055,10 @@ test("lines the parser drops declare nothing; the palette shows an inline label"
     .locator('#preview text.nf-metro-station-label[data-station-id="n3"]')
     .dblclick();
   await expect(page.locator(".inline-text-edit")).toHaveValue("N3");
+  await page.keyboard.press("Escape");
+  await page
+    .locator('#preview text.nf-metro-station-label[data-station-id="n2"]')
+    .dblclick();
+  await expect(page.locator(".inline-text-edit")).toHaveValue("N2");
   await page.keyboard.press("Escape");
 });
