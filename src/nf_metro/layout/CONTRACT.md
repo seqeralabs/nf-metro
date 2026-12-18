@@ -1869,7 +1869,12 @@ through the record's draw accessors (`planned_offsets` in
   `_align_same_line_channels` seats a member on the claim of the carrier it
   extends, keyed by route system and gap, while
   `_allocate_bundle_around_claims` translates a whole bundle clear of the claims
-  it does not share, so neither can undo the other.
+  it does not share, so neither can undo the other. Where the allocator's
+  bundle runs beside a stroke of its own line that is not its carrier (a
+  different source's run of the same line in the corridor), drawing rule 6
+  orders its seats: a column that lands every such member on that stroke comes
+  before a nearer one, so a line does not take a second lane by accident of the
+  gap's width.
 - **Precondition**: The semantic scaffold, exit-turn and fan decisions,
   station offsets, layout coordinates, and any realised reservation bands for
   this routing pass are settled. No production member has been emitted.
