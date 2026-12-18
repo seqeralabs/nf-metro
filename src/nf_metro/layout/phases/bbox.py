@@ -14,6 +14,8 @@ from nf_metro.layout.bypass_requests import (
 )
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
+    COORD_TOLERANCE_FINE,
+    LABEL_BBOX_MARGIN,
     MIN_BUNDLE_EDGE_CLEARANCE,
     MIN_STRAIGHT_PORT,
     SAME_COORD_TOLERANCE,
@@ -26,7 +28,7 @@ from nf_metro.layout.geometry import (
     sections_share_a_column,
     shift_section,
 )
-from nf_metro.layout.labels import label_text_width
+from nf_metro.layout.labels import label_text_width, rail_label_reaches
 from nf_metro.layout.pass_metrics import (
     active_curve_radius,
     active_metrics,
@@ -50,6 +52,7 @@ from nf_metro.layout.phases._common import (
     grow_section_bbox_max_edge,
     grow_section_bbox_min_edge,
     grow_section_bbox_to_anchor,
+    move_section_bbox_max_edge,
     move_section_bbox_min_edge,
     port_bundle_edge_reach,
     port_edge_inset,
@@ -609,6 +612,24 @@ def _unseated_loop_extents(
     return extents
 
 
+def recorded_label_edge(
+    graph: MetroGraph, section: Section, *, top: bool
+) -> float | None:
+    """The top (or bottom) edge *section*'s labels need, with their box margin,
+    from the Stage 6.12 record (``graph.label_extents``); ``None`` before the
+    record or for a section with no label."""
+    edges = [
+        graph.stations[sid].y + (extent[1] if top else extent[3])
+        for sid in section.station_ids
+        if (extent := graph.label_extents.get(sid)) is not None
+    ]
+    if not edges:
+        return None
+    if top:
+        return min(edges) - LABEL_BBOX_MARGIN
+    return max(edges) + LABEL_BBOX_MARGIN
+
+
 def _predict_section_content_bottom(
     graph: MetroGraph,
     section: Section,
@@ -651,11 +672,15 @@ def _predict_section_content_bottom(
     # anchor the bottom.  :func:`_guard_rail_above_label_band` covers the upward
     # footprint of these stations.
     rail_above_ids: set[str] = set()
+    rail_reach: dict[str, float] = {}
     if label_angle:
         # Function-local: a module-level import would close a layout import cycle.
         from nf_metro.layout.rail_mode import rail_above_label_ids
 
         rail_above_ids = rail_above_label_ids(graph, section)
+        if graph.is_rail_section(section.id):
+            with graph_layout_context(graph):
+                rail_reach = rail_label_reaches(graph, section)
     if offsets is None:
         from nf_metro.layout.routing import compute_station_offsets
 
@@ -678,9 +703,10 @@ def _predict_section_content_bottom(
                 ),
                 _terminus_y_overhang(graph.stations[sid], section_dir, graph)[1]
                 + (section_y_padding if is_horizontal else 0.0),
-                angled_label_reach(
-                    graph.stations[sid],
-                    0.0 if sid in rail_above_ids else label_angle,
+                0.0
+                if sid in rail_above_ids
+                else rail_reach.get(
+                    sid, angled_label_reach(graph.stations[sid], label_angle)
                 ),
             )
             for sid in _content_station_ids(graph, section)
@@ -715,6 +741,9 @@ def _predict_section_content_bottom(
         content_bot = max(content_bot, max(bypass_max_ys) + v_curve_clearance)
     if port_max_ys:
         content_bot = max(content_bot, max(port_max_ys))
+    label_bot = recorded_label_edge(graph, section, top=False)
+    if label_bot is not None:
+        content_bot = max(content_bot, label_bot)
     return content_bot
 
 
@@ -814,6 +843,24 @@ def _shrink_bboxes_to_content_bottom(
             _pull_section_ports_to_edge(
                 graph, section, PortSide.BOTTOM, section.bbox_y + section.bbox_h
             )
+    _contain_recorded_labels(graph, top=False)
+
+
+def _contain_recorded_labels(graph: MetroGraph, *, top: bool) -> None:
+    """Move each box's top (or bottom) edge out to its recorded labels.
+
+    Labels are held to their box at the fine tolerance, every box a rail panel
+    included; the edge's ports move with it.
+    """
+    for section in graph.sections.values():
+        low, high = section_bbox_span(section, "y")
+        edge = recorded_label_edge(graph, section, top=top)
+        if high <= low or edge is None:
+            continue
+        if top and edge < low - COORD_TOLERANCE_FINE:
+            move_section_bbox_min_edge(graph, section, "y", edge)
+        elif not top and edge > high + COORD_TOLERANCE_FINE:
+            move_section_bbox_max_edge(graph, section, "y", edge)
 
 
 def _section_fit_top(
@@ -964,6 +1011,9 @@ def _section_content_hug_top(
         target = min(target, min(bypass_min_ys) - v_curve_clearance)
     if port_min_ys:
         target = min(target, min(port_min_ys))
+    label_top = recorded_label_edge(graph, section, top=True)
+    if label_top is not None:
+        target = min(target, label_top)
     return target
 
 
@@ -1322,6 +1372,7 @@ def _fit_bboxes_to_content_top(
             and _section_band_is_empty(graph, section)
         ):
             move_section_bbox_min_edge(graph, section, "y", hug)
+    _contain_recorded_labels(graph, top=True)
 
 
 def refit_tops_after_entry_resnap(

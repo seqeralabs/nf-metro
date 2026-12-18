@@ -1314,6 +1314,7 @@ def _layout_once(
     start_layout(graph)
     graph._diagonal_windows = None
     graph._co_row_groups = None
+    graph.label_extents = {}
     withdraw_bypass_requests(graph)
     _install_fan_plans(graph, x_spacing, y_spacing)
     if not graph.sections:
@@ -1895,7 +1896,10 @@ def _place_pass_c_content(
         seam_order_breaches,
     )
     from nf_metro.layout.section_placement import reenforce_column_gaps
-    from nf_metro.layout.window_plan import place_window_stations
+    from nf_metro.layout.window_plan import (
+        grow_boxes_to_recorded_labels,
+        place_window_stations,
+    )
 
     # ---- Stage 5 - Pass C: Junctions & off-track lift ------------------
     # From Stage 5.1 every stage close derives the junctions from the ports
@@ -2084,6 +2088,7 @@ def _place_pass_c_content(
     # 5.3.  Runs once every X-axis box mover has settled (Stage 1.1 sizing, the
     # Stage 3.3 runway grow, the Stage 6.12a perp inset), so the levelled edge
     # is not re-broken by a later widen.
+    grow_boxes_to_recorded_labels(graph)
     _level_column_anchor_edges(graph)
     _snap(graph, "6.12b")
 

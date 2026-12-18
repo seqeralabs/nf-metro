@@ -930,6 +930,13 @@ class MetroGraph:
     # its station, decided with the station's x; the render places the label
     # there.
     label_offsets: dict[str, float] = field(default_factory=dict, repr=False)
+    # Stage 6.12 window plan: each station label's box ``(x0, y0, x1, y1)`` as
+    # one label pass at the decided lanes places it, relative to its station;
+    # the Stage 6.13 and 6.15a content owners keep it inside its box.  Empty
+    # until the plan runs in the current layout pass.
+    label_extents: dict[str, tuple[float, float, float, float]] = field(
+        default_factory=dict, repr=False
+    )
     # The Stage 4.8 seat's hand-off to Stage 6.4, port ids only: "hold" is the
     # divergence-restore group's ports (the only LR/RL ports Stage 6.4 may
     # write) and "refs" maps each seated snap group (its sorted section ids) to

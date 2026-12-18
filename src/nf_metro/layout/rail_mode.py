@@ -45,6 +45,7 @@ from dataclasses import dataclass, field, replace
 
 from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
+    LABEL_BBOX_MARGIN,
     OFFTRACK_TERMINUS_NUB_CLEARANCE,
     RAIL_ABOVE_LABEL_TOP_PAD,
     SECTION_HEADER_PROTRUSION,
@@ -54,7 +55,7 @@ from nf_metro.layout.constants import (
     Y_OFFSET,
     graph_offset_step,
 )
-from nf_metro.layout.geometry import shift_section_rails
+from nf_metro.layout.geometry import section_bbox_span, shift_section_rails
 from nf_metro.layout.pass_metrics import (
     active_metrics,
     inter_row_edge_clearance,
@@ -303,7 +304,8 @@ def _fit_box_to_label_extent(
 ) -> None:
     """Widen the rail panel's box to the centred labels of the stations it lays.
 
-    Angled labels are left out: their box growth is decided elsewhere.
+    Angled labels are left out: the lay fits its box to them
+    (:func:`_fit_box_to_tilted_labels`).
     """
     from nf_metro.layout.window_plan import grow_box_to_extent, half_reach
 
@@ -598,34 +600,29 @@ def _layout_section_rails(
         need = terminus_icon_flow_reach(st) + ICON_BBOX_MARGIN
         head_icon_extra = max(head_icon_extra, need - section_x_padding)
     head_icon_extra = max(0.0, head_icon_extra)
-    if first_column_x is not None:
-        x_offset = first_column_x - section_x_padding - head_icon_extra
 
-    def _col_x(col: float) -> float:
-        x = x_offset + section_x_padding + head_icon_extra + col * x_spacing
-        if col >= 1:
-            x += head_extra
-        if col == max_col:
-            x += tail_extra
-        return x
+    # An off-track input parks above the rails half a column before its
+    # consumer's, so the router draws a short, clean S-curve down into the
+    # rail rather than a long diagonal traverse from the section head.
+    consumer_col = {
+        sid: min(
+            (cols[e.target] for e in graph.edges_from(sid) if e.target in cols),
+            default=max_col + 1,
+        )
+        for sid in real_ids
+        if graph.stations[sid].off_track
+    }
+    station_col: dict[str, float] = {
+        sid: max(0.0, consumer_col[sid] - 0.5) if sid in consumer_col else cols[sid]
+        for sid in real_ids
+    }
 
     for sid in real_ids:
         src = graph.stations[sid]
         st = placed[sid]
 
         if src.off_track:
-            # Park above the rails just to the left of the consumer column, so
-            # the router draws a short, clean S-curve down into the rail rather
-            # than a long diagonal traverse from the section head.  The consumer's
-            # column determines the X; the off-track input sits half a column
-            # before it.
-            consumer_col = min(
-                (cols[e.target] for e in graph.edges_from(sid) if e.target in cols),
-                default=max_col + 1,
-            )
-            feed_col = max(0.0, consumer_col - 0.5)
-            st.layer = consumer_col
-            st.x = _col_x(feed_col)
+            st.layer = consumer_col[sid]
             st.y = off_track_y + (
                 OFFTRACK_TERMINUS_NUB_CLEARANCE if src.is_captioned_terminus else 0.0
             )
@@ -635,10 +632,7 @@ def _layout_section_rails(
             st.rail_bottom_y = None
             continue
 
-        col = cols[sid]
-        st.layer = col
-        st.x = _col_x(col)
-
+        st.layer = cols[sid]
         st_lines = graph.station_lines_ordered(sid)
         ys = [per_line_y[lid] for lid in st_lines if lid in per_line_y]
         if not ys:
@@ -685,6 +679,51 @@ def _layout_section_rails(
                 st.rail_top_y = None
                 st.rail_bottom_y = None
 
+    # A tilted label above the rails reads up and back from its station; the
+    # box opens head room for the one reaching furthest back, as it does for a
+    # head terminus's icons, before any column takes its x.
+    head_label_extra = 0.0
+    if graph.label_angle:
+        from nf_metro.layout.labels import rail_tilted_label_boxes
+
+        label_boxes = rail_tilted_label_boxes(graph, section, placed, per_line_y)
+        head_label_extra = max(
+            [0.0]
+            + [
+                LABEL_BBOX_MARGIN
+                - (box[0] - placed[sid].x)
+                - (
+                    section_x_padding
+                    + head_icon_extra
+                    + station_col[sid] * x_spacing
+                    + (head_extra if station_col[sid] >= 1 else 0.0)
+                    + (tail_extra if station_col[sid] == max_col else 0.0)
+                )
+                for sid, box in label_boxes
+            ]
+        )
+    if first_column_x is not None:
+        x_offset = (
+            first_column_x - section_x_padding - head_icon_extra - head_label_extra
+        )
+
+    def _col_x(col: float) -> float:
+        x = (
+            x_offset
+            + section_x_padding
+            + head_icon_extra
+            + head_label_extra
+            + col * x_spacing
+        )
+        if col >= 1:
+            x += head_extra
+        if col == max_col:
+            x += tail_extra
+        return x
+
+    for sid in real_ids:
+        placed[sid].x = _col_x(station_col[sid])
+
     # Section bbox: span columns and rails with symmetric padding.  rails_top
     # already includes the off-track band, so the box top stays at box_top and
     # the box height covers padding + band + rails + padding.  The terminus fan
@@ -697,6 +736,7 @@ def _layout_section_rails(
         + head_icon_extra
         + tail_extra
         + tail_icon_extra
+        + head_label_extra
     )
     # The lowest rail Y is the largest per-line offset below rails_top (which
     # is a bundle sub-rail when the bottom slot is a combo), not simply the
@@ -717,6 +757,8 @@ def _layout_section_rails(
     section.bbox_y = bbox_y
     section.bbox_w = bbox_w
     section.bbox_h = bbox_h
+    if graph.label_angle:
+        _fit_box_to_tilted_labels(graph, section, placed, per_line_y)
     if section.direction != "LR":
         if graph.layout_provenance.author_owns_direction(section.id):
             raise ValueError(
@@ -730,7 +772,32 @@ def _layout_section_rails(
             "section to left-to-right."
         )
 
-    return bbox_y + bbox_h
+    return section_bbox_span(section, "y")[1]
+
+
+def _fit_box_to_tilted_labels(
+    graph: MetroGraph,
+    section: Section,
+    placed: Mapping[str, Station],
+    rails: Mapping[str, float],
+) -> None:
+    """Widen the laid panel's box right and down to the boxes its tilted
+    labels draw in (:func:`~nf_metro.layout.labels.rail_tilted_label_boxes`),
+    each with its box margin."""
+    from nf_metro.layout.labels import rail_tilted_label_boxes
+    from nf_metro.layout.window_plan import grow_box_to_extent
+
+    boxes = [
+        box for _sid, box in rail_tilted_label_boxes(graph, section, placed, rails)
+    ]
+    if not boxes:
+        return
+    grow_box_to_extent(
+        section, section.bbox_x, max(box[2] for box in boxes) + LABEL_BBOX_MARGIN
+    )
+    low = max(box[3] for box in boxes) + LABEL_BBOX_MARGIN
+    if low > section.bbox_y + section.bbox_h:
+        section.bbox_h = low - section.bbox_y
 
 
 def _rail_label_band(
@@ -739,20 +806,33 @@ def _rail_label_band(
 ) -> float:
     """Vertical room a set of rail-station labels need clear of their rail.
 
-    A rail label is offset ``LABEL_OFFSET`` from the rail then occupies its own
-    text footprint.  For an angled (diagonal) label the footprint is
-    ``height*cos(angle) + width*sin(angle)``.  Returns the worst such band over
-    the given stations (0 if none), so the caller can reserve enough room above
-    the top rail (for above-labels) or below the bottom rail (for below-labels)
-    that the section bbox contains every label.
+    A level rail label is offset ``LABEL_OFFSET`` from the rail then occupies
+    its own text footprint.  A tilted label hangs the panel clearance outside
+    the station's marker (:func:`~nf_metro.layout.labels.hug_rail_panel`) and
+    occupies ``height*cos(angle) + width*sin(angle)``, its width the extent it
+    draws at.  Returns the worst such band over the given stations (0 if
+    none), so the caller can reserve enough room above the top rail (for
+    above-labels) or below the bottom rail (for below-labels) that the section
+    bbox contains every label.
     """
     import math
 
-    from nf_metro.layout.labels import _label_text_height, label_text_width
+    from nf_metro.layout.labels import (
+        _RAIL_LABEL_PANEL_CLEARANCE,
+        _label_text_height,
+        rail_label_drawn_width,
+    )
 
     angle = abs(graph.label_angle or 0.0)
     cos_a = abs(math.cos(math.radians(angle)))
     sin_a = abs(math.sin(math.radians(angle)))
+    if angle:
+        clear = (
+            active_metrics().station_radius * graph.stroke_scale
+            + _RAIL_LABEL_PANEL_CLEARANCE
+        )
+    else:
+        clear = active_metrics().label_offset
 
     band = 0.0
     for sid in ids:
@@ -762,9 +842,11 @@ def _rail_label_band(
         if st.is_blank_terminus:
             continue
         h = _label_text_height(st.label)
-        w = label_text_width(st.label, TextRole.RAIL_LABEL)
-        footprint = h * cos_a + w * sin_a if angle else h
-        band = max(band, active_metrics().label_offset + footprint)
+        if angle:
+            footprint = h * cos_a + rail_label_drawn_width(st.label) * sin_a
+        else:
+            footprint = h
+        band = max(band, clear + footprint)
     return band
 
 

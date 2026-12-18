@@ -64,7 +64,10 @@ from nf_metro.layout.pass_metrics import (
     graph_layout_context,
 )
 from nf_metro.layout.phase_state import call_guard
-from nf_metro.layout.phases._common import _restoring_layout_geometry
+from nf_metro.layout.phases._common import (
+    _restoring_layout_geometry,
+    rail_marker_span,
+)
 from nf_metro.layout.phases.bbox import measure_row_gap_clearance
 from nf_metro.layout.phases.canvas import translate_graph
 from nf_metro.layout.phases.guards import (
@@ -76,14 +79,8 @@ from nf_metro.layout.phases.guards import (
     assert_render_layout_invariants,
     assert_reservations_are_settled,
     iter_opposing_line_overlaps,
-    render_header_collision,
 )
 from nf_metro.layout.phases.junctions import reanchor_junctions
-from nf_metro.layout.phases.ports import (
-    carry_ports_with_section_edges,
-    hold_port_anchored_edges,
-    section_box_edges,
-)
 from nf_metro.layout.phases.spacing import _bypass_label_obstacles
 from nf_metro.layout.route_plan import (
     ConvergencePlan,
@@ -645,6 +642,7 @@ def _icon_obstacles_by_station(
     graph: MetroGraph,
     theme: Theme,
     station_offsets: dict[tuple[str, str], float],
+    stations: Iterable[Station] | None = None,
 ) -> dict[str, tuple[float, float, float, float]]:
     """Compute each terminus file icon's bounding box, keyed by station id.
 
@@ -653,11 +651,14 @@ def _icon_obstacles_by_station(
     obstacle.  Keyed by station so a caller can attribute a box to the
     station whose icon it is (e.g. to exempt that station's own terminating
     segment from a line-crosses-icon check).
+
+    *stations* (default: the graph's) are the stations measured, at the
+    positions they hold; *graph* supplies their sections and edges.
     """
     obstacles: dict[str, tuple[float, float, float, float]] = {}
     margin = ICON_CLEARANCE_MARGIN
 
-    for station in graph.stations.values():
+    for station in graph.stations.values() if stations is None else stations:
         if not station.is_terminus or not station.terminus_labels:
             continue
 
@@ -2144,19 +2145,13 @@ def _settle_render_geometry(
     offset_step: float,
     section_y_gap: float,
 ) -> _SettledRenderGeometry:
-    """Route, place labels, and reconcile a header collision for the render.
+    """Route, place labels, and settle route envelopes for the render.
 
     Returns settled station offsets, routes, the drawable polylines those routes
     become, labels, the route plan, and the envelope settlement those claims are
     frozen ahead of.  The polylines are built here because the settlement guard
     scores the coordinate a viewer sees, so it and the renderer have to read one
     set of points rather than two derivations of them.
-
-    Label wrapping needs the theme's font/icon metrics, so it runs here rather
-    than in ``compute_layout``; when it grows a section's bbox downward it can
-    push the lower section's header badge up into the box above.  Only that
-    genuine collision is reconciled -- re-settle so routes and labels track the
-    shifted sections.
 
     Routing is observed so its ``RouteReservation`` ledger can drive
     :func:`settle_route_envelopes`, which widens any row or column boundary that
@@ -2216,10 +2211,8 @@ def _settle_render_geometry(
 
     The Tier-A layout guards judge this result from outside
     (:func:`_assert_settled_geometry_is_drawable`), so they read the final
-    settled pass, the only one describing geometry a viewer sees.  Label growth
-    legitimately carries a bbox edge past a port, so
-    ``carry_ports_with_section_edges`` moves the port with the edge it is
-    anchored to and the port guards see a consistent pair.
+    settled pass, the only one describing geometry a viewer sees.  The label
+    pass draws labels into the room layout reserved and moves no box edge.
 
     A ``group`` caption band below a section grows that section's bottom edge,
     and that edge is the blocker bounding the row corridor beneath it, so the
@@ -2236,35 +2229,20 @@ def _settle_render_geometry(
     per-line rail Ys instead, so it is exempt.
     """
 
-    # Non-empty exactly while a label pass has carried ports off the box edges
-    # it grew and no routing pass has been observed against their new positions;
-    # `carried_from` holds the edges that pass started from.
-    carried_ports: tuple[str, ...] = ()
-    carried_from: dict[str, tuple[float, float, float, float]] = {}
     settlement_trace = SettlementStageTrace()
     last_route_inputs: _RouteObservationInputs | None = None
 
     def _place(
         station_offsets: dict[tuple[str, str], float], routes: list[RoutedPath]
     ) -> list[LabelPlacement]:
-        nonlocal carried_ports, carried_from
-        icon_obstacles = _compute_icon_obstacles(graph, theme, station_offsets)
-        edges = section_box_edges(graph)
-        placements = place_labels(
+        return place_labels(
             graph,
             station_offsets=station_offsets,
-            icon_obstacles=icon_obstacles,
+            icon_obstacles=_compute_icon_obstacles(graph, theme, station_offsets),
             routes=routes,
             label_angle=graph.label_angle or 0.0,
             read_recorded=True,
         )
-        # Seating a label grows its section box outward; a port anchored to the
-        # edge that moved travels with it, so the box keeps bounding the
-        # geometry its own ports describe.
-        carried = carry_ports_with_section_edges(graph, edges)
-        if carried:
-            carried_ports, carried_from = carried, edges
-        return placements
 
     def _route(
         station_offsets: dict[tuple[str, str], float],
@@ -2311,7 +2289,6 @@ def _settle_render_geometry(
         *,
         allow_clearance_requirements: bool = False,
     ) -> tuple[dict[tuple[str, str], float], list[RoutedPath], RoutePlan]:
-        nonlocal carried_ports
         # The shift moved section-anchored geometry; refresh the bypass-label
         # obstacle boxes (derived from station Ys, read by the router) so the
         # re-route does not seat a bypass corner against a stale box.
@@ -2325,7 +2302,6 @@ def _settle_render_geometry(
             stage=SettlementStage.GENERAL_SETTLEMENT,
             allow_clearance_requirements=allow_clearance_requirements,
         )
-        carried_ports = ()
         return offsets, moved_routes, moved_plan
 
     def _assert_curves(
@@ -2378,36 +2354,6 @@ def _settle_render_geometry(
         _attach_published_reservation_attribution(routes, published)
         return labels, published
 
-    def _reconcile_carried_ports(
-        station_offsets: dict[tuple[str, str], float],
-        routes: list[RoutedPath],
-        route_plan: RoutePlan,
-        labels: list[LabelPlacement],
-    ) -> tuple[
-        dict[tuple[str, str], float], list[RoutedPath], RoutePlan, list[LabelPlacement]
-    ]:
-        """Re-observe the routes once, when a label pass has carried a port.
-
-        A route terminates on its port, so a carried port no routing pass has
-        seen leaves the drawn run overshooting into the box interior.  The
-        re-observation is a single step, not a fixpoint: routing centres a
-        station marker on its flat run, and lengthening that run by moving the
-        port moves the marker, hence the label, hence the box edge, hence the
-        port again.  On some topologies that relation has unit gain, so
-        iterating it walks the edge outward without ever settling; a pass whose
-        own carry no re-observation follows gives that growth back instead
-        (:func:`hold_port_anchored_edges`).
-        """
-        if carried_ports:
-            station_offsets, routes, route_plan = _resettle(
-                allow_clearance_requirements=bool(
-                    route_plan.boundary_clearance_requirements
-                )
-            )
-            labels = _place(station_offsets, routes)
-            _assert_curves(station_offsets, routes, route_plan)
-        return station_offsets, routes, route_plan, labels
-
     assert_junctions_on_their_anchors(graph)
     station_offsets = compute_station_offsets(graph, offset_step=offset_step)
     routes, route_plan = _route(
@@ -2418,21 +2364,7 @@ def _settle_render_geometry(
     _assert_curves(station_offsets, routes, route_plan)
 
     labels = _place(station_offsets, routes)
-    station_offsets, routes, route_plan, labels = _reconcile_carried_ports(
-        station_offsets, routes, route_plan, labels
-    )
     _reserve_group_band_space(graph, theme, station_offsets, labels)
-    if render_header_collision(graph):
-        station_offsets, routes, route_plan = _resettle(
-            allow_clearance_requirements=bool(
-                route_plan.boundary_clearance_requirements
-            )
-        )
-        labels = _place(station_offsets, routes)
-        _assert_curves(station_offsets, routes, route_plan)
-        station_offsets, routes, route_plan, labels = _reconcile_carried_ports(
-            station_offsets, routes, route_plan, labels
-        )
 
     frozen_routes = routes
     frozen_plan = route_plan
@@ -2608,7 +2540,6 @@ def _settle_render_geometry(
             ledger, translations = settled_plan, settlement.coordinate_translations
         station_offsets = observed_state.restore(graph)
         routes = observed_routes
-        carried_ports = ()
         labels, route_plan = _publish_observed_routes(
             station_offsets,
             routes,
@@ -2657,12 +2588,6 @@ def _settle_render_geometry(
             coordinate_translations=aperture_settlement.coordinate_translations,
         )
 
-    # Settlement measured its corridors against these box edges, so a label
-    # pass behind it gives back whatever it grew them by: a port carried past
-    # the run that lands on it, on an edge a realised reservation is measured
-    # from, would spend clearance the corridor has already been promised.
-    if carried_ports:
-        hold_port_anchored_edges(graph, carried_from, carried_ports)
     route_plan = attach_settlement_diagnostics(route_plan, settlement)
     if rerouted_settlement is not None and rerouted_settlement is not settlement:
         route_plan = attach_settlement_diagnostics(route_plan, rerouted_settlement)
@@ -5186,10 +5111,10 @@ def station_marker_box(
     )
     if positive_fan is None:
         positive_fan = tb_positive_fan_sections(graph)
-    if station.rail_top_y is not None and station.rail_bottom_y is not None:
-        used = station.rail_used_ys or [station.y]
-        min_off, max_off = min(used) - station.y, max(used) - station.y
-    elif station_offsets and not graph.station_is_rail(station.id):
+    if graph.station_is_rail(station.id):
+        rails = rail_marker_span(station) or (station.y, station.y)
+        min_off, max_off = rails[0] - station.y, rails[1] - station.y
+    elif station_offsets:
         min_off, max_off = drawn_bundle_span(
             graph, station, station_offsets, positive_fan
         )
@@ -5695,12 +5620,8 @@ def _render_station_into(
     # nub is the bundle-centred square (zero span) seating the buffer stop
     # where the stub meets the file icon, matching on-rail file termini.
     if graph.station_is_rail(station.id) and station.is_blank_terminus:
-        if station.off_track:
-            t_min = t_max = 0.0
-        else:
-            used = station.rail_used_ys or [station.y]
-            t_min = min(used) - station.y
-            t_max = max(used) - station.y
+        rails = rail_marker_span(station) or (station.y, station.y)
+        t_min, t_max = rails[0] - station.y, rails[1] - station.y
         _draw_bundle_station(
             d,
             graph,
@@ -6571,9 +6492,8 @@ def _assert_group_band_room_drawn(graph: MetroGraph, bands: list[_GroupBand]) ->
     grew for it.
 
     The reservation is sized from the label placement in effect when it ran;
-    a section relabelled afterwards (a header-collision resettle re-places
-    labels without re-reserving) can grow a band this box was never widened
-    for.
+    a section relabelled afterwards without re-reserving can grow a band this
+    box was never widened for.
     """
     for band in bands:
         if band.section_id is None or band.tick_dy >= 0:

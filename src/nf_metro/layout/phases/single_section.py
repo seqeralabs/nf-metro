@@ -7,12 +7,14 @@ from collections.abc import Collection, Iterable
 
 from nf_metro.layout.bypass_requests import (
     beside_label_side,
+    beside_labelled_stations,
     lane_changing_helpers,
     loop_departures,
     margin_loop_view,
     record_beside_label_sides,
     resolve_section_bypass_requests,
     seat_position,
+    skirted_stations,
     unseated_margin_loops,
 )
 from nf_metro.layout.constants import (
@@ -31,12 +33,10 @@ from nf_metro.layout.constants import (
     MIN_STRAIGHT_PORT,
     SAME_COORD_TOLERANCE,
     TB_LINE_Y_OFFSET,
-    TB_PILL_EDGE_OFFSET,
     TERMINUS_ICON_GAP,
     TERMINUS_ICON_ROOM,
     TERMINUS_ICON_ROOM_V,
     TERMINUS_WIDTH,
-    graph_offset_step,
 )
 from nf_metro.layout.geometry import (
     Axis,
@@ -50,7 +50,7 @@ from nf_metro.layout.geometry import (
 )
 from nf_metro.layout.labels import (
     _label_text_height,
-    beside_label_gap,
+    beside_label_room,
     label_text_width,
 )
 from nf_metro.layout.layers import assign_layers
@@ -1069,41 +1069,37 @@ def _adjust_tb_labels(
 def _reserve_beside_label_room(
     sub: MetroGraph, section: Section, graph: MetroGraph
 ) -> None:
-    """Room beside the pill for each label whose side Stage 1.1 recorded.
+    """Room beside the pill for each vertical-flow label, on its recorded side.
 
-    The label pass hangs such a label off the pill edge on the side away from
-    the request helper, and the pill may span every lane the section holds on
-    the lane-sign side.  From there the label needs clear X up to the nearest
-    obstacle on that side: a column whose lines run through the label's
-    height, else the box edge.  A column in the way moves outward, with
-    everything beyond it, by the shortfall; a box edge in the way moves out by
+    The label pass hangs each label off its pill on the side Stage 1.1
+    recorded (:func:`record_beside_label_sides`), and the room it needs past
+    its station's x is :func:`beside_label_room`.  A box edge closer than that
+    moves out by the shortfall.  A label a request helper sends to one side
+    also needs that room clear of every column whose lines run through the
+    label's height; such a column moves out, with everything beyond it, by
     the shortfall.
     """
-    section_lines = {lid for sid in sub.stations for lid in sub.station_lines(sid)}
-    full_reach = max(len(section_lines) - 1, 0) * graph_offset_step(graph)
-    reach_hi = full_reach if _lane_sign(section, graph) > 0 else 0.0
-    reach = {1.0: reach_hi, -1.0: full_reach - reach_hi}
-    clearance = TB_PILL_EDGE_OFFSET + beside_label_gap() + LABEL_BBOX_MARGIN
-    sent = sorted(
-        (s.x, sid, -helper_side)
-        for sid, s in sub.stations.items()
-        if s.label.strip()
-        and not s.is_port
-        and (helper_side := beside_label_side(graph, sid)) is not None
-    )
-    for _x, sid, out in sent:
+    if lanes_run_along_y(section.direction or "LR"):
+        return
+    skirted = skirted_stations(graph, section.id, sub.stations)
+    for _x, sid in sorted((s.x, s.id) for s in beside_labelled_stations(sub.stations)):
         s = sub.stations[sid]
-        room = reach[out] + clearance + label_text_width(s.label)
-        half_height = _label_text_height(s.label) / 2
-        nearest = [
-            out * x - reach[-out]
-            for x, (lo, hi) in _column_runs(sub, section, graph)
-            if out * (x - s.x) > SAME_COORD_TOLERANCE
-            and lo < s.y + half_height
-            and hi > s.y - half_height
-        ]
-        if nearest and (shortfall := out * s.x + room - min(nearest)) > 0:
-            _widen_section_at(sub, section, s.x + out * SAME_COORD_TOLERANCE, shortfall)
+        out = beside_label_side(graph, sid)
+        assert out is not None, f"Stage 1.1 recorded no label side for {sid!r}"
+        reach, room = beside_label_room(graph, section, s)
+        if sid in skirted:
+            half_height = _label_text_height(s.label) / 2
+            nearest = [
+                out * x - reach
+                for x, (lo, hi) in _column_runs(sub, section, graph)
+                if out * (x - s.x) > SAME_COORD_TOLERANCE
+                and lo < s.y + half_height
+                and hi > s.y - half_height
+            ]
+            if nearest and (shortfall := out * s.x + room - min(nearest)) > 0:
+                _widen_section_at(
+                    sub, section, s.x + out * SAME_COORD_TOLERANCE, shortfall
+                )
         low, high = section_bbox_span(section, "x")
         edge = high if out > 0 else low
         if (overflow := out * (s.x - edge) + room) > 0:

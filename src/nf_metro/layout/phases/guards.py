@@ -571,10 +571,7 @@ def _guard_interchange_label_clears_connector(graph: MetroGraph, phase: str) -> 
     if not spanning:
         return
 
-    probe = _probe_label_placements(graph)
-    if probe is None:
-        return
-    offsets, _routes, placements = probe
+    offsets, _routes, placements = _probe_label_placements(graph)
     placement_by_sid = {p.station_id: p for p in placements}
     for ic in spanning:
         p = placement_by_sid.get(ic.node_id)
@@ -2778,10 +2775,7 @@ def _guard_no_diagonal_strikes_horizontal_label(
         _struck_label_station_ids,
     )
 
-    probe = _probe_label_placements(graph, icon_aware=True)
-    if probe is None:
-        return
-    offsets, routes, placements = probe
+    offsets, routes, placements = _probe_label_placements(graph, icon_aware=True)
     struck = _struck_label_station_ids(graph, offsets, routes, placements)
     if struck:
         names = ", ".join(
@@ -3724,6 +3718,7 @@ def _guard_feeder_exits_section_through_side(
     x-range (issue #527, feeder-through-bottom).
     """
     from nf_metro.layout.constants import LABEL_BBOX_MARGIN
+    from nf_metro.layout.labels import rail_label_reaches
     from nf_metro.layout.phases.single_section import (
         angled_label_reach,
         angled_label_right_reach,
@@ -3741,6 +3736,9 @@ def _guard_feeder_exits_section_through_side(
         bx1 = bx0 + sec.bbox_w
         by1 = by0 + sec.bbox_h
         if label_angle and sec.direction in ("LR", "RL"):
+            rail_reach = (
+                rail_label_reaches(graph, sec) if graph.is_rail_section(sec.id) else {}
+            )
             for sid in sec.station_ids:
                 st = graph.stations.get(sid)
                 if st is None:
@@ -3748,7 +3746,7 @@ def _guard_feeder_exits_section_through_side(
                 right = st.x + angled_label_right_reach(st, label_angle)
                 if right + LABEL_BBOX_MARGIN > bx1:
                     bx1 = right + LABEL_BBOX_MARGIN
-                bot = st.y + angled_label_reach(st, label_angle)
+                bot = st.y + rail_reach.get(sid, angled_label_reach(st, label_angle))
                 if bot + LABEL_BBOX_MARGIN > by1:
                     by1 = bot + LABEL_BBOX_MARGIN
         return bx0, by0, bx1, by1
@@ -6331,26 +6329,11 @@ def assert_render_layout_invariants(
     warnings.warn(msg, category=PermissiveGuardWarning, stacklevel=2)
 
 
-def render_header_collision(graph: MetroGraph) -> bool:
-    """True when a lower section's header badge overlaps the box above it.
-
-    The header badge protrudes ``SECTION_HEADER_PROTRUSION`` above its section
-    box, so a column-overlapping adjacent-row pair collides once its gap falls
-    below that -- the visible damage render-time label growth can cause (#1461).
-    A larger-but-still-sub-``section_y_gap`` gap is cosmetic, not a collision.
-    """
-    return _deepest_row_gap_deficit(graph, SECTION_HEADER_PROTRUSION) is not None
-
-
 def assert_render_header_clearance(graph: MetroGraph, *, strict: bool = False) -> None:
     """Guard the final render geometry against a section-header collision.
 
-    Runs after render-time label wrapping has grown section bboxes (and any
-    row reflow that followed) -- the point where a header overlap becomes
-    visible.  The Tier-A ``assert_render_layout_invariants`` set cannot host
-    this: those guards run on the pre-wrap routed geometry (label growth
-    legitimately moves a bbox edge past an invisible port), whereas this holds
-    only on the final, grown boxes.
+    Runs on the final render geometry, after envelope settlement and the group
+    band reservation have set every box edge.
 
     Warns by default; raises :class:`LayoutInvariantError` under *strict*,
     matching the sibling chokepoints.

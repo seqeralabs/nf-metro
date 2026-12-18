@@ -127,25 +127,17 @@ def _port_anchor(graph: MetroGraph, pid: str, port: Port) -> tuple[Section, int]
     return section, _PORT_ANCHOR_EDGE[port.side]
 
 
-def section_box_edges(
-    graph: MetroGraph,
-) -> dict[str, tuple[float, float, float, float]]:
-    """Every section's box edges as ``(left, top, right, bottom)``."""
-    return {sid: _box_edges(sec) for sid, sec in graph.sections.items()}
-
-
 def carry_ports_with_section_edges(
     graph: MetroGraph, before: dict[str, tuple[float, float, float, float]]
 ) -> tuple[str, ...]:
     """Move every port anchored to a section box edge by however far that edge
     has travelled since *before*, and name the ports that moved.
 
-    Render-time label ink grows a box outward past the edge its ports sit on,
-    so a port left at its old coordinate ends up inside its own section: its
-    inbound run reaches it only by crossing the drawn border and traversing the
-    box interior, and the box stops bounding the geometry its own ports
-    describe.  Moving the port holds the anchor at the step that moves the
-    edge; the routes landing on it are re-observed afterwards.
+    A box grown outward to its labels leaves a port at its old coordinate
+    inside its own section: its inbound run would reach it only by crossing
+    the drawn border, and the box would stop bounding the geometry its own
+    ports describe.  Moving the port holds the anchor at the step that moves
+    the edge, before any route is drawn to it.
 
     Only a port already on its edge (within ``GUARD_TOLERANCE``, the same
     reading :func:`_guard_ports_on_boundaries` takes) is carried, and it is
@@ -168,35 +160,6 @@ def carry_ports_with_section_edges(
         setter(graph, pid, coord + (now - was))
         moved.append(pid)
     return tuple(moved)
-
-
-def hold_port_anchored_edges(
-    graph: MetroGraph,
-    before: dict[str, tuple[float, float, float, float]],
-    ports: tuple[str, ...],
-) -> None:
-    """Put each named port, and the box edge it is anchored to, back on the
-    coordinate *before* records.
-
-    Carrying a port is only sound while a routing pass can still be observed
-    against it, because a route terminates on its port.  A label pass with no
-    routing pass behind it therefore gives its growth back on the anchored
-    edges rather than stranding the port beyond the run that lands on it; the
-    label seats against the standing edge, within its bbox margin.
-    """
-    for pid in ports:
-        port = graph.ports.get(pid)
-        anchor = _port_anchor(graph, pid, port) if port else None
-        prior = before.get(graph.stations[pid].section_id or "") if anchor else None
-        if anchor is None or prior is None:
-            continue
-        section, edge = anchor
-        was, now = prior[edge], _box_edges(section)[edge]
-        station = graph.stations[pid]
-        coord = station.y if edge % 2 else station.x
-        setter = _set_port_y if edge % 2 else _set_port_x
-        setter(graph, pid, coord - (now - was))
-        _set_box_edge(section, edge, was)
 
 
 def _align_entry_ports(graph: MetroGraph) -> None:

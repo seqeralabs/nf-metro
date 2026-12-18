@@ -6,6 +6,7 @@ import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator
 
+from nf_metro.layout.bypass_requests import beside_label_side
 from nf_metro.layout.constants import (
     COORD_GROUP_DIGITS_COARSE,
     EXIT_GAP_MULTIPLIER,
@@ -25,7 +26,11 @@ from nf_metro.layout.geometry import (
     quantize_coord,
     section_bbox_span,
 )
-from nf_metro.layout.labels import _label_text_height, label_text_width
+from nf_metro.layout.labels import (
+    _label_text_height,
+    beside_label_room,
+    label_text_width,
+)
 from nf_metro.layout.pass_metrics import (
     active_metrics,
     icon_half_height_approx,
@@ -2135,6 +2140,15 @@ def _off_track_fit_edge(
         if not port or not port_st or port.side == moved_side:
             continue
         target = combine(target, getattr(port_st, axis))
+    if axis == "x" and lanes_run_along_x(section.direction or "LR"):
+        # A beside-pill label keeps the room Stage 1.1 reserved on its side.
+        for sid in section.station_ids:
+            station = graph.stations.get(sid)
+            side = beside_label_side(graph, sid)
+            if station is None or side is None or side != sign:
+                continue
+            _reach, room = beside_label_room(graph, section, station)
+            target = combine(target, station.x + side * room)
     return target
 
 
