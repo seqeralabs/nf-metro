@@ -1892,6 +1892,7 @@ def _place_pass_c_content(
         build_lane_plan,
         decide_lane_plan,
         seal_lane_plan,
+        seam_order_breaches,
     )
     from nf_metro.layout.section_placement import reenforce_column_gaps
     from nf_metro.layout.window_plan import place_window_stations
@@ -2055,6 +2056,13 @@ def _place_pass_c_content(
             "Stage 6.12: the window plan moved a station across an order or "
             "sign the lane record reads"
         )
+    if validate and decided is not None:
+        breaches = seam_order_breaches(graph, decided)
+        if breaches:
+            raise PhaseInvariantError(
+                "Stage 6.12: the lane plan changes bundle order across a seam "
+                "(drawing rule 5): " + "; ".join(breaches)
+            )
     _snap(graph, "6.12")
     seal_lane_plan(graph, decided)
     if graph.has_rail_sections:

@@ -167,6 +167,7 @@ ALLOWED_IMPORTS = {
             ("heapq", "heapify"),
             ("heapq", "heappop"),
             ("heapq", "heappush"),
+            ("itertools", "combinations"),
             ("nf_metro.layout.constants", "SAME_COORD_TOLERANCE"),
             ("nf_metro.layout.constants", "SAME_Y_TOLERANCE"),
             ("nf_metro.layout.constants", "graph_offset_step"),

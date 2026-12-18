@@ -101,6 +101,15 @@ The writer brief carries these rules on top of fix-issue's:
   compares its record with the legacy decision on the curated corpus, in the
   style of `tests/cohort_shadow_oracle.py`. Prefer landing a record with its
   first reader.
+- **Check the rule on the plan.** When the step moves a drawing rule's
+  decision onto a plan, check that rule on the record under `validate`
+  before its seal, naming the rule by its #2094 number, the way
+  `seam_order_breaches` checks rule 5. Accept exactly what the record
+  excuses, such as a recorded crossing. The drawn check stays as a backstop.
+- **Count the rule kernel's trigger.** If the step writes a decision as
+  candidates filtered by hard rules and then ranked in order, say so in the
+  PR body and add one to the count in #2094 Q3 (the deferred rule kernel)
+  at tie-off: its trigger is the third such step.
 - **Remove the allowlist rows** the PR deletes and lower the ceiling in
   `tests/test_layout_iteration_guard.py` in the same PR. Remove the strict
   xfail of any witness the step fixes.
