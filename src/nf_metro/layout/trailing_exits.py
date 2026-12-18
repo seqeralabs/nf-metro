@@ -64,7 +64,7 @@ def column_stack_obstructs(
 
 
 def stack_diverted_junction_branches(
-    graph: MetroGraph, divergence_exit_ports: Mapping[str, str] | None = None
+    graph: MetroGraph, divergence_exit_ports: Mapping[str, str]
 ) -> dict[str, Edge]:
     """Per trailing-exit junction, the branch that diverts round its column's stack.
 
@@ -75,11 +75,8 @@ def stack_diverted_junction_branches(
     diversion owns the gap beside the column and the jogs into it outright, so
     a junction is listed only when exactly one branch diverts and every branch
     runs down the column into a facing entry.  *divergence_exit_ports* maps
-    each divergence junction to the exit port feeding it
-    (:func:`divergence_junction_exit_ports` when ``None``).
+    each divergence junction to the exit port feeding it.
     """
-    if divergence_exit_ports is None:
-        divergence_exit_ports = divergence_junction_exit_ports(graph)
     result: dict[str, Edge] = {}
     for junction_id, exit_port_id in divergence_exit_ports.items():
         src_sec = trailing_exit_section(graph, graph.ports.get(exit_port_id))

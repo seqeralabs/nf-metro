@@ -22,6 +22,7 @@ from layout_validator import _segments_cross, check_edge_section_crossing
 from nf_metro.api import render_string
 from nf_metro.layout.geometry import section_lane_sign
 from nf_metro.layout.phases.junctions import _resolve_source_xy
+from nf_metro.layout.route_topology import divergence_junction_exit_ports
 from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.trailing_exits import stack_diverted_junction_branches
@@ -185,7 +186,9 @@ graph LR
 
 
 def _stack_diversions(graph):
-    return stack_diverted_junction_branches(graph)
+    return stack_diverted_junction_branches(
+        graph, divergence_junction_exit_ports(graph)
+    )
 
 
 @pytest.mark.parametrize("name", STACKED_FORKS)
