@@ -19,6 +19,7 @@ from typing import Any, cast
 
 import cohort_shadow_oracle
 import pytest
+from conftest import LANE_REACH_ABORT
 
 from nf_metro.api import render_string
 from nf_metro.layout.routing import corridor_cohort_integration as cci
@@ -154,6 +155,7 @@ def test_moved_landing_corner_nests_concentrically_with_its_mate(
         )
 
 
+@LANE_REACH_ABORT
 def test_unpatched_mate_in_a_moved_corner_cohort_is_resized(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

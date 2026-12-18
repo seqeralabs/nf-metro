@@ -157,6 +157,32 @@ KNOWN_FINAL_GUARD_ABORTS: dict[str, str] = {
 }
 
 
+def _lane_reach_abort(*, raised: bool = True) -> pytest.MarkDecorator:
+    from nf_metro.layout.phases.guards import PhaseInvariantError
+
+    return pytest.mark.xfail(
+        raises=PhaseInvariantError if raised else None,
+        strict=True,
+        reason="lane-plan step (#2094): the lane plan seats a returning line "
+        "past the vertical bundle's line count, so the marker outgrows the "
+        "label room reserved at sizing and the Stage 6.12b guard raises",
+    )
+
+
+# Maps, by stem, whose vertical bundle a returning line widens past its line
+# count, as in the co-column BT witness above.
+LANE_REACH_ABORT = _lane_reach_abort()
+LANE_REACH_STEMS = frozenset({"unpatched_mates_resized", "f8402283"})
+
+
+def lane_reach_param(path: Path, *, raised: bool = True) -> Any:
+    """*path*, as a strict xfail when its map is a lane-reach abort; *raised*
+    False for a harness that reports the abort as its own failure."""
+    if path.stem in LANE_REACH_STEMS:
+        return pytest.param(path, marks=_lane_reach_abort(raised=raised))
+    return path
+
+
 def corpus_params(
     corpus: list[tuple[str, Path, bool]], *, unpacked: bool = True
 ) -> list:

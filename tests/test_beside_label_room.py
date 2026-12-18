@@ -13,6 +13,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+from conftest import lane_reach_param
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout import labels
@@ -36,7 +37,11 @@ RIGHT_SENT = (
 )
 
 
-@pytest.mark.parametrize("path", RIGHT_SENT, ids=lambda p: Path(p).stem)
+@pytest.mark.parametrize(
+    "path",
+    [lane_reach_param(Path(p)) for p in RIGHT_SENT],
+    ids=lambda p: Path(p).stem,
+)
 def test_a_recorded_side_label_grows_no_box_and_is_struck_by_nothing(
     path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

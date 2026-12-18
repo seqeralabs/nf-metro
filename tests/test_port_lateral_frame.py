@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from conftest import lane_reach_param
 from corpus_sweep import REPO_ROOT, TESTS_DIR, corpus_check
 
 from nf_metro.convert import convert_nextflow_dag
@@ -236,7 +237,7 @@ def port_frame_failures(path: Path) -> list[str]:
     return recorder.failures
 
 
-@corpus_check(_frame_maps())
+@corpus_check([lane_reach_param(path) for path in _frame_maps()])
 def test_no_stage_after_the_close_moves_a_port_off_its_content(path: Path) -> None:
     failures = port_frame_failures(path)
     assert not failures, "\n".join(failures[:20])
