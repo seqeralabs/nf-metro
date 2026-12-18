@@ -123,6 +123,12 @@ PIPELINE_ENTRIES: list[tuple[str, str, str, str]] = [
 _RENDER_ONLY = _config["render_only"]
 
 _TEXT_TO_PATHS_STEMS = frozenset(_RENDER_ONLY.get("text_to_paths") or ())
+if not _TEXT_TO_PATHS_STEMS <= set(_RENDER_ONLY["test_fixtures"]):
+    raise ValueError(
+        "render_only.text_to_paths names stems missing from render_only.test_fixtures, "
+        "which nothing would render: "
+        f"{sorted(_TEXT_TO_PATHS_STEMS - set(_RENDER_ONLY['test_fixtures']))}"
+    )
 
 
 def _resolve_guard(qualified_name: str) -> type[BaseException]:

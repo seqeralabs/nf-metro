@@ -85,10 +85,12 @@ dev = [
     # so an unpinned mypy run is not reproducible. Runtime accepts any >=8.0.
     "click==8.5.0",
 ]
-# Docs site is Astro/Starlight (see website/package.json). This extra only
-# provides pyyaml, for the gallery corpus map.
+# Docs site is Astro/Starlight (see website/package.json). This extra serves
+# scripts/build_gallery.py: pyyaml for the gallery corpus map, fonttools for the
+# render-diff fixtures drawn with --text-to-paths.
 docs = [
     "pyyaml>=6.0",
+    "fonttools[woff]>=4.0",
 ]
 font = [
     "fonttools[woff]>=4.0",
