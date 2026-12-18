@@ -23,6 +23,7 @@ Covers:
 from __future__ import annotations
 
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 from corpus_sweep import corpus_check, corpus_routed, per_map_cache
@@ -664,3 +665,50 @@ def test_wrap_budget_gives_the_whole_box_width_to_an_unnumbered_title(
     )
 
     assert len(placement.label_lines) == expected_lines
+
+
+def _em_length(value: str, font_size: float) -> float:
+    return float(value[:-2]) * font_size if value.endswith("em") else float(value)
+
+
+def _title_baselines(title: ElementTree.Element) -> list[float]:
+    """Baseline y of each line of a section title.  A ``<tspan>``'s own dy
+    replaces the ``<text>``'s on the character both reach, as SVG renderers
+    apply it."""
+    font_size = float(title.get("font-size", "0"))
+    outer_dy = title.get("dy", "0")
+    spans = [el for el in title if el.tag.endswith("}tspan")]
+    if not spans:
+        return [float(title.get("y", "0")) + _em_length(outer_dy, font_size)]
+    pen = float(title.get("y", "0"))
+    baselines = []
+    for i, span in enumerate(spans):
+        pen += _em_length(span.get("dy", outer_dy if i == 0 else "0"), font_size)
+        baselines.append(pen)
+    return baselines
+
+
+def test_wrapped_title_centres_on_its_badge_like_a_one_line_title() -> None:
+    """A wrapped title's lines straddle the badge centre by the same offset a
+    one-line title's baseline sits below it."""
+    from nf_metro.api import render_string
+
+    fixture = REPO_ROOT / "tests/fixtures/text_to_paths/text_to_paths_baselines.mmd"
+    svg = ElementTree.fromstring(render_string(fixture.read_text()))
+    badge_cy = {
+        el.get("data-section-id"): float(el.get("cy", "0"))
+        for el in svg.iter()
+        if "nf-metro-section-num-circle" in (el.get("class") or "").split()
+    }
+    offsets = {}
+    for el in svg.iter():
+        if "nf-metro-section-label" in (el.get("class") or "").split():
+            baselines = _title_baselines(el)
+            section_id = el.get("data-section-id")
+            offsets[section_id] = (len(baselines), sum(baselines) / len(baselines))
+    one_line, wrapped = offsets["s1"], offsets["s2"]
+
+    assert one_line[0] == 1 and wrapped[0] > 1
+    assert wrapped[1] - badge_cy["s2"] == pytest.approx(
+        one_line[1] - badge_cy["s1"], abs=0.01
+    )
