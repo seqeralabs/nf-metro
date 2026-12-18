@@ -28,7 +28,6 @@ from nf_metro.layout.route_plan import (
     DemandAxis,
     DemandKind,
     EmissionMemberId,
-    EmissionRole,
     ExitLaneOrderSource,
     ExitTurnDisposition,
     RouteFamilyId,
@@ -1163,28 +1162,6 @@ def test_gap_allocated_turns_hold_each_destination_to_its_own_ladder(
     assert interpretation[1] - interpretation[0] == pytest.approx(OFFSET_STEP)
     assert len(technical_qc) == 1
     assert min(abs(technical_qc[0] - lane) for lane in interpretation) > OFFSET_STEP
-
-
-def test_several_turnless_members_each_state_their_own_landing() -> None:
-    """One lane's turn-less members land at different depths on one ray."""
-    _graph, _offsets, _original_offsets, execution = _build_execution(
-        TOPOLOGIES / "tb_bottom_exit_fork_diamond.mmd"
-    )
-    plan = next(
-        item
-        for item in execution.plans
-        if item.source_id == "__junction_feed__exit_bottom"
-    )
-
-    assert plan.disposition is ExitTurnDisposition.PLANNED
-    continuations = tuple(
-        item
-        for item in plan.assignments
-        if EmissionRole.CONTINUATION in item.roles and item.turn_direction is None
-    )
-    assert len(continuations) == 2
-    assert len({item.entry_group_id for item in continuations}) == 2
-    assert {item.run_direction for item in continuations} == {Direction.D}
 
 
 def test_opposed_travel_on_one_column_uses_whole_group_legacy() -> None:

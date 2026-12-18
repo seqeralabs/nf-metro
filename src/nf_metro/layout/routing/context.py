@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
@@ -54,6 +55,7 @@ from nf_metro.layout.routing.reversal import (
     tb_positive_fan_sections,
 )
 from nf_metro.layout.settlement_demand import BoundaryClearanceRequirement
+from nf_metro.layout.trailing_exits import stack_diverted_junction_branches
 from nf_metro.parser.model import (
     Edge,
     MetroGraph,
@@ -235,8 +237,10 @@ class _RoutingCtx:
     fold_x: float
     junction_ids: set[str]
     fanout_junctions: set[str]
-    bottom_exit_junctions: set[str]
     bottom_exit_junction_ports: dict[str, str]
+    divergence_exit_ports: dict[str, str]
+    stack_diverted_branches: dict[str, Edge]
+    """:func:`stack_diverted_junction_branches` of the graph."""
     offset_step: float
     fork_stations: set[str]
     join_stations: set[str]
@@ -288,6 +292,10 @@ class _RoutingCtx:
             index_exclude=set(),
         )
     )
+
+    @property
+    def bottom_exit_junctions(self) -> AbstractSet[str]:
+        return self.bottom_exit_junction_ports.keys()
 
 
 def _classify_merge_edges(
@@ -438,11 +446,11 @@ def _build_routing_context(
     all_x = [s.x for s in graph.stations.values()]
     fold_x = max(all_x) if all_x else 0
 
-    bottom_exit_junction_ports: dict[str, str] = {}
-    for divergence_id, exit_port_id in divergence_exit_ports.items():
-        if graph.ports[exit_port_id].side in (PortSide.TOP, PortSide.BOTTOM):
-            bottom_exit_junction_ports[divergence_id] = exit_port_id
-    bottom_exit_junctions = set(bottom_exit_junction_ports)
+    bottom_exit_junction_ports = {
+        divergence_id: exit_port_id
+        for divergence_id, exit_port_id in divergence_exit_ports.items()
+        if graph.ports[exit_port_id].side in (PortSide.TOP, PortSide.BOTTOM)
+    }
 
     fork_join = fork_join_stations(graph)
 
@@ -462,7 +470,11 @@ def _build_routing_context(
     # Bundle assignments and bypass gap indices
     line_priority = {lid: i for i, lid in enumerate(graph.lines.keys())}
     bundle_info = compute_bundle_info(
-        graph, junction_ids, line_priority, bottom_exit_junctions, station_offsets
+        graph,
+        junction_ids,
+        line_priority,
+        bottom_exit_junction_ports.keys(),
+        station_offsets,
     )
     all_exclude = merge.skip_edges | merge.index_exclude
     bypass_gap_idx = _compute_bypass_gap_indices(
@@ -496,8 +508,11 @@ def _build_routing_context(
         fold_x=fold_x,
         junction_ids=junction_ids,
         fanout_junctions=fanout_junction_ids(graph, topology),
-        bottom_exit_junctions=bottom_exit_junctions,
         bottom_exit_junction_ports=bottom_exit_junction_ports,
+        divergence_exit_ports=divergence_exit_ports,
+        stack_diverted_branches=stack_diverted_junction_branches(
+            graph, divergence_exit_ports
+        ),
         offset_step=resolved_offset_step,
         fork_stations=fork_join.forks,
         join_stations=fork_join.joins,

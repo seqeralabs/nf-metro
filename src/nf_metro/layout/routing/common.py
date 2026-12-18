@@ -22,7 +22,6 @@ from nf_metro.layout.constants import (
     graph_offset_step,
 )
 from nf_metro.layout.geometry import (
-    AxisFrame,
     cotravelling_lane_clearance,
     cotravelling_lanes_fuse,
     lanes_run_along_x,
@@ -48,6 +47,7 @@ from nf_metro.layout.routing.reserved_bands import (
     corridor_clearance_band,
     held_in_reserved_band,
 )
+from nf_metro.layout.trailing_exits import trailing_exit_section
 from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide, Section, Station
 
 
@@ -247,15 +247,18 @@ def vertical_flow_sections(graph: MetroGraph) -> set[str]:
     return {sid for sid, s in graph.sections.items() if lanes_run_along_x(s.direction)}
 
 
-def trailing_perp_side(direction: str) -> PortSide:
-    """The TOP/BOTTOM side a vertical-flow section's trunk continues out through.
+def is_trailing_exit(graph: MetroGraph, port: Port | None) -> bool:
+    """Whether *port* is a vertical-flow section's trailing (flow-side) exit."""
+    return trailing_exit_section(graph, port) is not None
 
-    A downward (TB) flow runs its trunk to the BOTTOM edge; its upward (BT)
-    image runs it to the TOP.  Read from the frame's flow sign so the
-    leading/trailing distinction follows the rotation, not a direction literal.
-    Only meaningful for a vertical-flow (TB/BT) section.
-    """
-    return PortSide.BOTTOM if AxisFrame.flow_sign(direction) > 0 else PortSide.TOP
+
+def lines_by_section(graph: MetroGraph) -> dict[str, set[str]]:
+    """Every line a station of each section carries, its ports included."""
+    lines: dict[str, set[str]] = defaultdict(set)
+    for sid, station in graph.stations.items():
+        if station.section_id is not None:
+            lines[station.section_id].update(graph.station_lines(sid))
+    return lines
 
 
 def perp_entry_consumer(graph: MetroGraph, port_id: str) -> Station | None:
@@ -779,8 +782,10 @@ def gap_lo_for_x(
     to rediscover it from raw geometry.  A leg at *x* spanning ``[y_lo, y_hi]``
     is matched to the row whose gap edges bracket *x* AND whose vertical band the
     leg overlaps; failing that, to any row whose edges bracket *x*; failing that,
-    to the row-agnostic union (``row = None``).  ``None`` when *x* sits outside
-    every inter-column gap.
+    to the row-agnostic union (``row = None``).  A match off a row the leg
+    overlaps counts only where no section of either bounding column stands over
+    *x* in a row the leg overlaps or in the nearest row above or below it.
+    ``None`` when *x* sits outside every inter-column gap.
     """
     if lookup is None:
         lookup = gap_lookup_geometry(graph)
@@ -797,7 +802,9 @@ def gap_lo_for_x(
             band = lookup.row_bands.get(r)
             if band is not None and y_lo < band[1] and band[0] < y_hi:
                 return lo, r
-    if bracket is not None:
+    if bracket is not None and _gap_clear_beside_leg(
+        graph, lookup, bracket[0], x, y_lo, y_hi, tol
+    ):
         return bracket
     for lo, hi in zip(lookup.cols, lookup.cols[1:]):
         if hi != lo + 1:
@@ -806,6 +813,36 @@ def gap_lo_for_x(
         if right > left and left - tol <= x <= right + tol:
             return lo, None
     return None
+
+
+def _gap_clear_beside_leg(
+    graph: MetroGraph,
+    lookup: GapLookupGeometry,
+    lo: int,
+    x: float,
+    y_lo: float,
+    y_hi: float,
+    tol: float,
+) -> bool:
+    """Whether no section of column *lo* or *lo + 1* stands over *x* in a row
+    the leg ``[y_lo, y_hi]`` overlaps or in the nearest row above or below it."""
+    bands = lookup.row_bands
+    rows = {r for r, (top, bottom) in bands.items() if y_lo < bottom and top < y_hi}
+    above = [r for r, (_top, bottom) in bands.items() if bottom <= y_lo]
+    below = [r for r, (top, _bottom) in bands.items() if top >= y_hi]
+    if above:
+        rows.add(max(above, key=lambda r: bands[r][1]))
+    if below:
+        rows.add(min(below, key=lambda r: bands[r][0]))
+    right = max(
+        (col_right_edge(graph, lo, default=-math.inf, row=r) for r in rows),
+        default=-math.inf,
+    )
+    left = min(
+        (col_left_edge(graph, lo + 1, default=math.inf, row=r) for r in rows),
+        default=math.inf,
+    )
+    return right - tol <= x <= left + tol
 
 
 def iter_vertical_segments(
@@ -2567,7 +2604,7 @@ def compute_bundle_info(
     graph: MetroGraph,
     junction_ids: set[str],
     line_priority: dict[str, int],
-    bottom_exit_junctions: set[str] | None = None,
+    bottom_exit_junctions: AbstractSet[str] | None = None,
     station_offsets: Mapping[tuple[str, str], float] | None = None,
 ) -> dict[tuple[str, str, str], tuple[int, int]]:
     """Pre-compute bundle assignments for inter-section edges.

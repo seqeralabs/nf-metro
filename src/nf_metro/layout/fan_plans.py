@@ -55,6 +55,9 @@ from nf_metro.layout.route_plan import (
     fan_lane_seat_keys,
     ordered_unique,
 )
+from nf_metro.layout.routing.common import lines_by_section
+from nf_metro.layout.routing.context import _section_lane_frame
+from nf_metro.layout.trailing_exits import trailing_exit_section
 from nf_metro.parser.commitments import FlowDirection, is_flow_direction
 from nf_metro.parser.model import LineSpread, MetroGraph, PortSide, Section
 from nf_metro.parser.route_topology import (
@@ -1286,27 +1289,15 @@ def _entry_offset_carriers(
     )
 
 
-def _section_line_index(graph: MetroGraph) -> dict[str, frozenset[str]]:
-    """Every line the stations of each section carry, indexed in one walk."""
-    return {
-        section_id: frozenset(
-            line_id
-            for member_id in section.station_ids
-            for line_id in graph.station_lines(member_id)
-        )
-        for section_id, section in graph.sections.items()
-    }
-
-
 def _rides_foreign_line_corridor(
     graph: MetroGraph,
     station_id: str,
     fan_lines: frozenset[str],
-    section_lines: dict[str, frozenset[str]] | None = None,
+    section_lines: Mapping[str, AbstractSet[str]] | None = None,
 ) -> bool:
     """Whether *station_id* only relays a corridor that carries a non-fan line.
 
-    *section_lines* is :func:`_section_line_index`, which a caller asking about
+    *section_lines* is :func:`lines_by_section`, which a caller asking about
     a whole carrier set builds once and shares; a lone question builds its own.
 
     Scoped to ports, junctions and hand-over stations: a fork or join station
@@ -1329,7 +1320,7 @@ def _rides_foreign_line_corridor(
         and not _retags_its_line(graph, station_id)
     ):
         return False
-    index = _section_line_index(graph) if section_lines is None else section_lines
+    index = lines_by_section(graph) if section_lines is None else section_lines
 
     def carries_foreign_line(section_id: str | None) -> bool:
         return not index.get(section_id or "", frozenset()) <= fan_lines
@@ -1409,7 +1400,7 @@ def _offset_carriers(
 
     if not carrier_lines:
         return ()
-    section_lines = _section_line_index(graph)
+    section_lines = lines_by_section(graph)
     kept = {
         station_id: frozenset(lines)
         for station_id, lines in carrier_lines.items()
@@ -3809,11 +3800,51 @@ def _boundary_spreads_on_axis(
     )
 
 
+def _fork_feed_lane_sign(
+    graph: MetroGraph,
+    plan: FanPlan,
+    frame: AxisFrame,
+    line_id: str,
+    positive_fan: set[str] | None,
+) -> float:
+    """The sign a junction fork carries *line_id*'s lane offset with on *frame*.
+
+    A junction fed through a vertical-flow section's trailing exit owns no
+    section, so it carries the lanes that exit hands across: on the frame's
+    secondary axis only when the exit spreads them there
+    (:func:`_boundary_spreads_on_axis`), signed as the exit's section draws
+    them.  Any other junction carries its offset unsigned, and only when the
+    frame spreads lanes along y.
+    """
+    feeder_id = next(
+        (
+            edge.source
+            for edge in graph.edges_to(plan.fork_station_id)
+            if edge.line_id == line_id
+        ),
+        None,
+    )
+    if feeder_id is None:
+        return 0.0
+    section = trailing_exit_section(graph, graph.ports.get(feeder_id))
+    if section is None:
+        return 1.0 if frame.secondary.name == "y" else 0.0
+    if plan.direction is not None and not _boundary_spreads_on_axis(
+        graph,
+        feeder_id,
+        perpendicular_sides=perpendicular_port_sides(plan.direction),
+        axis_name=frame.secondary.name,
+    ):
+        return 0.0
+    return _section_lane_frame(graph, section, positive_fan).secondary_sign
+
+
 def _validate_fan_runtime_frame(
     graph: MetroGraph,
     plan: FanPlan,
     bound_routes: Mapping[ResolvedEdge, RoutedPath],
     station_offsets: dict[tuple[str, str], float],
+    positive_fan: set[str] | None,
 ) -> None:
     """Validate final route continuity against one fan's frozen frame."""
     from nf_metro.layout.routing.common import apply_route_offsets
@@ -3932,11 +3963,9 @@ def _validate_fan_runtime_frame(
     )
     if carrier is None:
         for line_id, point in fork_endpoints:
-            external_offset = (
-                station_offsets.get((plan.fork_station_id, line_id), 0.0)
-                if secondary_axis == 1
-                else 0.0
-            )
+            external_offset = _fork_feed_lane_sign(
+                graph, plan, plan.frame, line_id, positive_fan
+            ) * station_offsets.get((plan.fork_station_id, line_id), 0.0)
             if (
                 abs(point[secondary_axis] - planned_base - external_offset)
                 > COORD_TOLERANCE_FINE
@@ -3963,13 +3992,15 @@ def validate_fan_route_emissions(
     *,
     planned_system_ids: frozenset[RouteSystemId] | None = None,
     covered_edges: frozenset[ResolvedEdge] = frozenset(),
+    positive_fan: set[str] | None = None,
 ) -> None:
     """Bind every planned fan member and exclusive emitter exactly once.
 
     A leg in *covered_edges* is one another member draws end to end, so it
     carries no geometry of its own: a fan whose path runs over it reads it
     rather than emitting it, and binding it to its carrier would state the
-    carrier's far endpoint at this leg's own.
+    carrier's far endpoint at this leg's own.  *positive_fan* (derived when
+    ``None``) is the routing context's positive-fan section set.
     """
 
     def emitted_plan(plan: FanPlan) -> bool:
@@ -4049,7 +4080,9 @@ def validate_fan_route_emissions(
     route_list = list(routes)
     offset_dict = dict(station_offsets)
     for plan, bound_routes in bound_routes_by_plan:
-        _validate_fan_runtime_frame(graph, plan, bound_routes, offset_dict)
+        _validate_fan_runtime_frame(
+            graph, plan, bound_routes, offset_dict, positive_fan
+        )
     planned_routes = tuple(
         {
             id(route): route
