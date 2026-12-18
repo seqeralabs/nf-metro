@@ -55,6 +55,15 @@ the turn-round side throughout; a plan in which two linked U-turns share a
 screen side raises.
 A direct turn-round whose two sides are clear and equally long takes the side
 with free room.  Any other U-turn keeps the screen-below side.
+A run diverting round the sections stacked in its trailing exit's column,
+straight into a facing entry or as a junction branch
+(:func:`~nf_metro.layout.trailing_exits.stack_detours`), is a bypass on the
+side of the exit's bundle its lines stand outermost on, so it peels off
+crossing none of the exit's other lines.  A run carrying every line of the
+exit, or lines inside other lanes, or off an exit whose lanes are undecided,
+passes on the exit section's lane-fan side.  The exit's own record of the run,
+which the track plan reads to lay the exit's lanes, states that lane-fan side.
+Every such run has a record, on the entry's band or not.
 
 **Entry order**, as a sort key with the earlier field deciding:
 
@@ -136,6 +145,7 @@ from nf_metro.layout.routing.orientation import (
     get_point_coordinate,
     lateral_axis,
 )
+from nf_metro.layout.trailing_exits import stack_detour_side, stack_detours
 from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide, Section
 
 _Point = tuple[float, float]
@@ -188,6 +198,10 @@ class SideRule(Enum):
     """A fork's branch off an exit heading across the entry's travel, holding the
     outermost lanes of its turn there, passes on the side the exit faces; a
     branch inside other lanes passes on the other side, crossing none of them."""
+    STACK_DETOUR = "stack-detour"
+    """A run diverting round its trailing exit column's stack passes on the
+    side of the exit's bundle its lines stand outermost on, else on the exit
+    section's lane-fan side (module docstring, **Approach**)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -493,6 +507,7 @@ class PortOrderBuilder:
         self.direct_hops: dict[tuple[str, str], _CorridorHop] | None = None
         self.corridor_sides: dict[tuple[str, str], tuple[int, SideRule]] = {}
         self.turn_round_fallbacks: list[tuple[str, str]] = []
+        self.stack_detours = stack_detours(graph)
 
     def point(self, node_id: str) -> _Point:
         station = self.graph.stations[node_id]
@@ -640,7 +655,10 @@ class PortOrderBuilder:
         reach = _behind(cell, here, travel)
         below = _sign(_lateral((0.0, 1.0), _ORIGIN, travel) or 1.0)
         self.approaching.add(key)
-        if reach < -SAME_Y_TOLERANCE:
+        stack = self.detour_side(entry_id, source_id, travel)
+        if stack is not None:
+            side, rule, kind = stack, SideRule.STACK_DETOUR, ApproachKind.BYPASS
+        elif reach < -SAME_Y_TOLERANCE:
             side, rule = self.u_turn_side(entry_id, source_id, below)
             kind = ApproachKind.U_TURN
         elif self.section_between(entry_id, source_id, travel, here, reach):
@@ -652,6 +670,37 @@ class PortOrderBuilder:
         record = Approach(entry_id, source_id, kind, side, rule, reach)
         self.approaches[key] = record
         return record
+
+    def detour_side(
+        self, entry_id: str, source_id: str, travel: Direction
+    ) -> int | None:
+        """:attr:`SideRule.STACK_DETOUR`'s side in *travel*'s frame, or
+        ``None`` where the two ports end no stack-diverted run.  Only the
+        entry's record reads the exit's lanes: the exit's record is an input
+        to them."""
+        graph = self.graph
+        diverted = self.stack_detours.get((source_id, entry_id))
+        exit_id = source_id
+        if diverted is None:
+            diverted = self.stack_detours.get((entry_id, source_id))
+            exit_id = entry_id
+        if diverted is None:
+            return None
+        section = graph.sections[graph.ports[exit_id].section_id]
+        fan = stack_detour_side(graph, section) * right_normal_axis_sign(travel)
+        if exit_id != source_id:
+            return fan
+        # A stack-diverted run ends on a facing entry, so the exit's order is
+        # read across the entry's own travel.
+        assert EXIT_SIDE_DIRECTION[graph.ports[exit_id].side] is travel, (
+            exit_id,
+            entry_id,
+        )
+        lines = self.exit_order(exit_id)
+        if lines is None:
+            return fan
+        ends = [s for s, end in ((-1, lines[0]), (1, lines[-1])) if end in diverted]
+        return ends[0] if len(ends) == 1 else fan
 
     def section_between(
         self,
@@ -1525,7 +1574,9 @@ def decide_ports(builder: PortOrderBuilder) -> PortOrderPlan:
     graph = builder.graph
     for port_id in sorted(graph.ports):
         builder.order_of(port_id)
-    approaches = {key: builder.approach(*key) for key in _same_band_sources(builder)}
+    keys = {*_same_band_sources(builder)}
+    keys.update((entry_id, exit_id) for exit_id, entry_id in builder.stack_detours)
+    approaches = {key: builder.approach(*key) for key in sorted(keys)}
     _check_linked_sides(
         [
             hop

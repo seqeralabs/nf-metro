@@ -7,7 +7,8 @@ from nf_metro.layout.constants import (
     JUNCTION_MARGIN,
 )
 from nf_metro.layout.geometry import sections_share_a_column
-from nf_metro.parser.model import LineSpread, MetroGraph, PortSide, Station
+from nf_metro.layout.routing.common import is_trailing_exit
+from nf_metro.parser.model import LineSpread, MetroGraph, Port, PortSide, Station
 from nf_metro.parser.route_topology import build_route_topology_query
 
 
@@ -71,6 +72,27 @@ def _flow_side_junction_margin(
     if not _drops_down_the_junction_column(graph, jid, exit_port_id):
         return baseline
     return max(baseline, EDGE_TO_BUNDLE_CLEARANCE)
+
+
+def _divergence_junction_xy(
+    graph: MetroGraph, jid: str, exit_port_id: str, exit_x: float, exit_y: float
+) -> tuple[float, float]:
+    """Where a divergence junction stands off the exit port feeding it.
+
+    The junction sits a margin out from the port along the direction the line
+    leaves it, so the feeder reaches it as one straight run on the port's own
+    column (TOP/BOTTOM) or row (LEFT/RIGHT).
+    """
+    side = graph.ports[exit_port_id].side
+    margin = JUNCTION_MARGIN
+    if side in (PortSide.TOP, PortSide.BOTTOM):
+        return exit_x, exit_y + (margin if side is PortSide.BOTTOM else -margin)
+    direction = 1.0 if side is PortSide.RIGHT else -1.0
+    return (
+        exit_x
+        + direction * _flow_side_junction_margin(graph, jid, exit_port_id, margin),
+        exit_y,
+    )
 
 
 def reanchor_junctions(graph: MetroGraph) -> None:
@@ -212,29 +234,14 @@ def _junction_positions(graph: MetroGraph) -> dict[str, tuple[float, float]]:
                 entry_port_xs.append(successor.x)
 
         if exit_port_x is not None and exit_port_y is not None and entry_port_xs:
-            margin = JUNCTION_MARGIN
-            exit_port_obj = graph.ports.get(exit_port_id) if exit_port_id else None
-            if exit_port_obj and exit_port_obj.side in (PortSide.TOP, PortSide.BOTTOM):
-                positions[jid] = (
-                    exit_port_x,
-                    exit_port_y
-                    + (margin if exit_port_obj.side is PortSide.BOTTOM else -margin),
-                )
-            elif exit_port_obj and exit_port_obj.side in (
-                PortSide.RIGHT,
-                PortSide.LEFT,
-            ):
-                direction = 1.0 if exit_port_obj.side == PortSide.RIGHT else -1.0
-                positions[jid] = (
-                    exit_port_x
-                    + direction
-                    * _flow_side_junction_margin(graph, jid, exit_port_id, margin),
-                    exit_port_y,
+            if exit_port_id is not None and exit_port_id in graph.ports:
+                positions[jid] = _divergence_junction_xy(
+                    graph, jid, exit_port_id, exit_port_x, exit_port_y
                 )
             else:
                 nearest_entry_x = min(entry_port_xs, key=lambda x: abs(x - exit_port_x))
                 direction = 1.0 if nearest_entry_x > exit_port_x else -1.0
-                positions[jid] = exit_port_x + direction * margin, exit_port_y
+                positions[jid] = exit_port_x + direction * JUNCTION_MARGIN, exit_port_y
     return positions
 
 
@@ -291,6 +298,22 @@ def _resolve_source_section_id(
     return src_section_id
 
 
+def _top_exit_alignment_xy(
+    graph: MetroGraph, exit_port: Port, exit_station: Station
+) -> tuple[float, float]:
+    """The point an entry aligns to when fed through a junction off a TOP exit.
+
+    Not the junction's own position (:func:`_divergence_junction_xy`, a margin
+    above the port): a side entry levelled with the fork holds the exit port's
+    row, since levelling it with the junction would lift it off its box.  A
+    vertical-flow section's trailing TOP exit keeps the port's column, which a
+    TOP/BOTTOM entry beyond it aligns to; any other TOP exit reads
+    ``JUNCTION_MARGIN`` to the port's right.
+    """
+    trailing = is_trailing_exit(graph, exit_port)
+    return exit_station.x + (0.0 if trailing else JUNCTION_MARGIN), exit_station.y
+
+
 def _resolve_source_xy(
     graph: MetroGraph,
     edge_source: str,
@@ -300,9 +323,9 @@ def _resolve_source_xy(
     """Return effective (x, y) for an edge source.
 
     For port stations, returns coordinates directly.  For junctions,
-    derives coordinates from the feeding exit port, mirroring
-    ``_position_junctions`` logic so that entry-port alignment does
-    not depend on junctions being pre-positioned.  Recurses through
+    derives coordinates from the feeding exit port before junctions are
+    positioned: the junction's own position (:func:`_divergence_junction_xy`),
+    or for a TOP exit :func:`_top_exit_alignment_xy`.  Recurses through
     chained junctions (junction-to-junction edges) to find the
     underlying exit port.
     """
@@ -330,20 +353,11 @@ def _resolve_source_xy(
         exit_port_obj = graph.ports.get(e.source)
         if not exit_port_obj:
             return exit_st.x, exit_st.y
-        # Mirror _position_junctions: the resolved junction X must match
-        # what _position_junctions would write so that downstream
-        # alignment passes consuming this helper see the same coordinate.
-        margin = JUNCTION_MARGIN
-        if exit_port_obj.side == PortSide.BOTTOM:
-            return exit_st.x, exit_st.y + margin
-        elif exit_port_obj.side in (PortSide.RIGHT, PortSide.LEFT):
-            flow_margin = _flow_side_junction_margin(
-                graph, edge_source, e.source, margin
-            )
-            direction = 1.0 if exit_port_obj.side == PortSide.RIGHT else -1.0
-            return exit_st.x + direction * flow_margin, exit_st.y
-        else:
-            return exit_st.x + margin, exit_st.y
+        if exit_port_obj.side is PortSide.TOP:
+            return _top_exit_alignment_xy(graph, exit_port_obj, exit_st)
+        return _divergence_junction_xy(
+            graph, edge_source, e.source, exit_st.x, exit_st.y
+        )
 
     # Recurse through chained junctions to find the underlying exit port.
     for js in chained:

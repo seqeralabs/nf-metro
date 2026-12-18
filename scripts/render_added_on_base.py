@@ -86,6 +86,7 @@ def main() -> None:
                 debug=info["debug"],
                 self_color_scheme=info["self_color_scheme"],
                 input_format=info["input_format"],
+                font_portability=info["font_portability"],
             )
             print(f"  {name}: renders on base code")
         except Exception as exc:  # noqa: BLE001 - the abort is the datum

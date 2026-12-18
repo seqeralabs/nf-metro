@@ -1,0 +1,26 @@
+%%metro title: TB bottom-exit junction forking two lines over a fanning section
+%%metro line: l1 | Line 1 | #3779b1
+%%metro line: l2 | Line 2 | #a66d13
+%%metro grid: a | 0,0
+%%metro grid: s | 0,1
+%%metro grid: t | 0,2
+
+graph LR
+    subgraph a [A]
+        %%metro direction: TB
+        a0[A0]
+    end
+    subgraph s [S]
+        %%metro direction: TB
+        s0[S0]
+        s1[S1]
+        s2[S2]
+        s0 -->|l1| s1
+        s0 -->|l2| s2
+    end
+    subgraph t [T]
+        %%metro direction: TB
+        t0[T0]
+    end
+    a0 -->|l1,l2| s0
+    a0 -->|l1| t0

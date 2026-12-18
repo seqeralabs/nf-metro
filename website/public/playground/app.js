@@ -1569,9 +1569,7 @@ const EDGE_RE = new RegExp(
     ID_PART +
     ")",
 );
-const DECL_RE = new RegExp("^\\s*(" + ID_PART + ")\\s*" + SHAPE + "?\\s*$");
 const BARE_DECL_RE = new RegExp("^\\s*(" + ID_PART + ")\\s*$");
-const HAS_ARROW = /--+>|--+|==+>|-\.->/;
 
 function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1677,35 +1675,42 @@ function standaloneDeclId(line) {
   return line.match(BARE_DECL_RE)?.[1] ?? null;
 }
 
-// An edge line's node parts, split at its arrows; arrows inside a label's
-// brackets do not split.
-function edgeSegments(line) {
-  const masked = line.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, (m) =>
-    "x".repeat(m.length),
-  );
-  const parts = [];
-  let from = 0;
-  for (const arrow of masked.matchAll(new RegExp(ARROW, "g"))) {
-    parts.push(line.slice(from, arrow.index));
-    from = arrow.index + arrow[0].length;
-  }
-  return parts.length ? [...parts, line.slice(from)] : [];
+// Mirrors the parser's `edge: NAME SHAPE? ARROW EDGELABEL? NAME SHAPE?`: a
+// shape's text may hold its own closing bracket but never an arrow. Chains,
+// `-.->`, trailing text and invalid ids are dropped by the parser, so they
+// match nothing here and declare nothing.
+const EDGE_ID = "[A-Za-z_][A-Za-z0-9_]*";
+const EDGE_SHAPE_INNER = "(?:(?!-->|---|==>).)+";
+const EDGE_SHAPE = `(?:\\(\\[${EDGE_SHAPE_INNER}\\]\\)|\\[\\[${EDGE_SHAPE_INNER}\\]\\]|\\(\\(${EDGE_SHAPE_INNER}\\)\\)|\\[${EDGE_SHAPE_INNER}\\]|\\(${EDGE_SHAPE_INNER}\\)|\\{${EDGE_SHAPE_INNER}\\})`;
+const EDGE_LINE_RE = new RegExp(
+  `^\\s*(${EDGE_ID})\\s*(${EDGE_SHAPE})?\\s*(?:-->|---|==>)\\s*(?:\\|[^|\\n]*\\|)?\\s*(${EDGE_ID})\\s*(${EDGE_SHAPE})?\\s*$`,
+);
+
+// The `id[label]` text of each shaped endpoint of an edge line the parser
+// accepts.
+function edgeEndpoints(line) {
+  const m = line.match(EDGE_LINE_RE);
+  if (!m) return [];
+  return [
+    [m[1], m[2]],
+    [m[3], m[4]],
+  ]
+    .filter(([, shape]) => shape)
+    .map(([id, shape]) => ({ id, text: id + shape }));
 }
 
 // Every declaration of station `id`, in source order: a line of its own, or
 // an edge line that labels it. The parser takes the last as the label, a
 // bare one resetting it to the id. Comments declare nothing.
 function stationDecls(id) {
-  const inline = new RegExp(
-    "^\\s*(?:\\|[^|]*\\|\\s*)?" + escapeRe(id) + "\\s*" + SHAPE,
-  );
-
   const found = [];
   docLines().forEach((line, n) => {
     if (/^\s*%%/.test(line)) return;
     if (standaloneDeclId(line) === id) found.push({ n, inline: false });
-    else if (edgeSegments(line).some((part) => inline.test(part)))
-      found.push({ n, inline: true });
+    else {
+      const end = edgeEndpoints(line).find((e) => e.id === id);
+      if (end) found.push({ n, inline: true, part: end.text });
+    }
   });
   return found;
 }
@@ -1717,10 +1722,14 @@ function editableStationDecl(id) {
   return last && !last.inline ? last.n : null;
 }
 
+// The label the parser gives station `id`: its last declaration's, or the id
+// when that declaration is bare.
 function stationLabel(id) {
-  const n = editableStationDecl(id);
-  if (n == null) return id;
-  const decl = splitStationDecl(editor.getLine(n));
+  const last = stationDecls(id).at(-1);
+  if (!last) return id;
+  const decl = splitStationDecl(
+    last.inline ? last.part : editor.getLine(last.n),
+  );
   return decl ? decl.label.trim() : id;
 }
 
@@ -3167,7 +3176,10 @@ function onPreviewDblClick(e) {
     commitsOn: (k) => k.key === "Enter" && (!k.shiftKey || !multiline),
     onClose: (save, typed) => {
       const next = typed.trim().replaceAll("\n", multiline ? "\\n" : " ");
-      if (save && next && next !== value) commit(next);
+      if (!save || !next || next === value) return;
+      const before = editor.getValue();
+      commit(next);
+      recordSourceChange(before);
     },
   });
 }
@@ -3399,8 +3411,9 @@ function pushCapped(stack, entry) {
   if (stack.length > UNDO_LIMIT) stack.shift();
 }
 
-// Undo entries are `{ edits }` (a changeset snapshot) or `{ text }` (one
-// text-box line change).
+// Undo entries are `{ edits }` (a changeset snapshot), `{ text }` (one
+// text-box line change) or `{ source }` (a whole-source change made on the
+// map, which free edit's stacks would otherwise not see).
 function pushUndo(stack, edits) {
   const snapshot = JSON.stringify(edits);
   if (stack.at(-1)?.edits !== snapshot) pushCapped(stack, { edits: snapshot });
@@ -3420,18 +3433,56 @@ function setFreeEdits(edits, { record = true } = {}) {
 }
 
 // Moves one entry from `from` to `to`: a snapshot restores the changeset, a
-// text entry replays its line (`side` is "before" or "after").
+// text or source entry replays its edit (`side` is "before" or "after").
 function stepFreeEdit(from, to, side) {
   if (pendingGestures.length || !from.length) return false;
   const entry = from.pop();
-  if (entry.text) {
+  if (entry.text || entry.source) {
     to.push(entry);
-    replayTextChange(entry.text, side);
+    if (entry.text) replayTextChange(entry.text, side);
+    else replaySourceChange(entry.source, side);
     return true;
   }
   pushUndo(to, freeEdits);
   setFreeEdits(JSON.parse(entry.edits), { record: false });
   return true;
+}
+
+function recordSourceChange(before) {
+  const after = editor.getValue();
+  if (editMode !== "free-edit" || after === before) return;
+  pushCapped(editUndo, { source: { before, after } });
+  editRedo = [];
+  updateFreeEditStatus();
+}
+
+function replaySourceChange(change, side) {
+  // Skipped unless the source is still what the entry recorded.
+  const expected = change[side === "before" ? "after" : "before"];
+  if (editor.getValue() === expected) {
+    // Replace only the span that differs, so the cursor and scroll position
+    // outside it are left alone.
+    const from = editor.getValue();
+    const to = change[side];
+    let head = 0;
+    while (head < from.length && head < to.length && from[head] === to[head])
+      head++;
+    let tail = 0;
+    while (
+      tail < from.length - head &&
+      tail < to.length - head &&
+      from[from.length - 1 - tail] === to[to.length - 1 - tail]
+    )
+      tail++;
+    editor.replaceRange(
+      to.slice(head, to.length - tail),
+      editor.posFromIndex(head),
+      editor.posFromIndex(from.length - tail),
+      foldingOrigin("source-replay"),
+    );
+  } else toast("The source changed since, so this step was skipped.");
+  doRender();
+  updateFreeEditStatus();
 }
 
 const undoFreeEdit = () => stepFreeEdit(editUndo, editRedo, "before");

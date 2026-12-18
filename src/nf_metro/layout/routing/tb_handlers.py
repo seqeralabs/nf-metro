@@ -43,8 +43,8 @@ from nf_metro.layout.routing.common import (
     OffsetRegime,
     RoutedPath,
     _compute_diagonal_placement,
+    is_trailing_exit,
     right_normal_axis_sign,
-    trailing_perp_side,
     vertical_direction,
 )
 from nf_metro.layout.routing.context import (
@@ -109,19 +109,12 @@ def _section_link_owner(
     src_sec = src.section_id
     tgt_sec = tgt.section_id
 
-    tgt_exit_port = graph.ports.get(edge.target)
-    tgt_is_trailing_exit = (
-        tgt_exit_port is not None
-        and not tgt_exit_port.is_entry
-        and src_sec is not None
-        and tgt_exit_port.side == trailing_perp_side(graph.sections[src_sec].direction)
-    )
     if not (
         src_sec
         and src_sec == tgt_sec
         and src_sec in ctx.tb_sections
         and not src.is_port
-        and (not tgt.is_port or tgt_is_trailing_exit)
+        and (not tgt.is_port or is_trailing_exit(graph, graph.ports.get(edge.target)))
     ):
         return None
     return graph.sections[src_sec]

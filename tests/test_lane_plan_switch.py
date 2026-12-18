@@ -883,7 +883,6 @@ _L_SHAPE_DROP = (
 DRAWN_PROPERTY_FAILURES = {
     _every_approach_arrives_on_its_planned_side: {
         "examples/topologies/peeloff_straight_drop_near_wall.mmd": _L_SHAPE_DROP,
-        "examples/topologies/tb_bottom_exit_fork_diamond.mmd": _L_SHAPE_DROP,
     },
 }
 

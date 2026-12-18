@@ -48,7 +48,10 @@ from nf_metro.layout.pass_metrics import (
     min_inter_section_gap,
     min_station_flat_length,
 )
-from nf_metro.layout.route_topology import divergence_junction_sources
+from nf_metro.layout.route_topology import (
+    divergence_junction_exit_ports,
+    divergence_junction_sources,
+)
 from nf_metro.layout.routing.common import (
     flanked_cross_row_riser_neighbour_col,
     inter_row_wrap_band,
@@ -61,6 +64,7 @@ from nf_metro.layout.routing.common import (
 from nf_metro.layout.seam_topology import (
     entry_fan_receives_stacked_reversed_bundle,
 )
+from nf_metro.layout.trailing_exits import stack_diverted_junction_branches
 from nf_metro.parser.model import (
     Edge,
     MetroGraph,
@@ -933,7 +937,10 @@ def _inter_row_routing_minimums(graph: MetroGraph) -> dict[tuple[int, int], floa
     """
     wrap = _wrap_bundle_row_minimums(graph)
     minimums = dict(wrap)
-    for gap, band in _merge_trunk_row_minimums(graph).items():
+    for gap, band in (
+        *_merge_trunk_row_minimums(graph).items(),
+        *_around_stack_junction_row_minimums(graph).items(),
+    ):
         minimums[gap] = max(minimums.get(gap, 0.0), band)
     # A same-row over-top wrap (a feed from a section to a horizontal-side entry
     # of a same-row neighbour, looping over the neighbour's top) shares the gap
@@ -1092,6 +1099,35 @@ def run_gap_measure(
         return out
 
     return measure
+
+
+def _around_stack_junction_row_minimums(
+    graph: MetroGraph,
+) -> dict[tuple[int, int], float]:
+    """Row gaps a junction branch diverted round its own column's stack needs.
+
+    The diverted branch (:func:`stack_diverted_junction_branches`) jogs out
+    through the gap just past the source row and back through the gap just
+    before the target row.  Each jog is a horizontal inter-row run, so both gaps
+    reserve a wrap band for the branch's lines.
+    """
+    per_gap: dict[tuple[int, int], dict[str, set[str]]] = defaultdict(
+        lambda: defaultdict(set)
+    )
+    exit_ports = divergence_junction_exit_ports(graph)
+    diverted = stack_diverted_junction_branches(graph, exit_ports)
+    for junction_id, edge in diverted.items():
+        lo, hi = sorted(
+            graph.sections[graph.ports[port_id].section_id].grid_row
+            for port_id in (exit_ports[junction_id], edge.target)
+        )
+        per_gap[(lo, lo + 1)][junction_id].add(edge.line_id)
+        per_gap[(hi - 1, hi)][junction_id].add(edge.line_id)
+    offset_step = graph_offset_step(graph)
+    return {
+        gap: inter_row_wrap_band(widest, offset_step)
+        for gap, widest in _widest_lines_per_gap(per_gap).items()
+    }
 
 
 def _over_top_wrap_row_minimums(graph: MetroGraph) -> dict[tuple[int, int], int]:
@@ -1782,13 +1818,20 @@ def _enforce_min_row_gaps(
     both bounding sections.  That requirement is bbox-to-bbox (no header
     protrusion).  No port or route exists yet, so a wrap run's gap is read
     across the whole rows (:func:`run_gap_shortfalls` with ``path_known``
-    false) and a merge trunk's across the row envelopes, rather than only
-    between horizontally-overlapping pairs.
+    false), and a merge trunk's or a stack-diverted junction branch's across
+    the row envelopes, rather than only between horizontally-overlapping
+    pairs.
     """
     if not row_assign:
         return
     wrap_min_by_pair = wrap_min_by_pair or {}
-    trunk_min = _merge_trunk_row_minimums(graph) if wrap_min_by_pair else {}
+    envelope_min: dict[tuple[int, int], float] = {}
+    if wrap_min_by_pair:
+        for pair, band in (
+            *_merge_trunk_row_minimums(graph).items(),
+            *_around_stack_junction_row_minimums(graph).items(),
+        ):
+            envelope_min[pair] = max(envelope_min.get(pair, 0.0), band)
     measure_runs = run_gap_measure(graph, path_known=False)
 
     min_row = min(row_assign.values())
@@ -1831,20 +1874,21 @@ def _enforce_min_row_gaps(
             header_deficit = min_gap - worst_gap
 
         # Routing deficit: keep an inter-row wrap bundle clear of both
-        # bounding sections, and a bottommost merge trunk's channel clear of
-        # both row envelopes.  Bbox-to-bbox, no header protrusion.
+        # bounding sections, and a bottommost merge trunk's channel or a
+        # diverted junction branch's jog clear of both row envelopes.
+        # Bbox-to-bbox, no header protrusion.
         wrap_deficit = 0.0
         wrap_min = wrap_min_by_pair.get((row, row + 1))
         if wrap_min is not None:
             run = measure_runs(_placed_top, _placed_bottom).get(row + 1)
             if run is not None:
                 wrap_deficit = run.deficit
-            trunk_band = trunk_min.get((row, row + 1))
-            if trunk_band is not None:
+            envelope_band = envelope_min.get((row, row + 1))
+            if envelope_band is not None:
                 envelope_gap = min(_placed_top(s) for s in lower_secs) - max(
                     _placed_bottom(s) for s in upper_secs
                 )
-                wrap_deficit = max(wrap_deficit, trunk_band - envelope_gap)
+                wrap_deficit = max(wrap_deficit, envelope_band - envelope_gap)
 
         deficit = max(header_deficit, wrap_deficit)
         if deficit <= 0:
