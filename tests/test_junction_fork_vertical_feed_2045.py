@@ -361,3 +361,51 @@ def test_trailing_top_exit_junction_is_predicted_on_its_column() -> None:
     predicted = _resolve_source_xy(graph, junction.id, set(graph.junctions))
     assert predicted is not None
     assert abs(predicted[0] - junction.x) <= TOLERANCE
+
+
+_FORK_ABOVE_A_WIDE_COLUMN = """\
+%%metro line: m0 | L0 | #e6194b
+%%metro line: m1 | L1 | #3cb44b
+%%metro line: m3 | L3 | #f58231
+
+graph LR
+    subgraph z0 [Zone 0]
+        q0x3[Q0X3]
+    end
+    subgraph z1 [Zone 1]
+        q1x0[Q1X0]
+    end
+    subgraph z2 [Zone 2]
+        %%metro direction: BT
+        q2x0[Q2X0]
+        q2x1[Q2X1]
+        q2x2[Q2X2]
+        q2x3[Q2X3]
+        q2x0 -->|m0| q2x1
+        q2x1 -->|m1| q2x2
+    end
+    subgraph z3 [Zone 3]
+        q3x0[Q3X0]
+        q3x1[Q3X1]
+        q3x2[Q3X2]
+        q3x1 -->|m0| q3x2
+    end
+    subgraph z4 [Zone 4]
+        q4x0[Q4X0]
+        q4x3[Q4X3]
+    end
+    q2x3 -->|m3| q3x0
+    q3x1 -->|m0| q4x0
+    q0x3 -->|m1| q1x0
+    q2x3 -->|m0| q4x3
+"""
+
+
+def test_fork_above_a_column_wider_than_its_row_gaps_renders() -> None:
+    """A BT section's trailing TOP fork stands over its own column, which this
+    section widens past the section below it.  The feeder and the branches
+    rising off the fork run in that column, not in the gap the lower row's two
+    sections part at the same X, so they owe that gap no channel slot."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert render_string(_FORK_ABOVE_A_WIDE_COLUMN)

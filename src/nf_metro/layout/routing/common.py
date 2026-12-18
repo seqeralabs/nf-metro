@@ -815,9 +815,11 @@ def gap_lo_for_x(
     in, so it can declare a :class:`GapSlot` without the post-routing pass having
     to rediscover it from raw geometry.  A leg at *x* spanning ``[y_lo, y_hi]``
     is matched to the row whose gap edges bracket *x* AND whose vertical band the
-    leg overlaps; failing that, to any row whose edges bracket *x*; failing that,
-    to the row-agnostic union (``row = None``).  ``None`` when *x* sits outside
-    every inter-column gap.
+    leg overlaps; failing that, to any row whose edges bracket *x*, provided the
+    row-agnostic union of that gap brackets it too (no section of either
+    bounding column, in any row, stands over *x*); failing that, to the union
+    itself (``row = None``).  ``None`` when *x* sits outside every inter-column
+    gap.
     """
     if lookup is None:
         lookup = gap_lookup_geometry(graph)
@@ -834,14 +836,12 @@ def gap_lo_for_x(
             band = lookup.row_bands.get(r)
             if band is not None and y_lo < band[1] and band[0] < y_hi:
                 return lo, r
-    if bracket is not None:
-        return bracket
     for lo, hi in zip(lookup.cols, lookup.cols[1:]):
         if hi != lo + 1:
             continue
         left, right = column_gap_edges(graph, lo, hi, row=None)
         if right > left and left - tol <= x <= right + tol:
-            return lo, None
+            return bracket if bracket is not None and bracket[0] == lo else (lo, None)
     return None
 
 
