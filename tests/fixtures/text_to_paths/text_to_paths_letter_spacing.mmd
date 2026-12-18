@@ -1,0 +1,20 @@
+%%metro title: Letter spacing
+%%metro style: london-tube
+%%metro line: a | A | #DC241F
+
+%% Rendered with --text-to-paths in the render diff. The london-tube theme
+%% letter-spaces its section titles, which paths mode must space and centre
+%% where the text draws them.
+
+graph LR
+    subgraph s1 [Prepare]
+        trim[Trim]
+        qc[QC]
+        trim -->|a| qc
+    end
+    subgraph s2 [Align]
+        align[Align]
+        sort[Sort]
+        align -->|a| sort
+    end
+    qc -->|a| align

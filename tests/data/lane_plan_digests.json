@@ -546,6 +546,7 @@
  "tests/fixtures/tb_exit_terminal_on_carrier.mmd": "095a204628263d2d",
  "tests/fixtures/tb_right_exit_feeder_slots.mmd": "a65fef656f9f8873",
  "tests/fixtures/text_to_paths/text_to_paths_baselines.mmd": "b3e8a2d571ab7022",
+ "tests/fixtures/text_to_paths/text_to_paths_letter_spacing.mmd": "07b444035cb1bbb8",
  "tests/fixtures/through_section/riboseq_packed_lr.mmd": "afa1219c348fd10f",
  "tests/fixtures/topologies/convergence_handedness_repro.mmd": "eef637183d7b2604",
  "tests/fixtures/topologies/convergence_shared_terminal_exit_turn.mmd": "eef637183d7b2604",

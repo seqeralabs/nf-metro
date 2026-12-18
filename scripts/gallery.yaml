@@ -2796,7 +2796,9 @@ render_only:
     - hash_seed_determinism/seed_72
     - hash_seed_determinism/seed_77
     - text_to_paths/text_to_paths_baselines
+    - text_to_paths/text_to_paths_letter_spacing
   # test_fixtures stems rendered with --text-to-paths, so glyph placement in that
   # mode has a render-diff surface.
   text_to_paths:
     - text_to_paths/text_to_paths_baselines
+    - text_to_paths/text_to_paths_letter_spacing
