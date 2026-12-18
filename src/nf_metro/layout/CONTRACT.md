@@ -1446,8 +1446,8 @@ in pipeline order.
   and each box's x edges grow to its labels' reach, the edge ports riding
   them.  At the close the label pass reads the decided record and records each
   label's box relative to its station (`graph.label_extents`); at Stage 6.12b
-  every box grows along x to contain them with `LABEL_BBOX_MARGIN`, its edge ports
-  riding the grown edge (Stages 6.13 and 6.15a hold them along y), and a
+  every box grows along x to contain them with `LABEL_BBOX_MARGIN` (Stages 6.13
+  and 6.15a contain them along y), its edge ports riding the grown edge, and a
   vertical-flow box that a label overflows along
   x raises `PhaseInvariantError` (Stage 1.1 reserved that room).  Rail-mode
   layouts record no windows and take the label offsets and box extents alone.  Under `validate` a rebuilt record

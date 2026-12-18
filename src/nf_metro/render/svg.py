@@ -2824,8 +2824,6 @@ def _build_render_plan_scaled(
     _assert_group_band_room_drawn(graph, group_bands)
     _assert_station_labels_in_their_boxes(graph, labels)
 
-    # Resolve headers against the final section bboxes (label and group
-    # reservations above can grow a box, moving where its header sits).
     lettering = HeaderLettering(
         theme.uppercase_section_labels, theme.section_label_letter_spacing
     )

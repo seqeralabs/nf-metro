@@ -34,6 +34,7 @@ from conftest import (
     CONTENT_PLACEMENT_PHASES,
     INHERITED_LANE_REACH_ABORT,
     PROBE_LAYOUT_ABORTS,
+    layout_at_probe,
 )
 from corpus_sweep import (
     corpus_check,
@@ -1496,6 +1497,17 @@ def test_seed_72_carrier_seat_owns_the_exit_without_moving_consumer_entry():
 def test_hash_seed_flow_exit_carrier_anchors_are_reconciled(fixture):
     """Every frozen recovery seed honours the shared carrier predicate."""
     graph = _layout(fixture, center_ports=False)
+    _guard_flow_exit_anchored_to_carrier(graph, "test")
+
+
+def test_seed_41_flow_exit_carrier_anchors_hold_where_its_routing_aborts():
+    """seed_41's routing aborts, so its carrier anchors are read from the
+    layout its label probe reaches."""
+    rel = "tests/fixtures/hash_seed_determinism/seed_41.mmd"
+    path = FIXTURES / "hash_seed_determinism" / "seed_41.mmd"
+    graph = layout_at_probe(
+        path.read_text(), PROBE_LAYOUT_ABORTS[rel], source_dir=str(path.parent)
+    )
     _guard_flow_exit_anchored_to_carrier(graph, "test")
 
 
