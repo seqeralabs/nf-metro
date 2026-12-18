@@ -75,8 +75,7 @@ _DROP_ATTRS = frozenset(
     }
 )
 
-# Match a complete <text …>content</text> element (single-line content).
-# drawsvg never emits <tspan> for nf-metro output.
+# Match a complete <text …>content</text> element.
 _TEXT_ELEM_RE = re.compile(
     r"<text\b([^>]*)>(.*?)</text>",
     re.DOTALL,
@@ -304,7 +303,7 @@ def _text_elem_to_paths(
 
     # Each line's dy moves the pen from the previous line's position, and the
     # dominant-baseline drop applies to every line alike.
-    pen_y = y + _parse_dy(attrs.get("dy", "0"), font_size)
+    pen_y = y
     path_parts: list[str] = []
     for line_x, line_dy, text in _text_lines(attrs, match.group(2), font_size):
         pen_y += line_dy
@@ -338,13 +337,18 @@ def _text_lines(
     attrs: dict[str, str], content: str, font_size: float
 ) -> list[tuple[float, float, str]]:
     """``(x, dy, text)`` for each drawn line: one per ``<tspan>`` child, or the
-    element's own text when it has none.  Entities are decoded."""
+    element's own text when it has none.  Entities are decoded.
+
+    A dy applies to the first character it reaches, and the innermost one set
+    wins: the ``<text>``'s own dy moves the first line only when that line's
+    ``<tspan>`` sets none."""
+    outer_dy = _parse_dy(attrs.get("dy", "0"), font_size)
     if "<" not in content:
-        return [(float(attrs.get("x", "0")), 0.0, html.unescape(content))]
+        return [(float(attrs.get("x", "0")), outer_dy, html.unescape(content))]
     if _TSPAN_RE.sub("", content).strip():
         raise ValueError(f"text_to_paths cannot place mixed <text> content {content!r}")
     lines = []
-    for span in _TSPAN_RE.finditer(content):
+    for i, span in enumerate(_TSPAN_RE.finditer(content)):
         span_attrs = _parse_attrs(span.group(1))
         if "x" not in span_attrs:
             raise ValueError(
@@ -353,7 +357,9 @@ def _text_lines(
         lines.append(
             (
                 float(span_attrs["x"]),
-                _parse_dy(span_attrs.get("dy", "0"), font_size),
+                _parse_dy(span_attrs["dy"], font_size)
+                if "dy" in span_attrs
+                else (outer_dy if i == 0 else 0.0),
                 html.unescape(span.group(2)),
             )
         )

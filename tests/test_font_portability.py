@@ -210,17 +210,18 @@ def _assert_same_ink_rows(text_elem: str, paths_elem: str, **canvas) -> None:
     ],
     ids=["one-line", "wrapped"],
 )
+@pytest.mark.parametrize("outer_dy", ["", ' dy="0.3em"'], ids=["no-dy", "dy"])
 @pytest.mark.parametrize("baseline", ["auto", "hanging", "central"])
 @pytest.mark.parametrize("weight", ["normal", "bold"])
 def test_text_to_paths_places_ink_where_text_draws(
-    weight: str, baseline: str, content: str
+    weight: str, baseline: str, content: str, outer_dy: str
 ) -> None:
     from nf_metro.render.font_embed import text_to_paths
 
     text = (
         f'<text x="80" y="131" font-family="Inter" font-size="13" '
         f'font-weight="{weight}" text-anchor="middle" '
-        f'dominant-baseline="{baseline}">{content}</text>'
+        f'dominant-baseline="{baseline}"{outer_dy}>{content}</text>'
     )
     _assert_same_ink_rows(text, text_to_paths(text))
 
@@ -263,6 +264,7 @@ def test_text_to_paths_keeps_the_label_halo_width() -> None:
         'data-station-id="qc"',
         'data-station-id="align"',
         'data-station-id="sort"',
+        'class="nf-metro-section-label" data-section-id="s2"',
         'class="nf-metro-group-label"',
     ],
 )

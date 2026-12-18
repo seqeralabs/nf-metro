@@ -90,10 +90,10 @@ dev = [
 # render-diff fixtures drawn with --text-to-paths.
 docs = [
     "pyyaml>=6.0",
-    "fonttools[woff]>=4.0",
+    "fonttools[woff]>=4.28.5",
 ]
 font = [
-    "fonttools[woff]>=4.0",
+    "fonttools[woff]>=4.28.5",
 ]
 
 # The skill self-check needs pyyaml for the gallery corpus map, and a tokenizer to

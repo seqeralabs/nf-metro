@@ -1,13 +1,15 @@
 %%metro title: Baselines
 %%metro line: a | A | #e63946
 %%metro group: Trimming | trim, qc
+%%metro grid: s2 | 0,1
 
 %% Rendered with --text-to-paths in the render diff. Covers every
 %% dominant-baseline the renderer emits: a hanging label below a station
 %% (Trim reads), a wrapped auto label above one (Quality control), central
 %% labels beside a vertical-flow station (Align, and Sort BAM wrapped) and a
 %% hanging group caption (Trimming). Station labels draw a halo, which shows
-%% against the section fill.
+%% against the section fill. Section 2 sits on its own row so its title has
+%% room to wrap.
 
 graph LR
     subgraph s1 [Prepare]
@@ -15,7 +17,7 @@ graph LR
         qc[Quality \n control]
         trim -->|a| qc
     end
-    subgraph s2 [Align]
+    subgraph s2 [Align and sort reads]
         %%metro direction: TB
         align[Align]
         sort[Sort \n BAM]
