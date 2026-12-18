@@ -1677,35 +1677,37 @@ function standaloneDeclId(line) {
   return line.match(BARE_DECL_RE)?.[1] ?? null;
 }
 
-// An edge line's node parts, split at its arrows; arrows inside a label's
-// brackets do not split.
+// The two node parts of an edge line the parser accepts: exactly one arrow
+// outside any label's brackets. Chains and `-.->` lines are dropped by the
+// parser, so they declare nothing.
 function edgeSegments(line) {
   const masked = line.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, (m) =>
     "x".repeat(m.length),
   );
-  const parts = [];
-  let from = 0;
-  for (const arrow of masked.matchAll(new RegExp(ARROW, "g"))) {
-    parts.push(line.slice(from, arrow.index));
-    from = arrow.index + arrow[0].length;
-  }
-  return parts.length ? [...parts, line.slice(from)] : [];
+  const arrows = [...masked.matchAll(new RegExp(EDGE_TOKEN.source, "g"))];
+  if (arrows.length !== 1) return [];
+  const [arrow] = arrows;
+  return [
+    line.slice(0, arrow.index),
+    line.slice(arrow.index + arrow[0].length),
+  ];
 }
 
 // Every declaration of station `id`, in source order: a line of its own, or
 // an edge line that labels it. The parser takes the last as the label, a
 // bare one resetting it to the id. Comments declare nothing.
 function stationDecls(id) {
-  const inline = new RegExp(
-    "^\\s*(?:\\|[^|]*\\|\\s*)?" + escapeRe(id) + "\\s*" + SHAPE,
-  );
-
+  const inline = new RegExp("^\\s*" + escapeRe(id) + "\\s*" + SHAPE);
   const found = [];
   docLines().forEach((line, n) => {
     if (/^\s*%%/.test(line)) return;
     if (standaloneDeclId(line) === id) found.push({ n, inline: false });
-    else if (edgeSegments(line).some((part) => inline.test(part)))
-      found.push({ n, inline: true });
+    else {
+      const part = edgeSegments(line)
+        .map((p) => p.replace(/^\s*\|[^|]*\|/, ""))
+        .find((p) => inline.test(p));
+      if (part) found.push({ n, inline: true, part });
+    }
   });
   return found;
 }
@@ -1717,10 +1719,14 @@ function editableStationDecl(id) {
   return last && !last.inline ? last.n : null;
 }
 
+// The label the parser gives station `id`: its last declaration's, or the id
+// when that declaration is bare.
 function stationLabel(id) {
-  const n = editableStationDecl(id);
-  if (n == null) return id;
-  const decl = splitStationDecl(editor.getLine(n));
+  const last = stationDecls(id).at(-1);
+  if (!last) return id;
+  const decl = splitStationDecl(
+    last.inline ? last.part : editor.getLine(last.n),
+  );
   return decl ? decl.label.trim() : id;
 }
 
@@ -3167,7 +3173,10 @@ function onPreviewDblClick(e) {
     commitsOn: (k) => k.key === "Enter" && (!k.shiftKey || !multiline),
     onClose: (save, typed) => {
       const next = typed.trim().replaceAll("\n", multiline ? "\\n" : " ");
-      if (save && next && next !== value) commit(next);
+      if (!save || !next || next === value) return;
+      const before = editor.getValue();
+      commit(next);
+      recordSourceChange(before);
     },
   });
 }
@@ -3399,8 +3408,9 @@ function pushCapped(stack, entry) {
   if (stack.length > UNDO_LIMIT) stack.shift();
 }
 
-// Undo entries are `{ edits }` (a changeset snapshot) or `{ text }` (one
-// text-box line change).
+// Undo entries are `{ edits }` (a changeset snapshot), `{ text }` (one
+// text-box line change) or `{ source }` (a whole-source change made on the
+// map, which free edit's stacks would otherwise not see).
 function pushUndo(stack, edits) {
   const snapshot = JSON.stringify(edits);
   if (stack.at(-1)?.edits !== snapshot) pushCapped(stack, { edits: snapshot });
@@ -3424,14 +3434,39 @@ function setFreeEdits(edits, { record = true } = {}) {
 function stepFreeEdit(from, to, side) {
   if (pendingGestures.length || !from.length) return false;
   const entry = from.pop();
-  if (entry.text) {
+  if (entry.text || entry.source) {
     to.push(entry);
-    replayTextChange(entry.text, side);
+    if (entry.text) replayTextChange(entry.text, side);
+    else replaySourceChange(entry.source, side);
     return true;
   }
   pushUndo(to, freeEdits);
   setFreeEdits(JSON.parse(entry.edits), { record: false });
   return true;
+}
+
+function recordSourceChange(before) {
+  const after = editor.getValue();
+  if (editMode !== "free-edit" || after === before) return;
+  pushCapped(editUndo, { source: { before, after } });
+  editRedo = [];
+  updateFreeEditStatus();
+}
+
+function replaySourceChange(change, side) {
+  // Skipped unless the source is still what the entry recorded.
+  const expected = change[side === "before" ? "after" : "before"];
+  if (editor.getValue() === expected) {
+    const last = editor.lastLine();
+    editor.replaceRange(
+      change[side],
+      { line: 0, ch: 0 },
+      { line: last, ch: editor.getLine(last).length },
+      foldingOrigin("source-replay"),
+    );
+  } else toast("The source changed since, so this step was skipped.");
+  doRender();
+  updateFreeEditStatus();
 }
 
 const undoFreeEdit = () => stepFreeEdit(editUndo, editRedo, "before");
