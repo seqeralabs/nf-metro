@@ -126,7 +126,6 @@ from nf_metro.layout.routing.common import (
     vertical_flow_sections,
 )
 from nf_metro.layout.routing.context import partial_flat_continuation_lines
-from nf_metro.layout.rules import Rule
 from nf_metro.layout.seam_topology import (
     entry_fan_receives_stacked_reversed_bundle,
 )
@@ -8089,7 +8088,6 @@ def _check_spec(
     *,
     issue_pin: tuple[str, ...] = (),
     narrow_reason: str | None = None,
-    rule: Rule | None = None,
 ) -> GuardSpec:
     """Build a :class:`GuardSpec` for a routing ``check_*`` invariant.
 
@@ -8108,7 +8106,6 @@ def _check_spec(
         needs=frozenset(params & {"graph", "routes", "offsets"}),
         issue_pin=issue_pin,
         narrow_reason=narrow_reason,
-        rule=rule,
     )
 
 
@@ -8123,7 +8120,7 @@ def _check_spec(
 # ``docs/dev/guard_tiers.md``.
 CHECK_REGISTRY: tuple[GuardSpec, ...] = (
     # --- Tier A: the always-on render chokepoint set (in chokepoint order) ---
-    _check_spec(check_bundle_order_preserved, "A", rule=Rule.BUNDLE_ORDER_ACROSS_SEAM),
+    _check_spec(check_bundle_order_preserved, "A"),
     _check_spec(check_concentric_bundle_corners, "A"),
     _check_spec(check_standard_source_bundle_corner_inputs, "A"),
     _check_spec(check_coincident_corner_radii, "A"),
@@ -8203,7 +8200,7 @@ CHECK_REGISTRY: tuple[GuardSpec, ...] = (
         ),
     ),
     _check_spec(check_merge_port_outgoing_side_preserved, "B"),
-    _check_spec(check_exit_inherits_entry_bundle_order, "B", rule=Rule.OWN_LANES),
+    _check_spec(check_exit_inherits_entry_bundle_order, "B"),
     _check_spec(check_partial_branch_offset_gaps, "B"),
     _check_spec(check_no_split_same_line_fanout_descents, "B"),
     _check_spec(check_no_distinct_line_fanout_crossing, "B"),
@@ -8224,9 +8221,7 @@ CHECK_REGISTRY: tuple[GuardSpec, ...] = (
     _check_spec(check_right_entry_drop_in_when_clear, "B"),
     _check_spec(check_right_entry_corridor_descent_no_jog, "B"),
     # --- Tier C: test-only oracles, run from the test suite, not the runtime ---
-    _check_spec(
-        check_seam_approach_equals_departure, "C", rule=Rule.BUNDLE_ORDER_ACROSS_SEAM
-    ),
+    _check_spec(check_seam_approach_equals_departure, "C"),
     _check_spec(check_seam_segments_meet_at_port, "C"),
     _check_spec(
         check_diamond_fan_in_diverges_together,

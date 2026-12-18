@@ -1211,6 +1211,7 @@ RECORD_USES = {
         "build_lane_plan",
         "decide_lane_plan",
         "seal_lane_plan",
+        "seam_order_breaches",
         "start_layout",
     },
     "layout/window_plan.py": {"LanePlan", "reading_decided_lane_plan"},

@@ -40,8 +40,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
-from nf_metro.layout.rules import Rule
-
 if TYPE_CHECKING:
     from nf_metro.parser.model import MetroGraph
 
@@ -544,8 +542,6 @@ class GuardSpec:
     first_valid_stage: str | None = None
     issue_pin: tuple[str, ...] = ()
     narrow_reason: str | None = None
-    rule: Rule | None = None
-    """The drawing rule the guard backs up, if it guards one."""
 
     @property
     def name(self) -> str:

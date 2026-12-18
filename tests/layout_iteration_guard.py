@@ -227,7 +227,6 @@ PLACEMENT_MODULES = frozenset(
         "pass_metrics.py",
         "phase_state.py",
         "rail_mode.py",
-        "rules.py",
         "section_placement.py",
         "title_band.py",
     }

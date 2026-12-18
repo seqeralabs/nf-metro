@@ -1424,10 +1424,10 @@ in pipeline order.
   reads changes.
 - **Closes with**: the lane plan seal (`seal_lane_plan(graph, decided)`, see
   "Lane plan record"): no stage after it moves a station within its section.
-  The seal checks drawing rule 5 on the record: each exit hands every entry
-  it feeds, through junctions, its shared lines in the entry's order, except
-  pairs a recorded crossing at the entry exchanges (`seam_order_breaches`);
-  a breach raises, or warns under `permissive`.
+  Under `validate`, the record is checked for drawing rule 5 before the seal:
+  the lines an exit shares with each entry it feeds, through junctions, keep
+  their order at that entry, except pairs a recorded crossing there exchanges
+  (`seam_order_breaches`).
   Routing emits each LR/RL diagonal in its recorded window and moves no
   station; a diagonal with no window while windows are recorded raises.
   Routing plans its co-row groups again, since only it knows which route
