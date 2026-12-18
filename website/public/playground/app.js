@@ -1009,17 +1009,12 @@ function selectionCommands() {
     run: () => selectFromKeyboard(kind, id),
   });
   const sectionNames = new Map(sectionBlocks().map((b) => [b.id, b.name]));
-  const stationLabels = new Map();
-  for (const line of docLines()) {
-    const m = !HAS_ARROW.test(line) && line.match(STATION_LABEL_RE);
-    if (m && !stationLabels.has(m[1])) stationLabels.set(m[1], m[2].trim());
-  }
   return [
     ...Object.keys(geo.sections).map((id) =>
       named("section", id, (sectionNames.get(id) || "").trim()),
     ),
     ...Object.keys(geo.stations).map((id) =>
-      named("station", id, stationLabels.get(id)),
+      named("station", id, stationLabel(id)),
     ),
   ];
 }
@@ -1564,6 +1559,7 @@ const EDGE_RE = new RegExp(
     ")",
 );
 const DECL_RE = new RegExp("^\\s*(" + ID_PART + ")\\s*" + SHAPE + "?\\s*$");
+const BARE_DECL_RE = new RegExp("^\\s*(" + ID_PART + ")\\s*$");
 const HAS_ARROW = /--+>|--+|==+>|-\.->/;
 
 function escapeRe(s) {
@@ -1623,23 +1619,98 @@ function findSectionBlock(id) {
   return sectionBlocks().find((b) => b.id === id) || null;
 }
 
-function findStationDecl(id) {
-  const lines = docLines();
-  for (let n = 0; n < lines.length; n++) {
-    if (HAS_ARROW.test(lines[n])) continue;
-    const m = lines[n].match(DECL_RE);
-    if (m && m[1] === id) return n;
-  }
-  return -1;
+const STATION_DECL_RE = new RegExp(
+  "^(\\s*(" + ID_PART + ")\\s*)([[({].*[\\])}])(\\s*)$",
+);
+// Delimiters two characters wide, as the parser reads them.
+const TWO_CHAR_OPENS = ["([", "[[", "(("];
+const CLOSERS = { "[": "]", "(": ")", "{": "}" };
+// Edge tokens end a node and start an edge, so a label never holds one.
+const EDGE_SYMBOLS = { "-->": "→", "==>": "⇒", "---": "—" };
+const EDGE_TOKEN = new RegExp(Object.keys(EDGE_SYMBOLS).join("|"), "g");
+
+function delimiterWidth(text) {
+  return TWO_CHAR_OPENS.includes(text.slice(0, 2)) ? 2 : 1;
 }
 
-const STATION_LABEL_RE = /^\s*([A-Za-z0-9_]+)\s*[[({]+(.*?)[\])}]+\s*$/;
+// `id[label]` split around its label, or null for any other line (an edge
+// line, or one the parser would drop, included).
+function splitStationDecl(line) {
+  const m = line.match(STATION_DECL_RE);
+  if (!m) return null;
+  const width = delimiterWidth(m[3]);
+  const open = m[3].slice(0, width);
+  const close = m[3].slice(-width);
+  const label = m[3].slice(width, -width);
+  const paired = [...open]
+    .reverse()
+    .map((c) => CLOSERS[c])
+    .join("");
+  if (close !== paired || !label || label.match(EDGE_TOKEN)) return null;
+  return { head: m[1], id: m[2], open, label, close, tail: m[4] };
+}
+
+// `open` + label + `close`, as braces when the label's own edge brackets
+// would read as part of the delimiters; the parser keeps no shape.
+function shapedLabel(open, label, close) {
+  const text = open + label + close;
+  return text.slice(delimiterWidth(text), -delimiterWidth(text)) === label
+    ? text
+    : `{${label}}`;
+}
+
+// The id a line declares on its own (`id` or `id[label]`), or null.
+function standaloneDeclId(line) {
+  const decl = splitStationDecl(line);
+  if (decl) return decl.id;
+  return line.match(BARE_DECL_RE)?.[1] ?? null;
+}
+
+// An edge line's node parts, split at its arrows; arrows inside a label's
+// brackets do not split.
+function edgeSegments(line) {
+  const masked = line.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, (m) =>
+    "x".repeat(m.length),
+  );
+  const parts = [];
+  let from = 0;
+  for (const arrow of masked.matchAll(new RegExp(ARROW, "g"))) {
+    parts.push(line.slice(from, arrow.index));
+    from = arrow.index + arrow[0].length;
+  }
+  return parts.length ? [...parts, line.slice(from)] : [];
+}
+
+// Every declaration of station `id`, in source order: a line of its own, or
+// an edge line that labels it. The parser takes the last as the label, a
+// bare one resetting it to the id. Comments declare nothing.
+function stationDecls(id) {
+  const inline = new RegExp(
+    "^\\s*(?:\\|[^|]*\\|\\s*)?" + escapeRe(id) + "\\s*" + SHAPE,
+  );
+
+  const found = [];
+  docLines().forEach((line, n) => {
+    if (/^\s*%%/.test(line)) return;
+    if (standaloneDeclId(line) === id) found.push({ n, inline: false });
+    else if (edgeSegments(line).some((part) => inline.test(part)))
+      found.push({ n, inline: true });
+  });
+  return found;
+}
+
+// The line that labels station `id`, or null when that is an edge line,
+// which has no line of its own to edit.
+function editableStationDecl(id) {
+  const last = stationDecls(id).at(-1);
+  return last && !last.inline ? last.n : null;
+}
 
 function stationLabel(id) {
-  const n = findStationDecl(id);
-  if (n < 0) return id;
-  const m = editor.getLine(n).match(STATION_LABEL_RE);
-  return m ? m[2].trim() : id;
+  const n = editableStationDecl(id);
+  if (n == null) return id;
+  const decl = splitStationDecl(editor.getLine(n));
+  return decl ? decl.label.trim() : id;
 }
 
 function existingIds() {
@@ -1651,9 +1722,8 @@ function existingIds() {
   });
   parseLineDefs().forEach((d) => ids.add(d.id));
   docLines().forEach((line) => {
-    if (HAS_ARROW.test(line)) return;
-    const m = line.match(DECL_RE);
-    if (m) ids.add(m[1]);
+    const id = standaloneDeclId(line);
+    if (id) ids.add(id);
   });
   return ids;
 }
@@ -1857,22 +1927,31 @@ const reassignEdgeLine = asOneEdit(function reassignEdgeLine(lineNo, newLine) {
   doRender();
 });
 
-const renameStation = asOneEdit(function renameStation(id, label) {
-  const n = findStationDecl(id);
-  if (n < 0) return false;
+const renameStation = asOneEdit(function renameStation(id, text) {
+  const n = editableStationDecl(id);
+  if (n == null) return false;
+  const label = text.replace(EDGE_TOKEN, (token) => EDGE_SYMBOLS[token]);
   const line = editor.getLine(n);
-  const shaped = line.match(
-    /^(\s*[A-Za-z0-9_]+\s*)([[({]+)(.*?)([\])}]+)(\s*)$/,
-  );
+  const shaped = splitStationDecl(line);
   replaceLine(
     n,
     shaped
-      ? shaped[1] + shaped[2] + label + shaped[4] + shaped[5]
-      : line.replace(/^(\s*[A-Za-z0-9_]+)\s*$/, (_, id) => `${id}[${label}]`),
+      ? shaped.head +
+          shapedLabel(shaped.open, label, shaped.close) +
+          shaped.tail
+      : line.replace(
+          new RegExp(`^(\\s*${ID_PART})\\s*$`),
+          (_, head) => head + shapedLabel("[", label, "]"),
+        ),
   );
   doRender();
   return true;
 });
+
+function renameTitle(title) {
+  setDirective("title", title);
+  doRender();
+}
 
 const renameSection = asOneEdit(function renameSection(id, name) {
   const b = findSectionBlock(id);
@@ -2078,8 +2157,7 @@ function directionControl(id) {
 
 const deleteStation = asOneEdit(function deleteStation(id) {
   const remove = new Set();
-  const decl = findStationDecl(id);
-  if (decl >= 0) remove.add(decl);
+  stationDecls(id).forEach((d) => d.inline || remove.add(d.n));
   parseEdges().forEach((e) => {
     if (e.src === id || e.tgt === id) remove.add(e.lineNo);
   });
@@ -2101,9 +2179,8 @@ const deleteSection = asOneEdit(function deleteSection(id) {
   for (let n = b.start; n <= b.end; n++) remove.add(n);
   const inside = new Set();
   for (let n = b.start + 1; n < b.end; n++) {
-    if (HAS_ARROW.test(lines[n])) continue;
-    const m = lines[n].match(DECL_RE);
-    if (m) inside.add(m[1]);
+    const declared = standaloneDeclId(lines[n]);
+    if (declared) inside.add(declared);
   }
   parseEdges().forEach((e) => {
     if (e.lineNo > b.start && e.lineNo < b.end) {
@@ -2214,8 +2291,8 @@ function highlightSelection() {
 }
 
 function jumpToStation(id) {
-  const n = findStationDecl(id);
-  if (n < 0) return;
+  const n = stationDecls(id).at(-1)?.n;
+  if (n == null) return;
   editor.setCursor({ line: n, ch: editor.getLine(n).length });
   editor.scrollIntoView({ line: n, ch: 0 }, 60);
 }
@@ -2295,6 +2372,7 @@ const MODE_HELP = [
       "Click a station, line, edge or section to see and edit its properties.",
       "Drag a section onto another grid cell to move it; this writes a %%metro grid: line.",
       "Drag a selected section's right or bottom edge to make it span more cells.",
+      "Double-click a station label, section name, legend entry or the title to rename it on the map; Enter saves and Escape cancels.",
       "Cmd/Ctrl+Z undoes a source change; Escape clears the selection.",
     ],
   ],
@@ -2316,6 +2394,7 @@ const MODE_HELP = [
       "Moves snap to half a station step, onto straight lines and onto other sections' edges; hold Alt to move freely.",
       "Shift-click or Shift-drag to select several; arrow keys nudge the selection.",
       "Click a route for its bends and lane order.",
+      "Double-click drawn text to rename it in the source.",
       "Cmd/Ctrl+Z undoes a hand edit and Cmd/Ctrl+Shift+Z redoes it.",
       "Engine layout (or the E key) flips to the layout without your hand edits and back; the edits are kept.",
     ],
@@ -2680,7 +2759,7 @@ function renderEdgeProps(body, sel) {
 
 function renderStationProps(body, id) {
   body.append(idRow("id: " + id));
-  if (findStationDecl(id) >= 0) {
+  if (editableStationDecl(id) != null) {
     body.append(
       propRow(
         "Label",
@@ -2858,9 +2937,11 @@ function currentGrid(id) {
     : null;
 }
 
-const renameLine = asOneEdit(function renameLine(lineId, name) {
+const renameLine = asOneEdit(function renameLine(lineId, text) {
   const def = lineDef(lineId);
-  if (!def) return;
+  // A pipe would split the declaration's fields.
+  const name = text.replaceAll("|", " ").trim();
+  if (!def || !name) return;
   replaceLine(
     def.line,
     editor
@@ -2890,6 +2971,7 @@ function wireEditTools() {
     addSection();
   });
   el("preview").addEventListener("click", onPreviewClick);
+  el("preview").addEventListener("dblclick", onPreviewDblClick);
   wireFreeEdit();
   el("prop-close").addEventListener("click", () => {
     const selected =
@@ -2905,6 +2987,136 @@ function wireEditTools() {
     if (!linePickerOpen()) return;
     if (!picker.contains(e.target) && !e.target.closest("#preview"))
       closeLinePicker();
+  });
+}
+
+function textSourceAt(x, y) {
+  for (const hit of document.elementsFromPoint(x, y)) {
+    const text = hit.closest("text");
+    if (!text) continue;
+    const source = (value, commit, multiline = false) => ({
+      text,
+      value,
+      commit,
+      multiline,
+    });
+    const station = text.getAttribute("data-station-id");
+    if (station) {
+      if (editableStationDecl(station) == null) continue;
+      return source(
+        stationLabel(station),
+        (v) => renameStation(station, v),
+        true,
+      );
+    }
+    const section = text.getAttribute("data-section-id");
+    const block = section && findSectionBlock(section);
+    if (block) return source(block.name, (v) => renameSection(section, v));
+    const line =
+      text.getAttribute("data-line-id") &&
+      lineDef(text.getAttribute("data-line-id"));
+    if (line) return source(line.name, (v) => renameLine(line.id, v));
+    if (text.classList.contains("nf-metro-title"))
+      return source(mapTitle(), renameTitle);
+  }
+  return null;
+}
+
+// Grows a textarea to its content, whatever its box-sizing.
+function fitTextArea(input) {
+  input.style.height = "auto";
+  const css = getComputedStyle(input);
+  const extra =
+    css.boxSizing === "border-box"
+      ? input.offsetHeight - input.clientHeight
+      : -(parseFloat(css.paddingTop) + parseFloat(css.paddingBottom));
+  input.style.height = `${input.scrollHeight + extra}px`;
+}
+
+// A textarea laid over drawn text. `onInput(value)` sees each edit and
+// `onClose(save, value)` runs once when it closes: Escape closes with save
+// false, any other way out (blur, a click elsewhere, the commit key) with true.
+// Free edit's canvas cancels pointerdown, so focus never leaves the input and
+// blur alone would not fire on a click elsewhere.
+function openTextEditor({
+  className,
+  host,
+  value,
+  style,
+  commitsOn,
+  onInput,
+  onClose,
+}) {
+  const input = document.createElement("textarea");
+  input.className = className;
+  input.rows = 1;
+  input.value = value;
+  Object.assign(input.style, style);
+  host.append(input);
+  let closed = false;
+  const close = (save) => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("pointerdown", outside, true);
+    input.remove();
+    onClose(save, input.value);
+  };
+  const outside = (ev) => ev.target !== input && close(true);
+  document.addEventListener("pointerdown", outside, true);
+  input.addEventListener("input", () => {
+    fitTextArea(input);
+    onInput?.(input.value);
+  });
+  input.addEventListener("keydown", (k) => {
+    if (k.isComposing) return;
+    if (commitsOn(k)) {
+      k.preventDefault();
+      close(true);
+    } else if (k.key === "Escape") {
+      k.preventDefault();
+      k.stopPropagation();
+      close(false);
+    }
+  });
+  input.addEventListener("blur", () => close(true));
+  fitTextArea(input);
+  input.focus();
+  input.select();
+  return input;
+}
+
+function onPreviewDblClick(e) {
+  if (editMode !== "select" && editMode !== "free-edit") return;
+  const found = textSourceAt(e.clientX, e.clientY);
+  if (!found) return;
+  e.preventDefault();
+  window.getSelection()?.removeAllRanges();
+  const { text, value, commit, multiline } = found;
+  const box = text.getBoundingClientRect();
+  const fontSize =
+    parseFloat(text.getAttribute("font-size") || 13) *
+    (text.getScreenCTM()?.a || 1);
+  const font = getComputedStyle(text);
+  const scale = Math.max(fontSize, 12) / fontSize;
+  // Only station labels take line breaks, spelled as a literal `\n` in the
+  // source; every other text is one line.
+  openTextEditor({
+    className: "inline-text-edit",
+    host: el("preview").closest(".nfm-playground"),
+    value: multiline ? value.replaceAll("\\n", "\n") : value,
+    style: {
+      left: `${box.left}px`,
+      top: `${box.top}px`,
+      width: `${Math.max(box.width * scale + 24, 120)}px`,
+      fontSize: `${Math.max(fontSize, 12)}px`,
+      fontFamily: font.fontFamily,
+      fontWeight: font.fontWeight,
+    },
+    commitsOn: (k) => k.key === "Enter" && (!k.shiftKey || !multiline),
+    onClose: (save, typed) => {
+      const next = typed.trim().replaceAll("\n", multiline ? "\\n" : " ");
+      if (save && next && next !== value) commit(next);
+    },
   });
 }
 

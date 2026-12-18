@@ -12,6 +12,7 @@ records whether two lines should share a track or remain separate.
 
 from __future__ import annotations
 
+import html
 import math
 import re
 from collections.abc import Iterator
@@ -193,7 +194,7 @@ def parse_station_labels(svg: str) -> list[_Label]:
         text = (
             "\n".join(_TAG.sub("", s) for s in spans) if spans else _TAG.sub("", body)
         )
-        text = text.strip("\n")
+        text = html.unescape(text).strip("\n")
         x = float(_attr(attrs, "x") or 0.0)
         y = float(_attr(attrs, "y") or 0.0)
         font_size = float(_attr(attrs, "font-size") or LABEL_FONT_SIZE)

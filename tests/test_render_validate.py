@@ -534,3 +534,13 @@ def test_same_slot_bundle_is_not_offset_collapse() -> None:
     assert not collapses, (
         f"same-slot bundle {line_a!r}/{line_b!r} wrongly flagged as an offset collapse"
     )
+
+
+def test_station_label_entities_are_read_back_as_characters():
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg"><text class="nf-metro-station-label"'
+        ' data-station-id="a" x="0" y="0" font-size="12"><tspan>A &amp; B</tspan>'
+        "<tspan>&#160;</tspan><tspan>C</tspan></text></svg>"
+    )
+    ((placement, _size),) = parse_station_labels(svg)
+    assert placement.text == "A & B\n\u00a0\nC"

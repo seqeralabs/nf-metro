@@ -17,6 +17,9 @@ history.
 
 ### Added
 
+- Playground: double-click a station label, section name, legend entry or
+  the title to rename it on the map. Enter saves and Escape cancels.
+- A legend entry's text for a single line carries `data-line-id`.
 - `%%metro legend_layout: horizontal` (`--legend-layout`) lays the legend
   entries, marker key included, out in rows that wrap at the map's width.
 - `%%metro legend_width:` and `legend_height:` (`--legend-width`,
