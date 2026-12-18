@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="nf-metro-render-run" content="36253352511">
+<meta name="nf-metro-render-run" content="50309046604">
 <title>Render diff - PR #2052</title>
 <style>
   :root {
@@ -120,61 +120,152 @@
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
-  .comparison {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0;
+  .diff-entry .cv { padding: 0.75rem 1rem 1rem; }
+  .cv {
+    --cv-ink: var(--text);
+    --cv-bg: var(--bg);
+    --cv-card: var(--bg);
+    --cv-mute: var(--muted);
+    --cv-accent: var(--accent);
+    --cv-warn: light-dark(#b3261e, #f38ba8);
   }
-  .side {
-    padding: 1rem;
-    overflow-x: auto;
-  }
-  .side:first-child {
-    border-right: 1px solid var(--border);
-  }
-  .side h4 {
-    font-size: 0.85rem;
-    color: var(--muted);
-    margin-bottom: 0.5rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-  .svg-wrapper { overflow-x: auto; }
-  .svg-wrapper svg, .side img, .side-only img {
-    max-width: 100%;
-    height: auto;
-    display: block;
-    border-radius: 4px;
-  }
-  .side-only {
-    padding: 1rem;
-  }
-  .empty {
-    color: var(--muted);
-    font-style: italic;
-    padding: 2rem;
-    text-align: center;
-  }
-  .toggle-bar {
-    display: flex;
-    gap: 0.5rem;
-    padding: 0.5rem 1rem;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }
-  .toggle-bar button {
-    background: var(--border);
-    color: var(--text);
-    border: none;
-    padding: 0.3rem 0.8rem;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 0.8rem;
-  }
-  .toggle-bar button.active {
-    background: var(--accent);
-    color: var(--bg);
-  }
+.cv {
+  --cv-gap: 12px;
+  --cv-pad: 8px;
+}
+.cv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.cv-views,
+.cv-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cv-bar button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 2px solid var(--cv-ink);
+  background: var(--cv-bg);
+  color: var(--cv-ink);
+  cursor: pointer;
+}
+.cv-zoom button {
+  min-width: 52px;
+  border-width: 1px;
+}
+.cv-bar button[aria-checked="true"],
+.cv-bar button[aria-pressed="true"] {
+  background: var(--cv-ink);
+  color: var(--cv-bg);
+}
+.cv-bar button:focus-visible,
+.cv-port:focus-visible {
+  outline: 3px solid var(--cv-accent);
+  outline-offset: 2px;
+}
+.cv-cap {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cv-ink);
+}
+.cv-cap span,
+.cv figcaption span {
+  font-weight: 400;
+  color: var(--cv-mute);
+}
+.cv-hint {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--cv-mute);
+}
+.cv-port {
+  overflow: auto;
+  cursor: pointer;
+  background: var(--cv-card);
+}
+.cv[data-zoomed] .cv-port {
+  max-height: 80vh;
+}
+.cv[data-mode="both"] .cv-port,
+.cv[data-mode="diff"] .cv-port {
+  cursor: default;
+}
+.cv-stage {
+  display: grid;
+  justify-content: start;
+  align-items: start;
+  padding: var(--cv-pad);
+  isolation: isolate;
+}
+.cv-fig {
+  margin: 0;
+  grid-area: 1/1;
+  visibility: hidden;
+}
+.cv-fig.on {
+  visibility: visible;
+}
+.cv-fig figcaption {
+  display: none;
+  font-size: 14px;
+  font-weight: 600;
+  margin-top: 6px;
+  color: var(--cv-ink);
+}
+.cv[data-mode="both"] .cv-stage {
+  gap: var(--cv-gap);
+}
+.cv[data-mode="both"] .cv-fig {
+  grid-area: auto;
+  visibility: visible;
+}
+.cv[data-mode="both"] figcaption {
+  display: block;
+}
+.cv[data-mode="diff"] .cv-fig.blend .cv-media {
+  mix-blend-mode: difference;
+}
+.cv-media {
+  overflow: hidden;
+}
+.cv-media img,
+.cv-media svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+.cv-none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 16px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--cv-warn);
+  border: 3px dashed var(--cv-warn);
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 14px,
+    color-mix(in srgb, var(--cv-warn) 10%, transparent) 14px 28px
+  );
+}
+.cv-none span {
+  background: var(--cv-bg);
+  padding: 8px 12px;
+  max-width: 60ch;
+}
+
   .intro {
     margin-bottom: 2rem;
     padding: 1rem 1.5rem;
@@ -257,7 +348,7 @@
   <h1>Render diff - PR #2052</h1>
   <button id="scheme-toggle" class="scheme-btn">System</button>
 </div>
-<p class="summary">3 added out of 360 total renders. Generated 2026-09-26 15:52 UTC.</p>
+<p class="summary">3 added out of 560 total renders. Generated 2026-12-18 13:58 UTC.</p>
 <details class="intro">
 <summary>What is this page?</summary>
 <p>
@@ -271,16 +362,19 @@ This page is automatically generated for every pull request and shows
 Use it to check that code changes produce the intended visual result
 without unexpected side-effects on other diagrams. Each entry shows
 the <strong>base</strong> (main) render on the left and the
-<strong>PR</strong> render on the right. Use the toggle buttons to
-switch between side-by-side, base-only, and PR-only views.
+<strong>PR</strong> render beside it. Use the buttons above each map to
+flip between them in place (click the map to flip), or to see a difference
+blend where only what changed lights up. Every view is drawn at one scale,
+and the zoom buttons (or Ctrl/&#8984; + scroll) enlarge both together.
 </p>
 <p><strong>What to look for:</strong></p>
 <ul>
 <li>Intended improvements in the PR column</li>
 <li>Unintended regressions (overlapping lines, shifted labels,
     broken routing) in diagrams you did not mean to change</li>
-<li>New renders (green <em>added</em> badge) or removed renders
-    (red <em>removed</em> badge)</li>
+<li>New renders (green <em>added</em> badge), shown against what the base
+    code makes of the same file, or against the abort it raises there; or
+    removed renders (red <em>removed</em> badge)</li>
 </ul>
 </details>
 <div class="metrics">
@@ -288,9 +382,9 @@ switch between side-by-side, base-only, and PR-only views.
 <p class="caption">Advisory only &mdash; nothing gates on these. <span class="m-better">green</span> improved, <span class="m-worse">red</span> regressed. Lower is better except in the &uarr; column.</p>
 <table>
 <tr><th>Render</th><th>Crossings</th><th>Near-horiz.</th><th>Lone diag.</th><th>Bends/route</th><th>Corners</th><th>Turn/route (rad)</th><th>Label strikes</th><th>Marker gap ↑</th><th>Excess gaps</th><th>Wasted canvas</th></tr>
-<tr><td><a href="#bt_top_exit_junction_stacked_fork_two_lines">bt_top_exit_junction_stacked_fork_two_lines</a></td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0.8</td><td class="m-flat">&ndash;&rarr;11</td><td class="m-flat">&ndash;&rarr;1.3</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;40.2</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;61%</td></tr>
-<tr><td><a href="#tb_bottom_exit_junction_stacked_fork">tb_bottom_exit_junction_stacked_fork</a></td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0.8</td><td class="m-flat">&ndash;&rarr;9</td><td class="m-flat">&ndash;&rarr;1.2</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;40.2</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;58%</td></tr>
-<tr><td><a href="#tb_bottom_exit_junction_stacked_fork_two_lines">tb_bottom_exit_junction_stacked_fork_two_lines</a></td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0.7</td><td class="m-flat">&ndash;&rarr;9</td><td class="m-flat">&ndash;&rarr;1.0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;40.2</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;65%</td></tr>
+<tr><td><a href="#bt_top_exit_junction_stacked_fork_two_lines">bt_top_exit_junction_stacked_fork_two_lines</a></td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0.7</td><td class="m-flat">&ndash;&rarr;12</td><td class="m-flat">&ndash;&rarr;1.0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;76.0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;66%</td></tr>
+<tr><td><a href="#tb_bottom_exit_junction_stacked_fork">tb_bottom_exit_junction_stacked_fork</a></td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-flat">0</td><td class="m-worse">0.3&rarr;0.6 (+0.4)</td><td class="m-worse">3&rarr;7 (+4)</td><td class="m-worse">0.4&rarr;1.0 (+0.6)</td><td class="m-flat">0</td><td class="m-flat">&ndash;&rarr;n/a</td><td class="m-flat">0</td><td class="m-better">57%&rarr;57% (−1%)</td></tr>
+<tr><td><a href="#tb_bottom_exit_junction_stacked_fork_two_lines">tb_bottom_exit_junction_stacked_fork_two_lines</a></td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;0.4</td><td class="m-flat">&ndash;&rarr;8</td><td class="m-flat">&ndash;&rarr;0.7</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;81.7</td><td class="m-flat">&ndash;&rarr;0</td><td class="m-flat">&ndash;&rarr;64%</td></tr>
 </table>
 </div>
 <div class="toc">
@@ -306,9 +400,9 @@ switch between side-by-side, base-only, and PR-only views.
 
 <div class="diff-entry" id="bt_top_exit_junction_stacked_fork_two_lines">
 <h3>Bt Top Exit Junction Stacked Fork Two Lines <span class="badge badge-added">added</span></h3>
-<div class="side-only"><h4>New in PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+<div class="cv" data-default="both"><div class="cv-bar"><div class="cv-views" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="false" data-v="base">Base code (map new in PR)</button><button type="button" role="radio" aria-checked="false" data-v="pr">PR</button><button type="button" role="radio" aria-checked="false" data-v="both">Side by side</button></div><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="bt_top_exit_junction_stacked_fork_two_lines render"><div class="cv-stage"><figure class="cv-fig" data-v="base"><div class="cv-media cv-none"><span>Aborts on base: FanRouteInvariantError: planned fan fan-plan|2:b2|28:connector|2:b2|2:c0|2:l1|1:0|28:connector|2:b2|2:d0|2:l2|1:0 in route system route-system|28:connector|2:b2|2:c0|2:l1|1:0|28:connector|2:b2|2:d0|2:l2|1:0 has a final route frame discontinuity at &#x27;__junction_b__exit_top&#x27; on &#x27;l1&#x27;</span></div><figcaption>Base code (map new in PR)</figcaption></figure><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="723" data-h="762"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-     width="724" height="782" viewBox="0 0 724 782">
+     width="723" height="762" viewBox="0 0 723 762">
 <defs>
 </defs>
 <style>.nf-metro-bg--bt_top_exit_junction_stacked_fork_two_lines-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
@@ -322,110 +416,211 @@ switch between side-by-side, base-only, and PR-only views.
 .nf-metro-legend-text--bt_top_exit_junction_stacked_fork_two_lines-pr { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
 .nf-metro-marker-stroke--bt_top_exit_junction_stacked_fork_two_lines-pr { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
 .nf-metro-label-halo--bt_top_exit_junction_stacked_fork_two_lines-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }</style>
-<rect x="0" y="0" width="724" height="782" fill="#2b2b2b" class="nf-metro-bg--bt_top_exit_junction_stacked_fork_two_lines-pr" />
-<text x="60.0" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--bt_top_exit_junction_stacked_fork_two_lines-pr">BT top-exit junction forking two lines to a stacked column</text>
-<rect x="60.0" y="426.0" width="100.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="a" data-section-lines="l1" />
+<rect x="0" y="0" width="723" height="762" fill="#2b2b2b" class="nf-metro-bg--bt_top_exit_junction_stacked_fork_two_lines-pr" />
+<text x="59.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--bt_top_exit_junction_stacked_fork_two_lines-pr">BT top-exit junction forking two lines to a stacked column</text>
+<rect x="60.0" y="426.0" width="100.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="a" data-section-lines="l1,l2" />
 <circle cx="71.0" cy="411.0" r="11" fill="#333333" class="nf-metro-section-num-circle--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="a" />
 <text x="71.0" y="411.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="a">1</text>
 <text x="87.0" y="411.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="a">A</text>
-<rect x="210.0" y="426.0" width="160.0" height="180.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="b" data-section-lines="l1,l2,l3" />
+<rect x="210.0" y="426.0" width="100.0" height="180.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="b" data-section-lines="l1,l2" />
 <circle cx="221.0" cy="411.0" r="11" fill="#333333" class="nf-metro-section-num-circle--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="b" />
 <text x="221.0" y="411.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="b">2</text>
 <text x="237.0" y="411.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="b">B</text>
-<rect x="270.0" y="248.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="c" data-section-lines="l2" />
-<circle cx="281.0" cy="233.0" r="11" fill="#333333" class="nf-metro-section-num-circle--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="c" />
-<text x="281.0" y="233.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="c">3</text>
-<text x="297.0" y="233.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="c">C</text>
-<rect x="270.0" y="70.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="d" data-section-lines="l3" />
-<circle cx="281.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="d" />
-<text x="281.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="d">4</text>
-<text x="297.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="d">D</text>
-<path d="M328.0,476.0 L328.0,426.0" stroke="#156075" stroke-width="3.0" stroke-linecap="round" class="metro-line-l3--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l3" />
-<path d="M328.0,170.0 L328.0,138.0 Q328.0,128.0,338.0,128.0 L350.0,128.0" stroke="#156075" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l3" />
-<path d="M328.0,426.0 L328.0,416.0" stroke="#156075" stroke-width="3.0" stroke-linecap="round" class="metro-line-l3--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l3" />
-<path d="M328.0,416.0 L328.0,384.0 Q328.0,374.0,338.0,374.0 L442.0,374.0 Q452.0,374.0,452.0,364.0 L452.0,206.0 Q452.0,196.0,442.0,196.0 L338.0,196.0 Q328.0,196.0,328.0,186.0 L328.0,170.0" stroke="#156075" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l3" />
-<path d="M264.0,516.0 L264.0,516.0 Q264.0,506.0,273.48683298050514,502.8377223398316 L314.51316701949486,489.1622776601684 Q324.0,486.0,324.0,476.0 L324.0,476.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" />
-<path d="M324.0,476.0 L324.0,426.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" />
-<path d="M324.0,348.0 L324.0,312.0 Q324.0,302.0,334.0,302.0 L350.0,302.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" />
-<path d="M324.0,426.0 L324.0,416.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" />
-<path d="M324.0,416.0 L324.0,348.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" />
-<path d="M260.0,556.0 L260.0,516.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" />
-<path d="M110.0,476.0 L160.0,476.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" />
-<path d="M260.0,606.0 L260.0,556.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" />
-<path d="M160.0,476.0 L175.0,476.0 Q185.0,476.0,185.0,486.0 L185.0,622.0 Q185.0,632.0,195.0,632.0 L250.0,632.0 Q260.0,632.0,260.0,622.0 L260.0,606.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" />
-<rect x="105.0" y="471.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_top_exit_junction_stacked_fork_two_lines-pr" data-station-id="a0" data-station-lines="l1" data-station-label="A0" data-section-id="a" data-section-name="A" />
-<rect x="255.0" y="551.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_top_exit_junction_stacked_fork_two_lines-pr" data-station-id="b0" data-station-lines="l1" data-station-label="B0" data-section-id="b" data-section-name="B" />
+<rect x="226.0" y="248.0" width="144.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="c" data-section-lines="l1" />
+<circle cx="237.0" cy="233.0" r="11" fill="#333333" class="nf-metro-section-num-circle--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="c" />
+<text x="237.0" y="233.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="c">3</text>
+<text x="253.0" y="233.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="c">C</text>
+<rect x="226.0" y="70.0" width="144.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="d" data-section-lines="l2" />
+<circle cx="237.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="d" />
+<text x="237.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="d">4</text>
+<text x="253.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--bt_top_exit_junction_stacked_fork_two_lines-pr" data-section-id="d">D</text>
+<path d="M264.0,556.0 L264.0,516.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="b0->b1:l2" />
+<path d="M264.0,516.0 L264.0,476.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="b1->b2:l2" />
+<path d="M110.0,480.0 L160.0,480.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="a0->a__exit_right:l2" />
+<path d="M264.0,606.0 L264.0,556.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="b__entry_bottom->b0:l2" />
+<path d="M264.0,476.0 L264.0,426.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="b2->b__exit_top:l2" />
+<path d="M260.0,170.0 L260.0,130.0 C260.0,124.47715250169206,264.47715250169205,120.0,270.0,120.0 L290.0,120.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="d__entry_bottom->d0:l2" />
+<path d="M160.0,480.0 L171.0,480.0 C176.52284749830793,480.0,181.0,484.47715250169205,181.0,490.0 L181.0,622.0 C181.0,629.731986497631,187.2680135023689,636.0,195.0,636.0 L250.0,636.0 C257.7319864976311,636.0,264.0,629.731986497631,264.0,622.0 L264.0,606.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="a__exit_right->b__entry_bottom:l2" />
+<path d="M264.0,426.0 L264.0,416.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="b__exit_top->__junction_b__exit_top:l2" />
+<path d="M264.0,416.0 L264.0,384.0 C264.0,378.47715250169205,268.47715250169205,374.0,274.0,374.0 L378.0,374.0 C383.52284749830795,374.0,388.0,369.52284749830795,388.0,364.0 L388.0,206.0 C388.0,200.47715250169207,383.52284749830795,196.0,378.0,196.0 L270.0,196.0 C264.47715250169205,196.0,260.0,191.52284749830793,260.0,186.0 L260.0,170.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="__junction_b__exit_top->d__entry_bottom:l2" />
+<path d="M260.0,556.0 L260.0,516.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="b0->b1:l1" />
+<path d="M260.0,516.0 L260.0,476.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="b1->b2:l1" />
+<path d="M110.0,476.0 L160.0,476.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="a0->a__exit_right:l1" />
+<path d="M260.0,606.0 L260.0,556.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="b__entry_bottom->b0:l1" />
+<path d="M260.0,476.0 L260.0,426.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="b2->b__exit_top:l1" />
+<path d="M260.0,348.0 L260.0,308.0 C260.0,302.47715250169205,264.47715250169205,298.0,270.0,298.0 L290.0,298.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="c__entry_bottom->c0:l1" />
+<path d="M160.0,476.0 L171.0,476.0 C178.7319864976311,476.0,185.0,482.2680135023689,185.0,490.0 L185.0,622.0 C185.0,627.5228474983079,189.47715250169207,632.0,195.0,632.0 L250.0,632.0 C255.52284749830793,632.0,260.0,627.5228474983079,260.0,622.0 L260.0,606.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="a__exit_right->b__entry_bottom:l1" />
+<path d="M260.0,426.0 L260.0,416.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="b__exit_top->__junction_b__exit_top:l1" />
+<path d="M260.0,416.0 L260.0,348.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="__junction_b__exit_top->c__entry_bottom:l1" />
+<rect x="105.0" y="471.0" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_top_exit_junction_stacked_fork_two_lines-pr" data-station-id="a0" data-station-lines="l1,l2" data-station-label="A0" data-section-id="a" data-section-name="A" />
+<rect x="255.0" y="551.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_top_exit_junction_stacked_fork_two_lines-pr" data-station-id="b0" data-station-lines="l1,l2" data-station-label="B0" data-section-id="b" data-section-name="B" />
 <rect x="255.0" y="511.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_top_exit_junction_stacked_fork_two_lines-pr" data-station-id="b1" data-station-lines="l1,l2" data-station-label="B1" data-section-id="b" data-section-name="B" />
-<rect x="319.0" y="471.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_top_exit_junction_stacked_fork_two_lines-pr" data-station-id="b2" data-station-lines="l2,l3" data-station-label="B2" data-section-id="b" data-section-name="B" />
-<rect x="345.0" y="297.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_top_exit_junction_stacked_fork_two_lines-pr" data-station-id="c0" data-station-lines="l2" data-station-label="C0" data-section-id="c" data-section-name="C" />
-<rect x="345.0" y="123.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_top_exit_junction_stacked_fork_two_lines-pr" data-station-id="d0" data-station-lines="l3" data-station-label="D0" data-section-id="d" data-section-name="D" />
+<rect x="255.0" y="471.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_top_exit_junction_stacked_fork_two_lines-pr" data-station-id="b2" data-station-lines="l1,l2" data-station-label="B2" data-section-id="b" data-section-name="B" />
+<rect x="285.0" y="293.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_top_exit_junction_stacked_fork_two_lines-pr" data-station-id="c0" data-station-lines="l1" data-station-label="C0" data-section-id="c" data-section-name="C" />
+<rect x="285.0" y="115.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--bt_top_exit_junction_stacked_fork_two_lines-pr" data-station-id="d0" data-station-lines="l2" data-station-label="D0" data-section-id="d" data-section-name="D" />
 <text x="249.0" y="556.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_top_exit_junction_stacked_fork_two_lines-pr" text-anchor="end" dominant-baseline="central">B0</text>
 <text x="249.0" y="556.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b0" class="nf-metro-station-label--bt_top_exit_junction_stacked_fork_two_lines-pr">B0</text>
-<text x="110.0" y="487.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_top_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="hanging">A0</text>
-<text x="110.0" y="487.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="a0" class="nf-metro-station-label--bt_top_exit_junction_stacked_fork_two_lines-pr">A0</text>
-<text x="350.0" y="288.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_top_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="auto">C0</text>
-<text x="350.0" y="288.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="c0" class="nf-metro-station-label--bt_top_exit_junction_stacked_fork_two_lines-pr">C0</text>
-<text x="350.0" y="114.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_top_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="auto">D0</text>
-<text x="350.0" y="114.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="d0" class="nf-metro-station-label--bt_top_exit_junction_stacked_fork_two_lines-pr">D0</text>
+<text x="110.0" y="491.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_top_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="hanging">A0</text>
+<text x="110.0" y="491.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="a0" class="nf-metro-station-label--bt_top_exit_junction_stacked_fork_two_lines-pr">A0</text>
+<text x="290.0" y="284.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_top_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="auto">C0</text>
+<text x="290.0" y="284.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="c0" class="nf-metro-station-label--bt_top_exit_junction_stacked_fork_two_lines-pr">C0</text>
+<text x="290.0" y="106.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_top_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="auto">D0</text>
+<text x="290.0" y="106.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="auto" data-station-id="d0" class="nf-metro-station-label--bt_top_exit_junction_stacked_fork_two_lines-pr">D0</text>
 <text x="249.0" y="516.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_top_exit_junction_stacked_fork_two_lines-pr" text-anchor="end" dominant-baseline="central">B1</text>
 <text x="249.0" y="516.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b1" class="nf-metro-station-label--bt_top_exit_junction_stacked_fork_two_lines-pr">B1</text>
-<text x="313.0" y="476.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_top_exit_junction_stacked_fork_two_lines-pr" text-anchor="end" dominant-baseline="central">B2</text>
-<text x="313.0" y="476.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b2" class="nf-metro-station-label--bt_top_exit_junction_stacked_fork_two_lines-pr">B2</text>
-<circle cx="264.0" cy="506.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="324.0" cy="486.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="324.0" cy="302.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="328.0" cy="128.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<text x="249.0" y="476.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--bt_top_exit_junction_stacked_fork_two_lines-pr" text-anchor="end" dominant-baseline="central">B2</text>
+<text x="249.0" y="476.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b2" class="nf-metro-station-label--bt_top_exit_junction_stacked_fork_two_lines-pr">B2</text>
+<circle cx="260.0" cy="298.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="260.0" cy="120.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
 <circle cx="185.0" cy="476.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
 <circle cx="185.0" cy="632.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
 <circle cx="260.0" cy="632.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="328.0" cy="374.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="452.0" cy="374.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="452.0" cy="196.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="328.0" cy="196.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="181.0" cy="480.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="181.0" cy="636.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="264.0" cy="636.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="264.0" cy="374.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="388.0" cy="374.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="388.0" cy="196.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="260.0" cy="196.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
 <path d="M160.0,471.0 L165.0,476.0 L160.0,481.0 L155.0,476.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="160.0" y="468.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">a__exit_right_0 (right)</text>
-<path d="M320.0,421.0 L325.0,426.0 L320.0,431.0 L315.0,426.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="320.0" y="418.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__exit_top_1 (top)</text>
+<text x="160.0" y="468.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">a__exit_right (right)</text>
+<path d="M260.0,421.0 L265.0,426.0 L260.0,431.0 L255.0,426.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="260.0" y="418.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__exit_top (top)</text>
 <path d="M260.0,601.0 L265.0,606.0 L260.0,611.0 L255.0,606.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="260.0" y="598.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__entry_bottom_2 (bottom)</text>
-<path d="M320.0,343.0 L325.0,348.0 L320.0,353.0 L315.0,348.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="320.0" y="340.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">c__entry_bottom_3 (bottom)</text>
-<path d="M320.0,165.0 L325.0,170.0 L320.0,175.0 L315.0,170.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="320.0" y="162.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">d__entry_bottom_4 (bottom)</text>
-<path d="M320.0,411.0 L325.0,416.0 L320.0,421.0 L315.0,416.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="320.0" y="408.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_5 (?)</text>
+<text x="260.0" y="598.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__entry_bottom (bottom)</text>
+<path d="M260.0,343.0 L265.0,348.0 L260.0,353.0 L255.0,348.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="260.0" y="340.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">c__entry_bottom (bottom)</text>
+<path d="M260.0,165.0 L265.0,170.0 L260.0,175.0 L255.0,170.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="260.0" y="162.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">d__entry_bottom (bottom)</text>
+<path d="M260.0,411.0 L265.0,416.0 L260.0,421.0 L255.0,416.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="260.0" y="408.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_b__exit_top (?)</text>
 <path d="M185.0,50.0 L185.0,626.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
 <text x="185.0" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
-<path d="M40.0,209.0 L450.0,209.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
-<path d="M40.0,387.0 L450.0,387.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<path d="M40.0,209.0 L390.0,209.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<path d="M40.0,387.0 L390.0,387.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
 <text x="36.0" y="209.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0|1</text>
 <text x="36.0" y="387.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1|2</text>
 <path d="M50.0,476.0 L170.0,476.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
 <text x="46.0" y="476.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 2 grid</text>
-<path d="M200.0,476.0 L380.0,476.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M200.0,476.0 L320.0,476.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
 <text x="196.0" y="476.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 2 grid</text>
-<path d="M200.0,516.0 L380.0,516.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M200.0,556.0 L380.0,556.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M260.0,298.0 L440.0,298.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="256.0" y="298.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1 grid</text>
-<path d="M260.0,120.0 L440.0,120.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="256.0" y="120.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<rect x="60.0" y="662.0" width="106.2" height="96.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--bt_top_exit_junction_stacked_fork_two_lines-pr" />
-<path d="M72.0,686.0 L96.0,686.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" />
-<text x="108.0" y="686.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--bt_top_exit_junction_stacked_fork_two_lines-pr">Line 1</text>
-<path d="M72.0,710.0 L96.0,710.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" />
-<text x="108.0" y="710.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--bt_top_exit_junction_stacked_fork_two_lines-pr">Line 2</text>
-<path d="M72.0,734.0 L96.0,734.0" stroke="#156075" stroke-width="3.0" stroke-linecap="round" />
-<text x="108.0" y="734.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--bt_top_exit_junction_stacked_fork_two_lines-pr">Line 3</text>
-<text x="694.0" y="774.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v2.1.0+dev</text>
-</svg></div></div>
-</div>
+<path d="M200.0,516.0 L320.0,516.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M200.0,556.0 L320.0,556.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M216.0,298.0 L380.0,298.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="212.0" y="298.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1 grid</text>
+<path d="M216.0,120.0 L380.0,120.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="212.0" y="120.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<rect x="60.0" y="666.0" width="106.2" height="72.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--bt_top_exit_junction_stacked_fork_two_lines-pr" />
+<path d="M72.0,690.0 L96.0,690.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" />
+<text x="108.0" y="690.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1">Line 1</text>
+<path d="M72.0,714.0 L96.0,714.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" />
+<text x="108.0" y="714.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--bt_top_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2">Line 2</text>
+<text x="693.0" y="754.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
+</svg></div><figcaption>PR</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
 
 <div class="diff-entry" id="tb_bottom_exit_junction_stacked_fork">
 <h3>Tb Bottom Exit Junction Stacked Fork <span class="badge badge-added">added</span></h3>
-<div class="side-only"><h4>New in PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+<div class="cv" data-default="both"><div class="cv-bar"><div class="cv-views" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="false" data-v="base">Base code (map new in PR)</button><button type="button" role="radio" aria-checked="false" data-v="pr">PR</button><button type="button" role="radio" aria-checked="false" data-v="both">Side by side</button><button type="button" role="radio" aria-checked="false" data-v="diff">Difference</button></div><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="tb_bottom_exit_junction_stacked_fork render"><div class="cv-stage"><figure class="cv-fig" data-v="base"><div class="cv-media" data-w="658" data-h="720"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-     width="658" height="772" viewBox="0 0 658 772">
+     width="658" height="720" viewBox="0 0 658 720">
+<defs>
+</defs>
+<style>.nf-metro-bg--tb_bottom_exit_junction_stacked_fork-base { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
+.nf-metro-title--tb_bottom_exit_junction_stacked_fork-base { fill: var(--nfm-map-title-color, light-dark(#111111, #ffffff)); }
+.nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-base { fill: var(--nfm-map-label-color, light-dark(#333333, #e0e0e0)); }
+.nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-base { fill: var(--nfm-map-section-fill, light-dark(#ededed, #373737)); stroke: var(--nfm-map-section-stroke, light-dark(#e6e6e6, #595959)); }
+.nf-metro-section-label--tb_bottom_exit_junction_stacked_fork-base { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-group-label--tb_bottom_exit_junction_stacked_fork-base { fill: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-group-underline--tb_bottom_exit_junction_stacked_fork-base { stroke: var(--nfm-map-section-label-color, light-dark(#666666, #c8c8c8)); }
+.nf-metro-legend-bg--tb_bottom_exit_junction_stacked_fork-base { fill: var(--nfm-map-legend-bg, light-dark(rgba(255, 255, 255, 0.8), rgba(0, 0, 0, 0.3))); }
+.nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork-base { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
+.nf-metro-marker-stroke--tb_bottom_exit_junction_stacked_fork-base { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
+.nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-base { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }</style>
+<rect x="0" y="0" width="658" height="720" fill="#2b2b2b" class="nf-metro-bg--tb_bottom_exit_junction_stacked_fork-base" />
+<text x="59.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--tb_bottom_exit_junction_stacked_fork-base">TB bottom-exit junction forking to a stacked column</text>
+<rect x="60.0" y="70.0" width="100.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-base" data-section-id="a" data-section-lines="l1" />
+<circle cx="71.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork-base" data-section-id="a" />
+<text x="71.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="a">1</text>
+<text x="87.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork-base" data-section-id="a">A</text>
+<rect x="270.0" y="70.0" width="100.0" height="220.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-base" data-section-id="b" data-section-lines="l1" />
+<circle cx="281.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork-base" data-section-id="b" />
+<text x="281.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="b">2</text>
+<text x="297.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork-base" data-section-id="b">B</text>
+<rect x="270.0" y="368.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-base" data-section-id="c" data-section-lines="l1" />
+<circle cx="281.0" cy="353.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork-base" data-section-id="c" />
+<text x="281.0" y="353.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="c">3</text>
+<text x="297.0" y="353.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork-base" data-section-id="c">C</text>
+<rect x="270.0" y="518.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-base" data-section-id="d" data-section-lines="l1" />
+<circle cx="281.0" cy="503.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork-base" data-section-id="d" />
+<text x="281.0" y="503.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="d">4</text>
+<text x="297.0" y="503.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork-base" data-section-id="d">D</text>
+<path d="M320.0,160.0 L320.0,200.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1" data-route-id="b0->b1:l1" />
+<path d="M320.0,200.0 L320.0,240.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1" data-route-id="b1->b2:l1" />
+<path d="M110.0,120.0 L160.0,120.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1" data-route-id="a0->a__exit_right:l1" />
+<path d="M270.0,120.0 L310.0,120.0 C315.52284749830795,120.0,320.0,124.47715250169206,320.0,130.0 L320.0,160.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1" data-route-id="b__entry_left->b0:l1" />
+<path d="M320.0,240.0 L320.0,290.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1" data-route-id="b2->b__exit_bottom:l1" />
+<path d="M320.0,368.0 L320.0,408.0 C320.0,413.52284749830795,324.47715250169205,418.0,330.0,418.0 L350.0,418.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1" data-route-id="c__entry_top->c0:l1" />
+<path d="M320.0,518.0 L320.0,558.0 C320.0,563.5228474983079,324.47715250169205,568.0,330.0,568.0 L350.0,568.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1" data-route-id="d__entry_top->d0:l1" />
+<path d="M160.0,120.0 L270.0,120.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1" data-route-id="a__exit_right->b__entry_left:l1" />
+<path d="M320.0,290.0 L320.0,300.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1" data-route-id="b__exit_bottom->__junction_b__exit_bottom:l1" />
+<path d="M320.0,300.0 L320.0,368.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1" data-route-id="__junction_b__exit_bottom->c__entry_top:l1" />
+<path d="M320.0,300.0 L320.0,518.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1" data-route-id="__junction_b__exit_bottom->d__entry_top:l1" />
+<rect x="105.0" y="115.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-base" data-station-id="a0" data-station-lines="l1" data-station-label="A0" data-section-id="a" data-section-name="A" />
+<rect x="315.0" y="155.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-base" data-station-id="b0" data-station-lines="l1" data-station-label="B0" data-section-id="b" data-section-name="B" />
+<rect x="315.0" y="195.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-base" data-station-id="b1" data-station-lines="l1" data-station-label="B1" data-section-id="b" data-section-name="B" />
+<rect x="315.0" y="235.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-base" data-station-id="b2" data-station-lines="l1" data-station-label="B2" data-section-id="b" data-section-name="B" />
+<rect x="345.0" y="413.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-base" data-station-id="c0" data-station-lines="l1" data-station-label="C0" data-section-id="c" data-section-name="C" />
+<rect x="345.0" y="563.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-base" data-station-id="d0" data-station-lines="l1" data-station-label="D0" data-section-id="d" data-section-name="D" />
+<text x="309.0" y="160.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-base" text-anchor="end" dominant-baseline="central">B0</text>
+<text x="309.0" y="160.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-base">B0</text>
+<text x="110.0" y="131.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-base" text-anchor="middle" dominant-baseline="hanging">A0</text>
+<text x="110.0" y="131.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="a0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-base">A0</text>
+<text x="350.0" y="429.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-base" text-anchor="middle" dominant-baseline="hanging">C0</text>
+<text x="350.0" y="429.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="c0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-base">C0</text>
+<text x="350.0" y="579.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-base" text-anchor="middle" dominant-baseline="hanging">D0</text>
+<text x="350.0" y="579.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="d0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-base">D0</text>
+<text x="309.0" y="200.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-base" text-anchor="end" dominant-baseline="central">B1</text>
+<text x="309.0" y="200.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b1" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-base">B1</text>
+<text x="309.0" y="240.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-base" text-anchor="end" dominant-baseline="central">B2</text>
+<text x="309.0" y="240.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b2" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-base">B2</text>
+<circle cx="320.0" cy="120.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="320.0" cy="418.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="320.0" cy="568.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<path d="M160.0,115.0 L165.0,120.0 L160.0,125.0 L155.0,120.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="160.0" y="112.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">a__exit_right (right)</text>
+<path d="M320.0,285.0 L325.0,290.0 L320.0,295.0 L315.0,290.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
+<text x="320.0" y="282.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__exit_bottom (bottom)</text>
+<path d="M270.0,115.0 L275.0,120.0 L270.0,125.0 L265.0,120.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="270.0" y="112.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__entry_left (left)</text>
+<path d="M320.0,363.0 L325.0,368.0 L320.0,373.0 L315.0,368.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="320.0" y="360.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">c__entry_top (top)</text>
+<path d="M320.0,513.0 L325.0,518.0 L320.0,523.0 L315.0,518.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="320.0" y="510.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">d__entry_top (top)</text>
+<path d="M320.0,295.0 L325.0,300.0 L320.0,305.0 L315.0,300.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="320.0" y="292.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_b__exit_bottom (?)</text>
+<path d="M215.0,50.0 L215.0,638.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="215.0" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
+<path d="M40.0,329.0 L450.0,329.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<path d="M40.0,493.0 L450.0,493.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="36.0" y="329.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0|1</text>
+<text x="36.0" y="493.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1|2</text>
+<path d="M50.0,120.0 L170.0,120.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="46.0" y="120.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M260.0,160.0 L380.0,160.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="256.0" y="160.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M260.0,200.0 L380.0,200.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M260.0,240.0 L380.0,240.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M260.0,418.0 L440.0,418.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="256.0" y="418.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1 grid</text>
+<path d="M260.0,568.0 L440.0,568.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="256.0" y="568.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 2 grid</text>
+<rect x="60.0" y="648.0" width="106.2" height="48.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--tb_bottom_exit_junction_stacked_fork-base" />
+<path d="M72.0,672.0 L96.0,672.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" />
+<text x="108.0" y="672.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork-base" data-line-id="l1">Line 1</text>
+<text x="628.0" y="712.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
+</svg></div><figcaption>Base code (map new in PR)</figcaption></figure><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="658" data-h="748"><?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="658" height="748" viewBox="0 0 658 748">
 <defs>
 </defs>
 <style>.nf-metro-bg--tb_bottom_exit_junction_stacked_fork-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
@@ -439,104 +634,99 @@ switch between side-by-side, base-only, and PR-only views.
 .nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork-pr { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
 .nf-metro-marker-stroke--tb_bottom_exit_junction_stacked_fork-pr { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
 .nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }</style>
-<rect x="0" y="0" width="658" height="772" fill="#2b2b2b" class="nf-metro-bg--tb_bottom_exit_junction_stacked_fork-pr" />
-<text x="60.0" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--tb_bottom_exit_junction_stacked_fork-pr">TB bottom-exit junction forking to a stacked column</text>
+<rect x="0" y="0" width="658" height="748" fill="#2b2b2b" class="nf-metro-bg--tb_bottom_exit_junction_stacked_fork-pr" />
+<text x="59.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--tb_bottom_exit_junction_stacked_fork-pr">TB bottom-exit junction forking to a stacked column</text>
 <rect x="60.0" y="70.0" width="100.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="a" data-section-lines="l1" />
 <circle cx="71.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="a" />
 <text x="71.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="a">1</text>
 <text x="87.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="a">A</text>
-<rect x="210.0" y="70.0" width="160.0" height="220.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="b" data-section-lines="l1,l2" />
-<circle cx="221.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="b" />
-<text x="221.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="b">2</text>
-<text x="237.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="b">B</text>
-<rect x="270.0" y="368.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="c" data-section-lines="l2" />
+<rect x="270.0" y="70.0" width="100.0" height="220.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="b" data-section-lines="l1" />
+<circle cx="281.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="b" />
+<text x="281.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="b">2</text>
+<text x="297.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="b">B</text>
+<rect x="270.0" y="368.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="c" data-section-lines="l1" />
 <circle cx="281.0" cy="353.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="c" />
 <text x="281.0" y="353.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="c">3</text>
 <text x="297.0" y="353.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="c">C</text>
-<rect x="270.0" y="546.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="d" data-section-lines="l2" />
+<rect x="270.0" y="546.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="d" data-section-lines="l1" />
 <circle cx="281.0" cy="531.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="d" />
 <text x="281.0" y="531.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="d">4</text>
 <text x="297.0" y="531.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork-pr" data-section-id="d">D</text>
-<path d="M256.0,200.0 L256.0,200.0 Q256.0,210.0,265.48683298050514,213.16227766016837 L306.51316701949486,226.83772233983163 Q316.0,230.0,316.0,240.0 L316.0,240.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l2" />
-<path d="M316.0,240.0 L316.0,290.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l2" />
-<path d="M316.0,368.0 L316.0,412.0 Q316.0,422.0,326.0,422.0 L350.0,422.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l2" />
-<path d="M316.0,546.0 L316.0,590.0 Q316.0,600.0,326.0,600.0 L350.0,600.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l2" />
-<path d="M316.0,290.0 L316.0,300.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l2" />
-<path d="M316.0,300.0 L316.0,368.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l2" />
-<path d="M316.0,300.0 L316.0,306.0 Q316.0,316.0,306.0,316.0 L202.0,316.0 Q192.0,316.0,192.0,326.0 L192.0,484.0 Q192.0,494.0,202.0,494.0 L306.0,494.0 Q316.0,494.0,316.0,504.0 L316.0,546.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l2" />
-<path d="M260.0,160.0 L260.0,200.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" />
-<path d="M110.0,120.0 L160.0,120.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" />
-<path d="M210.0,120.0 L250.0,120.0 Q260.0,120.0,260.0,130.0 L260.0,160.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" />
-<path d="M160.0,120.0 L210.0,120.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" />
+<path d="M320.0,160.0 L320.0,200.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" data-route-id="b0->b1:l1" />
+<path d="M320.0,200.0 L320.0,240.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" data-route-id="b1->b2:l1" />
+<path d="M110.0,120.0 L160.0,120.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" data-route-id="a0->a__exit_right:l1" />
+<path d="M270.0,120.0 L310.0,120.0 C315.52284749830795,120.0,320.0,124.47715250169206,320.0,130.0 L320.0,160.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" data-route-id="b__entry_left->b0:l1" />
+<path d="M320.0,240.0 L320.0,290.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" data-route-id="b2->b__exit_bottom:l1" />
+<path d="M320.0,368.0 L320.0,408.0 C320.0,413.52284749830795,324.47715250169205,418.0,330.0,418.0 L350.0,418.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" data-route-id="c__entry_top->c0:l1" />
+<path d="M320.0,546.0 L320.0,586.0 C320.0,591.5228474983079,324.47715250169205,596.0,330.0,596.0 L350.0,596.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" data-route-id="d__entry_top->d0:l1" />
+<path d="M160.0,120.0 L270.0,120.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" data-route-id="a__exit_right->b__entry_left:l1" />
+<path d="M320.0,290.0 L320.0,300.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" data-route-id="b__exit_bottom->__junction_b__exit_bottom:l1" />
+<path d="M320.0,300.0 L320.0,368.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" data-route-id="__junction_b__exit_bottom->c__entry_top:l1" />
+<path d="M320.0,300.0 L320.0,306.0 C320.0,311.52284749830795,315.52284749830795,316.0,310.0,316.0 L266.0,316.0 C260.47715250169205,316.0,256.0,320.47715250169205,256.0,326.0 L256.0,484.0 C256.0,489.52284749830795,260.47715250169205,494.0,266.0,494.0 L310.0,494.0 C315.52284749830795,494.0,320.0,498.47715250169205,320.0,504.0 L320.0,546.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1" data-route-id="__junction_b__exit_bottom->d__entry_top:l1" />
 <rect x="105.0" y="115.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-pr" data-station-id="a0" data-station-lines="l1" data-station-label="A0" data-section-id="a" data-section-name="A" />
-<rect x="255.0" y="155.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-pr" data-station-id="b0" data-station-lines="l1" data-station-label="B0" data-section-id="b" data-section-name="B" />
-<rect x="251.0" y="195.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-pr" data-station-id="b1" data-station-lines="l1,l2" data-station-label="B1" data-section-id="b" data-section-name="B" />
-<rect x="311.0" y="235.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-pr" data-station-id="b2" data-station-lines="l2" data-station-label="B2" data-section-id="b" data-section-name="B" />
-<rect x="345.0" y="417.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-pr" data-station-id="c0" data-station-lines="l2" data-station-label="C0" data-section-id="c" data-section-name="C" />
-<rect x="345.0" y="595.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-pr" data-station-id="d0" data-station-lines="l2" data-station-label="D0" data-section-id="d" data-section-name="D" />
-<text x="249.0" y="160.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr" text-anchor="end" dominant-baseline="central">B0</text>
-<text x="249.0" y="160.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-pr">B0</text>
+<rect x="315.0" y="155.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-pr" data-station-id="b0" data-station-lines="l1" data-station-label="B0" data-section-id="b" data-section-name="B" />
+<rect x="315.0" y="195.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-pr" data-station-id="b1" data-station-lines="l1" data-station-label="B1" data-section-id="b" data-section-name="B" />
+<rect x="315.0" y="235.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-pr" data-station-id="b2" data-station-lines="l1" data-station-label="B2" data-section-id="b" data-section-name="B" />
+<rect x="345.0" y="413.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-pr" data-station-id="c0" data-station-lines="l1" data-station-label="C0" data-section-id="c" data-section-name="C" />
+<rect x="345.0" y="591.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork-pr" data-station-id="d0" data-station-lines="l1" data-station-label="D0" data-section-id="d" data-section-name="D" />
+<text x="309.0" y="160.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr" text-anchor="end" dominant-baseline="central">B0</text>
+<text x="309.0" y="160.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-pr">B0</text>
 <text x="110.0" y="131.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr" text-anchor="middle" dominant-baseline="hanging">A0</text>
 <text x="110.0" y="131.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="a0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-pr">A0</text>
-<text x="350.0" y="433.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr" text-anchor="middle" dominant-baseline="hanging">C0</text>
-<text x="350.0" y="433.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="c0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-pr">C0</text>
-<text x="350.0" y="611.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr" text-anchor="middle" dominant-baseline="hanging">D0</text>
-<text x="350.0" y="611.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="d0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-pr">D0</text>
-<text x="245.0" y="200.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr" text-anchor="end" dominant-baseline="central">B1</text>
-<text x="245.0" y="200.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b1" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-pr">B1</text>
-<text x="305.0" y="240.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr" text-anchor="end" dominant-baseline="central">B2</text>
-<text x="305.0" y="240.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b2" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-pr">B2</text>
-<circle cx="256.0" cy="210.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="316.0" cy="230.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="260.0" cy="120.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="316.0" cy="422.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="316.0" cy="600.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="316.0" cy="316.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="192.0" cy="316.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="192.0" cy="494.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="316.0" cy="494.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<text x="350.0" y="429.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr" text-anchor="middle" dominant-baseline="hanging">C0</text>
+<text x="350.0" y="429.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="c0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-pr">C0</text>
+<text x="350.0" y="607.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr" text-anchor="middle" dominant-baseline="hanging">D0</text>
+<text x="350.0" y="607.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="d0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-pr">D0</text>
+<text x="309.0" y="200.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr" text-anchor="end" dominant-baseline="central">B1</text>
+<text x="309.0" y="200.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b1" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-pr">B1</text>
+<text x="309.0" y="240.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork-pr" text-anchor="end" dominant-baseline="central">B2</text>
+<text x="309.0" y="240.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b2" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork-pr">B2</text>
+<circle cx="320.0" cy="120.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="320.0" cy="418.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="320.0" cy="596.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="320.0" cy="316.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="256.0" cy="316.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="256.0" cy="494.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="320.0" cy="494.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
 <path d="M160.0,115.0 L165.0,120.0 L160.0,125.0 L155.0,120.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="160.0" y="112.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">a__exit_right_0 (right)</text>
+<text x="160.0" y="112.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">a__exit_right (right)</text>
 <path d="M320.0,285.0 L325.0,290.0 L320.0,295.0 L315.0,290.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="320.0" y="282.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__exit_bottom_1 (bottom)</text>
-<path d="M210.0,115.0 L215.0,120.0 L210.0,125.0 L205.0,120.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="210.0" y="112.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__entry_left_2 (left)</text>
+<text x="320.0" y="282.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__exit_bottom (bottom)</text>
+<path d="M270.0,115.0 L275.0,120.0 L270.0,125.0 L265.0,120.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="270.0" y="112.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__entry_left (left)</text>
 <path d="M320.0,363.0 L325.0,368.0 L320.0,373.0 L315.0,368.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="320.0" y="360.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">c__entry_top_3 (top)</text>
+<text x="320.0" y="360.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">c__entry_top (top)</text>
 <path d="M320.0,541.0 L325.0,546.0 L320.0,551.0 L315.0,546.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="320.0" y="538.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">d__entry_top_4 (top)</text>
+<text x="320.0" y="538.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">d__entry_top (top)</text>
 <path d="M320.0,295.0 L325.0,300.0 L320.0,305.0 L315.0,300.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="320.0" y="292.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_5 (?)</text>
-<path d="M185.0,50.0 L185.0,666.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
-<text x="185.0" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
+<text x="320.0" y="292.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_b__exit_bottom (?)</text>
+<path d="M215.0,50.0 L215.0,666.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="215.0" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
 <path d="M40.0,329.0 L450.0,329.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
 <path d="M40.0,507.0 L450.0,507.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
 <text x="36.0" y="329.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0|1</text>
 <text x="36.0" y="507.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1|2</text>
 <path d="M50.0,120.0 L170.0,120.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
 <text x="46.0" y="120.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M200.0,160.0 L380.0,160.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="196.0" y="160.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M200.0,200.0 L380.0,200.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M200.0,240.0 L380.0,240.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M260.0,160.0 L380.0,160.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="256.0" y="160.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M260.0,200.0 L380.0,200.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M260.0,240.0 L380.0,240.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
 <path d="M260.0,418.0 L440.0,418.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
 <text x="256.0" y="418.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1 grid</text>
 <path d="M260.0,596.0 L440.0,596.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
 <text x="256.0" y="596.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 2 grid</text>
-<rect x="60.0" y="676.0" width="106.2" height="72.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--tb_bottom_exit_junction_stacked_fork-pr" />
+<rect x="60.0" y="676.0" width="106.2" height="48.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--tb_bottom_exit_junction_stacked_fork-pr" />
 <path d="M72.0,700.0 L96.0,700.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" />
-<text x="108.0" y="700.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork-pr">Line 1</text>
-<path d="M72.0,724.0 L96.0,724.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" />
-<text x="108.0" y="724.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork-pr">Line 2</text>
-<text x="628.0" y="764.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v2.1.0+dev</text>
-</svg></div></div>
-</div>
+<text x="108.0" y="700.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork-pr" data-line-id="l1">Line 1</text>
+<text x="628.0" y="740.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
+</svg></div><figcaption>PR</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
 
 <div class="diff-entry" id="tb_bottom_exit_junction_stacked_fork_two_lines">
 <h3>Tb Bottom Exit Junction Stacked Fork Two Lines <span class="badge badge-added">added</span></h3>
-<div class="side-only"><h4>New in PR</h4><div class="svg-wrapper"><?xml version="1.0" encoding="UTF-8"?>
+<div class="cv" data-default="both"><div class="cv-bar"><div class="cv-views" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="false" data-v="base">Base code (map new in PR)</button><button type="button" role="radio" aria-checked="false" data-v="pr">PR</button><button type="button" role="radio" aria-checked="false" data-v="both">Side by side</button></div><div class="cv-zoom" role="group" aria-label="Zoom"><button type="button" data-z="1" aria-pressed="false">Fit</button><button type="button" data-z="2" aria-pressed="false">2×</button><button type="button" data-z="4" aria-pressed="false">4×</button></div></div><p class="cv-cap" aria-live="polite"></p><div class="cv-port" tabindex="0" role="group" aria-label="tb_bottom_exit_junction_stacked_fork_two_lines render"><div class="cv-stage"><figure class="cv-fig" data-v="base"><div class="cv-media cv-none"><span>Aborts on base: FanRouteInvariantError: planned fan fan-plan|2:b2|28:connector|2:b2|2:c0|2:l1|1:0|28:connector|2:b2|2:d0|2:l2|1:0 in route system route-system|28:connector|2:b2|2:c0|2:l1|1:0|28:connector|2:b2|2:d0|2:l2|1:0 drifted from its planned fork centreline</span></div><figcaption>Base code (map new in PR)</figcaption></figure><figure class="cv-fig" data-v="pr"><div class="cv-media" data-w="767" data-h="772"><?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-     width="768" height="796" viewBox="0 0 768 796">
+     width="767" height="772" viewBox="0 0 767 772">
 <defs>
 </defs>
 <style>.nf-metro-bg--tb_bottom_exit_junction_stacked_fork_two_lines-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }
@@ -550,102 +740,103 @@ switch between side-by-side, base-only, and PR-only views.
 .nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork_two_lines-pr { fill: var(--nfm-map-legend-text-color, light-dark(#333333, #e0e0e0)); }
 .nf-metro-marker-stroke--tb_bottom_exit_junction_stacked_fork_two_lines-pr { stroke: var(--nfm-map-marker-stroke, light-dark(#333333, #f0f0f0)); }
 .nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr { fill: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); stroke: var(--nfm-map-bg, light-dark(#f5f5f5, #2b2b2b)); }</style>
-<rect x="0" y="0" width="768" height="796" fill="#2b2b2b" class="nf-metro-bg--tb_bottom_exit_junction_stacked_fork_two_lines-pr" />
-<text x="60.0" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--tb_bottom_exit_junction_stacked_fork_two_lines-pr">TB bottom-exit junction forking two lines to a stacked column</text>
-<rect x="60.0" y="70.0" width="100.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="a" data-section-lines="l1" />
+<rect x="0" y="0" width="767" height="772" fill="#2b2b2b" class="nf-metro-bg--tb_bottom_exit_junction_stacked_fork_two_lines-pr" />
+<text x="59.5" y="30.0" font-size="24.0" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" class="nf-metro-title--tb_bottom_exit_junction_stacked_fork_two_lines-pr">TB bottom-exit junction forking two lines to a stacked column</text>
+<rect x="60.0" y="70.0" width="100.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="a" data-section-lines="l1,l2" />
 <circle cx="71.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="a" />
 <text x="71.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="a">1</text>
 <text x="87.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="a">A</text>
-<rect x="210.0" y="70.0" width="160.0" height="220.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="b" data-section-lines="l1,l2,l3" />
-<circle cx="221.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="b" />
-<text x="221.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="b">2</text>
-<text x="237.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="b">B</text>
-<rect x="270.0" y="368.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="c" data-section-lines="l2" />
+<rect x="270.0" y="70.0" width="100.0" height="220.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="b" data-section-lines="l1,l2" />
+<circle cx="281.0" cy="55.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="b" />
+<text x="281.0" y="55.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="b">2</text>
+<text x="297.0" y="55.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="b">B</text>
+<rect x="270.0" y="368.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="c" data-section-lines="l1" />
 <circle cx="281.0" cy="353.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="c" />
 <text x="281.0" y="353.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="c">3</text>
 <text x="297.0" y="353.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="c">C</text>
-<rect x="270.0" y="546.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="d" data-section-lines="l3" />
+<rect x="270.0" y="546.0" width="160.0" height="100.0" rx="8" ry="8" fill="#373737" stroke="#595959" stroke-width="1.0" class="nf-metro-section-box--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="d" data-section-lines="l2" />
 <circle cx="281.0" cy="531.0" r="11" fill="#333333" class="nf-metro-section-num-circle--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="d" />
 <text x="281.0" y="531.0" font-size="12" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dy="0.3em" data-section-id="d">4</text>
 <text x="297.0" y="531.0" font-size="16.0" fill="#c8c8c8" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" dy="0.3em" class="nf-metro-section-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-section-id="d">D</text>
-<path d="M312.0,240.0 L312.0,290.0" stroke="#156075" stroke-width="3.0" stroke-linecap="round" class="metro-line-l3--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l3" />
-<path d="M312.0,546.0 L312.0,594.0 Q312.0,604.0,322.0,604.0 L350.0,604.0" stroke="#156075" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l3" />
-<path d="M312.0,290.0 L312.0,300.0" stroke="#156075" stroke-width="3.0" stroke-linecap="round" class="metro-line-l3--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l3" />
-<path d="M312.0,300.0 L312.0,306.0 Q312.0,316.0,302.0,316.0 L198.0,316.0 Q188.0,316.0,188.0,326.0 L188.0,484.0 Q188.0,494.0,198.0,494.0 L302.0,494.0 Q312.0,494.0,312.0,504.0 L312.0,546.0" stroke="#156075" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l3--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l3" />
-<path d="M256.0,200.0 L256.0,200.0 Q256.0,210.0,265.48683298050514,213.16227766016837 L306.51316701949486,226.83772233983163 Q316.0,230.0,316.0,240.0 L316.0,240.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" />
-<path d="M316.0,240.0 L316.0,290.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" />
-<path d="M316.0,368.0 L316.0,412.0 Q316.0,422.0,326.0,422.0 L350.0,422.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" />
-<path d="M316.0,290.0 L316.0,300.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" />
-<path d="M316.0,300.0 L316.0,368.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" />
-<path d="M260.0,160.0 L260.0,200.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" />
-<path d="M110.0,120.0 L160.0,120.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" />
-<path d="M210.0,120.0 L250.0,120.0 Q260.0,120.0,260.0,130.0 L260.0,160.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" />
-<path d="M160.0,120.0 L210.0,120.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" />
-<rect x="105.0" y="115.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="a0" data-station-lines="l1" data-station-label="A0" data-section-id="a" data-section-name="A" />
-<rect x="255.0" y="155.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="b0" data-station-lines="l1" data-station-label="B0" data-section-id="b" data-section-name="B" />
-<rect x="251.0" y="195.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="b1" data-station-lines="l1,l2" data-station-label="B1" data-section-id="b" data-section-name="B" />
-<rect x="307.0" y="235.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="b2" data-station-lines="l2,l3" data-station-label="B2" data-section-id="b" data-section-name="B" />
-<rect x="345.0" y="417.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="c0" data-station-lines="l2" data-station-label="C0" data-section-id="c" data-section-name="C" />
-<rect x="345.0" y="599.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="d0" data-station-lines="l3" data-station-label="D0" data-section-id="d" data-section-name="D" />
-<text x="249.0" y="160.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="end" dominant-baseline="central">B0</text>
-<text x="249.0" y="160.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">B0</text>
-<text x="110.0" y="131.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="hanging">A0</text>
-<text x="110.0" y="131.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="a0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">A0</text>
-<text x="350.0" y="433.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="hanging">C0</text>
-<text x="350.0" y="433.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="c0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">C0</text>
-<text x="350.0" y="615.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="hanging">D0</text>
-<text x="350.0" y="615.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="d0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">D0</text>
-<text x="245.0" y="200.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="end" dominant-baseline="central">B1</text>
-<text x="245.0" y="200.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b1" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">B1</text>
-<text x="301.0" y="240.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="end" dominant-baseline="central">B2</text>
-<text x="301.0" y="240.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b2" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">B2</text>
-<circle cx="256.0" cy="210.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="316.0" cy="230.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="260.0" cy="120.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="316.0" cy="422.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="312.0" cy="604.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="312.0" cy="316.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="188.0" cy="316.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="188.0" cy="494.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
-<circle cx="312.0" cy="494.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<path d="M316.0,160.0 L316.0,200.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="b0->b1:l2" />
+<path d="M316.0,200.0 L316.0,240.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="b1->b2:l2" />
+<path d="M110.0,124.0 L160.0,124.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="a0->a__exit_right:l2" />
+<path d="M270.0,124.0 L306.0,124.0 C311.52284749830795,124.0,316.0,128.47715250169207,316.0,134.0 L316.0,160.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="b__entry_left->b0:l2" />
+<path d="M316.0,240.0 L316.0,290.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="b2->b__exit_bottom:l2" />
+<path d="M320.0,546.0 L320.0,586.0 C320.0,591.5228474983079,324.47715250169205,596.0,330.0,596.0 L350.0,596.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="d__entry_top->d0:l2" />
+<path d="M160.0,124.0 L270.0,124.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="a__exit_right->b__entry_left:l2" />
+<path d="M316.0,290.0 L316.0,300.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="b__exit_bottom->__junction_b__exit_bottom:l2" />
+<path d="M316.0,300.0 L316.0,306.0 C316.0,311.52284749830795,311.52284749830795,316.0,306.0,316.0 L262.0,316.0 C256.47715250169205,316.0,252.0,320.47715250169205,252.0,326.0 L252.0,484.0 C252.0,489.52284749830795,256.47715250169205,494.0,262.0,494.0 L310.0,494.0 C315.52284749830795,494.0,320.0,498.47715250169205,320.0,504.0 L320.0,546.0" stroke="#a66d13" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l2--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2" data-route-id="__junction_b__exit_bottom->d__entry_top:l2" />
+<path d="M320.0,160.0 L320.0,200.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="b0->b1:l1" />
+<path d="M320.0,200.0 L320.0,240.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="b1->b2:l1" />
+<path d="M110.0,120.0 L160.0,120.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="a0->a__exit_right:l1" />
+<path d="M270.0,120.0 L306.0,120.0 C313.7319864976311,120.0,320.0,126.26801350236889,320.0,134.0 L320.0,160.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="b__entry_left->b0:l1" />
+<path d="M320.0,240.0 L320.0,290.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="b2->b__exit_bottom:l1" />
+<path d="M320.0,368.0 L320.0,408.0 C320.0,413.52284749830795,324.47715250169205,418.0,330.0,418.0 L350.0,418.0" stroke="#3779b1" stroke-width="3.0" fill="none" stroke-linecap="round" stroke-linejoin="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="c__entry_top->c0:l1" />
+<path d="M160.0,120.0 L270.0,120.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="a__exit_right->b__entry_left:l1" />
+<path d="M320.0,290.0 L320.0,300.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="b__exit_bottom->__junction_b__exit_bottom:l1" />
+<path d="M320.0,300.0 L320.0,368.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" class="metro-line-l1--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1" data-route-id="__junction_b__exit_bottom->c__entry_top:l1" />
+<rect x="105.0" y="115.0" width="10.0" height="14.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="a0" data-station-lines="l1,l2" data-station-label="A0" data-section-id="a" data-section-name="A" />
+<rect x="311.0" y="155.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="b0" data-station-lines="l1,l2" data-station-label="B0" data-section-id="b" data-section-name="B" />
+<rect x="311.0" y="195.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="b1" data-station-lines="l1,l2" data-station-label="B1" data-section-id="b" data-section-name="B" />
+<rect x="311.0" y="235.0" width="14.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="b2" data-station-lines="l1,l2" data-station-label="B2" data-section-id="b" data-section-name="B" />
+<rect x="345.0" y="413.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="c0" data-station-lines="l1" data-station-label="C0" data-section-id="c" data-section-name="C" />
+<rect x="345.0" y="591.0" width="10.0" height="10.0" rx="5.0" ry="5.0" fill="#ffffff" stroke="#333333" stroke-width="1.5" class="nf-metro-station--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-station-id="d0" data-station-lines="l2" data-station-label="D0" data-section-id="d" data-section-name="D" />
+<text x="305.0" y="160.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="end" dominant-baseline="central">B0</text>
+<text x="305.0" y="160.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">B0</text>
+<text x="110.0" y="135.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="hanging">A0</text>
+<text x="110.0" y="135.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="a0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">A0</text>
+<text x="350.0" y="429.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="hanging">C0</text>
+<text x="350.0" y="429.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="c0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">C0</text>
+<text x="350.0" y="607.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="middle" dominant-baseline="hanging">D0</text>
+<text x="350.0" y="607.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="middle" dominant-baseline="hanging" data-station-id="d0" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">D0</text>
+<text x="305.0" y="200.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="end" dominant-baseline="central">B1</text>
+<text x="305.0" y="200.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b1" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">B1</text>
+<text x="305.0" y="240.0" font-size="13.0" fill="#2b2b2b" stroke="#2b2b2b" stroke-width="3.0" stroke-linejoin="round" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" aria-hidden="true" class="nf-metro-label-halo--tb_bottom_exit_junction_stacked_fork_two_lines-pr" text-anchor="end" dominant-baseline="central">B2</text>
+<text x="305.0" y="240.0" font-size="13.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold" text-anchor="end" dominant-baseline="central" data-station-id="b2" class="nf-metro-station-label--tb_bottom_exit_junction_stacked_fork_two_lines-pr">B2</text>
+<circle cx="320.0" cy="120.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="316.0" cy="124.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="320.0" cy="418.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="320.0" cy="596.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="316.0" cy="316.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="252.0" cy="316.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="252.0" cy="494.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
+<circle cx="320.0" cy="494.0" r="3.0" fill="rgba(255, 200, 50, 0.6)" />
 <path d="M160.0,115.0 L165.0,120.0 L160.0,125.0 L155.0,120.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="160.0" y="112.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">a__exit_right_0 (right)</text>
+<text x="160.0" y="112.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">a__exit_right (right)</text>
 <path d="M320.0,285.0 L325.0,290.0 L320.0,295.0 L315.0,290.0 Z" fill="rgba(80, 180, 255, 0.7)" stroke="none" />
-<text x="320.0" y="282.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__exit_bottom_1 (bottom)</text>
-<path d="M210.0,115.0 L215.0,120.0 L210.0,125.0 L205.0,120.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="210.0" y="112.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__entry_left_2 (left)</text>
+<text x="320.0" y="282.0" font-size="7" fill="rgba(80, 180, 255, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__exit_bottom (bottom)</text>
+<path d="M270.0,115.0 L275.0,120.0 L270.0,125.0 L265.0,120.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
+<text x="270.0" y="112.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">b__entry_left (left)</text>
 <path d="M320.0,363.0 L325.0,368.0 L320.0,373.0 L315.0,368.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="320.0" y="360.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">c__entry_top_3 (top)</text>
+<text x="320.0" y="360.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">c__entry_top (top)</text>
 <path d="M320.0,541.0 L325.0,546.0 L320.0,551.0 L315.0,546.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="320.0" y="538.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">d__entry_top_4 (top)</text>
+<text x="320.0" y="538.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">d__entry_top (top)</text>
 <path d="M320.0,295.0 L325.0,300.0 L320.0,305.0 L315.0,300.0 Z" fill="rgba(255, 80, 80, 0.7)" stroke="none" />
-<text x="320.0" y="292.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_5 (?)</text>
-<path d="M185.0,50.0 L185.0,666.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
-<text x="185.0" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
+<text x="320.0" y="292.0" font-size="7" fill="rgba(255, 80, 80, 0.7)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle" dominant-baseline="auto">__junction_b__exit_bottom (?)</text>
+<path d="M215.0,50.0 L215.0,666.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
+<text x="215.0" y="46.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="middle">col 0|1</text>
 <path d="M40.0,329.0 L450.0,329.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
 <path d="M40.0,507.0 L450.0,507.0" stroke="rgba(255, 255, 0, 0.5)" stroke-width="1" stroke-dasharray="6,4" />
 <text x="36.0" y="329.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0|1</text>
 <text x="36.0" y="507.0" font-size="7" fill="rgba(255, 255, 0, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1|2</text>
 <path d="M50.0,120.0 L170.0,120.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
 <text x="46.0" y="120.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M200.0,160.0 L380.0,160.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<text x="196.0" y="160.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
-<path d="M200.0,200.0 L380.0,200.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
-<path d="M200.0,240.0 L380.0,240.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M260.0,160.0 L380.0,160.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<text x="256.0" y="160.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 0 grid</text>
+<path d="M260.0,200.0 L380.0,200.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
+<path d="M260.0,240.0 L380.0,240.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
 <path d="M260.0,418.0 L440.0,418.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
 <text x="256.0" y="418.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 1 grid</text>
 <path d="M260.0,596.0 L440.0,596.0" stroke="rgba(80, 255, 180, 0.5)" stroke-width="0.75" stroke-dasharray="4,6" />
 <text x="256.0" y="596.0" font-size="7" fill="rgba(80, 255, 180, 0.5)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">row 2 grid</text>
-<rect x="60.0" y="676.0" width="106.2" height="96.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--tb_bottom_exit_junction_stacked_fork_two_lines-pr" />
+<rect x="60.0" y="676.0" width="106.2" height="72.0" rx="6" ry="6" fill="rgba(0, 0, 0, 0.3)" class="nf-metro-legend-bg--tb_bottom_exit_junction_stacked_fork_two_lines-pr" />
 <path d="M72.0,700.0 L96.0,700.0" stroke="#3779b1" stroke-width="3.0" stroke-linecap="round" />
-<text x="108.0" y="700.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork_two_lines-pr">Line 1</text>
+<text x="108.0" y="700.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l1">Line 1</text>
 <path d="M72.0,724.0 L96.0,724.0" stroke="#a66d13" stroke-width="3.0" stroke-linecap="round" />
-<text x="108.0" y="724.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork_two_lines-pr">Line 2</text>
-<path d="M72.0,748.0 L96.0,748.0" stroke="#156075" stroke-width="3.0" stroke-linecap="round" />
-<text x="108.0" y="748.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork_two_lines-pr">Line 3</text>
-<text x="738.0" y="788.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v2.1.0+dev</text>
-</svg></div></div>
-</div>
+<text x="108.0" y="724.0" font-size="14.0" fill="#e0e0e0" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" dy="0.3em" class="nf-metro-legend-text--tb_bottom_exit_junction_stacked_fork_two_lines-pr" data-line-id="l2">Line 2</text>
+<text x="737.0" y="764.0" font-size="8" fill="rgba(150, 150, 150, 0.6)" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" text-anchor="end">created with nf-metro v3.3.0+dev</text>
+</svg></div><figcaption>PR</figcaption></figure></div></div><p class="cv-hint"></p></div></div>
 <script>
 (function() {
   const root = document.documentElement;
@@ -668,31 +859,228 @@ switch between side-by-side, base-only, and PR-only views.
     apply();
   });
 })();
-document.querySelectorAll('.toggle-bar button').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const entry = btn.closest('.diff-entry');
-    const mode = btn.dataset.mode;
-    const buttons = entry.querySelectorAll('.toggle-bar button');
-    buttons.forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const comp = entry.querySelector('.comparison');
-    const sideBase = comp.querySelector('.side-base');
-    const sidePr = comp.querySelector('.side-pr');
-    if (mode === 'side-by-side') {
-      comp.style.gridTemplateColumns = '1fr 1fr';
-      sideBase.style.display = '';
-      sidePr.style.display = '';
-    } else if (mode === 'base') {
-      comp.style.gridTemplateColumns = '1fr';
-      sideBase.style.display = '';
-      sidePr.style.display = 'none';
-    } else if (mode === 'pr') {
-      comp.style.gridTemplateColumns = '1fr';
-      sideBase.style.display = 'none';
-      sidePr.style.display = '';
+(() => {
+  const ZMAX = 8;
+  const state = new WeakMap();
+  const all = (el, q) => [...el.querySelectorAll(q)];
+
+  const radios = (group) => {
+    const items = () => all(group, "[role=radio]");
+    const sync = () => {
+      const list = items();
+      const on =
+        list.find((b) => b.getAttribute("aria-checked") === "true") || list[0];
+      list.forEach((b) => {
+        b.tabIndex = b === on ? 0 : -1;
+      });
+    };
+    group.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[
+        e.key
+      ];
+      if (!step) return;
+      e.preventDefault();
+      const list = items();
+      const next =
+        list[
+          (list.indexOf(document.activeElement) + step + list.length) %
+            list.length
+        ];
+      next.focus();
+      next.click();
+    });
+    group.addEventListener("click", () => setTimeout(sync));
+    sync();
+    return sync;
+  };
+
+  const size = (fig) => {
+    const m = fig.querySelector(".cv-media");
+    if (m.dataset.w) return [+m.dataset.w, +m.dataset.h];
+    const img = m.querySelector("img");
+    return img && img.naturalWidth
+      ? [img.naturalWidth, img.naturalHeight]
+      : null;
+  };
+  const caption = (fig) => fig.querySelector("figcaption").innerHTML;
+
+  const layout = (root) => {
+    const s = state.get(root);
+    const sizes = s.figs.map(size);
+    const known = sizes.filter(Boolean);
+    if (!known.length) return;
+    const W = Math.max(...known.map((d) => d[0]));
+    const H = Math.max(...known.map((d) => d[1]));
+    const pad = 2 * parseFloat(getComputedStyle(s.stage).paddingLeft);
+    const gap =
+      parseFloat(getComputedStyle(root).getPropertyValue("--cv-gap")) || 12;
+    const avail = s.port.clientWidth - pad;
+    const cols =
+      s.mode === "both"
+        ? Math.max(1, Math.min(s.figs.length, Math.floor((avail + gap) / 420)))
+        : 1;
+    const k = ((avail - gap * (cols - 1)) / cols / W) * s.zoom;
+    s.stage.style.gridTemplateColumns =
+      s.mode === "both" ? `repeat(${cols}, ${W * k}px)` : "";
+    s.figs.forEach((f, i) => {
+      const [w, h] = sizes[i] || [W, H];
+      const m = f.querySelector(".cv-media");
+      m.style.width = `${w * k}px`;
+      m.style.height = `${h * k}px`;
+    });
+  };
+
+  const render = (root) => {
+    const s = state.get(root);
+    const { mode, figs } = s;
+    root.dataset.mode = mode === "both" || mode === "diff" ? mode : "one";
+    all(root, ".cv-views [role=radio]").forEach((b) =>
+      b.setAttribute("aria-checked", String(b.dataset.v === mode)),
+    );
+    if (s.syncRadios) s.syncRadios();
+    const pair = diffPair(s);
+    figs.forEach((f) => {
+      const k = f.dataset.v;
+      f.classList.toggle("on", mode === "diff" ? pair.includes(f) : k === mode);
+      f.classList.toggle("blend", mode === "diff" && f === pair[1]);
+    });
+    let cap;
+    let hint;
+    if (mode === "both") {
+      cap = "Side by side";
+      hint =
+        "Every view is drawn at one scale. Zoom with the buttons or Ctrl/⌘ + scroll.";
+    } else if (mode === "diff") {
+      cap = `Difference: ${caption(pair[0])} <span>vs</span> ${caption(pair[1])}`;
+      hint =
+        "Black means the two renders are identical there; anything bright differs.";
+    } else {
+      cap = caption(figs.find((f) => f.dataset.v === mode));
+      hint =
+        figs.length > 1
+          ? "Click the map or press Space to show the next view. Zoom with the buttons or Ctrl/⌘ + scroll."
+          : "Zoom with the buttons or Ctrl/⌘ + scroll.";
     }
-  });
-});
+    s.cap.innerHTML = cap;
+    s.hint.textContent = hint;
+    layout(root);
+  };
+
+  // The difference blends the first render against the last other one shown.
+  const diffPair = (s) => {
+    const drawn = s.figs.filter((f) => !f.querySelector(".cv-none"));
+    const base = drawn[0];
+    const other = drawn.find((f) => f.dataset.v === s.lastOther) || drawn[1];
+    return [base, other];
+  };
+
+  const setView = (root, key) => {
+    const s = state.get(root);
+    if (
+      !s ||
+      !(
+        key === "both" ||
+        key === "diff" ||
+        s.figs.some((f) => f.dataset.v === key)
+      )
+    )
+      return;
+    s.mode = key;
+    const drawn = s.figs.filter((f) => !f.querySelector(".cv-none"));
+    if (
+      drawn.length &&
+      key !== drawn[0].dataset.v &&
+      drawn.some((f) => f.dataset.v === key)
+    )
+      s.lastOther = key;
+    render(root);
+  };
+
+  const step = (root) => {
+    const s = state.get(root);
+    if (s.mode === "both" || s.mode === "diff" || s.figs.length < 2) return;
+    const keys = s.figs.map((f) => f.dataset.v);
+    setView(root, keys[(keys.indexOf(s.mode) + 1) % keys.length]);
+  };
+
+  const setZoom = (root, z, cx, cy) => {
+    const s = state.get(root);
+    z = Math.min(ZMAX, Math.max(1, z));
+    const { port } = s;
+    const x = cx ?? port.clientWidth / 2;
+    const y = cy ?? port.clientHeight / 2;
+    const r = z / s.zoom;
+    const left = (port.scrollLeft + x) * r - x;
+    const top = (port.scrollTop + y) * r - y;
+    s.zoom = z;
+    if (z > 1) root.dataset.zoomed = "";
+    else delete root.dataset.zoomed;
+    all(root, ".cv-zoom button").forEach((b) =>
+      b.setAttribute("aria-pressed", String(Math.abs(+b.dataset.z - z) < 0.01)),
+    );
+    layout(root);
+    port.scrollLeft = left;
+    port.scrollTop = top;
+  };
+
+  const init = (root) => {
+    const s = {
+      port: root.querySelector(".cv-port"),
+      stage: root.querySelector(".cv-stage"),
+      cap: root.querySelector(".cv-cap"),
+      hint: root.querySelector(".cv-hint"),
+      figs: all(root, ".cv-fig"),
+      zoom: 1,
+      mode: null,
+    };
+    state.set(root, s);
+    const group = root.querySelector(".cv-views");
+    if (group) {
+      all(group, "[role=radio]").forEach((b) =>
+        b.addEventListener("click", () => setView(root, b.dataset.v)),
+      );
+      s.syncRadios = radios(group);
+    }
+    all(root, ".cv-zoom button").forEach((b) =>
+      b.addEventListener("click", () => setZoom(root, +b.dataset.z)),
+    );
+    s.port.addEventListener("click", () => step(root));
+    s.port.addEventListener("keydown", (e) => {
+      if (e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        step(root);
+      } else if (e.key === "+" || e.key === "=") setZoom(root, s.zoom * 2);
+      else if (e.key === "-") setZoom(root, s.zoom / 2);
+      else if (e.key === "0") setZoom(root, 1);
+    });
+    s.port.addEventListener(
+      "wheel",
+      (e) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const box = s.port.getBoundingClientRect();
+        setZoom(
+          root,
+          s.zoom * Math.exp(-e.deltaY * 0.01),
+          e.clientX - box.left,
+          e.clientY - box.top,
+        );
+      },
+      { passive: false },
+    );
+    all(root, ".cv-media img").forEach((img) =>
+      img.addEventListener("load", () => layout(root)),
+    );
+    new ResizeObserver(() => layout(root)).observe(s.port);
+    setZoom(root, 1);
+    setView(root, root.dataset.default);
+    if (!s.mode) setView(root, s.figs[0].dataset.v);
+  };
+
+  document.querySelectorAll(".cv").forEach(init);
+  window.CompareViewer = { setView, radios };
+})();
+
 </script>
 </body>
 </html>
