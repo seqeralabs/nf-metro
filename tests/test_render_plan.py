@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, fields
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.manifest import read_manifest
 from nf_metro.parser.model import MetroGraph
 from nf_metro.render.html import emit_render_plan_html
-from nf_metro.render.manifest import read_manifest
 from nf_metro.render.plan import (
+    FrozenMap,
+    FrozenRecord,
     RenderPlan,
-    contains_mutable_model_reference,
     thaw_render_value,
 )
 from nf_metro.render.svg import (
@@ -27,10 +29,36 @@ from nf_metro.render.svg import (
 ROOT = Path(__file__).parents[1]
 
 
+def contains_mutable_model_reference(value: Any) -> bool:
+    """Return whether a value contains a mutable parser or layout object."""
+    from nf_metro.layout.routing.common import RoutedPath
+    from nf_metro.parser.model import Edge, Port, Section, Station
+
+    model_types = (MetroGraph, Station, Section, Edge, Port, RoutedPath)
+    if isinstance(value, model_types):
+        return True
+    if isinstance(value, FrozenMap):
+        return any(
+            contains_mutable_model_reference(key)
+            or contains_mutable_model_reference(item)
+            for key, item in value.entries
+        )
+    if isinstance(value, FrozenRecord):
+        return contains_mutable_model_reference(value.values)
+    if isinstance(value, RenderPlan):
+        return any(
+            contains_mutable_model_reference(getattr(value, field.name))
+            for field in fields(value)
+        )
+    if isinstance(value, tuple | frozenset):
+        return any(contains_mutable_model_reference(item) for item in value)
+    return False
+
+
 def _plan(path: str) -> tuple[MetroGraph, RenderPlan]:
     source = ROOT / path
     graph = prepare_graph(source.read_text(), source_dir=str(source.parent))
-    theme = resolve_theme(None, graph)
+    theme = resolve_theme(graph)
     return graph, build_render_plan(graph, theme)
 
 
@@ -45,9 +73,9 @@ def _plan(path: str) -> tuple[MetroGraph, RenderPlan]:
             "examples/topologies/lr_perp_top_entry_bottom_exit.mmd",
             9,
             8,
-            (580, 628),
+            (549, 628),
         ),
-        ("examples/rail_mode.mmd", 11, 32, (531, 965)),
+        ("examples/rail_mode.mmd", 11, 32, (544, 965)),
         ("examples/file_icons.mmd", 9, 8, (540, 419)),
     ],
 )
@@ -129,7 +157,6 @@ def test_route_metadata_is_excluded_from_render_artifacts(path: str) -> None:
     assert not hasattr(plan.graph, "route_resolution")
     assert not hasattr(plan.graph, "_route_topology_query")
     assert not hasattr(plan.graph, "fan_plan_execution")
-    assert hasattr(plan.graph, "_linear_entry_pill_lines_cache")
     excluded_route_fields = {
         "exit_turn_plan_id",
         "exit_turn_member_id",
@@ -150,7 +177,7 @@ def test_route_metadata_is_excluded_from_render_artifacts(path: str) -> None:
 def test_rendering_does_not_mutate_prepared_graph() -> None:
     source = ROOT / "examples" / "sarek_metro.mmd"
     graph = prepare_graph(source.read_text(), source_dir=str(source.parent))
-    theme = resolve_theme(None, graph)
+    theme = resolve_theme(graph)
     before = copy.deepcopy(graph)
 
     render_svg(graph, theme)

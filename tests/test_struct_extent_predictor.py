@@ -15,11 +15,12 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
 from nf_metro.layout.constants import SECTION_Y_PADDING
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.phases.bbox import _predict_section_content_bottom
-from nf_metro.parser.mermaid import parse_metro_mermaid
+from nf_metro.parser.mermaid import parse_metro_mermaid, parse_metro_mermaid_file
 from nf_metro.parser.model import MetroGraph, Section
 
 EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "examples"
@@ -63,12 +64,11 @@ def _row_ending_divergences(graph: MetroGraph) -> dict[str, float]:
     return out
 
 
-@pytest.mark.parametrize("path", _example_files(), ids=lambda p: p.name)
+@corpus_check(_example_files())
 def test_structural_extent_matches_settled_within_tolerance(path: Path) -> None:
     """The structural extent in the snapshot coincides with the settled extent
     for every row-ending section across all gallery fixtures."""
-    graph = parse_metro_mermaid(path.read_text())
-    compute_layout(graph)
+    graph = corpus_layout(path)
 
     divergences = _row_ending_divergences(graph)
     worst = max(divergences.values(), default=0.0)
@@ -129,7 +129,7 @@ def test_predictor_matches_shrink_rule() -> None:
     relative to the then-current bbox tops) must reproduce
     ``_predict_section_content_bottom`` exactly, confirming the snapshot is
     the shrink rule and not an approximation."""
-    graph = parse_metro_mermaid((EXAMPLES_DIR / "genomic_pipeline.mmd").read_text())
+    graph = parse_metro_mermaid_file(EXAMPLES_DIR / "genomic_pipeline.mmd")
     compute_layout(graph)
     # The snapshot dict is populated during layout; every entry must be a
     # finite height that, added to a bbox top, reconstructs a content-bottom.

@@ -106,8 +106,8 @@ def test_hinted_side_fan_branch_traverses_before_dropping() -> None:
     compute_layout(graph)
     routes = route_edges(graph, station_offsets=compute_station_offsets(graph))
 
-    orf_port = graph.stations["orf_calling__entry_top_7"]
-    psite_port = graph.stations["psite_id__entry_top_8"]
+    orf_port = graph.stations["orf_calling__entry_top"]
+    psite_port = graph.stations["psite_id__entry_top"]
 
     orf_feed = next(
         r
@@ -157,11 +157,11 @@ def test_hinted_aligned_drop_departs_with_a_curve() -> None:
     compute_layout(graph)
     routes = route_edges(graph, station_offsets=compute_station_offsets(graph))
 
-    junction = graph.stations["__junction_10"]
+    junction = graph.stations["__junction_quantification__exit_right"]
     psite_feed = next(
         r
         for r in routes
-        if r.edge.target == "psite_id__entry_top_8"
+        if r.edge.target == "psite_id__entry_top"
         and r.edge.source in graph.junction_ids
     )
     pts = _drop_coincident_points(psite_feed.points)

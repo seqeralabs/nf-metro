@@ -26,11 +26,11 @@ from nf_metro.parser import parse_metro_mermaid
 
 # Fixtures whose fold exit-port alignment pushes a target section (changes a
 # bbox_y) at Stage 3.4, so the row re-flush inside _align_exit_ports has
-# something to correct.
+# something to correct.  A target the Stage 3.2 mirror levels with its feeder
+# is the mirror's and is never pushed, so no mirrored map can serve here.
 _DISTURBING_FIXTURES = (
     "examples/variantbenchmarking",
     "guide/04_directions",
-    "topologies/bt_to_tb",
     "topologies/fold_left_exit_right_entry",
 )
 

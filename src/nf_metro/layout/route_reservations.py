@@ -15,10 +15,7 @@ from nf_metro.layout.constants import (
     CANVAS_EDGE_CLEARANCE,
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
-    CURVE_RADIUS,
     EDGE_TO_BUNDLE_CLEARANCE,
-    INTER_ROW_EDGE_CLEARANCE,
-    INTER_ROW_HEADER_CLEARANCE,
     SAME_COORD_TOLERANCE,
     SECTION_HEADER_ROUTE_CLEARANCE,
 )
@@ -30,9 +27,15 @@ from nf_metro.layout.geometry import (
     section_row_span,
     spans_share_corridor,
 )
-from nf_metro.layout.pass_metrics import canvas_edge_clearance
+from nf_metro.layout.pass_metrics import (
+    active_curve_radius,
+    canvas_edge_clearance,
+    inter_row_edge_clearance,
+    inter_row_header_clearance,
+)
 from nf_metro.layout.route_plan import (
     BindingKind,
+    CanvasMove,
     ConvergenceDisposition,
     ConvergencePlan,
     ConvergencePlanId,
@@ -62,6 +65,7 @@ from nf_metro.layout.route_plan import (
     SymbolicDemand,
     grid_span_for_sections,
     reservation_decision_refs,
+    translate_coordinate,
 )
 from nf_metro.layout.routing.common import Direction, RoutedPath, apply_route_offsets
 from nf_metro.layout.routing.families import RouteFamilyId
@@ -413,6 +417,27 @@ class RouteReservation:
         ):
             raise ValueError("canvas corridors require observed-run blocker scope")
 
+    def translated(self, move: CanvasMove) -> RouteReservation:
+        allocation, longitudinal = _reservation_axes(self)
+        return replace(
+            self,
+            claims=tuple(
+                replace(
+                    claim,
+                    longitudinal_start=translate_coordinate(
+                        claim.longitudinal_start, longitudinal, move
+                    ),
+                    longitudinal_end=translate_coordinate(
+                        claim.longitudinal_end, longitudinal, move
+                    ),
+                    allocation_coordinate=translate_coordinate(
+                        claim.allocation_coordinate, allocation, move
+                    ),
+                )
+                for claim in self.claims
+            ),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class RealisedRouteReservation:
@@ -460,6 +485,27 @@ class RealisedRouteReservation:
             raise ValueError("realised available width disagrees with its edges")
         if not self.negative_blocker_ids or not self.positive_blocker_ids:
             raise ValueError("realised corridor requires both boundary blockers")
+
+    def translated(self, move: CanvasMove) -> RealisedRouteReservation:
+        def across(value: float) -> float:
+            return translate_coordinate(value, self.allocation_axis, move)
+
+        def along(value: float) -> float:
+            return translate_coordinate(value, self.longitudinal_axis, move)
+
+        return replace(
+            self,
+            coordinate=across(self.coordinate),
+            longitudinal_start=along(self.longitudinal_start),
+            longitudinal_end=along(self.longitudinal_end),
+            region_start=across(self.region_start),
+            region_end=across(self.region_end),
+            occupied_start=across(self.occupied_start),
+            occupied_end=across(self.occupied_end),
+            coordinate_translations=tuple(
+                item.translated(move) for item in self.coordinate_translations
+            ),
+        )
 
 
 def canvas_edge_slack(
@@ -524,6 +570,11 @@ class ReservationCoordinateTranslation:
             raise ValueError("reservation translation must be positive")
         if set(self.fully_owned_member_ids).intersection(self.crossing_member_ids):
             raise ValueError("reservation translation member ownership overlaps")
+
+    def translated(self, move: CanvasMove) -> ReservationCoordinateTranslation:
+        return replace(
+            self, coordinate=translate_coordinate(self.coordinate, self.axis, move)
+        )
 
 
 def project_reservation_coordinate(
@@ -1040,13 +1091,14 @@ def canvas_corridor_clearance_band(
             return GapCorridorBand(
                 None,
                 -math.inf,
-                min(section.bbox_y for section in sections) - INTER_ROW_EDGE_CLEARANCE,
+                min(section.bbox_y for section in sections)
+                - inter_row_edge_clearance(),
             )
         if coordinate > extents.bottom:
             return GapCorridorBand(
                 None,
                 max(section.bbox_y + section.bbox_h for section in sections)
-                + INTER_ROW_EDGE_CLEARANCE,
+                + inter_row_edge_clearance(),
                 math.inf,
             )
         return None
@@ -1334,6 +1386,47 @@ def _canvas_region_for_segment(
     return None
 
 
+def _endpoint_lead_sections(
+    graph: MetroGraph, segment: _AxisSegment, member: EmissionMember
+) -> tuple[Section, ...]:
+    """The endpoint sections whose box a route end leg runs strictly inside.
+
+    A route's first leg leaves its source section and its last leg enters its
+    target; the section counts when the leg's coordinate lies strictly inside
+    its extent across the run.
+    """
+    horizontal = segment.orientation is CorridorOrientation.HORIZONTAL
+    sections: list[Section] = []
+    for is_end, section_id in (
+        (segment.before is None, member.source.section_id),
+        (segment.after is None, member.target.section_id),
+    ):
+        section = graph.sections.get(section_id) if is_end and section_id else None
+        if section is None or section.bbox_w <= 0 or section.bbox_h <= 0:
+            continue
+        low, high = (
+            (section.bbox_y, section.bbox_y + section.bbox_h)
+            if horizontal
+            else (section.bbox_x, section.bbox_x + section.bbox_w)
+        )
+        if low + COORD_TOLERANCE < segment.coordinate < high - COORD_TOLERANCE:
+            sections.append(section)
+    return tuple(sections)
+
+
+def _gap_touches_section(
+    region: RowGapRegion | ColumnGapRegion, section: Section
+) -> bool:
+    """Whether *region*'s grid span overlaps *section*'s."""
+    if isinstance(region, RowGapRegion):
+        return grid_spans_overlap(
+            (region.upper_row, region.lower_row), section_row_span(section)
+        )
+    return grid_spans_overlap(
+        (region.left_column, region.right_column), section_column_span(section)
+    )
+
+
 def _corridor_region(
     graph: MetroGraph,
     segment: _AxisSegment,
@@ -1370,16 +1463,24 @@ def _corridor_region(
         region = _nearest_topology_region(graph, segment, span, candidates)
         if region is not None:
             return region, CorridorMeasurementScope.TOPOLOGY_SPAN
-    observed_region: CorridorRegion | None = (
+    observed_region = (
         _geometric_row_gap(graph, segment, span)
         if horizontal
         else _geometric_column_gap(graph, segment, span)
     )
-    return (
-        (observed_region, CorridorMeasurementScope.OBSERVED_RUN)
-        if observed_region is not None
-        else None
-    )
+    if observed_region is None:
+        return None
+    # The geometric search excludes only sections overlapping the coordinate,
+    # and by construction the neighbours of an end leg running inside its own
+    # endpoint's box do not, so several gaps can tie for it.  A gap that box
+    # bounds is the leg's own (the landing exclusion measures past the box); one
+    # clear of the box's grid span is an unrelated tie winner.
+    lead_sections = _endpoint_lead_sections(graph, segment, member)
+    if lead_sections and not any(
+        _gap_touches_section(observed_region, section) for section in lead_sections
+    ):
+        return None
+    return observed_region, CorridorMeasurementScope.OBSERVED_RUN
 
 
 def _horizontal_kind(
@@ -1741,13 +1842,17 @@ def _topology_gap_regions_from_plan(
 
 
 def _clearances(
-    orientation: CorridorOrientation, region: CorridorRegion
+    orientation: CorridorOrientation,
+    region: CorridorRegion,
+    radius: float | None = None,
 ) -> tuple[float, float, tuple[KeepOutClass, ...]]:
+    """The clearance policy of a corridor in *region*, for corners of *radius*
+    (the active radius when omitted)."""
     if orientation is CorridorOrientation.HORIZONTAL:
         if isinstance(region, CanvasRegion) and region.side is CanvasSide.TOP:
             return (
                 canvas_edge_clearance(),
-                INTER_ROW_EDGE_CLEARANCE,
+                inter_row_edge_clearance(radius),
                 (
                     KeepOutClass.CANVAS,
                     KeepOutClass.HEADER,
@@ -1758,7 +1863,7 @@ def _clearances(
             )
         if isinstance(region, CanvasRegion):
             return (
-                INTER_ROW_EDGE_CLEARANCE,
+                inter_row_edge_clearance(radius),
                 canvas_edge_clearance(),
                 (
                     KeepOutClass.SECTION,
@@ -1769,8 +1874,8 @@ def _clearances(
                 ),
             )
         return (
-            INTER_ROW_EDGE_CLEARANCE,
-            INTER_ROW_HEADER_CLEARANCE,
+            inter_row_edge_clearance(radius),
+            inter_row_header_clearance(radius),
             (
                 KeepOutClass.SECTION,
                 KeepOutClass.HEADER,
@@ -2020,7 +2125,7 @@ def _lane_separation(first: _BoundaryLane, second: _BoundaryLane) -> float:
     return cotravelling_lane_clearance(
         same_line=first.leg.line_id == second.leg.line_id,
         counter_running=first.leg.direction is not second.leg.direction,
-        curve_radius=CURVE_RADIUS,
+        curve_radius=active_curve_radius(),
     )
 
 
@@ -2121,6 +2226,30 @@ def _confined_stack_width(lanes: Sequence[_BoundaryLane]) -> float:
     )
 
 
+def _stacked_reaches(lanes: Sequence[_BoundaryLane]) -> list[_BoundaryLane]:
+    """One group's *lanes*, each reaching only as far into its band as the
+    group's own lanes drawn beyond it on that side leave room for.
+
+    A group's lanes keep their drawn order inside one band, so a lane can stand
+    no nearer an edge than the stack of its bundle-mates between it and that
+    edge allows; reading the bare band would count a peer beside the bundle as
+    clear of it where the bundle itself fills the room.
+    """
+    out = []
+    for lane in lanes:
+        at = lane.leg.coordinate
+        below = [item for item in lanes if item.leg.coordinate < at] + [lane]
+        above = [lane] + [item for item in lanes if item.leg.coordinate > at]
+        out.append(
+            replace(
+                lane,
+                band_low=lane.band_low + _confined_stack_width(below),
+                band_high=lane.band_high - _confined_stack_width(above),
+            )
+        )
+    return out
+
+
 def _unfiled_lanes_in_band(
     group: tuple[_ObservedClaim, ...],
     band: _GroupBand,
@@ -2201,9 +2330,15 @@ def _peer_widths(
         band = bands[index]
         if band is None:
             continue
-        for claim in group:
-            by_axis[claim.orientation].append(
-                _BoundaryLane(claim.leg, index, band.low, band.high)
+        for orientation in dict.fromkeys(claim.orientation for claim in group):
+            by_axis[orientation].extend(
+                _stacked_reaches(
+                    [
+                        _BoundaryLane(claim.leg, index, band.low, band.high)
+                        for claim in group
+                        if claim.orientation is orientation
+                    ]
+                )
             )
         unfiled_by_group[index] = _unfiled_lanes_in_band(group, band, unfiled_runs)
     widths: defaultdict[int, float] = defaultdict(float)
@@ -2441,7 +2576,7 @@ def _canvas_region_measurement(
         CanvasSide.LEFT: SECTION_LEFT_BLOCKER,
     }[region.side]
     box_clearance = (
-        INTER_ROW_EDGE_CLEARANCE if allocates_y else EDGE_TO_BUNDLE_CLEARANCE
+        inter_row_edge_clearance() if allocates_y else EDGE_TO_BUNDLE_CLEARANCE
     )
 
     candidates: list[_ContentBoundary] = []
@@ -2493,8 +2628,10 @@ def _canvas_region_measurement(
     canvas_size = canvas_height if allocates_y else canvas_width
     canvas_blocker = (f"canvas:{region.side.value}",)
     if canvas_edge_is_negative:
+        # The map's own canvas top sits below any title/logo band.
+        canvas_edge = graph.title_band_lift if region.side is CanvasSide.TOP else 0.0
         return _RegionMeasurement(
-            0.0,
+            canvas_edge,
             content_edge,
             canvas_blocker,
             blockers,
@@ -2895,12 +3032,8 @@ def _diagnostic_message(
 
 @dataclass(frozen=True, slots=True)
 class ReservationQueryIndexes:
-    references: dict[SharedReferenceId, SharedReference]
     demands: dict[DemandId, SymbolicDemand]
     reservations: dict[RouteReservationId, RouteReservation]
-    realisations: dict[RouteReservationId, RealisedRouteReservation]
-    by_system: dict[RouteSystemId, list[RouteReservation]]
-    by_member: dict[EmissionMemberId, list[RouteReservation]]
 
 
 def _same_measurement(first: float, second: float) -> bool:
@@ -2995,13 +3128,14 @@ def _validate_reservation_record(
         raise ValueError("reservation region is not crossed by its connectors")
 
     expected_negative, expected_positive, expected_keepouts = _clearances(
-        reservation.orientation, reservation.region
+        reservation.orientation, reservation.region, plan.curve_radius
     )
     if isinstance(reservation.region, CanvasRegion):
         # The margin against the canvas edge is the one policy term that tracks
-        # the render's ``stroke_scale``: the stroke widens with it, the direction
-        # chevron's arms do not.  A query is built without knowing which pass
-        # measured the ledger, so this term is held to its unscaled floor.
+        # the render's ``stroke_scale`` other than through the plan's radius: the
+        # stroke widens with it, the direction chevron's arms do not.  A query is
+        # built without knowing which pass measured the ledger, so this term is
+        # held to its unscaled floor.
         on_negative = reservation.region.side in CANVAS_EDGE_ON_NEGATIVE_SIDE
         reserved_margin = (
             reservation.negative_side_clearance
@@ -3426,8 +3560,6 @@ def build_reservation_query_indexes(
     ):
         if len(index) != len(records):
             raise ValueError(f"route plan contains duplicate {label} ids")
-    by_system: dict[RouteSystemId, list[RouteReservation]] = defaultdict(list)
-    by_member: dict[EmissionMemberId, list[RouteReservation]] = defaultdict(list)
     for reservation in plan.reservations:
         _validate_reservation_record(
             plan,
@@ -3438,9 +3570,6 @@ def build_reservation_query_indexes(
             references,
             demands,
         )
-        by_system[reservation.system_id].append(reservation)
-        for member_id in reservation.claimant_member_ids:
-            by_member[member_id].append(reservation)
 
     system_rank = {system.id: rank for rank, system in enumerate(plan.systems)}
     member_rank = {member.id: rank for rank, member in enumerate(plan.members)}
@@ -3603,9 +3732,7 @@ def build_reservation_query_indexes(
     for reservation_id, realised in realisations.items():
         _validate_reservation_realisation(plan, reservations[reservation_id], realised)
     _validate_reservation_diagnostics(plan, reservations, realisations)
-    return ReservationQueryIndexes(
-        references, demands, reservations, realisations, by_system, by_member
-    )
+    return ReservationQueryIndexes(demands, reservations)
 
 
 def expected_exit_turn_foreign_references(
@@ -3694,7 +3821,7 @@ def expected_convergence_foreign_references(
                 and first.trunk_axis.axis is second.trunk_axis.axis
                 and spans[first.id].overlaps(spans[second.id])
                 and abs(first.trunk_axis.coordinate - second.trunk_axis.coordinate)
-                < CURVE_RADIUS
+                < active_curve_radius()
             ):
                 add(first.id, second.shared_reference_ids[0])
                 add(second.id, first.shared_reference_ids[0])
@@ -3722,7 +3849,7 @@ def expected_convergence_foreign_references(
                 or not span.overlaps(demands[exit_turn.demand_ids[0]].span)
             ):
                 continue
-            clearance = max(exit_turn.spacing, CURVE_RADIUS)
+            clearance = max(exit_turn.spacing, active_curve_radius())
             if exit_turn.source_axis is trunk.axis:
                 conflicts = any(
                     longitudinal_start - clearance
@@ -3763,7 +3890,7 @@ def expected_convergence_foreign_references(
                 or not span.overlaps(reservation.span)
                 or not any(
                     abs(convergence.trunk_axis.coordinate - claim.allocation_coordinate)
-                    < max(CURVE_RADIUS, reservation.peer_clearance)
+                    < max(active_curve_radius(), reservation.peer_clearance)
                     for claim in reservation.claims
                 )
             ):

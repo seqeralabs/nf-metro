@@ -46,7 +46,7 @@ def _feeders():
     feeders = {
         route.line_id: route
         for route in routes
-        if route.edge.target == "source__entry_right_4"
+        if route.edge.target == "source__entry_right"
         and route.line_id in {"feed_a", "feed_b"}
     }
     assert feeders.keys() == {"feed_a", "feed_b"}

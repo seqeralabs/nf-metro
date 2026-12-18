@@ -144,7 +144,7 @@ class TestIssueK:
         self.g = _load("variantbenchmarking")
 
     def test_preprocess_exit_sits_on_carrier_row(self):
-        pe = self.g.stations["preprocess__exit_right_1"]
+        pe = self.g.stations["preprocess__exit_right"]
         carrier = self.g.stations["liftover"]
         assert abs(pe.y - carrier.y) < 1.0, (
             f"preprocess exit y={pe.y} off its carrier liftover y={carrier.y}"
@@ -169,11 +169,11 @@ class TestIssue938:
         return next(
             j
             for j in self.g.junction_ids
-            if any(e.source == "prep__exit_right_0" for e in self.g.edges_to(j))
+            if any(e.source == "prep__exit_right" for e in self.g.edges_to(j))
         )
 
     def test_exit_and_junction_sit_on_carrier_row(self):
-        exit_st = self.g.stations["prep__exit_right_0"]
+        exit_st = self.g.stations["prep__exit_right"]
         carrier_y = self.g.stations["samtools_sort_index"].y
         assert abs(self.g.stations["mosdepth"].y - carrier_y) < 1.0
         assert abs(exit_st.y - carrier_y) < 1.0, (
@@ -188,7 +188,7 @@ class TestIssue938:
         sec = self.g.sections["prep"]
         box_right = sec.bbox_x + sec.bbox_w
         for r in route_edges(self.g):
-            if r.edge.target != "prep__exit_right_0":
+            if r.edge.target != "prep__exit_right":
                 continue
             inside = [(x, y) for x, y in r.points if x <= box_right + 1.0]
             ys = {round(y, 1) for _x, y in inside}
@@ -211,8 +211,8 @@ class TestIssueL:
         self.g = _load("variant_calling_tuned")
 
     def test_alignment_exit_matches_variant_calling_entry(self):
-        ae = self.g.stations["alignment__exit_right_1"]
-        ve = self.g.stations["variant_calling__entry_left_4"]
+        ae = self.g.stations["alignment__exit_right"]
+        ve = self.g.stations["variant_calling__entry_left"]
         assert abs(ae.y - ve.y) < 1.0, (
             f"alignment exit y={ae.y} != variant_calling entry y={ve.y}"
         )
@@ -307,7 +307,7 @@ class TestFanInExitPreservation:
         self.g = _load("variantbenchmarking")
 
     def test_filtering_exit_not_collapsed_to_source(self):
-        filt = self.g.stations["filtering__exit_right_3"]
+        filt = self.g.stations["filtering__exit_right"]
         bf = self.g.stations["bcftools_filter"]
         sf = self.g.stations["survivor_filter"]
         # Exit should be between the two sources, not at either one
@@ -415,7 +415,7 @@ class TestVariantbenchmarkingSpacing:
 
 
 # ---------------------------------------------------------------------------
-# Inter-section port pair snap (final-polish Stage 5.5)
+# Inter-section port pair snap (the Stage 4.8 close)
 # ---------------------------------------------------------------------------
 
 
@@ -482,8 +482,8 @@ class TestTBConsumerEntryClearance:
     def test_exit_stays_on_carrier_row(self):
         g = self._load_validated()
         carrier_y = g.stations["dedup"].y
-        exit_y = g.stations["align__exit_right_1"].y
-        entry_y = g.stations["post__entry_left_3"].y
+        exit_y = g.stations["align__exit_right"].y
+        entry_y = g.stations["post__entry_left"].y
         assert abs(exit_y - carrier_y) < 1.0, (
             f"exit y={exit_y} off carrier dedup y={carrier_y}"
         )
@@ -497,3 +497,77 @@ class TestTBConsumerEntryClearance:
         assert g.stations["picard"].y > carrier_y + 1.0, (
             f"picard y={g.stations['picard'].y} not below carrier y={carrier_y}"
         )
+
+    def test_same_row_bottom_entry_regression_keeps_carrier_row(self):
+        text = (
+            Path(__file__).resolve().parent
+            / "fixtures"
+            / "regressions"
+            / "approach_order_bottom_entry_refused.mmd"
+        ).read_text()
+        g = parse_metro_mermaid(text)
+        compute_layout(g)
+        assert g._carrier_clearance_shifted == {"sec4"}
+        exit_y = g.stations["sec3__exit_right"].y
+        entry_y = next(
+            g.stations[pid].y
+            for pid in g.sections["sec4"].entry_ports
+            if g.ports[pid].side.value in ("left", "right")
+        )
+        assert abs(entry_y - exit_y) < 1.0, f"entry y={entry_y} off exit y={exit_y}"
+
+
+def _cross_row_side_entry(direction: str, feeder_cell: str, consumer_cell: str):
+    return (
+        "%%metro line: l1 | Green | #3cb44b\n"
+        f"%%metro grid: mid | {feeder_cell}\n"
+        f"%%metro grid: dst | {consumer_cell}\n"
+        "graph LR\n"
+        "    subgraph mid [Merge]\n"
+        "        %%metro exit: right | l1\n"
+        "        m2[m2]\n"
+        "        m3[m3]\n"
+        "        m2 -->|l1| m3\n"
+        "    end\n"
+        "    subgraph dst [Count]\n"
+        f"        %%metro direction: {direction}\n"
+        "        %%metro entry: left | l1\n"
+        "        stats[stats]\n"
+        "    end\n"
+        "    m3 -->|l1| stats\n"
+    )
+
+
+class TestCrossRowSideEntryNoCarrierClearance:
+    """A side-entered vertical consumer on a different grid row from its
+    feeder cannot put its entry port on the feeder's carrier row, so the
+    carrier-row clearance must not stretch it toward that row."""
+
+    @pytest.mark.parametrize(
+        ("direction", "feeder_cell", "consumer_cell"),
+        [
+            ("BT", "1,0", "0,1"),
+            ("TB", "1,1", "0,0"),
+        ],
+        ids=["bt_below_feeder", "tb_above_feeder"],
+    )
+    def test_consumer_keeps_its_own_row_band(
+        self, direction, feeder_cell, consumer_cell
+    ):
+        g = parse_metro_mermaid(
+            _cross_row_side_entry(direction, feeder_cell, consumer_cell)
+        )
+        compute_layout(g, validate=True)
+        assert "dst" not in g._carrier_clearance_shifted
+        mid, dst = g.sections["mid"], g.sections["dst"]
+        if dst.grid_row > mid.grid_row:
+            assert dst.bbox_y >= mid.bbox_y + mid.bbox_h, (
+                f"dst top {dst.bbox_y} rises into feeder row ending at "
+                f"{mid.bbox_y + mid.bbox_h}"
+            )
+        else:
+            assert dst.bbox_y + dst.bbox_h <= mid.bbox_y, (
+                f"dst bottom {dst.bbox_y + dst.bbox_h} sinks into feeder row "
+                f"starting at {mid.bbox_y}"
+            )
+        assert dst.bbox_h < 220, f"dst height {dst.bbox_h} stretched"

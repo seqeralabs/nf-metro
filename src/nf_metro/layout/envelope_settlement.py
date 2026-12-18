@@ -91,9 +91,14 @@ from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
     SETTLEMENT_QUANTUM,
 )
-from nf_metro.layout.geometry import measured_distance, shift_section
+from nf_metro.layout.geometry import (
+    measured_distance,
+    section_bbox_span,
+    shift_section,
+)
 from nf_metro.layout.phases.guards import PhaseInvariantError
 from nf_metro.layout.route_plan import (
+    CanvasMove,
     DemandAxis,
     EmissionMemberId,
     RoutePlan,
@@ -150,12 +155,21 @@ def measure_boundary_clearance_requirements(
     for requirement in requirements:
         negative = [graph.sections[item] for item in requirement.negative_section_ids]
         positive = [graph.sections[item] for item in requirement.positive_section_ids]
+        anchor = (
+            graph.stations[requirement.positive_anchor_id]
+            if requirement.positive_anchor_id
+            else None
+        )
         if requirement.axis is SettlementAxis.ROW:
             negative_edge = max(item.bbox_y + item.bbox_h for item in negative)
-            positive_edge = min(item.bbox_y for item in positive)
+            positive_edge = (
+                min(item.bbox_y for item in positive) if anchor is None else anchor.y
+            )
         else:
             negative_edge = max(item.bbox_x + item.bbox_w for item in negative)
-            positive_edge = min(item.bbox_x for item in positive)
+            positive_edge = (
+                min(item.bbox_x for item in positive) if anchor is None else anchor.x
+            )
         deficit = requirement.required - measured_distance(negative_edge, positive_edge)
         if deficit <= SAME_COORD_TOLERANCE:
             continue
@@ -329,6 +343,23 @@ class EnvelopeSettlement:
     translations: tuple[SettlementTranslation, ...]
     shortfalls: tuple[SettlementShortfall, ...] = ()
     coordinate_translations: tuple[ReservationCoordinateTranslation, ...] = ()
+
+    def translated(self, move: CanvasMove) -> EnvelopeSettlement:
+        """This settlement as it reads for the whole map moved by *move*."""
+        return replace(
+            self,
+            translations=tuple(
+                replace(
+                    item,
+                    coordinate=item.coordinate
+                    + move[1 if item.axis is SettlementAxis.ROW else 0],
+                )
+                for item in self.translations
+            ),
+            coordinate_translations=tuple(
+                item.translated(move) for item in self.coordinate_translations
+            ),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -789,10 +820,7 @@ def _verify_against_input_ledger(
 
 def _box_extents(section: Section) -> tuple[tuple[float, float], tuple[float, float]]:
     """One section's box as its horizontal and vertical intervals, in that order."""
-    return (
-        (section.bbox_x, section.bbox_x + section.bbox_w),
-        (section.bbox_y, section.bbox_y + section.bbox_h),
-    )
+    return section_bbox_span(section, "x"), section_bbox_span(section, "y")
 
 
 def _axis_gaps(

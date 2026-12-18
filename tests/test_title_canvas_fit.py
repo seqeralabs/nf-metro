@@ -1,8 +1,8 @@
 """The canvas is wide enough to hold the map title.
 
-The title is authored text drawn at ``x=padding``; a canvas sized from section
-content alone clips it at the right edge with no warning. These tests hold that
-the title's drawn right edge stays within the canvas width.
+The title is authored text drawn at ``plan.title_x``; a canvas sized from
+section content alone clips it at the right edge with no warning. These tests
+hold that the title's drawn right edge stays within the canvas width.
 """
 
 from __future__ import annotations
@@ -36,25 +36,25 @@ TITLE_FIXTURES = (
 
 def _plan(path: Path) -> RenderPlan:
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    return build_render_plan(graph, resolve_theme(None, graph))
+    return build_render_plan(graph, resolve_theme(graph))
 
 
 def _title_right_edge(plan: RenderPlan) -> float:
-    """Right edge of the title as drawn: ``x=padding`` plus its true advance."""
+    """Right edge of the title as drawn: ``title_x`` plus its true advance."""
     with metrics_face_context(MetricsFace.FALLBACK):
         advance = DEFAULT_TEXT_METRICS.advance(
             plan.graph.title,
             text_style(plan.theme.title_font_size, "bold"),
             TextRole.TITLE,
         )
-    return plan.padding + advance
+    return plan.title_x + advance
 
 
 @pytest.mark.parametrize("name", TITLE_FIXTURES)
 def test_title_fits_within_canvas_width(name: str) -> None:
     plan = _plan(ROOT / name)
     assert plan.graph.title, f"{name} carries no title to test"
-    assert not plan.show_logo and not plan.logo_in_legend and not plan.bare, (
+    assert plan.logo_site == "none" and not plan.bare, (
         f"{name} does not draw a standalone title"
     )
     assert _title_right_edge(plan) <= plan.svg_width, (

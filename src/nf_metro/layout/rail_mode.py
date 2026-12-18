@@ -10,9 +10,14 @@ bundling to one Y; they converge only at a genuine fan-in/out to a single
 node (e.g. a file terminus all lines reach), eased in with 45-degree
 diagonals.
 
-This module is a self-contained pipeline, run by ``compute_layout`` only for
-sections whose ``line_spread`` resolves to ``rails`` (``graph.is_rail_section``),
-so the normal layout path is untouched for every other section.
+This module is the one owner of a rail section's interior.  Whole-graph rail
+mode (``compute_rail_layout``) lays every section here instead of running the
+numbered section pipeline.  In a mixed map each rail section is laid once at
+Stage 1.1 (``lay_section_rails``), so the section pipeline sizes the grid from
+its rail box and never computes a normal interior for it, and its ports are
+seated at Stage 3.1 (``position_rail_section_ports``); later stages move the
+panel only rigidly with its box, which ``_guard_rail_interior_as_laid`` holds
+against the recorded lay (``RailLay``).
 
 Scope (MVP): LR sections.  Each section's lines get rails centred about the
 section trunk Y; stations are placed one per column in declaration-priority
@@ -24,33 +29,155 @@ dedicated rail-mode router (see ``routing/rail.py``) can draw straight rails.
 
 from __future__ import annotations
 
-__all__ = ["compute_rail_layout"]
+__all__ = [
+    "RailLay",
+    "compute_rail_layout",
+    "lay_section_rails",
+    "measure_rail_lay",
+    "place_laid_rails",
+    "position_rail_section_ports",
+    "rail_lay_drift",
+    "rail_section_members",
+]
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 
 from nf_metro.layout.constants import (
-    DIAGONAL_RUN,
-    INTER_ROW_EDGE_CLEARANCE,
-    INTER_ROW_HEADER_CLEARANCE,
-    MIN_STRAIGHT_EDGE,
+    COORD_TOLERANCE_FINE,
     OFFTRACK_TERMINUS_NUB_CLEARANCE,
     RAIL_ABOVE_LABEL_TOP_PAD,
     SECTION_HEADER_PROTRUSION,
-    SECTION_X_PADDING,
     SECTION_Y_GAP,
-    SECTION_Y_PADDING,
     X_OFFSET,
     X_SPACING,
     Y_OFFSET,
     graph_offset_step,
 )
-from nf_metro.parser.model import MetroGraph, PortSide, Section
+from nf_metro.layout.geometry import shift_section_rails
+from nf_metro.layout.pass_metrics import (
+    active_metrics,
+    inter_row_edge_clearance,
+    inter_row_header_clearance,
+    min_straight_edge,
+)
+from nf_metro.layout.phases.canvas import assign_section_badge_numbers
+from nf_metro.parser.model import MetroGraph, PortSide, Section, Station
 from nf_metro.text_metrics import TextRole
 
-# Horizontal room a blank terminus's fan-out/fan-in needs to ease between the
-# convergence point and the rails without compressing: a flat lead plus the
-# 45-degree diagonal plus a straight stub each side.  Reserved as the gap
-# between a fanning terminus and its neighbour column so the S-curves keep
-# their shape no matter how tight the shared (diagonal-label) column pitch is.
-_TERMINUS_FAN_ROOM = DIAGONAL_RUN + 3.0 * MIN_STRAIGHT_EDGE
+_Measure = tuple[float | None, ...]
+
+
+@dataclass(frozen=True)
+class RailLay:
+    """One rail section's interior, measured from its box's top-left corner.
+
+    ``stations`` maps each real station to ``(x, y, rail_top_y, rail_bottom_y,
+    *rail_used_ys)``.  ``ports`` stays empty until the rail owner seats the
+    section's boundary ports.
+    """
+
+    size: tuple[float, float]
+    stations: Mapping[str, _Measure]
+    rails: Mapping[str, float]
+    ports: Mapping[str, tuple[float, float]] = field(default_factory=dict)
+
+
+def _measure_ports(
+    section: Section, ports: Mapping[str, Station]
+) -> dict[str, tuple[float, float]]:
+    return {
+        pid: (st.x - section.bbox_x, st.y - section.bbox_y) for pid, st in ports.items()
+    }
+
+
+def measure_rail_lay(
+    section: Section,
+    stations: Mapping[str, Station],
+    rails: Mapping[str, float],
+    ports: Mapping[str, Station],
+) -> RailLay:
+    """Measure *section*'s rail interior relative to its box."""
+    bx, by = section.bbox_x, section.bbox_y
+
+    def rel(y: float | None) -> float | None:
+        return None if y is None else y - by
+
+    return RailLay(
+        size=(section.bbox_w, section.bbox_h),
+        stations={
+            sid: (
+                st.x - bx,
+                st.y - by,
+                rel(st.rail_top_y),
+                rel(st.rail_bottom_y),
+                *(y - by for y in st.rail_used_ys),
+            )
+            for sid, st in stations.items()
+        },
+        rails={lid: y - by for lid, y in rails.items()},
+        ports=_measure_ports(section, ports),
+    )
+
+
+def rail_section_members(
+    graph: MetroGraph, section: Section
+) -> tuple[dict[str, Station], dict[str, Station]]:
+    """*section*'s real stations and its boundary ports, from the graph."""
+    stations: dict[str, Station] = {}
+    ports: dict[str, Station] = {}
+    for sid in (*section.station_ids, *sorted(section.port_ids)):
+        st = graph.stations.get(sid)
+        if st is None:
+            continue
+        if sid in graph.ports:
+            ports[sid] = st
+        elif not st.is_port:
+            stations[sid] = st
+    return stations, ports
+
+
+def rail_lay_drift(laid: RailLay, now: RailLay) -> list[str]:
+    """Where *now* departs from *laid*, one line per departure."""
+
+    def same(a: _Measure, b: _Measure) -> bool:
+        return len(a) == len(b) and all(
+            (u is None and v is None)
+            or (u is not None and v is not None and abs(u - v) <= COORD_TOLERANCE_FINE)
+            for u, v in zip(a, b)
+        )
+
+    out: list[str] = []
+    if not same(laid.size, now.size):
+        out.append(f"box size {laid.size} -> {now.size}")
+    groups: list[tuple[str, Mapping[str, _Measure], Mapping[str, _Measure]]] = [
+        ("station", laid.stations, now.stations),
+        (
+            "rail",
+            {k: (v,) for k, v in laid.rails.items()},
+            {k: (v,) for k, v in now.rails.items()},
+        ),
+    ]
+    if laid.ports:
+        groups.append(("port", laid.ports, now.ports))
+    for kind, before, after in groups:
+        for key in sorted(set(before) | set(after)):
+            a, b = before.get(key), after.get(key)
+            if a is None or b is None or not same(a, b):
+                out.append(f"{kind} {key!r} {a} -> {b}")
+    return out
+
+
+def _terminus_stubs() -> float:
+    """Straight runs a blank terminus's fan-out/fan-in needs besides its diagonal.
+
+    The 45-degree diagonal eases between the convergence point and the rails
+    without compressing given a flat lead plus a straight stub each side.  With
+    the diagonal they are reserved as the gap between a fanning terminus and
+    its neighbour column, so the S-curves keep their shape no matter how tight
+    the shared (diagonal-label) column pitch is.
+    """
+    return 3.0 * min_straight_edge()
 
 
 def _section_lines_in_order(graph: MetroGraph, section: Section) -> list[str]:
@@ -76,8 +203,8 @@ def compute_rail_layout(
     y_spacing: float,
     x_offset: float = X_OFFSET,
     y_offset: float = Y_OFFSET,
-    section_x_padding: float = SECTION_X_PADDING,
-    section_y_padding: float = SECTION_Y_PADDING,
+    section_x_padding: float | None = None,
+    section_y_padding: float | None = None,
     section_y_gap: float = SECTION_Y_GAP,
 ) -> None:
     """Lay the whole graph out in rail mode.
@@ -85,23 +212,24 @@ def compute_rail_layout(
     Writes ``x``/``y`` onto every station, ``rail_top_y``/``rail_bottom_y``
     onto multi-line stations, port/junction Ys onto their connecting rail,
     and section bboxes.  Sections stack top-to-bottom in grid-row order
-    (then by grid-col, then by section number) so the result is a vertically
-    stacked set of parallel-rail panels.
+    (then by grid column and declaration order). Badges are allocated in
+    that same order, with authored overrides reserved.
     """
-    # Sort sections into a stable top-to-bottom reading order.  When the
-    # auto-layout / explicit grid set grid_row, honour it; otherwise fall
-    # back to declaration order via the section number.
-    sections = [
-        s for s in graph.sections.values() if not s.is_implicit or s.station_ids
-    ]
-    ordered = sorted(
-        sections,
+    if section_x_padding is None:
+        section_x_padding = active_metrics().section_x_padding
+    if section_y_padding is None:
+        section_y_padding = active_metrics().section_y_padding
+    declaration_index = {sid: i for i, sid in enumerate(graph.sections)}
+    sections = sorted(
+        graph.sections.values(),
         key=lambda s: (
             s.grid_row if s.grid_row >= 0 else 0,
             s.grid_col if s.grid_col >= 0 else 0,
-            s.number,
+            declaration_index[s.id],
         ),
     )
+    assign_section_badge_numbers(sections)
+    ordered = [s for s in sections if not s.is_implicit or s.station_ids]
 
     # Per-section rail Y maps, keyed by section id then line id.
     rail_y: dict[str, dict[str, float]] = {}
@@ -112,6 +240,7 @@ def compute_rail_layout(
             graph,
             section,
             rail_y,
+            placed=graph.stations,
             x_spacing=x_spacing,
             x_offset=x_offset,
             section_top=cursor_top,
@@ -145,8 +274,8 @@ def _connector_gap(
 
     A whole-graph rail connector from *upper* to *lower* wraps its cross leg
     through the gap between them, spread vertically over the connector's rails.
-    The band must fit that spread between ``INTER_ROW_EDGE_CLEARANCE`` below the
-    upper box and ``INTER_ROW_HEADER_CLEARANCE`` above the lower box's header
+    The band must fit that spread between ``inter_row_edge_clearance()`` below the
+    upper box and ``inter_row_header_clearance()`` above the lower box's header
     badge.  Returns the gap that satisfies this, or ``0`` when fewer than two
     lines connect the two sections (a single track needs no extra room).
     """
@@ -165,80 +294,125 @@ def _connector_gap(
     if len(ys) < 2:
         return 0.0
     spread = max(ys) - min(ys)
-    band = INTER_ROW_EDGE_CLEARANCE + spread + INTER_ROW_HEADER_CLEARANCE
+    band = inter_row_edge_clearance() + spread + inter_row_header_clearance()
     return band - SECTION_HEADER_PROTRUSION
 
 
-def retrofit_section_rails(
+def _fit_box_to_label_extent(
+    graph: MetroGraph, section: Section, sub: MetroGraph
+) -> None:
+    """Widen the rail panel's box to the centred labels of the stations it lays.
+
+    Angled labels are left out: their box growth is decided elsewhere.
+    """
+    from nf_metro.layout.window_plan import grow_box_to_extent, half_reach
+
+    if graph.label_angle:
+        return
+    reach = [
+        (st.x, half_reach(st.label))
+        for st in sub.stations.values()
+        if st.section_id == section.id
+        and not st.is_port
+        and not st.is_hidden
+        and st.label.strip()
+    ]
+    if reach:
+        grow_box_to_extent(
+            section, min(x - k for x, k in reach), max(x + k for x, k in reach)
+        )
+
+
+def lay_section_rails(
     graph: MetroGraph,
     section: Section,
     *,
     x_spacing: float = X_SPACING,
     y_spacing: float,
-    section_x_padding: float = SECTION_X_PADDING,
-    section_y_padding: float = SECTION_Y_PADDING,
-) -> None:
-    """Re-lay one already-placed section as parallel rails (per-section mode).
+    section_x_padding: float,
+    section_y_padding: float,
+) -> MetroGraph:
+    """Lay one rail section of a mixed map as parallel rails (Stage 1.1).
 
-    The normal layout pipeline has already positioned this section's bbox via
-    section placement.  This function overwrites the section's *internal*
-    geometry (station X/Y, rail spans, used-Ys) and its internal edge routing
-    with the rail-mode layout, anchored at the section's existing bbox
-    top-left, and resizes the bbox to hug the resulting rails.  Inter-section
-    placement, ports, and routing are left to the normal machinery.
-
-    Used by ``compute_layout`` for a section that resolves to ``rails`` while
-    the graph-wide default is some other mode (the per-section override case).
+    The rail owner lays the panel once, in section-local coordinates: the
+    first column on the local origin and the box top one padding above the
+    content, as a normal section's first station and box sit.  The returned
+    section subgraph carries the laid stations, rail spans and rails
+    (``sub._rail_y``), so section placement sizes the grid from the rail box
+    and Stage 2.1 globalises the panel like any section; the graph's own
+    stations and rail map are left untouched until then.  The lay is recorded
+    in ``graph._rail_lay`` for the rail-interior guard.
     """
-    # ``_layout_section_rails`` anchors the box top at
-    # ``section_top + SECTION_HEADER_PROTRUSION`` and positions stations from
-    # ``x_offset``; feeding it the placement-chosen bbox top-left (offsetting
-    # the header protrusion back out) keeps the box where placement put it
-    # while the rails fill it.
-    box_left = section.bbox_x
-    box_top = section.bbox_y
-    rail_y = graph._rail_y
+    from nf_metro.layout.phases._common import _build_section_subgraph
+
+    sub = _build_section_subgraph(graph, section)
     _layout_section_rails(
         graph,
         section,
-        rail_y,
+        sub._rail_y,
+        placed=sub.stations,
         x_spacing=x_spacing,
-        x_offset=box_left,
-        section_top=box_top - SECTION_HEADER_PROTRUSION,
+        x_offset=0.0,
+        section_top=-section_y_padding - SECTION_HEADER_PROTRUSION,
         section_x_padding=section_x_padding,
         section_y_padding=section_y_padding,
         y_spacing=y_spacing,
+        first_column_x=0.0,
     )
+    _fit_box_to_label_extent(graph, section, sub)
+    graph._rail_lay[section.id] = measure_rail_lay(
+        section, sub.stations, sub._rail_y[section.id], {}
+    )
+    return sub
 
-    # Re-position this section's own ports onto their line rails so the normal
-    # router still draws sensible inter-section legs (no-op when the rail
-    # section is disconnected, which is the supported case).
-    _position_section_ports(graph, section, rail_y.get(section.id, {}))
 
-
-def _position_section_ports(
-    graph: MetroGraph,
-    section: Section,
-    per_line: dict[str, float],
+def place_laid_rails(
+    graph: MetroGraph, section: Section, sub: MetroGraph, dy: float
 ) -> None:
-    """Snap one rail section's boundary ports onto their connecting line rail."""
-    for port_id in section.port_ids:
+    """Carry a laid rail panel's spans and rails from its subgraph onto the
+    graph at Stage 2.1, translated by the section's global offset *dy*."""
+    for sid, local in sub.stations.items():
+        st = graph.stations[sid]
+        st.rail_used_ys = list(local.rail_used_ys)
+        st.rail_top_y = local.rail_top_y
+        st.rail_bottom_y = local.rail_bottom_y
+    graph._rail_y[section.id] = dict(sub._rail_y[section.id])
+    shift_section_rails(graph, section, dy)
+
+
+def position_rail_section_ports(graph: MetroGraph, section: Section) -> None:
+    """Seat one rail section's boundary ports on their lines' rails (Stage 3.1).
+
+    A LEFT/RIGHT port sits on its box edge at the mean of its lines' rails;
+    the seated ports join the section's rail lay.  Rails run left to right,
+    so a TOP/BOTTOM port has no rail edge to sit on and is refused.
+    """
+    per_line = graph._rail_y[section.id]
+    for port_id in sorted(section.port_ids):
         port = graph.ports.get(port_id)
         st = graph.stations.get(port_id)
         if port is None or st is None:
             continue
-        lines = graph.station_lines_ordered(port_id)
-        ys = [per_line[lid] for lid in lines if lid in per_line]
-        if ys:
-            st.y = sum(ys) / len(ys)
         if port.side is PortSide.LEFT:
             st.x = section.bbox_x
         elif port.side is PortSide.RIGHT:
             st.x = section.bbox_x + section.bbox_w
         else:
-            st.x = section.bbox_x + section.bbox_w / 2
+            raise ValueError(
+                f"rail-mode section {section.id!r} has a {port.side.value} port "
+                f"{port_id!r}; rails run left to right, so a rail section's "
+                "connections enter and leave through its left and right sides."
+            )
+        lines = graph.station_lines_ordered(port_id)
+        ys = [per_line[lid] for lid in lines if lid in per_line]
+        if ys:
+            st.y = sum(ys) / len(ys)
         port.x = st.x
         port.y = st.y
+    ports = rail_section_members(graph, section)[1]
+    graph._rail_lay[section.id] = replace(
+        graph._rail_lay[section.id], ports=_measure_ports(section, ports)
+    )
 
 
 def _layout_section_rails(
@@ -246,14 +420,22 @@ def _layout_section_rails(
     section: Section,
     rail_y: dict[str, dict[str, float]],
     *,
+    placed: Mapping[str, Station],
     x_spacing: float,
     x_offset: float,
     section_top: float,
     section_x_padding: float,
     section_y_padding: float,
     y_spacing: float,
+    first_column_x: float | None = None,
 ) -> float:
-    """Lay out one section's rails and stations; return its bbox bottom Y."""
+    """Lay out one section's rails and stations; return its bbox bottom Y.
+
+    Station attributes and topology are read from *graph*; the laid
+    coordinates and rail spans are written onto *placed*'s stations.  With
+    *first_column_x* the box left follows from the first column instead of
+    *x_offset*.
+    """
     lines = _section_lines_in_order(graph, section)
     # Lines sharing a legend_combo collapse onto a single rail slot (a tight
     # bundle), so the slot count - not the line count - drives rail spacing and
@@ -360,8 +542,9 @@ def _layout_section_rails(
 
     head_fan = any(_fans(sid) for sid in real_ids if layers.get(sid, 0) == 0)
     tail_fan = any(_fans(sid) for sid in real_ids if layers.get(sid, 0) == max_layer)
-    head_extra = max(0.0, _TERMINUS_FAN_ROOM - x_spacing) if head_fan else 0.0
-    tail_extra = max(0.0, _TERMINUS_FAN_ROOM - x_spacing) if tail_fan else 0.0
+    fan_room = active_metrics().diagonal_run + _terminus_stubs()
+    head_extra = max(0.0, fan_room - x_spacing) if head_fan else 0.0
+    tail_extra = max(0.0, fan_room - x_spacing) if tail_fan else 0.0
 
     # A sink terminus marches its file icons rightward from the last column.
     # The normal-section layout reserves room for them via
@@ -371,6 +554,7 @@ def _layout_section_rails(
     # clearance beyond the standard padding (right side only, without shifting
     # the terminus itself).
     from nf_metro.layout.phases.single_section import (
+        _stacked_page_excess,
         _terminus_icon_clearance,
         terminus_icon_flow_reach,
     )
@@ -390,7 +574,7 @@ def _layout_section_rails(
             continue
         need = _terminus_icon_clearance(
             len(st.terminus_labels), st.terminus_names or None
-        )
+        ) + _stacked_page_excess(st)
         tail_icon_extra = max(tail_icon_extra, need - section_x_padding)
     tail_icon_extra = max(0.0, tail_icon_extra)
 
@@ -414,6 +598,8 @@ def _layout_section_rails(
         need = terminus_icon_flow_reach(st) + ICON_BBOX_MARGIN
         head_icon_extra = max(head_icon_extra, need - section_x_padding)
     head_icon_extra = max(0.0, head_icon_extra)
+    if first_column_x is not None:
+        x_offset = first_column_x - section_x_padding - head_icon_extra
 
     def _col_x(col: float) -> float:
         x = x_offset + section_x_padding + head_icon_extra + col * x_spacing
@@ -424,9 +610,10 @@ def _layout_section_rails(
         return x
 
     for sid in real_ids:
-        st = graph.stations[sid]
+        src = graph.stations[sid]
+        st = placed[sid]
 
-        if st.off_track:
+        if src.off_track:
             # Park above the rails just to the left of the consumer column, so
             # the router draws a short, clean S-curve down into the rail rather
             # than a long diagonal traverse from the section head.  The consumer's
@@ -440,7 +627,7 @@ def _layout_section_rails(
             st.layer = consumer_col
             st.x = _col_x(feed_col)
             st.y = off_track_y + (
-                OFFTRACK_TERMINUS_NUB_CLEARANCE if st.is_captioned_terminus else 0.0
+                OFFTRACK_TERMINUS_NUB_CLEARANCE if src.is_captioned_terminus else 0.0
             )
             st.track = 0.0
             st.rail_used_ys = []
@@ -468,7 +655,7 @@ def _layout_section_rails(
         # line widths) rather than a single line.  The slots are ordered by each
         # line's rail Y so the fan never crosses; the terminus bar caps the
         # bundle.  A single-line terminus stays a point.
-        is_blank_terminus = st.is_blank_terminus
+        is_blank_terminus = src.is_blank_terminus
         if is_blank_terminus:
             n = len(ys)
             if n > 1:
@@ -530,15 +717,18 @@ def _layout_section_rails(
     section.bbox_y = bbox_y
     section.bbox_w = bbox_w
     section.bbox_h = bbox_h
-    if section.direction != "LR" and graph.layout_provenance.author_owns_direction(
-        section.id
-    ):
+    if section.direction != "LR":
+        if graph.layout_provenance.author_owns_direction(section.id):
+            raise ValueError(
+                f"rail-mode section {section.id!r} declares direction "
+                f"{section.direction!r}; rail mode lays rails left-to-right only. "
+                "Drop the %%metro direction: directive or the rail idiom."
+            )
         raise ValueError(
-            f"rail-mode section {section.id!r} declares direction "
-            f"{section.direction!r}; rail mode lays rails left-to-right only. "
-            "Drop the %%metro direction: directive or the rail idiom."
+            f"rail-mode section {section.id!r} reached the rail lay with "
+            f"direction {section.direction!r}; the grid stage locks a rail "
+            "section to left-to-right."
         )
-    section.direction = "LR"
 
     return bbox_y + bbox_h
 
@@ -558,7 +748,6 @@ def _rail_label_band(
     """
     import math
 
-    from nf_metro.layout.constants import LABEL_OFFSET
     from nf_metro.layout.labels import _label_text_height, label_text_width
 
     angle = abs(graph.label_angle or 0.0)
@@ -575,7 +764,7 @@ def _rail_label_band(
         h = _label_text_height(st.label)
         w = label_text_width(st.label, TextRole.RAIL_LABEL)
         footprint = h * cos_a + w * sin_a if angle else h
-        band = max(band, LABEL_OFFSET + footprint)
+        band = max(band, active_metrics().label_offset + footprint)
     return band
 
 

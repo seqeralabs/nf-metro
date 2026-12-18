@@ -10,20 +10,10 @@ import html
 from typing import TYPE_CHECKING
 
 from nf_metro.layout.constants import (
-    CURVE_RADIUS,
     ICON_CAPTION_GAP,
-    SECTION_HEADER_PROTRUSION,
     SECTION_HEADER_ROUTE_CLEARANCE,
-    SECTION_X_PADDING,
-    SECTION_Y_PADDING,
-    X_OFFSET,
-    Y_OFFSET,
 )
-from nf_metro.layout.constants import ICON_INTER_GAP as ICON_INTER_GAP  # re-export
-from nf_metro.layout.constants import (
-    RAIL_KNOB_RADIUS_RATIO as RAIL_KNOB_RADIUS_RATIO,  # re-export
-)
-from nf_metro.layout.constants import TERMINUS_WIDTH as TERMINUS_WIDTH  # re-export
+from nf_metro.render.palette import contrast_ratio, line_color
 
 if TYPE_CHECKING:
     from nf_metro.parser.model import MetroGraph, MetroLine
@@ -35,20 +25,6 @@ if TYPE_CHECKING:
 CANVAS_PADDING: float = 60.0
 """Default padding around the entire SVG canvas."""
 
-CANVAS_ORIGIN_MARGIN: tuple[float, float] = (
-    X_OFFSET - SECTION_X_PADDING,
-    Y_OFFSET - SECTION_Y_PADDING - SECTION_HEADER_PROTRUSION,
-)
-"""Room between the canvas edge and the first drawn element, left and top.
-
-The layout seats the first section against these two lines: its box edge one
-section padding inboard of the first layer, and above its top, one section
-padding inboard of the first track, the header badge that protrudes from it.
-Ink drawn outside the box envelope is settled against the same lines, so one
-boundary reads per side whether a box or a run defines it.  The far sides are
-not framed this way: nothing is placed against them, so they simply grow
-``CANVAS_PADDING`` past whatever they end up holding.
-"""
 
 LEGEND_GAP: float = 30.0
 """Gap between content area and legend (bottom/right positions)."""
@@ -58,9 +34,6 @@ LEGEND_INSET: float = 10.0
 
 LEGEND_ROUTE_CLEARANCE: float = 6.0
 """Clearance kept between the legend box and routed lines when testing overlap."""
-
-LOGO_Y_STANDALONE: float = 5.0
-"""Y offset for standalone logo (no legend)."""
 
 # ---------------------------------------------------------------------------
 # Legend
@@ -83,6 +56,9 @@ LOGO_SCALE_FACTOR: float = 0.95
 LOGO_GAP: float = 12.0
 """Gap between logo and line entries in legend."""
 
+LEGEND_COLUMN_GAP: float = 24.0
+"""Gap between the columns of a horizontal legend."""
+
 LEGEND_BORDER_RADIUS: int = 6
 """Corner radius for legend background rectangle."""
 
@@ -98,20 +74,12 @@ LEGEND_MARKER_PILL_RATIO: float = 1.7
 MARKER_PILL_LENGTH_RATIO: float = 4.0
 """Length of a ``pill`` marker along the line, as a multiple of the station radius."""
 
-# RAIL_KNOB_RADIUS_RATIO is re-exported from layout.constants (see top imports):
-# label placement and the renderer share one knob-radius ratio.
-
 RAIL_LINK_HALF_WIDTH_RATIO: float = 0.7
 """Rail-interchange connector bar half-width, as a multiple of the station radius."""
 
 # ---------------------------------------------------------------------------
 # SVG drawing
 # ---------------------------------------------------------------------------
-SVG_CURVE_RADIUS: float = CURVE_RADIUS
-"""Default corner radius for edge path smoothing.
-
-Derived from the layout CURVE_RADIUS so routing and rendering agree."""
-
 SECTION_NUM_CIRCLE_R_LARGE: int = 11
 """Radius of the section number circle background."""
 
@@ -142,10 +110,14 @@ used to extend the header keep-out band above/below the text baseline."""
 HEADER_WRAP_CLEARANCE: float = 8.0
 """Minimum visible gap a wrapped header's extra lines leave before whatever
 is nearest in their growth direction (the map title, another section's box,
-or the canvas edge).  Matches the buffer ``TITLE_BAND_CLEARANCE`` adds on the
-layout side for the same single-line-header clearance."""
+or the canvas edge).  Matches ``TITLE_BAND_HEADER_GAP``, the gap the layout
+leaves between the canvas-top band and a single-line header."""
 
-TEXT_VCENTER_DY: str = "0.3em"
+TEXT_VCENTER_EM: float = 0.3
+"""Baseline drop, in ems below a graphic's centre line, that visually centres
+text on it (see ``TEXT_VCENTER_DY``)."""
+
+TEXT_VCENTER_DY: str = f"{TEXT_VCENTER_EM}em"
 """Downward dy shift applied to text that must be visually centered on
 a companion graphic (badge circles, legend swatches).  Using dy instead
 of ``dominant-baseline: central`` gives more consistent results across
@@ -154,8 +126,6 @@ pixel-level measurement across CairoSVG and Chromium renderers."""
 
 ICON_STATION_GAP: float = 6.0
 """Gap between terminus station pill and file icon."""
-
-# ICON_INTER_GAP is imported from layout.constants (re-exported for render use)
 
 ICON_BBOX_MARGIN: float = 2.0
 """Margin around icon bounding box for clamping."""
@@ -172,11 +142,6 @@ ICON_NAME_FONT_SCALE: float = 0.6
 # ---------------------------------------------------------------------------
 # Animation
 # ---------------------------------------------------------------------------
-ANIMATION_CURVE_RADIUS: float = CURVE_RADIUS
-"""Default curve radius for animation motion paths.
-
-Derived from the layout CURVE_RADIUS for consistency."""
-
 MIN_ANIMATION_DURATION: float = 2.0
 """Minimum duration in seconds for ball animation."""
 
@@ -216,11 +181,11 @@ above the canvas top.
 """
 
 TITLE_ASCENT_RATIO: float = 0.8
-"""Cap-height above the baseline as a fraction of the title's font size.
+"""Cap-height above the baseline as a fraction of the title's font size."""
 
-Companion to the ``0.25`` descender fraction the header-ceiling maths uses, so
-the two bound the title's glyph band from both sides.
-"""
+TITLE_DESCENT_RATIO: float = 0.25
+"""Descender depth below the baseline as a fraction of the title's font size;
+with ``TITLE_ASCENT_RATIO`` it bounds the title's glyph band."""
 
 
 def title_baseline_y(title_font_size: float) -> float:
@@ -232,6 +197,10 @@ def title_baseline_y(title_font_size: float) -> float:
     glyph ascent once it outgrows the default offset.
     """
     return max(TITLE_Y_OFFSET, title_font_size * TITLE_ASCENT_RATIO)
+
+
+TITLE_LOGO_GAP: float = 16.0
+"""Gap between a standalone logo's right edge and the title drawn beside it."""
 
 
 TITLE_CANVAS_SAFETY_MARGIN: float = 4.0
@@ -280,10 +249,11 @@ def effective_line_color(
     """Stroke colour for a line, muted to grey when the line is inactive.
 
     An inactive line resolves to ``theme.muted_line_color`` at every stroke
-    site (edge, chevron, legend swatch); every other line keeps its own colour,
-    falling back to :data:`FALLBACK_LINE_COLOR` when it has none. *active_color*,
+    site (edge, chevron, legend swatch); every other line takes the colour its
+    map pins or its theme's palette gives it, falling back to
+    :data:`FALLBACK_LINE_COLOR` when there is no line. *active_color*,
     when given, is the colour for an *active* line, taking priority over the
-    line's own (the chevron site passes ``theme.directional_marker_color`` so a
+    line's own (the chevron site passes ``theme.chevron_color`` so a
     themed marker colour wins); an inactive line mutes regardless.
 
     The line's own colour is directive-authored text that lands verbatim in
@@ -294,7 +264,9 @@ def effective_line_color(
         return theme.muted_line_color
     if active_color:
         return active_color
-    return html.escape(line.color) if line is not None else FALLBACK_LINE_COLOR
+    if line is None:
+        return FALLBACK_LINE_COLOR
+    return html.escape(line_color(theme, line))
 
 
 def station_is_muted(
@@ -489,9 +461,20 @@ STROKE_DASHARRAY: dict[str, str] = {
 """SVG stroke-dasharray values for non-solid line styles."""
 
 
-def line_style_kwargs(style: str) -> dict[str, str]:
+def line_style_kwargs(style: str, theme: Theme) -> dict[str, str]:
     """Return extra SVG kwargs for a metro line style (dashed/dotted)."""
-    dasharray = STROKE_DASHARRAY.get(style)
+    dasharray = {
+        "dashed": theme.dashed_dasharray,
+        "dotted": theme.dotted_dasharray,
+    }.get(style, "")
     if dasharray:
         return {"stroke_dasharray": dasharray}
     return {}
+
+
+def readable_text_color(*backgrounds: str) -> str:
+    """Black or white, whichever keeps the higher worst-case WCAG contrast
+    against every one of *backgrounds*."""
+    on_black = min(contrast_ratio(bg, "#000000") for bg in backgrounds)
+    on_white = min(contrast_ratio(bg, "#ffffff") for bg in backgrounds)
+    return "#000000" if on_black > on_white else "#ffffff"

@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
+import warnings
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 import pytest
 
 from nf_metro.convert import convert_nextflow_dag
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
 
@@ -75,17 +81,15 @@ TWO_SECTION_TEXT = (
 # Content-placement phases: each derives the Y it assigns from the frozen
 # anchors plus structure alone, which is what lets the purity and anchor-frozen
 # guards apply to all of them without exception.  A pass that copies or centres
-# on a coordinate an earlier phase settled (Stage 6.7a-6.7d) cannot satisfy that
-# and is deliberately absent -- see CONTRACT.md for those stages.
+# on a coordinate an earlier phase settled (the Stage 4.8 close's fork, slide
+# and centring steps) cannot satisfy that and is deliberately absent -- see
+# CONTRACT.md for those stages.
 CONTENT_PLACEMENT_PHASES = (
-    "_apply_planned_fan_geometry",  # Stages 4.9 and 6.17
+    "_apply_planned_fan_geometry",  # Stage 4.9
     "_redistribute_fanout_siblings",  # Stage 4.9
-    "_redistribute_full_bundle_columns",  # Stage 4.10
     "_fan_free_content_upward",  # Stage 6.1
     "_fan_source_inputs_upward",  # Stage 6.2
     "_apply_half_grid_2branch_symfan",  # Stage 6.3
-    "_recenter_full_bundle_columns",  # Stage 6.7
-    "_balance_section_content_around_trunk",  # Stage 6.11
     "_recenter_loop_side_stations",  # Stage 6.12
 )
 
@@ -93,25 +97,11 @@ CONTENT_PLACEMENT_PHASES = (
 # attribute name(s) invoked at that stage).  Each corrects a specific
 # earlier stage's side effect rather than being derived from graph structure
 # directly, so idempotence at end-of-layout is not guaranteed by
-# construction and must be checked.  5.3/6.9 name the same underlying helper
-# under two labels because each label identifies the distinct disturber its
-# own engine.py call site corrects; removing one call site should retire only
-# its own entry here, independent of the other label's.  6.6 and 6.8 also
-# share a helper but are not equivalent: 6.6 runs
-# unconditionally while 6.8 (like 6.9) only runs when
-# ``graph.center_ports or graph.diamond_style == "symmetric"`` -- see the
-# test's ``_CONDITIONAL_STAGES`` gate, which keeps a fixture that never
-# reaches the 6.8/6.9 block from having a finding misattributed to it.
-# 6.16 is a composite: ``_position_junctions`` reads the entry-port Ys
-# ``_align_entry_ports`` just settled, so the pair is applied together, in
-# order, as a single unit.
+# construction and must be checked.
 COMPENSATION_PASSES = (
     ("4.7", ("_top_align_row_sections",)),
     ("5.3", ("_top_align_row_bboxes_only",)),
     ("6.6", ("_reanchor_off_track_to_consumer",)),
-    ("6.8", ("_reanchor_off_track_to_consumer",)),
-    ("6.9", ("_top_align_row_bboxes_only",)),
-    ("6.16", ("_align_entry_ports", "_position_junctions")),
 )
 
 
@@ -122,7 +112,7 @@ _EXAMPLES = _ROOT / "examples"
 _NEXTFLOW = _ROOT / "tests" / "fixtures" / "nextflow"
 
 
-def content_corpus() -> list[tuple[str, Path, bool]]:
+def content_corpus(*, include_rails: bool = False) -> list[tuple[str, Path, bool]]:
     """``(fixture_id, path, is_nextflow)`` for every ``.mmd`` in the render
     corpus -- the gallery examples, topology/guide fixtures, test fixtures and
     the Nextflow-DAG fixtures (which need ``convert_nextflow_dag`` first).
@@ -130,10 +120,11 @@ def content_corpus() -> list[tuple[str, Path, bool]]:
     Shared by the declarative-property tests (idempotence and purity) so they
     exercise the same fixtures.
 
-    Fixtures with a ``rails`` line-spread section are excluded: a rail section's
-    internal geometry is produced by the self-contained rail pipeline (which
-    overwrites the normal content-placement phases), so the per-phase
-    idempotence/purity contract those tests assert does not apply to it.
+    Fixtures with a ``rails`` line-spread section are excluded unless
+    *include_rails*: a rail section's internal geometry is produced by the
+    self-contained rail pipeline (which overwrites the normal content-placement
+    phases), so the per-phase idempotence/purity contract those tests assert
+    does not apply to it.
     """
 
     def _uses_rails(path: Path) -> bool:
@@ -147,11 +138,78 @@ def content_corpus() -> list[tuple[str, Path, bool]]:
         (_ROOT / "tests" / "fixtures", "tests"),
     ]:
         for p in sorted(d.glob("*.mmd")):
-            if _uses_rails(p):
+            if not include_rails and _uses_rails(p):
                 continue
             items.append((f"{tag}/{p.stem}", p, False))
     for p in sorted(_NEXTFLOW.glob("*.mmd")):
         items.append((f"nextflow/{p.stem}", p, True))
+    return items
+
+
+# Corpus ids whose validated layout aborts on the final render guards, keyed by
+# ``content_corpus`` id. The co-column BT witness is a test-only fixture, not a
+# gallery render.
+KNOWN_FINAL_GUARD_ABORTS: dict[str, str] = {
+    "tests/co_column_feeders_shared_diagonal_bt": (
+        "_guard_fan_merge_no_partition_crossing (l2/l0 cross at s0n0) "
+        "fires; the defect is intrinsic to the test-only BT co-column witness"
+    ),
+}
+
+
+def corpus_params(
+    corpus: list[tuple[str, Path, bool]], *, unpacked: bool = True
+) -> list:
+    """Parametrize list for a ``content_corpus`` sweep that validates the layout.
+
+    Corpus entries in :data:`KNOWN_FINAL_GUARD_ABORTS` are strict xfails on
+    ``LayoutInvariantError``. *unpacked* spreads each entry across three
+    arguments; otherwise the whole tuple is one argument.
+    """
+    from nf_metro.layout.phases.guards import LayoutInvariantError
+
+    params = []
+    for entry in corpus:
+        reason = KNOWN_FINAL_GUARD_ABORTS.get(entry[0])
+        marks = (
+            []
+            if reason is None
+            else [
+                pytest.mark.xfail(
+                    raises=LayoutInvariantError, strict=True, reason=reason
+                )
+            ]
+        )
+        params.append(
+            pytest.param(*entry, marks=marks)
+            if unpacked
+            else pytest.param(entry, marks=marks)
+        )
+    return params
+
+
+def strict_render_corpus() -> list[tuple[str, Path, bool]]:
+    """The :func:`content_corpus` with its rails maps, plus every other map a
+    routing invariant is held to: the showcase, theme and live examples, the
+    topology test fixtures and two named regression maps.
+
+    This is the corpus ``test_every_corpus_map_renders_strictly`` holds to every
+    Tier-A and Tier-B runtime check, so a map dropped from it loses those checks.
+    """
+    items = content_corpus(include_rails=True)
+    for d, tag in [
+        (_EXAMPLES / "showcase", "showcase"),
+        (_EXAMPLES / "themes", "themes"),
+        (_EXAMPLES / "live", "live"),
+        (_ROOT / "tests" / "fixtures" / "topologies", "tests/topologies"),
+    ]:
+        items.extend((f"{tag}/{p.stem}", p, False) for p in sorted(d.glob("*.mmd")))
+    for rel in (
+        "regressions/stacked_collector_fanin.mmd",
+        "hash_seed_determinism/seed_72.mmd",
+    ):
+        p = _ROOT / "tests" / "fixtures" / rel
+        items.append((f"tests/{rel.removesuffix('.mmd')}", p, False))
     return items
 
 
@@ -239,6 +297,127 @@ def diff_station_coords(before: Coords, after: Coords, tol: float = 1e-6) -> lis
 # --- Parse/layout helpers ---
 
 
+def _exit_turn_error() -> type[Exception]:
+    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
+
+    return ExitTurnInvariantError
+
+
+def known_curve_abort(*issues: str, reason: str) -> pytest.MarkDecorator:
+    """Strict xfail for a map whose render aborts on a tracked curve defect."""
+    from nf_metro.layout.routing.invariants import CurveInvariantError
+
+    return pytest.mark.xfail(
+        raises=CurveInvariantError,
+        strict=True,
+        reason=f"{', '.join(issues)}: {reason}",
+    )
+
+
+# tests/data/canvas_placement/f8404507.mmd's render abort.
+RIGHT_ENTRY_WRAP_LANE_ABORT = known_curve_abort(
+    "#2094",
+    reason="the right-entry wraps into sec2__entry_right pick their descent "
+    "channels from each source bundle's fan rank, not the entry's planned "
+    "lane, so l3's wrap from sec0's junction lands on l1's channel and fuses "
+    "with it",
+)
+
+
+# Fixtures whose render aborts on a tracked curve defect, keyed by path from the
+# repo root; test_known_curve_aborts.py pins each abort.
+CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
+    "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd": (
+        known_curve_abort(
+            "#2148",
+            "#2149",
+            "#2131",
+            "#2130",
+            reason="sec3's TOP entry crosses l0, l1 and l2 over l3 in its own "
+            "turn; __junction_sec1__exit_right's LEFT-entry corner into sec2 "
+            "crosses its lines "
+            "and draws radius 21.5 for 22.0; l1 and l3 fuse on one approach "
+            "channel into sec3; bypass helpers overlay sec0's and sec2's runs",
+        )
+    ),
+    "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
+        known_curve_abort(
+            "#2124",
+            "#2148",
+            "#2125",
+            "#2127",
+            reason="sec0's RL TOP exit seats its lines in LR order; sec2's "
+            "BOTTOM entry crosses l1 and l4 in its own turn and overlays l0 and "
+            "l4 on its drop; __junction_sec0__exit_top's fan corners into sec1 are "
+            "non-concentric; s1n2->s1n3 lays l1 on l2's lane",
+        )
+    ),
+    "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
+        pytest.mark.xfail(
+            raises=_exit_turn_error(),
+            strict=True,
+            reason="the exit-turn planner reads the record, and planned differs "
+            "from drawn at the straight continuation: straight continuation "
+            "changed source lane at sec0's TOP exit, ahead of two curve defects",
+        )
+    ),
+    "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": (
+        known_curve_abort(
+            "#2149",
+            "#2155",
+            reason="__junction_sec2__exit_bottom's LEFT-entry corner into sec3 "
+            "pinches l0 and l1 through non-concentric arc centres; l0 and l4 "
+            "overlay on one descent channel; l3's turn into "
+            "__merge_sec3__entry_left__l3 rounds to radius 1 of the 10 requested",
+        )
+    ),
+}
+
+
+# Fixtures whose routing aborts before any render, keyed by path from the repo
+# root: bypass nesting lifts a leg its member geometry plan owns, so
+# validate_member_geometry_emission rejects the second owner of that coordinate
+# test_route_plan.py pins each abort.
+ROUTE_EMISSION_ABORT_FIXTURES = frozenset(
+    {
+        "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd",
+    }
+)
+
+
+def is_curve_abort_fixture(path: Path) -> bool:
+    """True when *path* is one of :data:`CURVE_ABORT_FIXTURES`."""
+    resolved = path.resolve()
+    return any((_ROOT / rel).resolve() == resolved for rel in CURVE_ABORT_FIXTURES)
+
+
+@contextlib.contextmanager
+def curve_abort_softened(active: bool = True) -> Iterator[None]:
+    """Downgrade the render-time curve abort to a warning while *active*.
+
+    Patches only the renderer's call; layout scores candidates with the same
+    check, so permissive mode would change the geometry under test.
+    """
+    if not active:
+        yield
+        return
+
+    import nf_metro.render.svg as svg
+    from nf_metro.layout.routing.invariants import CurveInvariantError
+    from nf_metro.parser.model import PermissiveGuardWarning
+
+    check = svg.assert_render_curve_invariants
+
+    def warn_instead(*args: Any, **kwargs: Any) -> None:
+        try:
+            check(*args, **kwargs)
+        except CurveInvariantError as err:
+            warnings.warn(str(err), PermissiveGuardWarning, stacklevel=2)
+
+    with mock.patch.object(svg, "assert_render_curve_invariants", warn_instead):
+        yield
+
+
 def parse_and_layout(text: str, source_dir: str = "", **kwargs) -> MetroGraph:
     """Parse Mermaid text and run the full layout pipeline.
 
@@ -255,7 +434,25 @@ def parse_and_layout(text: str, source_dir: str = "", **kwargs) -> MetroGraph:
     return graph
 
 
+def route_graph(graph: MetroGraph) -> tuple[list[Any], dict[tuple[str, str], float]]:
+    """The centred routes and station offsets of an already laid-out *graph*."""
+    offsets = compute_station_offsets(graph)
+    return route_edges_centred(graph, station_offsets=offsets), offsets
+
+
 # --- Pytest fixtures ---
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--corpus-check",
+        action="append",
+        default=[],
+        metavar="EXPRESSION",
+        help="run only the corpus checks in test_corpus_sweep.py whose "
+        "<module>::<function> matches EXPRESSION, a -k style expression of "
+        "substrings (repeatable)",
+    )
 
 
 @pytest.fixture
@@ -274,3 +471,19 @@ def diamond_graph() -> MetroGraph:
 def two_section_graph() -> MetroGraph:
     """Two sections with one inter-section edge, laid out."""
     return parse_and_layout(TWO_SECTION_TEXT)
+
+
+def render_with_downgrades(source: str) -> tuple[MetroGraph, str, list[str]]:
+    """Graph, SVG and permissive-guard downgrade messages of rendering *source*."""
+    from nf_metro.api import RenderConfig, prepare_graph, render_graph
+    from nf_metro.layout.phases.guards import PermissiveGuardWarning
+    from nf_metro.themes import THEMES
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        graph = prepare_graph(source)
+        svg = render_graph(graph, THEMES["default"], RenderConfig())
+    downgrades = [
+        str(w.message) for w in caught if issubclass(w.category, PermissiveGuardWarning)
+    ]
+    return graph, svg, downgrades

@@ -5,7 +5,7 @@ description: "Produce, size, theme, and drive an nf-metro SVG map inside your ow
 
 :::note[Stable as of nf-metro 1.0]
 The embedding surface (the `--nfm-*` properties, the `data-*` contract, and the manifest schema) is a public, versioned surface.
-The manifest schema version (`MANIFEST_SCHEMA_VERSION`) and driver contract version (`DRIVER_CONTRACT_VERSION`) are both `1.0` and change under `major.minor` semantics.
+The manifest schema version (`MANIFEST_SCHEMA_VERSION`, `1.0`) and driver contract version (`DRIVER_CONTRACT_VERSION`, `1.1`) change under `major.minor` semantics.
 See [Versioning and stability](#versioning-and-stability).
 :::
 
@@ -55,7 +55,7 @@ nf-metro render pipeline.mmd -o pipeline.svg --responsive
 ```
 
 Use this for any fluid layout.
-The `viewBox` stays `0 0 <width> <height>`, and overlays built from the manifest still line up (see [Progress overlays](#progress-overlays)).
+The `viewBox` matches the manifest's `x`, `y`, `width` and `height`, so overlays built from the manifest line up (see [Progress overlays](#progress-overlays)).
 
 ### Font portability - `--embed-font` / `--text-to-paths`
 
@@ -129,7 +129,7 @@ Because they carry meaning, they stay baked in as presentation attributes.
 
 The fallback behind each property is a `light-dark()` pair rather than a single color.
 The map therefore already adapts to the viewer's `color-scheme` before any host override.
-See [Theming](/nf-metro/theming/) for how that mechanism works and how to reuse it in your own SVGs.
+See [Light and dark mode](/nf-metro/light-dark/) for how that mechanism works and how to reuse it in your own SVGs.
 
 ### Multiple maps on one page - `--svg-class-prefix`
 
@@ -158,7 +158,7 @@ nf-metro render pipeline.mmd -o pipeline.svg --no-self-color-scheme
 Your page then has to set `color-scheme` somewhere the map can inherit it.
 Use a class or `data-theme` attribute toggled by your theme switch, each setting `color-scheme: light` or `color-scheme: dark` on an ancestor.
 Set a single value, not `light dark`.
-See [Theming](/nf-metro/theming/) for why this flag exists and how the docs site itself uses it.
+See [Light and dark mode](/nf-metro/light-dark/) for why this flag exists and how the docs site itself uses it.
 
 ### Dark-mode opt-out - `--no-dark-mode-css`
 
@@ -171,11 +171,12 @@ nf-metro render pipeline.mmd -o pipeline.svg --no-dark-mode-css
 
 This block is a separate, coarser fallback from the `--nfm-*` custom properties described earlier.
 It exists because a transparent background has no color of its own to carry a `light-dark()` pair.
-See [Theming](/nf-metro/theming/) for why the two mechanisms differ.
+See [Light and dark mode](/nf-metro/light-dark/) for why the two mechanisms differ.
 
 ### Raster export (PNG)
 
-`nf-metro` writes PNG itself. A `.png` output path is enough, or pass `--format png`:
+`nf-metro` writes PNG itself.
+A `.png` output path is enough, or pass `--format png`:
 
 ```bash
 nf-metro render pipeline.mmd -o pipeline.png --mode light
@@ -194,7 +195,8 @@ For an exact width, use `--raster-width`, which scales the height with it:
 nf-metro render pipeline.mmd -o pipeline.png --mode light --raster-width 2265
 ```
 
-Do not reach for `--width` here. That grows the SVG canvas around a map drawn at its natural size, padding the extra space; it does not resize the picture.
+Do not reach for `--width` here.
+That grows the SVG canvas around a map drawn at its natural size, padding the extra space; it does not resize the picture.
 
 #### Looping video (GIF, WebP, MP4, WebM)
 
@@ -297,7 +299,7 @@ The page and its snippet follow the map's mode.
 With `--mode` or `%%metro mode:` set, both use that palette everywhere.
 With no mode, both declare `color-scheme: light dark` and follow the viewer's light/dark preference, as a standalone SVG does.
 That suits a snippet pasted into a page with no opinion on theme.
-On a host with its own theme picker, pass `--no-self-color-scheme`: the snippet then leaves `color-scheme` to the host and follows its picker, like the inline SVGs in [Theming](/nf-metro/theming/#where-color-scheme-should-live).
+On a host with its own theme picker, pass `--no-self-color-scheme`: the snippet then leaves `color-scheme` to the host and follows its picker, like the inline SVGs in [Light and dark mode](/nf-metro/light-dark/#where-color-scheme-should-live).
 The page itself always declares its own, since it is a whole document.
 In an iframe with no mode, Chrome and Firefox show the page in the host's `color-scheme`, while Safari uses the viewer's own preference.
 Set `--mode` for an iframe whose look must be the same everywhere.
@@ -369,7 +371,7 @@ The parser raises a plain `ValueError` ad hoc for most grammar and directive pro
 
 Catch a specific row instead of the base class when the distinction matters, for example to offer "fix your fold threshold" only for `FoldThresholdError`, or to fall back to `%%metro permissive: true` semantics only for `PhaseInvariantError`.
 
-**Not** part of this hierarchy: the render step of `render_string()` also runs six self-checks (`CurveInvariantError`, `BridgeInvariantError`, `SectionHeaderClashError`, `SectionHeaderOverflowError`, `SectionHeaderBandError`, `OffsetAnchorError`) that indicate a defect in the nf-metro drawing code rather than a problem with your input.
+**Not** part of this hierarchy: the render step of `render_string()` also runs six self-checks (`CurveInvariantError`, `ConvergenceInvariantError`, `BridgeInvariantError`, `SectionHeaderClashError`, `SectionHeaderOverflowError`, `SectionHeaderBandError`) that indicate a defect in the nf-metro drawing code rather than a problem with your input.
 They stay out of `NfMetroError` on purpose.
 See the `render_string` docstring for the full list and the rationale.
 Report one if you encounter it.

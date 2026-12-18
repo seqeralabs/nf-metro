@@ -24,6 +24,7 @@ import glob
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.constants import CURVE_RADIUS, OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
@@ -34,19 +35,18 @@ from nf_metro.layout.routing.common import (
     is_orthogonal_turn,
 )
 from nf_metro.layout.routing.corners import outer_lane_radius, resolve_curve_radii
-from nf_metro.parser.mermaid import parse_metro_mermaid
+from nf_metro.parser.mermaid import parse_metro_mermaid_file
 
 ROOT = Path(__file__).resolve().parent.parent
 TOPOLOGIES = ROOT / "examples" / "topologies"
 
 CORPUS = sorted(glob.glob(str(ROOT / "examples" / "**" / "*.mmd"), recursive=True))
-CORPUS_IDS = [Path(p).stem for p in CORPUS]
 
 _RADIUS_TOL = 0.5
 
 
 def _route(path: Path) -> tuple:
-    graph = parse_metro_mermaid(path.read_text())
+    graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     return graph, route_edges_centred(graph, station_offsets=offsets)
@@ -82,9 +82,9 @@ def _clamped_turns(routes: list[RoutedPath]) -> list[str]:
     return short
 
 
-@pytest.mark.parametrize("path", CORPUS, ids=CORPUS_IDS)
+@corpus_check(CORPUS)
 def test_corpus_turns_round_at_full_radius(path: str) -> None:
-    _graph, routes = _route(Path(path))
+    graph, routes, offsets = corpus_routed(Path(path), centred=True)
     short = _clamped_turns(routes)
     assert not short, "turns clamped below their requested radius:\n" + "\n".join(short)
 
@@ -97,9 +97,7 @@ def test_column_gap_edges_reports_no_gap_where_lower_column_is_absent() -> None:
     the canvas origin would span two real columns of the map, and any channel
     inside that span would match it.
     """
-    graph = parse_metro_mermaid(
-        (TOPOLOGIES / "merge_offrow_continuation.mmd").read_text()
-    )
+    graph = parse_metro_mermaid_file(TOPOLOGIES / "merge_offrow_continuation.mmd")
     compute_layout(graph)
     left, right = column_gap_edges(graph, 1, 2, row=0)
     assert right <= left, f"fabricated gap [{left:.0f}..{right:.0f}] in an empty cell"
@@ -118,11 +116,11 @@ def test_bypass_descent_keeps_its_runway_into_the_entry_port() -> None:
     at the bottom.
     """
     graph, routes = _route(TOPOLOGIES / "merge_offrow_continuation.mmd")
-    port_x = graph.stations["sink__entry_left_3"].x
+    port_x = graph.stations["sink__entry_left"].x
     bypass = next(
         rp
         for rp in routes
-        if rp.edge.source == "above_src__exit_right_0" and rp.line_id == "bypass"
+        if rp.edge.source == "above_src__exit_right" and rp.line_id == "bypass"
     )
     descent_x = bypass.points[-2][0]
     assert port_x - descent_x >= CURVE_RADIUS - _RADIUS_TOL, (
@@ -143,7 +141,8 @@ def test_bypass_trunk_step_keeps_its_runway_off_the_source_leg() -> None:
     bypass = next(
         rp
         for rp in routes
-        if rp.edge.source == "__junction_10" and rp.edge.target == "annot__entry_left_9"
+        if rp.edge.source == "__junction_input__exit_right"
+        and rp.edge.target == "annot__entry_left"
     )
     source_leg_y, trunk_y = bypass.points[1][1], bypass.points[2][1]
     assert trunk_y - source_leg_y >= 2 * CURVE_RADIUS - _RADIUS_TOL, (
@@ -161,8 +160,8 @@ def test_bundle_lead_in_covers_the_widest_lane_arc() -> None:
     exit -- a lead sized to the base radius clamps both lanes to it.
     """
     graph, routes = _route(TOPOLOGIES / "lr_to_tb_top_two_lines.mmd")
-    exit_x = graph.stations["src_sec__exit_right_0"].x
-    drops = [rp for rp in routes if rp.edge.source == "src_sec__exit_right_0"]
+    exit_x = graph.stations["src_sec__exit_right"].x
+    drops = [rp for rp in routes if rp.edge.source == "src_sec__exit_right"]
     assert len(drops) == 2, "fixture must route two lines out of the RIGHT exit"
     widest = max(drops, key=lambda rp: rp.curve_radii[0])
     assert widest.curve_radii[0] == pytest.approx(

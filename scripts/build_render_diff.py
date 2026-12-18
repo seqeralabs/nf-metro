@@ -3,10 +3,16 @@
 
 Usage:
     python scripts/build_render_diff.py BASE_DIR PR_DIR OUTPUT_DIR [--pr NUMBER]
+        [--base-added DIR]
 
 Compares SVG files in BASE_DIR (main branch renders) against PR_DIR (PR branch
 renders). Generates a self-contained HTML page showing side-by-side before/after
 for changed outputs only, grouped by section (read from manifest.json).
+
+A render the PR adds has no counterpart in BASE_DIR. ``--base-added`` names the
+output of ``render_added_on_base.py``: the same maps rendered with the base
+code. Each such map is shown as a before/after pair, or with the base code's
+abort in place of the "before" image.
 
 Exit codes:
     0 - changes detected, diff page written
@@ -26,6 +32,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
 
+from compare_viewer import CSS as VIEWER_CSS  # noqa: E402
+from compare_viewer import JS as VIEWER_JS  # noqa: E402
+from compare_viewer import View, svg_size, viewer  # noqa: E402
 from layout_metrics import (  # noqa: E402
     METRICS,
     delta_direction,
@@ -156,61 +165,16 @@ HTML_TEMPLATE = """\
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }}
-  .comparison {{
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0;
+  .diff-entry .cv {{ padding: 0.75rem 1rem 1rem; }}
+  .cv {{
+    --cv-ink: var(--text);
+    --cv-bg: var(--bg);
+    --cv-card: var(--bg);
+    --cv-mute: var(--muted);
+    --cv-accent: var(--accent);
+    --cv-warn: light-dark(#b3261e, #f38ba8);
   }}
-  .side {{
-    padding: 1rem;
-    overflow-x: auto;
-  }}
-  .side:first-child {{
-    border-right: 1px solid var(--border);
-  }}
-  .side h4 {{
-    font-size: 0.85rem;
-    color: var(--muted);
-    margin-bottom: 0.5rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }}
-  .svg-wrapper {{ overflow-x: auto; }}
-  .svg-wrapper svg, .side img, .side-only img {{
-    max-width: 100%;
-    height: auto;
-    display: block;
-    border-radius: 4px;
-  }}
-  .side-only {{
-    padding: 1rem;
-  }}
-  .empty {{
-    color: var(--muted);
-    font-style: italic;
-    padding: 2rem;
-    text-align: center;
-  }}
-  .toggle-bar {{
-    display: flex;
-    gap: 0.5rem;
-    padding: 0.5rem 1rem;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }}
-  .toggle-bar button {{
-    background: var(--border);
-    color: var(--text);
-    border: none;
-    padding: 0.3rem 0.8rem;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 0.8rem;
-  }}
-  .toggle-bar button.active {{
-    background: var(--accent);
-    color: var(--bg);
-  }}
+{viewer_css}
   .intro {{
     margin-bottom: 2rem;
     padding: 1rem 1.5rem;
@@ -307,16 +271,19 @@ This page is automatically generated for every pull request and shows
 Use it to check that code changes produce the intended visual result
 without unexpected side-effects on other diagrams. Each entry shows
 the <strong>base</strong> (main) render on the left and the
-<strong>PR</strong> render on the right. Use the toggle buttons to
-switch between side-by-side, base-only, and PR-only views.
+<strong>PR</strong> render beside it. Use the buttons above each map to
+flip between them in place (click the map to flip), or to see a difference
+blend where only what changed lights up. Every view is drawn at one scale,
+and the zoom buttons (or Ctrl/&#8984; + scroll) enlarge both together.
 </p>
 <p><strong>What to look for:</strong></p>
 <ul>
 <li>Intended improvements in the PR column</li>
 <li>Unintended regressions (overlapping lines, shifted labels,
     broken routing) in diagrams you did not mean to change</li>
-<li>New renders (green <em>added</em> badge) or removed renders
-    (red <em>removed</em> badge)</li>
+<li>New renders (green <em>added</em> badge), shown against what the base
+    code makes of the same file, or against the abort it raises there; or
+    removed renders (red <em>removed</em> badge)</li>
 </ul>
 </details>
 {metrics}
@@ -344,31 +311,7 @@ switch between side-by-side, base-only, and PR-only views.
     apply();
   }});
 }})();
-document.querySelectorAll('.toggle-bar button').forEach(btn => {{
-  btn.addEventListener('click', () => {{
-    const entry = btn.closest('.diff-entry');
-    const mode = btn.dataset.mode;
-    const buttons = entry.querySelectorAll('.toggle-bar button');
-    buttons.forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const comp = entry.querySelector('.comparison');
-    const sideBase = comp.querySelector('.side-base');
-    const sidePr = comp.querySelector('.side-pr');
-    if (mode === 'side-by-side') {{
-      comp.style.gridTemplateColumns = '1fr 1fr';
-      sideBase.style.display = '';
-      sidePr.style.display = '';
-    }} else if (mode === 'base') {{
-      comp.style.gridTemplateColumns = '1fr';
-      sideBase.style.display = '';
-      sidePr.style.display = 'none';
-    }} else if (mode === 'pr') {{
-      comp.style.gridTemplateColumns = '1fr';
-      sideBase.style.display = 'none';
-      sidePr.style.display = '';
-    }}
-  }});
-}});
+{viewer_js}
 </script>
 </body>
 </html>
@@ -569,11 +512,45 @@ def _build_metrics_html(
 # The renderer stamps its own version into the attribution watermark, so a
 # version bump alone makes every SVG differ while the drawing stays the same.
 _WATERMARK_VERSION_RE = re.compile(rb"(created with nf-metro )v[^<]*")
+# Route ids name routes by topology; a change in them alone draws nothing new.
+_ROUTE_ID_RE = re.compile(rb' data-route-id="[^"]*"')
+# A debug render labels each port and junction marker "<node id> (<side>)",
+# and each hidden helper with its bare "__" id, in a debug colour.
+# Those ids are engine-internal, so only they are masked; the side is
+# geometry and takes part in the comparison.
+# The fills are nf_metro.render.constants' DEBUG_*_COLOR values, spelled out
+# so this script stays free of nf_metro imports.
+DEBUG_LABEL_FILLS = (
+    "rgba(255, 80, 80, 0.7)",
+    "rgba(80, 180, 255, 0.7)",
+    "rgba(180, 80, 255, 0.7)",
+)
+_DEBUG_LABEL = (
+    rb'(<text\b[^>]*\bfill="(?:'
+    + b"|".join(re.escape(fill.encode()) for fill in DEBUG_LABEL_FILLS)
+    + rb')"[^>]*>)'
+)
+_DEBUG_PORT_ID_RE = re.compile(
+    _DEBUG_LABEL + rb"[^<\s]+( \((?:left|right|top|bottom|\?)\)</text>)"
+)
+_DEBUG_HIDDEN_ID_RE = re.compile(_DEBUG_LABEL + rb"__[^<\s]*(</text>)")
 
 
 def _comparable_bytes(path: Path) -> bytes:
-    """*path*'s bytes with the watermark version masked, for change detection."""
-    return _WATERMARK_VERSION_RE.sub(rb"\1v", path.read_bytes())
+    """*path*'s bytes with the watermark version and node ids masked."""
+    content = _WATERMARK_VERSION_RE.sub(rb"\1v", path.read_bytes())
+    content = _ROUTE_ID_RE.sub(b"", content)
+    content = _DEBUG_PORT_ID_RE.sub(rb"\1\2", content)
+    return _DEBUG_HIDDEN_ID_RE.sub(rb"\1\2", content)
+
+
+def _svg_view(key: str, label: str, path: Path, stem: str, side: str) -> View:
+    svg = _inline_svg(path, _panel_namespace(stem, side))
+    return View(key, label, label, svg, svg_size(svg))
+
+
+def _entry_viewer(stem: str, views: list[View], default: str | None = None) -> str:
+    return viewer(views, label=f"{stem} render", default=default)
 
 
 def build_diff(
@@ -582,11 +559,24 @@ def build_diff(
     output_dir: Path,
     pr_number: str | None = None,
     marker: str = "",
+    base_added_dir: Path | None = None,
 ) -> bool:
-    """Compare renders and generate diff page. Returns True if changes found."""
+    """Compare renders and generate diff page. Returns True if changes found.
+
+    *base_added_dir* holds the base-code renders of the maps *pr_dir* adds (see
+    ``render_added_on_base.py``). A new map found there is shown against its
+    base-code render, or against the abort recorded for it.
+    """
     base_svgs = {p.name for p in base_dir.glob("*.svg")} if base_dir.exists() else set()
     pr_svgs = {p.name for p in pr_dir.glob("*.svg")} if pr_dir.exists() else set()
     all_names = sorted(base_svgs | pr_svgs)
+
+    # New maps, mapped to the base-code render that is their "before" image.
+    added_before: dict[str, Path] = {}
+    added_aborts: dict[str, str] = {}
+    if base_added_dir is not None and base_added_dir.exists():
+        added_before = {p.name: p for p in base_added_dir.glob("*.svg")}
+        added_aborts = _load_json(base_added_dir, "aborts.json")
 
     changed: list[tuple[str, str]] = []  # (name, kind)
     for name in all_names:
@@ -611,6 +601,8 @@ def build_diff(
             manifest[name] = base_manifest[name]
 
     base_metrics = _load_json(base_dir, "metrics.json")
+    if base_added_dir is not None:
+        base_metrics.update(_load_json(base_added_dir, "metrics.json"))
     pr_metrics = _load_json(pr_dir, "metrics.json")
 
     # Group changed files by section
@@ -674,41 +666,47 @@ def build_diff(
             div_open = f'<div class="diff-entry" id="{stem}">'
 
             if kind == "changed":
-                base_svg = _inline_svg(base_dir / name, _panel_namespace(stem, "base"))
-                pr_svg = _inline_svg(pr_dir / name, _panel_namespace(stem, "pr"))
-                toggle = (
-                    '<div class="toggle-bar">'
-                    '<button class="active" data-mode="side-by-side">'
-                    "Side by side</button>"
-                    '<button data-mode="base">Base only</button>'
-                    '<button data-mode="pr">PR only</button>'
-                    "</div>"
+                views = [
+                    _svg_view("base", "Base (main)", base_dir / name, stem, "base"),
+                    _svg_view("pr", "PR", pr_dir / name, stem, "pr"),
+                ]
+                entry = f"{div_open}\n{h3}\n{_entry_viewer(stem, views, 'both')}</div>"
+            elif kind == "added" and (
+                name in added_aborts
+                or (
+                    name in added_before
+                    and _comparable_bytes(added_before[name])
+                    != _comparable_bytes(pr_dir / name)
                 )
-                entry = (
-                    f"{div_open}\n{h3}\n{toggle}\n"
-                    f'<div class="comparison">\n'
-                    f'<div class="side side-base"><h4>Base (main)</h4>'
-                    f'<div class="svg-wrapper">{base_svg}</div></div>\n'
-                    f'<div class="side side-pr"><h4>PR</h4>'
-                    f'<div class="svg-wrapper">{pr_svg}</div></div>\n'
-                    f"</div>\n</div>"
-                )
+            ):
+                base_label = "Base code (map new in PR)"
+                if name in added_aborts:
+                    before = View(
+                        "base",
+                        base_label,
+                        base_label,
+                        None,
+                        missing=f"Aborts on base: {added_aborts[name]}",
+                    )
+                else:
+                    before = _svg_view(
+                        "base", base_label, added_before[name], stem, "base"
+                    )
+                views = [before, _svg_view("pr", "PR", pr_dir / name, stem, "pr")]
+                entry = f"{div_open}\n{h3}\n{_entry_viewer(stem, views, 'both')}</div>"
             elif kind == "added":
-                pr_svg = _inline_svg(pr_dir / name, _panel_namespace(stem, "pr"))
-                entry = (
-                    f"{div_open}\n{h3}\n"
-                    f'<div class="side-only"><h4>New in PR</h4>'
-                    f'<div class="svg-wrapper">{pr_svg}</div></div>\n'
-                    f"</div>"
+                title = (
+                    "New in PR (identical on base code)"
+                    if name in added_before
+                    else "New in PR"
                 )
+                view = _svg_view("pr", title, pr_dir / name, stem, "pr")
+                entry = f"{div_open}\n{h3}\n{_entry_viewer(stem, [view])}</div>"
             else:  # removed
-                base_svg = _inline_svg(base_dir / name, _panel_namespace(stem, "base"))
-                entry = (
-                    f"{div_open}\n{h3}\n"
-                    f'<div class="side-only"><h4>Removed (was in base)</h4>'
-                    f'<div class="svg-wrapper">{base_svg}</div></div>\n'
-                    f"</div>"
+                view = _svg_view(
+                    "base", "Removed (was in base)", base_dir / name, stem, "base"
                 )
+                entry = f"{div_open}\n{h3}\n{_entry_viewer(stem, [view])}</div>"
             entries_html.append(entry)
 
     ordered_changed = [
@@ -723,6 +721,8 @@ def build_diff(
         toc=toc,
         entries="\n\n".join(entries_html),
         marker=marker,
+        viewer_css=VIEWER_CSS,
+        viewer_js=VIEWER_JS,
     )
     (output_dir / "index.html").write_text(html)
     return True
@@ -740,10 +740,22 @@ def main() -> None:
         help="Opaque build id embedded in the page so a publisher can confirm "
         "this exact render is the one being served.",
     )
+    parser.add_argument(
+        "--base-added",
+        type=Path,
+        default=None,
+        help="Output directory of render_added_on_base.py: the maps the PR adds, "
+        "rendered with the base code.",
+    )
     args = parser.parse_args()
 
     has_changes = build_diff(
-        args.base_dir, args.pr_dir, args.output_dir, args.pr, args.marker
+        args.base_dir,
+        args.pr_dir,
+        args.output_dir,
+        args.pr,
+        args.marker,
+        args.base_added,
     )
     if has_changes:
         print(f"Diff page written to {args.output_dir}/index.html")

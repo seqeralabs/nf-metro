@@ -103,7 +103,8 @@ A consumer can therefore go from manifest to element and back without guessing.
   Unmapped nodes carry an empty `patterns` list.
   The manifest is therefore a complete inventory rather than only the subset that lights up.
 - `id` is the join key and equals `data-node-id="<id>"` on the element.
-- **Coordinate space.** `x`/`y`/`r` are absolute SVG user units inside `viewBox="0 0 width height"`, and the producer must emit no outer transform.
+- **Coordinate space.** `x`/`y`/`r` are absolute SVG user units inside `viewBox="x y width height"`, and the producer must emit no outer transform.
+  The manifest's optional top-level `x` and `y` give the viewBox origin; absent, both are 0.
   An overlay sharing that viewBox then lines up exactly.
   `r` is a single nominal marker radius.
   Coordinates are rounded to one decimal place.
@@ -114,8 +115,7 @@ A consumer can therefore go from manifest to element and back without guessing.
 A machine-readable JSON Schema (draft 2020-12) ships with the package as `nf_metro/manifest/schema.json`, and `manifest_schema()` returns it as a dict.
 Its required fields are exactly the [minimum-conforming](#the-minimum-conforming-file) set.
 
-To validate an SVG, read its manifest out and check it against the schema.
-`jsonschema` is not an nf-metro runtime dependency, and `pip install "nf-metro[validate]"` adds it:
+To validate an SVG, read its manifest out and check it against the schema with `jsonschema`, which installs with nf-metro:
 
 ```python
 import jsonschema
@@ -134,10 +134,8 @@ $ nf-metro validate-svg pipeline.svg
 # Valid: 42 nodes, schema version 1.0   (exits non-zero if it doesn't conform)
 ```
 
-`validate-svg` needs the same package, and `pip install "nf-metro[validate]"` covers it too.
-
 Add `--geometry` to check the _drawn_ picture as well as the schema.
-It flags a route drawn through a station's label or marker, with rail interchanges excepted.
+It flags a route drawn through a station's label or marker, with rail interchanges excepted, and a direction chevron off its own line's drawn stroke.
 The offset-collapse check, which catches distinct lines merging into one stroke, needs the engine's assigned offsets.
 It therefore runs only via [`render --validate`](/nf-metro/cli/#validate-the-rendered-geometry).
 
@@ -187,7 +185,7 @@ The shortest path to a file a consumer can drive:
 
 **Required.** An overlay positions itself from these alone:
 
-- An SVG root with `viewBox="0 0 width height"` and no outer transform.
+- An SVG root with `viewBox="x y width height"` (`x` and `y` from the manifest, 0 when absent) and no outer transform.
 - Exactly one `<metadata id="diagram-manifest">` holding the JSON, with at least `version`, `width`, `height`, and `nodes`, each node carrying an `id` and `x`/`y`/`r`.
 
 **Required only for matching**, such as lighting up nodes from a running job:
@@ -280,10 +278,10 @@ Emit the bytes directly:
 
 ## Read and match
 
-`nf_metro.render` re-exports the canonical reader and matcher, which are also available from `nf_metro.manifest`:
+The canonical reader and matcher live in `nf_metro.manifest`:
 
 ```python
-from nf_metro.render import read_manifest, match_node_ids
+from nf_metro.manifest import read_manifest, match_node_ids
 
 manifest = read_manifest(open("pipeline.svg").read())
 match_node_ids(manifest, "NFCORE_RNASEQ:RNASEQ:FASTQC")   # -> ["fastqc"]

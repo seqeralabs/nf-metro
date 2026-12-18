@@ -6,7 +6,7 @@ box top.  A grid column's sections share no trunk X and neither X edge carries
 anything comparable, so both are levelled: the space between a box edge and the
 content nearest it is that section's runway on that side, and two column mates
 only mean the same thing by it when that content stands at one X.
-``_level_column_anchor_edges`` (Stage 3.6) levels exactly those, growing the
+``_level_column_anchor_edges`` (Stage 6.12b) levels exactly those, growing the
 shorter boxes outward so interiors and the opposite edge stay put.  Column mates
 whose content starts at different X keep their own edges -- levelling those would
 buy an aligned edge at the price of an empty band the width of the difference.
@@ -38,9 +38,11 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
-from nf_metro.layout.constants import MIN_INTER_SECTION_GAP, SAME_COORD_TOLERANCE
+from nf_metro.layout.constants import SAME_COORD_TOLERANCE
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.pass_metrics import min_inter_section_gap
 from nf_metro.layout.phases._common import (
     _column_contiguous_row_groups,
     _content_station_ids,
@@ -54,7 +56,7 @@ from nf_metro.layout.phases.bbox import (
 )
 from nf_metro.layout.phases.guards import _column_run_anchor_shortfalls
 from nf_metro.layout.routing.invariants import CurveInvariantError
-from nf_metro.parser.mermaid import parse_metro_mermaid
+from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import MetroGraph, Section
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -94,12 +96,9 @@ def _unexplained_short_edges(graph: MetroGraph) -> list[tuple[str, float]]:
     ]
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_shared_runway_runs_share_an_anchored_edge(path: Path) -> None:
-    graph = parse_metro_mermaid(path.read_text())
-    compute_layout(graph)
+    graph = corpus_layout(path)
     unexplained = _unexplained_short_edges(graph)
     assert not unexplained, (
         f"{path.name}: sections sit short of the anchored edge of the run they "
@@ -124,44 +123,50 @@ def _column_runway_spreads(graph: MetroGraph) -> dict[tuple[int, float], float]:
     }
 
 
+@pytest.mark.parametrize(
+    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
+)
 def test_levelling_never_spreads_a_column_runway(
-    monkeypatch: pytest.MonkeyPatch,
+    path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No grid column comes out of Stage 3.6 with its runways further apart.
+    """No grid column comes out of Stage 6.12b with its runways further apart.
 
     The stage exists to equalise the space in front of a column's content, so
     running it must not leave any column's runways more unequal than they were
     when it started -- the failure mode of levelling boxes whose content starts
-    at different X.  Compares every corpus fixture against the same layout with
-    the stage stubbed out.
+    at different X.  Compares the fixture against the same layout with the
+    stage stubbed out.
     """
-    worse: list[tuple[str, tuple[int, float], float, float]] = []
-    for path in _gather_fixtures():
-        text = path.read_text()
-        with monkeypatch.context() as patched:
-            patched.setattr(
-                "nf_metro.layout.engine._level_column_anchor_edges",
-                lambda graph: None,
-            )
-            without = parse_metro_mermaid(text)
-            compute_layout(without)
-        graph = parse_metro_mermaid(text)
-        compute_layout(graph)
-        before = _column_runway_spreads(without)
-        after = _column_runway_spreads(graph)
-        for key, spread in after.items():
-            if spread > before.get(key, spread) + SAME_COORD_TOLERANCE:
-                worse.append((path.name, key, before[key], spread))
-    assert not worse, f"columns left with wider-spread runways: {worse}"
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            "nf_metro.layout.engine._level_column_anchor_edges",
+            lambda graph: None,
+        )
+        without = parse_metro_mermaid_file(path)
+        compute_layout(without)
+    graph = parse_metro_mermaid_file(path)
+    compute_layout(graph)
+    before = _column_runway_spreads(without)
+    after = _column_runway_spreads(graph)
+    worse = [
+        (key, before[key], spread)
+        for key, spread in after.items()
+        if spread > before.get(key, spread) + SAME_COORD_TOLERANCE
+    ]
+    assert not worse, f"{path.name}: columns left with wider-spread runways: {worse}"
 
 
 def test_corpus_levels_shared_runways_and_leaves_the_rest() -> None:
-    """The property, the restriction and both anchor sides are all exercised."""
+    """The property, the restriction and both anchor sides are all exercised.
+
+    The corpus is laid out in order only until all three are seen, so a pass
+    stops at the first maps that show them and a failure has walked it all.
+    """
     levelled = 0
     declined = 0
     signs: set[float] = set()
     for path in _gather_fixtures():
-        graph = parse_metro_mermaid(path.read_text())
+        graph = parse_metro_mermaid_file(path)
         try:
             compute_layout(graph)
         except CurveInvariantError:
@@ -178,6 +183,8 @@ def test_corpus_levels_shared_runways_and_leaves_the_rest() -> None:
                     == 1
                 )
                 declined += len(group) - sum(len(run) for run in runs)
+        if levelled and declined and signs == {1.0, -1.0}:
+            break
     assert levelled > 0, "no shipped fixture has a levelled grid column"
     assert declined > 0, "no shipped column mate is held out of the levelling"
     assert signs == {1.0, -1.0}, (
@@ -225,7 +232,7 @@ def test_neighbour_limit_keeps_the_inter_column_corridor() -> None:
     """A left neighbour sharing the row band reserves the routing corridor."""
     graph = _stacked_column_graph()
     assert _column_neighbour_anchor_limit(graph, graph.sections["lower"], 1.0) == (
-        330.0 + MIN_INTER_SECTION_GAP
+        330.0 + min_inter_section_gap()
     )
     assert _column_neighbour_anchor_limit(graph, graph.sections["upper"], 1.0) == float(
         "-inf"
@@ -239,7 +246,7 @@ def test_alignment_stops_at_the_neighbour_corridor() -> None:
         _seat_one_station(graph, section_id, 450.0)
     _level_column_anchor_edges(graph)
     lower = graph.sections["lower"]
-    assert lower.bbox_x == 330.0 + MIN_INTER_SECTION_GAP
+    assert lower.bbox_x == 330.0 + min_inter_section_gap()
     assert lower.bbox_x + lower.bbox_w == 500.0
 
 
@@ -257,7 +264,7 @@ def test_column_mates_with_different_content_columns_keep_their_edges() -> None:
 def test_mirror_branches_share_a_left_edge_and_runway() -> None:
     """``convergence_fold_diamond``'s two branches level onto one edge."""
     path = REPO_ROOT / "examples" / "topologies" / "convergence_fold_diamond.mmd"
-    graph = parse_metro_mermaid(path.read_text())
+    graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     left = graph.sections["branch_left"]
     right = graph.sections["branch_right"]
@@ -282,7 +289,7 @@ def test_right_anchored_column_shares_its_right_edge(
 ) -> None:
     """A column an RL member anchors on the right ends on one right edge."""
     path = REPO_ROOT / "examples" / "topologies" / f"{fixture}.mmd"
-    graph = parse_metro_mermaid(path.read_text())
+    graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     rights = {
         round(graph.sections[sid].bbox_x + graph.sections[sid].bbox_w, 1)
@@ -294,7 +301,7 @@ def test_right_anchored_column_shares_its_right_edge(
 def test_peeloff_reporting_box_keeps_its_own_left_edge() -> None:
     """A column mate whose content starts far right keeps its unanchored edge."""
     path = REPO_ROOT / "examples" / "topologies" / "foldback_exit_peeloff.mmd"
-    graph = parse_metro_mermaid(path.read_text())
+    graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     preprocessing = graph.sections["preprocessing"]
     reporting = graph.sections["reporting"]

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nf-metro"
-version = "2.1.0"
+version = "3.3.0"
 description = "Generate metro-map-style SVG diagrams from Mermaid graph definitions"
 readme = "README.md"
 license = "MIT"
@@ -51,6 +51,9 @@ dependencies = [
     # `info`/`render`'s YAML output is emitted through a real dumper; see
     # nf_metro.introspect.to_yaml.
     "pyyaml>=6",
+    # Theme files and embedded manifests are checked against Draft 2020-12
+    # schemas, which jsonschema implements from 4.0.
+    "jsonschema>=4.0",
 ]
 
 [project.urls]
@@ -73,7 +76,6 @@ dev = [
     "types-networkx",
     "types-PyYAML",
     "numpy<2.5",
-    "nf-metro[validate]",
     # Pinned so the frozen PNG hash in tests/test_hash_seed_determinism.py has
     # one rasteriser build to lock against; runtime accepts any >=0.5.
     "resvg-py==0.5.0",
@@ -91,11 +93,6 @@ docs = [
 font = [
     "fonttools[woff]>=4.0",
 ]
-# `nf-metro validate-svg` validates an SVG's embedded manifest against a Draft
-# 2020-12 schema, which jsonschema only implements from 4.0.
-validate = [
-    "jsonschema>=4.0",
-]
 
 # The skill self-check needs pyyaml for the gallery corpus map, and a tokenizer to
 # gate SKILL.md against Claude Code's post-compaction re-attachment cap. `anthropic`
@@ -109,13 +106,14 @@ skill-checks = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nf_metro"]
-# Both live under the package directory but have no importer or reader at
-# runtime: the candidate executor is a harness driven from the test suite and a
-# source checkout, and CONTRACT.md is the layout pipeline's stage-by-stage
-# design record, cited only from comments and the test suite.
+# Neither ships: `layout/inactive/` holds planning code that no live module
+# imports (enforced by tests/test_layout_inactive_imports.py), and CONTRACT.md is
+# the layout pipeline's stage-by-stage design record, cited only from comments
+# and the test suite.
 exclude = [
-  "src/nf_metro/candidate_executor.py",
+  "src/nf_metro/layout/inactive",
   "src/nf_metro/layout/CONTRACT.md",
+  "src/nf_metro/**/AGENTS.md",
 ]
 
 [tool.hatch.build.targets.sdist]
@@ -131,9 +129,10 @@ exclude = [
   "website",
   "scripts",
   ".claude",
+  ".agents",
   ".github",
   ".test_durations",
-  "CLAUDE.md",
+  "AGENTS.md",
   "DESIGN.md",
   "prek.toml",
   ".pre-commit-config.yaml",
@@ -175,12 +174,10 @@ ignore_missing_imports = false
 strict_optional = true
 disallow_any_generics = true
 
-# drawsvg and av ship no type information; jsonschema is an optional dependency
-# (the `validate` extra) imported lazily by `nf-metro validate-svg`. Everything
-# else (click, Pillow, networkx via types-networkx) is typed once the package
-# is installed.
+# drawsvg, av and jsonschema ship no type information. Everything else (click,
+# Pillow, networkx via types-networkx) is typed once the package is installed.
 [[tool.mypy.overrides]]
-module = ["av", "drawsvg", "jsonschema"]
+module = ["av", "drawsvg", "jsonschema", "jsonschema.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

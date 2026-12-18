@@ -67,12 +67,20 @@ The order in `route_edges` is:
    The perpendicular-entry corridor variant, `_route_perp_entry_from_corridor`, routes the same way.
 3. `_route_entry_runway` handles a flow-side entry port reaching a deep internal station.
    It compresses the diagonal into the entry region and runs a horizontal runway past the bypassed early-layer stations.
-4. `_route_intra_section` handles the general local case: diagonals, cross-row fold routing and straight lines.
+4. The `_INTRA_SECTION_SHAPES` tuple handles the general local case: cross-row fold routing, perpendicular exits and straight lines, with `_route_diagonal` as the fall-through.
+
+These local handlers form one first-match table, `_LOCAL_EDGE_DISPATCH` in `core.py`.
 
 This fan-out exercises all four handler families at once.
 Inter-section L-shapes connect the sections, TB-section routing applies inside the vertical connector, entry runways compress the diagonal at each section's input port, and intra-section diagonals handle the station-to-station edges within each horizontal section.
 
 <Metro src="examples/guide/04_directions.mmd" purpose="reference" />
+
+Both diagonal handlers, `_route_diagonal` and the vertical-flow `_section_link_route`, pick each edge's own window, except for a co-row group (`co_row.py`): feeders of one target whose sources ride one row (one column in a vertical-flow section) together and whose own windows would cross twice.
+After route-system planning, and before any edge is emitted, `plan_co_row_diagonal_groups` gives such a group the window of the member whose source sits nearest the target.
+Every member leaves the row where that window starts and descends at that member's slope, so a lane that steps further across runs further along the flow and the lanes stay parallel even when their pitch differs between the two rows.
+When the shared diagonal would put a moved member onto another diagonal of the section stepping the same way, where the two would cross at a shallow angle or run together, the windows slide toward the target past that diagonal.
+A group is declined when any member is drawn by another handler, when a member's lane steps the other way, or when its windows break a member's endpoint straights.
 
 After all edges are routed, `route_edges` runs a series of post-passes that adjust the assembled polylines as a set, covering diagonal spreading, gap and trunk slot materialization, and same-line coincidence.
 Source-turn segments, member-template gap channels, and the convergence trunks and joins the planners own are immutable during these passes.
@@ -141,7 +149,14 @@ A caller that wants the widening on one side only says which side, as `_corridor
 When several lines travel between the same pair of endpoints they form a **bundle**.
 Per-line offsets, computed by `compute_station_offsets` and applied through `_RoutingCtx.station_offsets`, fan the bundle out into parallel tracks so individual lines stay visually distinct.
 Handedness-aware offset propagation at each corner preserves bundle ordering across multi-corner paths, and the corner-radius helpers live in `routing/corners.py`.
+The base radius belongs to the render, not the engine: `active_curve_radius()` in `layout/pass_metrics.py` reads it from the metrics the map was laid out with (a theme's `curve_radius_ratio` times its line width, or 10 px unset, either scaled by `stroke_scale`), and every clearance that exists to make room for a corner (inter-row and bypass clearance, merge margins, minimum gaps and straights) has an accessor there derived from it.
+A routing entry point binds the radius of the graph it routes, so a caller outside the layout pass routes at the radius the graph was laid out with.
 The runtime guard `check_bundle_order_preserved`, in `routing/invariants.py`, catches any regression where a line crosses over its bundle-mates.
+A bundle leaving a LEFT or RIGHT exit of a section whose lanes run along Y takes its corridor rank from those lines' station offsets at the exit, so the corridor index `compute_bundle_info` hands the inter-section handlers matches the lane order the lane plan fixed there.
+A junction fan that leaves its column sideways and passes a stacked same-side wrap in that column (a RIGHT exit dropping into a RIGHT entry below, or a LEFT exit's serpentine into a LEFT entry below) turns on a column one offset step outside the wrap's outermost lane, so the fan nests around the wrap instead of sharing its lanes or crossing its lead-out and lead-in.
+The wrap's lanes are read from where the wrap itself is placed, before any branch is emitted.
+A fan passes a wrap when the span between the wrap's ports meets the span from the fan's source to its branch targets, measured on the placed stations: a column stacks its own sections, so grid rows in different columns need not share a height.
+Leaving leftward into lower RIGHT entries, every line descending from the fan's source drops on that one column, so the branches step down as one bundle in their exit order.
 
 Immediately before emission, the exit-turn planner removes slots for lines that do not leave a supported exit group.
 It owns the exit port, any divergence and compatible continuation stations across the source seam.
@@ -156,7 +171,7 @@ This debug overlay makes the offset geometry visible, showing each line's parall
 ## Reserved inter-row corridors
 
 The gap between two stacked grid rows holds horizontal channels.
-A channel placed there normally derives its band from the two rows' bbox edges, keeping `INTER_ROW_EDGE_CLEARANCE` below the box above and `INTER_ROW_HEADER_CLEARANCE` above the next row's header badge, in `_center_inter_row_channel`.
+A channel placed there normally derives its band from the two rows' bbox edges, keeping `inter_row_edge_clearance()` below the box above and `inter_row_header_clearance()` above the next row's header badge, in `_center_inter_row_channel`.
 Those edges are only a proxy for the real obstruction.
 A section spanning the boundary, or one whose box sits outside the run's own reach, moves an edge without bounding the corridor.
 
@@ -176,6 +191,7 @@ Re-seating therefore cannot split a fused fan-out into two parallel same-color r
 `check_no_fused_cotravelling_lines` is that pass's postcondition on the render chokepoint.
 
 Plans seat distinct co-traveling trunks against frozen member corridors before ownership begins.
+A member track lying exactly on a convergence trunk's horizontal lane steps one pitch past it when that leaves fewer crossings than the trunk being packed past the track, so the trunk keeps its trial lane.
 The final check includes immutable tracks and attributes a violation to its route system and exact owning plans.
 
 ## Render-time guards
@@ -197,11 +213,11 @@ Among these are the **endpoint guards**, which assert that a routed segment term
 - `check_merge_branches_meet_trunk` requires a merge feeder to land on its trunk's channel.
   It applies to merge junctions only.
 - `check_no_hanging_routes` is the general backstop.
-  **Every** route's two endpoints must each lie within `2 * CURVE_RADIUS` of a station, port or junction marker, or of another route it joins, such as a bundle mate, a branch onto a trunk or a peel-off.
+  **Every** route's two endpoints must each lie within two corner radii of a station, port or junction marker, or of another route it joins, such as a bundle mate, a branch onto a trunk or a peel-off.
   Rail-mode endpoints are skipped, because a rail stub terminates on its rail.
   This generalizes the merge-only check to any route family, and the family-specific checks remain as sharper diagnostics.
 
-Both checks allow `2 * CURVE_RADIUS` of slack, because they look for paths that end in open space.
+Both checks allow two corner radii of slack, because they look for paths that end in open space.
 A smaller gap can still draw a visible stub.
 `check_merge_feeders_land_on_trunk` therefore applies the tighter `COORD_TOLERANCE` limit in Tier C. Planned feeders consume their exact join during emission, and the corpus oracle holds every emitted path to the same final endpoint constraint.
 
@@ -232,7 +248,8 @@ Accept a small offset between port and station instead, and handle the geometry 
 | `member_geometry.py`        | canonical-order member template construction, one-time gap-slot materialization, immutable gap-channel publication, exact planned production copies, and template/emission validation                                                     |
 | `inter_section_handlers.py` | handler 1 family: bypass, left/right entry wraps, around-section, inter-row corridors, stepped descent, L-shape                                                                                                                           |
 | `tb_handlers.py`            | TB section shapes dispatched by `_route_tb_section` over `_TB_SECTION_SHAPES` (`_route_tb_internal`, `_route_tb_lr_exit`, `_route_tb_lr_entry`, `_route_perp_entry`, `_route_perp_entry_from_corridor`) and `_compute_diagonal_placement` |
-| `intra_handlers.py`         | `_route_entry_runway` and `_route_intra_section` (the general intra-section fallback)                                                                                                                                                     |
+| `intra_handlers.py`         | `_route_entry_runway`, the `_INTRA_SECTION_SHAPES` tuple and `_route_diagonal` (the general intra-section fallback)                                                                                                                       |
+| `co_row.py`                 | shared diagonal windows for co-row feeders of one target (`plan_co_row_diagonal_groups`), read by the diagonal handlers                                                                                                                   |
 | `bundle.py`                 | constructive bundle-curve builders (`build_concentric_bundle`, `build_tapered_bundle`, `build_offset_bundle`); fans a centerline into per-line offset paths with concentric corners                                                       |
 | `centrelines.py`            | centerline templates and bundle-gathering helpers (`gather_member_edges`, `route_along`, `route_tapered`, …) layered over `bundle.py`                                                                                                     |
 | `exit_turns.py`             | complete pre-routing exit-group plans, active-lane compaction, handler consumption, and planner-owned geometry invariants                                                                                                                 |

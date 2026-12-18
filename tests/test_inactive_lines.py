@@ -18,11 +18,15 @@ from nf_metro.render.constants import (
     effective_line_color,
     station_is_muted,
 )
+from nf_metro.render.palette import line_color
 from nf_metro.render.plan import FrozenRecord, freeze_render_value
 from nf_metro.render.svg import _muted_line_theme, render_svg
-from nf_metro.themes import NFCORE_DARK_THEME, resolve_theme
+from nf_metro.themes import DEFAULT_DARK_THEME, resolve_theme
 
-MUTED = NFCORE_DARK_THEME.muted_line_color
+# #0000ff, lightened to 3:1 on the default dark background the SVG bakes.
+_DARK_BLUE = "#6161FF"
+
+MUTED = DEFAULT_DARK_THEME.muted_line_color
 
 # Two lines, three stations: x touches only line a, z only line b, y both.
 TWO_LINE_MAP = (
@@ -83,7 +87,7 @@ def _icon_label_fill(svg, station_id, label):
 
 
 def test_muted_line_color_defaults_to_fallback_grey():
-    assert NFCORE_DARK_THEME.muted_line_color == FALLBACK_LINE_COLOR
+    assert DEFAULT_DARK_THEME.muted_line_color == FALLBACK_LINE_COLOR
 
 
 def test_effective_line_color_mutes_inactive_only():
@@ -91,10 +95,12 @@ def test_effective_line_color_mutes_inactive_only():
     a = graph.lines["a"]
     b = graph.lines["b"]
     inactive = frozenset({"a"})
-    assert effective_line_color(a, NFCORE_DARK_THEME, inactive) == MUTED
-    assert effective_line_color(b, NFCORE_DARK_THEME, inactive) == b.color
+    assert effective_line_color(a, DEFAULT_DARK_THEME, inactive) == MUTED
+    assert effective_line_color(b, DEFAULT_DARK_THEME, inactive) == line_color(
+        DEFAULT_DARK_THEME, b
+    )
     assert (
-        effective_line_color(None, NFCORE_DARK_THEME, inactive) == FALLBACK_LINE_COLOR
+        effective_line_color(None, DEFAULT_DARK_THEME, inactive) == FALLBACK_LINE_COLOR
     )
 
 
@@ -151,8 +157,8 @@ def test_station_touched_by_active_line_not_muted():
     # y and z each touch an active line -> full-strength stroke + label.
     assert MUTED not in rects["y"]
     assert MUTED not in rects["z"]
-    assert labels["y"] == NFCORE_DARK_THEME.label_color
-    assert labels["z"] == NFCORE_DARK_THEME.label_color
+    assert labels["y"] == DEFAULT_DARK_THEME.label_color
+    assert labels["z"] == DEFAULT_DARK_THEME.label_color
 
 
 def test_muted_station_keeps_fill():
@@ -161,7 +167,7 @@ def test_muted_station_keeps_fill():
     for el in root.iter():
         if el.tag.endswith("rect") and el.get("data-station-id") == "x":
             # Fill is the theme station fill, not the muted grey.
-            assert el.get("fill") == NFCORE_DARK_THEME.station_fill
+            assert el.get("fill") == DEFAULT_DARK_THEME.station_fill
 
 
 TERMINUS_MAP = (
@@ -266,7 +272,7 @@ def _interchange_interior_colors(svg, station_id):
 
 def test_muted_rail_interchange_interior_greys_over_marker_fill():
     graph = prepare_graph(RAIL_MARKER_FILL)
-    theme = resolve_theme(None, graph)
+    theme = resolve_theme(graph)
     muted = theme.muted_line_color
     svg = render_svg(graph, theme, inactive_line_ids=frozenset({"line_a", "line_b"}))
     bar_strokes, knob_fills = _interchange_interior_colors(svg, "interchange")
@@ -278,7 +284,7 @@ def test_muted_rail_interchange_interior_greys_over_marker_fill():
 
 def test_active_rail_interchange_interior_keeps_marker_fill():
     graph = prepare_graph(RAIL_MARKER_FILL)
-    theme = resolve_theme(None, graph)
+    theme = resolve_theme(graph)
     svg = render_svg(graph, theme)
     bar_strokes, knob_fills = _interchange_interior_colors(svg, "interchange")
     # With no muting the declared marker tint is retained (the exemption stands).
@@ -392,14 +398,14 @@ def test_cli_empty_override_forces_all_active():
         DECLARED_INACTIVE_MAP, config=RenderConfig(inactive_line_ids=frozenset())
     )
     assert 'stroke="#ff0000"' in svg
-    assert 'stroke="#0000ff"' in svg
+    assert f'stroke="{_DARK_BLUE}"' in svg
     rects = _rects_by_station(svg)
     assert MUTED not in rects["x"]
     assert MUTED not in rects["z"]
 
 
-def test_render_string_flat_kwarg_overrides():
-    svg = _svg(TWO_LINE_MAP, inactive_line_ids=frozenset({"a"}))
+def test_render_string_config_overrides():
+    svg = _svg(TWO_LINE_MAP, config=RenderConfig(inactive_line_ids=frozenset({"a"})))
     assert _rects_by_station(svg)["x"] == {MUTED}
 
 
@@ -472,7 +478,7 @@ def _mode_colors(value):
 # The muted rules are built from the theme, and a single-mode theme emits a bare
 # colour where a light/dark pair emits ``light-dark()``, so both shapes are worth
 # covering.
-@pytest.mark.parametrize("brand", ["nfcore", "seqera", "light"])
+@pytest.mark.parametrize("brand", ["default", "seqera", "transparent"])
 def test_chrome_css_and_presentation_attribute_agree_on_muting(brand):
     # A presentation attribute loses to every author rule, so what a browser
     # paints is the winning rule, not the attribute.  The two must therefore
@@ -521,7 +527,7 @@ def test_chrome_css_and_presentation_attribute_agree_on_muting(brand):
 
 def _render_svg(src, **kwargs):
     graph = prepare_graph(src)
-    theme = resolve_theme(None, graph)
+    theme = resolve_theme(graph)
     return graph, theme, render_svg(graph, theme, **kwargs)
 
 
@@ -535,7 +541,7 @@ def test_render_svg_mutes_declared_inactive_by_default():
 
 def test_render_svg_explicit_override_replaces_declared_set():
     graph = prepare_graph(DECLARED_INACTIVE_MAP)
-    theme = resolve_theme(None, graph)
+    theme = resolve_theme(graph)
     svg = render_svg(graph, theme, inactive_line_ids=frozenset({"b"}))
     assert 'stroke="#ff0000"' in svg  # line a active
     assert 'stroke="#0000ff"' not in svg  # line b muted
@@ -546,10 +552,10 @@ def test_render_svg_explicit_override_replaces_declared_set():
 
 def test_render_svg_empty_override_forces_all_active():
     graph = prepare_graph(DECLARED_INACTIVE_MAP)
-    theme = resolve_theme(None, graph)
+    theme = resolve_theme(graph)
     svg = render_svg(graph, theme, inactive_line_ids=frozenset())
     assert 'stroke="#ff0000"' in svg
-    assert 'stroke="#0000ff"' in svg
+    assert f'stroke="{_DARK_BLUE}"' in svg
     rects = _rects_by_station(svg)
     assert theme.muted_line_color not in rects["x"]
     assert theme.muted_line_color not in rects["z"]
@@ -557,19 +563,75 @@ def test_render_svg_empty_override_forces_all_active():
 
 def test_render_svg_unknown_inactive_line_raises():
     graph = prepare_graph(DECLARED_INACTIVE_MAP)
-    theme = resolve_theme(None, graph)
+    theme = resolve_theme(graph)
     with pytest.raises(UnknownInactiveLineError) as exc:
         render_svg(graph, theme, inactive_line_ids=frozenset({"nope"}))
     assert "nope" in str(exc.value)
 
 
 def test_muted_theme_overrides_every_field_on_a_frozen_theme():
-    frozen = freeze_render_value(NFCORE_DARK_THEME)
+    frozen = freeze_render_value(DEFAULT_DARK_THEME)
     assert isinstance(frozen, FrozenRecord)
     muted = _muted_line_theme(frozen)
     assert muted.station_stroke == MUTED
     assert muted.marker_stroke == MUTED
-    assert muted.terminus_stroke == MUTED
-    assert muted.terminus_font_color == MUTED
+    assert muted.icon_stroke == MUTED
+    assert muted.icon_text_color == MUTED
     assert muted.label_color == MUTED
-    assert muted.station_fill == NFCORE_DARK_THEME.station_fill
+    assert muted.station_fill == DEFAULT_DARK_THEME.station_fill
+
+
+_PINNED_INACTIVE = (
+    "%%metro line: a | A | #123456 | inactive\n"
+    "%%metro line: b | B | #ab1234\n"
+    "graph LR\n    s[S] -->|a,b| t[T]\n"
+)
+
+
+def _edge_stroke_colours(svg: str) -> set[str]:
+    return set(
+        re.findall(r'<path d="[^"]*" stroke="(#[0-9A-Fa-f]{6})"[^>]*data-line-id', svg)
+    )
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_a_pinned_inactive_line_draws_in_the_muted_grey_in_svg(mode):
+    svg = render_string(_PINNED_INACTIVE, mode=mode)
+    muted = resolve_theme(prepare_graph(_PINNED_INACTIVE), mode).muted_line_color
+    colours = _edge_stroke_colours(svg)
+    assert muted in colours
+    assert "#123456" not in svg.split("</style>")[-1].lower()
+    assert "#123456" not in colours
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_inactive_lines_flag_mutes_a_pinned_colour_in_svg(mode):
+    text = _PINNED_INACTIVE.replace(" | inactive", "")
+    svg = render_string(
+        text, mode=mode, config=RenderConfig(inactive_line_ids=frozenset({"a"}))
+    )
+    assert "#123456" not in _edge_stroke_colours(svg)
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+@pytest.mark.parametrize("via_flag", [False, True])
+def test_a_pinned_inactive_line_is_grey_in_the_png(tmp_path, mode, via_flag):
+    from click.testing import CliRunner
+    from PIL import Image
+
+    from nf_metro.cli import cli
+
+    text = _PINNED_INACTIVE.replace(" | inactive", "") if via_flag else _PINNED_INACTIVE
+    src = tmp_path / "m.mmd"
+    src.write_text(text)
+    out = tmp_path / "m.png"
+    args = ["render", str(src), "-o", str(out), "--mode", mode]
+    if via_flag:
+        args += ["--inactive-lines", "a"]
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    pixels = {rgb for _, rgb in Image.open(out).convert("RGB").getcolors(1 << 20)}
+    assert (0x12, 0x34, 0x56) not in pixels
+    muted = resolve_theme(prepare_graph(text), mode).muted_line_color
+    grey = tuple(int(muted[i : i + 2], 16) for i in (1, 3, 5))
+    assert grey in pixels

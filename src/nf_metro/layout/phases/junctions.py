@@ -7,25 +7,8 @@ from nf_metro.layout.constants import (
     JUNCTION_MARGIN,
 )
 from nf_metro.layout.geometry import sections_share_a_column
-from nf_metro.layout.routing.common import is_trailing_exit
 from nf_metro.parser.model import LineSpread, MetroGraph, PortSide, Station
 from nf_metro.parser.route_topology import build_route_topology_query
-
-
-def _required_junction_margin(n: int) -> float:
-    """Margin needed so an n-line fan's leftmost lead-in clears the source.
-
-    For an n-line concentric fan-out the per-line ``fan_delta`` stagger
-    and per-line ``r_wrap`` curve radius cancel exactly: every line's
-    first-corner curve start lands at ``junction.x``.  The required
-    clearance therefore depends only on the lead-in length immediately
-    before the curve (``CURVE_RADIUS``), not on the fan width.
-
-    Returns ``JUNCTION_MARGIN`` directly: the baseline already exceeds the
-    curve-start clearance at any fan width.
-    """
-    del n
-    return JUNCTION_MARGIN
 
 
 def _drops_down_the_junction_column(
@@ -91,27 +74,18 @@ def _flow_side_junction_margin(
 
 
 def _divergence_junction_xy(
-    graph: MetroGraph,
-    jid: str,
-    exit_port_id: str,
-    exit_x: float,
-    exit_y: float,
-    margin: float,
-) -> tuple[float, float] | None:
+    graph: MetroGraph, jid: str, exit_port_id: str, exit_x: float, exit_y: float
+) -> tuple[float, float]:
     """Where a divergence junction stands off the exit port feeding it.
 
     The junction sits a margin out from the port along the direction the line
     leaves it, so the feeder reaches it as one straight run on the port's own
-    column (TOP/BOTTOM) or row (LEFT/RIGHT).  :func:`_position_junctions` writes
+    column (TOP/BOTTOM) or row (LEFT/RIGHT).  :func:`_junction_positions` writes
     this position and :func:`_resolve_source_xy` predicts it before junctions
-    are placed, so both read it here.  A TOP exit is placed this way only as a
-    vertical-flow section's trailing exit; any other TOP exit has no placement
-    here (``None``) and each caller keeps its own.
+    are placed, so both read it here.
     """
-    port = graph.ports[exit_port_id]
-    side = port.side
-    if side is PortSide.TOP and not is_trailing_exit(graph, port):
-        return None
+    side = graph.ports[exit_port_id].side
+    margin = JUNCTION_MARGIN
     if side in (PortSide.TOP, PortSide.BOTTOM):
         return exit_x, exit_y + (margin if side is PortSide.BOTTOM else -margin)
     direction = 1.0 if side is PortSide.RIGHT else -1.0
@@ -120,16 +94,6 @@ def _divergence_junction_xy(
         + direction * _flow_side_junction_margin(graph, jid, exit_port_id, margin),
         exit_y,
     )
-
-
-def _junction_outgoing_line_count(graph: MetroGraph, jid: str) -> int:
-    """Return the number of distinct line_ids fanning out of *jid*."""
-    return len({e.line_id for e in graph.edges_from(jid)}) or 1
-
-
-def _junction_incoming_line_count(graph: MetroGraph, jid: str) -> int:
-    """Return the number of distinct line_ids merging into *jid*."""
-    return len({e.line_id for e in graph.edges_to(jid)}) or 1
 
 
 def reanchor_junctions(graph: MetroGraph) -> None:
@@ -146,7 +110,42 @@ def reanchor_junctions(graph: MetroGraph) -> None:
         _position_junctions(graph)
 
 
+def derived_junction_positions(graph: MetroGraph) -> dict[str, tuple[float, float]]:
+    """Where :func:`reanchor_junctions` puts each junction, without moving any.
+
+    Empty for a graph-wide rail layout, whose junctions are not derived from
+    their ports.
+    """
+    if graph.line_spread is LineSpread.RAILS:
+        return {}
+    return _junction_positions(graph)
+
+
+def junction_anchor_port(graph: MetroGraph, jid: str) -> str | None:
+    """The port :func:`_junction_positions` derives *jid*'s position from.
+
+    A merge junction stands on its entry port's lead-in and a fan-out junction
+    on its exit port's row; ``None`` for a junction neither describes.
+    """
+    topology = build_route_topology_query(graph)
+    if topology is None:
+        return None
+    convergence = topology.convergence_for_junction(jid)
+    if convergence is not None:
+        entry = graph.ports.get(convergence.entry_port_id)
+        if entry is not None and entry.is_entry:
+            return entry.id
+    divergence = topology.divergence_for_junction(jid)
+    return divergence.exit_port_id if divergence is not None else None
+
+
 def _position_junctions(graph: MetroGraph) -> None:
+    for jid, (x, y) in _junction_positions(graph).items():
+        junction = graph.stations[jid]
+        junction.x, junction.y = x, y
+
+
+def _junction_positions(graph: MetroGraph) -> dict[str, tuple[float, float]]:
     """Position junction stations at the midpoint of the inter-section gap.
 
     A junction is where bundled lines diverge to different downstream sections.
@@ -154,10 +153,18 @@ def _position_junctions(graph: MetroGraph) -> None:
     exit port's Y coordinate so lines travel straight from exit to junction.
 
     Merge junctions (N>1 predecessors, 1 entry port successor) are positioned by
-    :func:`_position_merge_junction`, a margin back along the lead-in their entry
+    :func:`_merge_junction_position`, a margin back along the lead-in their entry
     port receives, so the merge point and the port are joined by a visible
     single-line segment.
+
+    Junctions are derived in turn, so one fed by another reads its feeder where
+    this derivation has already put it.
     """
+    positions: dict[str, tuple[float, float]] = {}
+
+    def at(station: Station) -> tuple[float, float]:
+        return positions.get(station.id, (station.x, station.y))
+
     topology = build_route_topology_query(graph)
     for jid in graph.junctions:
         junction = graph.stations.get(jid)
@@ -198,12 +205,10 @@ def _position_junctions(graph: MetroGraph) -> None:
             )
             entry_port_obj = graph.ports.get(entry_port.id)
             if entry_port_obj and entry_port_obj.is_entry:
-                _position_merge_junction(
-                    junction,
-                    predecessors,
-                    entry_port,
+                positions[jid] = _merge_junction_position(
+                    [at(pred)[0] for pred in predecessors],
+                    (entry_port.x, entry_port.y),
                     entry_side=entry_port_obj.side,
-                    n=_junction_incoming_line_count(graph, jid),
                 )
                 continue
 
@@ -230,34 +235,24 @@ def _position_junctions(graph: MetroGraph) -> None:
                 entry_port_xs.append(successor.x)
 
         if exit_port_x is not None and exit_port_y is not None and entry_port_xs:
-            margin = _required_junction_margin(
-                _junction_outgoing_line_count(graph, jid)
-            )
             exit_port_obj = graph.ports.get(exit_port_id) if exit_port_id else None
-            placed = (
-                _divergence_junction_xy(
-                    graph, jid, exit_port_obj.id, exit_port_x, exit_port_y, margin
+            if exit_port_obj is not None:
+                positions[jid] = _divergence_junction_xy(
+                    graph, jid, exit_port_obj.id, exit_port_x, exit_port_y
                 )
-                if exit_port_obj is not None
-                else None
-            )
-            if placed is not None:
-                junction.x, junction.y = placed
             else:
                 nearest_entry_x = min(entry_port_xs, key=lambda x: abs(x - exit_port_x))
                 direction = 1.0 if nearest_entry_x > exit_port_x else -1.0
-                junction.x = exit_port_x + direction * margin
-                junction.y = exit_port_y
+                positions[jid] = exit_port_x + direction * JUNCTION_MARGIN, exit_port_y
+    return positions
 
 
-def _position_merge_junction(
-    junction: Station,
-    predecessors: list[Station],
-    entry_port: Station,
+def _merge_junction_position(
+    predecessor_xs: list[float],
+    entry_port: tuple[float, float],
     entry_side: PortSide | None = None,
-    n: int = 1,
-) -> None:
-    """Position a merge junction on the lead-in its entry port receives.
+) -> tuple[float, float]:
+    """Where a merge junction stands on the lead-in its entry port receives.
 
     The junction is where the converging lines become one stroke, so it has to
     stand on the segment that stroke travels: a LEFT/RIGHT port is approached
@@ -266,26 +261,22 @@ def _position_merge_junction(
     junction shares the port's X and stands a margin back along Y.  Seating a
     merge for a perpendicular port on the horizontal instead puts the shared
     segment along the section's top or bottom edge rather than in the inter-row
-    gap the feeders reserve.  *n* is the number of distinct lines merging at the
-    junction; passing 1 falls back to the baseline margin.
+    gap the feeders reserve.
     """
-    margin = _required_junction_margin(n)
+    margin = JUNCTION_MARGIN
+    entry_x, entry_y = entry_port
     if entry_side in (PortSide.TOP, PortSide.BOTTOM):
-        junction.x = entry_port.x
-        junction.y = entry_port.y + (-margin if entry_side is PortSide.TOP else margin)
-        return
-    max_pred_x = max(p.x for p in predecessors)
+        return entry_x, entry_y + (-margin if entry_side is PortSide.TOP else margin)
+    max_pred_x = max(predecessor_xs)
     # Normal forward fan-in: merge just past the right-most predecessor on its
     # way into a target to the right.  But when the target sits well to the LEFT
     # of the predecessors (a collector like MultiQC fed from across the map),
     # merging at max_pred_x forces the whole merged bundle to backtrack the full
     # width into the entry.  Merge local to the target instead, so only the
     # individual feeders make the long approach and the merge->entry hop is short.
-    if entry_port.x < max_pred_x - margin:
-        junction.x = entry_port.x - margin
-    else:
-        junction.x = max_pred_x + margin
-    junction.y = entry_port.y
+    if entry_x < max_pred_x - margin:
+        return entry_x - margin, entry_y
+    return max_pred_x + margin, entry_y
 
 
 def _resolve_source_section_id(
@@ -348,13 +339,9 @@ def _resolve_source_xy(
         exit_port_obj = graph.ports.get(e.source)
         if not exit_port_obj:
             return exit_st.x, exit_st.y
-        margin = _required_junction_margin(
-            _junction_outgoing_line_count(graph, edge_source)
+        return _divergence_junction_xy(
+            graph, edge_source, e.source, exit_st.x, exit_st.y
         )
-        placed = _divergence_junction_xy(
-            graph, edge_source, e.source, exit_st.x, exit_st.y, margin
-        )
-        return placed if placed is not None else (exit_st.x + margin, exit_st.y)
 
     # Recurse through chained junctions to find the underlying exit port.
     for js in chained:

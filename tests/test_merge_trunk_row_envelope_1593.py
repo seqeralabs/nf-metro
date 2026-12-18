@@ -24,6 +24,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.route_plan import build_route_plan_query
@@ -99,16 +100,16 @@ def test_the_settled_report_corridor_lands_inside_the_band_it_reserves() -> None
     graph = _laid_out(REPORT_HO)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        observed = build_observed_render_plan(graph, resolve_theme(None, graph))
+        observed = build_observed_render_plan(graph, resolve_theme(graph))
 
     plan = observed.route_plan
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     row_gaps = [
         item for item in plan.reservations if isinstance(item.region, RowGapRegion)
     ]
     assert row_gaps, "fixture no longer reserves the report corridor"
     for reservation in row_gaps:
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(plan, reservation.id)
         assert realised is not None
         assert realised.capacity_slack >= -0.01
         assert realised.negative_side_slack >= -0.01

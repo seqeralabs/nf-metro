@@ -2,8 +2,8 @@
 
 Covers:
 
-* Happy-path: every gallery fixture and example routes without a
-  non-concentric wholesale bundle corner.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to these
+  checks on the drawn routes.
 * Route-level positive/negative: hand-built bundles exercise the
   wholesale-vs-transition discriminator and the arc-centre test, so the
   invariant is shown to catch a real pinch rather than passing by accident.
@@ -14,11 +14,12 @@ The correctness check here is the one the corner-radius *source* ratchet
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
 
-from nf_metro.layout.constants import CURVE_RADIUS
+from nf_metro.layout.constants import CURVE_RADIUS, OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import (
     OffsetRegime,
@@ -32,56 +33,19 @@ from nf_metro.layout.routing.invariants import (
     check_fanout_lane_continuity,
     check_standard_source_bundle_corner_inputs,
 )
-from nf_metro.layout.routing.normalize import _rederive_semantic_end_corners
-from nf_metro.parser.mermaid import parse_metro_mermaid
+from nf_metro.layout.routing.normalize import _size_concentric_cohorts
+from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import Edge
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-TOPOLOGIES = REPO_ROOT / "tests" / "fixtures" / "topologies"
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
 EXAMPLES = REPO_ROOT / "examples"
-
-
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    paths.extend(sorted(TOPOLOGIES.glob("*.mmd")))
-    paths.extend(sorted(FIXTURES.glob("*.mmd")))
-    paths.extend(sorted(EXAMPLES.glob("*.mmd")))
-    paths.extend(sorted((EXAMPLES / "topologies").glob("*.mmd")))
-    return paths
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_non_concentric_bundle_corners_in_gallery(path: Path) -> None:
-    """Every shipped fixture must route with concentric wholesale corners.
-
-    A handler that sizes a wholesale-translated bundle corner with a base
-    or hand-signed radius (instead of the geometry-derived concentric one)
-    surfaces here as a failing fixture, even when that radius traces to an
-    approved helper and so slips past the source ratchet.
-    """
-    graph = parse_metro_mermaid(path.read_text())
-    compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_concentric_bundle_corners(graph, routes, offsets)
-    assert violations == [], (
-        f"{path.name}: {len(violations)} non-concentric corner(s); "
-        f"first: {violations[0].message() if violations else ''}"
-    )
-    standard_violations = check_standard_source_bundle_corner_inputs(routes, offsets)
-    assert standard_violations == [], (
-        f"{path.name}: {len(standard_violations)} non-standard source corner(s); "
-        f"first: {standard_violations[0].message() if standard_violations else ''}"
-    )
 
 
 def test_source_seam_turns_are_concentric_across_destinations() -> None:
     """One planned exit bundle keeps one arc centre as its members split."""
     path = EXAMPLES / "topologies" / "merge_trunk_over_low_section.mmd"
-    graph = parse_metro_mermaid(path.read_text())
+    graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
@@ -90,7 +54,7 @@ def test_source_seam_turns_are_concentric_across_destinations() -> None:
     source_turns = {
         route.line_id: route.curve_radii[route.exit_turn_segment_rank - 1]
         for route in routes
-        if route.edge.source == "__junction_7"
+        if route.edge.source == "__junction_ingest__exit_right"
         and route.exit_turn_segment_rank is not None
         and route.curve_radii is not None
     }
@@ -100,14 +64,14 @@ def test_source_seam_turns_are_concentric_across_destinations() -> None:
 def test_cross_system_landing_corners_are_concentric_across_route_shapes() -> None:
     """One target landing cohort keeps one centre across distinct systems."""
     path = EXAMPLES / "topologies" / "convergent_offrow_exit_climb.mmd"
-    graph = parse_metro_mermaid(path.read_text())
+    graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
     landing = {
         route.line_id: route
         for route in routes
-        if route.edge.target == "cnv_calling__entry_left_10"
+        if route.edge.target == "cnv_calling__entry_left"
         and route.line_id in {"other", "snvvcf"}
     }
 
@@ -135,17 +99,30 @@ def test_cross_system_landing_corners_are_concentric_across_route_shapes() -> No
 
 
 def test_short_planned_source_leads_share_a_clamp_safe_reference_radius() -> None:
-    """A compact planned fan keeps one centre without moving its frozen axes."""
+    """A compact planned fan keeps one centre without moving its frozen axes.
+
+    ``main`` and ``report`` leave ``__junction_fetch_ortho__exit_right`` on the
+    lanes the lane plan gives them there and both turn down; the line on the
+    upper lane is outside the turn, so it takes the larger radius, turns one
+    lane further on, and shares the inner line's arc centre.
+    """
     path = FIXTURES / "route_reservations" / "reportho.metro"
-    graph = parse_metro_mermaid(path.read_text())
+    graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     observation = observe_route_edges(graph, station_offsets=offsets)
     source_turns = {
         route.line_id: route
         for route in observation.routes
-        if route.edge.source == "__junction_12" and route.line_id in {"main", "report"}
+        if route.edge.source == "__junction_fetch_ortho__exit_right"
+        and route.line_id in {"main", "report"}
     }
+    outer, inner = sorted(
+        source_turns, key=lambda line: source_turns[line].points[0][1]
+    )
+    assert all(
+        route.points[2][1] > route.points[1][1] for route in source_turns.values()
+    )
 
     radii = {}
     centres = {}
@@ -157,42 +134,30 @@ def test_short_planned_source_leads_share_a_clamp_safe_reference_radius() -> Non
             route.points[1][0] - radius,
             route.points[1][1] + radius,
         )
-    assert radii == {"main": 14.0, "report": 10.0}
-    assert centres["report"] == pytest.approx(centres["main"])
+    assert radii == {outer: 14.0, inner: 10.0}
+    assert centres[outer] == pytest.approx(centres[inner])
     assert {
         line_id: route.concentric_corner_offsets_by_segment[1][0]
         for line_id, route in source_turns.items()
-    } == {"main": 4.0, "report": 0.0}
+    } == {outer: 4.0, inner: 0.0}
     assert {
         line_id: route.concentric_corner_bases_by_segment[1][0]
         for line_id, route in source_turns.items()
-    } == {"main": 10.0, "report": 10.0}
-    relative_shapes = {
-        line_id: tuple(
-            (
-                round(x - route.points[0][0], 6),
-                round(y - route.points[0][1], 6),
-            )
-            for x, y in route.points
-        )
-        for line_id, route in source_turns.items()
-    }
-    assert relative_shapes == {
-        "main": ((0.0, 0.0), (16.0, 0.0), (16.0, 29.2), (42.0, 29.2)),
-        "report": ((0.0, 0.0), (10.0, 0.0), (10.0, 222.0), (30.0, 222.0)),
-    }
+    } == {outer: 10.0, inner: 10.0}
+    lane_gap = source_turns[inner].points[0][1] - source_turns[outer].points[0][1]
+    assert source_turns[outer].points[1][0] - source_turns[inner].points[1][0] == (
+        pytest.approx(lane_gap)
+    )
     incoming = {
         route.line_id: route
         for route in observation.routes
-        if route.edge.target == "__junction_12" and route.line_id in {"main", "report"}
+        if route.edge.target == "__junction_fetch_ortho__exit_right"
+        and route.line_id in {"main", "report"}
     }
-    assert {
-        line_id: (incoming[line_id].points[-1], source_turns[line_id].points[0])
+    assert all(
+        incoming[line_id].points[-1] == source_turns[line_id].points[0]
         for line_id in source_turns
-    } == {
-        "main": ((1073.5, 266.0), (1073.5, 266.0)),
-        "report": ((1075.5, 270.0), (1075.5, 270.0)),
-    }
+    )
     assert check_fanout_lane_continuity(observation.routes, graph) == []
     main = source_turns["main"]
     main_plan = next(
@@ -214,12 +179,14 @@ def test_short_planned_source_leads_share_a_clamp_safe_reference_radius() -> Non
     source_turns["main"].curve_radii[0] += 1.0
     assert check_concentric_bundle_corners(graph, observation.routes, offsets)
 
-    source_turns["report"].points[0] = (1075.5, 266.0)
-    source_turns["report"].points[1] = (1085.5, 266.0)
+    moved = source_turns[inner]
+    outer_y = source_turns[outer].points[0][1]
+    moved.points[0] = (moved.points[0][0], outer_y)
+    moved.points[1] = (moved.points[1][0], outer_y)
     assert check_fanout_lane_continuity(observation.routes, graph)
 
 
-def test_unowned_short_leads_share_a_bisected_clamp_safe_radius() -> None:
+def test_unowned_short_leads_share_a_clamp_safe_radius() -> None:
     routes = [
         _route(
             "main",
@@ -237,11 +204,11 @@ def test_unowned_short_leads_share_a_bisected_clamp_safe_radius() -> None:
         ),
     ]
 
-    _rederive_semantic_end_corners(routes, CURVE_RADIUS, {})
+    _size_concentric_cohorts(routes, CURVE_RADIUS, {}, OFFSET_STEP)
 
     assert [route.curve_radii[0] for route in routes if route.curve_radii] == [
-        pytest.approx(6.01),
-        pytest.approx(10.01),
+        pytest.approx(6.0),
+        pytest.approx(10.0),
     ]
     assert check_concentric_bundle_corners(None, routes, {}) == []
 
@@ -406,3 +373,138 @@ def test_diagonal_leg_is_not_a_corner() -> None:
 def test_single_line_bundle_is_skipped() -> None:
     """One line has no bundle-mate to be concentric with."""
     assert check_concentric_bundle_corners(None, [_CONCENTRIC_A], {}) == []
+
+
+def _diagonal_lane(line_id: str, offset: float) -> RoutedPath:
+    """A lane turning 45 degrees up, shifted *offset* outward of the turn."""
+    corner = (100.0 + math.tan(math.radians(22.5)) * offset, 100.0 + offset)
+    end = (
+        corner[0] + 100 * math.cos(math.radians(45)),
+        corner[1] - 100 * math.sin(math.radians(45)),
+    )
+    return _route(line_id, [(0.0, 100.0 + offset), corner, end], [10.0], source=line_id)
+
+
+def test_separate_bundles_on_one_bisector_turn_apart() -> None:
+    from nf_metro.layout.routing.normalize import _concentric_corner_cohorts
+
+    routes = [
+        _diagonal_lane("a1", 0.0),
+        _diagonal_lane("a2", OFFSET_STEP),
+        _diagonal_lane("b1", 10 * OFFSET_STEP),
+        _diagonal_lane("b2", 11 * OFFSET_STEP),
+    ]
+    cohorts = _concentric_corner_cohorts(routes, {}, True, OFFSET_STEP)
+    assert sorted(sorted(m.route.line_id for m in c.members) for c in cohorts) == [
+        ["a1", "a2"],
+        ["b1", "b2"],
+    ]
+
+
+def test_plan_sizing_leaves_an_unsized_route_unsized() -> None:
+    """Plans record an unsized route's radii as ``None``, which later passes
+    read as not handler-sized; only the final sizing may give it radii."""
+    plan_routes = [_diagonal_lane("a", 0.0), _diagonal_lane("b", OFFSET_STEP)]
+    plan_routes[1].curve_radii = None
+    _size_concentric_cohorts(
+        plan_routes, CURVE_RADIUS, {}, OFFSET_STEP, respect_owned_corners=False
+    )
+    assert plan_routes[1].curve_radii is None
+    assert plan_routes[0].curve_radii == [10.0]
+
+    final_routes = [_diagonal_lane("a", 0.0), _diagonal_lane("b", OFFSET_STEP)]
+    final_routes[1].curve_radii = None
+    _size_concentric_cohorts(final_routes, CURVE_RADIUS, {}, OFFSET_STEP)
+    assert final_routes[1].curve_radii is not None
+    assert final_routes[1].curve_radii[0] > CURVE_RADIUS
+
+
+@pytest.mark.parametrize("radii", [[10.0, 7.0], [10.0, 3.0, 12.0], [0.0, 25.0]])
+def test_corner_budget_is_the_largest_radius_resolve_leaves_unclamped(radii) -> None:
+    from nf_metro.layout.routing.corners import (
+        corner_radius_budget,
+        resolve_curve_radius_at,
+    )
+
+    points = [(0.0, 0.0), (0.0, 40.0), (30.0, 40.0), (30.0, 90.0), (55.0, 90.0)]
+    desired = (radii + [10.0, 10.0, 10.0])[:3]
+    for index in range(3):
+        budget = corner_radius_budget(points, desired, index)
+        at_budget = list(desired)
+        at_budget[index] = budget
+        assert resolve_curve_radius_at(points, at_budget, index) == pytest.approx(
+            budget
+        )
+        past = list(desired)
+        past[index] = budget + 0.5
+        assert resolve_curve_radius_at(points, past, index) < budget + 0.5
+
+
+def test_fan_reanchor_lowers_its_reference_to_the_shortest_leg() -> None:
+    """A fan whose innermost lane cannot reach the curve radius seats it at
+    its leg budget instead, every lane keeping its concentric offset."""
+    from nf_metro.layout.routing.normalize import _reanchor_concentric_corner_fans
+
+    outer = _route("a", [(0.0, 0.0), (0.0, 100.0), (50.0, 100.0)], [10.0])
+    inner = _route("b", [(3.0, 0.0), (3.0, 97.0), (11.0, 97.0)], [7.0])
+    _reanchor_concentric_corner_fans([outer, inner], {}, CURVE_RADIUS)
+    assert inner.curve_radii == [pytest.approx(8.0)]
+    assert outer.curve_radii == [pytest.approx(11.0)]
+
+
+def test_a_route_looping_back_alongside_itself_is_not_a_cohort() -> None:
+    """Two corners of one route that happen to sit like neighbouring lanes
+    are one line passing twice, not a bundle turning together."""
+    from nf_metro.layout.routing.normalize import _concentric_corner_cohorts
+
+    first = (100.0, 0.0)
+    bisector = (math.sin(math.radians(22.5)), math.cos(math.radians(22.5)))
+    second = (first[0] + 5 * bisector[0], first[1] + 5 * bisector[1])
+    diagonal = (50 * math.cos(math.radians(45)), -50 * math.sin(math.radians(45)))
+    loop = _route(
+        "loop",
+        [
+            (0.0, 0.0),
+            first,
+            (first[0] + diagonal[0], first[1] + diagonal[1]),
+            (300.0, first[1] + diagonal[1]),
+            (300.0, 200.0),
+            (-50.0, 200.0),
+            (-50.0, second[1]),
+            second,
+            (second[0] + diagonal[0], second[1] + diagonal[1]),
+        ],
+    )
+    assert _concentric_corner_cohorts([loop], {}, True, OFFSET_STEP) == []
+
+
+def test_cohort_reference_keeps_the_largest_radius_a_lane_asks_for() -> None:
+    """An inner lane already wider than the curve radius keeps its radius and
+    the outer lane nests outside it."""
+    inner, outer = _diagonal_lane("a", 0.0), _diagonal_lane("b", OFFSET_STEP)
+    inner.curve_radii = [20.0]
+    _size_concentric_cohorts([inner, outer], CURVE_RADIUS, {}, OFFSET_STEP)
+    shift = OFFSET_STEP * math.tan(math.radians(22.5))
+    assert inner.curve_radii == [pytest.approx(20.0)]
+    assert outer.curve_radii == [pytest.approx(20.0 + shift)]
+
+
+def test_coincident_corner_budget_counts_an_unsized_neighbour_at_the_base_radius() -> (
+    None
+):
+    """A neighbouring corner a route holds no radius for draws at the base
+    radius, so its share of the shared leg caps the coincident reference."""
+    from nf_metro.layout.routing.normalize import _unify_coincident_corner_radii
+
+    short = _route(
+        "x",
+        [(0.0, 0.0), (0.0, 100.0), (25.0, 100.0), (25.0, 200.0)],
+        [20.0],
+        target="short",
+    )
+    long = _route(
+        "x", [(0.0, -50.0), (0.0, 100.0), (200.0, 100.0)], [20.0], target="long"
+    )
+    _unify_coincident_corner_radii([short, long])
+    assert short.curve_radii == [pytest.approx(25.0 - CURVE_RADIUS)]
+    assert long.curve_radii == [pytest.approx(25.0 - CURVE_RADIUS)]

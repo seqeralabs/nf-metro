@@ -33,6 +33,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check
 
 import nf_metro.layout.routing.convergences as convergences
 import nf_metro.layout.routing.core as routing_core
@@ -54,7 +55,7 @@ from nf_metro.layout.routing.invariants import (
     _routes_crossings,
     check_no_fused_cotravelling_lines,
 )
-from nf_metro.parser.mermaid import parse_metro_mermaid
+from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import Edge, MetroGraph
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -81,10 +82,9 @@ REPORTED = {
 }
 
 FUSED_WITHOUT_THE_PASS = {
-    CURVE_REPROS / "rl_return_row_convergence.mmd": frozenset(
-        {("bam", "other", "Y"), ("bam", "snvvcf", "Y")}
+    EXAMPLE_TOPOLOGIES / "reversed_section_junction_reseat.mmd": frozenset(
+        {("a", "b", "Y")}
     ),
-    REGRESSIONS / "entry_trunk_row_bow.mmd": frozenset({("l1", "l2", "Y")}),
 }
 
 # Pairs whose owner seats them on the pitch outright, so the separation stages
@@ -92,10 +92,14 @@ FUSED_WITHOUT_THE_PASS = {
 # a pair that stops being correct by construction and starts depending on the
 # repair again is a regression, and only a positive lock catches it.
 SEATED_WITHOUT_THE_PASS = {
+    CURVE_REPROS / "rl_return_row_convergence.mmd": frozenset(
+        {("bam", "other", "Y"), ("bam", "snvvcf", "Y")}
+    ),
     EXAMPLE_TOPOLOGIES / "packed_multiline_serpentine_grid.mmd": frozenset(
         {("l1", "l2", "X")}
     ),
     THROUGH_SECTION / "riboseq_packed_lr.mmd": frozenset({("riboseq", "rnaseq", "X")}),
+    REGRESSIONS / "entry_trunk_row_bow.mmd": frozenset({("l1", "l2", "Y")}),
 }
 
 
@@ -115,6 +119,33 @@ def _corpus() -> list[Path]:
 
 _CORPUS = _corpus()
 
+
+def _corpus_id(path: Path) -> str:
+    return path.relative_to(REPO_ROOT).as_posix()
+
+
+# Per-map minimum peel-off bundle counts, summing past the corpus-wide floor of
+# 20.  A pinned map that measures fewer has lost the geometry the sweep checks.
+PEELOFF_BUNDLE_FLOORS: dict[str, int] = {
+    "examples/genomic_pipeline.mmd": 3,
+    "examples/longread_variant_calling.mmd": 2,
+    "examples/topologies/packed_cell_right_exit_left_entry_wrap.mmd": 3,
+    "examples/topologies/serpentine_grid_tall_bundle.mmd": 2,
+    "tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd": 3,
+    "tests/fixtures/planned_compatibility_channel_collision.mmd": 2,
+    "tests/fixtures/regressions/approach_order_multi_line_feeder.mmd": 2,
+    "tests/fixtures/regressions/cohort_pinned_member_past_fixed_lane.mmd": 2,
+    "tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd": 2,
+    "tests/fixtures/regressions/departure_order_shared_run_no_record.mmd": 2,
+    "tests/fixtures/regressions/stacked_collector_fanin.mmd": 3,
+    "tests/fixtures/target_entry_runway_bypass.mmd": 2,
+    "tests/fixtures/tb_exit_terminal_on_carrier.mmd": 2,
+}
+
+# Maps whose render scores trunk lane candidates, so the analytic comparison
+# is not vacuous.
+CANDIDATE_SCORING_MAPS = frozenset({"tests/fixtures/hash_seed_determinism/seed_41.mmd"})
+
 _ExemptPair = tuple[str, str, str, str, float, float]
 
 # The live checker has no semantic exemptions. The empty ledger makes any silent
@@ -123,7 +154,7 @@ EXEMPT_FUSED_PAIRS: frozenset[_ExemptPair] = frozenset()
 
 
 def _route(path: Path):
-    graph = parse_metro_mermaid(path.read_text())
+    graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
@@ -157,7 +188,7 @@ def _settled(path: Path, monkeypatch: pytest.MonkeyPatch):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        build_observed_render_plan(graph, resolve_theme(None, graph))
+        build_observed_render_plan(graph, resolve_theme(graph))
     assert final, "the render chokepoint never ran the check"
     return final[0]
 
@@ -288,7 +319,7 @@ def _unreported_fused_pairs(path: Path) -> set[tuple[str, str, str, float, float
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-            build_observed_render_plan(graph, resolve_theme(None, graph))
+            build_observed_render_plan(graph, resolve_theme(graph))
     except Exception:  # noqa: BLE001 - the check ran before any abort
         pass
     finally:
@@ -296,9 +327,7 @@ def _unreported_fused_pairs(path: Path) -> set[tuple[str, str, str, float, float
     return found
 
 
-@pytest.mark.parametrize(
-    "path", _CORPUS, ids=[str(p.relative_to(REPO_ROOT)) for p in _CORPUS]
-)
+@corpus_check(_CORPUS)
 def test_the_fused_pairs_the_checker_exempts_are_the_recorded_ones(path: Path) -> None:
     """The population the plan-owned exemption hides does not grow unnoticed.
 
@@ -326,16 +355,25 @@ def test_every_recorded_exempt_pair_names_a_corpus_fixture() -> None:
     assert named <= corpus, named - corpus
 
 
-def test_seed_41_plan_owned_trunks_keep_the_nesting_step() -> None:
-    """Global convergence settlement separates independently planned trunks."""
-    path = REPO_ROOT / "tests" / "fixtures" / "hash_seed_determinism" / "seed_41.mmd"
-    graph = parse_metro_mermaid(path.read_text())
+def test_independently_planned_trunks_keep_the_nesting_step() -> None:
+    """Global convergence settlement separates independently planned trunks:
+    ``report`` and ``sheets`` each converge under a plan of their own and run
+    together on both axes."""
+    path = REPO_ROOT / "examples" / "topologies" / "exit_run_three_drop_columns.mmd"
+    graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     observed = observe_route_edges(graph, station_offsets=offsets)
+    plans = {
+        route.line_id: route.convergence_plan_id
+        for route in observed.routes
+        if route.line_id in ("report", "sheets") and route.convergence_plan_id
+    }
     separations = _pair_separations(observed.routes, offsets)
 
-    assert separations[("l0", "l2", "Y")] >= graph_offset_step(graph)
+    assert plans["report"] != plans["sheets"]
+    for axis in ("X", "Y"):
+        assert separations[("report", "sheets", axis)] >= graph_offset_step(graph)
 
 
 def test_seed_15_preserves_its_stable_render_exception() -> None:
@@ -345,13 +383,21 @@ def test_seed_15_preserves_its_stable_render_exception() -> None:
     path = FROZEN_FUZZ / "seed_15.mmd"
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
 
-    with pytest.raises(invariants.CurveInvariantError, match="bundle order"):
-        build_observed_render_plan(graph, resolve_theme(None, graph))
+    # seed_15's render aborts on two lines sharing one channel.
+    with pytest.raises(invariants.CurveInvariantError, match="collinear overlay"):
+        build_observed_render_plan(graph, resolve_theme(graph))
 
 
+# seed_41 aborts in its convergence plan; test_hash_seed_determinism.py pins
+# that abort with its defect classes. seed_15 routes, and its render aborts
+# later in the curve guard, pinned above.
 @pytest.mark.parametrize(
     "path",
-    tuple(sorted(FROZEN_FUZZ.glob("seed_*.mmd"))),
+    tuple(
+        path
+        for path in sorted(FROZEN_FUZZ.glob("seed_*.mmd"))
+        if path.name != "seed_41.mmd"
+    ),
     ids=lambda path: path.stem,
 )
 def test_stable_generated_inputs_have_no_plan_owned_fused_pair(path: Path) -> None:
@@ -365,25 +411,10 @@ def test_stable_generated_inputs_have_no_plan_owned_fused_pair(path: Path) -> No
     )
 
 
-def test_novel_plan_owned_corridor_is_settled_before_freeze(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The gallery reproducer needs pre-freeze planning to remain renderable."""
+def test_novel_plan_owned_corridor_is_settled_before_freeze() -> None:
+    """The gallery reproducer's distinct co-travelling trunks are settled one
+    lane step apart before the freeze, so none is drawn fused."""
     path = EXAMPLE_TOPOLOGIES / "plan_owned_distinct_lane_separation.mmd"
-    monkeypatch.setattr(
-        convergences,
-        "_separate_distinct_cotravelling_trunks",
-        lambda plans, graph, member_runs: plans,
-    )
-    graph, routes, offsets = _route(path)
-    violations = check_no_fused_cotravelling_lines(graph, routes, offsets)
-    assert any(
-        {item.first_line, item.second_line} == {"primary", "secondary"}
-        and item.separation == pytest.approx(0.0)
-        for item in violations
-    )
-
-    monkeypatch.undo()
     graph, routes, offsets = _route(path)
     assert not check_no_fused_cotravelling_lines(graph, routes, offsets)
     assert _pair_separations(routes, offsets)[("primary", "secondary", "Y")] == (
@@ -396,13 +427,13 @@ def test_novel_plan_owned_corridor_is_settled_before_freeze(
     (
         (
             EXAMPLE_TOPOLOGIES / "plan_owned_distinct_lane_separation.mmd",
-            "__junction_8",
-            ("secondary_near__exit_left_1", "secondary_far__exit_left_2"),
+            "__junction_primary_far__exit_left",
+            ("secondary_near__exit_left", "secondary_far__exit_left"),
         ),
         (
             REGRESSIONS / "plan_owned_distinct_lane_separation_reordered.mmd",
-            "__junction_9",
-            ("secondary_near__exit_left_0", "secondary_far__exit_left_1"),
+            "__junction_primary_far__exit_left",
+            ("secondary_near__exit_left", "secondary_far__exit_left"),
         ),
     ),
     ids=("authored-order", "reordered-edges"),
@@ -418,7 +449,11 @@ def test_plan_owned_distinct_lanes_minimize_crossings_independent_of_edge_order(
         for route in routes
         if route.line_id == "primary"
         and route.edge.source == primary_source
-        and route.edge.target in {"__merge_2", "__merge_3"}
+        and route.edge.target
+        in {
+            "__merge_target_primary__entry_right__primary",
+            "__merge_target_primary_far__entry_right__primary",
+        }
     )
     secondary_routes = tuple(
         route
@@ -437,8 +472,9 @@ def test_plan_owned_distinct_lanes_minimize_crossings_independent_of_edge_order(
             assert not tuple(_routes_crossings(primary_points, secondary_points))
 
 
+@pytest.mark.parametrize("path", _CORPUS, ids=_corpus_id)
 def test_analytic_candidate_segments_match_the_plan_mover(
-    monkeypatch: pytest.MonkeyPatch,
+    path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Analytic scoring prices exactly the geometry the selected move emits."""
     from nf_metro.api import prepare_graph, resolve_theme
@@ -446,8 +482,7 @@ def test_analytic_candidate_segments_match_the_plan_mover(
 
     real = convergences._crossing_minimal_lane
     checked = 0
-    mismatches: list[tuple[Path, float]] = []
-    current_path: Path | None = None
+    mismatches: list[float] = []
 
     def checking_lane(plan, run, neighbours, clearance):
         nonlocal checked
@@ -461,22 +496,20 @@ def test_analytic_candidate_segments_match_the_plan_mover(
                 convergences._move_trunk_axis(plan, candidate)
             )
             if analytic != moved:
-                assert current_path is not None
-                mismatches.append((current_path, candidate))
+                mismatches.append(candidate)
         return real(plan, run, neighbours, clearance)
 
     monkeypatch.setattr(convergences, "_crossing_minimal_lane", checking_lane)
-    for path in _CORPUS:
-        current_path = path
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-                build_observed_render_plan(graph, resolve_theme(None, graph))
-        except Exception:  # noqa: BLE001 - invalid fixtures may abort after scoring
-            pass
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+            build_observed_render_plan(graph, resolve_theme(graph))
+    except Exception:  # noqa: BLE001 - invalid fixtures may abort after scoring
+        pass
 
-    assert checked > 0
+    if _corpus_id(path) in CANDIDATE_SCORING_MAPS:
+        assert checked > 0, "the map no longer scores any trunk lane candidate"
     assert not mismatches
 
 
@@ -598,7 +631,7 @@ def test_inter_row_corridor_seats_its_shared_destination_pair_together(
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
         graph.strict = True
-        build_observed_render_plan(graph, resolve_theme(None, graph))
+        build_observed_render_plan(graph, resolve_theme(graph))
 
     graph, routes, offsets, _violations = _settled(path, monkeypatch)
     step = graph_offset_step(graph)
@@ -654,8 +687,9 @@ def _junction_traverse_band(
 def test_same_line_riboseq_junction_traverses_draw_as_one_stroke() -> None:
     """Two same-line branches leaving one junction share their corridor as one stroke.
 
-    On the riboseq map ``riboseq`` leaves ``__junction_13`` on two inter-section
-    edges -- one convergence-plan-owned trunk to ``__merge_2`` and one fan-owned
+    On the riboseq map ``riboseq`` leaves ``__junction_alignment__exit_right``
+    on two inter-section edges -- one convergence-plan-owned trunk to
+    ``__merge_orf_calling__entry_left__riboseq`` and one fan-owned
     branch to ``psite_id``'s left entry.  Their vertical arms already drop the
     same column, but the horizontal corridor they turn onto settles on two bands
     a couple of pixels apart, so the shared run reads as one line smeared across
@@ -666,9 +700,14 @@ def test_same_line_riboseq_junction_traverses_draw_as_one_stroke() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph, routes, offsets = _route(path)
-    merge = _junction_traverse_band(routes, offsets, "__junction_13", "__merge_2")
+    merge = _junction_traverse_band(
+        routes,
+        offsets,
+        "__junction_alignment__exit_right",
+        "__merge_orf_calling__entry_left__riboseq",
+    )
     psite = _junction_traverse_band(
-        routes, offsets, "__junction_13", "psite_id__entry_left_9"
+        routes, offsets, "__junction_alignment__exit_right", "psite_id__entry_left"
     )
     assert merge is not None, "merge trunk leg not found"
     assert psite is not None, "psite branch leg not found"
@@ -686,11 +725,8 @@ def test_riboseq_corridor_bundle_holds_a_uniform_nesting_pitch() -> None:
     """The three distinct lines sharing the inter-row corridor nest at one pitch.
 
     ``annotation``, ``riboseq`` and ``rnaseq`` co-travel the corridor back toward
-    the ``te``/``reporting`` columns.  The separation cascade clears their
-    fusions but can strand the outermost movable line a full step wide when the
-    obstacle it stepped clear of then relocates past the pinned trunk, leaving a
-    4px/6px stack that reads as a bundle with one widened gap.  A bundle must
-    read at one pitch, so both adjacent gaps hold exactly one ``OFFSET_STEP``.
+    the ``te``/``reporting`` columns.  A bundle must read at one pitch, whichever
+    order it holds: both adjacent gaps hold exactly one ``OFFSET_STEP``.
     """
     path = CURVE_REPROS / "riboseq_inter_row_corridor.mmd"
     with warnings.catch_warnings():
@@ -698,12 +734,17 @@ def test_riboseq_corridor_bundle_holds_a_uniform_nesting_pitch() -> None:
         graph, routes, offsets = _route(path)
     step = graph_offset_step(graph)
     separations = _pair_separations(routes, offsets)
-    for pair in (("annotation", "riboseq", "Y"), ("riboseq", "rnaseq", "Y")):
+    pairs = [
+        ("annotation", "riboseq", "Y"),
+        ("annotation", "rnaseq", "Y"),
+        ("riboseq", "rnaseq", "Y"),
+    ]
+    for pair in pairs:
         assert pair in separations, f"{pair} no longer shares the corridor"
-        assert separations[pair] == pytest.approx(step), (
-            f"{pair[0]}/{pair[1]} nest {separations[pair]:.1f}px apart, not one "
-            f"{step:.1f}px step -- the corridor bundle carries a widened gap"
-        )
+    gaps = sorted(separations[pair] for pair in pairs)
+    assert gaps == pytest.approx([step, step, 2 * step]), (
+        f"corridor bundle gaps {gaps}, not one {step:.1f}px pitch"
+    )
 
 
 def _peeloff_riser_xs(
@@ -740,7 +781,7 @@ def test_inter_row_corridor_descends_into_its_port_on_the_nesting_pitch(
     """
     path = CURVE_REPROS / "inter_row_corridor_overflow.mmd"
     graph, routes, offsets, _violations = _settled(path, monkeypatch)
-    risers = _peeloff_riser_xs(routes, offsets, "calling__entry_left_8")
+    risers = _peeloff_riser_xs(routes, offsets, "calling__entry_left")
 
     assert set(risers) == {"la", "lc"}, risers
     assert abs(risers["la"] - risers["lc"]) == pytest.approx(graph_offset_step(graph))
@@ -768,8 +809,9 @@ def _overwide_peeloff_bands(
     return measured, wide
 
 
+@pytest.mark.parametrize("path", _CORPUS, ids=_corpus_id)
 def test_peeloff_risers_descend_on_the_nesting_pitch(
-    monkeypatch: pytest.MonkeyPatch,
+    path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No corpus fixture descends a peel-off bundle wider than its own line count.
 
@@ -781,30 +823,36 @@ def test_peeloff_risers_descend_on_the_nesting_pitch(
     Inputs the engine rejects outright are skipped: they never reach a settled
     geometry to measure, and their rejection is pinned elsewhere.
     """
-    wide: dict[str, list[tuple[str, float, int]]] = {}
-    measured = 0
-    for path in _CORPUS:
-        try:
-            seen, found = _overwide_peeloff_bands(path, monkeypatch)
-        except Exception:  # noqa: BLE001 - deliberately defective fixtures abort
-            continue
-        measured += seen
-        if found:
-            wide[str(path.relative_to(REPO_ROOT))] = found
-    assert measured >= 20, (
-        f"only {measured} peel-off bundles measured across the corpus: the sweep "
-        "has stopped seeing the geometry it exists to check, so its silence is "
-        "not evidence. The floor is deliberately far below the count the corpus "
-        "yields, to catch that collapse without pinning an exact tally"
-    )
-    assert not wide, (
-        "peel-off risers descend wider than their own bundle: "
-        + "; ".join(
-            f"{rel} {port_id} spans {span:.1f}px on {count} lines"
-            for rel, found in sorted(wide.items())
-            for port_id, span, count in found
+    floor = PEELOFF_BUNDLE_FLOORS.get(_corpus_id(path))
+    try:
+        measured, wide = _overwide_peeloff_bands(path, monkeypatch)
+    except Exception:  # noqa: BLE001 - deliberately defective fixtures abort
+        if floor is not None:
+            raise
+        pytest.skip("the engine rejects this input before settling it")
+    if floor is not None:
+        assert measured >= floor, (
+            f"only {measured} peel-off bundles measured, below the {floor} this "
+            "map is pinned to carry: the sweep has stopped seeing the geometry it "
+            "exists to check, so its silence is not evidence"
+        )
+    assert not wide, "peel-off risers descend wider than their own bundle: " + (
+        "; ".join(
+            f"{port_id} spans {span:.1f}px on {count} lines"
+            for port_id, span, count in wide
         )
     )
+
+
+def test_the_pinned_corpus_maps_exist_and_reach_the_peeloff_floor() -> None:
+    """The pinned maps add up to a corpus that measures at least 20 bundles.
+
+    The floor is deliberately far below the count the corpus yields, to catch
+    a sweep that stops seeing peel-off geometry without pinning an exact tally.
+    """
+    assert sum(PEELOFF_BUNDLE_FLOORS.values()) >= 20
+    assert set(PEELOFF_BUNDLE_FLOORS) <= {_corpus_id(path) for path in _CORPUS}
+    assert CANDIDATE_SCORING_MAPS <= {_corpus_id(path) for path in _CORPUS}
 
 
 @pytest.mark.parametrize("path", SEATED_WITHOUT_THE_PASS, ids=lambda p: p.stem)

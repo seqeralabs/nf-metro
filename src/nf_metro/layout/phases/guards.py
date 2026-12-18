@@ -29,20 +29,14 @@ from nf_metro.layout.constants import (
     COMPONENT_BAND_OVERLAP_TOLERANCE,
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
-    CURVE_RADIUS,
     EDGE_TO_BUNDLE_CLEARANCE,
     FLOW_ALIGNED_PORT_ADVICE,
     GUARD_TOLERANCE,
-    INTER_ROW_EDGE_CLEARANCE,
     OFFSET_STEP,
-    PERP_PORT_EDGE_CLEARANCE,
-    ROW_BAND_SLACK,
     SAME_COORD_TOLERANCE,
     SAME_Y_TOLERANCE,
     SECTION_HEADER_PROTRUSION,
     SECTION_Y_GAP,
-    SECTION_Y_PADDING,
-    TITLE_BAND_OVERLAP_FLOOR,
     X_SPACING,
     graph_offset_step,
 )
@@ -56,15 +50,31 @@ from nf_metro.layout.geometry import (
     iter_stations_outside_bbox,
     lanes_run_along_x,
     lanes_run_along_y,
+    perpendicular_port_sides,
     section_lane_sign,
     segment_intersects_bbox,
 )
-from nf_metro.layout.pass_metrics import icon_half_height_approx, station_radius_approx
-from nf_metro.layout.phase_state import GuardSpec
+from nf_metro.layout.lane_plan import (
+    LANE_PLAN_STAGE,
+    fan_seam_lane,
+    recorded_lane_plan,
+)
+from nf_metro.layout.pass_metrics import (
+    active_curve_radius,
+    active_metrics,
+    icon_half_height_approx,
+    inter_row_edge_clearance,
+    perp_port_edge_clearance,
+    row_band_slack,
+    station_radius_approx,
+)
+from nf_metro.layout.phase_state import GuardSpec, call_guard
 from nf_metro.layout.phases._common import (
     _bbox_cols_overlap,
     _canvas_width,
     _column_contiguous_row_groups,
+    _exit_perp_to_flow,
+    _perp_fed_entry_consumer_y,
     _restoring_layout_geometry,
     _route_crosses_section_boundary,
     _section_bundle_lines,
@@ -94,13 +104,13 @@ from nf_metro.layout.phases._common import (
 from nf_metro.layout.phases.bbox import (
     COLUMN_ANCHOR_SIGNS,
     _column_neighbour_anchor_limit,
-    _min_drawn_section_bbox_top,
     _predict_section_content_bottom,
     _section_band_is_empty,
     _section_content_hug_top,
     _section_fit_top,
     _shared_anchor_runway_runs,
 )
+from nf_metro.layout.phases.junctions import derived_junction_positions
 from nf_metro.layout.phases.off_track import (
     _dead_end_producer_anchor,
     _is_single_trunk_section,
@@ -114,7 +124,10 @@ from nf_metro.layout.phases.spacing import (
     _placed_name_label_station_ids,
     _residual_label_overlaps,
 )
+from nf_metro.layout.port_order_plan import ApproachKind, approach_source
+from nf_metro.layout.title_band import title_band_floors
 from nf_metro.parser.model import (
+    FLOW_DIRECTIONS,
     LineSpread,
     MetroGraph,
     PermissiveGuardWarning,
@@ -283,12 +296,13 @@ def _guard_stations_in_sections(graph: MetroGraph, phase: str) -> None:
     height, more under an active ``font_scale``) spill above the bbox top
     while still being technically "in" the section.
 
-    A Stage 4.10 on-track fan-lift can raise a station above its section's
-    bbox top, reconciled only by a later stage and not guaranteed to be
-    enclosed on a superseded intermediate ``_layout_once`` pass.  Deferring
-    the raise while ``_defer_final_guards`` is set (as the sibling
-    settled-geometry guards do) reports only a spill that survives to the
-    ``after final`` checkpoint.
+    A station can sit outside its box on a superseded intermediate
+    ``_layout_once`` pass and be enclosed by a later stage: a Stage 5.2/5.3
+    off-track lift that Stage 5.3 or 6.15a encloses, a Stage 6.12 bypass
+    helper on a pass the settle supersedes, or a Stage 6.4 snap of a drafted
+    off-lane approach.  Deferring the raise while ``_defer_final_guards`` is
+    set (as the sibling settled-geometry guards do) reports only a spill that
+    survives to the ``after final`` checkpoint.
     """
     tol = GUARD_TOLERANCE
     for sid, st, sec in iter_bbox_checkable_stations(graph):
@@ -319,19 +333,6 @@ def _guard_stations_in_sections(graph: MetroGraph, phase: str) -> None:
             )
 
 
-# Sides that lie along a section's internal flow axis: an LR/RL section
-# flows horizontally, so its flow-aligned ports are on the left/right; a
-# TB/BT section flows vertically, so its flow-aligned ports are on the
-# top/bottom.  A section with at least one flow-aligned port has an edge
-# to anchor the start (or end) of its run to the bbox boundary.
-_FLOW_ALIGNED_SIDES = {
-    "LR": {PortSide.LEFT, PortSide.RIGHT},
-    "RL": {PortSide.LEFT, PortSide.RIGHT},
-    "TB": {PortSide.TOP, PortSide.BOTTOM},
-    "BT": {PortSide.TOP, PortSide.BOTTOM},
-}
-
-
 def _section_lacks_flow_aligned_port(graph: MetroGraph, section: Section) -> bool:
     """True when *section* has ports but none on its flow axis.
 
@@ -343,11 +344,11 @@ def _section_lacks_flow_aligned_port(graph: MetroGraph, section: Section) -> boo
     bbox-containment guard reaches for when one nonetheless spills, because
     that combination is where the run has nothing anchoring it.
     """
-    flow_sides = _FLOW_ALIGNED_SIDES.get(section.direction)
-    if flow_sides is None:
+    if section.direction not in FLOW_DIRECTIONS:
         return False
+    perpendicular = perpendicular_port_sides(section.direction)
     sides = [graph.ports[pid].side for pid in section.port_ids if pid in graph.ports]
-    return bool(sides) and not any(s in flow_sides for s in sides)
+    return bool(sides) and all(s in perpendicular for s in sides)
 
 
 def _guard_stations_within_bbox(graph: MetroGraph, phase: str) -> None:
@@ -632,7 +633,7 @@ def _guard_ports_clear_unanchored_box_edges(
     as one stroke; it also blocks the section header's above-left position, so
     the placement chain falls through to ``nudge`` and the number badge slides
     away from the corner it labels.  The free axis therefore owes
-    ``PERP_PORT_EDGE_CLEARANCE``.
+    ``perp_port_edge_clearance()``.
 
     Measured from the port's outermost *drawn* lane rather than from the port
     station: the bundle crossing a port is staggered off it along exactly this
@@ -658,7 +659,7 @@ def _guard_ports_clear_unanchored_box_edges(
         else:
             coord, box_low, box_high = st.x, sec.bbox_x, sec.bbox_x + sec.bbox_w
         clearance = min(coord - low_reach - box_low, box_high - coord - high_reach)
-        if clearance < PERP_PORT_EDGE_CLEARANCE - SAME_COORD_TOLERANCE:
+        if clearance < perp_port_edge_clearance() - SAME_COORD_TOLERANCE:
             bundle = (
                 ""
                 if not (low_reach or high_reach)
@@ -670,7 +671,7 @@ def _guard_ports_clear_unanchored_box_edges(
                 f"{axis}-clearance to the nearest unanchored edge of section "
                 f"{st.section_id!r} bbox ({sec.bbox_x:.1f}, {sec.bbox_y:.1f}, "
                 f"w={sec.bbox_w:.1f}, h={sec.bbox_h:.1f}); expected >= "
-                f"{PERP_PORT_EDGE_CLEARANCE:.1f}"
+                f"{perp_port_edge_clearance():.1f}"
             )
 
 
@@ -734,7 +735,7 @@ def _tb_top_entry_drop_overshoot(
         if not any(abs(first.x - px) <= tol for px in port_xs):
             continue
         gap = first.y - sec.bbox_y
-        if gap > SECTION_Y_PADDING + tol:
+        if gap > active_metrics().section_y_padding + tol:
             offenders.append((sid, gap))
     return offenders
 
@@ -748,7 +749,7 @@ def _guard_tb_top_entry_drop_hugs_top(graph: MetroGraph, phase: str) -> None:
         raise PhaseInvariantError(
             f"{phase}: section {sid!r} first station sits {gap:.1f}px below "
             f"its box top despite a clean vertical TOP-entry drop "
-            f"(expected <= {SECTION_Y_PADDING:.1f})"
+            f"(expected <= {active_metrics().section_y_padding:.1f})"
         )
 
 
@@ -797,7 +798,7 @@ def _column_run_anchor_shortfalls(graph: MetroGraph) -> Iterator[_ShortAnchorEdg
     Within a contiguous run of rows in one grid column whose members' content
     nearest an X edge stands at one X (:func:`...bbox._shared_anchor_runway_runs`)
     that edge is common, so a box short of it is a member the seating or the
-    Stage 3.6 levelling left behind.  A neighbour whose own row band the reach
+    Stage 6.12b levelling left behind.  A neighbour whose own row band the reach
     would eat into is the one legitimate shortfall
     (:func:`...bbox._column_neighbour_anchor_limit`) and is not yielded.
     """
@@ -871,7 +872,7 @@ def _guard_symmetric_diamond_branches_half_pitch(graph: MetroGraph, phase: str) 
     """Final: in ``diamond_style='symmetric'`` a clean 2-way diamond straddles
     its trunk symmetrically at half pitch, so its bubble is one grid unit tall.
 
-    Stage 6.17 compacts each symmetric fork-join diamond onto
+    The Stage 4.8 close compacts each symmetric fork-join diamond onto
     ``trunk_y +/- 0.5 * pitch``.  Two failure modes this catches:
 
     - asymmetry: the two branches sit at unequal distances from the trunk
@@ -1189,9 +1190,10 @@ def _guard_fold_relocated_flow_ports_face_connections(
             consumer_cols[src_id].add(graph.sections[tgt_id].grid_col)
             producer_cols[tgt_id].add(graph.sections[src_id].grid_col)
 
-    for sec_id in graph._fold_compressed_sections:
-        section = graph.sections.get(sec_id)
-        if section is None or section.direction not in ("LR", "RL"):
+    for sec_id, section in graph.sections.items():
+        if sec_id not in graph._fold_compressed_sections:
+            continue
+        if section.direction not in ("LR", "RL"):
             continue
         col = section.grid_col
         for ports, cols, is_entry in (
@@ -1354,31 +1356,6 @@ def _guard_flow_exit_anchored_to_carrier(graph: MetroGraph, phase: str) -> None:
     )
 
 
-def _guard_partial_trunk_descent_seated(graph: MetroGraph, phase: str) -> None:
-    """A recorded partial-trunk descent seats its handover port below the carrier.
-
-    Stage 4.8 seats a partial row-mate ``descent`` below its carrier and records
-    the two endpoint ports; Stage 6.4 re-seats it from the carrier's post-snap Y.
-    The handover port must then sit exactly ``descent`` below the carrier port --
-    a double-applied restore lands it ``2 * descent`` below and jogs the
-    connector it exists to flatten.
-    """
-    for sec_id, record in graph._partial_trunk_descents.items():
-        partial_st = graph.stations.get(record.partial_port)
-        carrier_st = graph.stations.get(record.carrier_port)
-        if partial_st is None or carrier_st is None:
-            continue
-        expected = carrier_st.y + record.descent
-        if abs(partial_st.y - expected) > SAME_COORD_TOLERANCE:
-            raise PhaseInvariantError(
-                f"{phase}: partial section {sec_id!r} handover port "
-                f"{record.partial_port!r} at y={partial_st.y:.1f} must sit "
-                f"descent={record.descent:.1f} below carrier port "
-                f"{record.carrier_port!r} at y={carrier_st.y:.1f} "
-                f"(expected y={expected:.1f}); the handover connector will jog"
-            )
-
-
 def _guard_wrap_exit_anchored_to_carrier(graph: MetroGraph, phase: str) -> None:
     """A wrapping flow-aligned exit anchoring to a shared carrier row sits on it.
 
@@ -1470,18 +1447,6 @@ def _guard_stacked_rows_fill_rowspan_band(graph: MetroGraph, phase: str) -> None
             )
 
 
-def _exit_perp_to_flow(src_port: Port, src_section: Section) -> bool:
-    """Whether an exit port sits on a side perpendicular to its section's flow.
-
-    The complement of :data:`_FLOW_ALIGNED_SIDES`: a perpendicular exit lies on
-    a boundary edge rather than on a trunk (a TB section's exit dips below its
-    last station), so its Y is a structural boundary, not a row that aligns
-    with the downstream consumer.
-    """
-    flow_sides = _FLOW_ALIGNED_SIDES.get(src_section.direction)
-    return flow_sides is not None and src_port.side not in flow_sides
-
-
 def _exit_off_consumer_trunk(src_port: Port, src_section: Section) -> bool:
     """Whether a side (LEFT/RIGHT) entry fed by this exit must anchor to its
     consumer rather than the source.
@@ -1499,52 +1464,6 @@ def _exit_off_consumer_trunk(src_port: Port, src_section: Section) -> bool:
     return _exit_perp_to_flow(src_port, src_section) or lanes_run_along_x(
         src_section.direction
     )
-
-
-def _perp_fed_entry_consumer_y(
-    graph: MetroGraph, port_id: str, port: Port
-) -> float | None:
-    """Consumer Y a LEFT/RIGHT entry fed by a perpendicular exit must anchor to.
-
-    Returns the Y of the single internal consumer station when *port* is a
-    LEFT/RIGHT entry whose sole feed is a same-row exit port sitting
-    perpendicular to its section's flow, and whose consumers share one Y.
-    Anchoring the entry there keeps the inter-section climb a riser in the
-    column gap with a horizontal turn-in, rather than a diagonal into the
-    first station (#908).  Returns ``None`` when the port is out of scope.
-
-    A vertical-flow (TB/BT) entry section is exempt: a LEFT/RIGHT entry is
-    perpendicular to its trunk, so it must sit a station gap above the trunk
-    head, not on the consumer's own row -- pinning it there leaves no drop room
-    and slants a multi-line bundle into the trunk.
-    """
-    if not port.is_entry or port.side not in (PortSide.LEFT, PortSide.RIGHT):
-        return None
-    entry_section = graph.sections.get(port.section_id)
-    if entry_section is None or lanes_run_along_x(entry_section.direction):
-        return None
-    fed_by_perp_exit = False
-    for edge in graph.edges_to(port_id):
-        src_port = graph.ports.get(edge.source)
-        if src_port is None or src_port.is_entry:
-            continue
-        src_section = graph.sections.get(src_port.section_id)
-        if src_section is None or src_section.grid_row != entry_section.grid_row:
-            continue
-        if _exit_perp_to_flow(src_port, src_section):
-            fed_by_perp_exit = True
-            break
-    if not fed_by_perp_exit:
-        return None
-    consumer_ys = {
-        round(st.y, 1)
-        for edge in graph.edges_from(port_id)
-        if not (st := graph.station_for_edge_target(edge)).is_port
-        and st.section_id == entry_section.id
-    }
-    if len(consumer_ys) != 1:
-        return None
-    return consumer_ys.pop()
 
 
 def _guard_perp_fed_entry_anchored_to_consumer(graph: MetroGraph, phase: str) -> None:
@@ -1587,12 +1506,21 @@ def _guard_corridor_fed_solo_rides_trunk(
     A section whose line forks internally checks only the entry port: its fan
     branches straddle the trunk and may each hold a lane aligning them with a
     downstream multi-line section, so they are not required to ride offset 0.
+
+    Where the lane plan fixes the line's lane by a fan seam (the lane that
+    lands it on a fan carrier's slot), the entry and consumer ride that lane
+    instead of offset 0.
     """
     if offsets is None:
         offsets = routing.compute_station_offsets(graph)
+    step = graph_offset_step(graph)
+
+    def planned(node: str, line_id: str) -> float:
+        return (fan_seam_lane(graph, node, line_id) or 0) * step
+
     for sec_id, pid, line_id in iter_corridor_fed_solo_entries(graph, SAME_Y_TOLERANCE):
         port_off = offsets.get((pid, line_id), 0.0)
-        if abs(port_off) > COORD_TOLERANCE:
+        if abs(port_off - planned(pid, line_id)) > COORD_TOLERANCE:
             raise PhaseInvariantError(
                 f"{phase}: section {sec_id!r} entry port {pid!r} sits at offset "
                 f"{port_off:.1f} for sole line {line_id!r}; a corridor-fed "
@@ -1605,7 +1533,7 @@ def _guard_corridor_fed_solo_rides_trunk(
             if st is None or st.is_port or line_id not in graph.station_lines(sid):
                 continue
             st_off = offsets.get((sid, line_id), 0.0)
-            if abs(st_off) > COORD_TOLERANCE:
+            if abs(st_off - planned(sid, line_id)) > COORD_TOLERANCE:
                 raise PhaseInvariantError(
                     f"{phase}: section {sec_id!r} station {sid!r} sits at offset "
                     f"{st_off:.1f} for sole line {line_id!r}; the lone consumer "
@@ -1742,7 +1670,8 @@ def _guard_tall_anchor_stack_well_formed(graph: MetroGraph, phase: str) -> None:
     if anchor is None or graph.section_dag is None:
         return
 
-    tail = _transitive_successors(anchor, graph.section_dag.successors)
+    successors = _transitive_successors(anchor, graph.section_dag.successors)
+    tail = [sid for sid in graph.sections if sid in successors]
 
     horizontal = {"LR", "RL"}
     non_horizontal = {
@@ -1981,6 +1910,51 @@ def _guard_rail_stations_seat_on_rails(graph: MetroGraph, phase: str) -> None:
                     )
 
 
+def _guard_rail_interior_as_laid(graph: MetroGraph, phase: str) -> None:
+    """Every per-section rail panel must stay as its rail owner laid it.
+
+    The rail owner lays the panel's stations, rails, rail spans and box size,
+    and seats its boundary ports; ``graph._rail_lay`` records each relative to
+    the box.  A later stage may translate the whole panel with its box but
+    never reshape it: the lane plan sealed at Stage 6.12 and the rail router
+    read that interior, so a moved rail station draws off its rails.  The
+    engine runs this live at the seal and at layout end, so a mover no stage
+    exempts fails closed on any input, and after every stage under validate
+    to name the stage that moved it.  It stays off the render chokepoint:
+    render-time label growth legitimately resizes a section box after layout.
+    """
+    if graph.line_spread is LineSpread.RAILS:
+        return
+    from nf_metro.layout.rail_mode import (
+        measure_rail_lay,
+        rail_lay_drift,
+        rail_section_members,
+    )
+
+    for sid, section in sorted(graph.sections.items()):
+        if not graph.is_rail_section(sid):
+            continue
+        laid = graph._rail_lay.get(sid)
+        if laid is None:
+            raise PhaseInvariantError(
+                f"{phase}: rail section {sid!r} carries no rail lay, so its "
+                f"interior is not the one the rail owner laid"
+            )
+        stations, ports = rail_section_members(graph, section)
+        now = measure_rail_lay(
+            section,
+            stations,
+            graph._rail_y.get(sid, {}),
+            {pid: ports[pid] for pid in laid.ports if pid in ports},
+        )
+        drift = rail_lay_drift(laid, now)
+        if drift:
+            raise PhaseInvariantError(
+                f"{phase}: rail section {sid!r} departs from its rail lay "
+                f"relative to its box: " + "; ".join(drift[:4])
+            )
+
+
 def _guard_terminus_icons_within_bbox(graph: MetroGraph, phase: str) -> None:
     """Final phase: TB/BT terminus file icons must fit inside the section bbox.
 
@@ -2132,7 +2106,7 @@ def _guard_sparse_loop_station_clears_column_neighbour(
     """A sparse single-line loop station clears its same-column neighbours by
     at least a row pitch.
 
-    ``_shift_sparse_loop_stations_to_clear_bundle`` (Stage 6.14) shifts a
+    ``_shift_sparse_loop_stations_to_clear_bundle`` (Stage 6.12) shifts a
     sparse loop station (one edge in, one edge out, both endpoints on the
     section trunk) one row off the trunk only to clear a busier same-row
     sibling whose inbound bundle crosses its column.  Fired without that
@@ -2224,9 +2198,9 @@ def _guard_off_track_consumer_on_trunk(graph: MetroGraph, phase: str) -> None:
         for off_id, anchor_id in _off_track_anchor_of(graph).items()
         if any(e.target == anchor_id for e in graph.edges_from(off_id))
     }
-    for cons_id in consumers:
-        cons = graph.stations.get(cons_id)
-        if cons is None or cons.is_port or cons_id in junction_ids:
+    for cons_id in [sid for sid in graph.stations if sid in consumers]:
+        cons = graph.stations[cons_id]
+        if cons.is_port or cons_id in junction_ids:
             continue
         succs = [
             tgt
@@ -2318,7 +2292,7 @@ def _guard_no_stacked_elbow_graze(
 
     When two different lines descend the same inter-section gap as risers
     that merely meet at one elbow band (their Y spans overlap by less than
-    ``MIN_CORRIDOR_Y_OVERLAP``, rather than running parallel), they are two
+    ``min_corridor_y_overlap()``, rather than running parallel), they are two
     separate corridors and must be distributed across the gap width.  Packed
     within ``BUNDLE_TO_BUNDLE_CLEARANCE`` of each other their opposing elbows
     overlap and the lines graze instead of reading as distinct streams.
@@ -2470,7 +2444,7 @@ def _guard_no_line_crosses_file_icon(
     different edge of that line is still raking the artefact.
     """
     from nf_metro.render.svg import _icon_obstacles_by_station
-    from nf_metro.themes import THEMES
+    from nf_metro.themes import resolve_theme
 
     if offsets is None:
         offsets = routing.compute_station_offsets(graph)
@@ -2480,7 +2454,7 @@ def _guard_no_line_crosses_file_icon(
         except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
             return
 
-    icon_boxes = _icon_obstacles_by_station(graph, THEMES["nfcore"], offsets)
+    icon_boxes = _icon_obstacles_by_station(graph, resolve_theme(graph), offsets)
     if not icon_boxes:
         return
     index = BBoxXIndex(list(icon_boxes.items()))
@@ -2684,7 +2658,7 @@ def iter_line_label_strikes(
         segment_strikes_label,
     )
     from nf_metro.render.svg import _compute_icon_obstacles
-    from nf_metro.themes import THEMES
+    from nf_metro.themes import resolve_theme
 
     if offsets is None:
         offsets = routing.compute_station_offsets(graph)
@@ -2698,7 +2672,9 @@ def iter_line_label_strikes(
         placements = place_labels(
             graph,
             station_offsets=offsets,
-            icon_obstacles=_compute_icon_obstacles(graph, THEMES["nfcore"], offsets),
+            icon_obstacles=_compute_icon_obstacles(
+                graph, resolve_theme(graph), offsets
+            ),
             routes=routes,
             label_angle=graph.label_angle or 0.0,
         )
@@ -2827,20 +2803,18 @@ def _guard_no_wrapped_label_trunk_strike(
 
     A label that wraps stacks its extra lines toward a neighbouring track, so a
     label a collision push-out drove toward that track can grow across a metro
-    line its station does not carry, drawing the name through the line.  The
-    render-time lift in ``place_labels`` pulls such a label back to its
-    un-pushed anchor; this asserts the settled render leaves none striking.
+    line its station does not carry, drawing the name through the line.  This
+    asserts the settled render leaves none striking.
 
     Narrower than :func:`_guard_no_line_strikes_label`: it covers only the
-    horizontal-trunk overrun the lift resolves, reported against the unlifted
-    geometry the render-time lift then clears.
+    horizontal-trunk overrun of a wrapped label.
     """
     from nf_metro.layout.labels import (
         find_wrapped_label_trunk_strikes,
         place_labels,
     )
     from nf_metro.render.svg import _compute_icon_obstacles
-    from nf_metro.themes import THEMES
+    from nf_metro.themes import resolve_theme
 
     if offsets is None:
         offsets = routing.compute_station_offsets(graph)
@@ -2854,7 +2828,9 @@ def _guard_no_wrapped_label_trunk_strike(
         placements = place_labels(
             graph,
             station_offsets=offsets,
-            icon_obstacles=_compute_icon_obstacles(graph, THEMES["nfcore"], offsets),
+            icon_obstacles=_compute_icon_obstacles(
+                graph, resolve_theme(graph), offsets
+            ),
             routes=routes,
             label_angle=graph.label_angle or 0.0,
         )
@@ -3073,7 +3049,7 @@ def _guard_inter_section_routes_in_row_band(
 ) -> None:
     """After routing: inter-section routes whose endpoints both sit in
     grid row R must keep all waypoint Ys within a one-row band centered
-    on R, plus ``ROW_BAND_SLACK`` for a clean below-row wrap channel
+    on R, plus ``row_band_slack()`` for a clean below-row wrap channel
     (bypass clearance + bundle nest + diagonal corner approach).
     """
     if offsets is None or routes is None:
@@ -3094,7 +3070,7 @@ def _guard_inter_section_routes_in_row_band(
         else:
             row_band[sec.grid_row] = (min(cur[0], top), max(cur[1], bot))
 
-    slack = ROW_BAND_SLACK
+    slack = row_band_slack()
     for r in routes:
         src = graph.stations.get(r.edge.source)
         tgt = graph.stations.get(r.edge.target)
@@ -3160,19 +3136,23 @@ def _guard_topmost_row_top_entry_hugs_section(
             continue
         if sec_a.grid_row_span != 1 or sec_b.grid_row_span != 1:
             continue
-        if routing_common.section_exists_above_row(graph, sec_b.grid_row):
+        if routing_common.section_lies_before(graph, "y", sec_b.grid_row):
             continue
         tgt_port = graph.ports.get(r.edge.target)
         if tgt_port is not None and tgt_port.side == PortSide.RIGHT:
             # An over-the-top loop into a RIGHT entry port must climb above the
-            # section's header badge to approach from the right; the row was
-            # pushed down (_reserve_over_top_headroom) to keep that climb below
-            # the title, so the hug limit does not apply.
+            # section's header badge to approach from the right; the canvas
+            # grows to fit that climb below the title (_canvas_placement), so
+            # the hug limit does not apply.
             continue
         band_top = routing_common.row_top_edge(
             graph, sec_b.grid_row, default=sec_b.bbox_y
         )
-        limit = band_top - (INTER_ROW_EDGE_CLEARANCE + CURVE_RADIUS) - GUARD_TOLERANCE
+        limit = (
+            band_top
+            - (inter_row_edge_clearance() + active_curve_radius())
+            - GUARD_TOLERANCE
+        )
         min_y = min(y for _x, y in r.points)
         if min_y < limit:
             raise PhaseInvariantError(
@@ -3187,26 +3167,23 @@ def _guard_topmost_row_top_entry_hugs_section(
 def _guard_title_band_clearance(
     graph: MetroGraph, phase: str, *, section_y_padding: float
 ) -> None:
-    """A titled map's topmost drawn section must not overlap the title band.
+    """No section may reach into the canvas-top title/logo band.
 
-    The title is drawn in the canvas-top padding at a fixed baseline; the
-    section header badge protrudes ``SECTION_HEADER_PROTRUSION`` above its box
-    top.  A drawn box top above ``TITLE_BAND_OVERLAP_FLOOR`` sits its badge
-    level with the title.  Untitled maps, and implicit holders (which draw no
-    badge), are exempt.
+    The title, and a logo not folded into the legend, are drawn in the
+    canvas-top padding.  A drawn section's header badge protrudes
+    ``SECTION_HEADER_PROTRUSION`` above its box top; an implicit holder's
+    content stays inside its box.  Each must sit at or below its floor from
+    :func:`~nf_metro.layout.title_band.title_band_floors`.  Maps that draw
+    neither title nor standalone logo are exempt.
     """
-    if not graph.title:
-        return
-    min_top = _min_drawn_section_bbox_top(graph)
-    if min_top is None:
-        return
-    limit = max(section_y_padding, TITLE_BAND_OVERLAP_FLOOR) - GUARD_TOLERANCE
-    if min_top < limit:
-        raise PhaseInvariantError(
-            f"{phase}: titled map's topmost section box top y={min_top:.1f} "
-            f"sits above the title-band floor {limit:.1f}; the header badge "
-            f"would rise level with the map title"
-        )
+    for top, floor in title_band_floors(graph):
+        limit = max(section_y_padding, floor) - GUARD_TOLERANCE
+        if top < limit:
+            raise PhaseInvariantError(
+                f"{phase}: topmost section box top y={top:.1f} sits above the "
+                f"title-band floor {limit:.1f}; it would reach into the "
+                f"canvas-top title/logo band"
+            )
 
 
 def _ensure_routes(
@@ -3421,7 +3398,7 @@ def _guard_fan_bundles_coincide_or_separate(
         offsets = routing.compute_station_offsets(graph)
     if routes is None:
         routes = routing.route_edges(graph, station_offsets=offsets)
-    fan_sources = {key[0] for key in routing_core.compute_junction_fan_info(graph)}
+    fan_sources = {key[0] for key in routing_context.compute_junction_fan_info(graph)}
     if not fan_sources:
         return
 
@@ -4023,7 +4000,7 @@ def _guard_no_artefactual_counter_flow(
             if not counter:
                 continue
             # (b) the with-flow gap above the target was clear for this X-span.
-            if routing_core._h_segment_crosses_other_section(
+            if routing_normalize._h_segment_crosses_other_section(
                 graph, x1, x2, gy, exclude
             ):
                 continue  # gap blocked -> dive was topologically necessary
@@ -4075,7 +4052,7 @@ def _guard_inter_row_run_clearance(
     routes: list[RoutedPath] | None = None,
 ) -> None:
     """After routing: a horizontal leg of an inter-*row* route must keep
-    ``INTER_ROW_EDGE_CLEARANCE`` from its source section's near bbox edge.
+    ``inter_row_edge_clearance()`` from its source section's near bbox edge.
 
     An inter-section bundle that crosses grid rows (e.g. a right-exit
     wrapping down to a left-entry below) lands its horizontal run in the
@@ -4112,19 +4089,19 @@ def _guard_inter_row_run_clearance(
             if xhi <= left + tol or xlo >= right - tol:
                 continue  # run doesn't overlap the source section in X
             y = y0
-            if bottom + tol < y < bottom + INTER_ROW_EDGE_CLEARANCE - tol:
+            if bottom + tol < y < bottom + inter_row_edge_clearance() - tol:
                 raise PhaseInvariantError(
                     f"{phase}: inter-row run of {rp.edge.source!r}->"
                     f"{rp.edge.target!r} line {rp.line_id!r} at y={y:.1f} sits "
                     f"{y - bottom:.1f}px below source section {src_sec.id!r} "
-                    f"bottom={bottom:.1f} (< {INTER_ROW_EDGE_CLEARANCE})"
+                    f"bottom={bottom:.1f} (< {inter_row_edge_clearance()})"
                 )
-            if top - INTER_ROW_EDGE_CLEARANCE + tol < y < top - tol:
+            if top - inter_row_edge_clearance() + tol < y < top - tol:
                 raise PhaseInvariantError(
                     f"{phase}: inter-row run of {rp.edge.source!r}->"
                     f"{rp.edge.target!r} line {rp.line_id!r} at y={y:.1f} sits "
                     f"{top - y:.1f}px above source section {src_sec.id!r} "
-                    f"top={top:.1f} (< {INTER_ROW_EDGE_CLEARANCE})"
+                    f"top={top:.1f} (< {inter_row_edge_clearance()})"
                 )
 
 
@@ -4144,11 +4121,9 @@ def _guard_trunk_bands_crossing_optimal(
     strictly reduce crossings.  This guard fails loudly if a future change ever
     leaves a band in such an avoidable-crossing order.
     """
-    from nf_metro.layout.constants import CURVE_RADIUS, DIAGONAL_RUN
-
     routes = _ensure_routes(graph, routes)
     ctx = routing_context._build_routing_context(
-        graph, DIAGONAL_RUN, CURVE_RADIUS, offsets
+        graph, active_metrics().diagonal_run, active_curve_radius(), offsets
     )
     bad = routing_normalize._suboptimal_trunk_bands(routes, ctx)
     if bad:
@@ -4822,7 +4797,7 @@ def _guard_fanout_junction_shares_exit_port_y(graph: MetroGraph, phase: str) -> 
         if topology is not None
         else {}
     )
-    junction_ids = divergence_ports if topology is not None else graph.junction_ids
+    junction_ids = divergence_ports if topology is not None else graph.junctions
     for jid in junction_ids:
         junction = graph.stations.get(jid)
         if junction is None:
@@ -4867,7 +4842,7 @@ def _guard_fanout_junction_resolves_upstream(graph: MetroGraph, phase: str) -> N
     junction_ids = (
         tuple(divergence.junction_id for divergence in topology.divergences)
         if topology is not None
-        else graph.junction_ids
+        else graph.junctions
     )
     for jid in junction_ids:
         junction = graph.stations.get(jid)
@@ -4886,8 +4861,8 @@ def _guard_entry_port_fed_only_by_ports(graph: MetroGraph, phase: str) -> None:
     ``_resolve_sections`` rewrites each inter-section edge into a chain
     ``source -> exit_port -> entry_port -> target``, so an entry port's
     incoming edges come from exit ports or fan-out junctions, all carrying
-    ``is_port=True``.  ``_section_line_feeders`` relies on this to read the
-    feeder section straight off the source's ``section_id``; a non-port
+    ``is_port=True``.  A feeder lookup relies on this to read the feeder
+    section straight off the source's ``section_id``; a non-port
     source would mean an internal station feeds an entry port directly,
     which would mis-attribute the reconvergence feeder ordering.
     """
@@ -4915,7 +4890,7 @@ def _guard_perp_entry_feed_not_collinear(graph: MetroGraph, phase: str) -> None:
     A perpendicular (TOP/BOTTOM) exit port is exempt: it rises into the
     inter-row corridor band that also hosts the entry port (the up-and-over
     and drop-pair shapes), so feeder and entry legitimately share that Y.
-    ``_perp_corridor_feeder`` keys the matching entry-drop route off the same
+    ``perp_corridor_feeder`` keys the matching entry-drop route off the same
     collinear perp-exit feed this guard exempts.
     """
     for section in graph.sections.values():
@@ -4990,17 +4965,14 @@ _PASS_C_BISECTION_ORDER: tuple[str, ...] = (
     "after Stage 5.2",
     "after Stage 5.3",
     "after Stage 5.4",
-    "after Stage 5.5",
     "after Stage 6.1",
     "after Stage 6.2",
     "after Stage 6.3",
     "after Stage 6.4",
-    "after Stage 6.5",
     "after Stage 6.6",
-    "after Stage 6.9",
     "after Stage 6.10",
-    "after Stage 6.11",
     "after Stage 6.12",
+    "after Stage 6.12c",
     "after Stage 6.13",
     "after Stage 6.14",
     "after Stage 6.15",
@@ -5010,6 +4982,13 @@ _PASS_C_BISECTION_ORDER: tuple[str, ...] = (
 valid mid-pipeline.  Update when adding or removing a Pass C
 checkpoint in ``_compute_section_layout``.
 """
+
+
+_LANE_PLAN_CHECKPOINT = f"after Stage {LANE_PLAN_STAGE}"
+"""The first Pass C checkpoint at which the layout's lane plan is decided:
+every guard reading lanes or routes is due from here on."""
+
+_LANE_PLAN_INPUTS = frozenset({"offsets", "routes"})
 
 
 def _bisection_should_run(guard_name: str, phase: str) -> bool:
@@ -5035,12 +5014,12 @@ def _run_pass_c_guards(
     *,
     offsets: dict[tuple[str, str], float] | None = None,
     routes: list[RoutedPath] | None = None,
-) -> tuple[dict[tuple[str, str], float], list[RoutedPath] | None]:
+) -> tuple[dict[tuple[str, str], float] | None, list[RoutedPath] | None]:
     """Run the per-checkpoint bisection guard set at a Pass C sub-phase boundary.
 
     The Pass C tidy-up pipeline is a sequence of ~20 mutating passes
     over a shared graph; sampling guards only at the final state surfaces
-    a regression introduced at e.g. Stage 6.7 as ``after final: ...`` with
+    a regression introduced at e.g. Stage 6.6 as ``after final: ...`` with
     no way to bisect.  Running the bisection-safe overlap / breeze-past /
     column-drift checks at each boundary localises the culprit to a single
     phase.
@@ -5288,6 +5267,7 @@ def _guard_planned_fan_frame_realised(
         fan_lane_sign,
         vertical_fan_label_lane_pitch,
     )
+    from nf_metro.layout.phases.planned_fans import planned_fan_lane_scale
     from nf_metro.layout.route_plan import FanAppearancePolicy, fan_lane_seat_keys
 
     contract_fault = _fan_plan_contract_fault(graph)
@@ -5384,9 +5364,12 @@ def _guard_planned_fan_frame_realised(
         anchor = graph.stations.get(
             local_anchor.station_id if local_anchor is not None else ""
         )
+        lane_scale = planned_fan_lane_scale(graph, plan)
         centreline = None
         if anchor is not None and local_anchor is not None:
-            centreline = plan.appearance_centreline_coordinate(local_anchor, anchor)
+            centreline = plan.appearance_centreline_coordinate(
+                local_anchor, anchor, lane_scale
+            )
         expected_coordinates: dict[str, float] = {}
         if centreline is not None:
             expected_coordinates.update(
@@ -5395,7 +5378,9 @@ def _guard_planned_fan_frame_realised(
             expected_coordinates.update(
                 (
                     station_id,
-                    plan.appearance_coordinate(centreline, branch.lane_offset),
+                    plan.appearance_coordinate(
+                        centreline, branch.lane_offset, lane_scale
+                    ),
                 )
                 for branch in plan.branches
                 if branch.lane_offset is not None
@@ -5483,39 +5468,6 @@ def _guard_planned_fan_frame_realised(
                     )
 
 
-def _guard_canvas_margin_settled(
-    graph: MetroGraph,
-    phase: str,
-    *,
-    shift: tuple[float, float],
-    margins: tuple[float, float],
-    moves: int,
-) -> None:
-    """Guard that no left or top canvas margin outlives the moves that own it.
-
-    A canvas margin is not a boundary any row or column offset can widen, so
-    the render answers a short one by moving the whole map away from the edge
-    (issue #1769).  Each move gives the runs concerned strictly more room than
-    the measurement that asked for it, so a *shift* surviving *moves* of them
-    is a demand moving does not answer: engine drift rather than something an
-    author can express.  Drawing it pinched is what ``permissive`` asks for.
-    """
-    dx, dy = shift
-    sides = ", ".join(
-        f"{name} by {amount:.1f}px inside a {margin:.0f}px margin"
-        for name, amount, margin in (("left", dx, margins[0]), ("top", dy, margins[1]))
-        if amount
-    )
-    msg = (
-        f"{phase}: the canvas margin still falls short after {moves} moves: "
-        f"content outside the section-box envelope is drawn {sides}.  Moving "
-        "the map clear of the edge is not converging on this arrangement."
-    )
-    if graph.strict and not graph.permissive:
-        raise LayoutInvariantError(msg)
-    warnings.warn(msg, category=PermissiveGuardWarning, stacklevel=2)
-
-
 # The single ordered source of truth for the ``validate=True`` guard
 # sequence.  The runner iterates this list in order, so its order *is* the
 # guard call order; the bisection-safe prefix is what ``_run_pass_c_guards``
@@ -5527,8 +5479,8 @@ GUARD_REGISTRY: tuple[GuardSpec, ...] = (
     GuardSpec(_guard_section_bboxes_positive, "A", bisection_safe=True),
     # Stage 5.2 lifts off-track stations above their section's pre-grow bbox
     # top; Stage 5.3's row top-align grows the bbox upward to enclose them.
-    # A Stage 4.10 on-track fan-lift is a second case that can leave a station
-    # above the bbox top, reconciled later (Stage 6.15a) and only guaranteed
+    # A Stage 6.12 bypass helper on a pass the settle supersedes is a second
+    # case that can leave a station outside its box, only guaranteed enclosed
     # on the final settled pass, so this guard (and its sparse-loop sibling)
     # defers via _defer_final_guards rather than firing on a superseded
     # intermediate pass.
@@ -5547,7 +5499,7 @@ GUARD_REGISTRY: tuple[GuardSpec, ...] = (
         "A",
         needs=frozenset({"offsets"}),
         bisection_safe=True,
-        first_valid_stage="after Stage 6.4",
+        first_valid_stage=_LANE_PLAN_CHECKPOINT,
     ),
     GuardSpec(
         _guard_no_coincident_station_coords,
@@ -5572,27 +5524,27 @@ GUARD_REGISTRY: tuple[GuardSpec, ...] = (
         ),
     ),
     # A sparse loop-side station (single line in/out, full-bundle row-mates)
-    # sits on the trunk Y until Stage 6.14 shifts it to a half-grid offset;
+    # sits on the trunk Y until Stage 6.12 shifts it to a half-grid offset;
     # before that the sibling bundle's route passes through its marker bbox.
     GuardSpec(
         _guard_no_line_crosses_non_consumer,
         "A",
         needs=frozenset({"offsets", "routes"}),
         bisection_safe=True,
-        first_valid_stage="after Stage 6.14",
+        first_valid_stage="after Stage 6.12",
     ),
-    # The sparse loop-station shift runs at Stage 6.14, so its crowding
+    # The sparse loop-station shift runs at Stage 6.12, so its crowding
     # outcome is only observable from that checkpoint onward.
     GuardSpec(
         _guard_sparse_loop_station_clears_column_neighbour,
         "A",
         bisection_safe=True,
-        first_valid_stage="after Stage 6.14",
+        first_valid_stage="after Stage 6.12",
         issue_pin=("#1071",),
         narrow_reason=(
             "Scoped to sparse single-line loop stations (one edge in, one out, "
             "both endpoints on the section trunk) on LR/RL sections -- the only "
-            "stations Stage 6.14 shifts -- and exempts half-grid symfan members "
+            "stations Stage 6.12 shifts -- and exempts half-grid symfan members "
             "that legitimately sit a half pitch from a column neighbour."
         ),
     ),
@@ -5620,7 +5572,7 @@ GUARD_REGISTRY: tuple[GuardSpec, ...] = (
             "its own edge is correct and levelling it would be the defect."
         ),
     ),
-    # The row trunk Y is only finalised once Stage 6.7 has re-centred
+    # The row trunk Y is only finalised once the Stage 4.8 close has re-centred
     # ``center_ports`` graphs, so this cannot bisect.
     GuardSpec(_guard_row_trunk_cy_consistent, "B", needs=frozenset({"offsets"})),
     # Stage 6.4's snap-to-grid shifts the on-track anchor Y by up to half a
@@ -5651,18 +5603,6 @@ GUARD_REGISTRY: tuple[GuardSpec, ...] = (
     ),
     GuardSpec(_guard_entry_port_fed_only_by_ports, "B"),
     GuardSpec(_guard_flow_exit_anchored_to_carrier, "B"),
-    GuardSpec(
-        _guard_partial_trunk_descent_seated,
-        "B",
-        issue_pin=("#1844",),
-        narrow_reason=(
-            "Scoped to sections Stage 4.8 recorded a partial-trunk descent for: "
-            "only those hand a through-line straight to an adjacent carrier and "
-            "carry the two endpoint ports to check the descent seating against.  "
-            "Every other section hands over on the shared trunk with no descent "
-            "to double-count."
-        ),
-    ),
     GuardSpec(_guard_wrap_exit_anchored_to_carrier, "B"),
     GuardSpec(_guard_fold_lr_exit_follows_target, "B"),
     GuardSpec(
@@ -5820,8 +5760,9 @@ GUARD_REGISTRY: tuple[GuardSpec, ...] = (
         needs=frozenset({"section_y_padding"}),
         issue_pin=("#1273",),
         narrow_reason=(
-            "Scoped to titled maps, whose canvas-top title band the header "
-            "must clear; untitled maps keep the tighter section_y_padding top."
+            "Scoped to maps drawing a canvas-top title or standalone logo, "
+            "whose band the header must clear; other maps keep the tighter "
+            "section_y_padding top."
         ),
     ),
     GuardSpec(
@@ -6118,6 +6059,7 @@ INLINE_GUARD_REGISTRY: tuple[GuardSpec, ...] = (
         ),
     ),
     GuardSpec(_guard_rail_above_label_band, "B"),
+    GuardSpec(_guard_rail_interior_as_laid, "B"),
     GuardSpec(_guard_rail_one_station_per_column, "B"),
     GuardSpec(_guard_rail_stations_seat_on_rails, "B"),
     GuardSpec(
@@ -6146,21 +6088,6 @@ INLINE_GUARD_REGISTRY: tuple[GuardSpec, ...] = (
     GuardSpec(_guard_symmetric_diamond_branches_half_pitch, "B"),
     GuardSpec(_guard_tall_anchor_stack_well_formed, "B"),
     GuardSpec(_guard_tb_top_entry_drop_hugs_top, "B"),
-    # Called from the render's canvas-margin move loop rather than by either
-    # guard runner: its input is the shortfall a move left behind, which exists
-    # nowhere else.  Tier B keeps it out of the chokepoint's dispatched Tier-A
-    # set, which its signature could not join; the loop calls it on every
-    # render regardless.
-    GuardSpec(
-        _guard_canvas_margin_settled,
-        "B",
-        issue_pin=("#1769",),
-        narrow_reason=(
-            "Restricted to the shortfall the canvas-margin moves leave behind: "
-            "the moves own this margin outright, so a map they answer has no "
-            "margin left to assert and one they cannot is the whole failure."
-        ),
-    ),
 )
 
 
@@ -6229,7 +6156,7 @@ def run_validate_guards(
     routes: list[RoutedPath] | None = None,
     section_y_gap: float | None = None,
     section_y_padding: float | None = None,
-) -> tuple[dict[tuple[str, str], float], list[RoutedPath] | None]:
+) -> tuple[dict[tuple[str, str], float] | None, list[RoutedPath] | None]:
     """Dispatch :data:`GUARD_REGISTRY` for one ``validate=True`` checkpoint.
 
     At a Pass C checkpoint (``include_final=False``) only the bisection-safe
@@ -6237,29 +6164,37 @@ def run_validate_guards(
     ``after final`` boundary (``include_final=True``) the bisection-safe specs
     run first (none gated, since ``after final`` is past every threshold)
     followed by the final-only specs, reproducing the historical call order.
-    A spec needing ``routes`` is skipped when routing failed.  Returns the
-    shared ``(offsets, routes)``.
+    Offsets and routes read the layout's lane plan, so they are computed only
+    when a spec due at *phase* needs them, and every such spec's
+    ``first_valid_stage`` falls at or after the plan's decision.  A spec
+    needing ``routes`` is skipped when routing failed.  Returns the shared
+    ``(offsets, routes)``.
     """
-    offsets, routes = _ensure_pass_c_inputs(
-        graph,
-        offsets,
-        routes,
-        validate_final_geometry=include_final,
-    )
+    due = [
+        spec
+        for spec in GUARD_REGISTRY
+        if (spec.bisection_safe or include_final)
+        and (not spec.bisection_safe or _bisection_should_run(spec.name, phase))
+    ]
+    if any(spec.needs & _LANE_PLAN_INPUTS for spec in due):
+        offsets, routes = _ensure_pass_c_inputs(
+            graph,
+            offsets,
+            routes,
+            validate_final_geometry=include_final,
+        )
     available: dict[str, object] = {
         "offsets": offsets,
         "routes": routes,
         "section_y_gap": section_y_gap,
         "section_y_padding": section_y_padding,
     }
-    for spec in GUARD_REGISTRY:
-        if not spec.bisection_safe and not include_final:
-            continue
-        if spec.bisection_safe and not _bisection_should_run(spec.name, phase):
-            continue
+    for spec in due:
         if "routes" in spec.needs and routes is None:
             continue
-        spec.fn(graph, phase, **{name: available[name] for name in spec.needs})
+        call_guard(
+            spec.fn, graph, phase, **{name: available[name] for name in spec.needs}
+        )
     return offsets, routes
 
 
@@ -6282,6 +6217,34 @@ _RENDER_LAYOUT_INVARIANT_SPECS: tuple[GuardSpec, ...] = tuple(
     for spec in (*GUARD_REGISTRY, *INLINE_GUARD_REGISTRY)
     if spec.tier == "A" and spec.name not in _RENDER_CHOKEPOINT_AUTHORING_GUARDS
 )
+
+
+# The Tier-A guard whose violation aborts the default render instead of warning:
+# a route reaching its own section's port across that section is no drawing.
+_RENDER_ABORTING_GUARD = "_guard_inter_section_route_clears_own_section_interior"
+
+
+def _u_turn_pass_through(
+    graph: MetroGraph,
+    routes: list[RoutedPath],
+    offsets: dict[tuple[str, str], float],
+) -> str | None:
+    """The first pass-through on a connector recorded as a U-turn, or ``None``."""
+    plan = recorded_lane_plan(graph)
+    if plan is None:
+        return None
+    for rp, sid in routes_through_unrelated_sections(
+        graph, routes=routes, offsets=offsets
+    ):
+        edge = rp.edge
+        key = (edge.target, approach_source(graph, edge.source, edge.line_id))
+        record = plan.port_orders.approaches.get(key)
+        if record is not None and record.kind is ApproachKind.U_TURN:
+            return (
+                f"[u-turn pass-through] line {rp.line_id!r} on U-turn "
+                f"{edge.source!r}->{edge.target!r} passes through section {sid!r}"
+            )
+    return None
 
 
 def deferred_final_route_guard_specs() -> tuple[GuardSpec, ...]:
@@ -6326,19 +6289,32 @@ def assert_render_layout_invariants(
     settlement, ``include_deferred_final`` also runs every route-dependent
     registry guard. Each guard raises ``PhaseInvariantError`` on its first
     violation rather than returning a list, so each runs in isolation and its
-    message is captured; the aggregate is one message. Without *strict* the
-    aggregate is a :class:`UserWarning`; with *strict* it raises
-    :class:`LayoutInvariantError`.
+    message is captured; the aggregate is one message. It raises
+    :class:`LayoutInvariantError` under *strict*, or on a non-permissive graph
+    where ``_RENDER_ABORTING_GUARD`` fired or a pass-through lies on a U-turn
+    (:func:`_u_turn_pass_through`); else it is a :class:`UserWarning`.
     """
     available: dict[str, Any] = {"offsets": offsets, "routes": routes}
     messages: list[str] = []
+    aborting = False
     for spec in render_layout_invariant_specs(
         include_deferred_final=include_deferred_final
     ):
         try:
-            spec.fn(graph, "render", **{name: available[name] for name in spec.needs})
+            call_guard(
+                spec.fn,
+                graph,
+                "render",
+                **{name: available[name] for name in spec.needs},
+            )
         except PhaseInvariantError as exc:
             messages.append(f"[{spec.name}] {exc}")
+            aborting = aborting or spec.name == _RENDER_ABORTING_GUARD
+            if spec.fn is _guard_no_route_through_section:
+                u_turn = _u_turn_pass_through(graph, routes, offsets)
+                if u_turn is not None:
+                    messages.append(u_turn)
+                    aborting = True
     if not messages:
         return
 
@@ -6350,7 +6326,7 @@ def assert_render_layout_invariants(
         "(or the directive combination) that produced this geometry.\n  "
         f"{detail}"
     )
-    if strict:
+    if strict or (aborting and not graph.permissive):
         raise LayoutInvariantError(msg)
     warnings.warn(msg, category=PermissiveGuardWarning, stacklevel=2)
 
@@ -6393,6 +6369,29 @@ def assert_render_header_clearance(graph: MetroGraph, *, strict: bool = False) -
     if strict:
         raise LayoutInvariantError(msg)
     warnings.warn(msg, category=PermissiveGuardWarning, stacklevel=2)
+
+
+def assert_junctions_on_their_anchors(graph: MetroGraph) -> None:
+    """Refuse a graph whose junctions are not where their ports derive them.
+
+    A junction's coordinates are a function of the ports it joins
+    (:func:`~nf_metro.layout.phases.junctions.derived_junction_positions`), and
+    every stage close from Stage 5.1 on re-derives them (``engine._snap``), so
+    layout leaves every junction on that derivation and the router reads the
+    junctions as laid out.  One off its anchor is an engine defect rather than a
+    layout an author can ask for, so it is refused under every strictness.
+    """
+    moved = [
+        f"{jid!r} at ({station.x:.2f}, {station.y:.2f}), derived ({x:.2f}, {y:.2f})"
+        for jid, (x, y) in derived_junction_positions(graph).items()
+        if max(abs((station := graph.stations[jid]).x - x), abs(station.y - y))
+        > COORD_TOLERANCE_FINE
+    ]
+    if moved:
+        raise LayoutInvariantError(
+            "layout left junctions off the anchors their ports derive: "
+            + "; ".join(moved)
+        )
 
 
 def _corridor_deficit_detail(

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import warnings
 
 import drawsvg as draw
 
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.render.legend import render_legend
-from nf_metro.themes import NFCORE_DARK_THEME
+from nf_metro.themes import DEFAULT_DARK_THEME
 
 _BASE = (
     "%%metro line: normal | Normal | #2196F3\n"
@@ -25,7 +26,7 @@ def _parse(directives: str = ""):
 def _render_swatches_and_texts(graph):
     """Return (stroke_colors, label_texts) from a rendered legend SVG."""
     d = draw.Drawing(400, 400)
-    render_legend(d, graph, NFCORE_DARK_THEME, 0.0, 0.0)
+    render_legend(d, graph, DEFAULT_DARK_THEME, 0.0, 0.0)
     svg = d.as_svg()
     colors = [
         line.split('stroke="', 1)[1].split('"', 1)[0]
@@ -81,7 +82,7 @@ def test_default_off_byte_identical_legend():
     """With no legend_combo directive the legend SVG is byte-identical."""
     graph = _parse()
     d = draw.Drawing(400, 400)
-    render_legend(d, graph, NFCORE_DARK_THEME, 0.0, 0.0)
+    render_legend(d, graph, DEFAULT_DARK_THEME, 0.0, 0.0)
     svg = d.as_svg()
     colors, texts = _render_swatches_and_texts(graph)
     assert texts == ["Normal", "Tumor", "Quality Control"]
@@ -121,3 +122,21 @@ def test_combo_requires_two_lines_and_label():
         g2 = _parse("%%metro legend_combo: normal, tumor |\n")
     assert g1.legend_combos == []
     assert g2.legend_combos == []
+
+
+def _legend_text_ids(graph) -> dict[str, str | None]:
+    d = draw.Drawing(400, 400)
+    render_legend(d, graph, DEFAULT_DARK_THEME, 0.0, 0.0)
+    svg = d.as_svg()
+    entries = re.findall(r"<text([^>]*nf-metro-legend-text[^>]*)>([^<]*)</text>", svg)
+    return {
+        label: (re.search(r'data-line-id="([^"]*)"', attrs) or [None, None])[1]
+        for attrs, label in entries
+    }
+
+
+def test_legend_text_names_its_line_but_a_combo_row_does_not():
+    graph = _parse("%%metro legend_combo: normal, tumor | Both\n")
+    ids = _legend_text_ids(graph)
+    assert ids["Quality Control"] == "qc"
+    assert ids["Both"] is None

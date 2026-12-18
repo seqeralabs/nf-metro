@@ -4,15 +4,18 @@ Layout guards run before rendering applies line offsets and final label
 adjustments. These checks parse the finished SVG so they can find problems
 introduced during rendering.
 
-The label-strike and marker-cross checks need only the SVG. The offset-collapse
-check also needs the :class:`~nf_metro.render.plan.RenderPlan` used to create
-the SVG. The plan records whether two lines should share a track or remain
-separate.
+The label-strike, marker-cross and directional-chevron checks need only the
+SVG. The offset-collapse check also needs the
+:class:`~nf_metro.render.plan.RenderPlan` used to create the SVG. The plan
+records whether two lines should share a track or remain separate.
 """
 
 from __future__ import annotations
 
+import html
+import math
 import re
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from nf_metro.layout.constants import LABEL_FONT_SIZE, OFFSET_STEP
@@ -21,8 +24,10 @@ from nf_metro.layout.labels import (
     LabelPlacement,
     segment_strikes_label,
 )
-from nf_metro.layout.pass_metrics import font_scale_context
+from nf_metro.layout.pass_metrics import metrics_context
+from nf_metro.layout.routing.corners import corner_from_arc
 from nf_metro.manifest import read_manifest
+from nf_metro.render.path_geometry import flatten_commands, iter_path_commands
 
 if TYPE_CHECKING:
     from nf_metro.render.plan import RenderPlan
@@ -32,6 +37,7 @@ from nf_metro.text_metrics import DEFAULT_TEXT_METRICS, TextRole, text_style
 LABEL_STRIKE = "label-strike"
 MARKER_CROSS = "marker-cross"
 OFFSET_COLLAPSE = "offset-collapse"
+CHEVRON_OFF_STROKE = "chevron-off-stroke"
 
 # A drawn run shorter than this reads as a corner nub, not a parallel stretch;
 # two lines closer than ``_FLUSH_TOL`` perpendicular read as a single stroke.
@@ -40,6 +46,19 @@ _FLUSH_TOL = 1.5
 # A pair the offset regime spread by a full step (allowing diagonal foreshorten
 # and rounding) is meant to read as two lines; drawn flush, it has collapsed.
 _PITCH_MIN = OFFSET_STEP - 0.5
+# A segment this close to a station's drawn marker meets it: the station's own
+# line arriving or leaving, which may cross that station's label.
+_TOUCH_TOL = 1.0
+
+# A chevron is placed on its line's drawn centreline exactly, so these bound
+# only this parser's flattening of the rounded corners (a chord of
+# ``_CORNER_CHORDS`` strays well under a degree and a hundredth of a pixel).
+_CHEVRON_CENTRE_TOL = 0.5
+_CHEVRON_HEADING_COS = math.cos(math.radians(3.0))
+_CORNER_CHORDS = 64
+# Pen-lift overlap below this is float noise at a chevron that ends flush with
+# a bridge gap, not a chevron drawn into it.
+_GAP_OVERLAP_EPS = 1e-3
 
 _Point = tuple[float, float]
 _Segment = tuple[_Point, _Point]
@@ -68,9 +87,10 @@ class _Label(NamedTuple):
 
 # A single route renders as one element per metro line; ``metro-direction-*``
 # chevrons (the optional directional markers) also carry ``data-line-id`` but
-# are not the route, so the route class substring gates them out.
-_ROUTE_CLASS = "metro-line-"
-_NUM = re.compile(r"-?\d+(?:\.\d+)?")
+# are not the route, so the route class gates them out. The per-line paint
+# class (``nf-metro-line-paint-<id>-<prop>``) contains the route class text too,
+# and line ids carry no hyphen, so ``paint-`` right after it marks that class.
+_ROUTE_CLASS = re.compile(r"metro-line-(?!paint-)")
 _ELEMENT = re.compile(r"<(path|line)\b([^>]*?)/?>", re.DOTALL)
 _TEXT = re.compile(r"<text\b([^>]*?)>(.*?)</text>", re.DOTALL)
 _TSPAN = re.compile(r"<tspan\b[^>]*>(.*?)</tspan>", re.DOTALL)
@@ -82,6 +102,25 @@ def _attr(attrs: str, name: str, default: str | None = None) -> str | None:
     return match.group(1) if match else default
 
 
+def _route_elements(svg: str) -> Iterator[tuple[str, list[tuple[str, list[float]]]]]:
+    """``(line_id, commands)`` of each drawn route element.
+
+    A ``<line>`` element reads as the ``M``/``L`` pair it draws.
+    """
+    for tag, attrs in _ELEMENT.findall(svg):
+        cls = _attr(attrs, "class") or ""
+        if not _ROUTE_CLASS.search(cls):
+            continue
+        line_id = _attr(attrs, "data-line-id") or ""
+        if tag == "line":
+            x1, y1, x2, y2 = (
+                float(_attr(attrs, k) or 0.0) for k in ("x1", "y1", "x2", "y2")
+            )
+            yield line_id, [("M", [x1, y1]), ("L", [x2, y2])]
+        else:
+            yield line_id, list(iter_path_commands(_attr(attrs, "d") or ""))
+
+
 def parse_route_polylines(
     svg: str,
 ) -> list[tuple[str, list[list[tuple[float, float]]]]]:
@@ -90,37 +129,32 @@ def parse_route_polylines(
     Returns ``(line_id, subpaths)`` per drawn route element, where each subpath
     is a list of ``(x, y)`` vertices.  A route splits into several subpaths at
     every ``M`` after the first, so a bridged edge's hop gap is a real break
-    rather than a phantom segment spanning it.  Each smoothing ``Q`` is
-    collapsed back to its corner (the control point), which is the exact
-    pre-smoothing vertex, so the polyline equals the logical routed path.
+    rather than a phantom segment spanning it.  Each rounded corner (a ``C``
+    arc) is collapsed back to the vertex where its tangents meet, which is the
+    exact pre-smoothing vertex, so the polyline equals the logical routed path.
     """
     routes: list[tuple[str, list[list[tuple[float, float]]]]] = []
-    for tag, attrs in _ELEMENT.findall(svg):
-        cls = _attr(attrs, "class") or ""
-        if _ROUTE_CLASS not in cls:
-            continue
-        line_id = _attr(attrs, "data-line-id") or ""
-        if tag == "line":
-            x1, y1, x2, y2 = (
-                float(_attr(attrs, k) or 0.0) for k in ("x1", "y1", "x2", "y2")
-            )
-            routes.append((line_id, [[(x1, y1), (x2, y2)]]))
-            continue
-        d = _attr(attrs, "d") or ""
+    for line_id, commands in _route_elements(svg):
         subpaths: list[list[tuple[float, float]]] = []
         current: list[tuple[float, float]] = []
-        for cmd, body in re.findall(r"([MLQ])([^MLQ]*)", d):
-            nums = [float(n) for n in _NUM.findall(body)]
+        for cmd, nums in commands:
             if cmd == "M":
                 if current:
                     subpaths.append(current)
                 current = [(nums[0], nums[1])]
             elif cmd == "L":
                 current.append((nums[0], nums[1]))
-            elif cmd == "Q":
+            elif cmd == "C":
                 if current:
-                    current.pop()
-                current.append((nums[0], nums[1]))
+                    start = current.pop()
+                    current.append(
+                        corner_from_arc(
+                            start,
+                            (nums[0], nums[1]),
+                            (nums[2], nums[3]),
+                            (nums[4], nums[5]),
+                        )
+                    )
         if current:
             subpaths.append(current)
         routes.append((line_id, subpaths))
@@ -160,7 +194,7 @@ def parse_station_labels(svg: str) -> list[_Label]:
         text = (
             "\n".join(_TAG.sub("", s) for s in spans) if spans else _TAG.sub("", body)
         )
-        text = text.strip("\n")
+        text = html.unescape(text).strip("\n")
         x = float(_attr(attrs, "x") or 0.0)
         y = float(_attr(attrs, "y") or 0.0)
         font_size = float(_attr(attrs, "font-size") or LABEL_FONT_SIZE)
@@ -245,11 +279,12 @@ def check_label_strikes(
 
     A line painting over a label reads as a strike-through, and a pixel oracle
     false-negatives on it because the line covers the text.  A segment is exempt
-    when its line is one the labelled station carries (the
-    manifest ``groups``, which subsumes the case of the station being that
-    edge's own endpoint).  Uses the authoritative glyph-ink footprint at the
-    label's drawn font scale, so it fires only on the inked glyphs, not the
-    reserved margin around them.
+    when it touches the labelled station's marker on a line the station carries
+    (the manifest ``groups``): the station's own line arriving or leaving.  The
+    same line elsewhere, on another path or in another column, strikes like any
+    other.  Uses the authoritative glyph-ink footprint at the label's drawn font
+    scale, so it fires only on the inked glyphs, not the reserved margin around
+    them.
     """
     nodes = _nodes_by_id(manifest)
     findings: list[RenderFinding] = []
@@ -258,13 +293,13 @@ def check_label_strikes(
         if node is None:
             continue
         carried = set(node.get("groups", ()))
+        marker = _marker_bbox(node)
         scale = font_size / LABEL_FONT_SIZE
-        with font_scale_context(scale):
+        with metrics_context(font_scale=scale):
             for line_id, subpaths in routes:
-                if line_id in carried:
-                    continue
+                own = marker if line_id in carried else None
                 for subpath in subpaths:
-                    hit = _first_striking_segment(subpath, placement)
+                    hit = _first_striking_segment(subpath, placement, own)
                     if hit is not None:
                         findings.append(
                             RenderFinding(
@@ -281,13 +316,31 @@ def check_label_strikes(
 
 
 def _first_striking_segment(
-    subpath: list[tuple[float, float]], placement: LabelPlacement
+    subpath: list[tuple[float, float]],
+    placement: LabelPlacement,
+    own_marker: tuple[float, float, float, float] | None = None,
 ) -> tuple[tuple[float, float], tuple[float, float]] | None:
     for i in range(len(subpath) - 1):
         (x1, y1), (x2, y2) = subpath[i], subpath[i + 1]
+        if own_marker is not None and segment_intersects_bbox(
+            x1, y1, x2, y2, own_marker
+        ):
+            continue
         if segment_strikes_label(x1, y1, x2, y2, placement):
             return ((x1, y1), (x2, y2))
     return None
+
+
+def _marker_bbox(node: dict[str, Any]) -> tuple[float, float, float, float]:
+    """The drawn marker's box, its pill where it spans a bundle."""
+    half_w = max(node.get("w", 0.0), 2 * node.get("r", 0.0)) / 2 + _TOUCH_TOL
+    half_h = max(node.get("h", 0.0), 2 * node.get("r", 0.0)) / 2 + _TOUCH_TOL
+    return (
+        node["x"] - half_w,
+        node["y"] - half_h,
+        node["x"] + half_w,
+        node["y"] + half_h,
+    )
 
 
 def check_marker_crossings(
@@ -464,6 +517,188 @@ def _perp_gap(
     return best
 
 
+_DIRECTION_CLASS = "metro-direction-"
+
+
+class StrokeTrace(NamedTuple):
+    """One drawn route's painted centreline as straight chords.
+
+    ``chords`` are the inked pieces in drawing order, each rounded corner
+    flattened into ``_CORNER_CHORDS`` of them; ``gaps`` are the pen lifts between
+    subpaths (a bridged edge's hop gaps), which carry no ink.
+    """
+
+    line_id: str
+    chords: list[_Segment]
+    gaps: list[_Segment]
+
+
+class DrawnChevron(NamedTuple):
+    """A directional chevron read back from its ``M wing L apex L wing`` ink.
+
+    ``reach`` is how far its ink extends along ``heading`` either side of
+    ``centre``, round stroke caps included.
+    """
+
+    line_id: str
+    centre: _Point
+    heading: _Point
+    reach: float
+
+
+def parse_route_strokes(svg: str) -> list[StrokeTrace]:
+    """Each drawn route's painted centreline, rounded corners included.
+
+    :func:`parse_route_polylines` folds every corner arc back onto its corner
+    vertex; this follows the curve the stroke paints instead, so a mark can be
+    measured against the ink rather than the pre-smoothing polyline.
+    """
+    traces: list[StrokeTrace] = []
+    for line_id, commands in _route_elements(svg):
+        subpaths = flatten_commands(commands, _CORNER_CHORDS)
+        chords = [chord for path in subpaths for chord in zip(path, path[1:])]
+        gaps = [(a[-1], b[0]) for a, b in zip(subpaths, subpaths[1:])]
+        traces.append(StrokeTrace(line_id, chords, gaps))
+    return traces
+
+
+def parse_chevrons(svg: str) -> list[DrawnChevron]:
+    """Every directional chevron in the drawn SVG."""
+    chevrons: list[DrawnChevron] = []
+    for tag, attrs in _ELEMENT.findall(svg):
+        cls = _attr(attrs, "class") or ""
+        if tag != "path" or _DIRECTION_CLASS not in cls:
+            continue
+        nums = [n for _, ns in iter_path_commands(_attr(attrs, "d") or "") for n in ns]
+        if len(nums) != 6:
+            continue
+        w1x, w1y, ax, ay, w2x, w2y = nums
+        bx, by = (w1x + w2x) / 2, (w1y + w2y) / 2
+        length = math.hypot(ax - bx, ay - by)
+        if length <= 0.0:
+            continue
+        stroke = float(_attr(attrs, "stroke-width") or 0.0)
+        chevrons.append(
+            DrawnChevron(
+                _attr(attrs, "data-line-id") or "",
+                ((ax + bx) / 2, (ay + by) / 2),
+                ((ax - bx) / length, (ay - by) / length),
+                length / 2 + stroke / 2,
+            )
+        )
+    return chevrons
+
+
+def _point_segment_distance(point: _Point, a: _Point, b: _Point) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length_sq = dx * dx + dy * dy
+    t = 0.0
+    if length_sq > 0.0:
+        t = ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / length_sq
+        t = min(1.0, max(0.0, t))
+    return math.hypot(point[0] - a[0] - t * dx, point[1] - a[1] - t * dy)
+
+
+def _runs_along(heading: _Point, a: _Point, b: _Point) -> bool:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    if length <= 0.0:
+        return False
+    return (dx * heading[0] + dy * heading[1]) / length >= _CHEVRON_HEADING_COS
+
+
+def _gap_overlap(chevron: DrawnChevron, gap: _Segment) -> float:
+    """Length of *gap* lying along the chevron's ink; negative when clear."""
+    (cx, cy), (ux, uy) = chevron.centre, chevron.heading
+    along: list[float] = []
+    for gx, gy in gap:
+        rx, ry = gx - cx, gy - cy
+        if abs(rx * uy - ry * ux) > _CHEVRON_CENTRE_TOL:
+            return -math.inf
+        along.append(rx * ux + ry * uy)
+    return min(max(along), chevron.reach) - max(min(along), -chevron.reach)
+
+
+_Box = tuple[float, float, float, float]
+
+
+def _trace_box(trace: StrokeTrace) -> _Box | None:
+    points = [point for seg in (*trace.chords, *trace.gaps) for point in seg]
+    if not points:
+        return None
+    xs, ys = [x for x, _ in points], [y for _, y in points]
+    pad = _CHEVRON_CENTRE_TOL
+    return min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad
+
+
+def _chevron_problem(
+    chevron: DrawnChevron, traces: list[tuple[StrokeTrace, _Box | None]]
+) -> str | None:
+    """Why *chevron* is off its line's drawn stroke, or None when it is on it."""
+    nearest = math.inf
+    in_gap = False
+    cx, cy = chevron.centre
+    for trace, box in traces:
+        if box is None or not (box[0] <= cx <= box[2] and box[1] <= cy <= box[3]):
+            continue
+        on_stroke = False
+        for a, b in trace.chords:
+            distance = _point_segment_distance(chevron.centre, a, b)
+            nearest = min(nearest, distance)
+            if distance <= _CHEVRON_CENTRE_TOL and _runs_along(chevron.heading, a, b):
+                on_stroke = True
+        gapped = any(
+            _gap_overlap(chevron, gap) > _GAP_OVERLAP_EPS for gap in trace.gaps
+        )
+        if on_stroke and not gapped:
+            return None
+        in_gap = in_gap or gapped
+    if in_gap:
+        return "reaches into a bridge gap of its line"
+    if nearest <= _CHEVRON_CENTRE_TOL:
+        return "points off its line's drawn tangent"
+    if math.isinf(nearest):
+        return "lies on no drawn stroke of its line"
+    return f"sits {nearest:.2f}px off its line's drawn stroke"
+
+
+def check_chevrons_on_stroke(svg: str) -> list[RenderFinding]:
+    """A directional chevron off its own line's drawn stroke, or in a bridge gap.
+
+    A chevron reads as the direction of travel of the line under it, so its
+    centre must sit on its own line's painted centreline (rounded corners
+    included) and point along that stroke's downstream tangent there. A
+    chevron reaching into a bridge gap paints its line across the over-line
+    the gap exists to reveal, so that is flagged too.
+    """
+    chevrons = parse_chevrons(svg)
+    if not chevrons:
+        return []
+    traces_by_line: dict[str, list[tuple[StrokeTrace, _Box | None]]] = {}
+    for trace in parse_route_strokes(svg):
+        traces_by_line.setdefault(trace.line_id, []).append((trace, _trace_box(trace)))
+    findings: list[RenderFinding] = []
+    for chevron in chevrons:
+        problem = _chevron_problem(chevron, traces_by_line.get(chevron.line_id, []))
+        if problem is None:
+            continue
+        (cx, cy), (ux, uy), reach = chevron.centre, chevron.heading, chevron.reach
+        findings.append(
+            RenderFinding(
+                CHEVRON_OFF_STROKE,
+                chevron.line_id,
+                "",
+                f"directional chevron of line {chevron.line_id!r} at "
+                f"({cx:.1f},{cy:.1f}) {problem}",
+                (
+                    (cx - ux * reach, cy - uy * reach),
+                    (cx + ux * reach, cy + uy * reach),
+                ),
+            )
+        )
+    return findings
+
+
 def validate_render(
     svg: str,
     *,
@@ -471,9 +706,9 @@ def validate_render(
 ) -> list[RenderFinding]:
     """Check a rendered SVG and return its geometry problems.
 
-    The SVG alone supports label-strike and marker-cross checks. Pass the
-    matching *plan* to also check whether separate lines collapsed onto one
-    track.
+    The SVG alone supports the label-strike, marker-cross and directional
+    chevron checks. Pass the matching *plan* to also check whether separate
+    lines collapsed onto one track.
     """
     manifest = read_manifest(svg)
     if manifest is None:
@@ -481,6 +716,7 @@ def validate_render(
     routes = parse_route_polylines(svg)
     findings = check_label_strikes(svg, manifest, routes)
     findings += check_marker_crossings(svg, manifest, routes)
+    findings += check_chevrons_on_stroke(svg)
     if plan is not None:
         findings += check_offset_collapse(plan, routes)
     return findings

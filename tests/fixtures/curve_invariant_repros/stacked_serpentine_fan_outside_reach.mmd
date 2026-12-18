@@ -1,0 +1,43 @@
+%%metro title: Junction fan below a stacked left-exit serpentine it never passes
+%%metro line: a | A | #e6194b
+%%metro line: b | B | #3cb44b
+%%metro line: p | P | #4363d8
+%%metro grid: hi0 | 1,0
+%%metro grid: hi1 | 1,1
+%%metro grid: t | 1,2
+%%metro grid: u | 0,3
+%%metro grid: w | 0,4
+
+graph LR
+    subgraph hi0 [Hi 0]
+        %%metro direction: RL
+        %%metro exit: left | p
+        h0[H0]
+        h1[H1]
+        h0 -->|p| h1
+    end
+    subgraph hi1 [Hi 1]
+        %%metro direction: LR
+        %%metro entry: left | p
+        h2[H2]
+        h3[H3]
+        h2 -->|p| h3
+    end
+    subgraph t [T]
+        %%metro direction: RL
+        %%metro exit: left | a, b
+        t0[T0]
+        t1[T1]
+        t0 -->|a,b| t1
+    end
+    subgraph u [U]
+        %%metro direction: RL
+        u0[U0]
+    end
+    subgraph w [W]
+        %%metro direction: RL
+        w0[W0]
+    end
+    h1 -->|p| h2
+    t1 -->|a| u0
+    t1 -->|b| w0

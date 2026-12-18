@@ -1,0 +1,30 @@
+%%metro title: Trailing_edge_bt
+%%metro line: l0 | Line 0 | #e6194b
+%%metro line: l1 | Line 1 | #3cb44b
+%%metro grid: sec0 | 0,0
+%%metro grid: sec1 | 1,0
+%%metro grid: sec2 | 2,0
+
+graph LR
+    subgraph sec0 [Prep 0]
+        s0n0[in]
+        s0n1[prep]
+        s0n0 -->|l0| s0n1
+    end
+    subgraph sec1 [Section 1]
+        %%metro direction: BT
+        %%metro entry: left | l0
+        %%metro exit: top | l0, l1
+        s1n0[step1]
+        s1n1[step2]
+        s1n2[step3]
+        s1n0 -->|l0,l1| s1n1
+        s1n1 -->|l0,l1| s1n2
+    end
+    subgraph sec2 [Report 2]
+        s2n0[collect]
+        s2n1[report]
+        s2n0 -->|l0,l1| s2n1
+    end
+    s0n1 -->|l0| s1n0
+    s1n2 -->|l0,l1| s2n0

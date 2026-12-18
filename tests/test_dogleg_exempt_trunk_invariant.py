@@ -8,9 +8,8 @@ of running as a tight parallel bundle (issue #702).
 
 Covers:
 
-* Happy-path: every gallery example and topology fixture (including
-  ``dogleg_exempt_distinct``, the reported defect) routes without a doglegged
-  trunk crossing the exempt run it bundles with.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
 * Meaningfulness: the checker flags the reported crossing geometry and clears
   the parallel one, so the invariant genuinely encodes the bug.
 """
@@ -28,49 +27,21 @@ from nf_metro.layout.routing.corners import resolve_curve_radii
 from nf_metro.layout.routing.invariants import (
     check_no_dogleg_crosses_exempt_trunk,
 )
-from nf_metro.parser.mermaid import parse_metro_mermaid
+from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import Edge
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 EXAMPLE_TOPOLOGIES = EXAMPLES / "topologies"
-FIXTURE_TOPOLOGIES = REPO_ROOT / "tests" / "fixtures" / "topologies"
 CURVE_REPROS = REPO_ROOT / "tests" / "fixtures" / "curve_invariant_repros"
-
-# Named one by one rather than swept: the hash-seed corpus is a hundred fuzz
-# renders, several of which fail unrelated guards, so only the seeds whose
-# dogleg geometry is locked belong here.
-EXTRA_FIXTURES = (
-    REPO_ROOT / "tests" / "fixtures" / "hash_seed_determinism" / "seed_72.mmd",
-)
-
-
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    paths.extend(sorted(EXAMPLES.glob("*.mmd")))
-    paths.extend(sorted(EXAMPLE_TOPOLOGIES.glob("*.mmd")))
-    paths.extend(sorted(FIXTURE_TOPOLOGIES.glob("*.mmd")))
-    paths.extend(EXTRA_FIXTURES)
-    return paths
 
 
 def _route(path: Path):
-    graph = parse_metro_mermaid(path.read_text())
+    graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
     return graph, routes, offsets
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_dogleg_crosses_exempt_trunk_in_gallery(path: Path) -> None:
-    """Every shipped example and topology clears a doglegged trunk to the side
-    that keeps it parallel to the exempt run, never the side that crosses it."""
-    graph, routes, offsets = _route(path)
-    violations = check_no_dogleg_crosses_exempt_trunk(graph, routes, offsets)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 # Geometry lifted from the reported ``dogleg_exempt_distinct`` render: a blue
@@ -267,8 +238,9 @@ def test_natural_blocked_riser_records_metadata_backed_corner_radii() -> None:
     ``upper`` and the exempt ``lower`` share a source junction and turn in the
     same inter-row channel, so each has to reach its shared turn on a resolved
     radius its concentric-corner metadata accounts for -- 10px inside a -4px
-    offset for ``upper``, 14px on the reference for the exempt run -- and each
-    turn belongs to a member-geometry plan.  The fixture then routes clear of
+    offset for ``upper``; the exempt run turns down alone past it, a
+    single-line corner on the base radius -- and each turn belongs to a
+    member-geometry plan.  The fixture then routes clear of
     the dogleg check.  It clears it because the two trunks never bring their
     axes into contact, not through the same-source corner exemption:
     ``test_checker_allows_resolved_same_source_corner_arcs`` is what covers
@@ -280,24 +252,24 @@ def test_natural_blocked_riser_records_metadata_backed_corner_radii() -> None:
     upper = next(
         route
         for route in routes
-        if route.edge.source == "__junction_12"
+        if route.edge.source == "__junction_s0__exit_right"
         and route.line_id == "upper"
         and route.edge.target.startswith("target__entry_left")
     )
     exempt = next(
         route
         for route in routes
-        if route.edge.source == "__junction_12"
-        and route.edge.target == "s7__entry_right_9"
+        if route.edge.source == "__junction_s0__exit_right"
+        and route.edge.target == "s7__entry_right"
         and route.line_id == "lower"
     )
 
     assert resolve_curve_radii(upper.points, upper.curve_radii)[2] == 10.0
-    assert resolve_curve_radii(exempt.points, exempt.curve_radii)[2] == 14.0
+    assert resolve_curve_radii(exempt.points, exempt.curve_radii)[2] == 10.0
     assert upper.concentric_corner_offsets_by_segment[3] == (0.0, -4.0)
     assert upper.concentric_corner_bases_by_segment[3] == (10.0, 10.0)
     assert exempt.concentric_corner_offsets_by_segment[3] == (0.0, 0.0)
-    assert exempt.concentric_corner_bases_by_segment[3] == (14.0, 14.0)
+    assert exempt.concentric_corner_bases_by_segment[3] == (10.0, 10.0)
     assert upper.member_geometry_plan_id is not None
     assert exempt.member_geometry_plan_id is not None
     assert not check_no_dogleg_crosses_exempt_trunk(graph, routes, offsets)

@@ -1,0 +1,29 @@
+%%metro title: Annotated Pipeline
+%%metro line: main | Main
+%%metro line: qc | Quality Control
+%%metro text: trim_note | 40,250,220 size=13 italic | Adapters are trimmed before alignment, so short reads never reach the aligner.
+%%metro text: qc_note | 495,255,150 bold align=center color=#c0392b,#ff8a80 | Every QC report\nends in MultiQC
+
+graph LR
+    subgraph preprocessing [Pre-processing]
+        input[Input]
+        trim[Trimming]
+        fastqc[FastQC]
+        input -->|main,qc| trim
+        trim -->|main,qc| fastqc
+    end
+
+    subgraph analysis [Analysis]
+        align[Alignment]
+        quant[Quantification]
+        align -->|main| quant
+    end
+
+    subgraph reporting [Reporting]
+        multiqc[MultiQC]
+        report[Report]
+        multiqc -->|qc| report
+    end
+
+    fastqc -->|main| align
+    fastqc -->|qc| multiqc

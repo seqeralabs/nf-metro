@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import nf_metro.layout.fan_plans as fan_plans
+import nf_metro.layout.lane_plan as lane_plan
 from nf_metro.api import prepare_graph
 from nf_metro.layout.constants import (
     INTER_ROW_EDGE_CLEARANCE,
@@ -35,6 +36,7 @@ from nf_metro.layout.fan_plans import (
 )
 from nf_metro.layout.geometry import AxisFrame
 from nf_metro.layout.labels import place_labels
+from nf_metro.layout.lane_plan import recorded_lane_plan
 from nf_metro.layout.phases.guards import (
     PhaseInvariantError,
     _guard_planned_fan_frame_realised,
@@ -71,7 +73,6 @@ from nf_metro.layout.routing.common import (
     iter_vertical_segments,
 )
 from nf_metro.layout.routing.invariants import check_gap_channels_materialized
-from nf_metro.layout.routing.offsets import _apply_planned_fan_offsets
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide, Section, Station
 from nf_metro.parser.route_topology import (
@@ -225,7 +226,6 @@ def test_branch_rank_comes_from_authored_order() -> None:
     assert plan.exit_runway == 24.0
     assert plan.centreline_reference_id is None
     assert plan.demand_ids == ()
-    assert execution.query.planned_for_fork("fork") is plan
 
 
 def test_centreline_anchor_uses_explicit_grid_before_section_placement() -> None:
@@ -614,8 +614,7 @@ def test_branches_keep_line_identity_after_partial_convergence() -> None:
         )
         for branch in plan.branches
     ) == (("b", "b", "b"), ("a", "a"), ("c", "c"))
-    assert execution.query.owner_for_authored_edge(facts[4].id) is plan
-    assert execution.query.owner_for_authored_edge(facts[5].id) is plan
+    assert {facts[4].id, facts[5].id} <= set(plan.authored_edge_ids)
 
 
 def test_shared_same_line_suffix_has_plan_but_no_unique_branch_owner() -> None:
@@ -639,8 +638,15 @@ def test_shared_same_line_suffix_has_plan_but_no_unique_branch_owner() -> None:
     plan = execution.plans[0]
     shared = ResolvedEdge("merge", "tail", "rna")
     assert plan.disposition is FanPlanDisposition.PLANNED
-    assert execution.query.structural_owner_for_resolved_edge(shared) is plan
-    assert execution.query.structural_branch_for_resolved_edge(shared) is None
+    assert shared in plan.resolved_member_edges
+    assert shared not in plan.ceded_member_edges
+    assert (
+        sum(
+            any(shared in path for path in branch.continuation_resolved_paths)
+            for branch in plan.branches
+        )
+        == 2
+    )
     assert plan.offset_line_order == ("rna", "qc")
 
 
@@ -985,7 +991,8 @@ def test_common_resolved_approach_is_owned_as_one_fan_seam() -> None:
     assert len(plan.resolved_seam_edges) == 4
     assert all(edge in plan.resolved_member_edges for edge in plan.resolved_seam_edges)
     assert all(
-        execution.query.structural_owner_for_resolved_edge(seam[-1]) is plan
+        seam[-1] in plan.resolved_member_edges
+        and seam[-1] not in plan.ceded_member_edges
         for seam in plan.entry_seam_paths
     )
 
@@ -1061,7 +1068,6 @@ def test_diamond_keeps_ports_handoffs_and_extra_output_in_one_plan() -> None:
     assert first.extra_output_edge_ids == (facts[4].id,)
     assert facts[4].id in plan.authored_edge_ids
     assert facts[0].id not in plan.authored_edge_ids
-    assert execution.query.owner_for_authored_edge(facts[4].id) is plan
 
 
 def test_missing_resolved_member_falls_back_as_one_complete_group() -> None:
@@ -1085,7 +1091,6 @@ def test_missing_resolved_member_falls_back_as_one_complete_group() -> None:
     assert plan.centreline_anchor is None
     assert plan.demand_ids == ()
     assert all(branch.lane_offset is None for branch in plan.branches)
-    assert execution.query.owner_for_authored_edge(facts[0].id) is None
 
 
 def test_off_track_member_falls_back_as_one_complete_group() -> None:
@@ -1113,7 +1118,6 @@ def test_off_track_member_falls_back_as_one_complete_group() -> None:
     assert plan.disposition is FanPlanDisposition.LEGACY
     assert plan.legacy_reason == "off-track-layout-owns-fan-geometry"
     assert plan.layout_station_ids == ()
-    assert execution.query.planned_for_fork("fork") is None
 
 
 def test_a_fan_that_states_no_geometry_does_not_veto_the_one_that_does() -> None:
@@ -1169,11 +1173,11 @@ def test_chained_fans_take_one_seat_each_of_a_shared_port_pair() -> None:
     upstream = by_source["ta"]
     downstream = by_source["i2"]
 
-    shared = {"ingest__exit_right_0", "tall__entry_left_3"}
-    assert upstream.ceded_station_ids == ("tall__entry_left_3",)
-    assert downstream.ceded_station_ids == ("ingest__exit_right_0",)
-    assert claimed_station_ids(upstream) & shared == {"ingest__exit_right_0"}
-    assert claimed_station_ids(downstream) & shared == {"tall__entry_left_3"}
+    shared = {"ingest__exit_right", "tall__entry_left"}
+    assert upstream.ceded_station_ids == ("tall__entry_left",)
+    assert downstream.ceded_station_ids == ("ingest__exit_right",)
+    assert claimed_station_ids(upstream) & shared == {"ingest__exit_right"}
+    assert claimed_station_ids(downstream) & shared == {"tall__entry_left"}
     assert shared.issubset(set(downstream.owned_station_ids))
     assert upstream.disposition is FanPlanDisposition.PLANNED
     assert downstream.disposition is FanPlanDisposition.PLANNED
@@ -1192,7 +1196,10 @@ def test_a_landing_two_forks_reach_is_the_port_allocator_s_seat() -> None:
     graph = parse_metro_mermaid(path.read_text())
     compute_layout(graph, validate=True)
     by_fork = {plan.fork_station_id: plan for plan in graph.fan_plans}
-    left, right = by_fork["__junction_13"], by_fork["__junction_14"]
+    left, right = (
+        by_fork["__junction_align__exit_right"],
+        by_fork["__junction_feeder_l2__exit_right"],
+    )
 
     assert left.legacy_reason == "shared-landing-port-allocator-owns-the-seat"
     assert right.legacy_reason == "shared-landing-port-allocator-owns-the-seat"
@@ -1249,7 +1256,9 @@ def test_same_line_readings_of_one_fork_fold_into_the_earliest() -> None:
     graph = parse_metro_mermaid(path.read_text())
     compute_layout(graph, validate=True)
     at_fork = [
-        plan for plan in graph.fan_plans if plan.fork_station_id == "__junction_6"
+        plan
+        for plan in graph.fan_plans
+        if plan.fork_station_id == "__junction_get_reference__exit_right"
     ]
 
     assert len(at_fork) == 1
@@ -1276,21 +1285,23 @@ def test_chained_fans_leave_the_trunk_between_them_to_local_layout() -> None:
     assert graph.stations[upstream.fork_station_id].y == pytest.approx(trunk.y)
 
 
-def test_a_symmetric_diamond_keeps_the_anchor_its_lane_order_disagrees_with() -> None:
-    """A centreline stated in two places is the diamond layout's to settle.
+def test_a_nested_symmetric_fan_seats_its_branches_on_their_lines_lanes() -> None:
+    """A symmetric fan whose trunk branch carries every other branch's lines.
 
-    The fan anchors its centreline on the exit port its trunk branch runs to,
-    and the lane order seats that branch a pitch off the centreline.  Under the
-    symmetric diamond the branches sit in slots balanced about the trunk, so
-    taking the branch's lane as the centreline would pull them off those slots:
-    the diamond layout keeps the frame.
+    Each single-line branch sits on the side its line's lane stacks and the
+    trunk branch takes the centre slot, so the centreline anchored on the fork
+    agrees with the trunk branch's lane and the fan owns the frame.
     """
     path = ROOT / "examples" / "topologies" / "paired_input_fan_branch_tree.mmd"
     graph = parse_metro_mermaid(path.read_text())
     compute_layout(graph, validate=True)
     plan = next(item for item in graph.fan_plans if item.fork_station_id == "pairs_in")
 
-    assert plan.legacy_reason == "symmetric-diamond-layout-owns-the-anchor"
+    assert plan.owns_geometry
+    assert plan.legacy_reason is None
+    offsets = {branch.line_ids: branch.lane_offset for branch in plan.branches}
+    assert offsets[("track_a",)] < offsets[("track_a", "track_b")] == 0.0
+    assert offsets[("track_a", "track_b")] < offsets[("track_b",)]
     trunk_y = graph.stations["stage_a1"].y
     assert graph.stations["convert_a"].y < trunk_y < graph.stations["convert_b"].y
 
@@ -1306,7 +1317,9 @@ def test_a_branch_stops_where_its_lines_end_and_another_run_carries_on() -> None
     graph = parse_metro_mermaid(path.read_text())
     compute_layout(graph, validate=True)
     plan = next(
-        item for item in graph.fan_plans if item.fork_station_id == "__junction_6"
+        item
+        for item in graph.fan_plans
+        if item.fork_station_id == "__junction_get_reference__exit_right"
     )
 
     assert {branch.line_ids for branch in plan.branches} == {("reference",)}
@@ -1362,12 +1375,13 @@ def test_a_fan_hands_a_seam_edge_to_the_neighbour_that_draws_it() -> None:
     graph = parse_metro_mermaid(_SEAM_HANDOFF_SOURCE)
     compute_layout(graph, validate=True)
     by_fork = {plan.fork_station_id: plan for plan in graph.fan_plans}
-    owner, reader = by_fork["a"], by_fork["__junction_4"]
+    owner, reader = by_fork["a"], by_fork["__junction_src__exit_right"]
 
     seam = next(
         edge
         for edge in reader.resolved_member_edges
-        if edge.source == "src__exit_right_0" and edge.target == "__junction_4"
+        if edge.source == "src__exit_right"
+        and edge.target == "__junction_src__exit_right"
     )
     assert reader.ceded_member_edges == (seam,)
     assert seam in fan_plans.drawn_member_edges(owner)
@@ -1401,7 +1415,9 @@ def test_a_fan_may_only_hand_off_a_seam_it_does_not_draw() -> None:
     graph = parse_metro_mermaid(_SEAM_HANDOFF_SOURCE)
     compute_layout(graph, validate=True)
     reader = next(
-        plan for plan in graph.fan_plans if plan.fork_station_id == "__junction_4"
+        plan
+        for plan in graph.fan_plans
+        if plan.fork_station_id == "__junction_src__exit_right"
     )
     leg = next(
         edge
@@ -1729,7 +1745,7 @@ def test_port_only_fan_freezes_only_structurally_shared_offset_carriers() -> Non
                 == offsets[(plan.fork_station_id, line_id)]
             )
 
-    assert offsets[("secB__entry_left_4", "b")] == 0.0
+    assert offsets[("secB__entry_left", "b")] == 0.0
 
 
 def test_solo_trunk_branch_offsets_are_frozen_in_the_plan() -> None:
@@ -1746,53 +1762,13 @@ def test_solo_trunk_branch_offsets_are_frozen_in_the_plan() -> None:
 
     assert {
         station_id: assignments[station_id]
-        for station_id in ("s_a", "da1", "da2", "dst_a__entry_left_6")
+        for station_id in ("s_a", "da1", "da2", "dst_a__entry_left")
     } == {
         "s_a": {"alpha": 0},
         "da1": {"alpha": 0},
         "da2": {"alpha": 0},
-        "dst_a__entry_left_6": {"alpha": 0},
+        "dst_a__entry_left": {"alpha": 0},
     }
-
-
-def test_runtime_applies_only_frozen_fan_offset_assignments() -> None:
-    path = ROOT / "examples" / "topologies" / "junction_entry_align.mmd"
-    graph = parse_metro_mermaid(path.read_text())
-    compute_layout(graph, validate=True)
-    sentinel = 999.0
-    initial = {
-        (station_id, line_id): sentinel
-        for station_id in graph.stations
-        for line_id in graph.station_lines(station_id)
-    }
-    expected = {
-        (carrier.station_id, assignment.line_id): assignment.slot * 4.0
-        for plan in graph.fan_plans
-        if plan.owns_geometry
-        for carrier in plan.offset_carriers
-        for assignment in carrier.assignments
-    }
-
-    before_mutation = SimpleNamespace(
-        graph=graph,
-        offsets=initial.copy(),
-        offset_step=4.0,
-    )
-    _apply_planned_fan_offsets(before_mutation)
-    assert {
-        key: value
-        for key, value in before_mutation.offsets.items()
-        if value != sentinel
-    } == expected
-
-    graph.junction_ids.add("da1")
-    after_mutation = SimpleNamespace(
-        graph=graph,
-        offsets=initial.copy(),
-        offset_step=4.0,
-    )
-    _apply_planned_fan_offsets(after_mutation)
-    assert after_mutation.offsets == before_mutation.offsets
 
 
 def test_partial_offset_carrier_retains_absolute_slots() -> None:
@@ -1865,7 +1841,7 @@ def test_stacked_right_landing_route_emission_ownership_is_exact() -> None:
         for edge in plan.resolved_member_edges
         if edge not in {item.edge for item in plan.route_emissions}
     )
-    assert query.structural_owner_for_resolved_edge(downstream) is plan
+    assert downstream not in plan.ceded_member_edges
     assert query.route_emission_for_resolved_edge(downstream) is None
 
     assignments = {
@@ -1876,12 +1852,12 @@ def test_stacked_right_landing_route_emission_ownership_is_exact() -> None:
     }
     assert assignments == {
         "split": {"upper": 1, "lower": 0},
-        "source__exit_bottom_0": {"upper": 1, "lower": 0},
-        "__junction_3": {"upper": 1, "lower": 0},
+        "source__exit_bottom": {"upper": 1, "lower": 0},
+        "__junction_source__exit_bottom": {"upper": 1, "lower": 0},
         "prepare": {"upper": 1, "lower": 0},
         "lower_in": {"lower": 0},
         "lower_done": {"lower": 0},
-        "lower_target__entry_right_2": {"lower": 0},
+        "lower_target__entry_right": {"lower": 0},
     }
 
     routes = route_edges(graph, station_offsets=compute_station_offsets(graph))
@@ -1984,8 +1960,8 @@ def test_compatibility_system_does_not_validate_a_planned_child_fan() -> None:
         (ResolvedEdge("prepare", "split", "normal"), -1),
         (
             ResolvedEdge(
-                "__junction_4",
-                "normal_target__entry_left_2",
+                "__junction_source__exit_right",
+                "normal_target__entry_left",
                 "normal",
             ),
             -1,
@@ -2126,7 +2102,7 @@ def test_route_only_fan_hub_cannot_translate_its_complete_slot_frame() -> None:
 
 @pytest.mark.parametrize(
     "station_id",
-    ("split", "normal_target__entry_left_2"),
+    ("split", "normal_target__entry_left"),
     ids=("entry-handoff", "branch-landing"),
 )
 def test_fan_boundary_frame_rejects_collective_translation(station_id: str) -> None:
@@ -2186,12 +2162,12 @@ def test_stacked_right_multiline_landing_freezes_reflected_screen_order() -> Non
     expected = {"upper_a": 1, "upper_b": 2, "lower": 0}
     assert assignments == {
         "split": expected,
-        "source__exit_bottom_0": expected,
-        "__junction_3": expected,
+        "source__exit_bottom": expected,
+        "__junction_source__exit_bottom": expected,
         "prepare": expected,
         "lower_in": {"lower": 0},
         "lower_done": {"lower": 0},
-        "lower_target__entry_right_2": {"lower": 0},
+        "lower_target__entry_right": {"lower": 0},
     }
 
 
@@ -2205,10 +2181,10 @@ def test_centreline_port_membership_is_frozen_before_materialisation() -> None:
     plan = next(item for item in graph.fan_plans if item.authored_source_id == "hub")
 
     assert plan.centreline_port_ids == (
-        "fetch__entry_left_2",
-        "report__entry_left_3",
-        "input__exit_right_0",
-        "fetch__exit_right_1",
+        "fetch__entry_left",
+        "report__entry_left",
+        "input__exit_right",
+        "fetch__exit_right",
     )
     port_id = plan.centreline_port_ids[0]
     graph.ports[port_id].side = PortSide.TOP
@@ -2224,11 +2200,11 @@ def test_absolute_centreline_anchor_is_frozen_before_materialisation() -> None:
     compute_layout(graph, validate=True)
     plan = next(item for item in graph.fan_plans if item.authored_source_id == "pre2")
 
-    assert plan.centreline_anchor == FanCentrelineAnchor("pre__exit_right_0")
+    assert plan.centreline_anchor == FanCentrelineAnchor("pre__exit_right")
     assert plan.local_frame_anchor == FanCentrelineAnchor("s_a")
     anchor_y = 137.0
     graph.stations[plan.centreline_anchor.station_id].y = anchor_y
-    graph.stations["src__entry_left_2"].y = 263.0
+    graph.stations["src__entry_left"].y = 263.0
 
     graph.ports.pop(plan.centreline_anchor.station_id)
     graph.edges.clear()
@@ -2254,7 +2230,7 @@ def test_diamond_branch_target_is_its_own_join() -> None:
     plan = next(item for item in graph.fan_plans if item.authored_source_id == "m1")
 
     assert plan.authored_join_station_id == "d1"
-    assert plan.join_station_id == "mid__exit_right_1"
+    assert plan.join_station_id == "mid__exit_right"
     assert all(
         path for branch in plan.branches for path in branch.continuation_resolved_paths
     )
@@ -2299,7 +2275,7 @@ def test_symmetric_style_keeps_planned_two_way_fan_on_shared_centreline() -> Non
 
     laid_out = parse_metro_mermaid(path.read_text())
     compute_layout(laid_out)
-    fork = laid_out.stations["s1__entry_left_2"]
+    fork = laid_out.stations["s1__entry_left"]
     branch_ys = [laid_out.stations[station_id].y for station_id in ("split", "salmon")]
     assert fork.y == pytest.approx(sum(branch_ys) / 2)
 
@@ -2307,13 +2283,13 @@ def test_symmetric_style_keeps_planned_two_way_fan_on_shared_centreline() -> Non
 @pytest.mark.parametrize(
     "fixture,fork_id,helper_id,stepped_id",
     [
-        ("bypass_label_rake.mmd", "align", "__bypass_quant_align_1", "quant"),
-        ("bypass_label_rake_left.mmd", "align", "__bypass_quant_align_1", "quant"),
-        ("bypass_label_rake_wide.mmd", "align", "__bypass_quant_align_1", "quant"),
+        ("bypass_label_rake.mmd", "align", "__bypass_quant__align", "quant"),
+        ("bypass_label_rake_left.mmd", "align", "__bypass_quant__align", "quant"),
+        ("bypass_label_rake_wide.mmd", "align", "__bypass_quant__align", "quant"),
         pytest.param(
             "bypass_v_tight.mmd",
             "m1",
-            "__bypass_m2_m1_1",
+            "__bypass_m2__m1",
             "m2",
             marks=pytest.mark.xfail(
                 strict=True,
@@ -2441,7 +2417,9 @@ def test_planned_fan_resources_resolve_through_final_route_plan() -> None:
         assert fan_plan.system_id is not None
         assert query.fan_plan(fan_plan.id) is fan_plan
         assert fan_plan.centreline_reference_id is not None
-        reference = query.shared_reference(fan_plan.centreline_reference_id)
+        reference = {item.id: item for item in observation.plan.shared_references}[
+            fan_plan.centreline_reference_id
+        ]
         demands = tuple(query.demand(item) for item in fan_plan.demand_ids)
         system = next(
             item for item in observation.plan.systems if item.id == reference.system_id
@@ -2451,7 +2429,7 @@ def test_planned_fan_resources_resolve_through_final_route_plan() -> None:
         assert reference.coordinate_regime is CoordinateRegime.RELATIVE_FRAME
         assert reference.id in system.shared_reference_ids
         assert fan_plan.id in system.fan_plan_ids
-        assert query.fan_plans_for_system(system.id) == (fan_plan,)
+        assert system.fan_plan_ids == (fan_plan.id,)
         assert (
             tuple(
                 item.member_id
@@ -2461,7 +2439,8 @@ def test_planned_fan_resources_resolve_through_final_route_plan() -> None:
             == fan_plan.member_ids
         )
         assert all(
-            query.fan_plans_for_member(member_id) == (fan_plan,)
+            tuple(item for item in planned if member_id in item.member_ids)
+            == (fan_plan,)
             for member_id in fan_plan.member_ids
         )
         assert all(
@@ -2648,7 +2627,7 @@ def test_unchained_boundary_peers_read_the_seat_from_the_earlier_fork(
 ) -> None:
     """Two fans that only bound one station settle it without a chain between them.
 
-    Neither fan lanes, centres, carries or lands on ``extra__exit_right_3``, and
+    Neither fan lanes, centres, carries or lands on ``extra__exit_right``, and
     neither fork lies on the other's membership, so no topological order says
     which of them should hold the seat.  Both are reading a coordinate the
     section allocator settled, so one holder is as good as the other and the
@@ -2670,8 +2649,11 @@ def test_unchained_boundary_peers_read_the_seat_from_the_earlier_fork(
 
     candidates, ranks, read_from = seen[-1]
     by_fork = {plan.fork_station_id: plan for plan in candidates}
-    far, near = by_fork["__junction_8"], by_fork["__junction_9"]
-    seat = "extra__exit_right_3"
+    far, near = (
+        by_fork["__junction_src_far__exit_right"],
+        by_fork["__junction_src_near__exit_right"],
+    )
+    seat = "extra__exit_right"
 
     assert seat in claimed_station_ids(far) & claimed_station_ids(near)
     assert seat not in stated_station_ids(far) | stated_station_ids(near)
@@ -2806,7 +2788,8 @@ def test_an_undeclared_fan_gap_leg_is_named_by_the_gap_channel_check() -> None:
     undeclared = check_gap_channels_materialized(graph, [replay])
     assert [violation.message() for violation in undeclared] == [
         "undeclared gap channel: line 'upper' "
-        "(__junction_5->upper_target__entry_right_2) runs up at x=214.0 "
+        "(__junction_source__exit_bottom->upper_target__entry_right) "
+        "runs up at x=214.0 "
         "in gap (cols 0,1) with no declared GapSlot"
     ]
 
@@ -2842,15 +2825,14 @@ def test_branches_leaving_the_fork_together_share_one_lane_seat() -> None:
 
     assert plan.disposition is FanPlanDisposition.PLANNED
     assert len(peeled) == 5
-    assert {branch.root_station_id for branch in peeled} == {"__bypass_cram_star_1"}
+    assert {branch.root_station_id for branch in peeled} == {"__bypass_cram__star"}
     assert {branch.lane_offset for branch in peeled} == {plan.appearance_lane_pitch}
     assert [branch.lane_station_ids for branch in peeled].count(
-        ("__bypass_cram_star_1",)
+        ("__bypass_cram__star",)
     ) == 1
     assert (
         sum(
-            "__bypass_cram_star_1" in branch.lane_station_ids
-            for branch in plan.branches
+            "__bypass_cram__star" in branch.lane_station_ids for branch in plan.branches
         )
         == 1
     )
@@ -2862,11 +2844,11 @@ def test_peel_only_boundary_port_is_left_to_the_lane_it_carries() -> None:
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
     plan = next(item for item in graph.fan_plans if item.fork_station_id == "star")
 
-    assert "align_sec__exit_right_0" not in plan.centreline_port_ids
-    assert graph.stations["align_sec__exit_right_0"].y == pytest.approx(
-        graph.stations["__bypass_cram_star_1"].y
+    assert "align_sec__exit_right" not in plan.centreline_port_ids
+    assert graph.stations["align_sec__exit_right"].y == pytest.approx(
+        graph.stations["__bypass_cram__star"].y
     )
-    assert graph.stations["align_sec__exit_right_0"].y != pytest.approx(
+    assert graph.stations["align_sec__exit_right"].y != pytest.approx(
         graph.stations["star"].y
     )
 
@@ -2886,3 +2868,298 @@ def test_lane_seat_keys_number_seats_in_landing_order() -> None:
         fan_lane_offsets(("a", "b"), 10.0, "a", (0, 0))
     with pytest.raises(ValueError, match="do not cover every branch"):
         fan_lane_offsets(("a", "b"), 10.0, "a", (0,))
+
+
+CROSSING_BRANCHES = (
+    ROOT / "tests" / "data" / "fan_carriers" / "crossing_branches_at_entry.mmd"
+)
+
+
+def _branch(rank: int, *edges: tuple[str, str, str]) -> SimpleNamespace:
+    return SimpleNamespace(
+        rank=rank,
+        resolved_paths=(
+            tuple(
+                SimpleNamespace(source=s, target=t, line_id=lid) for s, t, lid in edges
+            ),
+        ),
+    )
+
+
+def _carrier_ids(branches: list[SimpleNamespace]) -> set[str]:
+    graph = parse_metro_mermaid(
+        "%%metro line: x | X | #ff0000\n"
+        "%%metro line: y | Y | #0000ff\n"
+        "graph LR\n"
+        "    a -->|x,y| b\n"
+        "    p -->|x,y| m\n    m -->|x,y| q\n"
+        "    r -->|x,y| s\n"
+    )
+    carriers = fan_plans._offset_carriers(
+        graph,
+        branches=branches,
+        offset_line_order=("x", "y"),
+        shared_paths=(),
+        shared_station_ids=(),
+        upstream_carriers=(),
+        offset_sign=1,
+    )
+    return {carrier.station_id for carrier in carriers}
+
+
+def test_branches_sharing_a_neighbour_at_a_station_make_it_a_carrier() -> None:
+    assert _carrier_ids([_branch(0, ("a", "b", "x")), _branch(1, ("a", "b", "y"))]) == {
+        "a",
+        "b",
+    }
+
+
+def test_branches_only_crossing_at_a_station_leave_it_free() -> None:
+    assert (
+        _carrier_ids(
+            [
+                _branch(0, ("p", "m", "x"), ("m", "q", "x")),
+                _branch(1, ("r", "m", "y"), ("m", "s", "y")),
+            ]
+        )
+        == set()
+    )
+
+
+def test_crossing_branches_hold_distinct_lanes_at_the_entry_they_cross() -> None:
+    """Qc's spur and Parent's parent_child only cross at Child's entry: the
+    entry carries no fan slot, and the hand-overs at Fastqc and Align keep
+    theirs.  parent_child holds the lane on one side of main at the entry,
+    so Fastqc hands spur the lane on the other, and spur runs on it straight
+    into Child."""
+    graph = parse_metro_mermaid(CROSSING_BRANCHES.read_text())
+    compute_layout(graph, validate=True)
+    carriers = {
+        carrier.station_id: {slot.line_id: slot.slot for slot in carrier.assignments}
+        for plan in graph.fan_plans
+        if plan.owns_geometry
+        for carrier in plan.offset_carriers
+    }
+    assert "child__entry_left" not in carriers
+    assert carriers["fastqc"] == {"main": 0, "spur": -1}
+    assert carriers["align"] == {"main": 0, "parent_child": 1}
+    lanes = recorded_lane_plan(graph).tracks.lanes
+    assert (
+        lanes[("fastqc", "spur")]
+        == lanes[("qc__exit_right", "spur")]
+        == lanes[("child__entry_left", "spur")]
+        != lanes[("child__entry_left", "parent_child")]
+    )
+
+
+FLAT_LEVER_SINGLE = (
+    ROOT
+    / "tests"
+    / "data"
+    / "bypass_label_obstacles"
+    / "flat_lever_collinear_retry_single.mmd"
+)
+
+
+@pytest.mark.parametrize(
+    ("downstream_lines", "expected"),
+    [
+        (("l0", "l1", "l3", "l4"), {"l0": 0, "l4": 1, "l3": 2, "l1": 3}),
+        (("l0", "l3"), {"l0": 0, "l3": 2}),
+    ],
+    ids=["born_line_takes_a_free_lane", "departed_line_leaves_its_lane_empty"],
+)
+def test_a_carrier_keeps_its_upstream_carriers_lanes_along_a_run(
+    downstream_lines: tuple[str, ...], expected: dict[str, int]
+) -> None:
+    graph = parse_metro_mermaid(FLAT_LEVER_SINGLE.read_text())
+    carriers = {
+        "s0n0": frozenset({"l0", "l3", "l4"}),
+        "s0n1": frozenset(downstream_lines),
+    }
+
+    slots = fan_plans._run_consistent_slots(graph, ("l0", "l1", "l4", "l3"), carriers)
+
+    assert slots["s0n0"] == {"l0": 0, "l4": 1, "l3": 2}
+    assert slots["s0n1"] == expected
+
+
+def test_a_fan_line_holds_one_slot_along_each_run() -> None:
+    graph = parse_metro_mermaid(FLAT_LEVER_SINGLE.read_text())
+    compute_layout(graph)
+    (carriers,) = (
+        {
+            carrier.station_id: {a.line_id: a.slot for a in carrier.assignments}
+            for carrier in plan.offset_carriers
+        }
+        for plan in graph.fan_plans
+        if plan.owns_geometry
+    )
+    upstream, downstream = carriers["s0n0"], carriers["s0n1"]
+    assert {lid: downstream[lid] for lid in upstream} == upstream
+
+
+SAME_DESTINATION_VERTICAL_CONVERGENCE = (
+    ROOT / "examples" / "topologies" / "same_destination_vertical_convergence.mmd"
+)
+
+
+def _slots_by_station(carriers) -> dict[str, dict[str, int]]:  # type: ignore[no-untyped-def]
+    return {
+        carrier.station_id: {a.line_id: a.slot for a in carrier.assignments}
+        for carrier in carriers
+    }
+
+
+def _owned_carrier_slots(graph: MetroGraph) -> dict[str, dict[str, int]]:
+    """Carrier slots of every fan plan that owns geometry on *graph*."""
+    return _slots_by_station(
+        carrier
+        for plan in graph.fan_plans
+        if plan.owns_geometry
+        for carrier in plan.offset_carriers
+    )
+
+
+def _forked_source_convergence(s3_direction: str = "LR") -> str:
+    """``same_destination_vertical_convergence`` with a leaf forked off ``n0_1``.
+
+    The leaf makes ``n0_1`` a fan fork whose plan owns ``s3``'s level run, on
+    which ``lower`` hands over to ``upper`` at ``n3_1`` and ``upper`` hands back
+    to ``lower`` at ``n3_2``: ``lower`` meets the run twice with ``upper``
+    between.
+    """
+    text = SAME_DESTINATION_VERTICAL_CONVERGENCE.read_text()
+    anchor = "        n0_0 -->|scaffold| n0_1\n"
+    header = "    subgraph s3 [Lower feeder]\n"
+    assert anchor in text and header in text
+    text = text.replace(header, f"{header}        %%metro direction: {s3_direction}\n")
+    return text.replace(
+        anchor, anchor + "        leaf[Leaf]\n        n0_1 -->|scaffold| leaf\n"
+    )
+
+
+def test_a_carrier_keeps_its_upstream_carriers_lane_for_a_line_handed_back() -> None:
+    graph = parse_metro_mermaid(_forked_source_convergence())
+    carriers = {
+        "n3_0": frozenset({"scaffold", "lower"}),
+        "n3_1": frozenset({"upper", "lower"}),
+        "n3_2": frozenset({"upper", "lower"}),
+    }
+
+    slots = fan_plans._run_consistent_slots(
+        graph,
+        ("scaffold", "obstacle_feed", "obstacle", "upper", "feeder", "lower"),
+        carriers,
+    )
+
+    assert slots["n3_0"] == {"scaffold": 0, "lower": 1}
+    assert slots["n3_1"] == slots["n3_2"] == {"lower": 1, "upper": 3}
+
+
+@pytest.mark.parametrize("s3_direction", ["LR", "RL", "TB", "BT"])
+def test_a_line_handed_back_along_a_run_holds_one_lane(s3_direction: str) -> None:
+    graph = parse_metro_mermaid(_forked_source_convergence(s3_direction))
+    compute_layout(graph)
+    carriers = _owned_carrier_slots(graph)
+    assert {carriers[n]["lower"] for n in ("n3_0", "n3_1", "n3_2")} == {1}
+    lanes = recorded_lane_plan(graph).tracks.lanes
+    assert len({lanes[(n, "lower")] for n in ("n3_0", "n3_1", "n3_2")}) == 1
+
+
+def _carriers_of_every_plan(
+    monkeypatch: pytest.MonkeyPatch, path: Path
+) -> list[dict[str, dict[str, int]]]:
+    """Each fan plan's carrier slots on *path*, owning geometry or not."""
+    seated: list[dict[str, dict[str, int]]] = []
+    offset_carriers = fan_plans._offset_carriers
+
+    def record(*args, **kwargs):  # type: ignore[no-untyped-def]
+        carriers = offset_carriers(*args, **kwargs)
+        seated.append(_slots_by_station(carriers))
+        return carriers
+
+    monkeypatch.setattr(fan_plans, "_offset_carriers", record)
+    compute_layout(parse_metro_mermaid(path.read_text()))
+    return seated
+
+
+def test_every_plan_seats_a_handed_back_line_on_one_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On the unedited map no plan owns ``s3``, so its carriers reach no
+    geometry; every plan that seats them still gives ``lower`` one lane."""
+    plans = _carriers_of_every_plan(monkeypatch, SAME_DESTINATION_VERTICAL_CONVERGENCE)
+
+    runs = [plan for plan in plans if {"n3_1", "n3_2"} <= plan.keys()]
+    assert runs
+    for plan in runs:
+        assert plan["n3_1"]["lower"] == plan["n3_2"]["lower"]
+
+
+def test_a_line_that_rejoins_a_run_by_its_own_path_keeps_that_paths_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``l3`` stops at FASTQC, whose run carries ``l0`` on to bin_index, and
+    reaches bin_index along its own path from pca through vcf.  The plan
+    whose run is FASTQC to bin_index does not hand ``l3`` FASTQC's lane, so
+    every plan seats ``l3`` at bin_index where its own path brings it."""
+    plans = _carriers_of_every_plan(
+        monkeypatch,
+        ROOT / "tests" / "data" / "fan_carriers" / "line_rejoining_by_its_own_path.mmd",
+    )
+
+    seated = [plan for plan in plans if "s2n3" in plan]
+    assert len(seated) >= 2
+    assert any(
+        plan["s2n2"]["l3"] != plan["s2n3"]["l3"] for plan in seated if "s2n2" in plan
+    )
+    assert len({plan["s2n3"]["l3"] for plan in seated}) == 1
+
+
+def test_a_line_that_leaves_for_another_row_packs_where_it_starts_again() -> None:
+    """``l2`` leaves Sec 1's entry for N1.2's row, so at N1.3 it starts a path
+    of its own: it packs beside ``l4`` in N1.3's marker."""
+    graph = parse_metro_mermaid(
+        (
+            ROOT / "examples" / "topologies" / "fanout_line_reused_nonadjacent_leg.mmd"
+        ).read_text()
+    )
+    compute_layout(graph)
+    carriers = _owned_carrier_slots(graph)
+    assert carriers["s1__entry_left"]["l2"] == 2
+    assert carriers["n1_3"] == {"l4": 0, "l2": 1}
+
+
+@pytest.mark.parametrize("holder_ahead", [True, False])
+def test_a_departing_name_takes_the_side_its_next_meeting_leaves_free(
+    holder_ahead: bool,
+) -> None:
+    graph = parse_metro_mermaid(CROSSING_BRANCHES.read_text())
+    carriers = {
+        "fastqc": frozenset({"main", "spur"}),
+        "align": frozenset({"main", "parent_child"}),
+    }
+    if holder_ahead:
+        carriers["__junction_parent__exit_right"] = frozenset({"main", "parent_child"})
+    slots = fan_plans._run_consistent_slots(
+        graph, ("main", "spur", "parent_child"), carriers
+    )
+
+    fan_plans._seat_departures_on_the_free_side(graph, carriers, slots)
+
+    assert slots["fastqc"] == {"main": 0, "spur": -1 if holder_ahead else 1}
+
+
+def test_carriers_disagreeing_on_a_line_along_one_run_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Disagreeing(lane_plan._Tracks):
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+            self.fan_slots[("child__entry_left", "parent_child")] = 2
+
+    monkeypatch.setattr(lane_plan, "_Tracks", Disagreeing)
+    graph = parse_metro_mermaid(CROSSING_BRANCHES.read_text())
+    with pytest.raises(RuntimeError, match="one lane per line"):
+        compute_layout(graph)

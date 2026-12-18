@@ -13,7 +13,10 @@ from nf_metro.layout.phases._common import (
     continuation_track_is_realizable,
     continuation_track_predecessors,
 )
-from nf_metro.layout.phases.fan_bundles import _carry_full_bundle_continuations
+from nf_metro.layout.phases.fan_bundles import (
+    _carry_continuation_tracks,
+    _predecessor_first,
+)
 from nf_metro.layout.phases.guards import (
     PhaseInvariantError,
     _guard_post_convergence_trunk_continues,
@@ -108,7 +111,7 @@ def test_unrelated_layer_occupant_blocks_continuation_track_carry(
 
     assert inherited["node"] == "pred"
     assert not continuation_track_is_realizable(graph, "node", "pred")
-    _carry_full_bundle_continuations(graph)
+    _carry_continuation_tracks(graph)
     assert graph.stations["node"].y == 140.0
     _guard_post_convergence_trunk_continues(graph, "test")
 
@@ -410,3 +413,57 @@ def test_tb_passthrough_fixture_keeps_its_column_without_a_relation() -> None:
     merge_lane, tail_lane = _lane_columns(graph, ("merge", "tail"))
 
     assert abs(tail_lane - merge_lane) <= SAME_COORD_TOLERANCE
+
+
+def test_predecessor_first_orders_each_chain_from_its_root() -> None:
+    relation = {"c": "b", "x": "w", "b": "a", "d": "c"}
+
+    assert _predecessor_first(relation) == ["b", "c", "x", "d"]
+
+
+def test_carry_moves_a_chain_from_its_root_down() -> None:
+    """``vcf`` follows ``summarise`` and ``bam`` follows ``vcf``.
+
+    The relation lists bam's pair before vcf's (vcf's comes from the equal-line
+    closure), so a carry in relation order would copy vcf's lane onto bam
+    before vcf itself moves.
+    """
+    graph = prepare_graph(
+        """
+%%metro line: l0 | Bam | #e6194b
+%%metro line: l1 | Export | #3cb44b
+%%metro grid: feed | 0,0
+%%metro grid: work | 1,0
+graph LR
+    subgraph feed [Feed]
+        export
+    end
+    subgraph work [Work]
+        assemble
+        summarise
+        vcf
+        bam
+        assemble -->|l0| summarise
+        summarise -->|l0,l1| vcf
+        vcf -->|l0,l1| bam
+    end
+    export -->|l0| assemble
+    export -->|l1| summarise
+"""
+    )
+    for layer, (sid, y) in enumerate(
+        (("assemble", 100.0), ("summarise", 100.0), ("vcf", 140.0), ("bam", 140.0))
+    ):
+        graph.stations[sid].layer = layer
+        graph.stations[sid].y = y
+    graph.stations["work__entry_left"].y = 60.0
+    relation = list(continuation_track_predecessors(graph).items())
+    assert relation.index(("bam", "vcf")) < relation.index(("vcf", "summarise"))
+
+    _carry_continuation_tracks(graph)
+
+    assert [graph.stations[sid].y for sid in ("summarise", "vcf", "bam")] == [
+        100.0,
+        100.0,
+        100.0,
+    ]

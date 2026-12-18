@@ -17,7 +17,7 @@ import re
 import sys
 from pathlib import Path
 
-from nf_metro.api import render_string
+from nf_metro.api import RenderConfig, render_string
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from build_render_diff import (  # noqa: E402
@@ -40,7 +40,7 @@ _MUTED_RULE_PAIR_RE = re.compile(
 
 def _render_inactive_lines_svg() -> str:
     text = (EXAMPLES / "inactive_lines.mmd").read_text()
-    return render_string(text, self_color_scheme=False)
+    return render_string(text, config=RenderConfig(self_color_scheme=False))
 
 
 def _strip_muted_rule(svg_text: str) -> str:
@@ -83,7 +83,9 @@ def _assert_no_cross_panel_class_match(selector_side: str, class_side: str) -> N
 
 def _render_adaptive_logo_svg() -> str:
     text = (EXAMPLES / "sarek_metro.mmd").read_text()
-    return render_string(text, source_dir=str(EXAMPLES), self_color_scheme=False)
+    return render_string(
+        text, source_dir=str(EXAMPLES), config=RenderConfig(self_color_scheme=False)
+    )
 
 
 def test_url_referenced_ids_are_unique_across_inlined_panels(tmp_path):
@@ -187,8 +189,8 @@ def test_build_diff_output_isolates_panel_stylesheets(tmp_path):
     assert build_diff(base_dir, pr_dir, output_dir)
 
     page = (output_dir / "index.html").read_text()
-    base_start = page.index('class="side side-base"')
-    pr_start = page.index('class="side side-pr"')
+    base_start = page.index('<figure class="cv-fig" data-v="base"')
+    pr_start = page.index('<figure class="cv-fig" data-v="pr"')
     side_base = page[base_start:pr_start]
     side_pr = page[pr_start:]
 
@@ -259,6 +261,22 @@ def test_watermark_version_only_difference_is_not_a_change(tmp_path):
     pr_dir.mkdir()
     (base_dir / "inactive_lines.svg").write_text(svg_text)
     (pr_dir / "inactive_lines.svg").write_text(bumped_svg_text)
+
+    assert not build_diff(base_dir, pr_dir, tmp_path / "out")
+
+
+def test_route_id_only_difference_is_not_a_change(tmp_path):
+    """Renders that differ only in their routes' data-route-id are unchanged."""
+    svg_text = _render_inactive_lines_svg()
+    assert "data-route-id" in svg_text, "fixture must carry route ids"
+    bare_svg_text = re.sub(r' data-route-id="[^"]*"', "", svg_text)
+
+    base_dir = tmp_path / "base"
+    pr_dir = tmp_path / "pr"
+    base_dir.mkdir()
+    pr_dir.mkdir()
+    (base_dir / "inactive_lines.svg").write_text(bare_svg_text)
+    (pr_dir / "inactive_lines.svg").write_text(svg_text)
 
     assert not build_diff(base_dir, pr_dir, tmp_path / "out")
 

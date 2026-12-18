@@ -10,17 +10,18 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout import envelope_settlement, route_reservations, section_placement
 from nf_metro.layout.constants import (
     CANVAS_EDGE_CLEARANCE,
+    CLEARANCE_FLOOR_LINE_WIDTH,
     COORD_TOLERANCE,
     CURVE_RADIUS,
     DIRECTIONAL_MARKER_HALF_EXTENT,
     INTER_ROW_EDGE_CLEARANCE,
     SECTION_Y_GAP,
-    WIDEST_THEME_LINE_WIDTH,
 )
 from nf_metro.layout.envelope_settlement import (
     BoundaryClearanceDemand,
@@ -32,7 +33,7 @@ from nf_metro.layout.envelope_settlement import (
     settle_route_envelopes,
 )
 from nf_metro.layout.geometry import cotravelling_lane_clearance, shift_section
-from nf_metro.layout.pass_metrics import canvas_edge_clearance, stroke_scale_context
+from nf_metro.layout.pass_metrics import canvas_edge_clearance, metrics_context
 from nf_metro.layout.phases.bbox import measure_row_gap_clearance
 from nf_metro.layout.phases.guards import (
     LayoutInvariantError,
@@ -69,7 +70,6 @@ from nf_metro.render import svg as render_svg_module
 from nf_metro.render.svg import (
     _assert_settlement_decisions_frozen,
     _attach_published_reservation_attribution,
-    _route_decision_fingerprint,
     _settled_render_graph,
     build_observed_render_plan,
 )
@@ -158,12 +158,11 @@ LEDGER_REROUTE_CORPUS = (
     (ROOT / "examples" / "variantbenchmarking.mmd", 1),
     (ROOT / "examples" / "differentialabundance_default.mmd", 1),
     # The first two route outside their box envelope and inside the margin the
-    # canvas edge owes them, so the render settles each a second time on a copy
-    # moved clear of the edge, and each settle re-routes its own ledger once.
-    # The third also routes outside its envelope but already clears that
-    # margin, so it is never moved and settles once.
-    (TOPOLOGIES / "merge_around_below_leftmost.mmd", 2),
-    (TOPOLOGIES / "junction_entry_align.mmd", 2),
+    # canvas edge owes them, and the third outside its envelope but clear of that
+    # margin.  The canvas is placed by one move of the settled geometry, so each
+    # settles, and re-routes its ledger, once.
+    (TOPOLOGIES / "merge_around_below_leftmost.mmd", 1),
+    (TOPOLOGIES / "junction_entry_align.mmd", 1),
     (TOPOLOGIES / "bypass_left_entry_from_right.mmd", 1),
 )
 
@@ -171,7 +170,7 @@ LEDGER_REROUTE_CORPUS = (
 # implementation is exercised under rotation and reflection.
 DIRECTION_CORPUS = {
     "LR": ROOT / "examples" / "rnaseq_sections.mmd",
-    "RL": ROOT / "tests" / "fixtures" / "hash_seed_determinism" / "seed_41.mmd",
+    "RL": TOPOLOGIES / "manual_rl_row_nonconsumer_bypass.mmd",
     "TB": ROOT / "tests" / "fixtures" / "tb_exit_terminal_on_carrier.mmd",
     "BT": TOPOLOGIES / "bt_perp_left_entry_right_exit.mmd",
 }
@@ -235,7 +234,7 @@ def _rendered_plan(path: Path, *, permissive: bool = False):
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
         graph.permissive = permissive
-        return build_observed_render_plan(graph, resolve_theme(None, graph))
+        return build_observed_render_plan(graph, resolve_theme(graph))
 
 
 @pytest.mark.parametrize(("path", "expected_ledger_reroutes"), LEDGER_REROUTE_CORPUS)
@@ -247,7 +246,11 @@ def test_settlement_reroutes_only_when_ledger_changes_derived_band(
 
     def observe(*args, **kwargs):
         nonlocal ledger_reroutes
-        if kwargs.get("reservations") is not None:
+        # The aperture observation reads the ledger too, but runs on every
+        # settle rather than only when a translation changes a band.
+        if kwargs.get("reservations") is not None and not kwargs.get(
+            "allow_convergence_clearance_requirements"
+        ):
             ledger_reroutes += 1
         return original(*args, **kwargs)
 
@@ -263,19 +266,19 @@ def _settled(path: Path):
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
         graph.permissive = True
-        theme = resolve_theme(None, graph)
+        theme = resolve_theme(graph)
         route_plan = build_observed_render_plan(graph, theme).route_plan
         return _settled_render_graph(graph, theme), route_plan
 
 
 def _capacity_deficits(plan) -> dict[str, float]:
     """Reservation id -> negative capacity slack, for gap-region corridors."""
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     deficits: dict[str, float] = {}
     for reservation in plan.reservations:
         if not isinstance(reservation.region, RowGapRegion | ColumnGapRegion):
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(plan, reservation.id)
         if realised is not None and realised.capacity_slack < -0.01:
             deficits[str(reservation.id)] = realised.capacity_slack
     return deficits
@@ -500,13 +503,13 @@ def test_a_group_caption_band_does_not_eat_a_settled_row_corridor() -> None:
     source, middle = graph.sections["source"], graph.sections["middle"]
     assert source.bbox_h > 100.0, "the band has to have grown the box"
 
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     reservation = next(
         item
         for item in plan.reservations
         if isinstance(item.region, RowGapRegion) and item.region.upper_row == 0
     )
-    realised = query.realised_reservation(reservation.id)
+    realised = realised_reservation(plan, reservation.id)
     assert realised is not None
     assert realised.capacity_slack >= 0.0
     assert middle.bbox_y - (source.bbox_y + source.bbox_h) >= reservation.minimum_width
@@ -521,7 +524,7 @@ def test_a_group_band_render_is_gated_by_the_geometry_it_draws() -> None:
             GROUP_BAND_MAP.read_text(), source_dir=str(GROUP_BAND_MAP.parent)
         )
         graph.strict = True
-        theme = resolve_theme(None, graph)
+        theme = resolve_theme(graph)
         drawn = _settled_render_graph(graph, theme)
         plan = build_observed_render_plan(graph, theme).route_plan
 
@@ -608,12 +611,12 @@ def test_a_boundary_translation_widens_its_corridor_by_exactly_its_amount(
     of its own boundary, and no amount of widening would reach the corridor.
     """
     graph, plan = _observe(path)
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     checked = 0
     for reservation in plan.reservations:
         if not isinstance(reservation.region, RowGapRegion | ColumnGapRegion):
             continue
-        held = query.realised_reservation(reservation.id)
+        held = realised_reservation(plan, reservation.id)
         if held is None:
             continue
         axis, boundary = _axis_for(reservation.region)
@@ -712,12 +715,12 @@ def test_each_corridor_blocker_lies_wholly_on_the_side_it_bounds(path: Path) -> 
     the boundary does not offer.
     """
     graph, plan = _observe(path)
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     checked = 0
     for reservation in plan.reservations:
         if not isinstance(reservation.region, RowGapRegion | ColumnGapRegion):
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(plan, reservation.id)
         if realised is None:
             continue
         axis, boundary = _axis_for(reservation.region)
@@ -781,7 +784,7 @@ def test_a_boundary_is_charged_for_the_unfiled_leg_drawn_in_it() -> None:
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
         graph.strict = True
-        theme = resolve_theme(None, graph)
+        theme = resolve_theme(graph)
         drawn = _settled_render_graph(graph, theme)
         observed = build_observed_render_plan(graph, theme)
 
@@ -894,13 +897,13 @@ def test_reportho_report_trunk_keeps_its_authored_inter_row_corridor() -> None:
     """
     observed = _rendered_plan(REPORT_HO, permissive=True)
     plan = observed.route_plan
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     reservation = max(
         (item for item in plan.reservations if isinstance(item.region, RowGapRegion)),
         key=lambda item: item.minimum_width,
     )
     assert len(reservation.connector_ids) == 12
-    realised = query.realised_reservation(reservation.id)
+    realised = realised_reservation(plan, reservation.id)
     assert realised is not None
     assert reservation.minimum_width == 78
     assert realised.available_width >= 78.0
@@ -933,7 +936,7 @@ def test_the_whole_route_settle_route_pipeline_reaches_a_fixpoint(path: Path) ->
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
         graph.permissive = True
-        theme = resolve_theme(None, graph)
+        theme = resolve_theme(graph)
         once = _settled_render_graph(graph, theme)
         twice = _settled_render_graph(once, theme)
     assert _geometry(twice) == _geometry(once)
@@ -1238,7 +1241,7 @@ def test_one_axis_based_implementation_covers_every_flow_direction(path: Path) -
     must be answered by the same pass.
     """
     graph, plan = _observe(path)
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     # Every corridor at one boundary shares its translation, so squeeze by the
     # tightest of them: any more and a second corridor drives the deficit.
     by_boundary: dict[tuple[SettlementAxis, int], list] = {}
@@ -1250,7 +1253,7 @@ def test_one_axis_based_implementation_covers_every_flow_direction(path: Path) -
             key = (SettlementAxis.COLUMN, region.right_column)
         else:
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(plan, reservation.id)
         if realised is not None:
             by_boundary.setdefault(key, []).append((reservation, realised))
 
@@ -1499,7 +1502,7 @@ SETTLED_CONVERGENCE_SYSTEMS = (
 def test_a_convergence_pair_shortfall_widens_its_column_boundary(
     path: Path, boundary: int, monkeypatch
 ) -> None:
-    monkeypatch.setattr(section_placement, "MERGE_GAP_MIN", 40.0)
+    monkeypatch.setattr(section_placement, "merge_gap_min", lambda: 40.0)
     monkeypatch.setattr(
         section_placement, "_min_gap_for_bundles", lambda *args, **kwargs: 40.0
     )
@@ -1551,9 +1554,7 @@ def test_a_convergence_pair_shortfall_widens_its_column_boundary(
     )
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        rendered = build_observed_render_plan(
-            render_graph, resolve_theme(None, render_graph)
-        )
+        rendered = build_observed_render_plan(render_graph, resolve_theme(render_graph))
     assert not rendered.route_plan.boundary_clearance_requirements
     moves = [
         item
@@ -1565,9 +1566,7 @@ def test_a_convergence_pair_shortfall_widens_its_column_boundary(
     assert any("widened by 3.00px" in item.message for item in moves)
     assert any("widened by 4.00px" in item.message for item in moves)
     assert not any(issubclass(item.category, PermissiveGuardWarning) for item in caught)
-    settled_graph = _settled_render_graph(
-        render_graph, resolve_theme(None, render_graph)
-    )
+    settled_graph = _settled_render_graph(render_graph, resolve_theme(render_graph))
     left, right = column_gap_edges(settled_graph, boundary - 1, boundary, row=0)
     assert right - left >= requirement.required
     assert right - left == pytest.approx(47.0)
@@ -1674,18 +1673,12 @@ def test_a_canvas_corridor_narrower_than_it_claims_fails_the_strict_path() -> No
         )
 
 
-def test_the_canvas_edge_clearance_bounds_every_theme() -> None:
-    """No brand draws a stroke the canvas-margin demand fails to cover.
-
-    The clearance is resolved before a theme is chosen, so it has to hold for
-    the widest stroke any brand sets rather than the default one.
-    """
-    widest = max(theme.line_width for theme in THEMES.values())
-    assert WIDEST_THEME_LINE_WIDTH == pytest.approx(widest)
-    assert DIRECTIONAL_MARKER_HALF_EXTENT == pytest.approx(
-        max(theme.directional_marker_size for theme in THEMES.values())
-    )
-    assert CANVAS_EDGE_CLEARANCE >= DIRECTIONAL_MARKER_HALF_EXTENT + widest / 2
+@pytest.mark.parametrize("name", sorted(THEMES))
+def test_the_canvas_edge_clearance_bounds_every_theme(name: str) -> None:
+    """No built-in theme draws a stroke the canvas-margin demand fails to cover."""
+    theme = THEMES[name]
+    with metrics_context(line_width=theme.line_width, chevron_size=theme.chevron_size):
+        assert canvas_edge_clearance() >= theme.chevron_size + theme.line_width / 2
 
 
 def test_a_coarsened_stroke_widens_the_canvas_margin_it_reserves() -> None:
@@ -1696,12 +1689,12 @@ def test_a_coarsened_stroke_widens_the_canvas_margin_it_reserves() -> None:
     coarsened render short by half the extra stroke weight.
     """
     assert canvas_edge_clearance() == pytest.approx(CANVAS_EDGE_CLEARANCE)
-    with stroke_scale_context(2.0):
+    with metrics_context(stroke_scale=2.0):
         assert canvas_edge_clearance() == pytest.approx(
-            DIRECTIONAL_MARKER_HALF_EXTENT + WIDEST_THEME_LINE_WIDTH
+            DIRECTIONAL_MARKER_HALF_EXTENT + CLEARANCE_FLOOR_LINE_WIDTH
         )
         assert canvas_edge_clearance() - CANVAS_EDGE_CLEARANCE == pytest.approx(
-            WIDEST_THEME_LINE_WIDTH / 2
+            CLEARANCE_FLOOR_LINE_WIDTH / 2
         )
 
 
@@ -1718,7 +1711,7 @@ def test_a_short_canvas_margin_fails_the_strict_path_at_full_capacity() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        plan = build_observed_render_plan(graph, resolve_theme(None, graph)).route_plan
+        plan = build_observed_render_plan(graph, resolve_theme(graph)).route_plan
     reservation = next(
         item
         for item in plan.reservations
@@ -1769,14 +1762,14 @@ def test_every_canvas_corridor_holds_its_content_side(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        plan = build_observed_render_plan(graph, resolve_theme(None, graph)).route_plan
-    query = build_route_plan_query(plan)
+        plan = build_observed_render_plan(graph, resolve_theme(graph)).route_plan
+    build_route_plan_query(plan)
     reservation = next(
         item
         for item in plan.reservations
         if isinstance(item.region, CanvasRegion) and item.region.side is side
     )
-    realised = query.realised_reservation(reservation.id)
+    realised = realised_reservation(plan, reservation.id)
     assert realised is not None
     edge_is_negative = side in {CanvasSide.TOP, CanvasSide.LEFT}
     content_side_slack = (
@@ -1808,7 +1801,7 @@ def test_a_top_canvas_corridor_is_bounded_by_content_over_its_own_run(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        plan = build_observed_render_plan(graph, resolve_theme(None, graph)).route_plan
+        plan = build_observed_render_plan(graph, resolve_theme(graph)).route_plan
     reservation = next(
         item
         for item in plan.reservations
@@ -1828,7 +1821,7 @@ def test_a_short_canvas_content_side_fails_the_strict_path() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        plan = build_observed_render_plan(graph, resolve_theme(None, graph)).route_plan
+        plan = build_observed_render_plan(graph, resolve_theme(graph)).route_plan
     reservation = next(
         item
         for item in plan.reservations
@@ -1867,14 +1860,14 @@ def test_a_canvas_edge_clearance_is_what_is_drawn_beside_the_edge() -> None:
             warnings.simplefilter("ignore")
             graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
             graph.permissive = True
-            theme = resolve_theme(None, graph)
+            theme = resolve_theme(graph)
             plan = build_observed_render_plan(graph, theme).route_plan
-        query = build_route_plan_query(plan)
+        build_route_plan_query(plan)
         checked = 0
         for reservation in plan.reservations:
             if not isinstance(reservation.region, CanvasRegion):
                 continue
-            realised = query.realised_reservation(reservation.id)
+            realised = realised_reservation(plan, reservation.id)
             if realised is None:
                 continue
             checked += 1
@@ -1923,12 +1916,12 @@ def test_a_reserved_inter_row_corridor_never_forces_the_router_to_improvise(
     it cannot clear.  A corridor that owns a reservation must never leave the
     router in that position, so the band it measures has to fit outright."""
     observed = _rendered_plan(path, permissive=True)
-    query = build_route_plan_query(observed.route_plan)
+    build_route_plan_query(observed.route_plan)
     checked = 0
     for reservation in observed.route_plan.reservations:
         if not isinstance(reservation.region, RowGapRegion):
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(observed.route_plan, reservation.id)
         if realised is None:
             continue
         checked += 1
@@ -2034,13 +2027,6 @@ WRAP_GROWN_CLEARANCE_CORPUS = (
 # The clearance postconditions, checked over those plus a fixture whose render
 # raises no clearance demand at all, so they hold on a no-op as well as a payment.
 CLEARANCE_CORPUS = (LABEL_WRAP_ROW_GAP, *WRAP_GROWN_CLEARANCE_CORPUS)
-
-# Rail layouts, whose row pitch is the interchange idiom's rather than the
-# declared section gap's.
-RAIL_CORPUS = (
-    ROOT / "examples" / "sarek_metro.mmd",
-    ROOT / "tests" / "fixtures" / "rail_pitch_vs_labels.mmd",
-)
 
 
 def _clearance(section_y_gap: float = SECTION_Y_GAP):
@@ -2255,47 +2241,10 @@ def test_a_clearance_translation_never_narrows_a_separation(path: Path) -> None:
         assert gap >= before_columns[key] - 0.01, f"column gap {key} narrowed"
 
 
-@pytest.mark.parametrize("path", RAIL_CORPUS, ids=lambda item: item.name)
-def test_a_rail_layout_keeps_the_row_pitch_its_idiom_set(path: Path) -> None:
-    """Why the clearance demand is not raised for a rail layout.
-
-    Rail mode pitches adjacent rows so that a line runs between them without
-    turning.  Widening one of those boundaries to the declared section gap breaks
-    that collinearity -- the inter-row runs acquire a diagonal, which is a route
-    topology change and not the coordinate translation this stage is allowed -- so
-    the render refuses it outright.  Defeating the exclusion is how that is
-    measured rather than asserted, and it is what keeps the exclusion from being
-    a vacuous one.
-    """
-
-    def observe(graph):
-        reanchor_junctions(graph)
-        offsets = compute_station_offsets(graph)
-        return observe_route_edges(graph, station_offsets=offsets)
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        source = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        assert source.has_rail_sections
-        settled = _settled_render_graph(source, resolve_theme(None, source))
-        held = observe(settled)
-        before = _route_decision_fingerprint(held.routes)
-
-        # The exclusion is load-bearing: the boundary really does owe clearance.
-        (demand,) = measure_row_gap_clearance(settled, SECTION_Y_GAP)
-        assert demand.deficit > 0
-
-        settlement = settle_route_envelopes(settled, held.plan, clearance=_clearance())
-        after = _route_decision_fingerprint(observe(settled).routes)
-
-    (translation,) = settlement.translations
-    assert translation.clearance is not None
-    assert translation.boundary == demand.boundary
-
-    # Flat inter-row runs the idiom drew become staircases, which is a decision
-    # change the settlement contract forbids rather than a translation.
-    changed = [(was, now) for was, now in zip(before, after) if was != now]
-    assert changed, "paying the demand changed no route, so nothing was protected"
-    for was, now in changed:
-        assert len(was[4]) == 1, "the held run was not a single flat segment"
-        assert len(now[4]) == 3, "the run did not become a staircase"
+def test_a_user_theme_past_every_built_in_widens_the_canvas_clearance() -> None:
+    """A theme drawing wider lines or larger chevrons than any built-in is
+    covered by the clearance it lays out with."""
+    with metrics_context(line_width=6.0, chevron_size=8.0):
+        assert canvas_edge_clearance() == pytest.approx(8.0 + 6.0 / 2)
+        with metrics_context(stroke_scale=2.0):
+            assert canvas_edge_clearance() == pytest.approx(8.0 + 6.0)

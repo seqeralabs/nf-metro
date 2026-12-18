@@ -7,13 +7,13 @@ a list of Violation objects describing any problems found.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 
 from nf_metro.layout.constants import Y_SPACING
 from nf_metro.layout.geometry import (
     AxisFrame,
-    flow_start_coord,
     iter_coincident_stations,
     iter_section_overlaps,
     iter_serpentine_backtracks,
@@ -45,6 +45,17 @@ class Violation:
     severity: Severity
     message: str
     context: dict = field(default_factory=dict)
+
+
+def min_drawn_section_bbox_top(graph: MetroGraph) -> float | None:
+    """Smallest ``bbox_y`` among sections that own a grid cell, or ``None``.
+
+    Implicit holders draw no box or header badge, so they are excluded.
+    """
+    return min(
+        (s.bbox_y for s in graph.real_sections.values() if s.bbox_h > 0),
+        default=None,
+    )
 
 
 def shared_same_line_turn_vertices(
@@ -804,6 +815,20 @@ def check_station_as_elbow(
     return violations
 
 
+def _flow_start_coord(direction: str, coords: Iterable[float]) -> float | None:
+    """The flow-axis coordinate *direction*'s flow starts from, among *coords*.
+
+    The smallest coordinate for a forward flow (LR/TB) and the largest for a
+    reversed one (RL/BT).  Callers comparing something against "the end the flow
+    starts at" get the extreme that means it without branching on the sense, and
+    can order against it by scaling both sides by :meth:`AxisFrame.flow_sign`.
+
+    ``None`` for an empty *coords*.
+    """
+    sign = AxisFrame.flow_sign(direction)
+    return min(coords, key=lambda c: c * sign, default=None)
+
+
 def check_perp_entry_precedes_flow_start(
     graph: MetroGraph, tolerance: float = 10.0
 ) -> list[Violation]:
@@ -840,7 +865,7 @@ def check_perp_entry_precedes_flow_start(
             continue
 
         sign = AxisFrame.flow_sign(section.direction)
-        flow_start_y = flow_start_coord(section.direction, (y for _, _, y in entries))
+        flow_start_y = _flow_start_coord(section.direction, (y for _, _, y in entries))
         assert flow_start_y is not None
         # Scaling both sides by the flow sign makes one comparison cover a
         # downward and an upward flow.

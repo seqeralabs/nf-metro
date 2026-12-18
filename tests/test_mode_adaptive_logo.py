@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from PIL import Image as PILImage
 
-from nf_metro.api import render_string
+from nf_metro.api import RenderConfig, render_string
 from nf_metro.parser.model import MetroGraph
 from nf_metro.render.legend import (
     logo_image_kwargs,
@@ -18,7 +18,6 @@ from nf_metro.render.legend import (
 from nf_metro.render.ns import adaptive_logo_mask_ids as _adaptive_logo_mask_ids
 from nf_metro.render.svg import (
     _effective_logo_path,
-    _has_adaptive_logos,
     _is_adaptive_mode,
     _resolve_logo,
 )
@@ -86,7 +85,7 @@ def test_empty_when_no_logo_set():
 
 
 def test_effective_logo_path_honors_mode_independent_of_brand_style():
-    """``%%metro style:`` selects the brand (nfcore/seqera); the light/dark
+    """``%%metro style:`` selects the theme (default/seqera); the light/dark
     display mode is an independent axis. The logo variant returned should
     track the resolved mode passed by the caller, not the brand style."""
     g = _graph_with_logo(logo_path_light="light.png", logo_path_dark="dark.png")
@@ -179,18 +178,6 @@ def test_mask_defs_are_identical_for_two_different_assets(tmp_path):
     assert _mask_defs(wide_svg) == _mask_defs(tall_svg)
     # The assets themselves differ, so the shared defs are not a rendering fluke.
     assert wide_svg != tall_svg
-
-
-def test_has_adaptive_logos_false_when_files_missing():
-    g = _graph_with_logo(
-        logo_path_light="nonexistent_light.png", logo_path_dark="nonexistent_dark.png"
-    )
-    assert not _has_adaptive_logos(g)
-
-
-def test_has_adaptive_logos_false_when_variants_empty():
-    g = _graph_with_logo(logo_path="single.png")
-    assert not _has_adaptive_logos(g)
 
 
 def test_is_adaptive_mode_true_when_both_set():
@@ -365,8 +352,8 @@ def _embedded_image_bytes(svg: str) -> bytes:
 
 def test_baked_mode_embeds_matching_logo_variant(tmp_path):
     """A concrete ``--mode`` bake (``chrome_css=False``) must embed that
-    mode's logo variant. The pipeline's brand style (nfcore/seqera, set here
-    via ``dark`` which aliases nfcore) must not influence the choice."""
+    mode's logo variant. The map's theme (``seqera`` here) must not
+    influence the choice."""
     light_file = tmp_path / "light.png"
     dark_file = tmp_path / "dark.png"
     _write_png(light_file, color=(255, 0, 0))
@@ -374,14 +361,14 @@ def test_baked_mode_embeds_matching_logo_variant(tmp_path):
 
     text = (
         f"%%metro logo: {light_file} | {dark_file}\n"
-        "%%metro style: dark\n"
+        "%%metro style: seqera\n"
         "%%metro line: main | Main | #0570b0\n"
         "graph LR\n"
         "    a[A] -->|main| b[B]\n"
     )
 
-    light_svg = render_string(text, mode="light", chrome_css=False)
-    dark_svg = render_string(text, mode="dark", chrome_css=False)
+    light_svg = render_string(text, mode="light", config=RenderConfig(chrome_css=False))
+    dark_svg = render_string(text, mode="dark", config=RenderConfig(chrome_css=False))
 
     assert _embedded_image_bytes(light_svg) == light_file.read_bytes()
     assert _embedded_image_bytes(dark_svg) == dark_file.read_bytes()
@@ -413,4 +400,4 @@ def test_data_uri_logo_with_quote_is_rejected_before_rendering():
     )
 
     with pytest.raises(ValueError, match="base64"):
-        render_string(text, chrome_css=False)
+        render_string(text, config=RenderConfig(chrome_css=False))

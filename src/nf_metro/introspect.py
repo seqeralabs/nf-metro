@@ -17,13 +17,18 @@ are out of scope here -- render and read the manifest for laid-out geometry.
 
 Everything reported is available immediately after
 :func:`~nf_metro.parser.parse_metro_mermaid`, which runs auto-layout and section
-resolution internally; no full layout pass is required.
+resolution internally; no full layout pass is required.  The one exception is
+the section number badge, which the layout assigns:
+:func:`rendered_section_numbers` supplies it.
 """
 
 from __future__ import annotations
 
+import copy
 import json
+import warnings
 from collections import Counter
+from collections.abc import Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -31,13 +36,18 @@ import yaml
 
 from nf_metro.parser.provenance import ConnectorEndpointRole, EffectiveDecision
 from nf_metro.parser.route_topology import build_route_topology_query
-from nf_metro.themes import resolve_style
 
 if TYPE_CHECKING:
-    from nf_metro.parser.model import MetroGraph
+    from nf_metro.parser.model import MetroGraph, Section
     from nf_metro.parser.route_topology import RouteConnector
 
-__all__ = ["build_info", "format_info_json", "format_info_text", "station_kind"]
+__all__ = [
+    "build_info",
+    "format_info_json",
+    "format_info_text",
+    "rendered_section_numbers",
+    "station_kind",
+]
 
 StationKind = Literal["station", "junction", "port", "bypass", "hidden", "unknown"]
 
@@ -116,15 +126,60 @@ def station_kind(graph: MetroGraph, station_id: str) -> StationKind:
     return "station"
 
 
-def build_info(graph: MetroGraph, warnings: list[str] | None = None) -> dict[str, Any]:
+def rendered_section_numbers(graph: MetroGraph) -> dict[str, int | None] | None:
+    """Section badge numbers as the render draws them, or ``None`` if layout
+    fails.
+
+    Numbers are assigned in layout (stage 1.4), so this lays out a copy of *graph*
+    (the original, and the inferred defaults recorded on it, stay untouched).
+    A section that draws no badge maps to ``None``."""
+    from nf_metro.layout.engine import compute_layout
+
+    laid_out = copy.deepcopy(graph)
+    # Layout warnings describe the render, not the map being inspected.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            compute_layout(laid_out)
+        except Exception:
+            return None
+    return {
+        sid: section.number if section.has_badge else None
+        for sid, section in laid_out.sections.items()
+    }
+
+
+def _badge_number(
+    section_numbers: Mapping[str, int | None] | None, section: Section
+) -> int | None:
+    """The section's badge number: the supplied one if given, else its authored
+    override or parsed number, with none for a section that draws no box."""
+    if section_numbers is not None and section.id in section_numbers:
+        return section_numbers[section.id]
+    if not section.draws_box:
+        return None
+    number = (
+        section.number if section.number_override is None else section.number_override
+    )
+    return number if number > 0 else None
+
+
+def build_info(
+    graph: MetroGraph,
+    warnings: list[str] | None = None,
+    *,
+    section_numbers: Mapping[str, int | None] | None = None,
+) -> dict[str, Any]:
     """Assemble the structured introspection dict for a parsed graph.
 
     *warnings* are parse-time warning messages captured by the caller (the
     parser emits these via :mod:`warnings`); pass ``None`` for none.
 
-    ``style`` reports the theme name the map resolves to, which is the name
-    ``--theme`` accepts: an alias or an unrecognised value is reported as the
-    brand the render will actually use, not as authored.
+    *section_numbers* overrides the badge numbers read from *graph* (use
+    :func:`rendered_section_numbers` for a graph that has not been laid out).
+    A section that draws no badge reports ``None``.
+
+    ``style`` reports the map's ``%%metro theme:`` (or ``style:``) as written.
     """
     real_sections = graph.real_sections
     topology_query = build_route_topology_query(graph)
@@ -139,14 +194,30 @@ def build_info(graph: MetroGraph, warnings: list[str] | None = None) -> dict[str
                     _connector_side_info(graph, connector, role)
                 )
 
+    from nf_metro.render.palette import line_color_pair
+    from nf_metro.themes import ThemeError, resolve_theme
+
+    warnings = list(warnings or [])
+    try:
+        line_theme = resolve_theme(graph)
+    except ThemeError as e:
+        line_theme = None
+        warnings.append(f"line colors not resolved from the theme: {e}")
     lines = []
     for lid, line in graph.lines.items():
         route_raw = graph.line_stations(lid)
+        light, dark = (
+            line_color_pair(line_theme, line)
+            if line_theme is not None
+            else (line.color, line.dark_color or line.color)
+        )
         lines.append(
             {
                 "id": lid,
                 "display_name": line.display_name,
-                "color": line.color,
+                "color": light,
+                "dark_color": dark,
+                "pinned": line.pinned,
                 "style": line.style,
                 # route_raw includes synthetic ports/junctions; route excludes them.
                 "n_stations": len(route_raw),
@@ -166,7 +237,7 @@ def build_info(graph: MetroGraph, warnings: list[str] | None = None) -> dict[str
             {
                 "id": sid,
                 "name": sec.name,
-                "number": sec.number,
+                "number": _badge_number(section_numbers, sec),
                 "n_stations": len(sec.station_ids),
                 "direction": sec.direction,
                 "direction_inferred": (
@@ -256,8 +327,8 @@ def build_info(graph: MetroGraph, warnings: list[str] | None = None) -> dict[str
     return {
         "title": graph.title or None,
         "caption": graph.caption or None,
-        "style": resolve_style(graph.style),
-        "warnings": list(warnings or []),
+        "style": graph.style,
+        "warnings": warnings,
         "counts": {
             "stations": len(graph.stations),
             "edges": len(graph.edges),
@@ -271,6 +342,7 @@ def build_info(graph: MetroGraph, warnings: list[str] | None = None) -> dict[str
         "stations": stations,
         "ports": ports,
         "junctions": sorted(graph.junctions),
+        "hand_edits": [{"op": e.op, "target": e.target} for e in graph.hand_edits],
         "section_dag": {"edges": dag_edges},
         "layout": {
             "fold_threshold_provenance": _decision_info(
@@ -333,6 +405,18 @@ def to_yaml(value: object) -> list[str]:
     return text.split("\n")
 
 
+def _color_label(line: dict[str, Any]) -> str | None:
+    """A line's colour for the text report: where it comes from, and its dark
+    colour when that differs."""
+    color, dark = line["color"], line["dark_color"]
+    if color is None:
+        return None
+    label = f"{color} ({'pinned' if line['pinned'] else 'theme'})"
+    if dark and dark.lower() != color.lower():
+        label += f" / {dark} dark"
+    return label
+
+
 def _info_summary(info: dict[str, Any]) -> dict[str, Any]:
     """The stable headline summary: title, counts, lines, sections."""
     summary: dict[str, Any] = {"title": info["title"]}
@@ -343,7 +427,7 @@ def _info_summary(info: dict[str, Any]) -> dict[str, Any]:
     summary["lines"] = [
         {
             "name": line["display_name"],
-            "color": line["color"],
+            "color": _color_label(line),
             "stations": line["n_stations"],
         }
         for line in info["lines"]
@@ -356,6 +440,8 @@ def _info_summary(info: dict[str, Any]) -> dict[str, Any]:
         }
         for sec in info["sections"]
     ]
+    if info["hand_edits"]:
+        summary["hand_edits"] = len(info["hand_edits"])
     return summary
 
 

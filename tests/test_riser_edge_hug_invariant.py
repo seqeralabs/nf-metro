@@ -8,8 +8,8 @@ fold corner, where ``orf_calling -> psite_id`` climbed ``orf_calling``'s left ed
 
 Covers:
 
-* Happy-path: every shipped topology and example routes with no riser hugging a
-  section edge.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
 * Targeted: ``riboseq_fold_two_dir_entry`` seats its ``orf_calling -> psite_id``
   back-connection midway in the corridor between ``psite_id`` and ``orf_calling``.
 * Meaningfulness: seating that same riser one curve radius off ``orf_calling``'s
@@ -23,58 +23,34 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from nf_metro.layout.constants import COORD_TOLERANCE, CURVE_RADIUS
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.common import RoutedPath
 from nf_metro.layout.routing.invariants import (
-    _MIN_RISER_EDGE_CLEARANCE,
+    _min_riser_edge_clearance,
     check_no_riser_hugs_section_edge,
 )
-from nf_metro.parser.mermaid import parse_metro_mermaid
+from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import MetroGraph
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-FIXTURE_DIRS = (
-    REPO_ROOT / "tests" / "fixtures" / "topologies",
-    REPO_ROOT / "examples" / "topologies",
-    REPO_ROOT / "examples",
-)
 RIBOSEQ = REPO_ROOT / "examples" / "topologies" / "riboseq_fold_two_dir_entry.mmd"
 
 
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    for d in FIXTURE_DIRS:
-        paths.extend(sorted(d.glob("*.mmd")))
-    return paths
-
-
 def _route(path: Path):
-    graph = parse_metro_mermaid(path.read_text())
+    graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
     return graph, routes, offsets
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_riser_hugs_section_edge_in_gallery(path: Path) -> None:
-    """No TOP-entry riser climbs the outside of a section box in any fixture."""
-    graph, routes, offsets = _route(path)
-    violations = check_no_riser_hugs_section_edge(graph, routes, offsets)
-    assert not violations, "\n".join(v.message() for v in violations)
-
-
 def _riboseq_back_connection(
     graph: MetroGraph, routes: list[RoutedPath]
 ) -> tuple[RoutedPath, float, float]:
     """The ``orf_calling -> psite_id`` route and the corridor walls it rises in."""
-    (route,) = [r for r in routes if r.edge.source == "orf_calling__exit_left_3"]
+    (route,) = [r for r in routes if r.edge.source == "orf_calling__exit_left"]
     psite = graph.sections["psite_id"]
     return route, psite.bbox_x + psite.bbox_w, graph.sections["orf_calling"].bbox_x
 
@@ -88,8 +64,8 @@ def test_riboseq_back_connection_rises_mid_corridor() -> None:
     assert riser_xs, "expected a riser in the psite/orf corridor"
     for x in riser_xs:
         assert (
-            x - gap_lo >= _MIN_RISER_EDGE_CLEARANCE
-            and gap_hi - x >= _MIN_RISER_EDGE_CLEARANCE
+            x - gap_lo >= _min_riser_edge_clearance()
+            and gap_hi - x >= _min_riser_edge_clearance()
         ), f"riser at x={x} hugs a wall of gap [{gap_lo}, {gap_hi}]"
 
 
@@ -108,4 +84,4 @@ def test_checker_fires_on_a_wall_hugging_riser() -> None:
     violations = check_no_riser_hugs_section_edge(graph, routes, offsets)
 
     assert [(v.line_id, v.section_id) for v in violations] == [("ribo", "orf_calling")]
-    assert violations[0].clearance < _MIN_RISER_EDGE_CLEARANCE
+    assert violations[0].clearance < _min_riser_edge_clearance()

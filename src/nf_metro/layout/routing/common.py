@@ -7,20 +7,16 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import AbstractSet, NamedTuple
+from types import MappingProxyType
+from typing import AbstractSet, Literal, NamedTuple
 
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
-    BYPASS_CLEARANCE,
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
-    CURVE_RADIUS,
     DEFAULT_LINE_PRIORITY,
     EDGE_TO_BUNDLE_CLEARANCE,
     HEADER_CLEARANCE,
-    INTER_ROW_EDGE_CLEARANCE,
-    INTER_ROW_HEADER_CLEARANCE,
-    MIN_CORRIDOR_Y_OVERLAP,
     OFFSET_STEP,
     SECTION_HEADER_PROTRUSION,
     graph_offset_step,
@@ -31,12 +27,21 @@ from nf_metro.layout.geometry import (
     cotravelling_lanes_fuse,
     lanes_run_along_x,
     lanes_run_along_y,
+    packed_section_visual_order,
+    section_column_span,
+    section_row_span,
     sections_share_a_column,
     spans_share_corridor,
 )
+from nf_metro.layout.pass_metrics import (
+    active_curve_radius,
+    bypass_clearance,
+    inter_row_edge_clearance,
+    inter_row_header_clearance,
+    min_corridor_y_overlap,
+)
 from nf_metro.layout.route_topology import (
     convergence_junction_ids,
-    merge_fanout_junction_ids,
 )
 from nf_metro.layout.routing.reserved_bands import (
     ReservedBand,
@@ -105,6 +110,23 @@ class SourceTurnout:
             raise ValueError("a source turnout has a positive finite radius")
 
 
+EXIT_SIDE_DIRECTION: Mapping[PortSide, Direction] = {
+    PortSide.RIGHT: Direction.R,
+    PortSide.LEFT: Direction.L,
+    PortSide.TOP: Direction.U,
+    PortSide.BOTTOM: Direction.D,
+}
+"""The direction a line travels leaving an exit port on each side."""
+
+ENTRY_SIDE_DIRECTION: Mapping[PortSide, Direction] = {
+    PortSide.LEFT: Direction.R,
+    PortSide.RIGHT: Direction.L,
+    PortSide.TOP: Direction.D,
+    PortSide.BOTTOM: Direction.U,
+}
+"""The direction a line travels entering an entry port on each side."""
+
+
 def right_normal_axis_sign(direction: Direction) -> int:
     """Return the screen-axis sign of the right-hand normal to *direction*."""
     return 1 if direction in (Direction.R, Direction.U) else -1
@@ -136,6 +158,62 @@ def segment_direction(
     if abs(dx) <= COORD_TOLERANCE and abs(dy) > COORD_TOLERANCE:
         return Direction.D if dy > 0 else Direction.U
     return None
+
+
+def tolerant_sign(delta: float) -> int:
+    """The sign of *delta*, ``0`` within ``COORD_TOLERANCE``."""
+    if abs(delta) <= COORD_TOLERANCE:
+        return 0
+    return 1 if delta > 0 else -1
+
+
+def leg_direction_sequence(
+    points: Sequence[tuple[float, float]],
+) -> tuple[tuple[int, int], ...]:
+    """The screen-axis signs of each leg of *points*, runs of one sign merged.
+
+    A coordinate change within ``COORD_TOLERANCE`` counts as none, so a leg
+    reads ``(0, 1)`` straight down or ``(1, 1)`` on a down-right diagonal; a
+    collapsed leg adds nothing.  Two routes with the same sequence turn the
+    same way at every bend, so concentric turns keep their lateral order.
+    """
+
+    sequence: list[tuple[int, int]] = []
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        leg = (tolerant_sign(x1 - x0), tolerant_sign(y1 - y0))
+        if leg != (0, 0) and (not sequence or sequence[-1] != leg):
+            sequence.append(leg)
+    return tuple(sequence)
+
+
+def unit_vector(
+    start: tuple[float, float], end: tuple[float, float]
+) -> tuple[float, float] | None:
+    """The unit vector from *start* to *end*, or ``None`` for a leg no longer
+    than :data:`COORD_TOLERANCE`."""
+    length = math.dist(start, end)
+    if length <= COORD_TOLERANCE:
+        return None
+    return ((end[0] - start[0]) / length, (end[1] - start[1]) / length)
+
+
+def turn_unit_vectors(
+    prev: tuple[float, float], corner: tuple[float, float], nxt: tuple[float, float]
+) -> tuple[tuple[float, float], tuple[float, float]] | None:
+    """The unit vectors into and out of *corner*, or ``None`` where either leg is
+    degenerate or the legs run straight on."""
+    u_in, u_out = unit_vector(prev, corner), unit_vector(corner, nxt)
+    if u_in is None or u_out is None:
+        return None
+    if abs(u_in[0] * u_out[1] - u_in[1] * u_out[0]) <= COORD_TOLERANCE_FINE:
+        return None
+    return u_in, u_out
+
+
+def leg_key(unit: tuple[float, float]) -> tuple[float, float]:
+    """*unit* rounded so the concentric corner sizer and
+    :func:`check_coincident_corner_radii` agree on which legs run one way."""
+    return (round(unit[0], 3), round(unit[1], 3))
 
 
 def is_orthogonal_turn(
@@ -361,6 +439,29 @@ def row_top_edge(
     return min((s.bbox_y for s in secs), default=default)
 
 
+def gap_above_row(graph: MetroGraph, row: int) -> tuple[float, float]:
+    """``(top, bottom)`` of the inter-row band ABOVE grid *row*.
+
+    The band runs from the bottom edge of the row above down to *row*'s top
+    edge, computed over all columns so a traverse in it stays clear of every
+    section in the span.  For a source exactly one row up this is the band just
+    below the source row; for a source further up it is the wider band the
+    intervening rows leave abutting *row*.  An empty row directly above leaves
+    the band to the lowest section lying wholly above *row*.  With no section
+    above at all the band is canvas headroom (:func:`section_lies_before`) and
+    has only its bottom, so both ends report *row*'s top edge.
+    """
+    bottom = row_top_edge(graph, row)
+    above = [
+        s.bbox_y + s.bbox_h
+        for s in graph.sections.values()
+        if s.bbox_h > 0 and section_row_span(s)[1] < row
+    ]
+    if not above:
+        return bottom, bottom
+    return row_bottom_edge(graph, row - 1, default=max(above)), bottom
+
+
 def lowest_section_bottom_crossing_span(
     graph: MetroGraph,
     span_lo: float,
@@ -453,7 +554,7 @@ def header_corridor_y(
 
     Above the row (``below=False``) the channel sits a header band above the
     top edge; below it sits a route's clearance under the bottom edge.  The
-    full :data:`INTER_ROW_HEADER_CLEARANCE` applies only when a section
+    full ``inter_row_header_clearance()`` applies only when a section
     occupies the gap above the row (contributing a header badge); the topmost
     row has only the canvas-top title band, so the smaller
     :data:`EDGE_TO_BUNDLE_CLEARANCE` keeps the channel from overshooting it.
@@ -469,22 +570,43 @@ def header_corridor_y(
             + base_radius
         )
     clearance = (
-        INTER_ROW_HEADER_CLEARANCE
-        if section_exists_above_row(graph, row)
+        inter_row_header_clearance()
+        if section_lies_before(graph, "y", row)
         else EDGE_TO_BUNDLE_CLEARANCE
     )
     return row_top_edge(graph, row, default=default, col=col) - clearance - base_radius
 
 
-def section_exists_above_row(graph: MetroGraph, row: int) -> bool:
-    """True if any section lies entirely above grid *row* (its bottom row is
-    a higher row than *row*).
+def section_lies_before(graph: MetroGraph, axis: Literal["x", "y"], index: int) -> bool:
+    """True if a section lies wholly before grid *index* along *axis*: above row
+    *index* for ``"y"``, left of column *index* for ``"x"``.
 
-    Distinguishes a row with a genuine inter-row gap above it (a section
-    contributes a header badge there) from the topmost row, which has only
-    the canvas-top padding above.
+    Distinguishes a row or column with a genuine gap before it (a section
+    bounds it, and above a row contributes a header badge) from the outermost
+    one, which has only the canvas margin before it.  That margin is headroom
+    rather than a gap: the render places the canvas once, around everything
+    drawn, so a run there always fits and only whether it crosses another
+    section can rule it out.
     """
-    return any(s.grid_row + s.grid_row_span - 1 < row for s in graph.sections.values())
+    span = section_row_span if axis == "y" else section_column_span
+    return any(span(s)[1] < index for s in graph.sections.values())
+
+
+def section_precedes(graph: MetroGraph, a: Section, b: Section) -> bool:
+    """Whether section *a* sits to the left of *b* along the flow axis.
+
+    Grid column orders sections in different cells; two sections packed into one
+    cell (:attr:`MetroGraph.cell_packs`) share a column, so their directive order
+    (earlier = left) breaks the tie.
+    """
+    if a.grid_col != b.grid_col:
+        return a.grid_col < b.grid_col
+    members = packed_section_visual_order(
+        graph.sections, graph.cell_packs.get((a.grid_col, a.grid_row), ())
+    )
+    if a.id in members and b.id in members:
+        return members.index(a.id) < members.index(b.id)
+    return False
 
 
 def flanked_cross_row_riser_neighbour_col(
@@ -864,6 +986,9 @@ class RoutedPath:
     Set by wrap / around-section / TOP-entry handlers whose vertical
     channels follow a special concentric loop (all corners share one
     radius) that the standard L-shape re-stacking would break."""
+    seats_in_gap: bool = False
+    """The gap allocation seats this exempt route's declared channel with the
+    gap's other channels."""
     gap_slots: list[GapSlot] = field(default_factory=list)
     """Symbolic gap-relative slots for this route's vertical channel runs.
 
@@ -1206,6 +1331,9 @@ class PortPeeloffBundle(NamedTuple):
     trunk_sign: int
     vertical_sign: int
     port_lead_sign: int
+    crossed: frozenset[str] = frozenset()
+    """Lines a recorded forced crossing exchanges at the port
+    (:func:`~nf_metro.layout.lane_plan.entry_crossing_lines`)."""
 
 
 class OpposingEntryConfluence(NamedTuple):
@@ -1356,10 +1484,13 @@ def iter_same_destination_approach_bundles(
     graph: MetroGraph,
     step: float,
     *,
-    min_common_run: float = 2 * CURVE_RADIUS,
+    min_common_run: float | None = None,
     max_separation: float = EDGE_TO_BUNDLE_CLEARANCE,
 ) -> Iterator[SameDestinationVerticalBundle]:
     """Yield complete same-direction H-V-H groups eligible for tight bundling."""
+    min_common_run = (
+        2 * active_curve_radius() if min_common_run is None else min_common_run
+    )
 
     def admit(route: RoutedPath, tail: PeeloffTail, port: Port) -> bool:
         return (
@@ -1830,14 +1961,14 @@ def feasible_same_destination_approach_proposals(
                 other_lo, other_hi = sorted((other_start[1], other_end[1]))
                 if (
                     min(candidate_hi, other_hi) - max(candidate_lo, other_lo)
-                    <= MIN_CORRIDOR_Y_OVERLAP
+                    <= min_corridor_y_overlap()
                 ):
                     continue
                 required = cotravelling_lane_clearance(
                     same_line=route.line_id == other.line_id,
                     counter_running=candidate_down
                     is not (other_end[1] > other_start[1]),
-                    curve_radius=CURVE_RADIUS,
+                    curve_radius=active_curve_radius(),
                     offset_step=offset_step,
                 )
                 if (
@@ -1860,7 +1991,7 @@ def iter_opposing_entry_confluences(
     graph: MetroGraph,
     step: float,
     *,
-    min_common_approach: float = 2 * CURVE_RADIUS,
+    min_common_approach: float | None = None,
 ) -> Iterator[OpposingEntryConfluence]:
     """Yield complete entry groups that bundle after approaching from both sides.
 
@@ -1868,6 +1999,11 @@ def iter_opposing_entry_confluences(
     occupy one contiguous channel band, and share a substantial vertical run.
     Requiring the complete port line set keeps route-system ownership atomic.
     """
+    min_common_approach = (
+        2 * active_curve_radius()
+        if min_common_approach is None
+        else min_common_approach
+    )
     by_shape: dict[
         tuple[str, int, int],
         list[tuple[RoutedPath, PeeloffTail]],
@@ -1993,7 +2129,7 @@ def iter_port_peeloff_bundles(
     step: float,
     *,
     require_contiguous: bool = True,
-    min_common_suffix: float = 2 * CURVE_RADIUS,
+    min_common_suffix: float | None = None,
 ) -> Iterator[PortPeeloffBundle]:
     """Yield each destination-facing peel-off bundle into a side entry port.
 
@@ -2003,6 +2139,9 @@ def iter_port_peeloff_bundles(
     track-step band; the runtime guard disables that filter so a missing eager
     bundling pass cannot make the check vacuous.
     """
+    min_common_suffix = (
+        2 * active_curve_radius() if min_common_suffix is None else min_common_suffix
+    )
     by_shape: dict[
         tuple[str, int, int, int],
         list[tuple[RoutedPath, PeeloffTail]],
@@ -2026,6 +2165,8 @@ def iter_port_peeloff_bundles(
                 tail.port_lead_sign,
             )
         ].append((rp, tail))
+
+    from nf_metro.layout.lane_plan import entry_crossing_lines
 
     for shape, entries in by_shape.items():
         port_id, trunk_sign, vertical_sign, port_lead_sign = shape
@@ -2051,19 +2192,29 @@ def iter_port_peeloff_bundles(
             trunk_sign,
             vertical_sign,
             port_lead_sign,
+            entry_crossing_lines(graph, port_id) & per_line.keys(),
         )
 
 
 def peeloff_trunk_line_order(bundle: PortPeeloffBundle) -> list[str]:
-    """Top-to-bottom trunk order implied by the destination port's line slots."""
-    port_order = sorted(bundle.per_line, key=lambda lid: bundle.per_line[lid].port_y)
-    if bundle.trunk_sign == bundle.port_lead_sign:
-        return port_order
-    return list(reversed(port_order))
+    """Top-to-bottom trunk order implied by the destination port's line slots;
+    lines a recorded crossing exchanges at the port keep their trunk order
+    among the slots they hold."""
+    per_line = bundle.per_line
+    port_order = sorted(per_line, key=lambda lid: per_line[lid].port_y)
+    if bundle.trunk_sign != bundle.port_lead_sign:
+        port_order.reverse()
+    kept = iter(sorted(bundle.crossed, key=lambda lid: per_line[lid].trunk_y))
+    return [next(kept) if lid in bundle.crossed else lid for lid in port_order]
+
+
+NO_LANDING_ORDERS: Mapping[str, Sequence[str]] = MappingProxyType({})
 
 
 def peeloff_target_slots(
-    bundle: PortPeeloffBundle, step: float
+    bundle: PortPeeloffBundle,
+    step: float,
+    landing_orders: Mapping[str, Sequence[str]] = NO_LANDING_ORDERS,
 ) -> dict[str, PeeloffSlot]:
     """Map each line of *bundle* to the slot its trunk depth earns.
 
@@ -2072,14 +2223,20 @@ def peeloff_target_slots(
     while the first H-to-V turn independently decides whether approach X
     follows or reverses trunk order.
 
-    Risers spread wider than one bundle width close up onto the pitch rather
+    Risers spread at least one bundle width re-ladder onto the pitch rather
     than merely permuting the Xs already realised: only this bundle's lines
-    descend the corridor, so a band sized by the wider fan that emitted them
-    holds lanes nothing runs in.  Closing up stays inside the bundle's own
-    corridor; opening a *narrower* band up needs room outboard of it, which the
-    separation stages own, so a fused band keeps its realised channels.  Port Y
-    is the destination port's own line stack rather than this bundle's to
-    choose, and stays as realised throughout.
+    descend the corridor, so they take one lane each at the pitch.
+    Re-laddering stays inside the bundle's own corridor; opening a *narrower*
+    band up needs room outboard of it, which the separation stages own, so a
+    fused band keeps its realised channels.  Port Y is the destination port's
+    own line stack rather than this bundle's to choose, and stays as realised
+    throughout.
+
+    A port whose landing the plan decided (*landing_orders*, its lines in
+    ascending port Y, :mod:`~nf_metro.layout.routing.landing_deal`) is dealt
+    in that order instead: each line takes the port Y of its rank there and
+    the peel-X of the matching trunk rank, so the risers rise in the order
+    the plan lands them.
     """
     per_line = bundle.per_line
     n = len(per_line)
@@ -2088,17 +2245,25 @@ def peeloff_target_slots(
         port_approach_channel_xs(
             realised_xs, step, inner_is_max=bundle.port_lead_sign > 0
         )
-        if realised_xs[-1] - realised_xs[0] > (n - 1) * step + COORD_TOLERANCE
+        if realised_xs[-1] - realised_xs[0] >= (n - 1) * step - COORD_TOLERANCE
         else realised_xs
     )
     y_slots = sorted(t.port_y for t in per_line.values())
-    ranked = sorted(per_line, key=lambda lid: per_line[lid].trunk_y)
     x_follows_trunk = x_follows_trunk_direction(bundle.vertical_sign, bundle.trunk_sign)
     y_follows_trunk = bundle.port_lead_sign == bundle.trunk_sign
+    order = landing_orders.get(bundle.port_id)
+    if order is not None and set(order) != set(per_line):
+        order = None
+    if order is not None:
+        ranked = list(order if y_follows_trunk else reversed(order))
+    else:
+        ranked = sorted(per_line, key=lambda lid: per_line[lid].trunk_y)
     return {
         lid: PeeloffSlot(
             x_slots[i if x_follows_trunk else n - 1 - i],
-            y_slots[i if y_follows_trunk else n - 1 - i],
+            per_line[lid].port_y
+            if bundle.crossed
+            else y_slots[i if y_follows_trunk else n - 1 - i],
             i if x_follows_trunk else n - 1 - i,
         )
         for i, lid in enumerate(ranked)
@@ -2385,11 +2550,64 @@ def exempt_dogleg_lanes(
     )
 
 
+def inter_section_corridor(graph: MetroGraph, edge: Edge) -> tuple[object, ...] | None:
+    """The shared geometric corridor *edge* travels between sections.
+
+    Edges sharing a corridor descend one vertical channel position in one
+    direction, so :func:`compute_bundle_info` indexes them as one bundle.
+    ``None`` for a horizontal edge, which needs no bundling.
+    """
+    src_st, tgt_st = graph.edge_endpoints(edge)
+    sx, sy, tx, ty = src_st.x, src_st.y, tgt_st.x, tgt_st.y
+    dx = tx - sx
+    dy = ty - sy
+
+    if abs(dy) < COORD_TOLERANCE_FINE:
+        return None
+
+    v_dir = 1 if dy > 0 else -1
+
+    if abs(dx) < COORD_TOLERANCE:
+        # Vertical: group by shared X position
+        return ("V", round(sx), v_dir)
+    # L-shaped: group by the inter-column gap the vertical channel will
+    # occupy.  Use (src_col, tgt_col) when section info is available so that
+    # edges from different ports in the same column share one bundle and get
+    # proper offsets.  Fall back to round(sx) for junctions or edges without
+    # section info.
+    h_dir = 1 if dx > 0 else -1
+    src_sec = graph.sections.get(src_st.section_id) if src_st.section_id else None
+    tgt_sec = graph.sections.get(tgt_st.section_id) if tgt_st.section_id else None
+    col_key: int | tuple[int, ...]
+    if src_sec and tgt_sec and src_sec.grid_col != tgt_sec.grid_col:
+        # Include both rows: two cross-column wraps sharing a column pair
+        # but stacked in different inter-row gaps (a serpentine taller
+        # than 2x2) descend the same channel X at different Y bands and
+        # are distinct corridors, not one interleaved bundle.
+        col_key = (
+            src_sec.grid_col,
+            tgt_sec.grid_col,
+            src_sec.grid_row,
+            tgt_sec.grid_row,
+        )
+    elif tgt_sec:
+        # Source is a junction: include target column AND row so
+        # edges to different sections get separate bundles.  A
+        # junction can fan to two targets in the same column but
+        # different rows; those are distinct corridors and must not be
+        # conflated into one over-wide interleaved bundle.
+        col_key = (round(sx), tgt_sec.grid_col, tgt_sec.grid_row)
+    else:
+        col_key = round(sx)
+    return ("L", col_key, v_dir, h_dir)
+
+
 def compute_bundle_info(
     graph: MetroGraph,
     junction_ids: set[str],
     line_priority: dict[str, int],
     bottom_exit_junctions: set[str] | None = None,
+    station_offsets: Mapping[tuple[str, str], float] | None = None,
 ) -> dict[tuple[str, str, str], tuple[int, int]]:
     """Pre-compute bundle assignments for inter-section edges.
 
@@ -2398,6 +2616,10 @@ def compute_bundle_info(
     per-line positions within each bundle. This ensures lines traveling
     between sections are visually parallel with proper spacing, rather
     than overlapping at the same X coordinate.
+
+    A bundle leaving one LEFT or RIGHT exit of a section whose lanes run
+    along Y takes the order of its lines' *station_offsets* at the exit, the
+    lane plan's order there.
 
     Returns dict mapping (source_id, target_id, line_id) -> (index, count).
     """
@@ -2414,64 +2636,14 @@ def compute_bundle_info(
 
         inter_edges.append((edge, src.x, src.y, tgt.x, tgt.y))
 
-    # Group by corridor: edges sharing the same vertical channel
-    # Key: (route_type, rounded_channel_position, vertical_direction)
     corridor_groups: dict[
         tuple[object, ...], list[tuple[Edge, float, float, float, float]]
     ] = defaultdict(list)
 
     for item in inter_edges:
-        edge, sx, sy, tx, ty = item
-        dx = tx - sx
-        dy = ty - sy
-
-        if abs(dy) < COORD_TOLERANCE_FINE:
-            continue  # Horizontal edges don't need bundling
-
-        v_dir = 1 if dy > 0 else -1
-
-        if abs(dx) < COORD_TOLERANCE:
-            # Vertical: group by shared X position
-            key: tuple[object, ...] = ("V", round(sx), v_dir)
-        else:
-            # L-shaped: group by the inter-column gap the vertical
-            # channel will occupy.  Use (src_col, tgt_col) when
-            # section info is available so that edges from different
-            # ports in the same column share one bundle and get
-            # proper offsets.  Fall back to round(sx) for junctions
-            # or edges without section info.
-            h_dir = 1 if dx > 0 else -1
-            src_st, tgt_st = graph.edge_endpoints(edge)
-            src_sec = (
-                graph.sections.get(src_st.section_id) if src_st.section_id else None
-            )
-            tgt_sec = (
-                graph.sections.get(tgt_st.section_id) if tgt_st.section_id else None
-            )
-            col_key: int | tuple[int, ...]
-            if src_sec and tgt_sec and src_sec.grid_col != tgt_sec.grid_col:
-                # Include both rows: two cross-column wraps sharing a column pair
-                # but stacked in different inter-row gaps (a serpentine taller
-                # than 2x2) descend the same channel X at different Y bands and
-                # are distinct corridors, not one interleaved bundle.
-                col_key = (
-                    src_sec.grid_col,
-                    tgt_sec.grid_col,
-                    src_sec.grid_row,
-                    tgt_sec.grid_row,
-                )
-            elif tgt_sec:
-                # Source is a junction: include target column AND row so
-                # edges to different sections get separate bundles.  A
-                # junction can fan to two targets in the same column but
-                # different rows; those are distinct corridors and must not be
-                # conflated into one over-wide interleaved bundle.
-                col_key = (round(sx), tgt_sec.grid_col, tgt_sec.grid_row)
-            else:
-                col_key = round(sx)
-            key = ("L", col_key, v_dir, h_dir)
-
-        corridor_groups[key].append(item)
+        key = inter_section_corridor(graph, item[0])
+        if key is not None:
+            corridor_groups[key].append(item)
 
     # Assign per-line positions within each corridor
     assignments: dict[tuple[str, str, str], tuple[int, int]] = {}
@@ -2482,6 +2654,7 @@ def compute_bundle_info(
         source_ids = {e[0].source for e in group}
         if len(source_ids) == 1:
             exit_port_id = group[0][0].source
+            port = graph.ports.get(exit_port_id)
             if bottom_exit_junctions and exit_port_id in bottom_exit_junctions:
                 # Vertical-first: longest drop (largest target Y) is
                 # outermost (i=0) to prevent crossings at corners.
@@ -2491,17 +2664,29 @@ def compute_bundle_info(
                         line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY),
                     )
                 )
-            elif (port := graph.ports.get(exit_port_id)) and not port.is_entry:
+            elif port is None or port.is_entry:
+                group.sort(
+                    key=lambda e: line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY)
+                )
+            elif (
+                port.side in (PortSide.LEFT, PortSide.RIGHT)
+                and lanes_run_along_y(graph.section_for_port(port).direction)
+                and station_offsets is not None
+                and all((exit_port_id, e[0].line_id) in station_offsets for e in group)
+            ):
+                group.sort(
+                    key=lambda e: (
+                        station_offsets[(exit_port_id, e[0].line_id)],
+                        line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY),
+                    )
+                )
+            else:
                 source_y = line_source_y_at_port(exit_port_id, graph)
                 group.sort(
                     key=lambda e: (
                         source_y.get(e[0].line_id, 0),
                         line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY),
                     )
-                )
-            else:
-                group.sort(
-                    key=lambda e: line_priority.get(e[0].line_id, DEFAULT_LINE_PRIORITY)
                 )
         else:
             # Fan-in: edges from different source ports. Sort by
@@ -2769,7 +2954,7 @@ def bypass_bottom_y(
     graph: MetroGraph,
     src_col: int,
     tgt_col: int,
-    clearance: float = BYPASS_CLEARANCE,
+    clearance: float | None = None,
     src_row: int | None = None,
     cross_row: bool = False,
     tgt_row: int | None = None,
@@ -2803,6 +2988,8 @@ def bypass_bottom_y(
     in no inter-row gap at all -- the allocation wins.
     """
 
+    if clearance is None:
+        clearance = bypass_clearance()
     lo, hi = min(src_col, tgt_col), max(src_col, tgt_col)
 
     if cross_row:
@@ -2811,8 +2998,7 @@ def bypass_bottom_y(
             # Target is in the bottommost row: route in the gap ABOVE it
             # rather than below the whole canvas (which would overshoot
             # and loop back up to the entry port).
-            upper_bottom = row_bottom_edge(graph, tgt_row - 1, default=0.0)
-            lower_top = row_top_edge(graph, tgt_row, default=upper_bottom)
+            upper_bottom, lower_top = gap_above_row(graph, tgt_row)
             return held_in_reserved_band(
                 _center_inter_row_channel(
                     upper_bottom,
@@ -2927,7 +3113,7 @@ def merge_trunk_force_cross_row(
         graph,
         src_col,
         tgt_col,
-        BYPASS_CLEARANCE,
+        bypass_clearance(),
         src_row=src_row,
         cross_row=False,
         tgt_row=tgt_row,
@@ -3138,16 +3324,14 @@ def resolve_section_colrow(
 def inter_row_wrap_band(n_lines: int, offset_step: float = OFFSET_STEP) -> float:
     """Bbox-to-bbox row gap a wrap bundle of *n_lines* needs.
 
-    A horizontal inter-row run keeps :data:`INTER_ROW_EDGE_CLEARANCE` below
-    the upper box edge and :data:`INTER_ROW_HEADER_CLEARANCE` above the next
+    A horizontal inter-row run keeps ``inter_row_edge_clearance()`` below
+    the upper box edge and ``inter_row_header_clearance()`` above the next
     row's header badge, with the bundle's ``(n_lines - 1) * offset_step``
     stagger between.  Section placement reserves this band
-    (:func:`~nf_metro.layout.section_placement._wrap_bundle_row_minimums`)
-    and the corridor checks against it (``_corridor_is_viable``); the single
-    definition keeps the two in lockstep.
+    (:func:`~nf_metro.layout.section_placement._wrap_bundle_row_minimums`).
     """
     span = max(n_lines - 1, 0) * offset_step
-    return INTER_ROW_EDGE_CLEARANCE + span + INTER_ROW_HEADER_CLEARANCE
+    return inter_row_edge_clearance() + span + inter_row_header_clearance()
 
 
 def reserved_row_band_between(
@@ -3233,15 +3417,15 @@ def inter_row_channel_y(
 def _inter_row_band_fits(upper_bottom: float, lower_top: float) -> bool:
     """Whether a horizontal run fits between two stacked rows with clearance.
 
-    True when the band keeps :data:`INTER_ROW_EDGE_CLEARANCE` below the upper
-    row's bottom edge and :data:`INTER_ROW_HEADER_CLEARANCE` above the lower
+    True when the band keeps ``inter_row_edge_clearance()`` below the upper
+    row's bottom edge and ``inter_row_header_clearance()`` above the lower
     row's header badge.  When it does not, a centred run grazes one edge, so a
     route prefers a different channel (the around-below loop / canvas-bottom
     dive) over this band.
     """
     return (
-        upper_bottom + INTER_ROW_EDGE_CLEARANCE
-        <= lower_top - INTER_ROW_HEADER_CLEARANCE
+        upper_bottom + inter_row_edge_clearance()
+        <= lower_top - inter_row_header_clearance()
     )
 
 
@@ -3250,16 +3434,16 @@ def fan_corridor_band(
 ) -> float | None:
     """Centre Y of the routing band between two stacked rows, or ``None``.
 
-    The band keeps :data:`INTER_ROW_EDGE_CLEARANCE` below the upper row's bottom
-    and :data:`INTER_ROW_HEADER_CLEARANCE` above the lower row's header badge.  A
+    The band keeps ``inter_row_edge_clearance()`` below the upper row's bottom
+    and ``inter_row_header_clearance()`` above the lower row's header badge.  A
     :class:`FanCorridor` shares one inter-row traverse band across a junction
     fan's branches, so the band must hold the whole nested bundle: returns the centre
     only when the clearance band is at least *span* wide (the bundle's full
     lateral extent), else ``None`` so those branches keep their own per-line
     clamped runs rather than nest past a box edge in a too-narrow gap.
     """
-    lo = upper_bottom + INTER_ROW_EDGE_CLEARANCE
-    hi = lower_top - INTER_ROW_HEADER_CLEARANCE
+    lo = upper_bottom + inter_row_edge_clearance()
+    hi = lower_top - inter_row_header_clearance()
     if hi - lo < span:
         return None
     return (lo + hi) / 2
@@ -3268,13 +3452,6 @@ def fan_corridor_band(
 def merge_junction_ids(graph: MetroGraph) -> set[str]:
     """Resolved convergence junctions selected by semantic route identity."""
     return set(convergence_junction_ids(graph))
-
-
-def merge_fanout_junctions(
-    graph: MetroGraph, merges: set[str] | None = None
-) -> set[str]:
-    """Resolved divergences feeding two or more same-line convergences."""
-    return set(merge_fanout_junction_ids(graph, convergence_ids=merges))
 
 
 def merge_fanout_pivot_reference(
@@ -3318,8 +3495,8 @@ def _center_inter_row_channel(
     which the closing guard reports.
 
     Without a reservation the channel is centred in the band that keeps
-    :data:`INTER_ROW_EDGE_CLEARANCE` above the bbox bottom of the row
-    above and :data:`INTER_ROW_HEADER_CLEARANCE` above the row below --
+    ``inter_row_edge_clearance()`` above the bbox bottom of the row
+    above and ``inter_row_header_clearance()`` above the row below --
     the latter clears the *header badge* (numbered circle + label) rather
     than just the bbox edge, so the run doesn't graze the next-row label.
     When the gap is too narrow to satisfy both margins the channel biases
@@ -3334,8 +3511,8 @@ def _center_inter_row_channel(
     """
     if reserved is not None:
         return reserved.place(offset)
-    lo = upper_bottom + INTER_ROW_EDGE_CLEARANCE
-    hi = lower_top - INTER_ROW_HEADER_CLEARANCE
+    lo = upper_bottom + inter_row_edge_clearance()
+    hi = lower_top - inter_row_header_clearance()
     if _inter_row_band_fits(upper_bottom, lower_top):
         return min(max((lo + hi) / 2 + offset, lo), hi)
     # Gap too narrow for both margins (typically a heterogeneous-row case
@@ -3469,7 +3646,7 @@ class CorridorRun:
         """The run's incoming and outgoing flanking corner radii."""
         stored = self.route.curve_radii or []
         return tuple(
-            stored[i] if 0 <= i < len(stored) else CURVE_RADIUS
+            stored[i] if 0 <= i < len(stored) else active_curve_radius()
             for i in (self.idx - 1, self.idx)
         )  # type: ignore[return-value]
 
@@ -3683,3 +3860,52 @@ def stack_diverted_junction_branches(
         ):
             diverted.append(edge)
     return tuple(diverted) if len(diverted) == 1 else ()
+
+
+def _compute_diagonal_placement(
+    run_src: float,
+    run_tgt: float,
+    diagonal_run: float,
+    src_min_straight: float,
+    tgt_min_straight: float,
+    is_fork: bool,
+    is_join: bool,
+) -> tuple[float, float]:
+    """Compute diagonal start/end on the run axis.
+
+    Shared by ``_route_diagonal`` (horizontal run axis) and
+    ``_route_tb_diagonal`` (vertical run axis).  The caller maps the
+    result back to (x, y) coordinates.
+
+    Returns (diag_start, diag_end) in run-axis coordinates.
+    """
+    delta = run_tgt - run_src
+    sign = 1.0 if delta > 0 else -1.0
+    half_diag = diagonal_run / 2
+
+    # Bias diagonal toward fork/join stations
+    if is_fork:
+        mid = run_src + sign * (src_min_straight + half_diag)
+    elif is_join:
+        mid = run_tgt - sign * (tgt_min_straight + half_diag)
+    else:
+        mid = (run_src + run_tgt) / 2
+
+    diag_start = mid - sign * half_diag
+    diag_end = mid + sign * half_diag
+
+    # Clamp to ensure minimum straight runs at endpoints
+    if sign > 0:
+        diag_start = max(diag_start, run_src + src_min_straight)
+        diag_end = min(diag_end, run_tgt - tgt_min_straight)
+        if diag_end < diag_start:
+            midpoint = (diag_start + diag_end) / 2
+            diag_start = diag_end = midpoint
+    else:
+        diag_start = min(diag_start, run_src - src_min_straight)
+        diag_end = max(diag_end, run_tgt + tgt_min_straight)
+        if diag_end > diag_start:
+            midpoint = (diag_start + diag_end) / 2
+            diag_start = diag_end = midpoint
+
+    return diag_start, diag_end

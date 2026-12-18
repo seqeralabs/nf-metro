@@ -18,6 +18,26 @@ gallery:
       how explicit directives can fine-tune placement.
 
   # ── Feature Showcase ───────────────────────────────────────────────────────
+  - id: rnaseq_london_tube
+    source_dir: examples
+    category: Feature Showcase
+    description:
+      "The rnaseq map under the built-in `london-tube` theme (`%%metro theme: london-tube`):
+      track-weight tabs for stations on one line, a buffer-stop bar at every line end, bold capsules at
+      interchanges (or the standard's rings, with `interchange_glyph: ring`), bundled lines edge to
+      edge, unboxed sections and the TfL line colours, after TfL's Line Diagram and Colour Standards.
+      The [Themes page](/nf-metro/themes/#the-built-in-themes) shows every built-in theme, including
+      `nyc-subway`, `paris-metro`, `tokyo-metro` and `washington-metro`. Themes stack left to right
+      (`%%metro theme: seqera, london-tube`) and can be
+      [user-defined YAML files](/nf-metro/themes/#write-your-own-theme)."
+  - id: rnaseq_seqera
+    source_dir: examples
+    category: Feature Showcase
+    description:
+      "The rnaseq map under the built-in `seqera` theme (`%%metro theme: seqera`): the brand
+      palette of Dark Brand text, Soft Green sections, Brand Green section badges and a
+      brand-led line colour order, in Inter. The same map follows the viewer's light or dark
+      mode."
   - id: directional_flow
     source_dir: examples
     category: Feature Showcase
@@ -68,12 +88,29 @@ gallery:
       trunk whose tilted names pack tighter than horizontal labels would, feeding a variant-calling
       section in the row below that fans out to three callers and back in -- the reserved vertical
       room keeps the hanging labels clear of the row beneath."
+  - id: wide_line_fans
+    source_dir: examples
+    category: Feature Showcase
+    description:
+      "Wide lines from a [user-defined theme file](/nf-metro/themes/#write-your-own-theme)
+      (`line_width: 9`, `curve_radius_ratio: 2.0`, `track_gap: 0`): a deep six-line fan and a hub
+      fanning bundles of different drop keep every lane edge to edge, each corner turning about
+      its bundle's shared centre."
   - id: file_icons
     source_dir: examples
     category: Feature Showcase
     description:
       "Terminus icon variants with multiline captions: single-sheet `%%metro file:`, stacked `%%metro files:`
       for multiplicity, the `%%metro dir:` folder, and the optional `| banner` format strip."
+  - id: hand_edits
+    source_dir: examples
+    category: Feature Showcase
+    description:
+      "Hand edits saved in the map: in the playground's Free edit mode, Reporting was dragged half a
+      row down to tuck in beside Alignment (a grid directive only moves whole rows), the legend
+      moved into the freed corner and the canvas fitted, and **Save → Map (.mmd)** wrote them as the last line
+      (`%%metro edits:`). `nf-metro render` and the docs site apply them with no extra options.
+      See [Hand edits](/nf-metro/dev/free_edit/)."
   - id: file_node_with_outgoing_edge
     source_dir: examples/topologies
     category: Feature Showcase
@@ -89,6 +126,19 @@ gallery:
       the embedded logo. The directive also supports `| dx,dy` offsets and absolute `x,y` placement;
       the block auto-avoids sections and routes. The QC line shows a downward cross-column feeder
       dropping straight into its consumer section."
+  - id: legend_layout
+    source_dir: examples
+    category: Feature Showcase
+    description:
+      "Demonstrates `%%metro legend_layout: horizontal`: the legend entries run in a row
+      across the bottom of the map, wrapping at its width. `%%metro legend_logo: left` puts the
+      logo beside them and `%%metro logo_scale:` enlarges it."
+  - id: logo_position
+    source_dir: examples
+    category: Feature Showcase
+    description:
+      "Demonstrates `%%metro logo_position: br`: the logo leaves the legend and takes its
+      own corner, clear of the sections and the legend, in the same grammar as `%%metro legend:`."
   - id: legend_combo
     source_dir: examples
     category: Feature Showcase
@@ -519,6 +569,31 @@ gallery:
       natural approach corridor, so settlement atomically refuses the natural off-slot
       proposal that would cross the planned exempt riser and retains the existing
       geometry."
+  - id: descent_entry_inner_bypass
+    source_dir: examples/topologies
+    category: Bypass Routing
+    description:
+      Two lines descend into a reversed section's side entry from different
+      corridors, and inside the section one bows under a station the other
+      stops at. The bowing line keeps the lower lane from the entry on, so it
+      parts and rejoins without crossing its neighbour, rather than nesting
+      the turn-ins at the port and crossing back on both sides of the bow.
+  - id: return_trunk_over_member_run
+    source_dir: examples/topologies
+    category: Inter-section Routing
+    description:
+      QC's return trunk to Export and Merge's skip to Summarise share the
+      corridor under Annotate, and both would sit on its floor. Merge steps one
+      lane down so the trunk keeps the floor above it, crossing only Merge's
+      rise into Summarise rather than having both QC descents cross Merge's
+      run.
+  - id: member_channel_runway_candidate_outside_band
+    source_dir: examples/topologies
+    category: Inter-section Routing
+    description:
+      Two single routes share a narrow vertical channel between Vcf 2 and
+      Qc_Classify 3. The engine keeps each lane inside the channel reserved
+      for it, rejecting any lane position that would fall outside it.
   - id: plan_owned_distinct_lane_separation
     source_dir: examples/topologies
     category: Inter-section Routing
@@ -557,6 +632,62 @@ gallery:
       same downstream join). The source is centred between its two consumers, which
       straddle it symmetrically, rather than staying collinear with one branch while the
       other peels off (#1223)."
+  - id: source_sibling_vs_fork_peel_lane
+    source_dir: examples/topologies
+    category: Fan-out and Fan-in
+    description:
+      "Two sources share a column: Reads forks its QC line onto a branch station,
+      while Genome's Reference line runs on to Quantify. Genome sits one row on the far
+      side of the trunk from the QC branch, so the Reference line never runs through the
+      QC marker or leaves an empty row, whichever of the two lines is declared first
+      (#2192, #2199)."
+  - id: source_vs_fed_fork_peel_lane
+    source_dir: examples/topologies
+    category: Fan-out and Fan-in
+    description:
+      "The same fork one station down the trunk: Samples feeds Reads, which forks its QC
+      line onto a branch station, while Genome's Reference line runs on to Quantify.
+      Genome sits one row on the far side of the trunk from the QC branch, and the
+      Reference line takes the lane on that side where it joins at Quantify, so no line
+      crosses another (#2199)."
+  - id: source_vs_chain_fed_fork_peel_lane
+    source_dir: examples/topologies
+    category: Fan-out and Fan-in
+    description:
+      "The same fork two stations down the trunk (Fetch, Samples, Reads): Genome's seat
+      and the Reference line's lane do not depend on how far down the trunk the fork
+      sits (#2199)."
+  - id: source_vs_fed_fork_peel_lane_compact
+    source_dir: examples/topologies
+    category: Fan-out and Fan-in
+    description:
+      "The one-station-down fork with compact offsets, where each station packs its own
+      lanes: the Reference line still steps to the lane facing Genome's side at
+      Quantify, so it joins without crossing the trunk (#2199)."
+  - id: source_vs_fork_peel_lane_across_sections
+    source_dir: examples/topologies
+    category: Fan-out and Fan-in
+    description:
+      "The one-station-down fork with the Reference line carried on with the trunk into
+      a Report section on the same row: the line keeps the lane facing Genome's side in
+      both sections, so it crosses the trunk neither at Quantify nor at the boundary
+      (#2199)."
+  - id: source_vs_terminal_peel_lane
+    source_dir: examples/topologies
+    category: Fan-out and Fan-in
+    description:
+      "The fork's QC branch ends beside the station where Genome's Reference line joins
+      the trunk: Genome sits one row on the far side of the trunk from the QC branch and
+      the Reference line joins Trim on the lane facing that side, so no line crosses
+      another (#2199)."
+  - id: root_fan_trunk_feeder_row
+    source_dir: examples/topologies
+    category: Fan-out and Fan-in
+    description:
+      "Two sources share a column: Reads feeds Trim, which adds the QC line, while Genome
+      runs straight to Report. Reads holds the trunk row through Trim, Align and Report,
+      with Genome one row above and the QC branch one row below, whichever source is
+      declared first (#2193)."
   - id: trunk_through_fan
     source_dir: examples/topologies
     category: Fan-out and Fan-in
@@ -726,6 +857,37 @@ gallery:
       The prelude remains part of the same atomic update even though its source section sits
       outside the horizontal frame.
 
+  - id: born_line_turns_off_first_perp_entry
+    source_dir: examples/topologies
+    category: Multi-line Bundles
+    description:
+      Red is born in Merge and leaves beside Green and Blue for Count's perpendicular left entry.
+      Red turns off first, into `bam`, so it takes the turn's side of the bundle from Merge's exit
+      onward and the lines carrying on to `stats` cross nothing.
+
+  - id: born_line_turns_off_first_perp_entry_declared_last
+    source_dir: examples/topologies
+    category: Multi-line Bundles
+    description:
+      The same map with Red declared last, which places `bam` farther along the entry than
+      `stats`. Red turns off last, so it keeps the side away from the turn.
+
+  - id: born_line_level_past_departing_bundle
+    source_dir: examples/topologies
+    category: Multi-line Bundles
+    description:
+      Red is born in Merge and runs level through Count to `bam`, while Green and Blue step down to
+      `stats` and `qc` and climb back. Red leaves Merge on the side away from the row they step to,
+      so neither crosses it.
+
+  - id: born_line_steps_off_level_bundle_declared_last
+    source_dir: examples/topologies
+    category: Multi-line Bundles
+    description:
+      Count sits a row below Merge and Red is declared last. Green and Blue run on level through
+      Count's left entry to `stats` and `qc`, while Red steps down off the entry at once to `bam`, so
+      Red leaves Merge on the side it steps to and crosses neither.
+
   # ── TB / BT Sections ───────────────────────────────────────────────────────
   - id: bt_chain
     source_dir: examples/topologies
@@ -747,6 +909,37 @@ gallery:
       "A BT section fed from below: a lower BT section's trailing TOP exit continues
       up the shared lane into an upper BT section's BOTTOM entry, a two-line bundle riding
       one column across the seam (#1044)."
+  - id: bt_entry_same_line_bypass_on_chain
+    source_dir: examples/topologies
+    category: TB / BT Sections
+    description:
+      "A line entering a BT section through its bottom port both to a chain and,
+      bypassing it, straight to the chain's last station: the same line already reaches that
+      station through the chain, so the bypass rides the chain's lane as one track instead
+      of splitting off at the port and rejoining at the target."
+  - id: bt_entry_bypass_steps_off_at_port
+    source_dir: examples/topologies
+    category: TB / BT Sections
+    description:
+      "A BT section's bottom entry bypassing two stations to one in another column:
+      the bypass steps onto its target's lane just inside the port and climbs beside the
+      skipped stations rather than through their markers.  No other line at the port leaves
+      toward that side, so the step crosses nothing."
+  - id: bt_entry_bundle_bypass
+    source_dir: examples/topologies
+    category: TB / BT Sections
+    description:
+      "A two-line bundle entering a BT section through its bottom port and bypassing
+      a chain another line serves to its last station: the bundle steps across just inside
+      the port and climbs clear of the skipped stations."
+  - id: bt_entry_bypass_on_spread_diagonal
+    source_dir: examples/topologies
+    category: TB / BT Sections
+    description:
+      "A line entering a BT section through its bottom port both to a chain and,
+      bypassing it, to the chain's last station, where the chain link is a diagonal shared
+      with another line: the diagonal spread carries the bypass along with the chain, so
+      the line stays one track instead of drawing a second copy beside it."
   - id: bt_exit_top_above
     source_dir: examples/topologies
     category: TB / BT Sections
@@ -1098,6 +1291,17 @@ gallery:
       section still carries part of the row's trunk, so its interior sits on the
       row's trunk Y and its hybrid-GTF output peels one lane above, rather than
       the whole trunk being recentred in the shorter box (issue #1844)."
+  - id: same_row_section_level_on_trunk
+    source_dir: examples/topologies
+    category: Inter-section Routing
+    description:
+      "A vertical Alignment section feeds QC into the Quality control section
+      beside it and sends the germline and somatic lines under it to Variant
+      calling, in the same grid row. Quality control sits level on the trunk
+      leaving Alignment, so the QC line runs flat through it and rises into
+      Variant calling alongside the bundle that went underneath, rather than
+      the section being drawn below the row and the QC line climbing a steep
+      diagonal across it."
   - id: tail_peel_at_through_station
     source_dir: examples/topologies
     category: Inter-section Routing
@@ -1389,6 +1593,14 @@ gallery:
       A foreign line dips below a station to bypass its marker, then climbs back
       to the trunk past the wide 'Quantification' label. The router lengthens the dip's flat
       run so the climb seats clear of the glyphs (`_clear_bypass_v_label_strikes`).
+  - id: co_row_feeders_shared_diagonal
+    source_dir: examples/topologies
+    category: Bypass Routing
+    description:
+      Green and orange leave stats and bypass BAM_ALIGN on stats' row, then
+      climb into the exit port that red and blue reach from BAM_ALIGN on the
+      row above. The two climbing lines rise as one bundle on one shared
+      diagonal, so neither crosses the other.
   - id: bypass_label_rake_left
     source_dir: examples/topologies
     category: Bypass Routing
@@ -1552,6 +1764,19 @@ gallery:
       the forking station, so the qc bypass V seats on the trailing row. The folded
       section's perpendicular exit corridor clears the V by a full station-flat length, so
       the bypass run-out reads as a visible flat rather than collapsing onto the curve apex.
+  - id: bypass_hidden_lane_side
+    source_dir: examples/topologies
+    category: Bypass Routing
+    description:
+      One line of a two-line trunk bypasses a station through a hidden helper. The
+      bypass opens on the side its line's lane stacks, so neither leg crosses the line
+      staying on the trunk (#2170).
+  - id: bypass_hidden_lane_side_symmetric
+    source_dir: examples/topologies
+    category: Bypass Routing
+    description:
+      "The same hidden bypass under `diamond_style: symmetric`. The nested fan seats the
+      bypass on its line's lane side and the trunk on the other (#2170)."
 
   # ── Merge & Convergence ────────────────────────────────────────────────────
   - id: merge_offrow_continuation
@@ -1561,6 +1786,28 @@ gallery:
       A perpendicular feeder re-slots at a multi-feeder merge port, and the single
       re-joined line leaves the merge row before reaching its consumer one row up, so the bundle-offset
       walk stops at the off-row exit rather than carrying the slot off the row.
+  - id: entry_frame_through_junction
+    source_dir: examples/topologies
+    category: Merge & Convergence
+    description:
+      "A section whose entry lanes shift to keep its feeder's lanes exits into a
+      divergence junction: the junction takes the shifted lanes and the section the straight
+      branch reaches frames off them, so every leg through the junction runs level (#2044)."
+  - id: fan_over_top_reach_order
+    source_dir: examples/topologies
+    category: Fan-out and Fan-in
+    description:
+      "A same-row fan reaching two columns while a nearer line joins the farther
+      branch's loop over a section into its flow-side entry: the farther branch runs
+      outermost, the joiner rides inside the loop through both corners and lands on the
+      upper lane, and no two lines cross."
+  - id: left_exit_wrap_under_own_section
+    source_dir: examples/topologies
+    category: Inter-section Routing
+    description:
+      "A LEFT exit feeding a RIGHT entry up and two columns across: the wrap leads out
+      on the exit's own side, passes under its section and climbs into the entry, instead of
+      running back along its trunk over the stations it has just served (#2073)."
   - id: junction_entry_reversed_fold
     source_dir: examples/topologies
     category: Merge & Convergence
@@ -2369,6 +2616,14 @@ gallery:
       feed-forward chain, so the line leaves on the feeders' row as one horizontal
       trunk and drops on a single riser in the gap, rather than dragging both
       feeders into near-parallel diagonals through the section's bottom corner."
+  - id: exit_row_sibling_branches
+    source_dir: examples/topologies
+    category: Fan-out and Fan-in
+    description:
+      "Two stations feed one right exit, so each rides its own row out to the
+      section edge. The second also fans into two dead-end branches, and both peel
+      below the exit rows instead of one sitting on the first feeder's row, where
+      that feeder's exit run would be drawn straight through its marker."
   - id: orbit_perp_exit_perp_entry
     source_dir: examples/topologies
     category: Inter-section Routing
@@ -2423,6 +2678,25 @@ gallery:
       peels each line to a different target. The fan-out's peel order propagates one hop
       upstream to its free source feeder, so both lines descend straight into their
       landing lanes with no crossing (issue #1986)."
+  - id: bottom_entry_two_feeders_own_lanes
+    source_dir: examples/topologies
+    category: Inter-section Routing
+    description:
+      "Two feeders from different sections reach one LR section's BOTTOM entry: a line
+      dropping out of the section beside it and a line running under the row from further
+      back. The port deals its channels in the order the lines turn into the trunk, so each
+      riser lands on its own lane and the pair nests through the corner instead of one riser
+      running hidden under the other (issue #2073)."
+  - id: top_entry_two_corridors_split_targets
+    source_dir: examples/topologies
+    category: Inter-section Routing
+    description:
+      "A Reporting section's TOP entry is fed along two corridors: the whole-genome line
+      over the top from Read QC and both lines climbing out of Alignment beside it. Both
+      lines turn off to Stats and the panel line continues down to Panel coverage. The port
+      deals its column in the order the lines turn off, so the bundle stays nested from the
+      climb through both turns instead of the lines swapping over the top and crossing
+      inside the entry (issue #2123)."
 pipelines:
   - id: rnaseq_metro
     title: nf-core/rnaseq
@@ -2497,9 +2771,20 @@ render_only:
   # tests/test_corridor_cohort_integration.py holds this map to what the
   # fixtures actually do.
   expected_aborts:
+    # seed_15's render aborts on two lines sharing one channel (#2041).
     hash_seed_determinism/seed_15: nf_metro.layout.routing.invariants.CurveInvariantError
-    hash_seed_determinism/seed_41: nf_metro.layout.routing.invariants.CurveInvariantError
+    hash_seed_determinism/seed_41: nf_metro.layout.routing.convergences.ConvergenceInvariantError
     hash_seed_determinism/seed_77: nf_metro.layout.routing.invariants.CurveInvariantError
+  # Every .mmd under these roots that nothing else in this file renders goes
+  # into the "Unlisted Fixtures" render-diff section, so a committed fixture
+  # needs no entry here to be covered. The excluded directories hold maps that
+  # are not Mermaid sources or are meant to fail parsing.
+  fixture_roots:
+    - examples
+    - tests/fixtures
+  fixture_excludes:
+    - tests/fixtures/invalid
+    - tests/fixtures/nextflow
   # Stems from tests/fixtures/ rendered into the "Test Fixtures" render-diff section.
   test_fixtures:
     - multiline_labels
@@ -2515,6 +2800,16 @@ render_only:
     # here is one of those known defects, not a regression.
     - curve_invariant_repros/inter_row_corridor_overflow
     - regressions/tb_offtrack_fork_branch_collision_1390
+    - regressions/born_exit_tied_heads_fan_order
+    - regressions/born_line_ends_where_bundle_turns_off
+    - regressions/born_line_runs_on_level_fed_from_below
+    - curve_invariant_repros/stacked_wrap_fan_nesting
+    - curve_invariant_repros/stacked_serpentine_fan_nesting
+    - curve_invariant_repros/stacked_wrap_fan_outside_reach
+    - curve_invariant_repros/stacked_serpentine_fan_outside_reach
+    - curve_invariant_repros/bt_bottom_entry_bundle_rises_from_junction
+    - curve_invariant_repros/bt_bottom_entry_source_beyond_channel_single_branch
+    - curve_invariant_repros/fan_over_top_flow_feeder
     - topologies/lr_exit_into_tb_shared_carrier_row
     - topologies/convergence_handedness_repro
     - topologies/convergence_shared_terminal_exit_turn

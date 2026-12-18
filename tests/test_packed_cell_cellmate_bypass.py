@@ -95,7 +95,7 @@ def test_rna_bypass_clears_realign_on_both_sides(fixture: str) -> None:
         for rp in routes
         if rp.line_id == "rna"
         and rp.is_inter_section
-        and rp.edge.target == "reporting__entry_right_11"
+        and rp.edge.target == "reporting__entry_right"
     ]
     assert descents, "expected an inter-section rna route into reporting"
     for rp in descents:
@@ -134,7 +134,7 @@ def test_cross_row_bypass_clears_source_row_cell_mate() -> None:
         for rp in routes
         if rp.line_id == "b"
         and rp.is_inter_section
-        and rp.edge.target == "sink__entry_left_2"
+        and rp.edge.target == "sink__entry_left"
     ]
     assert descents, "expected an inter-section b route into sink"
     for rp in descents:
@@ -169,7 +169,7 @@ def test_cross_row_clear_gap_drops_in_a_single_channel() -> None:
         for rp in routes
         if rp.line_id == "b"
         and rp.is_inter_section
-        and rp.edge.target == "sink__entry_left_2"
+        and rp.edge.target == "sink__entry_left"
     ]
     assert descents, "expected an inter-section b route into sink"
     for rp in descents:

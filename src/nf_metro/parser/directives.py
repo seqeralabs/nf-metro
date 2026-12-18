@@ -8,17 +8,21 @@ need extra context and are handled by :func:`_apply_directive`.
 
 from __future__ import annotations
 
+import difflib
 import re
 import warnings
 from collections.abc import Callable, Collection, Iterator
-from typing import Literal
+from typing import Literal, cast
 
 from nf_metro.options import (
     INVALID,
     LAYOUT_OPTIONS,
+    LEGEND_POSITIONS,
+    MODES,
     LayoutOption,
     coerce,
     is_line_order,
+    parse_placement,
 )
 from nf_metro.parser.grammar import (
     _IDENTIFIER_CHARSET,
@@ -32,9 +36,13 @@ from nf_metro.parser.model import (
     MARKER_FILL_OPEN,
     MARKER_FILL_SOLID,
     MARKER_SHAPE_CIRCLE,
+    TEXT_ALIGNS,
+    TEXT_MAX_COORD,
+    TEXT_MAX_SIZE,
     VALID_ICON_TYPES,
     VALID_LINE_STYLES,
     VALID_MARKER_SHAPES,
+    CanvasText,
     Interchange,
     LineSpread,
     MarkerLegendEntry,
@@ -43,6 +51,7 @@ from nf_metro.parser.model import (
     MetroLine,
     PortSide,
     StationGroup,
+    TextAlign,
 )
 
 
@@ -69,28 +78,53 @@ def _dir_title(value: str, graph: MetroGraph) -> None:
     graph.title = value
 
 
-def _dir_style(value: str, graph: MetroGraph) -> None:
-    # Imported here because the theme registry reaches the render package,
-    # which imports the parser back.
-    from nf_metro.themes import STYLE_NAMES
+def _make_theme_handler(key: str) -> Callable[[str, MetroGraph], None]:
+    """The handler of the theme directive spelled *key* (``theme`` or ``style``)."""
 
-    if value.strip().lower() not in STYLE_NAMES:
-        _warn_malformed("style", value, "/".join(sorted(STYLE_NAMES)))
-        return
-    graph.style = value
+    def handler(value: str, graph: MetroGraph) -> None:
+        # Imported here because the theme registry reaches the render package,
+        # which imports the parser back.
+        from nf_metro.themes import (
+            STYLE_NAMES,
+            ThemeError,
+            check_stack,
+            renamed_style_hint,
+        )
 
+        try:
+            check_stack(value)
+        except ThemeError:
+            hint = renamed_style_hint(value)
+            _warn_malformed(
+                key,
+                value,
+                "/".join(sorted(STYLE_NAMES))
+                + ", .yaml theme files, or a comma list"
+                + (f" ({hint})" if hint else ""),
+            )
+            return
+        graph.style = value
 
-# The two display modes a theme can render in, shared with the per-output
-# `mode=` override below.
-_MODE_CHOICES: tuple[str, ...] = ("light", "dark")
+    return handler
 
 
 def _dir_mode(value: str, graph: MetroGraph) -> None:
     mode = value.strip().lower()
-    if mode not in _MODE_CHOICES:
+    if mode not in MODES:
         _warn_malformed("mode", value, "light/dark")
         return
     graph.mode = mode
+
+
+def _dir_edits(value: str, graph: MetroGraph) -> None:
+    from nf_metro.edits.embed import DIRECTIVE, decode_edits
+    from nf_metro.edits.model import EditsFormatError
+
+    try:
+        graph.hand_edits = decode_edits(value).edits
+    except EditsFormatError as e:
+        _warn_directive(DIRECTIVE, f"ignoring the hand edits: {e}")
+        graph.hand_edits = ()
 
 
 def _dir_logo(value: str, graph: MetroGraph) -> None:
@@ -115,8 +149,9 @@ _OUTPUT_OVERRIDE_KINDS: dict[str, str] = {
     "raster_width": "int",
 }
 
-# Override tokens are separated by commas, whitespace, or both.
-_OUTPUT_OVERRIDE_SEP = re.compile(r"[,\s]+")
+# Override tokens are separated by commas, whitespace, or both; a quoted value
+# (`theme="seqera, london-tube"`) keeps its own commas and spaces.
+_OUTPUT_OVERRIDE_TOKEN = re.compile(r"""(?:[^,\s"']|"[^"]*"|'[^']*')+""")
 
 # Whitespace hugging a `=` is part of the token's own separator, not the
 # token boundary, so `mode = dark` reads as one token rather than three.
@@ -133,19 +168,24 @@ def _output_override_value(key: str, raw: str) -> object | None:
     than for truthiness.
     """
     kind = _OUTPUT_OVERRIDE_KINDS[key]
+    if kind == "theme":
+        # Imported here, not at module scope, because the theme registry
+        # reaches the render package, which imports the parser back.
+        from nf_metro.themes import ThemeError, check_stack
+
+        stack = raw.strip().strip("\"'")
+        try:
+            check_stack(stack)
+        except ThemeError:
+            return None
+        return stack
     text = raw.strip().lower()
     if kind == "bool" and text == "":
         # A bare flag ("animate") means on; coerce's own bool kind reads an
         # empty payload as off, which only applies to an explicit `key=`.
         return True
     if kind == "mode":
-        opt = LayoutOption(name=key, kind="choice", choices=_MODE_CHOICES, help="")
-    elif kind == "theme":
-        # Imported here, not at module scope, because the theme registry
-        # reaches the render package, which imports the parser back.
-        from nf_metro.themes import STYLE_NAMES
-
-        opt = LayoutOption(name=key, kind="choice", choices=tuple(STYLE_NAMES), help="")
+        opt = LayoutOption(name=key, kind="choice", choices=MODES, help="")
     elif kind in ("float", "int"):
         numeric_kind: Literal["float", "int"] = "float" if kind == "float" else "int"
         opt = LayoutOption(name=key, kind=numeric_kind, sign="positive", help="")
@@ -164,7 +204,7 @@ def _parse_output_overrides(spec: str) -> dict[str, object]:
     """
     overrides: dict[str, object] = {}
     normalized = _OUTPUT_OVERRIDE_EQ_SPACE.sub("=", spec.strip())
-    for token in _OUTPUT_OVERRIDE_SEP.split(normalized):
+    for token in _OUTPUT_OVERRIDE_TOKEN.findall(normalized):
         if not token:
             continue
         name, sep, raw = token.partition("=")
@@ -268,8 +308,8 @@ def _is_color(value: str) -> bool:
     Any functional notation and the three CSS keywords are accepted on shape
     alone, so a colour syntax this check does not model (``var()``,
     ``light-dark()``, ``oklch()``) is never called wrong; hex forms and named
-    colours are resolved by Pillow. A caller warns on a False and keeps the
-    value, since being unmodelled is not the same as being invalid.
+    colours are resolved by Pillow. The line directive warns on a False and
+    leaves that line to its theme.
     """
     text = value.strip()
     if text.lower() in _COLOR_KEYWORDS or _COLOR_FUNCTION.match(text):
@@ -285,14 +325,102 @@ def _is_color(value: str) -> bool:
     return True
 
 
+_LIGHT_DARK = re.compile(r"light-dark\((.*)\)\Z", re.IGNORECASE | re.DOTALL)
+
+
+def _split_color_pair(text: str) -> list[str]:
+    """Split *text* on the commas outside parentheses."""
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i].strip())
+            start = i + 1
+    parts.append(text[start:].strip())
+    return parts
+
+
+_LINE_FIELD_EXPECTED = (
+    f"a colour, {'/'.join(VALID_LINE_STYLES)}, or {LINE_INACTIVE_KEYWORD}"
+)
+
+
+_BARE_HEX = re.compile(r"(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\Z")
+_LINE_KEYWORDS = (*VALID_LINE_STYLES, LINE_INACTIVE_KEYWORD)
+
+
+def _is_near_miss(text: str) -> bool:
+    """Whether *text* looks like a mistyped keyword or a hex value missing its
+    ``#``, which the line directive reports with a suggestion."""
+    return bool(
+        _BARE_HEX.match(text)
+        or difflib.get_close_matches(text.lower(), _LINE_KEYWORDS, n=1, cutoff=0.7)
+    )
+
+
+def _unreadable_hint(text: str) -> str:
+    """Why a line-directive field is not usable, and what it may have meant."""
+    if _BARE_HEX.match(text):
+        return f"is not a recognised colour; did you mean '#{text}'?"
+    close = difflib.get_close_matches(text.lower(), _LINE_KEYWORDS, n=1, cutoff=0.7)
+    if close:
+        return (
+            "is not a colour and looks like a misspelt keyword; "
+            f"did you mean {close[0]!r}?"
+        )
+    return f"is not a recognised colour; expected {_LINE_FIELD_EXPECTED}"
+
+
+def _parse_line_color(
+    line_id: str, text: str, key: str = "line"
+) -> tuple[str | None, str | None] | None:
+    """The ``(light, dark)`` a ``%%metro line:`` (or *key*) colour field pins.
+
+    An empty field leaves the line to its theme: ``(None, None)``. One colour
+    is the light value, its dark value derived from it at render time
+    (``(color, None)``); ``light, dark`` and ``light-dark(light, dark)`` give
+    both. ``None`` means the field is unusable.
+    """
+    if not text:
+        return None, None
+    alias = _LIGHT_DARK.match(text)
+    pair = _split_color_pair(alias.group(1) if alias else text)
+    if alias and len(pair) != 2:
+        _warn_directive(
+            key,
+            f"{line_id!r} colour {text!r} is not 'light-dark(light, dark)'; "
+            "using the theme colour",
+        )
+        return None
+    if len(pair) > 2 or not all(pair) or any(_LIGHT_DARK.match(c) for c in pair):
+        _warn_directive(
+            key,
+            f"{line_id!r} colour {text!r} is not a colour or a 'light, dark' "
+            "pair; using the theme colour",
+        )
+        return None
+    unreadable = [c for c in pair if not _is_color(c)]
+    for color in unreadable:
+        _warn_directive(key, f"{line_id!r} field {color!r} {_unreadable_hint(color)}")
+    if unreadable:
+        return None
+    return pair[0], pair[1] if len(pair) == 2 else None
+
+
 def _dir_line(value: str, graph: MetroGraph) -> None:
     parts = _split_fields(value)
     line_id = parts[0]
-    if len(parts) < 3 or not all(parts[:3]):
+    if len(parts) < 2 or not all(parts[:2]):
         _warn_malformed(
             "line",
             value,
-            f"'id | name | #color' [| style [| {LINE_INACTIVE_KEYWORD}]]",
+            "'id | name' followed by any of a color, "
+            f"{'/'.join(VALID_LINE_STYLES)}, {LINE_INACTIVE_KEYWORD}",
         )
         return
     if not _LINE_ID_PATTERN.fullmatch(line_id):
@@ -310,31 +438,46 @@ def _dir_line(value: str, graph: MetroGraph) -> None:
             f"{line_id!r} is already declared; ignoring the redeclaration",
         )
         return
-    if not _is_color(parts[2]):
+    style = "solid"
+    default_inactive = False
+    style_seen = False
+    color_field = ""
+    for raw in parts[2:]:
+        keyword = raw.lower()
+        if not raw:
+            continue
+        if keyword in VALID_LINE_STYLES:
+            if style_seen:
+                _warn_directive(
+                    "line",
+                    f"{line_id!r} gives more than one style; using {keyword!r}",
+                )
+            style, style_seen = keyword, True
+        elif keyword == LINE_INACTIVE_KEYWORD:
+            default_inactive = True
+        elif not color_field:
+            color_field = raw
+        else:
+            _warn_malformed("line", raw, _LINE_FIELD_EXPECTED)
+    pieces = _split_color_pair(color_field) if color_field else []
+    if (
+        pieces
+        and _is_color(parts[1])
+        and not any(_is_color(c) or _is_near_miss(c) for c in pieces)
+    ):
         _warn_directive(
             "line",
-            f"{line_id!r} colour {parts[2]!r} is not a recognised colour; "
-            "expected a hex value like '#4caf50'",
+            f"{line_id!r} name {parts[1]!r} is a colour and {color_field!r} is not; "
+            "the display name comes second: 'id | name | color'",
         )
-    style = "solid"
-    if len(parts) >= 4 and parts[3]:
-        raw_style = parts[3].lower()
-        if raw_style in VALID_LINE_STYLES:
-            style = raw_style
-        else:
-            _warn_malformed("line style", parts[3], "/".join(VALID_LINE_STYLES))
-    default_inactive = False
-    if len(parts) >= 5 and parts[4]:
-        raw_state = parts[4].lower()
-        if raw_state == LINE_INACTIVE_KEYWORD:
-            default_inactive = True
-        else:
-            _warn_malformed("line state", parts[4], LINE_INACTIVE_KEYWORD)
+        color_field = ""
+    color, dark_color = _parse_line_color(line_id, color_field) or (None, None)
     graph.add_line(
         MetroLine(
             id=line_id,
             display_name=parts[1],
-            color=parts[2],
+            color=color,
+            dark_color=dark_color,
             style=style,
             default_inactive=default_inactive,
         )
@@ -436,20 +579,6 @@ def _parse_grid_directive(value: str, graph: MetroGraph) -> None:
         graph.cell_packs[col, row] = member_ids
 
 
-_LEGEND_KEYWORDS = ("bl", "br", "tl", "tr", "bottom", "right", "none")
-
-
-def _parse_xy(text: str) -> tuple[float, float] | None:
-    """Parse a ``x,y`` pair into floats, or None if it is not a number pair."""
-    if "," not in text:
-        return None
-    x_str, _, y_str = text.partition(",")
-    try:
-        return (float(x_str.strip()), float(y_str.strip()))
-    except ValueError:
-        return None
-
-
 def apply_legend_directive(value: str, graph: MetroGraph) -> None:
     """Parse the %%metro legend: directive positioning the legend+logo block.
 
@@ -461,48 +590,16 @@ def apply_legend_directive(value: str, graph: MetroGraph) -> None:
         legend: <keyword> | <dx>,<dy>  nudge the keyword anchor by an offset
         legend: <x>,<y>                absolute top-left coordinates
     """
-    # Reset modifiers so a re-declared directive starts clean.
-    graph.legend_anchor = "content"
-    graph.legend_offset = None
-    graph.legend_at = None
-
-    head, sep, qualifier = value.partition("|")
-    head = head.strip().lower()
-    qualifier = qualifier.strip().lower()
-
-    coords = _parse_xy(head)
-    if coords is not None:
-        graph.legend_at = coords
-        graph.legend_position = "free"
-        if sep:
-            _warn_directive(
-                "legend",
-                f"qualifier {qualifier!r} ignored with absolute coordinates",
-            )
-        return
-
-    if head not in _LEGEND_KEYWORDS:
-        _warn_directive(
+    placement = parse_placement(value, LEGEND_POSITIONS)
+    if placement is None:
+        _warn_malformed(
             "legend",
-            f"unknown position {head!r}; expected one of "
-            f"{'/'.join(_LEGEND_KEYWORDS)} or 'x,y'. Ignoring",
+            value,
+            f"one of {'/'.join(LEGEND_POSITIONS)} with an optional '| canvas' "
+            "or '| dx,dy', or 'x,y'",
         )
         return
-    graph.legend_position = head
-
-    if not qualifier:
-        return
-    if qualifier == "canvas":
-        graph.legend_anchor = "canvas"
-        return
-    offset = _parse_xy(qualifier)
-    if offset is not None:
-        graph.legend_offset = offset
-    else:
-        _warn_directive(
-            "legend",
-            f"unknown qualifier {qualifier!r}; expected 'canvas' or 'dx,dy'. Ignoring",
-        )
+    graph.legend_placement = placement
 
 
 def _parse_group_directive(value: str, graph: MetroGraph) -> None:
@@ -545,6 +642,80 @@ def _parse_group_directive(value: str, graph: MetroGraph) -> None:
     graph.groups.append(
         StationGroup(label=label, station_ids=station_ids, position=position)
     )
+
+
+_TEXT_WHERE = re.compile(
+    r"(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?(?=\s|$)"
+)
+
+
+def _parse_text_directive(value: str, graph: MetroGraph) -> None:
+    """Parse ``%%metro text: id | x,y[,width] [option...] | text``.
+
+    The text is everything after the second ``|``, so it may hold pipes; a
+    ``\\n`` breaks the line. Options: ``size=<px>``, ``bold``, ``italic``,
+    ``align=left|center|right`` and ``color=<colour>[,<dark colour>]``. A
+    re-declared id replaces the earlier box. Negative coordinates clamp to 0:
+    the canvas grows right and down only. Coordinates and widths clamp to
+    ``TEXT_MAX_COORD``; a ``size`` above ``TEXT_MAX_SIZE`` is ignored.
+    """
+    parts = [part.strip() for part in value.split("|", 2)]
+    expected = "'id | x,y[,width] [options] | text'"
+    where = _TEXT_WHERE.match(parts[1]) if len(parts) == 3 else None
+    if where is None or not re.fullmatch(_IDENTIFIER_CHARSET, parts[0]):
+        _warn_malformed("text", value, expected)
+        return
+    text_id = parts[0]
+    width = min(float(where.group(3)), TEXT_MAX_COORD) if where.group(3) else None
+    box = CanvasText(
+        id=text_id,
+        text=_normalize_multiline_text(parts[2]),
+        x=min(max(0.0, float(where.group(1))), TEXT_MAX_COORD),
+        y=min(max(0.0, float(where.group(2))), TEXT_MAX_COORD),
+        width=width if width else None,
+    )
+    for option in _split_text_options(parts[1][where.end() :]):
+        key, _, raw = option.partition("=")
+        key = key.lower()
+        if key in ("bold", "italic") and not raw:
+            setattr(box, key, True)
+        elif key == "size" and (size := _positive(raw, TEXT_MAX_SIZE)) is not None:
+            box.font_size = size
+        elif key == "align" and raw.lower() in TEXT_ALIGNS:
+            box.align = cast(TextAlign, raw.lower())
+        elif key == "color" and raw:
+            pair = _parse_line_color(text_id, raw, key="text")
+            if pair is not None:
+                box.color, box.dark_color = pair
+        else:
+            _warn_directive("text", f"{text_id!r}: ignoring option {option!r}")
+    graph.texts = [t for t in graph.texts if t.id != text_id] + [box]
+
+
+def _split_text_options(text: str) -> list[str]:
+    """Split *text* on whitespace outside parentheses, so ``rgb(1, 2, 3)`` and
+    ``color=#f00, #0af`` each stay one option."""
+    options: list[str] = []
+    depth = 0
+    current = ""
+    for ch in re.sub(r",\s+", ",", text):
+        depth += (ch == "(") - (ch == ")")
+        if ch.isspace() and depth <= 0:
+            if current:
+                options.append(current)
+            current = ""
+        else:
+            current += ch
+    return [*options, current] if current else options
+
+
+def _positive(raw: str, maximum: float) -> float | None:
+    """*raw* as a number in ``(0, maximum]``, or ``None``."""
+    try:
+        number = float(raw)
+    except ValueError:
+        return None
+    return number if 0 < number <= maximum else None
 
 
 def _parse_interchange_directive(value: str, graph: MetroGraph) -> None:
@@ -699,6 +870,7 @@ def _make_layout_option_handler(
             _warn_malformed(opt.name, value, expected)
         else:
             setattr(graph, opt.target_attr, result)
+            graph.directive_options.add(opt.name)
             if opt.name == "line_order":
                 assert is_line_order(result)
                 graph.layout_provenance.record_authored_line_order(result)
@@ -717,9 +889,11 @@ _GLOBAL_DIRECTIVE_HANDLERS: dict[str, Callable[[str, MetroGraph], None]] = {
 _GLOBAL_DIRECTIVE_HANDLERS.update(
     {
         "title": _dir_title,
-        "style": _dir_style,
+        "theme": _make_theme_handler("theme"),
+        "style": _make_theme_handler("style"),
         "mode": _dir_mode,
         "logo": _dir_logo,
+        "edits": _dir_edits,
         "output": _dir_output,
         "line": _dir_line,
         "off_track": _dir_off_track,
@@ -729,6 +903,7 @@ _GLOBAL_DIRECTIVE_HANDLERS.update(
         "legend_combo": _parse_legend_combo_directive,
         "legend": apply_legend_directive,
         "group": _parse_group_directive,
+        "text": _parse_text_directive,
         "interchange": _parse_interchange_directive,
         "marker_legend": _parse_marker_legend_directive,
         "marker": _parse_marker_directive,
@@ -760,10 +935,9 @@ def _apply_scoped_directive(
         try:
             number = int(value)
         except ValueError:
-            _warn_malformed("number", value, "a positive integer")
-            return
-        if number < 1:
-            _warn_malformed("number", value, "a positive integer")
+            number = -1
+        if number < 0:
+            _warn_malformed("number", value, "a non-negative integer")
             return
         graph.sections[section_id].number_override = number
     else:
@@ -874,7 +1048,7 @@ def _deduplicate_section_number_overrides(graph: MetroGraph) -> None:
     owners: dict[int, str] = {}
     for section in graph.sections.values():
         number = section.number_override
-        if number is None:
+        if number is None or number == 0:
             continue
         if conflict := owners.get(number):
             _warn_directive(

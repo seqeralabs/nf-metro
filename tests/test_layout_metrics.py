@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import sys
 from pathlib import Path
@@ -21,10 +22,12 @@ from layout_metrics import (
     format_value,
     measured_geometry,
 )
+from layout_validator import check_excessive_column_gaps
 
 from nf_metro.api import resolve_theme
-from nf_metro.layout.constants import STATION_RADIUS_APPROX
+from nf_metro.layout.constants import STATION_RADIUS_APPROX, Y_SPACING
 from nf_metro.layout.phases import guards
+from nf_metro.render.plan import FrozenMap, RenderPlan, with_fields
 from nf_metro.render.svg import build_render_plan
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -104,11 +107,35 @@ def test_busy_pipeline_reports_positive_counts() -> None:
     assert metrics["excessive_gaps"] > 0
 
 
-def test_plan_scoring_does_not_inherit_render_settlement_gap() -> None:
-    """A render-only section shift must not count as a layout gap error."""
-    graph = _layout(EXAMPLES / "topologies" / "paired_input_fan_branch_tree.mmd")
-    plan = build_render_plan(graph, resolve_theme(None, graph))
+def _plan_with_settlement_gap(plan: RenderPlan) -> RenderPlan:
+    """*plan* with the top station of a shared column lifted two rows, as a
+    render-time settlement shift would leave it."""
+    columns: dict[tuple[str, int], list] = {}
+    for station in plan.graph.stations.values():
+        if not station.is_port and station.section_id is not None:
+            columns.setdefault((station.section_id, round(station.x)), []).append(
+                station
+            )
+    shared = next(column for column in columns.values() if len(column) > 1)
+    top = min(shared, key=lambda station: station.y)
+    stations = FrozenMap(
+        tuple(
+            (sid, with_fields(station, y=station.y - 2 * Y_SPACING))
+            if sid == top.id
+            else (sid, station)
+            for sid, station in plan.graph.stations.items()
+        )
+    )
+    return dataclasses.replace(plan, graph=with_fields(plan.graph, stations=stations))
 
+
+def test_plan_scoring_does_not_inherit_render_settlement_gap() -> None:
+    """A gap only the render plan's settled graph shows is not a layout gap error."""
+    graph = _layout(EXAMPLES / "rnaseq_auto.mmd")
+    plan = _plan_with_settlement_gap(build_render_plan(graph, resolve_theme(graph)))
+
+    assert not check_excessive_column_gaps(graph)
+    assert check_excessive_column_gaps(plan.graph)
     assert compute_metrics(graph, plan=plan)["excessive_gaps"] == 0.0
 
 

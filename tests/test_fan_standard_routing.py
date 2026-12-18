@@ -9,6 +9,7 @@ import pytest
 
 from nf_metro.layout.constants import CURVE_RADIUS, OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.route_plan import FanPlanDisposition
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.common import is_orthogonal_turn
 from nf_metro.layout.routing.corners import resolve_curve_radii
@@ -206,8 +207,12 @@ def test_cross_family_fan_corruption_cannot_hide_from_semantic_invariant(
         normal.curve_radii[0] -= OFFSET_STEP
         normal.curve_radii[1] -= OFFSET_STEP
         if corruption == "same_rank":
-            plan = graph.fan_plan_query.planned_for_fork(junction_id)
-            assert plan is not None
+            (plan,) = (
+                item
+                for item in graph.fan_plan_query.plans
+                if item.fork_station_id == junction_id
+                and item.disposition is FanPlanDisposition.PLANNED
+            )
             normal_branch = next(
                 branch for branch in plan.branches if "normal" in branch.line_ids
             )

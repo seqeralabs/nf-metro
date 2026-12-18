@@ -28,6 +28,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_routed
 
 import nf_metro.layout.routing.intra_handlers as intra_handlers
 from nf_metro.layout.engine import compute_layout
@@ -119,11 +120,9 @@ def _route(text: str):
     return graph, route_edges(graph, station_offsets=offsets), offsets
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_diamond_branches_diverge_together_in_gallery(path: Path) -> None:
-    graph, routes, offsets = _route(path.read_text())
+    graph, routes, offsets = corpus_routed(path)
     violations = check_diamond_fan_in_diverges_together(graph, routes, offsets)
     assert not violations, "\n".join(v.message() for v in violations)
 

@@ -48,7 +48,7 @@ Known bugs follow a related pattern.
 Write the test for the correct behavior, then mark it `xfail`.
 The build stays green while the bug is present.
 When someone fixes it, the test flips to `XPASS` and CI turns red, which forces the developer to retire the old expectation and lock in the correct behavior.
-[Here is an example of that pattern in `tests/test_layout_invariants.py`](https://github.com/seqeralabs/nf-metro/blob/main/tests/test_layout_invariants.py#L446-L456).
+[Here is an example of that pattern in `tests/test_layout_invariants.py`](https://github.com/seqeralabs/nf-metro/blob/main/tests/test_layout_invariants.py#L492-L502).
 
 ## Checks that remove a whole class of bug
 
@@ -74,7 +74,7 @@ That is what makes a layout engine hard to test.
 A suite that exercises one shape of graph passes indefinitely while the engine fails on every other shape.
 
 [`examples/topologies/`](https://github.com/seqeralabs/nf-metro/tree/main/examples/topologies) answers that with a library of ~285 `.mmd` fixtures, each isolating a specific graph topology such as a fan-out, fan-in, diamond, fold, mixed port sides, or cross-column entries.
-`tests/test_topology_validation.py` parametrizes over every fixture in that directory and runs the full layout oracle against each one.
+`tests/test_topology_validation.py` runs the full layout oracle against every fixture in that directory, one test per map in the corpus sweep.
 Adding a `.mmd` to that directory enrolls it in the suite with no further wiring.
 
 When a new topology case produces bad output, the workflow is:
@@ -159,7 +159,7 @@ The internals docs cover each subsystem in detail:
 - [`routing_gate_coverage.md`](/nf-metro/dev/routing_gate_coverage/) - which handler arms are covered by corpus tests
 - [`parser.mdx`](/nf-metro/dev/parser/) - the Lark grammar and post-parse rewrites
 - [`determinism.mdx`](/nf-metro/dev/determinism/) - canonical ordering rules and the cross-process oracle
-- [`theming.mdx`](/nf-metro/theming/) - the `light-dark()` mechanism behind one SVG working in both light and dark
+- [`light-dark.mdx`](/nf-metro/light-dark/) - the `light-dark()` mechanism behind one SVG working in both light and dark
 - [`testing.md`](/nf-metro/dev/testing/) - test structure and validation layers in detail
 
 [`src/nf_metro/layout/CONTRACT.md`](https://github.com/seqeralabs/nf-metro/blob/main/src/nf_metro/layout/CONTRACT.md) is the per-phase lifecycle specification: what each phase receives, what it modifies, and what it guarantees.

@@ -8,9 +8,10 @@ offsets and the wrapped-label lift.
 
 These tests pin that the clean gallery corpus has zero label strikes, marker
 crossings, and offset-collapses; that an injected defect of each kind is caught
-while its accepted idiom (a carried-line overlap, a rail interchange, a
-same-slot bundle) is not; and that the SVG parser recovers smoothing corners
-exactly and breaks at bridge-hop gaps rather than spanning them.
+while its accepted idiom (a station's own line leaving its marker, a rail
+interchange, a same-slot bundle) is not; and that the SVG parser recovers
+smoothing corners exactly and breaks at bridge-hop gaps rather than spanning
+them.
 """
 
 from __future__ import annotations
@@ -19,16 +20,22 @@ from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_layout
 
+from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.labels import LabelPlacement
+from nf_metro.manifest import read_manifest
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
 from nf_metro.render import build_render_plan, emit_render_plan, validate_render
-from nf_metro.render.manifest import read_manifest
+from nf_metro.render.plan import RenderPlan
 from nf_metro.render.validate import (
+    CHEVRON_OFF_STROKE,
     LABEL_STRIKE,
     MARKER_CROSS,
     OFFSET_COLLAPSE,
+    check_chevrons_on_stroke,
     check_marker_crossings,
     drawn_segments,
     parse_rail_station_ids,
@@ -57,26 +64,32 @@ def _layout(rel_name: str) -> MetroGraph:
     return graph
 
 
+def _render_in_own_style(graph: MetroGraph) -> tuple[str, RenderPlan]:
+    """``(svg, plan)`` of a laid-out *graph* in its own style."""
+    theme_name = graph.style if graph.style in THEMES else "default"
+    plan = build_render_plan(graph, THEMES[theme_name])
+    return emit_render_plan(plan), plan
+
+
 @lru_cache(maxsize=None)
 def _render(rel_name: str) -> str:
-    graph = _layout(rel_name)
-    theme_name = graph.style if graph.style in THEMES else "nfcore"
-    plan = build_render_plan(graph, THEMES[theme_name])
-    _PLANS[rel_name] = plan
-    return emit_render_plan(plan)
+    svg, _PLANS[rel_name] = _render_in_own_style(_layout(rel_name))
+    return svg
 
 
-@pytest.mark.parametrize("name", CORPUS)
+@corpus_check(CORPUS, path_of=lambda name: EXAMPLES / name)
 def test_clean_corpus_has_no_render_geometry_findings(name: str) -> None:
     """Gallery renders have no label, marker, or offset geometry defects."""
-    svg = _render(name)
-    findings = validate_render(svg, plan=_PLANS[name])
+    svg, plan = _render_in_own_style(corpus_layout(EXAMPLES / name))
+    findings = validate_render(svg, plan=plan)
     strikes = [f for f in findings if f.kind == LABEL_STRIKE]
     assert not strikes, f"{name}: {[f.message for f in strikes]}"
     crossings = [f for f in findings if f.kind == MARKER_CROSS]
     assert not crossings, f"{name}: {[f.message for f in crossings]}"
     collapses = [f for f in findings if f.kind == OFFSET_COLLAPSE]
     assert not collapses, f"{name}: {[f.message for f in collapses]}"
+    chevrons = [f for f in findings if f.kind == CHEVRON_OFF_STROKE]
+    assert not chevrons, f"{name}: {[f.message for f in chevrons]}"
 
 
 def _a_foreign_label(svg: str) -> tuple[str, float, float, str]:
@@ -122,22 +135,179 @@ def test_validate_render_flags_injected_strike() -> None:
     assert strikes[0].station_id == station_id
 
 
-def test_carried_line_overlap_is_exempt() -> None:
-    """A line the labelled station carries is not a strike (it owns that name)."""
-    svg = _render("rnaseq_sections.mmd")
+def _a_carried_label(svg: str) -> tuple[LabelPlacement, dict, str]:
     manifest = read_manifest(svg)
     nodes = {n["id"]: n for n in manifest["nodes"]}
     placement = next(
         pl for pl, _ in parse_station_labels(svg) if nodes[pl.station_id].get("groups")
     )
-    carried = nodes[placement.station_id]["groups"][0]
+    node = nodes[placement.station_id]
+    return placement, node, node["groups"][0]
+
+
+def test_a_carried_line_leaving_its_station_through_the_label_is_exempt() -> None:
+    """The station's own line, drawn from its marker, may cross its name."""
+    svg = _render("rnaseq_sections.mmd")
+    placement, node, carried = _a_carried_label(svg)
+    over = _inject_segment(
+        svg, carried, (node["x"], node["y"]), (placement.x, placement.y)
+    )
+    assert not validate_render(over)
+
+
+def test_a_carried_line_elsewhere_through_the_label_is_a_strike() -> None:
+    """The same line on another path, clear of the station, strikes the name."""
+    svg = _render("rnaseq_sections.mmd")
+    placement, node, carried = _a_carried_label(svg)
     over = _inject_segment(
         svg,
         carried,
         (placement.x - 40, placement.y),
         (placement.x + 40, placement.y),
     )
-    assert not validate_render(over)
+    strikes = [f for f in validate_render(over) if f.kind == LABEL_STRIKE]
+    assert [(f.line_id, f.station_id) for f in strikes] == [
+        (carried, placement.station_id)
+    ]
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+_COLUMN_THROUGH_LABELS = pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "a column's lines run through labels the render places beside other stations"
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tests/fixtures/regressions/departure_order_rejoining_rotation.mmd",
+        "tests/data/hash_seed_determinism/label_strike_lever_state.mmd",
+        pytest.param(
+            "tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd",
+            marks=_COLUMN_THROUGH_LABELS,
+        ),
+        pytest.param(
+            "tests/fixtures/regressions/departure_order_fork_port_stop.mmd",
+            marks=_COLUMN_THROUGH_LABELS,
+        ),
+        pytest.param(
+            "tests/data/canvas_placement/f8400369.mmd", marks=_COLUMN_THROUGH_LABELS
+        ),
+        pytest.param(
+            "tests/data/canvas_placement/f8404589.mmd", marks=_COLUMN_THROUGH_LABELS
+        ),
+        pytest.param(
+            "tests/data/gate_witnesses/f8404544.mmd", marks=_COLUMN_THROUGH_LABELS
+        ),
+    ],
+    ids=lambda path: Path(path).stem,
+)
+def test_a_station_s_own_line_crosses_its_label_only_from_its_marker(
+    path: str,
+) -> None:
+    source = ROOT / path
+    graph = prepare_graph(source.read_text(), source_dir=str(source.parent))
+    plan = build_render_plan(graph, resolve_theme(graph))
+    svg = emit_render_plan(plan)
+    nodes = {n["id"]: n for n in read_manifest(svg)["nodes"]}
+    struck = sorted(
+        (f.station_id, f.line_id)
+        for f in validate_render(svg, plan=plan)
+        if f.kind == LABEL_STRIKE
+        and f.line_id in nodes.get(f.station_id, {}).get("groups", ())
+    )
+    assert not struck
+
+
+# Line ``a`` runs right, rounds a quarter-circle corner down through its
+# midpoint, and lifts the pen across a bridge gap from y=100 to y=120.
+_CHEVRON_ROUTE = (
+    '<path d="M0,0 L40,0 C51.0457,0,60,8.9543,60,20 L60,100 M60,120 L60,200" '
+    'class="metro-line-a" data-line-id="a" />'
+)
+_DIAGONAL = (0.5**0.5, 0.5**0.5)
+_CORNER_MID = (40 + 20 * 0.5**0.5, 20 - 20 * 0.5**0.5)
+
+
+def _chevron_svg(
+    centre: tuple[float, float],
+    heading: tuple[float, float],
+    line_id: str = "a",
+    size: float = 4.0,
+    stroke: float = 1.5,
+) -> str:
+    (cx, cy), (ux, uy) = centre, heading
+    bx, by = cx - ux * size, cy - uy * size
+    w1 = (bx - uy * size, by + ux * size)
+    w2 = (bx + uy * size, by - ux * size)
+    chevron = (
+        f'<path d="M{w1[0]},{w1[1]} L{cx + ux * size},{cy + uy * size} '
+        f'L{w2[0]},{w2[1]}" stroke-width="{stroke}" '
+        f'class="metro-direction-{line_id}" data-line-id="{line_id}" />'
+    )
+    return f"<svg>{_CHEVRON_ROUTE}{chevron}</svg>"
+
+
+@pytest.mark.parametrize(
+    ("centre", "heading"),
+    [
+        ((20.0, 0.0), (1.0, 0.0)),
+        (_CORNER_MID, _DIAGONAL),
+        ((60.0, 94.0), (0.0, 1.0)),
+    ],
+    ids=["straight-run", "on-rounded-corner", "clear-of-gap"],
+)
+def test_chevron_on_its_drawn_stroke_is_clean(
+    centre: tuple[float, float], heading: tuple[float, float]
+) -> None:
+    """A chevron on its line's painted curve, heading along it, is accepted."""
+    assert check_chevrons_on_stroke(_chevron_svg(centre, heading)) == []
+
+
+@pytest.mark.parametrize(
+    ("centre", "heading", "line_id", "problem"),
+    [
+        ((55.0, 0.0), (1.0, 0.0), "a", "off its line's drawn stroke"),
+        (_CORNER_MID, (1.0, 0.0), "a", "off its line's drawn tangent"),
+        ((20.0, 0.0), (-1.0, 0.0), "a", "off its line's drawn tangent"),
+        ((60.0, 97.0), (0.0, 1.0), "a", "bridge gap"),
+        ((20.0, 0.0), (1.0, 0.0), "b", "no drawn stroke of its line"),
+    ],
+    ids=[
+        "leg-point-inside-corner",
+        "leg-heading-inside-corner",
+        "reversed",
+        "reaching-into-gap",
+        "on-another-line",
+    ],
+)
+def test_chevron_off_its_drawn_stroke_is_flagged(
+    centre: tuple[float, float],
+    heading: tuple[float, float],
+    line_id: str,
+    problem: str,
+) -> None:
+    """A chevron off its own line's ink, misaligned, or in a gap is a finding."""
+    findings = check_chevrons_on_stroke(_chevron_svg(centre, heading, line_id))
+    assert [f.kind for f in findings] == [CHEVRON_OFF_STROKE]
+    assert findings[0].line_id == line_id
+    assert problem in findings[0].message
+
+
+def test_validate_render_runs_the_chevron_check() -> None:
+    """An off-stroke chevron in a real render surfaces through validate_render."""
+    svg = _render("directional_flow.mmd")
+    line_id = read_manifest(svg)["groups"][0]["id"]
+    stray = (
+        f'<path d="M-30,-30 L-22,-26 L-30,-22" stroke-width="1.5" '
+        f'class="metro-direction-{line_id}" data-line-id="{line_id}" />'
+    )
+    findings = validate_render(svg.replace("</svg>", stray + "</svg>"))
+    assert [f.line_id for f in findings if f.kind == CHEVRON_OFF_STROKE] == [line_id]
 
 
 def test_no_manifest_yields_no_findings() -> None:
@@ -147,9 +317,9 @@ def test_no_manifest_yields_no_findings() -> None:
 
 
 def test_parser_collapses_smoothing_curve_to_its_corner() -> None:
-    """A ``Q`` smoothing arc is read back as its sharp corner (control point)."""
+    """A rounded corner is read back as the sharp corner its legs meet at."""
     svg = (
-        '<path d="M0,0 L40,0 Q50,0,50,10 L50,50" '
+        '<path d="M0,0 L40,0 C45.5228,0,50,4.4772,50,10 L50,50" '
         'class="metro-line-x" data-line-id="x" />'
     )
     (line_id, subpaths) = parse_route_polylines(svg)[0]
@@ -174,6 +344,19 @@ def test_directional_chevrons_are_not_parsed_as_routes() -> None:
     assert [line_id for line_id, _ in parsed] == ["x"]
 
 
+@pytest.mark.parametrize("prefix", ["", "pre-"])
+def test_per_line_paint_classes_are_not_parsed_as_routes(prefix: str) -> None:
+    """A swatch or label carrying only the paint class is not a route element."""
+    svg = (
+        f'<path d="M0,0 L9,9" class="{prefix}metro-line-x '
+        f'{prefix}nf-metro-line-paint-x-stroke" data-line-id="x" />'
+        f'<line x1="0" y1="0" x2="9" y2="0" '
+        f'class="{prefix}nf-metro-line-paint-x-stroke" />'
+    )
+    parsed = parse_route_polylines(svg)
+    assert [line_id for line_id, _ in parsed] == ["x"]
+
+
 @pytest.mark.parametrize(
     "name", ["differentialabundance_default.mmd", "genomic_pipeline.mmd"]
 )
@@ -188,8 +371,8 @@ def test_real_render_routes_split_on_bridge_gaps(name: str) -> None:
 
 
 def test_corpus_is_nonempty() -> None:
-    """The corpus parametrization actually collected fixtures (guards a silent
-    empty-glob that would make the regression lock vacuous)."""
+    """The corpus sweep actually collected fixtures (guards a silent empty-glob
+    that would make the regression lock vacuous)."""
     assert len(CORPUS) > 30
 
 
@@ -351,3 +534,13 @@ def test_same_slot_bundle_is_not_offset_collapse() -> None:
     assert not collapses, (
         f"same-slot bundle {line_a!r}/{line_b!r} wrongly flagged as an offset collapse"
     )
+
+
+def test_station_label_entities_are_read_back_as_characters():
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg"><text class="nf-metro-station-label"'
+        ' data-station-id="a" x="0" y="0" font-size="12"><tspan>A &amp; B</tspan>'
+        "<tspan>&#160;</tspan><tspan>C</tspan></text></svg>"
+    )
+    ((placement, _size),) = parse_station_labels(svg)
+    assert placement.text == "A & B\n\u00a0\nC"

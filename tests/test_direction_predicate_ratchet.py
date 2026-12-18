@@ -49,8 +49,8 @@ _EXEMPT = frozenset({"layout/geometry.py"})
 # Exact counts, not slack: ``test_direction_predicate_baselines_are_current``
 # asserts equality, so a site migrating onto AxisFrame has to lower the number
 # here in the same change.  Never raise them.
-_LITERAL_BASELINE = 59
-_NAMED_BASELINE = 264
+_LITERAL_BASELINE = 53
+_NAMED_BASELINE = 233
 
 _FLOWS = frozenset(FLOW_DIRECTIONS)
 _FLOW_NAME_TOKENS = frozenset(flow.lower() for flow in _FLOWS)
@@ -364,7 +364,10 @@ class _NamedSiteCollector(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
-        if name := _direction_named(node.func, self.scope):
+        callee = node.func
+        if isinstance(callee, ast.Name) and callee.id == "call_guard" and node.args:
+            callee = node.args[0]
+        if name := _direction_named(callee, self.scope):
             self.found.add((node.lineno, f"call to direction-keyed helper {name}"))
         self.generic_visit(node)
 
@@ -550,6 +553,14 @@ def test_named_direction_classifier_call_is_counted() -> None:
 
     assert _named_sites_from_source(source) == [
         (2, "call to direction-keyed helper tb_positive_fan_sections")
+    ]
+
+
+def test_a_guard_called_through_call_guard_is_counted() -> None:
+    source = "def final(graph):\n    call_guard(_guard_tb_top_entry_drop, graph)\n"
+
+    assert _named_sites_from_source(source) == [
+        (2, "call to direction-keyed helper _guard_tb_top_entry_drop")
     ]
 
 

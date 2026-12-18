@@ -7,27 +7,37 @@ __all__ = [
     "build_observed_render_plan",
     "build_render_plan",
     "emit_render_plan",
+    "compute_bridge_breaks",
+    "compute_directional_chevrons",
     "render_svg",
 ]
 
+import bisect
 import copy
 import hashlib
 import html
+import itertools
 import math
 import pickle
 import re
 import textwrap
 import warnings
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, fields, is_dataclass, replace
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
-from typing import Any, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 import drawsvg as draw
 
 from nf_metro.layout.constants import (
+    CANVAS_ORIGIN_MARGIN,
     COORD_TOLERANCE_FINE,
+    ICON_INTER_GAP,
+    LOGO_HEIGHT,
+    LOGO_Y_STANDALONE,
     OFFTRACK_TERMINUS_NUB_CLEARANCE,
+    RAIL_KNOB_RADIUS_RATIO,
     SAME_COORD_TOLERANCE,
     SECTION_Y_GAP,
     graph_offset_step,
@@ -46,17 +56,22 @@ from nf_metro.layout.geometry import lanes_run_along_x, segment_intersects_bbox
 from nf_metro.layout.labels import (
     LabelPlacement,
     _label_bbox,
+    _label_ink_quad,
     place_labels,
 )
-from nf_metro.layout.pass_metrics import font_scale_context, stroke_scale_context
-from nf_metro.layout.phases._common import _station_bundle_offset_span
+from nf_metro.layout.pass_metrics import (
+    active_curve_radius,
+    graph_layout_context,
+)
+from nf_metro.layout.phase_state import call_guard
+from nf_metro.layout.phases._common import _restoring_layout_geometry
 from nf_metro.layout.phases.bbox import measure_row_gap_clearance
 from nf_metro.layout.phases.canvas import translate_graph
 from nf_metro.layout.phases.guards import (
     FoldThresholdError,
     LayoutInvariantError,
-    _guard_canvas_margin_settled,
     assert_canvas_corridors_hold_their_claims,
+    assert_junctions_on_their_anchors,
     assert_render_header_clearance,
     assert_render_layout_invariants,
     assert_reservations_are_settled,
@@ -78,11 +93,13 @@ from nf_metro.layout.route_plan import (
     RouteFamilyId,
     RouteMemberGeometryPlan,
     RoutePlan,
+    RoutePlanDiagnostic,
     RouteSystem,
     SettlementStage,
     SettlementStageTrace,
     grid_span_for_sections,
     register_settlement_stage,
+    translate_point,
 )
 from nf_metro.layout.route_reservations import (
     CanvasRect,
@@ -107,8 +124,16 @@ from nf_metro.layout.routing import (
 )
 from nf_metro.layout.routing.convergences import ConvergenceInvariantError
 from nf_metro.layout.routing.corners import (
+    corner_arc_controls,
+    cubic_point,
+    cubic_tangent,
     curve_tangents,
+    flatten_cubic,
+    padded_curve_radii,
     resolve_curve_radii,
+)
+from nf_metro.layout.routing.corridor_cohort_integration import (
+    CorridorCohortCompilationError,
 )
 from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 from nf_metro.layout.routing.families import BYPASS_ROUTE_FAMILIES
@@ -116,13 +141,24 @@ from nf_metro.layout.routing.invariants import (
     CurveInvariantError,
     assert_render_curve_invariants,
 )
-from nf_metro.layout.routing.reserved_bands import build_reserved_corridors
+from nf_metro.layout.routing.landing_deal import planned_landing_orders
+from nf_metro.layout.routing.offsets import drawn_bundle_span, drawn_line_offsets
+from nf_metro.layout.routing.reserved_bands import (
+    ReservedCorridors,
+    build_reserved_corridors,
+)
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.routing.system_emission import (
     validate_published_route_attribution,
 )
-from nf_metro.layout.settlement_demand import BoundaryClearanceDemand
-from nf_metro.manifest import node_data_attrs
+from nf_metro.layout.settlement_demand import (
+    BoundaryClearanceDemand,
+    BoundaryClearanceRequirement,
+    BoundaryClearanceRequirementKind,
+)
+from nf_metro.layout.title_band import logo_site
+from nf_metro.manifest import manifest_metadata_svg, node_data_attrs
+from nf_metro.options import LogoSite, Placement
 from nf_metro.parser.model import (
     ICON_TYPE_DIR,
     ICON_TYPE_FILE,
@@ -135,15 +171,13 @@ from nf_metro.parser.model import (
     LayoutGeometryWarning,
     MarkerStyle,
     MetroGraph,
+    MetroLine,
     Section,
     Station,
 )
 from nf_metro.render.bridges import BridgeBreak, compute_bridges
+from nf_metro.render.canvas_text import draw_texts, layout_texts
 from nf_metro.render.constants import (
-    CANVAS_ORIGIN_MARGIN,
-    CANVAS_PADDING,
-    CAPTION_FILL,
-    CAPTION_FONT_SIZE,
     DEBUG_DIAMOND_RADIUS,
     DEBUG_ENTRY_PORT_COLOR,
     DEBUG_EXIT_PORT_COLOR,
@@ -166,35 +200,26 @@ from nf_metro.render.constants import (
     GROUP_LABEL_LABEL_CLEARANCE,
     GROUP_LABEL_TICK_LENGTH,
     GROUP_LABEL_UNDERLINE_GAP,
-    GROUP_LABEL_UNDERLINE_OPACITY,
     GROUP_LABEL_UNDERLINE_WIDTH,
-    ICON_BANNER_FILL,
-    ICON_BANNER_TEXT_COLOR,
     ICON_BANNER_TEXT_COLOR_MUTED,
     ICON_BBOX_MARGIN,
     ICON_CLEARANCE_MARGIN,
-    ICON_INTER_GAP,
     ICON_NAME_FONT_SCALE,
     ICON_NAME_GAP,
     ICON_STATION_GAP,
     LEGEND_GAP,
     LEGEND_INSET,
     LEGEND_ROUTE_CLEARANCE,
-    LOGO_Y_STANDALONE,
     MARKER_PILL_LENGTH_RATIO,
-    RAIL_KNOB_RADIUS_RATIO,
     RAIL_LINK_HALF_WIDTH_RATIO,
-    SECTION_BOX_RADIUS,
     SECTION_HEADER_ROUTE_PAD,
     SECTION_NUM_CIRCLE_R_LARGE,
-    SECTION_NUM_FONT_SIZE,
-    SECTION_STROKE_WIDTH,
-    SVG_CURVE_RADIUS,
-    TERMINUS_FONT_COLOR,
     TEXT_VCENTER_DY,
+    TEXT_VCENTER_EM,
+    TITLE_ASCENT_RATIO,
     TITLE_CANVAS_SAFETY_MARGIN,
+    TITLE_LOGO_GAP,
     WATERMARK_BARE_X_INSET,
-    WATERMARK_FILL,
     WATERMARK_FONT_SIZE,
     WATERMARK_PADDING_RATIO,
     WATERMARK_Y_INSET,
@@ -202,6 +227,17 @@ from nf_metro.render.constants import (
     line_style_kwargs,
     station_is_muted,
     title_baseline_y,
+)
+from nf_metro.render.glyphs import (
+    MUTED_CLASS,
+    Bundle,
+    CrossAxis,
+    draw_line_station_glyph,
+    draw_ring_chain,
+    maybe_muted_class,
+    ring_groups,
+    station_axis,
+    uses_line_offsets,
 )
 from nf_metro.render.icons import (
     render_file_icon,
@@ -213,26 +249,29 @@ from nf_metro.render.legend import (
     logo_image_kwargs,
     marker_corner_radius,
     marker_fill_color,
-    marker_stroke_color,
     open_logo_image,
     render_legend,
     resolve_logo_file,
 )
-from nf_metro.render.manifest import build_manifest, manifest_metadata_svg
+from nf_metro.render.manifest import build_manifest
 from nf_metro.render.ns import adaptive_logo_mask_ids as _adaptive_logo_mask_ids
 from nf_metro.render.ns import class_prefix_context
 from nf_metro.render.ns import ns as _ns
+from nf_metro.render.palette import line_color
 from nf_metro.render.path_geometry import materialize_source_turnout_paths
 from nf_metro.render.plan import (
     _RENDER_GRAPH_EXCLUDED_FIELDS,
+    ChevronVertices,
     FrozenGraph,
-    FrozenMap,
     FrozenRecord,
     RenderPlan,
     freeze_render_value,
+    route_ids,
     thaw_render_value,
+    with_fields,
 )
 from nf_metro.render.section_header import (
+    HeaderLettering,
     SectionHeaderBandError,
     SectionHeaderClashError,
     SectionHeaderOverflowError,
@@ -240,9 +279,24 @@ from nf_metro.render.section_header import (
     check_section_headers_clear_routes,
     check_section_headers_fit_box_width,
     check_section_headers_hold_the_reserved_band,
+    header_lettering_context,
     resolve_all_section_headers,
 )
-from nf_metro.render.style import Theme
+from nf_metro.render.style import (
+    CHROME,
+    GLYPH_RING,
+    LINE_PAINT_CLASS,
+    MUTED_FILL_CLASS,
+    MUTED_STROKE_CLASS,
+    Theme,
+    adaptive_value,
+    color_pair,
+    colors_adapt,
+    is_adaptive,
+    line_color_pair,
+    line_paint_class,
+    ordinal_code,
+)
 from nf_metro.text_metrics import (
     DEFAULT_TEXT_METRICS,
     MetricsFace,
@@ -252,6 +306,9 @@ from nf_metro.text_metrics import (
     metrics_face_for_portability,
     text_style,
 )
+
+if TYPE_CHECKING:
+    from nf_metro.edits.model import Edit
 
 
 def _drawn_stations(graph: MetroGraph, debug: bool) -> list[Station]:
@@ -304,16 +361,6 @@ def _compute_canvas_bounds(
     return max_x, max_y
 
 
-_CANVAS_MARGIN_MOVES = 3
-"""Times a render may move the map to clear the left and top canvas margins.
-
-The first move is measured against runs held against the canvas edge, and
-releasing them can uncover a few more pixels of demand, so the measurement is
-taken again on the moved geometry.  Each move strictly increases the room those
-runs have, so the demand cannot grow indefinitely; the cap bounds the re-routing
-a pathological map can provoke rather than expressing a geometric limit."""
-
-
 def _outboard_shortfall(envelope: float, ink: float, margin: float) -> float:
     """Room owed to *ink* drawn outboard of *envelope*, towards a zero edge.
 
@@ -351,14 +398,16 @@ def _content_origin(
 
     The section boxes frame the content, and a run drawn outside that envelope
     carries the frame out with it -- to exactly where
-    :func:`_canvas_margin_shift` seats it, since the two read the same ink.  A
+    :func:`_canvas_placement` seats it, since the two read the same ink.  A
     decoration placed against this boundary therefore sits flush with the
     content whichever of the two defines the edge.
 
     A map with no boxes has no such frame, and is never moved for one either,
     so its content edge is the canvas padding.  Station markers and labels
     reach past a bare station's coordinate, so reading one as an edge would
-    place a decoration inside the content it frames.
+    place a decoration inside the content it frames.  This therefore reads
+    station coordinates on purpose, unlike :func:`_leftmost_ink`, which reads
+    the ink actually painted.
     """
     boxes = [section for section in graph.sections.values() if section.bbox_w > 0]
     if not boxes:
@@ -370,36 +419,41 @@ def _content_origin(
     )
 
 
-def _canvas_margin_shift(
+def _canvas_placement(
     graph: MetroGraph,
     route_polylines: Sequence[Sequence[tuple[float, float]]],
     debug: bool,
     *,
     margins: tuple[float, float],
 ) -> tuple[float, float]:
-    """How far to move the map so ink outside the box envelope clears *margins*.
+    """The one move that puts the settled map on its canvas.
 
-    The canvas is a first-quadrant frame: it grows past the rightmost and
-    bottommost ink by a margin, while its left and top edges are pinned at
-    zero.  A run outside the section-box envelope on one of those two sides --
-    an inter-row return band wrapping left of the first box, a bundle rising
-    over the top of one -- therefore has only whatever room the box placement
-    happened to leave, and a wide enough bundle is drawn through it and off the
-    canvas.  Moving the whole map away from the edge by the shortfall seats that
-    run on the line the layout seats a first section against
-    (:data:`CANVAS_ORIGIN_MARGIN`), and the far margins absorb the move by
-    growing the canvas.
+    The canvas is a first-quadrant frame: its left and top edges are pinned at
+    zero while the far edges grow past the ink.  A run outside the section-box
+    envelope on a near side -- an inter-row return band wrapping left of the
+    first box, a bundle rising over the top of one -- is seated on the line the
+    layout seats a first section against (:data:`CANVAS_ORIGIN_MARGIN`).
 
-    Zero on both axes for a map that draws nothing outside its box envelope.
+    The top margin is measured from the map's own canvas top
+    (``graph.title_band_lift``), which sits below any title/logo band.
+
+    A shortfall under :data:`SAME_COORD_TOLERANCE` is nothing a viewer can
+    resolve, so the map does not move for one.
     """
     boxes = [section for section in graph.sections.values() if section.bbox_w > 0]
     if not boxes:
         return 0.0, 0.0
     ink_x, ink_y = _drawn_ink_origin(graph, route_polylines, debug)
-    return (
+    top = graph.title_band_lift
+    shortfall = (
         _outboard_shortfall(min(s.bbox_x for s in boxes), ink_x, margins[0]),
-        _outboard_shortfall(min(s.bbox_y for s in boxes), ink_y, margins[1]),
+        _outboard_shortfall(
+            min(s.bbox_y for s in boxes) - top, ink_y - top, margins[1]
+        ),
     )
+    if max(shortfall) <= SAME_COORD_TOLERANCE:
+        return 0.0, 0.0
+    return shortfall
 
 
 def _position_legend(
@@ -411,118 +465,148 @@ def _position_legend(
     logo_in_legend: bool,
     logo_w: float,
     logo_h: float,
-    legend_position: str,
+    placement: Placement,
     routes: list[RoutedPath],
     header_placements: dict[str, SectionHeaderPlacement],
     content_origin: tuple[float, float],
+    wrap: float | None = None,
 ) -> tuple[float, float, float, float, bool]:
     """Compute legend position and dimensions.
 
-    Returns (legend_x, legend_y, legend_w, legend_h, show_legend).
+    Returns (legend_x, legend_y, legend_w, legend_h, show_legend). ``wrap`` is
+    the width a horizontal legend's rows wrap at.
 
     ``content_origin`` is the top-left corner of the drawn content
     (:func:`_content_origin`), which a content-framed keyword anchors against.
 
-    ``legend_position`` is passed in because callers may override it per render
-    (only ``"none"`` is overridden in practice); the placement modifiers
-    (``legend_anchor``/``legend_offset``/``legend_at``) are read from ``graph``.
-
-    A casual corner keyword auto-relocates to the bottom-left when it would
-    overlap a section or a routed line. An explicit pin (canvas anchor, offset,
-    or absolute coordinates) is honoured as placed, but warns on overlap.
+    ``placement`` is passed in because callers may override it per render
+    (only to ``"none"`` in practice).
     """
     legend_logo_size = (logo_w, logo_h) if logo_in_legend else None
     legend_w, legend_h = compute_legend_dimensions(
-        graph, theme, logo_size=legend_logo_size
+        graph, theme, logo_size=legend_logo_size, wrap=wrap
     )
-    show_legend = legend_position != "none" and legend_w > 0
-    legend_x = 0.0
-    legend_y = 0.0
-
+    show_legend = placement.position != "none" and legend_w > 0
     if not show_legend:
-        return legend_x, legend_y, legend_w, legend_h, show_legend
+        return 0.0, 0.0, legend_w, legend_h, show_legend
+    legend_x, legend_y = _place_block(
+        "legend",
+        placement,
+        legend_w,
+        legend_h,
+        graph,
+        max_x,
+        max_y,
+        padding,
+        routes,
+        header_placements,
+        content_origin,
+    )
+    return legend_x, legend_y, legend_w, legend_h, show_legend
 
-    # Absolute placement (legend: x,y) pins the block top-left exactly.
-    if graph.legend_at is not None:
-        legend_x, legend_y = graph.legend_at
-        if _legend_overlaps_content(
-            legend_x, legend_y, legend_w, legend_h, graph, routes, header_placements
-        ):
+
+def _place_block(
+    name: str,
+    placement: Placement,
+    block_w: float,
+    block_h: float,
+    graph: MetroGraph,
+    max_x: float,
+    max_y: float,
+    padding: float,
+    routes: list[RoutedPath],
+    header_placements: dict[str, SectionHeaderPlacement],
+    content_origin: tuple[float, float],
+    avoid: Sequence[tuple[float, float, float, float]] = (),
+) -> tuple[float, float]:
+    """Top-left of a legend-style block (the legend, or a standalone logo).
+
+    A casual corner keyword auto-relocates to the bottom-left when it would
+    overlap a section, a routed line or an ``avoid`` box. An explicit pin
+    (canvas anchor, offset, or absolute coordinates) is honoured as placed,
+    but warns on overlap.
+    """
+
+    def overlaps(bx: float, by: float) -> bool:
+        return _legend_overlaps_content(
+            bx, by, block_w, block_h, graph, routes, header_placements
+        ) or any(
+            bx < ax + aw and ax < bx + block_w and by < ay + ah and ay < by + block_h
+            for ax, ay, aw, ah in avoid
+        )
+
+    if placement.at is not None:
+        block_x, block_y = placement.at
+        if overlaps(block_x, block_y):
             warnings.warn(
-                f"legend placed at {graph.legend_at} overlaps a section or route.",
+                f"{name} placed at {placement.at} overlaps a section or route.",
                 category=LayoutGeometryWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
-        return legend_x, legend_y, legend_w, legend_h, show_legend
+        return block_x, block_y
 
-    pos = legend_position
+    pos = placement.position
     gap = LEGEND_GAP
     inset = LEGEND_INSET
     content_left, content_top = content_origin
+    block_x = 0.0
+    block_y = 0.0
 
     # Frame the keyword anchor against the drawn content (default) or the canvas
     # margin. The canvas frame lets a corner fill the empty drawing margin.
-    if graph.legend_anchor == "canvas":
+    if placement.anchor == "canvas":
         left, top = padding, padding
     else:
         left, top = content_left, content_top
     right, bottom = max_x, max_y
 
     if pos == "bl":
-        legend_x = left
-        legend_y = bottom - legend_h
+        block_x = left
+        block_y = bottom - block_h
     elif pos == "br":
-        legend_x = right - legend_w - inset
-        legend_y = bottom - legend_h - inset
+        block_x = right - block_w - inset
+        block_y = bottom - block_h - inset
     elif pos == "tl":
-        legend_x = left + inset
-        legend_y = top + inset
+        block_x = left + inset
+        block_y = top + inset
     elif pos == "tr":
-        legend_x = right - legend_w - inset
-        legend_y = top + inset
+        block_x = right - block_w - inset
+        block_y = top + inset
     elif pos == "bottom":
-        legend_x = left
-        legend_y = bottom + gap
+        block_x = left
+        block_y = bottom + gap
     elif pos == "right":
-        legend_x = right + gap
-        legend_y = top
+        block_x = right + gap
+        block_y = top
 
-    # An explicit pin (canvas anchor or offset) means the author placed the
-    # block deliberately, so don't auto-relocate it; warn instead if it
-    # overlaps. A casual corner keyword relocates to the bottom-left when it
-    # would overlap a section or a routed line.
-    explicit_pin = graph.legend_anchor == "canvas" or graph.legend_offset is not None
-    if graph.legend_offset is not None:
-        legend_x += graph.legend_offset[0]
-        legend_y += graph.legend_offset[1]
+    explicit_pin = placement.anchor == "canvas" or placement.offset is not None
+    if placement.offset is not None:
+        block_x += placement.offset[0]
+        block_y += placement.offset[1]
 
     if explicit_pin:
-        if _legend_overlaps_content(
-            legend_x, legend_y, legend_w, legend_h, graph, routes, header_placements
-        ):
+        if overlaps(block_x, block_y):
             warnings.warn(
-                f"legend pinned at '{pos}' overlaps a section or route.",
+                f"{name} pinned at '{pos}' overlaps a section or route.",
                 category=LayoutGeometryWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
-    elif pos not in ("bottom", "right") and _legend_overlaps_content(
-        legend_x, legend_y, legend_w, legend_h, graph, routes, header_placements
-    ):
-        legend_x = content_left
-        legend_y = max_y + gap
+    elif pos not in ("bottom", "right") and overlaps(block_x, block_y):
+        block_x = content_left
+        block_y = max_y + gap
 
-    return legend_x, legend_y, legend_w, legend_h, show_legend
+    return block_x, block_y
 
 
 def _terminus_stacked_pad(theme: Theme, has_stacked: bool) -> float:
     """Extent a stacked-files icon's back sheet peeks past the nominal edge.
 
-    ``render_files_icon`` offsets the back sheet by ``terminus_width *
+    ``render_files_icon`` offsets the back sheet by ``icon_width *
     FILES_ICON_OFFSET_RATIO`` along each axis; anything reserving space around
     the drawn icon adds this so the back sheet is covered. Zero for a
     single-sheet icon.
     """
-    return theme.terminus_width * FILES_ICON_OFFSET_RATIO if has_stacked else 0.0
+    return theme.icon_width * FILES_ICON_OFFSET_RATIO if has_stacked else 0.0
 
 
 @dataclass(frozen=True)
@@ -596,8 +680,8 @@ def _icon_obstacles_by_station(
         # Stacked-files icons extend beyond nominal size by the offset.
         has_stacked = ICON_TYPE_FILES in (station.terminus_icon_types or [])
         stacked_pad = _terminus_stacked_pad(theme, has_stacked)
-        icon_half_w = theme.terminus_width / 2 + stacked_pad
-        icon_half_h = theme.terminus_height / 2 + stacked_pad
+        icon_half_w = theme.icon_width / 2 + stacked_pad
+        icon_half_h = theme.icon_height / 2 + stacked_pad
 
         x_min = min(cx for cx, _ in centers) - icon_half_w
         x_max = max(cx for cx, _ in centers) + icon_half_w
@@ -643,7 +727,7 @@ def render_svg(
     theme: Theme,
     width: int | None = None,
     height: int | None = None,
-    padding: float = CANVAS_PADDING,
+    padding: float | None = None,
     animate: bool | None = None,
     debug: bool = False,
     legend_position: str | None = None,
@@ -656,14 +740,15 @@ def render_svg(
     baked_mode: str | None = None,
     bare: bool = False,
     inactive_line_ids: frozenset[str] | None = None,
+    edits: Iterable[Edit] | None = None,
 ) -> str:
     """Render a metro map graph to an SVG string.
 
     ``width``, ``height``, and ``animate`` fall back to the graph's fields
     (set by directive or CLI flag) when left unset.
 
-    If ``legend_position`` is given it overrides ``graph.legend_position``
-    for this render only, without mutating the graph.
+    If ``legend_position`` is given it replaces ``graph.legend_placement``
+    with that bare keyword for this render only, without mutating the graph.
 
     If ``responsive`` is True the root ``<svg>`` element omits fixed
     ``width``/``height`` attributes and adds
@@ -721,6 +806,10 @@ def render_svg(
     (``graph.default_inactive_line_ids()``), so a ``%%metro line: ... inactive``
     directive takes effect.  An explicit set overrides that declaration for this
     render; an empty set forces every line active.
+
+    ``edits``: a hand-edit changeset (see :mod:`nf_metro.edits`) applied to the
+    finished render plan before drawing.  ``None`` applies the map's own
+    ``%%metro edits:`` line; an empty changeset draws the engine's layout.
     """
     if not graph.stations:
         return '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
@@ -745,6 +834,9 @@ def render_svg(
             metrics_face=metrics_face,
             inactive_line_ids=effective_inactive,
         )
+        from nf_metro.edits.apply import apply_hand_edits
+
+        plan, _ = apply_hand_edits(plan, edits, graph.hand_edits)
         svg = emit_render_plan(
             plan,
             animate=animate,
@@ -785,7 +877,7 @@ class _FinalPublishedGeometry(FinalCanvasGeometry):
     legend_h: float
     show_legend: bool
     show_logo: bool
-    logo_in_legend: bool
+    logo_site: LogoSite
     adaptive_logo: bool
     effective_logo: str
     resolved_logo_light: str
@@ -794,7 +886,10 @@ class _FinalPublishedGeometry(FinalCanvasGeometry):
     logo_y: float
     logo_w: float
     logo_h: float
+    title_x: float
+    title_y: float
     legend_logo_size: tuple[float, float] | None
+    legend_wrap: float | None
     manifest: Mapping[str, object] | None
     debug: bool
     chrome_css: bool
@@ -826,7 +921,7 @@ _FINAL_RENDER_PLAN_FINGERPRINT_SOURCES = {
     "legend_h": "published.legend_h",
     "show_legend": "published.show_legend",
     "show_logo": "published.show_logo",
-    "logo_in_legend": "published.logo_in_legend",
+    "logo_site": "published.logo_site",
     "adaptive_logo": "published.adaptive_logo",
     "effective_logo": "published.effective_logo",
     "resolved_logo_light": "published.resolved_logo_light",
@@ -835,13 +930,19 @@ _FINAL_RENDER_PLAN_FINGERPRINT_SOURCES = {
     "logo_y": "published.logo_y",
     "logo_w": "published.logo_w",
     "logo_h": "published.logo_h",
+    "title_x": "published.title_x",
+    "title_y": "published.title_y",
     "legend_logo_size": "published.legend_logo_size",
+    "legend_wrap": "published.legend_wrap",
     "manifest": "published.manifest",
     "debug": "published.debug",
     "chrome_css": "published.chrome_css",
     "bare": "published.bare",
     "draws_standalone_title": "published.draws_standalone_title",
     "inactive_line_ids": "inactive_line_ids",
+    "directional_chevrons": "directional_chevrons",
+    "canvas_origin": "canvas_origin",
+    "text_blocks": "text_blocks",
 }
 
 
@@ -850,7 +951,7 @@ def _build_render_plan_result(
     theme: Theme,
     width: int | None = None,
     height: int | None = None,
-    padding: float = CANVAS_PADDING,
+    padding: float | None = None,
     *,
     debug: bool = False,
     legend_position: str | None = None,
@@ -860,14 +961,10 @@ def _build_render_plan_result(
     inactive_line_ids: frozenset[str] = frozenset(),
 ) -> tuple[RenderPlan, RoutePlan]:
     """Build a render plan alongside the routing observation that settled it."""
-    scaled_theme = _scale_theme_strokes(
-        _scale_theme_fonts(theme, graph.font_scale), graph.stroke_scale
-    )
-    with (
-        font_scale_context(graph.font_scale),
-        stroke_scale_context(graph.stroke_scale),
-        metrics_face_context(metrics_face),
-    ):
+    if padding is None:
+        padding = theme.canvas_padding
+    scaled_theme = _drawn_theme(theme, graph)
+    with graph_layout_context(graph), metrics_face_context(metrics_face):
         try:
             plan, route_plan = _build_render_plan_scaled(
                 graph,
@@ -883,6 +980,7 @@ def _build_render_plan_result(
             )
         except (
             ConvergenceInvariantError,
+            CorridorCohortCompilationError,
             CurveInvariantError,
             ExitTurnInvariantError,
             FanRouteInvariantError,
@@ -906,7 +1004,7 @@ def build_render_plan(
     theme: Theme,
     width: int | None = None,
     height: int | None = None,
-    padding: float = CANVAS_PADDING,
+    padding: float | None = None,
     *,
     debug: bool = False,
     legend_position: str | None = None,
@@ -937,7 +1035,7 @@ def build_observed_render_plan(
     theme: Theme,
     width: int | None = None,
     height: int | None = None,
-    padding: float = CANVAS_PADDING,
+    padding: float | None = None,
     *,
     debug: bool = False,
     legend_position: str | None = None,
@@ -1003,6 +1101,30 @@ def _fold_back_under_compression(graph: MetroGraph) -> bool:
     return any(iter_opposing_line_overlaps(graph))
 
 
+# Theme text that lands in SVG attributes verbatim; drawsvg does not escape.
+_FREE_TEXT_FIELDS = (
+    "label_font_family",
+    "title_font_weight",
+    "label_font_weight",
+    "section_label_font_weight",
+    "section_stroke_dasharray",
+    "dashed_dasharray",
+    "dotted_dasharray",
+)
+
+
+def _drawn_theme(theme: Theme, graph: MetroGraph) -> Theme:
+    """*theme* as drawn for *graph*: sizes under its scales, free text escaped."""
+    escaped: dict[str, Any] = {
+        name: html.escape(getattr(theme, name), quote=False).replace('"', "&quot;")
+        for name in _FREE_TEXT_FIELDS
+    }
+    return _scale_theme_strokes(
+        _scale_theme_fonts(replace(theme, **escaped), graph.font_scale),
+        graph.stroke_scale,
+    )
+
+
 def _scale_theme_fonts(theme: Theme, scale: float) -> Theme:
     """Return a theme with every text size multiplied by ``scale``.
 
@@ -1012,7 +1134,7 @@ def _scale_theme_fonts(theme: Theme, scale: float) -> Theme:
     The terminus icon's own footprint (width/height/fold/corner-radius)
     scales alongside its font: the icon-body label shrinks to fit inside
     the icon otherwise, defeating most of the intended enlargement.
-    ``layout.pass_metrics.terminus_width_approx()`` /
+    ``layout.pass_metrics.icon_width_approx()`` /
     ``icon_half_height_approx()`` track the same multiplier so the space
     reserved around a terminus station keeps pace with the bigger icon.
     """
@@ -1025,11 +1147,11 @@ def _scale_theme_fonts(theme: Theme, scale: float) -> Theme:
         title_font_size=theme.title_font_size * scale,
         section_label_font_size=theme.section_label_font_size * scale,
         legend_font_size=theme.legend_font_size * scale,
-        terminus_font_size=theme.terminus_font_size * scale,
-        terminus_width=theme.terminus_width * scale,
-        terminus_height=theme.terminus_height * scale,
-        terminus_fold_size=theme.terminus_fold_size * scale,
-        terminus_corner_radius=theme.terminus_corner_radius * scale,
+        icon_font_size=theme.icon_font_size * scale,
+        icon_width=theme.icon_width * scale,
+        icon_height=theme.icon_height * scale,
+        icon_fold_size=theme.icon_fold_size * scale,
+        icon_corner_radius=theme.icon_corner_radius * scale,
     )
 
 
@@ -1169,7 +1291,7 @@ def _exit_turn_decision(plan: ExitTurnPlan) -> tuple[object, ...]:
             item.rank,
             item.member_ids,
             item.station_ids,
-            item.planned_offset,
+            item.input_offset,
         )
         for item in plan.source_lanes
     )
@@ -1801,6 +1923,210 @@ def _assert_final_canvas_read_only_guards(
     )
 
 
+@contextmanager
+def _restoring_route_observation_geometry(graph: MetroGraph) -> Iterator[None]:
+    """Undo what one settlement re-route writes onto *graph*, on exit.
+
+    Beyond the station moves and box edges :func:`_restoring_layout_geometry`
+    restores (junction re-anchoring and marker centring are both station
+    moves), a re-route refreshes the bypass-label obstacle boxes the next router
+    reads.
+    """
+    obstacles = graph.bypass_label_obstacles
+    try:
+        with _restoring_layout_geometry(graph):
+            yield
+    finally:
+        graph.bypass_label_obstacles = obstacles
+
+
+def _corridor_cohort_aperture_requirements(
+    plan: RoutePlan,
+) -> tuple[BoundaryClearanceRequirement, ...]:
+    return tuple(
+        requirement
+        for requirement in plan.boundary_clearance_requirements
+        if requirement.kind is BoundaryClearanceRequirementKind.CORRIDOR_COHORT_APERTURE
+    )
+
+
+def _corridor_grant_moved_plan_ids(plan: RoutePlan) -> frozenset[str]:
+    """Published convergence plans whose corridor grant moved their trunk."""
+    accepted = plan.accepted_corridor_cohort_plan
+    if accepted is None:
+        return frozenset()
+    published = {str(item.id) for item in plan.convergence_plans}
+    return frozenset(
+        frame.owner_id
+        for frame in accepted.trunk_grants
+        if abs(frame.coordinate_delta) > COORD_TOLERANCE_FINE
+        and frame.owner_id in published
+    )
+
+
+def _disposition_overrides(plan: RoutePlan) -> tuple[RoutePlanDiagnostic, ...]:
+    return tuple(
+        item
+        for item in plan.diagnostics
+        if item.code == "exit-turn-disposition-adopted"
+    )
+
+
+def _with_disposition_overrides(
+    plan: RoutePlan, overrides: Iterable[RoutePlanDiagnostic]
+) -> RoutePlan:
+    """*plan* also carrying each of *overrides* it does not already hold.
+
+    Two re-routes of one pass's inputs report equal overrides, so each is
+    carried once.
+    """
+    carried = tuple(
+        dict.fromkeys(item for item in overrides if item not in plan.diagnostics)
+    )
+    return replace(plan, diagnostics=plan.diagnostics + carried) if carried else plan
+
+
+def _assert_grant_moves_only_its_convergences(
+    ungranted_routes: Sequence[RoutedPath],
+    granted_routes: Sequence[RoutedPath],
+    granted_plan_ids: frozenset[str],
+) -> None:
+    """Reject a granted observation that moved any route outside its grant.
+
+    Both observations replay one pass's inputs and differ only in the grant,
+    so every route no granted convergence owns must match the ungranted one;
+    one that differs would carry an unrelated change into the render under
+    cover of the grant.
+    """
+
+    def by_edge(
+        routes: Sequence[RoutedPath],
+    ) -> dict[tuple[str, str, str], RoutedPath]:
+        return {
+            (route.edge.source, route.edge.target, route.line_id): route
+            for route in routes
+        }
+
+    ungranted = by_edge(ungranted_routes)
+    granted = by_edge(granted_routes)
+    if ungranted.keys() != granted.keys():
+        raise LayoutInvariantError(
+            "the convergence corridor grant observation routed a different edge set "
+            "from the ungranted observation"
+        )
+    for key, route in granted.items():
+        if route.convergence_plan_id in granted_plan_ids:
+            continue
+        before = ungranted[key].points
+        if len(before) != len(route.points) or any(
+            abs(old - new) > COORD_TOLERANCE_FINE
+            for old_point, new_point in zip(before, route.points)
+            for old, new in zip(old_point, new_point)
+        ):
+            raise LayoutInvariantError(
+                f"the convergence corridor grant moved route {key}, which no "
+                "granted convergence owns"
+            )
+
+
+def _assert_aperture_grant_closes(
+    owed: Sequence[tuple[BoundaryClearanceRequirement, BoundaryClearanceDemand]],
+    settlement: EnvelopeSettlement,
+) -> None:
+    """Prove from what *settlement* moved that it paid every owed aperture.
+
+    A translation at a boundary carries the boxes starting at or beyond it and
+    leaves the rest, and no settlement step narrows a separation, so the gap a
+    requirement measures grows by at least the translation's amount whenever
+    that translation carries every positive-side box and no negative-side one.
+    The amount is quantised upward, so it may exceed the deficit it pays.
+    """
+    for requirement, demand in owed:
+        grant = next(
+            (
+                translation
+                for translation in settlement.translations
+                if translation.axis is requirement.axis
+                and translation.boundary == requirement.boundary
+            ),
+            None,
+        )
+        carried = frozenset(() if grant is None else grant.section_ids)
+        if (
+            grant is None
+            or grant.amount < demand.deficit
+            or not carried.issuperset(requirement.positive_section_ids)
+            or not carried.isdisjoint(requirement.negative_section_ids)
+        ):
+            raise LayoutInvariantError(
+                f"envelope settlement did not pay the {demand.deficit:.2f}px the "
+                f"{requirement.description} is short; a render settles one "
+                "aperture batch and does not retry"
+            )
+
+
+@dataclass(frozen=True)
+class _RouteObservationInputs:
+    """The layout state one route observation read, kept so it can be replayed.
+
+    ``reserved_bands`` are the corridors that observation seated its routes in,
+    measured against the captured geometry, so a replay seats in them as they
+    are rather than measuring a ledger the observation never consumed.
+    """
+
+    station_positions: dict[str, tuple[float, float]]
+    section_boxes: dict[str, tuple[float, float, float, float]]
+    bypass_label_obstacles: dict[str, tuple[float, float, float, float]]
+    station_offsets: dict[tuple[str, str], float]
+    reserved_bands: ReservedCorridors
+
+    @classmethod
+    def capture(
+        cls,
+        graph: MetroGraph,
+        station_offsets: dict[tuple[str, str], float],
+        reserved_bands: ReservedCorridors,
+    ) -> _RouteObservationInputs:
+        return cls(
+            {sid: (st.x, st.y) for sid, st in graph.stations.items()},
+            {
+                sid: (sec.bbox_x, sec.bbox_y, sec.bbox_w, sec.bbox_h)
+                for sid, sec in graph.sections.items()
+            },
+            graph.bypass_label_obstacles,
+            dict(station_offsets),
+            reserved_bands,
+        )
+
+    def restore(self, graph: MetroGraph) -> dict[tuple[str, str], float]:
+        """Write the captured layout back onto *graph*; return its offsets."""
+        for sid, (x, y) in self.station_positions.items():
+            station = graph.stations[sid]
+            station.x, station.y = x, y
+        for sid, (bx, by, bw, bh) in self.section_boxes.items():
+            section = graph.sections[sid]
+            section.bbox_x, section.bbox_y, section.bbox_w, section.bbox_h = (
+                bx,
+                by,
+                bw,
+                bh,
+            )
+        graph.bypass_label_obstacles = self.bypass_label_obstacles
+        return dict(self.station_offsets)
+
+    def restore_station_x(self, graph: MetroGraph) -> None:
+        """Write the captured x back onto every non-port station of *graph*.
+
+        Routing centres stations along x and is the only writer of non-port x
+        since the capture, so this undoes that pass's centring and nothing else;
+        ports, section boxes and y are left as later passes put them.
+        """
+        for sid, (x, _y) in self.station_positions.items():
+            station = graph.stations[sid]
+            if not station.is_port:
+                station.x = x
+
+
 class _SettledRenderGeometry(NamedTuple):
     """What :func:`_settle_render_geometry` derives from a laid-out graph."""
 
@@ -1846,16 +2172,42 @@ def _settle_render_geometry(
     the reserved band back rather than deriving one from the row edges the
     translation just moved.
 
-    Settlement runs exactly once, against one ledger.  Re-routing publishes a
-    different ledger -- corridors appear, vanish, and change their required
-    width -- so settling again against it would be a fixpoint search over a
-    moving constraint set rather than an allocation against fixed demand.  The
-    plan published here is therefore the frozen ledger projected through the
-    translations, and the closing guard measures that; where the re-routed
-    ledger's gap demand differs from it,
+    Each settlement consumes one frozen ledger rather than chasing the one its
+    own re-route publishes: re-routing lets corridors appear, vanish, and change
+    their required width, so settling against the result would be a fixpoint
+    search over a moving constraint set rather than an allocation against fixed
+    demand.  The plan published here is the last ledger settled, projected
+    through that settlement's translations, and the closing guard measures that;
+    where the consuming re-route's gap demand differs from it,
     :func:`attach_reroute_ledger_delta` records the difference as a non-blocking
     diagnostic, so a demand this stage cannot chase is named rather than
-    invisible.
+    invisible.  Three bounded sequences follow the frozen pass, and none repeats:
+
+    - *Ordinary*: settle the frozen ledger once, re-route consuming it, adopt it.
+    - *Pending clearance*: a frozen plan carrying a convergence-clearance
+      requirement settles it together with the corridors, then observes a strict
+      plan that may not publish another requirement, settles that plan once more
+      for drawn positive-side containment, and re-routes consuming it.
+    - *Aperture*: last, one re-observation against the ledger the last
+      settlement consumed runs the corridor-cohort compiler, the only pass that
+      does, because only a ledger already settled to its minimum widths compiles
+      without a spurious shortfall.  It replays the inputs of the last routing
+      pass, including the reserved bands that pass seated its corridors in:
+      those of the ledger a settlement re-route consumed, and none where
+      settlement moved nothing and so re-routed nothing.  A convergence
+      corridor grant that moved a trunk is materialised by this observation
+      alone, so it is drawn once :func:`_assert_grant_moves_only_its_convergences`
+      proves it differs from the same observation routed without the grant on
+      the granted convergences alone.  Otherwise it is drawn whenever it
+      accepted a plan and published no requirement, as the last routing pass
+      replayed and seated by that plan.  Any other observation's geometry is
+      discarded.  A ``CORRIDOR_COHORT_APERTURE`` requirement it publishes is
+      settled once against that observed plan,
+      :func:`_assert_aperture_grant_closes` proves from the settlement's own
+      translations that the grant pays every measured deficit, and a re-route
+      consuming the plan, starting from the station x the last routing pass
+      read translated by the grant, draws the result.  Any deficit the grant
+      leaves is an invariant failure rather than a second batch.
 
     Rail-mode sections run a separate layout pipeline whose per-line centrelines
     are anchored during ``compute_layout`` and cannot be re-derived from a
@@ -1876,14 +2228,12 @@ def _settle_render_geometry(
     (``_assert_group_band_room_drawn``) covers the box this reservation grows: it
     rejects a band drawn past the room reserved for it.
 
-    Junction coordinates are a function of the ports they join rather than
-    independent data, so they are re-derived from the incoming section geometry
-    before anything is routed.  That keeps routing self-consistent no matter
-    which stage last moved a section: a junction left at a stale Y sits off the
-    bundle it belongs to and the connector into it degenerates into a
+    Junction coordinates are a function of the ports they join, and layout
+    leaves every junction on that derivation;
+    :func:`assert_junctions_on_their_anchors` enforces it, since a junction at a
+    stale Y sits off its bundle and the connector into it degenerates into a
     sub-radius dogleg.  A graph-wide rail layout anchors its junctions on
-    per-line rail Ys instead, by a rule the port-derived placement does not
-    reproduce, so it is exempt.
+    per-line rail Ys instead, so it is exempt.
     """
 
     # Non-empty exactly while a label pass has carried ports off the box edges
@@ -1892,6 +2242,7 @@ def _settle_render_geometry(
     carried_ports: tuple[str, ...] = ()
     carried_from: dict[str, tuple[float, float, float, float]] = {}
     settlement_trace = SettlementStageTrace()
+    last_route_inputs: _RouteObservationInputs | None = None
 
     def _place(
         station_offsets: dict[tuple[str, str], float], routes: list[RoutedPath]
@@ -1905,6 +2256,7 @@ def _settle_render_geometry(
             icon_obstacles=icon_obstacles,
             routes=routes,
             label_angle=graph.label_angle or 0.0,
+            read_recorded=True,
         )
         # Seating a label grows its section box outward; a port anchored to the
         # edge that moved travels with it, so the box keeps bounding the
@@ -1921,14 +2273,27 @@ def _settle_render_geometry(
         *,
         stage: SettlementStage,
         allow_clearance_requirements: bool = False,
+        reserved_bands: ReservedCorridors | None = None,
     ) -> tuple[list[RoutedPath], RoutePlan]:
-        nonlocal settlement_trace
+        nonlocal settlement_trace, last_route_inputs
+        if reserved_bands is None:
+            reserved_bands = (
+                ReservedCorridors()
+                if reservations is None
+                else build_reserved_corridors(
+                    graph, reservations, reservation_translations
+                )
+            )
+        last_route_inputs = _RouteObservationInputs.capture(
+            graph, station_offsets, reserved_bands
+        )
         observation = observe_route_edges_centred(
             graph,
             station_offsets=station_offsets,
             offset_step=offset_step,
             reservations=reservations,
             reservation_translations=reservation_translations,
+            reserved_bands=reserved_bands,
             allow_convergence_clearance_requirements=allow_clearance_requirements,
         )
         settlement_trace = register_settlement_stage(
@@ -1963,6 +2328,56 @@ def _settle_render_geometry(
         carried_ports = ()
         return offsets, moved_routes, moved_plan
 
+    def _assert_curves(
+        station_offsets: dict[tuple[str, str], float],
+        routes: list[RoutedPath],
+        plan: RoutePlan,
+    ) -> None:
+        assert_render_curve_invariants(
+            graph,
+            routes,
+            station_offsets,
+            landing_orders=planned_landing_orders(
+                graph, plan.accepted_corridor_cohort_plan
+            ),
+        )
+
+    def _publish_observed_routes(
+        station_offsets: dict[tuple[str, str], float],
+        routes: list[RoutedPath],
+        realised_plan: RoutePlan,
+        *,
+        decided_routes: list[RoutedPath],
+        decided_plan: RoutePlan,
+        ledger: RoutePlan,
+        sized_for: RoutePlan,
+        coordinate_translations: tuple[ReservationCoordinateTranslation, ...] = (),
+    ) -> tuple[list[LabelPlacement], RoutePlan]:
+        """Label and publish *routes*, once they hold *decided_plan*'s decisions.
+
+        The published plan is *ledger* adopted onto the labelled geometry, so it
+        is built only after the label pass has grown the boxes it reads;
+        *sized_for* is the ledger the settlement behind *routes* allocated
+        against, which the re-route delta is measured from.  The group bands
+        are reserved again after labelling, because *routes* can come from an
+        observation that replayed inputs from before the first reservation.
+        """
+        labels = _place(station_offsets, routes)
+        _reserve_group_band_space(graph, theme, station_offsets, labels)
+        _assert_curves(station_offsets, routes, realised_plan)
+        _assert_settlement_decisions_frozen(
+            decided_routes, decided_plan, routes, realised_plan
+        )
+        published = attach_reroute_ledger_delta(
+            adopt_route_reservation_ledger(
+                ledger, graph, coordinate_translations=coordinate_translations
+            ),
+            sized_for,
+            realised_plan,
+        )
+        _attach_published_reservation_attribution(routes, published)
+        return labels, published
+
     def _reconcile_carried_ports(
         station_offsets: dict[tuple[str, str], float],
         routes: list[RoutedPath],
@@ -1990,31 +2405,31 @@ def _settle_render_geometry(
                 )
             )
             labels = _place(station_offsets, routes)
-            assert_render_curve_invariants(graph, routes, station_offsets)
+            _assert_curves(station_offsets, routes, route_plan)
         return station_offsets, routes, route_plan, labels
 
-    reanchor_junctions(graph)
+    assert_junctions_on_their_anchors(graph)
     station_offsets = compute_station_offsets(graph, offset_step=offset_step)
     routes, route_plan = _route(
         station_offsets,
         stage=SettlementStage.DISCOVERY,
         allow_clearance_requirements=True,
     )
-    assert_render_curve_invariants(graph, routes, station_offsets)
+    _assert_curves(station_offsets, routes, route_plan)
 
     labels = _place(station_offsets, routes)
     station_offsets, routes, route_plan, labels = _reconcile_carried_ports(
         station_offsets, routes, route_plan, labels
     )
     _reserve_group_band_space(graph, theme, station_offsets, labels)
-    if render_header_collision(graph) and not graph.has_rail_sections:
+    if render_header_collision(graph):
         station_offsets, routes, route_plan = _resettle(
             allow_clearance_requirements=bool(
                 route_plan.boundary_clearance_requirements
             )
         )
         labels = _place(station_offsets, routes)
-        assert_render_curve_invariants(graph, routes, station_offsets)
+        _assert_curves(station_offsets, routes, route_plan)
         station_offsets, routes, route_plan, labels = _reconcile_carried_ports(
             station_offsets, routes, route_plan, labels
         )
@@ -2022,24 +2437,18 @@ def _settle_render_geometry(
     frozen_routes = routes
     frozen_plan = route_plan
 
-    # A rail layout pitches its rows to the interchange idiom rather than to
-    # ``section_y_gap``, and holds runs between them collinear; widening one of
-    # its row boundaries to the declared gap turns a flat run into a staircase.
-    # So the clearance a boundary owes is a demand only where the gap is what
-    # sets the pitch.
     def _measure_clearance(
         graph: MetroGraph,
     ) -> tuple[BoundaryClearanceDemand, ...]:
-        row_demands = (
-            ()
-            if graph.has_rail_sections
-            else measure_row_gap_clearance(graph, section_y_gap)
-        )
+        row_demands = measure_row_gap_clearance(graph, section_y_gap)
         return row_demands + measure_boundary_clearance_requirements(
             graph, frozen_plan.boundary_clearance_requirements
         )
 
-    grant_settlement: EnvelopeSettlement | None = None
+    rerouted_settlement: EnvelopeSettlement | None = None
+    adopted_dispositions: tuple[RoutePlanDiagnostic, ...] = ()
+    settled_plan = frozen_plan
+    drawn_plan = frozen_plan
     settlement = settle_route_envelopes(
         graph, frozen_plan, clearance=_measure_clearance
     )
@@ -2049,7 +2458,7 @@ def _settle_render_geometry(
         frozen_routes,
         settlement.coordinate_translations,
     ):
-        grant_settlement = settlement
+        rerouted_settlement = settlement
         pending_clearance = bool(frozen_plan.boundary_clearance_requirements)
         station_offsets, routes, routed_plan = _resettle(
             frozen_plan,
@@ -2061,7 +2470,7 @@ def _settle_render_geometry(
                 "clearance requirements"
             )
         labels = _place(station_offsets, routes)
-        assert_render_curve_invariants(graph, routes, station_offsets)
+        _assert_curves(station_offsets, routes, routed_plan)
         if pending_clearance:
             granted_routes = routes
             granted_plan = routed_plan
@@ -2078,11 +2487,12 @@ def _settle_render_geometry(
                     live_graph, containment_requirements
                 ),
             )
+            settled_plan = granted_plan
             station_offsets, routes, consumed_plan = _resettle(
                 granted_plan, settlement.coordinate_translations
             )
             labels = _place(station_offsets, routes)
-            assert_render_curve_invariants(graph, routes, station_offsets)
+            _assert_curves(station_offsets, routes, consumed_plan)
             _assert_settlement_decisions_frozen(
                 granted_routes, granted_plan, routes, consumed_plan
             )
@@ -2100,12 +2510,11 @@ def _settle_render_geometry(
             _assert_settlement_decisions_frozen(
                 frozen_routes, frozen_plan, routes, routed_plan
             )
-        # The published ledger is the one settlement consumed.  Re-observing
-        # would let corridors appear, vanish, and change their required width
-        # across the very step whose contract is coordinate translation only.
-        # The routed observation exists to draw and to prove the decisions
-        # frozen.
-        if not pending_clearance:
+            # The published ledger is the one settlement consumed.  Re-observing
+            # would let corridors appear, vanish, and change their required width
+            # across the very step whose contract is coordinate translation only.
+            # The routed observation exists to draw and to prove the decisions
+            # frozen.
             route_plan = attach_reroute_ledger_delta(
                 adopt_route_reservation_ledger(
                     frozen_plan,
@@ -2115,24 +2524,139 @@ def _settle_render_geometry(
                 frozen_plan,
                 routed_plan,
             )
-        # adopt_route_reservation_ledger rebuilds the published plan from the
-        # frozen pass, which never saw the re-route's own diagnostics; carry
-        # forward the one class that names a decision the re-route was itself
-        # forced to discard (_adopt_prior_dispositions).
-        adopted_dispositions = (
-            ()
-            if pending_clearance
-            else tuple(
-                item
-                for item in routed_plan.diagnostics
-                if item.code == "exit-turn-disposition-adopted"
-            )
-        )
-        if adopted_dispositions:
-            route_plan = replace(
-                route_plan, diagnostics=route_plan.diagnostics + adopted_dispositions
-            )
+            # adopt_route_reservation_ledger rebuilds the published plan from the
+            # frozen pass, which never saw the re-route's own diagnostics; carry
+            # forward the one class that names a decision the re-route was itself
+            # forced to discard (_adopt_prior_dispositions).
+            adopted_dispositions = _disposition_overrides(routed_plan)
+        route_plan = _with_disposition_overrides(route_plan, adopted_dispositions)
         _attach_published_reservation_attribution(routes, route_plan)
+        drawn_plan = routed_plan
+
+    # The corridor-cohort compiler runs only on a pass that both holds a prior
+    # ledger and may publish a clearance requirement, and only a ledger settled
+    # to its minimum widths compiles without a spurious aperture shortfall; this
+    # observation is that pass.  It replays the inputs the routing pass it
+    # follows read, not the section boxes the label pass after that one grows:
+    # that pass seated its corridors against the boxes it read, and routing
+    # against grown ones can leave a corridor with no band that fits.  The
+    # reserved bands are among those inputs, so the observation and its
+    # ungranted replay seat corridors in exactly the bands the drawn pass did,
+    # none where no settlement re-route consumed the ledger; bands the drawn
+    # pass never read would move runs the plan never decided.  The
+    # observation's geometry is restored away on exit, so an aperture grant
+    # settles and re-routes the drawn geometry, starting non-port stations at
+    # the x the drawn pass read, and the observation's routes are thrown away.
+    # A convergence grant that moved a trunk is only drawn by this observation,
+    # so its routes are kept -- once they are proven to differ on the granted
+    # convergences alone from the same observation routed without the grant.
+    # The drawn pass is no baseline for that, since it need not have planned
+    # against the ledger the observation compiles.  Without such a grant, an
+    # observation that accepted a plan and owes no clearance is the drawn pass
+    # replayed and seated by that plan, so it is drawn and the settled ledger,
+    # carrying the accepted record, is published.
+    assert last_route_inputs is not None
+    drawn_inputs = last_route_inputs
+    drawn_routes = routes
+    ungranted_routes: list[RoutedPath] = []
+    with _restoring_route_observation_geometry(graph):
+        observed_offsets = drawn_inputs.restore(graph)
+        observed_routes, observed_plan = _route(
+            observed_offsets,
+            settled_plan,
+            settlement.coordinate_translations,
+            stage=SettlementStage.GENERAL_SETTLEMENT,
+            allow_clearance_requirements=True,
+            reserved_bands=drawn_inputs.reserved_bands,
+        )
+        granted_plan_ids = _corridor_grant_moved_plan_ids(observed_plan)
+        observed_state = (
+            _RouteObservationInputs.capture(
+                graph, observed_offsets, drawn_inputs.reserved_bands
+            )
+            if granted_plan_ids
+            or (
+                observed_plan.accepted_corridor_cohort_plan is not None
+                and not observed_plan.boundary_clearance_requirements
+            )
+            else None
+        )
+        if granted_plan_ids:
+            ungranted_routes, _ = _route(
+                drawn_inputs.restore(graph),
+                settled_plan,
+                settlement.coordinate_translations,
+                stage=SettlementStage.GENERAL_SETTLEMENT,
+                reserved_bands=drawn_inputs.reserved_bands,
+            )
+    aperture_requirements = _corridor_cohort_aperture_requirements(observed_plan)
+    aperture_settlement: EnvelopeSettlement | None = None
+    if observed_state is not None:
+        if observed_plan.boundary_clearance_requirements:
+            raise LayoutInvariantError(
+                "the observation that applied a convergence corridor grant also "
+                "published a boundary clearance requirement; a render settles one "
+                "batch and does not retry"
+            )
+        translations: tuple[ReservationCoordinateTranslation, ...]
+        if granted_plan_ids:
+            _assert_grant_moves_only_its_convergences(
+                ungranted_routes, observed_routes, granted_plan_ids
+            )
+            ledger, translations = observed_plan, ()
+        else:
+            ledger, translations = settled_plan, settlement.coordinate_translations
+        station_offsets = observed_state.restore(graph)
+        routes = observed_routes
+        carried_ports = ()
+        labels, route_plan = _publish_observed_routes(
+            station_offsets,
+            routes,
+            observed_plan,
+            decided_routes=drawn_routes,
+            decided_plan=drawn_plan,
+            ledger=ledger,
+            sized_for=settled_plan,
+            coordinate_translations=translations,
+        )
+        # The republished ledger carries neither re-route's overrides, or only
+        # the observation's own when it is the ledger; carry both, once.
+        route_plan = _with_disposition_overrides(
+            replace(
+                route_plan,
+                accepted_corridor_cohort_plan=observed_plan.accepted_corridor_cohort_plan,
+            ),
+            adopted_dispositions + _disposition_overrides(observed_plan),
+        )
+    elif aperture_requirements:
+        drawn_inputs.restore_station_x(graph)
+        owed = tuple(
+            (requirement, demand)
+            for requirement in aperture_requirements
+            for demand in measure_boundary_clearance_requirements(graph, (requirement,))
+        )
+        aperture_settlement = settle_route_envelopes(
+            graph,
+            observed_plan,
+            clearance=lambda live_graph: measure_boundary_clearance_requirements(
+                live_graph, aperture_requirements
+            ),
+        )
+        _assert_aperture_grant_closes(owed, aperture_settlement)
+        station_offsets, routes, granted_routed_plan = _resettle(
+            observed_plan, aperture_settlement.coordinate_translations
+        )
+        labels, route_plan = _publish_observed_routes(
+            station_offsets,
+            routes,
+            granted_routed_plan,
+            decided_routes=observed_routes,
+            decided_plan=observed_plan,
+            ledger=observed_plan,
+            sized_for=observed_plan,
+            coordinate_translations=aperture_settlement.coordinate_translations,
+        )
+
     # Settlement measured its corridors against these box edges, so a label
     # pass behind it gives back whatever it grew them by: a port carried past
     # the run that lands on it, on an edge a realised reservation is measured
@@ -2140,8 +2664,10 @@ def _settle_render_geometry(
     if carried_ports:
         hold_port_anchored_edges(graph, carried_from, carried_ports)
     route_plan = attach_settlement_diagnostics(route_plan, settlement)
-    if grant_settlement is not None and grant_settlement is not settlement:
-        route_plan = attach_settlement_diagnostics(route_plan, grant_settlement)
+    if rerouted_settlement is not None and rerouted_settlement is not settlement:
+        route_plan = attach_settlement_diagnostics(route_plan, rerouted_settlement)
+    if aperture_settlement is not None:
+        route_plan = attach_settlement_diagnostics(route_plan, aperture_settlement)
     route_polylines = [apply_route_offsets(route, station_offsets) for route in routes]
     route_plan = replace(route_plan, settlement_trace=settlement_trace)
     return _SettledRenderGeometry(
@@ -2150,7 +2676,7 @@ def _settle_render_geometry(
         route_polylines,
         labels,
         route_plan,
-        settlement,
+        settlement if aperture_settlement is None else aperture_settlement,
     )
 
 
@@ -2187,7 +2713,52 @@ def _assert_settled_geometry_is_drawable(
     assert_render_header_clearance(graph, strict=effective_strict)
 
 
-def _settle_clear_of_the_canvas_margins(
+def _move_onto_the_canvas(
+    graph: MetroGraph, settled: _SettledRenderGeometry, move: tuple[float, float]
+) -> _SettledRenderGeometry:
+    """Translate *graph* and everything settled on it by *move*, as one body.
+
+    Routes, the polylines drawn from them, labels, the published plan and the
+    settlement move with the graph, so every record describes the geometry a
+    layout at the moved position would have published.
+    """
+    dx, dy = move
+    if not dx and not dy:
+        return settled
+    translate_graph(graph, dx, dy)
+    for route in settled.routes:
+        route.points = [translate_point(point, move) for point in route.points]
+    return settled._replace(
+        route_polylines=[
+            [translate_point(point, move) for point in polyline]
+            for polyline in settled.route_polylines
+        ],
+        labels=[
+            replace(
+                label,
+                x=label.x + dx,
+                y=label.y + dy,
+                obstacle_bbox=(
+                    None
+                    if label.obstacle_bbox is None
+                    else (
+                        *translate_point(
+                            (label.obstacle_bbox[0], label.obstacle_bbox[1]), move
+                        ),
+                        *translate_point(
+                            (label.obstacle_bbox[2], label.obstacle_bbox[3]), move
+                        ),
+                    )
+                ),
+            )
+            for label in settled.labels
+        ],
+        route_plan=settled.route_plan.translated(move),
+        settlement=settled.settlement.translated(move),
+    )
+
+
+def _settle_once_on_the_canvas(
     source_graph: MetroGraph,
     theme: Theme,
     offset_step: float,
@@ -2196,40 +2767,23 @@ def _settle_clear_of_the_canvas_margins(
     margins: tuple[float, float],
     debug: bool = False,
 ) -> tuple[MetroGraph, _SettledRenderGeometry]:
-    """Settle a copy of *source_graph*, moved clear of the left and top edges.
+    """Settle a copy of *source_graph* once, then place it on its canvas.
 
-    Where a run lands is only known once it is routed, so a map that routes
-    outside its box envelope is re-derived on a copy moved away from the edge by
-    :func:`_canvas_margin_shift`.  The move is rigid, so the re-route answers it
-    differently only where a run was being held against the canvas edge, and
-    releasing such a run can uncover a little more demand than the first
-    measurement saw -- hence a re-measurement rather than a single move.
+    Where a run lands is only known once it is routed, so the canvas is placed
+    after every routing decision, as one uniform move of the settled geometry
+    (:func:`_canvas_placement`).  No routing decision reads where the canvas
+    edge is, so the moved result is the map laid out at its final position.
 
-    The settled-geometry guards read the final pass, the only one describing
-    geometry a viewer sees.
-
-    A shortfall under :data:`SAME_COORD_TOLERANCE` is nothing a viewer can
-    resolve, and moving for one would spend a re-route on a sub-pixel residue,
-    so the measurement settles there rather than at exact zero.
+    The settled-geometry guards read the moved result, the geometry a viewer
+    sees.
     """
     graph = _copy_graph_for_render(source_graph)
     settled = _settle_render_geometry(graph, theme, offset_step, section_y_gap)
-    moved = 0.0, 0.0
-    for moves in range(_CANVAS_MARGIN_MOVES + 1):
-        shift = _canvas_margin_shift(
-            graph, settled.route_polylines, debug, margins=margins
-        )
-        if max(shift) <= SAME_COORD_TOLERANCE:
-            break
-        if moves == _CANVAS_MARGIN_MOVES:
-            _guard_canvas_margin_settled(
-                graph, "render", shift=shift, margins=margins, moves=moves
-            )
-            break
-        moved = moved[0] + shift[0], moved[1] + shift[1]
-        graph = _copy_graph_for_render(source_graph)
-        translate_graph(graph, *moved)
-        settled = _settle_render_geometry(graph, theme, offset_step, section_y_gap)
+    settled = _move_onto_the_canvas(
+        graph,
+        settled,
+        _canvas_placement(graph, settled.route_polylines, debug, margins=margins),
+    )
     _assert_settled_geometry_is_drawable(graph, settled)
     return graph, settled
 
@@ -2243,19 +2797,14 @@ def _settled_render_graph(source_graph: MetroGraph, theme: Theme) -> MetroGraph:
     that need to reason about what was actually drawn ask for the settled copy
     rather than re-deriving those steps.
     """
-    scaled_theme = _scale_theme_strokes(
-        _scale_theme_fonts(theme, source_graph.font_scale), source_graph.stroke_scale
-    )
+    scaled_theme = _drawn_theme(theme, source_graph)
     section_y_gap = (
         source_graph.section_y_gap
         if source_graph.section_y_gap is not None
         else SECTION_Y_GAP
     )
-    with (
-        font_scale_context(source_graph.font_scale),
-        stroke_scale_context(source_graph.stroke_scale),
-    ):
-        graph, _settled = _settle_clear_of_the_canvas_margins(
+    with graph_layout_context(source_graph):
+        graph, _settled = _settle_once_on_the_canvas(
             source_graph,
             scaled_theme,
             graph_offset_step(source_graph, scaled_theme.line_width),
@@ -2291,8 +2840,10 @@ def _build_render_plan_scaled(
     inactive_line_ids: frozenset[str] = frozenset(),
 ) -> tuple[RenderPlan, RoutePlan]:
     """Finish render geometry on a private graph copy and freeze the result."""
-    effective_legend_position = (
-        legend_position if legend_position is not None else source_graph.legend_position
+    legend_placement = (
+        source_graph.legend_placement
+        if legend_position is None
+        else Placement(legend_position)
     )
 
     offset_step = graph_offset_step(source_graph, theme.line_width)
@@ -2301,7 +2852,7 @@ def _build_render_plan_scaled(
         if source_graph.section_y_gap is not None
         else SECTION_Y_GAP
     )
-    graph, settled = _settle_clear_of_the_canvas_margins(
+    graph, settled = _settle_once_on_the_canvas(
         source_graph,
         theme,
         offset_step,
@@ -2317,33 +2868,35 @@ def _build_render_plan_scaled(
     # A canvas claim is measured only once the render has sized its canvas, so
     # it needs this projection to land on the geometry the canvas encloses.
     settlement_translations = settled.settlement.coordinate_translations
-    route_polylines, route_curve_radii, route_segment_shifts = (
+    radius = active_curve_radius()
+    route_polylines, materialized_radii, route_segment_shifts = (
         materialize_source_turnout_paths(
             routes,
             route_polylines,
-            default_radius=SVG_CURVE_RADIUS,
+            default_radius=radius,
         )
     )
+    # Every corner carries its radius, so drawing the plan later, outside this
+    # map's metrics, bends each corner exactly as it was laid out.
+    route_curve_radii: list[list[float] | None] = [
+        padded_curve_radii(list(points), radii, radius)
+        for points, radii in zip(route_polylines, materialized_radii, strict=True)
+    ]
     line_priority = {line_id: index for index, line_id in enumerate(graph.lines)}
     edge_routes = sorted(
         routes, key=lambda route: -line_priority.get(route.line_id, -1)
     )
     route_indices = {id(route): index for index, route in enumerate(routes)}
     edge_route_indices = tuple(route_indices[id(route)] for route in edge_routes)
-    edge_polylines = [route_polylines[index] for index in edge_route_indices]
-    edge_radii = [route_curve_radii[index] for index in edge_route_indices]
-    bridges = (
-        compute_bridges(
-            graph,
-            edge_routes,
-            edge_polylines,
-            curve_radius=SVG_CURVE_RADIUS,
-            curve_radii=edge_radii,
-        )
-        if theme.bridge_glyph
-        else {}
+    bridge_breaks = compute_bridge_breaks(
+        graph,
+        theme,
+        routes,
+        route_polylines,
+        route_curve_radii,
+        edge_route_indices,
+        curve_radius=radius,
     )
-    bridge_breaks = tuple(tuple(bridges.get(id(route), ())) for route in edge_routes)
 
     header_polylines = route_polylines
 
@@ -2354,17 +2907,28 @@ def _build_render_plan_scaled(
 
     # Resolve headers against the final section bboxes (label and group
     # reservations above can grow a box, moving where its header sits).
-    header_placements = resolve_all_section_headers(
-        graph, theme.section_label_font_size, header_polylines, theme.title_font_size
+    lettering = HeaderLettering(
+        theme.uppercase_section_labels, theme.section_label_letter_spacing
     )
-    _guard_section_headers_clear_routes(header_placements, header_polylines)
-    _guard_section_headers_fit_box_width(graph, header_placements)
-    _guard_section_headers_hold_the_reserved_band(
-        graph,
-        header_placements,
-        theme.section_label_font_size,
-        theme.title_font_size,
-    )
+    with header_lettering_context(lettering):
+        header_placements = resolve_all_section_headers(
+            graph,
+            theme.section_label_font_size,
+            header_polylines,
+            theme.title_font_size,
+            badges=theme.number_sections,
+        )
+        call_guard(
+            _guard_section_headers_clear_routes, header_placements, header_polylines
+        )
+        call_guard(_guard_section_headers_fit_box_width, graph, header_placements)
+        call_guard(
+            _guard_section_headers_hold_the_reserved_band,
+            graph,
+            header_placements,
+            theme.section_label_font_size,
+            theme.title_font_size,
+        )
 
     max_x, max_y = _compute_canvas_bounds(graph, routes, debug, header_placements)
 
@@ -2391,44 +2955,114 @@ def _build_render_plan_scaled(
         else ""
     )
 
-    logo_in_legend = show_logo and effective_legend_position != "none"
-    legend_logo_size = (logo_w, logo_h) if logo_in_legend else None
+    site = logo_site(
+        graph,
+        show_logo=show_logo,
+        legend_drawn=legend_placement.position != "none",
+        draws_chrome=not bare,
+    )
+    legend_logo_size = (logo_w, logo_h) if site == "legend" else None
 
     # Whether this render draws the map title as standalone chrome: the one
     # predicate that both the canvas-sizing term and the title-draw block read,
     # so the two cannot drift and reintroduce a clipped or unmeasured title.
-    draws_standalone_title = (
-        not bare and bool(graph.title) and not logo_in_legend and not show_logo
-    )
+    draws_standalone_title = not bare and bool(graph.title)
 
+    content_origin = _content_origin(graph, route_polylines, debug, padding=padding)
+    legend_wrap = (
+        max_x - content_origin[0] if graph.legend_layout == "horizontal" else None
+    )
     legend_x, legend_y, legend_w, legend_h, show_legend = _position_legend(
         graph,
         theme,
         max_x,
         max_y,
         padding,
-        logo_in_legend,
+        site == "legend",
         logo_w,
         logo_h,
-        effective_legend_position,
+        legend_placement,
         routes,
         header_placements,
-        _content_origin(graph, route_polylines, debug, padding=padding),
+        content_origin,
+        legend_wrap,
     )
 
     if show_legend:
         max_x = max(max_x, legend_x + legend_w)
         max_y = max(max_y, legend_y + legend_h)
 
-    # Standalone logo positioning (only when no legend to embed it in)
     logo_x = 0.0
     logo_y = 0.0
-    if show_logo and not show_legend:
+    if site == "placed":
         logo_w *= graph.logo_scale
         logo_h *= graph.logo_scale
-        logo_x = padding
+        logo_x, logo_y = _place_block(
+            "logo",
+            graph.logo_position,
+            logo_w,
+            logo_h,
+            graph,
+            max_x,
+            max_y,
+            padding,
+            routes,
+            header_placements,
+            content_origin,
+            avoid=[(legend_x, legend_y, legend_w, legend_h)] if show_legend else (),
+        )
+        max_x = max(max_x, logo_x + logo_w)
+        max_y = max(max_y, logo_y + logo_h)
+
+    text_blocks = layout_texts(graph.texts, theme)
+    for block in text_blocks:
+        max_x = max(max_x, block.x + block.w)
+        max_y = max(max_y, block.y + block.h)
+
+    positive_fan = frozenset(tb_positive_fan_sections(graph))
+    directional_chevrons = (
+        compute_directional_chevrons(
+            graph,
+            theme,
+            routes,
+            route_polylines,
+            route_curve_radii,
+            edge_route_indices,
+            bridge_breaks,
+        )
+        if graph.directional
+        else ()
+    )
+    block_left = _leftmost_ink(
+        graph,
+        theme,
+        route_polylines=route_polylines,
+        directional_chevrons=directional_chevrons,
+        station_offsets=station_offsets,
+        positive_fan=positive_fan,
+        labels=labels,
+        header_placements=header_placements,
+        group_bands=group_bands,
+        legend_left=min(
+            (
+                x
+                for x, shown in ((legend_x, show_legend), (logo_x, site == "placed"))
+                if shown
+            ),
+            default=None,
+        ),
+        caption_left=_watermark_x_inset(bare, padding) if graph.caption else None,
+        debug=debug,
+    )
+    block_left = padding if block_left is None else max(block_left, 0.0)
+    standalone_logo_box: tuple[float, float, float, float] | None = None
+    if site == "title":
+        logo_w *= graph.logo_scale
+        logo_h *= graph.logo_scale
+        logo_x = block_left
         logo_y = LOGO_Y_STANDALONE
         max_x = max(max_x, logo_x + logo_w)
+        standalone_logo_box = (logo_x, logo_y, logo_w, logo_h)
 
     # Right margin: one padding width in full mode; none in bare mode so the
     # canvas hugs the content.  Bottom margin is always just enough room for
@@ -2436,9 +3070,12 @@ def _build_render_plan_scaled(
     auto_width = max_x + (0.0 if bare else padding)
     auto_height = max_y + WATERMARK_Y_INSET * 2 + WATERMARK_FONT_SIZE
 
-    # The title is authored text drawn at x=padding but never folded into the
-    # content extent, so a title wider than the map is clipped at the right
-    # edge.  Grow the canvas to its true glyph advance plus a small margin.
+    title_x, title_y = _title_origin(
+        block_left, theme.title_font_size, standalone_logo_box
+    )
+
+    # Content bounds ignore the title, so a title wider than the map would be
+    # clipped at the right edge: grow the canvas to its true glyph advance.
     if draws_standalone_title:
         title_advance = DEFAULT_TEXT_METRICS.advance(
             graph.title,
@@ -2446,7 +3083,7 @@ def _build_render_plan_scaled(
             TextRole.TITLE,
         )
         auto_width = max(
-            auto_width, padding + title_advance + TITLE_CANVAS_SAFETY_MARGIN
+            auto_width, title_x + title_advance + TITLE_CANVAS_SAFETY_MARGIN
         )
 
     # A relocated header may sit past the box; let it use the margins already
@@ -2462,7 +3099,6 @@ def _build_render_plan_scaled(
     svg_width = width or int(auto_width)
     svg_height = height or int(auto_height)
 
-    positive_fan = frozenset(tb_positive_fan_sections(graph))
     manifest = None
     if graph.embed_manifest:
         boxes: dict[str, dict[str, float]] = {}
@@ -2478,6 +3114,7 @@ def _build_render_plan_scaled(
             width=svg_width,
             height=svg_height,
             station_radius=theme.station_radius,
+            line_colors={lid: line_color(theme, ln) for lid, ln in graph.lines.items()},
             extra_node_data=boxes,
         )
 
@@ -2506,7 +3143,7 @@ def _build_render_plan_scaled(
         legend_h=legend_h,
         show_legend=show_legend,
         show_logo=show_logo,
-        logo_in_legend=logo_in_legend,
+        logo_site=site,
         adaptive_logo=adaptive_logo,
         effective_logo=effective_logo,
         resolved_logo_light=resolved_logo_light,
@@ -2515,7 +3152,10 @@ def _build_render_plan_scaled(
         logo_y=logo_y,
         logo_w=logo_w,
         logo_h=logo_h,
+        title_x=title_x,
+        title_y=title_y,
         legend_logo_size=legend_logo_size,
+        legend_wrap=legend_wrap,
         manifest=manifest,
         debug=debug,
         chrome_css=chrome_css,
@@ -2586,7 +3226,7 @@ def _build_render_plan_scaled(
         legend_h=published_geometry.legend_h,
         show_legend=published_geometry.show_legend,
         show_logo=published_geometry.show_logo,
-        logo_in_legend=published_geometry.logo_in_legend,
+        logo_site=published_geometry.logo_site,
         adaptive_logo=published_geometry.adaptive_logo,
         effective_logo=published_geometry.effective_logo,
         resolved_logo_light=published_geometry.resolved_logo_light,
@@ -2595,7 +3235,10 @@ def _build_render_plan_scaled(
         logo_y=published_geometry.logo_y,
         logo_w=published_geometry.logo_w,
         logo_h=published_geometry.logo_h,
+        title_x=published_geometry.title_x,
+        title_y=published_geometry.title_y,
         legend_logo_size=published_geometry.legend_logo_size,
+        legend_wrap=published_geometry.legend_wrap,
         manifest=(
             freeze_render_value(published_geometry.manifest)
             if published_geometry.manifest is not None
@@ -2606,6 +3249,8 @@ def _build_render_plan_scaled(
         bare=published_geometry.bare,
         draws_standalone_title=published_geometry.draws_standalone_title,
         inactive_line_ids=inactive_line_ids,
+        directional_chevrons=directional_chevrons,
+        text_blocks=text_blocks,
     ), route_plan
 
 
@@ -2671,11 +3316,13 @@ def _emit_render_plan(
     positive_fan: Any = plan.positive_fan_sections
     inactive_line_ids = plan.inactive_line_ids
     svg_width, svg_height = plan.svg_width, plan.svg_height
+    origin_x, origin_y = (
+        int(v) if float(v).is_integer() else v for v in plan.canvas_origin
+    )
     padding = plan.padding
     legend_x, legend_y = plan.legend_x, plan.legend_y
     show_legend = plan.show_legend
-    show_logo = plan.show_logo
-    logo_in_legend = plan.logo_in_legend
+    logo_in_legend = plan.logo_site == "legend"
     adaptive_logo = plan.adaptive_logo
     effective_logo = plan.effective_logo
     resolved_logo_light = plan.resolved_logo_light
@@ -2684,15 +3331,13 @@ def _emit_render_plan(
     logo_w, logo_h = plan.logo_w, plan.logo_h
     legend_logo_size = plan.legend_logo_size
 
-    from nf_metro.themes import mode_pair
-
     root_attrs: dict[str, str] = {}
     if responsive:
         root_attrs["preserveAspectRatio"] = "xMinYMin meet"
-    if self_color_scheme and mode_pair(theme) is not None:
+    if self_color_scheme and is_adaptive(theme):
         color_scheme = baked_mode if baked_mode is not None else "light dark"
         root_attrs["style"] = f"color-scheme: {color_scheme}"
-    d = draw.Drawing(svg_width, svg_height, **root_attrs)
+    d = draw.Drawing(svg_width, svg_height, origin=(origin_x, origin_y), **root_attrs)
 
     if plan.manifest is not None:
         d.append(draw.Raw(manifest_metadata_svg(thaw_render_value(plan.manifest))))
@@ -2700,57 +3345,65 @@ def _emit_render_plan(
     # Chrome CSS: custom properties so hosts can recolor without re-rendering.
     # Injected before the background rect so browser parsing order is correct.
     if chrome_css:
-        _inject_chrome_css(d, theme, bool(inactive_line_ids))
+        _inject_chrome_css(
+            d,
+            theme,
+            bool(inactive_line_ids),
+            [ln for ln in graph.lines.values() if ln.id not in inactive_line_ids],
+        )
 
     # Dark-mode CSS for transparent-background themes so that elements
     # rendered directly on the canvas (section labels, number badges,
     # title) remain readable when the browser provides a dark background.
     # Must follow the chrome CSS so the media-query rule wins by source order.
     if inject_dark_mode_css and (
-        not theme.background_color or theme.background_color == "none"
+        not theme.background_fill or theme.background_fill == "none"
     ):
         _inject_dark_mode_style(
             d, theme, follow_color_scheme=dark_mode_css_follows_color_scheme
         )
 
     # Background (skip for transparent themes)
-    if theme.background_color and theme.background_color != "none":
+    if theme.background_fill and theme.background_fill != "none":
         d.append(
             draw.Rectangle(
-                0,
-                0,
+                origin_x,
+                origin_y,
                 svg_width,
                 svg_height,
-                fill=theme.background_color,
+                fill=theme.background_fill,
                 class_=_ns("nf-metro-bg"),
             )
         )
 
+    def draw_standalone_logo() -> None:
+        if adaptive_logo:
+            _render_adaptive_logo(
+                d,
+                resolved_logo_light,
+                resolved_logo_dark,
+                logo_x,
+                logo_y,
+                logo_w,
+                logo_h,
+            )
+        else:
+            _render_logo(d, effective_logo, logo_x, logo_y, logo_w, logo_h)
+
     # Title / Logo (omitted in bare mode; standalone logo only when not in legend)
     if not bare:
-        if show_logo and not logo_in_legend:
-            if adaptive_logo:
-                _render_adaptive_logo(
-                    d,
-                    resolved_logo_light,
-                    resolved_logo_dark,
-                    logo_x,
-                    logo_y,
-                    logo_w,
-                    logo_h,
-                )
-            else:
-                _render_logo(d, effective_logo, logo_x, logo_y, logo_w, logo_h)
-        elif plan.draws_standalone_title:
+        if plan.logo_site == "title":
+            draw_standalone_logo()
+        if plan.draws_standalone_title:
             d.append(
                 draw.Text(
                     graph.title,
                     theme.title_font_size,
-                    padding,
-                    title_baseline_y(theme.title_font_size),
+                    plan.title_x,
+                    plan.title_y,
                     fill=theme.title_color,
                     font_family=theme.label_font_family,
-                    font_weight="bold",
+                    font_weight=theme.title_font_weight,
                     **{"class": _ns("nf-metro-title")},
                 )
             )
@@ -2760,6 +3413,7 @@ def _emit_render_plan(
         _render_first_class_sections(d, graph, theme, header_placements)
 
     # Draw edges (lines) behind stations
+    ids = route_ids(routes)
     _render_edges(
         d,
         graph,
@@ -2769,12 +3423,13 @@ def _emit_render_plan(
         bridge_breaks,
         theme,
         inactive_line_ids=inactive_line_ids,
+        drawn_route_ids=[ids[i] for i in plan.edge_route_indices],
     )
 
     # Directional chevrons ride on top of the lines but behind stations.
     if graph.directional:
         _render_directional_markers(
-            d, graph, routes, station_offsets, theme, inactive_line_ids
+            d, graph, routes, plan.directional_chevrons, theme, inactive_line_ids
         )
 
     # Animation (after edges, before stations so balls travel behind station markers)
@@ -2788,10 +3443,23 @@ def _emit_render_plan(
             station_offsets,
             theme,
             frame_slot=animation_frame_slot,
+            route_polylines=plan.route_polylines,
+            route_curve_radii=plan.route_curve_radii,
         )
 
     # Draw stations (all circles, skip ports)
-    _render_stations(d, graph, theme, station_offsets, positive_fan, inactive_line_ids)
+    label_points: dict[str, tuple[float, float]] = {}
+    for label in labels:
+        label_points.setdefault(label.station_id, (label.x, label.y))
+    _render_stations(
+        d,
+        graph,
+        theme,
+        station_offsets,
+        positive_fan,
+        inactive_line_ids,
+        label_points,
+    )
 
     # Draw labels
     _render_labels(d, labels, theme, graph, inactive_line_ids)
@@ -2822,19 +3490,24 @@ def _emit_render_plan(
                 resolved_logo_dark if (adaptive_logo and _in_legend) else None
             ),
             logo_size=legend_logo_size,
+            wrap=plan.legend_wrap,
         )
 
+    # Drawn over the map like the legend, which a hand-moved logo may cover.
+    if plan.logo_site == "placed":
+        draw_standalone_logo()
+
+    draw_texts(d, plan.text_blocks, theme, chrome_css)
+
     # Attribution watermark
-    watermark_x_inset = (
-        WATERMARK_BARE_X_INSET if bare else padding * WATERMARK_PADDING_RATIO
-    )
+    watermark_x_inset = _watermark_x_inset(bare, padding)
     d.append(
         draw.Text(
             f"created with nf-metro {_version_string()}",
             WATERMARK_FONT_SIZE,
-            svg_width - watermark_x_inset,
-            svg_height - WATERMARK_Y_INSET,
-            fill=WATERMARK_FILL,
+            origin_x + svg_width - watermark_x_inset,
+            origin_y + svg_height - WATERMARK_Y_INSET,
+            fill=theme.watermark_color,
             font_family=theme.label_font_family,
             text_anchor="end",
         )
@@ -2844,21 +3517,28 @@ def _emit_render_plan(
         d.append(
             draw.Text(
                 graph.caption,
-                CAPTION_FONT_SIZE,
-                watermark_x_inset,
-                svg_height - WATERMARK_Y_INSET,
-                fill=CAPTION_FILL,
+                theme.caption_font_size,
+                origin_x + watermark_x_inset,
+                origin_y + svg_height - WATERMARK_Y_INSET,
+                fill=theme.caption_color,
                 font_family=theme.label_font_family,
                 text_anchor="start",
+                **(
+                    {"class": _ns("nf-metro-caption")}
+                    if colors_adapt(theme, "caption_color")
+                    else {}
+                ),
             )
         )
 
-    svg = d.as_svg()
+    # Browsers drop the dy of an empty <tspan>, closing up blank label lines.
+    svg = _EMPTY_TSPAN_RE.sub(r"\1&#160;\2", d.as_svg())
     if responsive:
         svg = _strip_svg_dimensions(svg)
     return svg
 
 
+_EMPTY_TSPAN_RE = re.compile(r"(<tspan\b[^>]*>)(</tspan>)")
 _SVG_OPEN_TAG_RE = re.compile(r"(<svg\b[^>]*?>)", re.DOTALL)
 _SVG_WH_ATTR_RE = re.compile(r'\s+(?:width|height)="[^"]*"')
 
@@ -2976,7 +3656,7 @@ def _effective_logo_path(graph: MetroGraph, mode: str) -> str:
     directive was ``%%metro logo: light.png | dark.png``, the light variant is
     returned for a light *mode* and the dark variant otherwise. *mode* is the
     resolved light/dark display mode - an axis independent of the brand style
-    (``%%metro style:``) - so callers should pass a theme's resolved
+    (``%%metro theme:``) - so callers should pass a theme's resolved
     ``theme.mode`` rather than ``graph.style``. Falls back to the single-path
     ``logo_path`` for backwards compatibility.
     """
@@ -2988,16 +3668,97 @@ def _effective_logo_path(graph: MetroGraph, mode: str) -> str:
     return graph.logo_path
 
 
+def _watermark_x_inset(bare: bool, padding: float) -> float:
+    """Distance of the watermark and the caption from the canvas side edges."""
+    return WATERMARK_BARE_X_INSET if bare else padding * WATERMARK_PADDING_RATIO
+
+
+def _leftmost_ink(
+    graph: MetroGraph,
+    theme: Theme,
+    *,
+    route_polylines: Sequence[Sequence[tuple[float, float]]],
+    directional_chevrons: Sequence[Sequence[ChevronVertices]],
+    station_offsets: dict[tuple[str, str], float],
+    positive_fan: set[str] | frozenset[str],
+    labels: Sequence[LabelPlacement],
+    header_placements: dict[str, SectionHeaderPlacement],
+    group_bands: Sequence[_GroupBand],
+    legend_left: float | None,
+    caption_left: float | None,
+    debug: bool,
+) -> float | None:
+    """Smallest x the settled geometry paints, or ``None`` when it paints nothing.
+
+    Reads every drawn element but the map title, a standalone logo, the
+    attribution watermark and the debug overlay: section boxes and headers,
+    line strokes, station markers, station labels, group captions, the caption
+    and the legend.  A stroke reaches half its width past its path, and a
+    rounded corner stays inside the triangle of its tangent points and vertex,
+    so a polyline's vertices bound its curves.  Terminus icons are held inside their
+    section box by a layout guard, so the box covers them.
+    """
+    reach: list[float] = []
+    for section in graph.sections.values():
+        if not section.is_drawn_box:
+            continue
+        reach.append(section.bbox_x - theme.section_stroke_width / 2)
+        placement = header_placements[section.id]
+        if section.has_badge and theme.number_sections:
+            reach.append(placement.badge_cx - SECTION_NUM_CIRCLE_R_LARGE)
+        reach.append(
+            placement.keepout[0] if placement.label_rotation else placement.label_x
+        )
+    reach.extend(x - theme.line_width / 2 for line in route_polylines for x, _ in line)
+    reach.extend(
+        x - _chevron_stroke_width(theme) / 2
+        for chevrons in directional_chevrons
+        for vertices in chevrons
+        for x, _ in vertices
+    )
+    fan_sections = set(positive_fan)
+    for station in _drawn_stations(graph, debug):
+        cx, _, width, _, _ = station_marker_box(
+            graph, theme, station, station_offsets, fan_sections
+        )
+        reach.append(cx - width / 2 - theme.station_stroke_width / 2)
+    halo = max(theme.label_halo_width, 0.0) / 2
+    reach.extend(x - halo for label in labels for x, _ in _label_ink_quad(label))
+    caption_style = text_style(theme.label_font_size * GROUP_LABEL_FONT_SCALE, "bold")
+    for band in group_bands:
+        caption_width = DEFAULT_TEXT_METRICS.advance(
+            band.label, caption_style, TextRole.GROUP_CAPTION
+        )
+        reach.append(band.x_left - GROUP_LABEL_UNDERLINE_WIDTH / 2)
+        reach.append((band.x_left + band.x_right - caption_width) / 2)
+    reach.extend(x for x in (legend_left, caption_left) if x is not None)
+    return min(reach, default=None)
+
+
+def _title_origin(
+    left: float,
+    title_font_size: float,
+    standalone_logo: tuple[float, float, float, float] | None,
+) -> tuple[float, float]:
+    """``(x, baseline_y)`` of the map title.
+
+    Top-left at ``left`` on its own; beside a standalone logo (given as
+    ``(x, y, w, h)``) it sits to the logo's right, vertically centred on it,
+    with its baseline kept low enough that the glyphs never rise off the top.
+    """
+    if standalone_logo is None:
+        return left, title_baseline_y(title_font_size)
+    logo_x, logo_y, logo_w, logo_h = standalone_logo
+    centred = logo_y + logo_h / 2 + title_font_size * TEXT_VCENTER_EM
+    return (
+        logo_x + logo_w + TITLE_LOGO_GAP,
+        max(centred, title_font_size * TITLE_ASCENT_RATIO),
+    )
+
+
 def _is_adaptive_mode(graph: MetroGraph) -> bool:
     """True when the %%metro logo: directive used pipe syntax (one or both variants)."""
     return bool(graph.logo_path_light) or bool(graph.logo_path_dark)
-
-
-def _has_adaptive_logos(graph: MetroGraph) -> bool:
-    """Return True when both logo variants are set and their files exist."""
-    return bool(resolve_logo_file(graph.logo_path_light, graph.source_dir)) and bool(
-        resolve_logo_file(graph.logo_path_dark, graph.source_dir)
-    )
 
 
 def _resolve_logo(
@@ -3036,7 +3797,7 @@ def _resolve_logo(
 
 def compute_logo_dimensions(
     logo_path: str,
-    logo_height: float = 80.0,
+    logo_height: float = LOGO_HEIGHT,
 ) -> tuple[float, float]:
     """Compute logo display dimensions preserving aspect ratio."""
     img = open_logo_image(logo_path)
@@ -3121,118 +3882,136 @@ def _render_adaptive_logo(
         )
 
 
-_MUTED_CLASS = "nf-metro-muted"
-"""Class marking an element greyed because every line touching it is inactive."""
+def _capsule_adapts(theme: Theme) -> bool:
+    """Whether *theme* gives station capsules colours that follow the mode."""
+    return colors_adapt(theme, "station_fill", "station_stroke")
 
 
-def _maybe_muted_class(name: str, muted: bool) -> str:
-    """Return *name*'s class attribute, carrying the muted marker when *muted*."""
-    cls = _ns(name)
-    return f"{cls} {_ns(_MUTED_CLASS)}" if muted else cls
+def _capsule_attrs(
+    theme: Theme, station_data: dict[str, str], muted: bool
+) -> dict[str, Any]:
+    """Paint and data attributes of a station capsule or blank-terminus nub."""
+    attrs: dict[str, Any] = {
+        "fill": theme.station_fill,
+        "stroke": theme.station_stroke,
+        "stroke_width": theme.station_stroke_width,
+        **station_data,
+    }
+    if _capsule_adapts(theme):
+        capsule = maybe_muted_class("nf-metro-capsule", muted)
+        attrs["class_"] = f"{station_data['class_']} {capsule}"
+    return attrs
 
 
-def _inject_chrome_css(d: draw.Drawing, theme: Theme, any_inactive: bool) -> None:
+def _inject_chrome_css(
+    d: draw.Drawing,
+    theme: Theme,
+    any_inactive: bool,
+    active_lines: Sequence[MetroLine],
+) -> None:
     """Inject CSS custom properties for chrome colors.
 
     Defines ``--nfm-map-*`` properties on the chrome element classes so a host
     can recolor the map's non-semantic surfaces (background, labels, section
     boxes, legend) by setting those properties on a wrapping element.  The
     fallback for each property is the mode-adaptive ``light-dark()`` of the
-    theme's light and dark palettes (or the theme's single baked value when it
-    has no light/dark family), so the map follows the viewer's ``color-scheme``
-    with no host intervention.  Line/route colors carry semantic meaning and
-    remain as baked presentation attributes.
+    theme's light and dark values (or the baked value for a single-palette
+    theme), so the map follows the viewer's ``color-scheme`` with no host
+    intervention.  The rules come from
+    :data:`~nf_metro.render.style.CHROME`.  Line/route colors carry semantic
+    meaning and are baked presentation attributes.
 
     ``any_inactive`` adds the muted-state rules; a map with no inactive line
     has nothing for them to match, so it ships without them.
     """
-    from nf_metro.themes import mode_pair
 
-    pair = mode_pair(theme)
-    light, dark = pair if pair is not None else (theme, theme)
-
-    def _adapt(light_val: str, dark_val: str) -> str:
-        if light_val == dark_val:
-            return light_val
-        return f"light-dark({light_val}, {dark_val})"
-
-    def _prop(var: str, attr: str) -> str:
-        return f"var({var}, {_adapt(getattr(light, attr), getattr(dark, attr))})"
-
-    def _rule(cls: str, props: str, *also: str) -> str:
-        selector = "".join(f".{_ns(c)}" for c in (cls, *also))
-        return f"{selector} {{ {props}; }}"
-
-    section_label = "--nfm-map-section-label-color"
-    lines: list[str] = []
-    if theme.background_color and theme.background_color != "none":
-        lines.append(
-            _rule("nf-metro-bg", f"fill: {_prop('--nfm-map-bg', 'background_color')}")
-        )
-    lines += [
-        _rule(
-            "nf-metro-title", f"fill: {_prop('--nfm-map-title-color', 'title_color')}"
-        ),
-        _rule(
-            "nf-metro-station-label",
-            f"fill: {_prop('--nfm-map-label-color', 'label_color')}",
-        ),
-        _rule(
-            "nf-metro-section-box",
-            f"fill: {_prop('--nfm-map-section-fill', 'section_fill')};"
-            f" stroke: {_prop('--nfm-map-section-stroke', 'section_stroke')}",
-        ),
-        _rule(
-            "nf-metro-section-label",
-            f"fill: {_prop(section_label, 'section_label_color')}",
-        ),
-        _rule(
-            "nf-metro-group-label",
-            f"fill: {_prop(section_label, 'section_label_color')}",
-        ),
-        _rule(
-            "nf-metro-group-underline",
-            f"stroke: {_prop(section_label, 'section_label_color')}",
-        ),
-        _rule(
-            "nf-metro-legend-bg",
-            f"fill: {_prop('--nfm-map-legend-bg', 'legend_background')}",
-        ),
-        _rule(
-            "nf-metro-legend-text",
-            f"fill: {_prop('--nfm-map-legend-text-color', 'legend_text_color')}",
-        ),
-    ]
-    _ms_adapt = _adapt(
-        light.marker_stroke or light.station_stroke,
-        dark.marker_stroke or dark.station_stroke,
-    )
-    lines.append(
-        _rule(
-            "nf-metro-marker-stroke",
-            f"stroke: var(--nfm-map-marker-stroke, {_ms_adapt})",
-        )
-    )
+    lines = _chrome_binding_rules(theme)
     # The label halo is a knockout of the background, so it tracks --nfm-map-bg
     # and must flip with the mode too; otherwise a dark-baked halo blots out
     # labels in light mode. Disabled-halo themes draw no halo, so emit nothing.
-    halo_light, halo_dark = _label_halo_color(light), _label_halo_color(dark)
-    if halo_light is not None and halo_dark is not None:
-        halo_val = f"var(--nfm-map-bg, {_adapt(halo_light, halo_dark)})"
+    if theme.label_halo_width > 0:
+        halo = adaptive_value(*color_pair(theme, "knockout_fill"))
+        halo_val = f"var(--nfm-map-bg, {halo})"
         lines.append(
-            _rule("nf-metro-label-halo", f"fill: {halo_val}; stroke: {halo_val}")
+            _css_rule("nf-metro-label-halo", f"fill: {halo_val}; stroke: {halo_val}")
         )
-    # A muted element carries its grey as a presentation attribute, which any
-    # author rule outranks, so the full-strength rules above would repaint it.
-    # Each muted state therefore needs a selector that outranks its own plain
-    # rule, and its own property so a host can recolor the two states apart.
     if any_inactive:
-        muted_val = _prop("--nfm-map-muted-color", "muted_line_color")
-        lines += [
-            _rule("nf-metro-station-label", f"fill: {muted_val}", _MUTED_CLASS),
-            _rule("nf-metro-marker-stroke", f"stroke: {muted_val}", _MUTED_CLASS),
-        ]
+        lines += _muted_chrome_rules(theme)
+    lines += _line_paint_rules(theme, active_lines)
     d.append(draw.Raw(f"<style>{chr(10).join(lines)}</style>"))
+
+
+def _line_paint_rules(theme: Theme, lines: Sequence[MetroLine]) -> list[str]:
+    """Rules giving each line whose palettes differ its colour for the
+    viewer's mode, on its strokes and on the glyphs filled in its colour."""
+    rules: list[str] = []
+    for line in lines:
+        light, dark = line_color_pair(theme, line)
+        if light == dark:
+            continue
+        value = adaptive_value(html.escape(light), html.escape(dark))
+        for prop in ("stroke", "fill"):
+            cls = f"{LINE_PAINT_CLASS}-{line.id}-{prop}"
+            rules.append(_css_rule(cls, f"{prop}: {value}"))
+    return rules
+
+
+def _css_rule(cls: str, props: str, *also: str) -> str:
+    """A CSS rule setting *props* on elements carrying *cls* and every *also*."""
+    selector = "".join(f".{_ns(c)}" for c in (cls, *also))
+    return f"{selector} {{ {props}; }}"
+
+
+def _chrome_applies(theme: Theme, field: str) -> bool:
+    """Whether chrome colour *field* gets stylesheet rules under *theme*."""
+    chrome = CHROME[field]
+    glyphs = (theme.station_glyph, theme.interchange_glyph)
+    if chrome.drawn_by and not any(g in chrome.drawn_by for g in glyphs):
+        return False
+    return not chrome.adaptive_only or colors_adapt(theme, field)
+
+
+def _chrome_binding_rules(theme: Theme) -> list[str]:
+    """One rule per element class the theme's chrome colours paint."""
+    rules: dict[str, list[str]] = {}
+    for name, chrome in CHROME.items():
+        baked = getattr(theme, name)
+        if not baked or baked == "none" or not _chrome_applies(theme, name):
+            continue
+        value = f"var({chrome.css_var}, {adaptive_value(*color_pair(theme, name))})"
+        for cls, prop, _muted in chrome.targets:
+            rules.setdefault(cls, []).append(f"{prop}: {value}")
+    return [_css_rule(cls, "; ".join(props)) for cls, props in rules.items()]
+
+
+def _muted_chrome_rules(theme: Theme) -> list[str]:
+    """Rules greying the elements a muted line touches.
+
+    A muted element carries its grey as a presentation attribute, which any
+    author rule outranks, so the full-strength binding rules would repaint it.
+    Each muted state therefore needs a selector that outranks its own plain
+    rule, and its own property so a host can recolor the two states apart.
+    """
+    muted_val = (
+        "var(--nfm-map-muted-color, "
+        f"{adaptive_value(*color_pair(theme, 'muted_line_color'))})"
+    )
+    rules: dict[str, list[str]] = {}
+    for name, chrome in CHROME.items():
+        if not _chrome_applies(theme, name):
+            continue
+        for cls, prop, muted in chrome.targets:
+            if muted:
+                rules.setdefault(cls, []).append(f"{prop}: {muted_val}")
+    lines = [
+        _css_rule(cls, "; ".join(props), MUTED_CLASS) for cls, props in rules.items()
+    ]
+    if colors_adapt(theme, "muted_line_color"):
+        lines += [
+            _css_rule(MUTED_STROKE_CLASS, f"stroke: {muted_val}"),
+            _css_rule(MUTED_FILL_CLASS, f"fill: {muted_val}"),
+        ]
+    return lines
 
 
 def _inject_dark_mode_style(
@@ -3255,10 +4034,11 @@ def _inject_dark_mode_style(
     ti = _ns("nf-metro-title")
     if follow_color_scheme:
         label = theme.section_label_color
+        badge = theme.section_badge_fill
         css = (
             f".{sl} {{ fill: var(--nfm-map-section-label-color,"
             f" light-dark({label}, #d0d0d0)); }}\n"
-            f".{sc} {{ fill: light-dark({theme.station_stroke}, #777777); }}\n"
+            f".{sc} {{ fill: light-dark({badge}, #777777); }}\n"
             f".{ti} {{ fill: var(--nfm-map-title-color,"
             f" light-dark({theme.title_color}, #ffffff)); }}\n"
         )
@@ -3313,6 +4093,43 @@ def _guard_section_headers_hold_the_reserved_band(
         )
 
 
+def _draw_section_badge(
+    d: draw.Drawing,
+    section: Section,
+    placement: SectionHeaderPlacement,
+    theme: Theme,
+) -> None:
+    """Draw the section's number badge; an unnumbered section draws none."""
+    if not (section.has_badge and theme.number_sections):
+        return
+    d.append(
+        draw.Circle(
+            placement.badge_cx,
+            placement.badge_cy,
+            SECTION_NUM_CIRCLE_R_LARGE,
+            fill=theme.section_badge_fill,
+            **{
+                "class": _ns("nf-metro-section-num-circle"),
+                "data-section-id": section.id,
+            },
+        )
+    )
+    d.append(
+        draw.Text(
+            ordinal_code(section.number, theme.section_codes),
+            theme.section_badge_font_size,
+            placement.badge_cx,
+            placement.badge_cy,
+            fill=theme.section_badge_text_color,
+            font_family=theme.label_font_family,
+            font_weight="bold",
+            text_anchor="middle",
+            dy=TEXT_VCENTER_DY,
+            **{"data-section-id": section.id},
+        )
+    )
+
+
 def _render_first_class_sections(
     d: draw.Drawing,
     graph: MetroGraph,
@@ -3334,19 +4151,23 @@ def _render_first_class_sections(
             "data-section-lines": ",".join(sorted(section_lines)),
         }
 
+        box_style: dict[str, object] = {}
+        if theme.section_stroke_dasharray:
+            box_style["stroke_dasharray"] = theme.section_stroke_dasharray
         d.append(
             draw.Rectangle(
                 section.bbox_x,
                 section.bbox_y,
                 section.bbox_w,
                 section.bbox_h,
-                rx=SECTION_BOX_RADIUS,
-                ry=SECTION_BOX_RADIUS,
+                rx=theme.section_corner_radius,
+                ry=theme.section_corner_radius,
                 fill=theme.section_fill,
                 stroke=theme.section_stroke,
-                stroke_width=SECTION_STROKE_WIDTH,
+                stroke_width=theme.section_stroke_width,
                 class_=_ns("nf-metro-section-box"),
                 **section_data,
+                **box_style,
             )
         )
 
@@ -3354,32 +4175,7 @@ def _render_first_class_sections(
         # otherwise cross it; the resolver never moves a route to do so.
         placement = header_placements[section.id]
 
-        d.append(
-            draw.Circle(
-                placement.badge_cx,
-                placement.badge_cy,
-                SECTION_NUM_CIRCLE_R_LARGE,
-                fill=theme.station_stroke,
-                **{
-                    "class": _ns("nf-metro-section-num-circle"),
-                    "data-section-id": section.id,
-                },
-            )
-        )
-        d.append(
-            draw.Text(
-                str(section.number),
-                SECTION_NUM_FONT_SIZE,
-                placement.badge_cx,
-                placement.badge_cy,
-                fill=theme.station_fill,
-                font_family=theme.label_font_family,
-                font_weight="bold",
-                text_anchor="middle",
-                dy=TEXT_VCENTER_DY,
-                **{"data-section-id": section.id},
-            )
-        )
+        _draw_section_badge(d, section, placement, theme)
 
         label_kwargs: dict[str, object] = {
             "class": _ns("nf-metro-section-label"),
@@ -3390,16 +4186,21 @@ def _render_first_class_sections(
                 f"rotate({placement.label_rotation} "
                 f"{placement.label_x} {placement.label_y})"
             )
+        if theme.section_label_letter_spacing:
+            label_kwargs["letter_spacing"] = theme.section_label_letter_spacing
+        label_lines = placement.label_lines
+        if theme.uppercase_section_labels:
+            label_lines = tuple(line.upper() for line in label_lines)
         section_label_style = text_style(theme.section_label_font_size, "bold")
         d.append(
             draw.Text(
-                "\n".join(placement.label_lines),
+                "\n".join(label_lines),
                 theme.section_label_font_size,
                 placement.label_x,
                 placement.label_y,
                 fill=theme.section_label_color,
                 font_family=theme.label_font_family,
-                font_weight="bold",
+                font_weight=theme.section_label_font_weight,
                 dy=TEXT_VCENTER_DY,
                 line_height=(
                     DEFAULT_TEXT_METRICS.line_height(
@@ -3412,6 +4213,68 @@ def _render_first_class_sections(
         )
 
 
+class _DrawnPiece(NamedTuple):
+    """One piece of a route's stroke, in drawing order.
+
+    A straight run has ``control`` None and lies on polyline leg ``leg``; a
+    corner is the circular arc from ``start`` to ``end`` tangent to the legs
+    meeting at ``control`` (its vertex), has no ``leg``, and carries ``curved`` from
+    :class:`~nf_metro.layout.routing.corners.CornerTangent`.
+    """
+
+    start: tuple[float, float]
+    end: tuple[float, float]
+    control: tuple[float, float] | None = None
+    curved: bool = True
+    leg: int | None = None
+
+    @property
+    def handles(self) -> tuple[tuple[float, float], tuple[float, float]]:
+        """The cubic control points a corner's arc is drawn with."""
+        assert self.control is not None
+        return corner_arc_controls(self.start, self.control, self.end)
+
+
+def _drawn_pieces(
+    pts: Sequence[tuple[float, float]],
+    radii: Sequence[float] | None,
+    curve_radius: float | None = None,
+) -> list[_DrawnPiece]:
+    """The straight runs and rounded corners a route's stroke is drawn as.
+
+    Runs and corners alternate, starting and ending with a run; each corner
+    meets its neighbouring runs at the shared
+    :func:`~nf_metro.layout.routing.corners.curve_tangents` points.  A route
+    of fewer than two points has no pieces.
+    """
+    if curve_radius is None:
+        curve_radius = active_curve_radius()
+    pts = list(pts)
+    resolved = resolve_curve_radii(
+        pts, None if radii is None else list(radii), default_radius=curve_radius
+    )
+    tangents = curve_tangents(pts, resolved)
+    starts = [*pts[:1], *(tan.after for tan in tangents)]
+    ends = [*(tan.before for tan in tangents), *pts[-1:]]
+    pieces: list[_DrawnPiece] = []
+    for leg, (start, end) in enumerate(zip(starts, ends[: len(pts) - 1])):
+        pieces.append(_DrawnPiece(start, end, leg=leg))
+        pieces.extend(
+            _DrawnPiece(tan.before, tan.after, tan.corner, tan.curved)
+            for tan in tangents[leg : leg + 1]
+        )
+    return pieces
+
+
+def _run_breaks(piece: _DrawnPiece, breaks: Sequence[BridgeBreak]) -> list[BridgeBreak]:
+    """The bridge breaks on straight run *piece*, in drawing order."""
+    sx, sy = piece.start
+    return sorted(
+        (bk for bk in breaks if bk.seg_index == piece.leg),
+        key=lambda bk: (bk.cut_a[0] - sx) ** 2 + (bk.cut_a[1] - sy) ** 2,
+    )
+
+
 def _render_edges(
     d: draw.Drawing,
     graph: MetroGraph,
@@ -3420,21 +4283,37 @@ def _render_edges(
     drawable_radii: Sequence[Sequence[float] | None],
     bridge_breaks: tuple[tuple[BridgeBreak, ...], ...],
     theme: Theme,
-    curve_radius: float = SVG_CURVE_RADIUS,
+    curve_radius: float | None = None,
     *,
     inactive_line_ids: frozenset[str] = frozenset(),
+    drawn_route_ids: Sequence[str] | None = None,
 ) -> None:
-    """Render metro line edges with smooth curves at direction changes."""
+    """Render metro line edges with smooth curves at direction changes.
 
-    for route, pts, route_radii, breaks in zip(
-        routes, polylines, drawable_radii, bridge_breaks, strict=True
+    ``drawn_route_ids`` (aligned with *routes*) tags each drawn route with
+    ``data-route-id``, the stable id an edits changeset names it by; without
+    it the ids are worked out from *routes* themselves.
+    """
+
+    if curve_radius is None:
+        curve_radius = active_curve_radius()
+    if drawn_route_ids is None:
+        drawn_route_ids = route_ids(routes)
+    for route, pts, route_radii, breaks, rid in zip(
+        routes, polylines, drawable_radii, bridge_breaks, drawn_route_ids, strict=True
     ):
+        id_attrs = {"data-line-id": route.line_id, "data-route-id": rid}
         pts = list(pts)
         route_radii = None if route_radii is None else list(route_radii)
         line = graph.lines.get(route.line_id)
         color = effective_line_color(line, theme, inactive_line_ids)
-        style_kw = line_style_kwargs(line.style) if line else {}
+        style_kw = line_style_kwargs(line.style, theme) if line else {}
         class_name = _ns(f"metro-line-{route.line_id}")
+        paint = line_paint_class(
+            theme, line, route.line_id in inactive_line_ids, "stroke"
+        )
+        if paint:
+            class_name = f"{class_name} {paint}"
 
         if breaks:
             _render_bridged_edge(
@@ -3448,6 +4327,7 @@ def _render_edges(
                 theme,
                 curve_radius,
                 route_radii,
+                id_attrs,
             )
         elif len(pts) == 2:
             d.append(
@@ -3458,9 +4338,9 @@ def _render_edges(
                     pts[1][1],
                     stroke=color,
                     stroke_width=theme.line_width,
-                    stroke_linecap="round",
+                    stroke_linecap=theme.line_cap,
                     class_=class_name,
-                    **{"data-line-id": route.line_id},
+                    **id_attrs,
                     **style_kw,
                 )
             )
@@ -3469,122 +4349,712 @@ def _render_edges(
                 stroke=color,
                 stroke_width=theme.line_width,
                 fill="none",
-                stroke_linecap="round",
+                stroke_linecap=theme.line_cap,
                 stroke_linejoin="round",
                 class_=class_name,
-                **{"data-line-id": route.line_id},
+                **id_attrs,
                 **style_kw,
             )
             path.M(*pts[0])
-
-            resolved = resolve_curve_radii(
-                pts, route_radii, default_radius=curve_radius
-            )
-            before, after, curved = _curve_tangents(pts, resolved)
-
-            for i in range(1, len(pts) - 1):
-                if curved[i]:
-                    path.L(*before[i])
-                    path.Q(pts[i][0], pts[i][1], *after[i])
-                else:
-                    path.L(*pts[i])
-
-            path.L(*pts[-1])
+            for piece in _drawn_pieces(pts, route_radii, curve_radius):
+                if piece.control is None:
+                    path.L(*piece.end)
+                elif piece.curved:
+                    c1, c2 = piece.handles
+                    path.C(*c1, *c2, *piece.end)
             d.append(path)
 
 
 def _render_directional_markers(
     d: draw.Drawing,
     graph: MetroGraph,
-    routes: list[RoutedPath],
-    station_offsets: dict[tuple[str, str], float],
+    routes: Sequence[RoutedPath],
+    route_chevrons: Sequence[Sequence[ChevronVertices]],
     theme: Theme,
     inactive_line_ids: frozenset[str] = frozenset(),
 ) -> None:
-    """Draw static chevrons along each route, pointing source to target.
+    """Draw each route's static chevrons, pointing source to target.
 
-    The flow direction is the order of the routed point sequence, so each
-    chevron simply rides the polyline at the local segment direction. Markers
-    are spaced by arc length and kept sparse and subtle by default, in the
-    spirit of a one-way transit line's direction-of-travel arrows.
+    Kept sparse and subtle by default, in the spirit of a one-way transit
+    line's direction-of-travel arrows.
     """
-    size = theme.directional_marker_size
-    spacing = max(theme.directional_marker_spacing, 1.0)
-    opacity = theme.directional_marker_opacity
-    # A route shorter than one chevron carries no useful direction cue.
-    min_length = 2 * size
-    stroke_width = max(theme.line_width * 0.5, 1.0)
-
-    for route in routes:
-        pts = apply_route_offsets(route, station_offsets)
-        if len(pts) < 2:
-            continue
+    for route, chevrons in zip(routes, route_chevrons, strict=True):
         line = graph.lines.get(route.line_id)
         color = effective_line_color(
-            line, theme, inactive_line_ids, theme.directional_marker_color
+            line, theme, inactive_line_ids, theme.chevron_color
         )
         class_name = _ns(f"metro-direction-{route.line_id}")
-        for point, heading in _chevron_samples(pts, spacing, min_length):
+        paint = line_paint_class(
+            theme,
+            None if theme.chevron_color else line,
+            route.line_id in inactive_line_ids,
+            "stroke",
+        )
+        if paint:
+            class_name = f"{class_name} {paint}"
+        for vertices in chevrons:
             _draw_chevron(
                 d,
-                point,
-                heading,
+                vertices,
                 color,
-                size,
-                stroke_width,
-                opacity,
+                _chevron_stroke_width(theme),
+                theme.chevron_opacity,
                 class_name,
                 route.line_id,
             )
 
 
-def _chevron_samples(
-    pts: list[tuple[float, float]], spacing: float, min_length: float
-) -> list[tuple[tuple[float, float], tuple[float, float]]]:
-    """Sample (point, unit-heading) pairs evenly along a polyline.
+def _chevron_stroke_width(theme: Theme) -> float:
+    return max(theme.line_width * 0.5, 1.0)
 
-    Chevrons are centred on the polyline so a route reads symmetrically. A
-    route between ``min_length`` and ``spacing`` in length carries a single
-    chevron at its midpoint.
+
+# Chords per rounded corner when measuring its arc length; the chevron is
+# then placed on the exact curve, so this bounds only the spacing error.
+_CORNER_ARC_CHORDS = 32
+
+
+# Positions and offsets (px) closer than this are one point of one drawn
+# track: same-line strokes that share ink are laid down from identical
+# coordinates, so anything wider apart is a distinct stroke.
+_TRACK_TOL = 0.01
+# Directions whose dot product is at least this run along one carrier line.
+_TRACK_HEADING_COS = 1.0 - 1e-8
+# Arc lengths (px) this close to a piece or stretch boundary lie on it.
+_ARC_EPS = 1e-9
+# A stretch ending this close to its route's end reaches that end.
+_ROUTE_END_TOL = 1e-6
+
+
+@dataclass
+class _RouteTrack:
+    """One route's drawn stroke, measured by arc length from its start."""
+
+    index: int
+    source: str
+    target: str
+    pieces: list[_DrawnPiece]
+    profiles: list[list[tuple[float, float]]]
+    starts: list[float]
+    gaps: list[tuple[float, float]]
+    total: float
+    arcs: list[list[float]] = field(init=False)
+    reach: list[float] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.arcs = [[a for a, _ in profile] for profile in self.profiles]
+        self.reach = [
+            start + profile[-1][0] + _ARC_EPS
+            for start, profile in zip(self.starts, self.profiles, strict=True)
+        ]
+
+    def at(self, arc: float) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """Point and unit heading at *arc*; None at a corner apex with no tangent."""
+        index = bisect.bisect_left(self.reach, arc)
+        while index < len(self.pieces) and self.profiles[index][-1][0] <= 0:
+            index += 1
+        if index == len(self.pieces):
+            return None
+        piece, profile, arcs = (
+            self.pieces[index],
+            self.profiles[index],
+            self.arcs[index],
+        )
+        local = max(arc - self.starts[index], 0.0)
+        k = min(max(bisect.bisect_left(arcs, local), 1), len(profile) - 1)
+        (arc0, t0), (arc1, t1) = profile[k - 1], profile[k]
+        t = t0 + (t1 - t0) * ((local - arc0) / (arc1 - arc0) if arc1 > arc0 else 0)
+        point, (dx, dy) = _piece_at(piece, t)
+        norm = math.hypot(dx, dy)
+        return (point, (dx / norm, dy / norm)) if norm else None
+
+
+@dataclass
+class _Stretch:
+    """A drawn run covered by one fixed set of a line's routes.
+
+    ``spans`` maps each covering route index, ascending, to the arc interval
+    that run occupies on that route; every one of them paints the same ink.
     """
-    segments = [
-        (a, b, length)
-        for a, b in zip(pts, pts[1:])
-        if (length := math.hypot(b[0] - a[0], b[1] - a[1])) > 0
-    ]
-    total = sum(length for _, _, length in segments)
-    if total < min_length:
-        return []
 
-    count = max(1, int(total // spacing))
-    start = (total - (count - 1) * spacing) / 2
+    spans: dict[int, tuple[float, float]]
 
-    samples: list[tuple[tuple[float, float], tuple[float, float]]] = []
-    targets = [start + i * spacing for i in range(count)]
+    @property
+    def owner(self) -> int:
+        return next(iter(self.spans))
+
+    @property
+    def length(self) -> float:
+        start, end = self.spans[self.owner]
+        return end - start
+
+
+class _PieceSlot(NamedTuple):
+    """Where a piece lies: a corner's index, or a carrier's with its ``s`` span."""
+
+    corner: bool
+    where: int
+    s0: float = 0.0
+    s1: float = 0.0
+
+
+class _AtomKey(NamedTuple):
+    """The ink an atom paints: a corner, or the carrier span above cut ``cut``."""
+
+    corner: bool
+    where: int
+    cut: int
+
+
+class _Atom(NamedTuple):
+    key: _AtomKey
+    start: float
+    end: float
+
+
+class _CoverRun(NamedTuple):
+    """Consecutive atoms of one route that share a covering set."""
+
+    routes: frozenset[int]
+    first: _AtomKey
+    start: float
+    end: float
+
+
+# (track, piece, 0 for the piece's start or 1 for its end)
+_CutKey = tuple[int, int, int]
+
+
+def _carrier_of(
+    carriers: list[tuple[tuple[float, float], tuple[float, float]]],
+    piece: _DrawnPiece,
+) -> int:
+    """Index of the line carrying straight *piece*, adding one when none does."""
+    length = math.dist(piece.start, piece.end)
+    ux = (piece.end[0] - piece.start[0]) / length
+    uy = (piece.end[1] - piece.start[1]) / length
+    for k, ((ox, oy), (vx, vy)) in enumerate(carriers):
+        if ux * vx + uy * vy >= _TRACK_HEADING_COS and all(
+            abs((px - ox) * vy - (py - oy) * vx) <= _TRACK_TOL
+            for px, py in (piece.start, piece.end)
+        ):
+            return k
+    carriers.append((piece.start, (ux, uy)))
+    return len(carriers) - 1
+
+
+def _same_corner(a: _DrawnPiece, b: _DrawnPiece) -> bool:
+    assert a.control is not None and b.control is not None
+    return all(
+        math.dist(p, q) <= _TRACK_TOL
+        for p, q in ((a.start, b.start), (a.control, b.control), (a.end, b.end))
+    )
+
+
+def _index_pieces(
+    tracks: Sequence[_RouteTrack],
+) -> tuple[dict[tuple[int, int], _PieceSlot], dict[int, list[tuple[float, _CutKey]]]]:
+    """Each piece's carrier or corner, and the endpoints that may cut a carrier."""
+    carriers: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    corners: list[_DrawnPiece] = []
+    slots: dict[tuple[int, int], _PieceSlot] = {}
+    marks: dict[int, list[tuple[float, _CutKey]]] = {}
+    for ti, track in enumerate(tracks):
+        for pi, (piece, profile) in enumerate(
+            zip(track.pieces, track.profiles, strict=True)
+        ):
+            if profile[-1][0] <= _ARC_EPS:
+                continue
+            if piece.control is not None:
+                same = (c for c, rep in enumerate(corners) if _same_corner(rep, piece))
+                if (found := next(same, None)) is None:
+                    corners.append(piece)
+                    found = len(corners) - 1
+                slots[ti, pi] = _PieceSlot(True, found)
+                continue
+            k = _carrier_of(carriers, piece)
+            (ox, oy), (vx, vy) = carriers[k]
+            s0, s1 = (
+                (x - ox) * vx + (y - oy) * vy for x, y in (piece.start, piece.end)
+            )
+            slots[ti, pi] = _PieceSlot(False, k, s0, s1)
+            marks.setdefault(k, []).extend([(s0, (ti, pi, 0)), (s1, (ti, pi, 1))])
+    return slots, marks
+
+
+def _assign_cuts(
+    marks: Mapping[int, list[tuple[float, _CutKey]]],
+) -> tuple[dict[_CutKey, int], dict[int, list[float]]]:
+    """Merge endpoints within tolerance into cuts; each endpoint's cut index."""
+    cut_of: dict[_CutKey, int] = {}
+    cuts: dict[int, list[float]] = {}
+    for k, found in marks.items():
+        reps = cuts.setdefault(k, [])
+        for s, owner in sorted(found):
+            if not reps or s > reps[-1] + _TRACK_TOL:
+                reps.append(s)
+            cut_of[owner] = len(reps) - 1
+    return cut_of, cuts
+
+
+def _track_atoms(
+    tracks: Sequence[_RouteTrack],
+    slots: Mapping[tuple[int, int], _PieceSlot],
+    cut_of: Mapping[_CutKey, int],
+    cuts: Mapping[int, list[float]],
+) -> list[list[_Atom]]:
+    """Each route's pieces split at the cuts of its carriers, in arc order."""
+    atoms_of: list[list[_Atom]] = []
+    for ti, track in enumerate(tracks):
+        atoms: list[_Atom] = []
+        for pi, (profile, start) in enumerate(
+            zip(track.profiles, track.starts, strict=True)
+        ):
+            slot = slots.get((ti, pi))
+            if slot is None:
+                continue
+            length = profile[-1][0]
+            if slot.corner:
+                atoms.append(
+                    _Atom(_AtomKey(True, slot.where, 0), start, start + length)
+                )
+                continue
+            lo, hi = cut_of[ti, pi, 0], cut_of[ti, pi, 1]
+            at = cuts[slot.where]
+            scale = length / (slot.s1 - slot.s0) if slot.s1 > slot.s0 else 0.0
+            for c in range(lo, hi):
+                a = start if c == lo else start + (at[c] - slot.s0) * scale
+                b = (
+                    start + length
+                    if c + 1 == hi
+                    else start + (at[c + 1] - slot.s0) * scale
+                )
+                atoms.append(_Atom(_AtomKey(False, slot.where, c), a, b))
+        atoms_of.append(atoms)
+    return atoms_of
+
+
+def _group_stretches(
+    tracks: Sequence[_RouteTrack], atoms_of: Sequence[Sequence[_Atom]]
+) -> list[_Stretch]:
+    """Merge each route's consecutive atoms of one covering set into stretches."""
+    members: dict[_AtomKey, set[int]] = {}
+    for track, atoms in zip(tracks, atoms_of, strict=True):
+        for atom in atoms:
+            members.setdefault(atom.key, set()).add(track.index)
+    cover = {key: frozenset(routes) for key, routes in members.items()}
+
+    grouped: dict[tuple[tuple[int, ...], _AtomKey], dict[int, tuple[float, float]]] = {}
+    for track, atoms in zip(tracks, atoms_of, strict=True):
+        runs: list[_CoverRun] = []
+        for atom in atoms:
+            routes = cover[atom.key]
+            if runs and runs[-1].routes == routes:
+                runs[-1] = runs[-1]._replace(end=atom.end)
+            else:
+                runs.append(_CoverRun(routes, atom.key, atom.start, atom.end))
+        for run in runs:
+            key = (tuple(sorted(run.routes)), run.first)
+            grouped.setdefault(key, {})[track.index] = (run.start, run.end)
+    stretches = [_Stretch(dict(sorted(spans.items()))) for spans in grouped.values()]
+    stretches.sort(key=lambda s: (s.owner, s.spans[s.owner][0]))
+    return stretches
+
+
+def _line_stretches(tracks: Sequence[_RouteTrack]) -> list[_Stretch]:
+    """Split one line's routes into stretches of drawn ink with a common cover.
+
+    Straight pieces on one carrier line are cut at every other piece's
+    endpoints into atoms, and corners match by their geometry; the routes
+    covering each atom are then known, and a route's consecutive atoms with
+    the same cover form one stretch.
+    """
+    slots, marks = _index_pieces(tracks)
+    cut_of, cuts = _assign_cuts(marks)
+    return _group_stretches(tracks, _track_atoms(tracks, slots, cut_of, cuts))
+
+
+def _seamless(
+    ending: _Stretch, starting: _Stretch, tracks: Sequence[_RouteTrack]
+) -> bool:
+    """Whether *ending*'s far end and *starting*'s near end are one drawn point.
+
+    They must also share a heading, so the joined run reads as one straight or
+    smoothly curving stroke rather than a jog or a turn.
+    """
+    tail = tracks[ending.owner].at(ending.spans[ending.owner][1])
+    head = tracks[starting.owner].at(starting.spans[starting.owner][0])
+    if tail is None or head is None:
+        return False
+    (tp, (tx, ty)), (hp, (hx, hy)) = tail, head
+    return math.dist(tp, hp) <= _TRACK_TOL and tx * hx + ty * hy >= _TRACK_HEADING_COS
+
+
+def _stretches_at_stations(
+    stretches: Sequence[_Stretch], tracks: Sequence[_RouteTrack], *, ending: bool
+) -> dict[str, list[int]]:
+    """Stretch indices that end (or start) at a station, by that station.
+
+    A stretch counts only when every route covering it ends (or starts) there.
+    """
+    found: dict[str, list[int]] = {}
+    for index, stretch in enumerate(stretches):
+        members = [tracks[r] for r in stretch.spans]
+        if ending:
+            reaches = all(
+                stretch.spans[t.index][1] >= t.total - _ROUTE_END_TOL for t in members
+            )
+            stations = {t.target for t in members}
+        else:
+            reaches = all(stretch.spans[t.index][0] <= _ROUTE_END_TOL for t in members)
+            stations = {t.source for t in members}
+        if reaches and len(stations) == 1:
+            found.setdefault(next(iter(stations)), []).append(index)
+    return found
+
+
+def _joined_runs(
+    stretches: Sequence[_Stretch],
+    tracks: Sequence[_RouteTrack],
+    invisible: frozenset[str],
+) -> list[list[_Stretch]]:
+    """Chain stretches end to end through a line's invisible port or junction.
+
+    Stretch *a* continues into *b* only where *a* is the single stretch of the
+    line ending at that station, *b* the single one starting there, and the
+    two meet at one point with one heading. Every other stretch begins and
+    ends its own run.
+    """
+    ending = _stretches_at_stations(stretches, tracks, ending=True)
+    starting = _stretches_at_stations(stretches, tracks, ending=False)
+    follows: dict[int, int] = {}
+    for station, tails in ending.items():
+        heads = starting.get(station, [])
+        if station in invisible and len(tails) == 1 and len(heads) == 1:
+            if _seamless(stretches[tails[0]], stretches[heads[0]], tracks):
+                follows[tails[0]] = heads[0]
+    continued = set(follows.values())
+    runs: list[list[_Stretch]] = []
+    seen: set[int] = set()
+    for first in [*(i for i in range(len(stretches)) if i not in continued), *follows]:
+        if first in seen:
+            continue
+        chain = [first]
+        seen.add(first)
+        while chain[-1] in follows and follows[chain[-1]] not in seen:
+            chain.append(follows[chain[-1]])
+            seen.add(chain[-1])
+        runs.append([stretches[i] for i in chain])
+    return runs
+
+
+class _Placed(NamedTuple):
+    """A chevron on a run: its position, stretch, owning route and pose."""
+
+    position: float
+    stretch: int
+    owner: int
+    arc: float
+    point: tuple[float, float]
+    heading: tuple[float, float]
+
+
+class _Run:
+    """A joined run: its stretches laid end to end on one arc-length axis."""
+
+    def __init__(
+        self,
+        stretches: Sequence[_Stretch],
+        tracks: Sequence[_RouteTrack],
+        reach: float,
+    ) -> None:
+        self.stretches = list(stretches)
+        self.tracks = tracks
+        self.offsets: list[float] = []
+        total = 0.0
+        for stretch in self.stretches:
+            self.offsets.append(total)
+            total += stretch.length
+        self.length = total
+        # The ink of a chevron within *reach* of a bridge gap of any route
+        # painting this stretch would cover the over-line the gap reveals.
+        self.blocked = [
+            (lo - b0 + offset - reach, hi - b0 + offset + reach)
+            for stretch, offset in zip(self.stretches, self.offsets, strict=True)
+            for route, (b0, b1) in stretch.spans.items()
+            for lo, hi in tracks[route].gaps
+            if hi > b0 - reach and lo < b1 + reach
+        ]
+
+    @property
+    def routes(self) -> set[int]:
+        return {route for stretch in self.stretches for route in stretch.spans}
+
+    def place(self, targets: Iterable[float]) -> list[_Placed]:
+        """A chevron at each unblocked target position along the run.
+
+        A chevron rides the lowest-indexed covering route's own pieces, which
+        are the same ink as every other covering route's.
+        """
+        found = []
+        for target in targets:
+            if any(lo <= target <= hi for lo, hi in self.blocked):
+                continue
+            for index, (stretch, offset) in enumerate(
+                zip(self.stretches, self.offsets, strict=True)
+            ):
+                if target <= offset + stretch.length + _ARC_EPS:
+                    arc = stretch.spans[stretch.owner][0] + target - offset
+                    if (sample := self.tracks[stretch.owner].at(arc)) is not None:
+                        found.append(
+                            _Placed(target, index, stretch.owner, arc, *sample)
+                        )
+                    break
+        return found
+
+
+def _route_tracks(
+    polylines: Sequence[Sequence[tuple[float, float]]],
+    radii: Sequence[Sequence[float] | None],
+    routes: Sequence[RoutedPath],
+    breaks_by_route: Mapping[int, Sequence[BridgeBreak]],
+) -> list[_RouteTrack]:
+    """Each route's drawn pieces with arc-length bookkeeping, in route order."""
+    tracks: list[_RouteTrack] = []
+    for index, (route, pts, route_radii) in enumerate(
+        zip(routes, polylines, radii, strict=True)
+    ):
+        pieces = _drawn_pieces(pts, route_radii)
+        profiles = [_arc_profile(piece) for piece in pieces]
+        lengths = [profile[-1][0] for profile in profiles]
+        tracks.append(
+            _RouteTrack(
+                index,
+                route.edge.source,
+                route.edge.target,
+                pieces,
+                profiles,
+                list(itertools.accumulate(lengths, initial=0.0))[:-1],
+                _gap_spans(pieces, profiles, breaks_by_route.get(index, ())),
+                sum(lengths),
+            )
+        )
+    return tracks
+
+
+def _line_placements(
+    runs: Sequence[_Run], spacing: float, reach: float, min_length: float
+) -> list[_Placed]:
+    """Every chevron of one line: each run's even set, then cues for bare stretches.
+
+    A stretch the set skips takes a chevron at its middle, longest first, when
+    it is long enough for its routes (half a spacing once they are cued by a
+    chevron on one of their runs, else one chevron long), keeps half a spacing
+    along its run from the run's chevrons, clears the ink of every same-line
+    chevron, and is not in a bridge gap.
+    """
+    on_runs = []
+    for run in runs:
+        count = int(run.length // spacing)
+        start = (run.length - (count - 1) * spacing) / 2
+        on_runs.append(run.place(start + i * spacing for i in range(count)))
+    cued = {
+        route
+        for run, on_run in zip(runs, on_runs, strict=True)
+        if on_run
+        for route in run.routes
+    }
+    bare = sorted(
+        (
+            (run_index, index)
+            for run_index, run in enumerate(runs)
+            for index in range(len(run.stretches))
+            if all(p.stretch != index for p in on_runs[run_index])
+        ),
+        key=lambda c: -runs[c[0]].stretches[c[1]].length,
+    )
+    half = spacing / 2
+    # Same-line chevrons closer than 2*reach would overpaint each other, as at a
+    # crossing.
+    ink_clear = 2 * reach
+    for run_index, index in bare:
+        run, on_run = runs[run_index], on_runs[run_index]
+        stretch = run.stretches[index]
+        if stretch.length < (half if cued.issuperset(stretch.spans) else min_length):
+            continue
+        middle = run.offsets[index] + stretch.length / 2
+        if any(abs(p.position - middle) < half - _ARC_EPS for p in on_run):
+            continue
+        for chevron in run.place([middle]):
+            if all(
+                math.dist(chevron.point, other.point) >= ink_clear
+                for others in on_runs
+                for other in others
+            ):
+                on_run.append(chevron)
+                cued |= run.routes
+    return [chevron for on_run in on_runs for chevron in on_run]
+
+
+def _by_owner(
+    placed: Sequence[_Placed], count: int, size: float
+) -> tuple[tuple[ChevronVertices, ...], ...]:
+    """Chevron vertices on each of *count* routes, in arc order along the route."""
+    buckets: list[list[tuple[float, ChevronVertices]]] = [[] for _ in range(count)]
+    for chevron in placed:
+        vertices = _chevron_vertices(chevron.point, chevron.heading, size)
+        buckets[chevron.owner].append((chevron.arc, vertices))
+    return tuple(
+        tuple(vertices for _, vertices in sorted(bucket, key=lambda p: p[0]))
+        for bucket in buckets
+    )
+
+
+def _invisible_stations(graph: MetroGraph | FrozenGraph) -> frozenset[str]:
+    """Ports and junctions: stations a line passes through without a marker."""
+    return frozenset(
+        {sid for sid, station in graph.stations.items() if station.is_port}
+        | set(graph.junctions)
+    )
+
+
+def compute_bridge_breaks(
+    graph: MetroGraph | FrozenGraph,
+    theme: Theme | FrozenRecord,
+    routes: Sequence[RoutedPath | FrozenRecord],
+    polylines: Sequence[Sequence[tuple[float, float]]],
+    radii: Sequence[Sequence[float] | None],
+    edge_route_indices: Sequence[int],
+    *,
+    curve_radius: float,
+) -> tuple[tuple[BridgeBreak, ...], ...]:
+    """Each drawn edge's bridge gaps, aligned with *edge_route_indices*.
+
+    *routes*, *polylines* and *radii* are aligned by route index; the result
+    follows the drawing order, which is what ``RenderPlan.bridge_breaks`` holds.
+    """
+    edge_routes: list[Any] = [routes[i] for i in edge_route_indices]
+    if not theme.bridge_lines:
+        return tuple(() for _ in edge_routes)
+    bridges = compute_bridges(
+        cast(MetroGraph, graph),
+        edge_routes,
+        [list(polylines[i]) for i in edge_route_indices],
+        curve_radius=curve_radius,
+        curve_radii=[radii[i] for i in edge_route_indices],
+        gap_half=theme.bridge_gap / 2,
+    )
+    return tuple(tuple(bridges.get(id(route), ())) for route in edge_routes)
+
+
+def compute_directional_chevrons(
+    graph: MetroGraph | FrozenGraph,
+    theme: Theme | FrozenRecord,
+    routes: Sequence[RoutedPath | FrozenRecord],
+    polylines: Sequence[Sequence[tuple[float, float]]],
+    radii: Sequence[Sequence[float] | None],
+    edge_route_indices: Sequence[int],
+    bridge_breaks: Sequence[Sequence[BridgeBreak]],
+) -> tuple[tuple[ChevronVertices, ...], ...]:
+    """Each route's chevrons, from route-aligned geometry and drawn-order breaks."""
+    return _directional_chevrons(
+        cast(Sequence[RoutedPath], routes),
+        polylines,
+        radii,
+        dict(zip(edge_route_indices, bridge_breaks, strict=True)),
+        _invisible_stations(graph),
+        cast(Theme, theme),
+    )
+
+
+def _directional_chevrons(
+    routes: Sequence[RoutedPath],
+    polylines: Sequence[Sequence[tuple[float, float]]],
+    radii: Sequence[Sequence[float] | None],
+    breaks_by_route: Mapping[int, Sequence[BridgeBreak]],
+    invisible: frozenset[str],
+    theme: Theme,
+) -> tuple[tuple[ChevronVertices, ...], ...]:
+    """Each route's chevrons, riding its stroke exactly as it is drawn.
+
+    *polylines* and *radii* are the drawn route geometry, one entry per route;
+    *breaks_by_route* holds each bridged route's gaps by that route index.
+    Same-line routes that paint the same ink share one set of chevrons, so no
+    two chevrons of a line sit closer than half a spacing along a run.
+    """
+    size = theme.chevron_size
+    spacing = max(theme.chevron_spacing, 1.0)
+    reach = size + _chevron_stroke_width(theme) / 2
+    # A route shorter than one chevron carries no useful direction cue.
+    min_length = 2 * size
+
+    tracks = _route_tracks(polylines, radii, routes, breaks_by_route)
+    by_line: dict[str, list[_RouteTrack]] = {}
+    for route, track in zip(routes, tracks, strict=True):
+        by_line.setdefault(route.line_id, []).append(track)
+    placed: list[_Placed] = []
+    for line_tracks in by_line.values():
+        runs = [
+            _Run(chain, tracks, reach)
+            for chain in _joined_runs(_line_stretches(line_tracks), tracks, invisible)
+        ]
+        placed.extend(_line_placements(runs, spacing, reach, min_length))
+    return _by_owner(placed, len(tracks), size)
+
+
+def _gap_spans(
+    pieces: Sequence[_DrawnPiece],
+    profiles: Sequence[Sequence[tuple[float, float]]],
+    breaks: Sequence[BridgeBreak],
+) -> list[tuple[float, float]]:
+    """Arc-length interval of each bridge gap along the drawn *pieces*."""
+    spans: list[tuple[float, float]] = []
     travelled = 0.0
-    ti = 0
-    for (ax, ay), (bx, by), length in segments:
-        ux, uy = (bx - ax) / length, (by - ay) / length
-        while ti < len(targets) and targets[ti] <= travelled + length:
-            offset = targets[ti] - travelled
-            samples.append(((ax + ux * offset, ay + uy * offset), (ux, uy)))
-            ti += 1
+    for piece, profile in zip(pieces, profiles, strict=True):
+        length = profile[-1][0]
+        if piece.leg is not None and length > 0:
+            (sx, sy), (ex, ey) = piece.start, piece.end
+            ux, uy = (ex - sx) / length, (ey - sy) / length
+            for bk in _run_breaks(piece, breaks):
+                cuts = [
+                    travelled + (cx - sx) * ux + (cy - sy) * uy
+                    for cx, cy in (bk.cut_a, bk.cut_b)
+                ]
+                spans.append((min(cuts), max(cuts)))
         travelled += length
-    return samples
+    return spans
 
 
-def _draw_chevron(
-    d: draw.Drawing,
-    point: tuple[float, float],
-    heading: tuple[float, float],
-    color: str,
-    size: float,
-    stroke_width: float,
-    opacity: float,
-    class_name: str,
-    line_id: str,
-) -> None:
-    """Draw one open ``>`` chevron centred at *point*, apex along *heading*."""
+def _arc_profile(piece: _DrawnPiece) -> list[tuple[float, float]]:
+    """``(arc length, curve parameter)`` stations from a piece's start to end."""
+    if piece.control is None:
+        return [(0.0, 0.0), (math.dist(piece.start, piece.end), 1.0)]
+    points = flatten_cubic(piece.start, *piece.handles, piece.end, _CORNER_ARC_CHORDS)
+    profile = [(0.0, 0.0)]
+    for k, (prev, point) in enumerate(zip([piece.start, *points], points), start=1):
+        profile.append(
+            (profile[-1][0] + math.dist(prev, point), k / _CORNER_ARC_CHORDS)
+        )
+    return profile
+
+
+def _piece_at(
+    piece: _DrawnPiece, t: float
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Point and (unnormalised) forward tangent of *piece* at parameter *t*."""
+    (ax, ay), (bx, by) = piece.start, piece.end
+    if piece.control is None:
+        return (ax + (bx - ax) * t, ay + (by - ay) * t), (bx - ax, by - ay)
+    c1, c2 = piece.handles
+    return (
+        cubic_point(piece.start, c1, c2, piece.end, t),
+        cubic_tangent(piece.start, c1, c2, piece.end, t),
+    )
+
+
+def _chevron_vertices(
+    point: tuple[float, float], heading: tuple[float, float], size: float
+) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]]:
+    """``(wing, apex, wing)`` of an open chevron at *point* pointing along *heading*."""
     px, py = point
     ux, uy = heading
     perp = (-uy, ux)
@@ -3592,7 +5062,20 @@ def _draw_chevron(
     back = (px - ux * size, py - uy * size)
     wing1 = (back[0] + perp[0] * size, back[1] + perp[1] * size)
     wing2 = (back[0] - perp[0] * size, back[1] - perp[1] * size)
+    return wing1, apex, wing2
 
+
+def _draw_chevron(
+    d: draw.Drawing,
+    vertices: tuple[tuple[float, float], tuple[float, float], tuple[float, float]],
+    color: str,
+    stroke_width: float,
+    opacity: float,
+    class_name: str,
+    line_id: str,
+) -> None:
+    """Draw one open ``>`` chevron through *vertices*."""
+    wing1, apex, wing2 = vertices
     path = draw.Path(
         stroke=color,
         stroke_width=stroke_width,
@@ -3609,29 +5092,6 @@ def _draw_chevron(
     d.append(path)
 
 
-def _curve_tangents(
-    pts: list[tuple[float, float]], resolved: list[float]
-) -> tuple[
-    dict[int, tuple[float, float]], dict[int, tuple[float, float]], dict[int, bool]
-]:
-    """Curve entry/exit points for each interior vertex.
-
-    Returns ``(before, after, curved)`` keyed by vertex index ``i`` in
-    ``1..len(pts)-2``: ``before[i]``/``after[i]`` are the points where the
-    smoothing curve leaves and rejoins the polyline; ``curved[i]`` is False
-    for a degenerate corner (zero-length neighbour), where both collapse to
-    the vertex itself.
-    """
-    before: dict[int, tuple[float, float]] = {}
-    after: dict[int, tuple[float, float]] = {}
-    curved: dict[int, bool] = {}
-    for i, tan in enumerate(curve_tangents(pts, resolved), start=1):
-        before[i] = tan.before
-        after[i] = tan.after
-        curved[i] = tan.curved
-    return before, after, curved
-
-
 def _render_bridged_edge(
     d: draw.Drawing,
     pts: list[tuple[float, float]],
@@ -3643,6 +5103,7 @@ def _render_bridged_edge(
     theme: Theme,
     curve_radius: float,
     curve_radii: list[float] | None,
+    id_attrs: Mapping[str, str],
 ) -> None:
     """Render an under-line interrupted by a short gap at each crossing.
 
@@ -3650,63 +5111,27 @@ def _render_bridged_edge(
     straight run carrying a crossing, the pen lifts across a small gap so the
     over-line reads as passing over the top.
     """
-    resolved = resolve_curve_radii(pts, curve_radii, default_radius=curve_radius)
-    m = len(pts) - 1
-    before, after, _ = _curve_tangents(pts, resolved)
-
     path = draw.Path(
         stroke=color,
         stroke_width=theme.line_width,
         fill="none",
-        stroke_linecap="round",
+        stroke_linecap=theme.line_cap,
         stroke_linejoin="round",
         class_=class_name,
-        **{"data-line-id": route.line_id},
+        **id_attrs,
         **style_kw,
     )
     path.M(*pts[0])
-    for s in range(m):
-        run_start = pts[0] if s == 0 else after[s]
-        run_end = pts[m] if s + 1 == m else before[s + 1]
-        seg_breaks = sorted(
-            (bk for bk in breaks if bk.seg_index == s),
-            key=lambda bk: (
-                (bk.cut_a[0] - run_start[0]) ** 2 + (bk.cut_a[1] - run_start[1]) ** 2
-            ),
-        )
-        for bk in seg_breaks:
+    for piece in _drawn_pieces(pts, curve_radii, curve_radius):
+        if piece.control is not None:
+            c1, c2 = piece.handles
+            path.C(*c1, *c2, *piece.end)
+            continue
+        for bk in _run_breaks(piece, breaks):
             path.L(*bk.cut_a)
             path.M(*bk.cut_b)
-        path.L(*run_end)
-        if s + 1 <= m - 1:
-            path.Q(pts[s + 1][0], pts[s + 1][1], *after[s + 1])
+        path.L(*piece.end)
     d.append(path)
-
-
-def _drawn_bundle_span(
-    graph: MetroGraph,
-    station: Station,
-    station_offsets: dict[tuple[str, str], float],
-    positive_fan: set[str],
-) -> tuple[float, float]:
-    """Min/max of a station's per-line offsets *as drawn*.
-
-    A vertical-flow (TB) section is the 90-degree rotation of a horizontal one:
-    a line rides ``x - offset`` where an LR line rides ``y + offset`` (matching
-    :func:`_tb_x_offset`).  Spanning the marker over the drawn offsets keeps it
-    centred on the lines that actually pass through the station, so a one-line or
-    off-trunk-subset station does not leave its glyph beside its own track.
-    """
-    raw_min, raw_max = _station_bundle_offset_span(graph, station.id, station_offsets)
-    if not graph.station_lines(station.id):
-        return 0.0, 0.0
-    sec = graph.sections.get(station.section_id) if station.section_id else None
-    if sec is not None and sec.direction == "TB":
-        sign = 1.0 if station.section_id in positive_fan else -1.0
-        drawn = [sign * raw_min, sign * raw_max]
-    else:
-        drawn = [raw_min, raw_max]
-    return min(drawn), max(drawn)
 
 
 def _pill_box(
@@ -3725,16 +5150,13 @@ def _pill_box(
     ``flow_len`` overrides the extent along the flow axis (default ``2 * r``),
     elongating the glyph along the line.
     """
-    span = max_off - min_off
-    mid = (min_off + max_off) / 2
-    flow = r * 2 if flow_len is None else flow_len
-    if is_tb_vert:
-        w, h = span + r * 2, flow
-        cx, cy = station.x + mid, station.y
-    else:
-        w, h = flow, span + r * 2
-        cx, cy = station.x, station.y + mid
-    return cx - w / 2, cy - h / 2, w, h
+    axis = station_axis(station, is_tb_vert)
+    across = max_off - min_off + r * 2
+    return axis.box(
+        r * 2 if flow_len is None else flow_len,
+        axis.base + (min_off + max_off) / 2 - across / 2,
+        across,
+    )
 
 
 def station_marker_box(
@@ -3760,7 +5182,7 @@ def station_marker_box(
     is_tb_vert = bool(
         station.section_id
         and (sec := graph.sections.get(station.section_id))
-        and sec.direction == "TB"
+        and lanes_run_along_x(sec.direction)
     )
     if positive_fan is None:
         positive_fan = tb_positive_fan_sections(graph)
@@ -3768,7 +5190,7 @@ def station_marker_box(
         used = station.rail_used_ys or [station.y]
         min_off, max_off = min(used) - station.y, max(used) - station.y
     elif station_offsets and not graph.station_is_rail(station.id):
-        min_off, max_off = _drawn_bundle_span(
+        min_off, max_off = drawn_bundle_span(
             graph, station, station_offsets, positive_fan
         )
     else:
@@ -3783,7 +5205,6 @@ def _append_terminus_icons(
     station: Station,
     graph: MetroGraph,
     theme: Theme,
-    r: float,
     min_off: float,
     max_off: float,
     muted: bool,
@@ -3791,7 +5212,7 @@ def _append_terminus_icons(
     """Render a station's terminus icons into their own data-tagged group."""
     icon_group = draw.Group(**{"data-station-id": station.id})
     _render_terminus_icons(
-        icon_group, station, graph, theme, r, min_off, max_off, muted
+        icon_group, station, graph, theme, theme.station_radius, min_off, max_off, muted
     )
     d.append(icon_group)
 
@@ -3801,7 +5222,6 @@ def _render_marker_station(
     marker: MarkerStyle,
     theme: Theme,
     station: Station,
-    r: float,
     min_off: float,
     max_off: float,
     is_tb_vert: bool,
@@ -3815,6 +5235,7 @@ def _render_marker_station(
     in the opposite orientation to the default station pill) while still
     growing across the bundle to cover every track it spans.
     """
+    r = theme.station_radius
     flow_len = (
         r * MARKER_PILL_LENGTH_RATIO if marker.shape == MARKER_SHAPE_PILL else None
     )
@@ -3823,7 +5244,7 @@ def _render_marker_station(
     marker_data = {
         **station_data,
         "class_": f"{station_data['class_']} "
-        f"{_maybe_muted_class('nf-metro-marker-stroke', muted)}",
+        f"{maybe_muted_class('nf-metro-marker-stroke', muted)}",
     }
     d.append(
         draw.Rectangle(
@@ -3834,7 +5255,7 @@ def _render_marker_station(
             rx=rx,
             ry=rx,
             fill=marker_fill_color(marker.fill, theme),
-            stroke=marker_stroke_color(theme),
+            stroke=theme.marker_stroke,
             stroke_width=theme.station_stroke_width,
             **marker_data,
         )
@@ -3873,19 +5294,34 @@ def _rail_marker_fill(marker: MarkerStyle | None, theme: Theme) -> str | None:
     return marker_fill_color(marker.fill, theme)
 
 
-def _interchange_interior_fill(
-    fill_override: str | None, theme: Theme, muted: bool
-) -> str:
-    """Interior fill for an interchange glyph's link bar and knob cores.
+class _InterchangePaint(NamedTuple):
+    """Colours of an interchange glyph, and whether they follow the mode."""
 
-    An untinted interchange keeps the background ``station_fill`` (muted or not,
-    fills carry background rather than line identity). A marker tint is a line
-    identity, so when the station is muted it greys with the rest of the map,
-    overriding the marker-fill exemption; otherwise it keeps the declared tint.
+    interior: str
+    outline: str
+    adaptive: bool
+
+
+def _interchange_paint(
+    fill_override: str | None, theme: Theme, muted: bool
+) -> _InterchangePaint:
+    """Paint for an interchange glyph's link bar and knobs.
+
+    An untinted interchange takes the station colours, muted or not. A marker
+    tint is a line identity, so a muted station greys it; otherwise it keeps
+    the tint, outlined in the marker stroke.
     """
     if fill_override is None:
-        return theme.station_fill
-    return theme.muted_line_color if muted else fill_override
+        return _InterchangePaint(
+            theme.station_fill,
+            theme.station_stroke,
+            _capsule_adapts(theme),
+        )
+    return _InterchangePaint(
+        theme.muted_line_color if muted else fill_override,
+        theme.marker_stroke,
+        False,
+    )
 
 
 def _draw_interchange_glyph(
@@ -3893,25 +5329,51 @@ def _draw_interchange_glyph(
     x: float,
     knobs: list[tuple[str, float]],
     theme: Theme,
-    r: float,
     *,
-    interior_fill: str,
-    outline: str,
+    paint: _InterchangePaint,
     station_data: dict[str, str],
     data_station_id: str,
+    muted: bool = False,
+) -> None:
+    """Draw an interchange across the rails in *knobs*, one ``(line_id, y)``
+    per rail it stops on: a ring chain under a ``ring`` theme, otherwise the
+    knob-and-link glyph."""
+    if not knobs:
+        return
+    if theme.interchange_glyph == GLYPH_RING and len(knobs) > 1:
+        ys = [y for _, y in knobs]
+        draw_ring_chain(
+            d,
+            ring_groups(ys, theme),
+            CrossAxis(x, 0.0, False),
+            theme,
+            station_data,
+            muted,
+        )
+        return
+    _draw_knob_glyph(d, x, knobs, theme, paint, station_data, data_station_id, muted)
+
+
+def _draw_knob_glyph(
+    d: draw.Group | draw.Drawing,
+    x: float,
+    knobs: list[tuple[str, float]],
+    theme: Theme,
+    paint: _InterchangePaint,
+    station_data: dict[str, str],
+    data_station_id: str,
+    muted: bool,
 ) -> None:
     """Draw the metro interchange idiom: a knob on each used rail joined by a
     link bar spanning them (the classic metro / nf-core-sarek glyph).
 
-    ``knobs`` is one ``(line_id, y)`` per rail the glyph stops on.  It is built
-    in two stacked layers so the outline stays continuous where the link meets a
-    knob: an outline layer (link bar + discs grown by the stroke width) paints
-    the union's outer boundary, then an interior layer at the true radii fills
-    it.  The link is the *fill* colour, not the stroke, so it reads as joining
-    the knobs rather than cutting across them.
+    It is built in two stacked layers so the outline stays continuous where the
+    link meets a knob: an outline layer (link bar + discs grown by the stroke
+    width) paints the union's outer boundary, then an interior layer at the true
+    radii fills it.  The link is the *fill* colour, not the stroke, so it reads
+    as joining the knobs rather than cutting across them.
     """
-    if not knobs:
-        return
+    r = theme.station_radius
     ys = [y for _, y in knobs]
     top_y, bot_y = min(ys), max(ys)
     sw = theme.station_stroke_width
@@ -3922,11 +5384,11 @@ def _draw_interchange_glyph(
     knob_r = r * RAIL_KNOB_RADIUS_RATIO if is_spanning else r
     bar_half = r * RAIL_LINK_HALF_WIDTH_RATIO
 
-    def _link_bar(width: float, stroke: str, **extra: object) -> None:
+    def _link_bar(width: float, stroke: str, cls: str) -> None:
         # A round-capped line of the given width is a capsule; used here only
         # for its straight body between the top and bottom knobs (the caps are
         # covered by the circles), so it joins them with no seam.
-        if bot_y - top_y <= SAME_COORD_TOLERANCE:
+        if not is_spanning:
             return
         d.append(
             draw.Line(
@@ -3937,11 +5399,11 @@ def _draw_interchange_glyph(
                 stroke=stroke,
                 stroke_width=width,
                 stroke_linecap="round",
-                **extra,
+                **{**station_data, "class_": cls},
             )
         )
 
-    def _knobs(radius: float, fill: str, **extra: object) -> None:
+    def _knobs(radius: float, fill: str, cls: str) -> None:
         for lid, y in knobs:
             d.append(
                 draw.Circle(
@@ -3951,33 +5413,29 @@ def _draw_interchange_glyph(
                     fill=fill,
                     stroke=fill,
                     stroke_width=0,
-                    **{**extra, "data-line-id": lid},
+                    class_=cls,
+                    **{"data-station-id": data_station_id, "data-line-id": lid},
                 )
             )
 
+    def _cls(name: str, layer: str, layer_muted: bool = False) -> str:
+        if not paint.adaptive:
+            return _ns(name)
+        return f"{_ns(name)} {maybe_muted_class(layer, layer_muted)}"
+
+    outline, core = "nf-metro-capsule-outline", "nf-metro-capsule-core"
     _link_bar(
         (bar_half + sw) * 2,
-        outline,
-        **{**station_data, "class_": _ns("nf-metro-rail-connector")},
+        paint.outline,
+        _cls("nf-metro-rail-connector", outline, muted),
     )
     _knobs(
-        knob_r + sw,
-        outline,
-        **{
-            "class_": _ns("nf-metro-rail-knob-outline"),
-            "data-station-id": data_station_id,
-        },
+        knob_r + sw, paint.outline, _cls("nf-metro-rail-knob-outline", outline, muted)
     )
     _link_bar(
-        bar_half * 2,
-        interior_fill,
-        **{**station_data, "class_": _ns("nf-metro-rail-connector-interior")},
+        bar_half * 2, paint.interior, _cls("nf-metro-rail-connector-interior", core)
     )
-    _knobs(
-        knob_r,
-        interior_fill,
-        **{"class_": _ns("nf-metro-rail-knob"), "data-station-id": data_station_id},
-    )
+    _knobs(knob_r, paint.interior, _cls("nf-metro-rail-knob", core))
 
 
 def _render_rail_pill(
@@ -3985,7 +5443,6 @@ def _render_rail_pill(
     graph: MetroGraph,
     station: Station,
     theme: Theme,
-    r: float,
     fill_override: str | None = None,
     muted: bool = False,
 ) -> None:
@@ -3998,12 +5455,6 @@ def _render_rail_pill(
     the marker tint greys to ``muted_line_color`` so the interior recedes with
     the rest of the muted map rather than keeping its full-strength colour.
     """
-    interior_fill = _interchange_interior_fill(fill_override, theme, muted)
-    outline = (
-        marker_stroke_color(theme)
-        if fill_override is not None
-        else theme.station_stroke
-    )
     # rail_used_ys is recorded parallel to the line-definition order (see
     # rail_mode._layout_section_rails); zip the knobs against that same order.  A
     # rail within the connector's span but not used by the station gets no knob.
@@ -4014,11 +5465,10 @@ def _render_rail_pill(
         station.x,
         knobs,
         theme,
-        r,
-        interior_fill=interior_fill,
-        outline=outline,
+        paint=_interchange_paint(fill_override, theme, muted),
         station_data=_station_data_attrs(graph, station),
         data_station_id=station.id,
+        muted=muted,
     )
 
 
@@ -4028,7 +5478,6 @@ def _render_interchange(
     ic: Interchange,
     theme: Theme,
     station_offsets: dict[tuple[str, str], float] | None,
-    r: float,
     muted: bool = False,
 ) -> None:
     """Draw a cross-track interchange as one glyph across its member stations.
@@ -4056,40 +5505,34 @@ def _render_interchange(
         members[0].x,
         knobs,
         theme,
-        r,
-        interior_fill=_interchange_interior_fill(fill_override, theme, muted),
-        outline=(
-            marker_stroke_color(theme)
-            if fill_override is not None
-            else theme.station_stroke
-        ),
+        paint=_interchange_paint(fill_override, theme, muted),
         station_data=_station_data_attrs(graph, members[0]),
         data_station_id=ic.node_id,
+        muted=muted,
     )
 
 
-def _draw_blank_terminus_nub(
-    d: draw.Drawing,
+def _draw_station_capsule(
+    d: draw.Group | draw.Drawing,
     station: Station,
-    r: float,
     min_off: float,
     max_off: float,
     station_data: dict[str, str],
     theme: Theme,
     is_tb_vert: bool = False,
+    muted: bool = False,
+    *,
+    rounded: bool = True,
 ) -> None:
-    """Draw a blank terminus's unrounded nub (a sharp-cornered station rect)."""
-    bx, by, bw, bh = _pill_box(station, r, min_off, max_off, is_tb_vert)
+    """Draw the station capsule spanning a bundle, or with *rounded* off a blank
+    terminus's sharp-cornered nub."""
+    r = theme.station_radius
+    corners: dict[str, float] = {"rx": r, "ry": r} if rounded else {}
     d.append(
         draw.Rectangle(
-            bx,
-            by,
-            bw,
-            bh,
-            fill=theme.station_fill,
-            stroke=theme.station_stroke,
-            stroke_width=theme.station_stroke_width,
-            **station_data,
+            *_pill_box(station, r, min_off, max_off, is_tb_vert),
+            **corners,
+            **_capsule_attrs(theme, station_data, muted),
         )
     )
 
@@ -4149,22 +5592,16 @@ def _muted_line_theme(theme: FrozenRecord) -> FrozenRecord:
     text resolve to ``muted_line_color`` so a station touched only by inactive
     lines reads as greyed; fills are deliberately untouched (they carry
     background, not line identity).
-
-    A render plan carries its theme as a :class:`FrozenRecord`, which cannot be
-    :func:`dataclasses.replace`-d, so rebuild the record with the muted fields.
     """
     muted = theme.muted_line_color
     overrides: dict[str, Any] = {
         "station_stroke": muted,
         "marker_stroke": muted,
-        "terminus_stroke": muted,
-        "terminus_font_color": muted,
+        "icon_stroke": muted,
+        "icon_text_color": muted,
         "label_color": muted,
     }
-    entries = tuple(
-        (key, overrides.get(key, value)) for key, value in theme.values.entries
-    )
-    return FrozenRecord(kind=theme.kind, values=FrozenMap(entries))
+    return with_fields(theme, **overrides)
 
 
 def _render_stations(
@@ -4174,6 +5611,7 @@ def _render_stations(
     station_offsets: dict[tuple[str, str], float] | None = None,
     positive_fan: set[str] | None = None,
     inactive_line_ids: frozenset[str] = frozenset(),
+    label_points: Mapping[str, tuple[float, float]] | None = None,
 ) -> None:
     """Render stations as pill shapes.
 
@@ -4196,19 +5634,26 @@ def _render_stations(
             continue
         muted = station_is_muted(graph, station.id, inactive_line_ids)
         station_theme = muted_theme if muted else theme_view
+        target: draw.Group | draw.Drawing = d
         if graph.embed_manifest:
-            attrs = _station_group_attrs(
-                graph, theme_view, station, station_offsets, positive_fan
+            target = draw.Group(
+                **_station_group_attrs(
+                    graph, theme_view, station, station_offsets, positive_fan
+                )
             )
-            g = draw.Group(**attrs)
-            _render_station_into(
-                g, graph, station_theme, station, station_offsets, positive_fan, muted
-            )
-            d.append(g)
-        else:
-            _render_station_into(
-                d, graph, station_theme, station, station_offsets, positive_fan, muted
-            )
+        _render_station_into(
+            target,
+            graph,
+            station_theme,
+            station,
+            station_offsets,
+            positive_fan,
+            muted,
+            (label_points or {}).get(station.id),
+            inactive_line_ids,
+        )
+        if target is not d:
+            d.append(target)
 
 
 def _render_station_into(
@@ -4219,14 +5664,14 @@ def _render_station_into(
     station_offsets: dict[tuple[str, str], float] | None,
     positive_fan: set[str],
     muted: bool,
+    label_point: tuple[float, float] | None = None,
+    inactive_line_ids: frozenset[str] = frozenset(),
 ) -> None:
     """Draw one station's glyph and terminus icons into a container.
 
     The container is the station's wrapping ``<g>`` when the manifest is
     embedded, or the drawing itself under ``--no-manifest``.
     """
-    r = theme.station_radius
-
     # Cross-track interchange: the whole glyph is drawn once, anchored on the
     # node the interchange kept (its id equals interchange_id); the other member
     # sub-stations contribute knobs but draw nothing of their own.  A marker on
@@ -4239,14 +5684,13 @@ def _render_station_into(
                 None,
             )
             if ic is not None and ic.member_ids:
-                _render_interchange(d, graph, ic, theme, station_offsets, r, muted)
+                _render_interchange(d, graph, ic, theme, station_offsets, muted)
         return
 
     # Rail mode: a blank terminus terminates its converged bundle exactly
-    # like any other render -- the standard unrounded nub (via _pill_box)
-    # spanning the bundle, plus the file icon -- rather than a rail-specific
-    # glyph.  The only difference is the span comes from the rail bundle
-    # (rail mode does not use station_offsets).  An off-track terminus parks
+    # like any other render -- the theme's line-end glyph spanning the bundle,
+    # plus the file icon.  The only difference is the span comes from the rail
+    # bundle (rail mode does not use station_offsets).  An off-track terminus parks
     # off the rails and its lines converge onto a single vertical stub, so its
     # nub is the bundle-centred square (zero span) seating the buffer stop
     # where the stub meets the file icon, matching on-rail file termini.
@@ -4257,10 +5701,20 @@ def _render_station_into(
             used = station.rail_used_ys or [station.y]
             t_min = min(used) - station.y
             t_max = max(used) - station.y
-        _draw_blank_terminus_nub(
-            d, station, r, t_min, t_max, _station_data_attrs(graph, station), theme
+        _draw_bundle_station(
+            d,
+            graph,
+            theme,
+            Bundle(
+                station,
+                t_min,
+                t_max,
+                station.off_track,
+                _station_data_attrs(graph, station),
+                muted,
+                label_point,
+            ),
         )
-        _append_terminus_icons(d, station, graph, theme, r, t_min, t_max, muted)
         return
 
     # Rail mode: a multi-rail station draws as a spanning interchange; a
@@ -4275,17 +5729,11 @@ def _render_station_into(
         and not station.is_terminus
         and not station.off_track
     ):
-        _render_rail_pill(d, graph, station, theme, r)
+        _render_rail_pill(d, graph, station, theme)
         return
     if station.rail_top_y is not None and station.rail_bottom_y is not None:
         _render_rail_pill(
-            d,
-            graph,
-            station,
-            theme,
-            r,
-            _rail_marker_fill(station.marker, theme),
-            muted,
+            d, graph, station, theme, _rail_marker_fill(station.marker, theme), muted
         )
         return
 
@@ -4301,7 +5749,7 @@ def _render_station_into(
     # marked single-rail station's glyph must seat on the rail rather than
     # ride the bundle's mid-offset.
     if station_offsets and not graph.station_is_rail(station.id):
-        min_off, max_off = _drawn_bundle_span(
+        min_off, max_off = drawn_bundle_span(
             graph, station, station_offsets, positive_fan
         )
     else:
@@ -4321,7 +5769,6 @@ def _render_station_into(
             station.marker,
             theme,
             station,
-            r,
             min_off,
             max_off,
             is_tb_vert,
@@ -4329,51 +5776,72 @@ def _render_station_into(
             muted,
         )
         if station.is_terminus:
-            _append_terminus_icons(d, station, graph, theme, r, min_off, max_off, muted)
+            _append_terminus_icons(d, station, graph, theme, min_off, max_off, muted)
         return
 
-    x, y, w, h = _pill_box(station, r, min_off, max_off, is_tb_vert)
+    line_offsets = (
+        drawn_line_offsets(graph, station, station_offsets, positive_fan)
+        if station_offsets
+        and not graph.station_is_rail(station.id)
+        and uses_line_offsets(theme)
+        else {}
+    )
+    _draw_bundle_station(
+        d,
+        graph,
+        theme,
+        Bundle(
+            station,
+            min_off,
+            max_off,
+            is_tb_vert,
+            station_data,
+            muted,
+            label_point,
+            line_offsets,
+            inactive_line_ids,
+        ),
+    )
 
-    # Blank terminus stations get an unrounded nub; everything else a pill.
-    if station.is_blank_terminus:
-        _draw_blank_terminus_nub(
-            d, station, r, min_off, max_off, station_data, theme, is_tb_vert
-        )
-    else:
-        d.append(
-            draw.Rectangle(
-                x,
-                y,
-                w,
-                h,
-                rx=r,
-                ry=r,
-                fill=theme.station_fill,
-                stroke=theme.station_stroke,
-                stroke_width=theme.station_stroke_width,
-                **station_data,
-            )
-        )
 
+def _draw_bundle_station(
+    d: draw.Group | draw.Drawing, graph: MetroGraph, theme: Theme, bundle: Bundle
+) -> None:
+    """Draw a station's glyph across its bundle, then any terminus icons."""
+    station = bundle.station
+    if not draw_line_station_glyph(d, graph, theme, bundle):
+        _draw_station_capsule(
+            d,
+            station,
+            bundle.min_off,
+            bundle.max_off,
+            dict(bundle.station_data),
+            theme,
+            bundle.is_tb_vert,
+            bundle.muted,
+            rounded=not station.is_blank_terminus,
+        )
     if station.is_terminus:
-        _append_terminus_icons(d, station, graph, theme, r, min_off, max_off, muted)
+        _append_terminus_icons(
+            d, station, graph, theme, bundle.min_off, bundle.max_off, bundle.muted
+        )
 
 
 def caption_aware_icon_step(
     names: list[str],
     name_widths: list[float],
-    terminus_width: float,
+    icon_width: float,
 ) -> float:
     """Return the horizontal centre-to-centre step for adjacent icons.
 
-    The default step is ``terminus_width + ICON_INTER_GAP``.  When two
+    The default step is ``icon_width + ICON_INTER_GAP``.  When two
     adjacent icons both carry a caption whose estimated width would
     overrun that step (causing captions to overlap on the same row),
     widen the step so the wider of the two captions fits with a small
     visual gap on each side.  The widened step is shared by every icon
     in the row, keeping spacing uniform.
     """
-    default_step = terminus_width + ICON_INTER_GAP
+    default_step = icon_width + ICON_INTER_GAP
     required = default_step
     for i in range(len(names) - 1):
         if not names[i] or not names[i + 1]:
@@ -4412,9 +5880,9 @@ def _terminus_icon_marching(
             if caption_line_count
             else 0.0
         )
-        step = theme.terminus_height + ICON_INTER_GAP + caption_room
+        step = theme.icon_height + ICON_INTER_GAP + caption_room
     else:
-        step = caption_aware_icon_step(names, name_widths, theme.terminus_width)
+        step = caption_aware_icon_step(names, name_widths, theme.icon_width)
     return step, name_widths
 
 
@@ -4442,8 +5910,8 @@ def _terminus_icon_centers_for(
 
     r = theme.station_radius
     icon_gap = r + ICON_STATION_GAP
-    icon_half_w = theme.terminus_width / 2
-    icon_half_h = theme.terminus_height / 2
+    icon_half_w = theme.icon_width / 2
+    icon_half_h = theme.icon_height / 2
     icon_half_flow = icon_half_h if ctx.is_vertical_flow else icon_half_w
 
     bundle_center = (min_off + max_off) / 2
@@ -4545,8 +6013,8 @@ def _render_terminus_icons(
     """
     ctx = _terminus_flow_context(station, graph)
     section = ctx.section
-    icon_half_w = theme.terminus_width / 2
-    icon_half_h = theme.terminus_height / 2
+    icon_half_w = theme.icon_width / 2
+    icon_half_h = theme.icon_height / 2
 
     icon_types = station.terminus_icon_types or [ICON_TYPE_FILE] * len(
         station.terminus_labels
@@ -4598,21 +6066,21 @@ def _render_terminus_icons(
         common: dict[str, Any] = dict(
             cx=icon_cx,
             cy=icon_cy,
-            width=theme.terminus_width,
-            height=theme.terminus_height,
-            fill=theme.terminus_fill or theme.station_fill,
-            stroke=theme.terminus_stroke or theme.station_stroke,
-            stroke_width=theme.terminus_stroke_width,
-            corner_radius=theme.terminus_corner_radius,
+            width=theme.icon_width,
+            height=theme.icon_height,
+            fill=theme.icon_fill,
+            stroke=theme.icon_stroke,
+            stroke_width=theme.icon_stroke_width,
+            corner_radius=theme.icon_corner_radius,
             label=label,
-            font_size=theme.terminus_font_size,
-            font_color=theme.terminus_font_color or TERMINUS_FONT_COLOR,
+            font_size=theme.icon_font_size,
+            font_color=theme.icon_text_color,
             font_family=theme.label_font_family,
         )
 
-        banner_fill = theme.muted_line_color if muted else ICON_BANNER_FILL
+        banner_fill = theme.muted_line_color if muted else theme.icon_banner_fill
         banner_text_color = (
-            ICON_BANNER_TEXT_COLOR_MUTED if muted else ICON_BANNER_TEXT_COLOR
+            ICON_BANNER_TEXT_COLOR_MUTED if muted else theme.icon_banner_text_color
         )
 
         if icon_type == ICON_TYPE_DIR:
@@ -4624,7 +6092,7 @@ def _render_terminus_icons(
             render_files_icon(
                 d,
                 **common,
-                fold_size=theme.terminus_fold_size,
+                fold_size=theme.icon_fold_size,
                 banner=banner,
                 back_dx_sign=back_dx_sign,
                 back_dy_sign=back_dy_sign,
@@ -4635,7 +6103,7 @@ def _render_terminus_icons(
             render_file_icon(
                 d,
                 **common,
-                fold_size=theme.terminus_fold_size,
+                fold_size=theme.icon_fold_size,
                 banner=banner,
                 banner_fill=banner_fill,
                 banner_text_color=banner_text_color,
@@ -4655,7 +6123,7 @@ def _render_terminus_icons(
             stacked_pad = _terminus_stacked_pad(
                 theme, ctx.is_vertical_flow and icon_type == ICON_TYPE_FILES
             )
-            icon_edge_gap = theme.terminus_height / 2 + stacked_pad + ICON_NAME_GAP
+            icon_edge_gap = theme.icon_height / 2 + stacked_pad + ICON_NAME_GAP
             stagger_step = caption_font_size * 1.4
             # When adjacent icon captions would overlap horizontally
             # (their estimated width exceeds the per-icon X step), drop
@@ -4694,26 +6162,9 @@ def _render_terminus_icons(
                     font_weight=theme.label_font_weight,
                     text_anchor="middle",
                     dominant_baseline="hanging",
-                    class_=_maybe_muted_class("nf-metro-station-label", muted),
+                    class_=maybe_muted_class("nf-metro-station-label", muted),
                 )
             )
-
-
-def _label_halo_color(theme: Theme) -> str | None:
-    """Resolve the halo colour, or ``None`` when haloing is disabled.
-
-    Haloing is disabled by a non-positive ``label_halo_width`` or an explicit
-    ``label_halo_color`` of ``"none"`` (matching the SVG ``fill="none"``
-    convention). An empty colour resolves to the background, so the name
-    punches a knockout through any route it crosses, or white on transparent
-    themes.
-    """
-    if theme.label_halo_width <= 0 or theme.label_halo_color == "none":
-        return None
-    if theme.label_halo_color:
-        return theme.label_halo_color
-    bg = theme.background_color
-    return bg if bg and bg != "none" else "#ffffff"
 
 
 def _render_labels(
@@ -4724,7 +6175,7 @@ def _render_labels(
     inactive_line_ids: frozenset[str] = frozenset(),
 ) -> None:
     """Render station name labels."""
-    halo_color = _label_halo_color(theme)
+    halo_color = theme.knockout_fill if theme.label_halo_width > 0 else None
     label_style = text_style(theme.label_font_size, theme.label_font_weight)
     line_height_ratio = (
         DEFAULT_TEXT_METRICS.line_height(label_style, TextRole.STATION_LABEL)
@@ -4795,7 +6246,7 @@ def _render_labels(
         label_data: dict[str, str] = {}
         if label.station_id and not label.station_id.startswith("__"):
             label_data["data-station-id"] = label.station_id
-            label_data["class_"] = _maybe_muted_class("nf-metro-station-label", muted)
+            label_data["class_"] = maybe_muted_class("nf-metro-station-label", muted)
 
         label_fill = theme.muted_line_color if muted else theme.label_color
 
@@ -5076,10 +6527,11 @@ def _reserve_group_band_space(
     station_offsets: dict[tuple[str, str], float],
     labels: list[LabelPlacement],
 ) -> None:
-    """Grow section boxes for their ``below`` group bands, before settlement.
+    """Grow section boxes for their ``below`` group bands.
 
     Settlement translates whole rows rigidly, so a band holds its offset inside
-    its own box and one reservation covers the drawn geometry.
+    its own box and one reservation covers the drawn geometry.  It only grows a
+    box, so repeating it on geometry that already holds its bands is a no-op.
     """
     bands = _resolve_group_bands(graph, theme, station_offsets, labels)
     if bands:
@@ -5159,8 +6611,8 @@ def _render_station_groups(
         # pointing back towards the stations.
         bracket = draw.Path(
             stroke=theme.section_label_color,
-            stroke_width=GROUP_LABEL_UNDERLINE_WIDTH,
-            stroke_opacity=GROUP_LABEL_UNDERLINE_OPACITY,
+            stroke_width=theme.group_rule_width,
+            stroke_opacity=theme.group_rule_opacity,
             fill="none",
             stroke_linecap="round",
             stroke_linejoin="round",

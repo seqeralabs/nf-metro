@@ -7,6 +7,7 @@ import dataclasses
 import json
 import math
 import os
+import random
 import warnings
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
@@ -21,6 +22,8 @@ from nf_metro import __version__
 from nf_metro.api import (
     RenderConfig,
     _parse_source,
+    apply_theme_layout,
+    editable_engine_plan,
     prepare_graph,
     render_graph_result,
     resolve_theme,
@@ -32,11 +35,30 @@ from nf_metro.console import (
     print_banner,
     progress_bar,
 )
+from nf_metro.convert import INPUT_FORMATS, LINE_MODES, InputFormat, LineMode
+from nf_metro.edits import (
+    ApplyReport,
+    BundleOrderEdit,
+    Edit,
+    EditsDocument,
+    EditsFormatError,
+    LabelSideEdit,
+    LogoScaleEdit,
+)
+from nf_metro.edits.check import DEFAULT_TOLERANCE as DEFAULT_EDIT_TOLERANCE
+from nf_metro.edits.check import check_edits
+from nf_metro.edits.embed import (
+    decode_edits,
+    embedded_edits_payload,
+    strip_embedded_edits,
+)
+from nf_metro.edits.model import source_sha256
 from nf_metro.explain import build_explain, format_explain_json, format_explain_text
 from nf_metro.introspect import (
     build_info,
     format_info_json,
     format_info_text,
+    rendered_section_numbers,
     to_yaml,
 )
 from nf_metro.layout import (
@@ -48,15 +70,21 @@ from nf_metro.layout import (
 )
 from nf_metro.layout.constants import (
     DEFAULT_LINE_WIDTH,
+    DIAGONAL_RUN,
+    LABEL_OFFSET,
     OFFSET_STEP,
     SECTION_X_GAP,
+    SECTION_X_PADDING,
     SECTION_Y_GAP,
+    SECTION_Y_PADDING,
 )
 from nf_metro.live.server import DEFAULT_OVERLAY, OVERLAY_STYLES
 from nf_metro.options import (
     DEFAULT_FOLD_THRESHOLD,
+    INVALID,
     LAYOUT_OPTIONS,
     LayoutOption,
+    coerce,
 )
 from nf_metro.parser import (
     ERROR,
@@ -75,7 +103,16 @@ from nf_metro.parser.model import (
 from nf_metro.render import validate_render
 from nf_metro.render.constants import LOGO_GAP
 from nf_metro.render.video import VIDEO_FORMATS, NotAnimatedError, VideoFormat
-from nf_metro.themes import DEFAULT_MODE, STYLE_NAMES, THEMES, resolve_style
+from nf_metro.themes import (
+    DEFAULT_MODE,
+    MODES,
+    ThemeError,
+    anchor_stack,
+    bound_stack,
+    check_stack,
+    pinned_colors_note,
+    resolve_stack,
+)
 
 RenderFormat = Literal["svg", "html", "png", "gif", "webp", "mp4", "webm"]
 _RENDER_FORMATS: tuple[str, ...] = get_args(RenderFormat)
@@ -133,7 +170,8 @@ help_config = click.RichHelpConfiguration(
 @click.rich_config(help_config=help_config)
 @click.command_panel("Render", commands=["render", "render-many", "convert"])
 @click.command_panel(
-    "Inspect", commands=["validate", "validate-svg", "info", "explain"]
+    "Inspect",
+    commands=["validate", "validate-svg", "info", "explain", "check-edits"],
 )
 @click.command_panel(
     "Live progress", commands=["serve", "serve-multi", "check-mapping"]
@@ -306,21 +344,36 @@ def _layout_opts_for(
 
 
 def _graph_key(
-    out_format: RenderFormat, layout_opts: Mapping[str, object]
-) -> tuple[Literal["svg", "html"], bool]:
+    out_format: RenderFormat,
+    layout_opts: Mapping[str, object],
+    theme: str | None = None,
+) -> tuple[Literal["svg", "html"], bool, str | None]:
     """Return the cache key for the graph *out_format* is rendered from.
 
-    Two outputs share a prepared graph only when they share both a backend and
-    an animation state - whether the animation came from the run's own
+    Two outputs share a prepared graph only when they share a backend, an
+    animation state - whether the animation came from the run's own
     --animate, from a video format forcing it on, or from one output's
-    ``%%metro output: ... | animate`` override. Mode and theme are absent on
-    purpose: they are baked when the graph is serialised, not laid out, so a
-    static SVG and a light/dark PNG pair still share a single layout run.
+    ``%%metro output: ... | animate`` override - and a theme stack, since a
+    theme can set layout options. Mode is absent on purpose: it is baked when
+    the graph is serialised, not laid out, so a static SVG and a light/dark PNG
+    pair share a single layout run.
     """
     animated = bool(layout_opts.get("animate")) or _forces_animation(
         out_format, layout_opts
     )
-    return _svg_format_for(out_format), animated
+    return _svg_format_for(out_format), animated, theme
+
+
+def _theme_stack(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> str | None:
+    """Check a theme stack: built-in names and existing .yaml theme files."""
+    if value is not None:
+        try:
+            check_stack(value, must_exist=True)
+        except ThemeError as e:
+            raise click.BadParameter(str(e), ctx, param) from None
+    return value
 
 
 class _FiniteFloatRange(click.FloatRange):
@@ -427,13 +480,22 @@ _LAYOUT_DEFAULT_TEXT: dict[str, str] = {
     "y_spacing": "auto",
     "section_x_gap": _trim_number(SECTION_X_GAP),
     "section_y_gap": _trim_number(SECTION_Y_GAP),
+    "section_x_padding": _trim_number(SECTION_X_PADDING),
+    "section_y_padding": _trim_number(SECTION_Y_PADDING),
+    "label_offset": _trim_number(LABEL_OFFSET),
+    "diagonal_run": _trim_number(DIAGONAL_RUN),
     # OFFSET_STEP is the centre-to-centre pitch the None default resolves
     # to; the option itself is the visual edge-to-edge gap, offset minus
-    # the assumed stroke width (resolve_offset_step's inverse).
+    # the assumed stroke width (``graph_offset_step``'s inverse).
     "track_gap": _trim_number(OFFSET_STEP - DEFAULT_LINE_WIDTH),
     "fold_threshold": str(DEFAULT_FOLD_THRESHOLD),
     "label_angle": "from theme",
+    "curve_radius_ratio": "from theme",
     "legend_logo_gap": _trim_number(LOGO_GAP),
+    "legend_align": "left (centred under a top or bottom logo)",
+    "legend_width": "auto from entries",
+    "legend_height": "auto from entries",
+    "logo_position": "legend",
     "width": "auto from content",
     "height": "auto from content",
 }
@@ -500,7 +562,18 @@ def _layout_cli_option(opt: LayoutOption) -> Callable[..., Any]:
         help=opt.help,
         metavar=metavar,
         hidden=opt.hidden,
+        callback=_validated_str if opt.parse is not None else None,
     )
+
+
+def _validated_str(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> str | None:
+    """Reject a ``str`` flag value its option's grammar refuses."""
+    opt = next(o for o in LAYOUT_OPTIONS if o.name == param.name)
+    if value is not None and coerce(opt, value)[0] is INVALID:
+        raise click.BadParameter(f"expected {opt.expected}, got {value!r}")
+    return value
 
 
 def layout_cli_options(f: _F) -> _F:
@@ -647,7 +720,7 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     options=[
         "--output",
         "--format",
-        "--from-nextflow",
+        "--from",
         "--debug",
         "--reject-output-outside-source",
     ],
@@ -658,7 +731,18 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
 )
 @click.option_panel(
     "Legend and logo",
-    options=["--legend", "--logo-scale", "--legend-min-height", "--legend-logo-gap"],
+    options=[
+        "--legend",
+        "--legend-layout",
+        "--legend-align",
+        "--legend-width",
+        "--legend-height",
+        "--legend-logo",
+        "--logo-position",
+        "--logo-scale",
+        "--legend-min-height",
+        "--legend-logo-gap",
+    ],
 )
 @click.option_panel(
     "Layout",
@@ -668,6 +752,8 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
         "--y-spacing",
         "--section-x-gap",
         "--section-y-gap",
+        "--section-x-padding",
+        "--section-y-padding",
         "--track-gap",
         "--fold-threshold",
         "--diamond-style",
@@ -676,6 +762,9 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
         "--center-ports",
         "--compact-offsets",
         "--label-angle",
+        "--label-offset",
+        "--diagonal-run",
+        "--curve-radius-ratio",
         "--font-scale",
         "--stroke-scale",
         "--width",
@@ -683,6 +772,7 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     ],
 )
 @click.option_panel("Line styling", options=["--inactive-lines", "--directional"])
+@click.option_panel("Hand edits", options=["--edits", "--no-edits"])
 @click.option_panel(
     "Animation and raster output",
     options=["--animate", "--fps", "--duration", "--scale", "--raster-width"],
@@ -763,15 +853,21 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
 )
 @click.option(
     "--theme",
-    type=click.Choice(sorted(STYLE_NAMES)),
+    metavar="THEMES",
+    callback=_theme_stack,
     default=None,
     cls=_DescribedDefault,
-    default_text="from %%metro style, else nfcore",
-    help="Visual theme.",
+    default_text="from %%metro theme, else default",
+    help=(
+        "Visual theme: default, seqera, transparent, or a transit theme "
+        "(london-tube, nyc-subway, paris-metro, tokyo-metro, washington-metro), "
+        "a .yaml theme file, or a comma list of these stacked left to right on "
+        "default."
+    ),
 )
 @click.option(
     "--mode",
-    type=click.Choice(["light", "dark"]),
+    type=click.Choice(MODES),
     default=None,
     cls=_DescribedDefault,
     default_text="from %%metro mode",
@@ -806,10 +902,15 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     help="Position of the legend+logo block.",
 )
 @click.option(
-    "--from-nextflow",
-    is_flag=True,
-    default=False,
-    help="Convert Nextflow -with-dag mermaid input before rendering.",
+    "--from",
+    "input_format",
+    type=click.Choice(INPUT_FORMATS),
+    default=None,
+    cls=_DescribedDefault,
+    default_text="an nf-metro map",
+    help="Convert a workflow manager's DAG before rendering: Nextflow "
+    "[code]-with-dag[/] mermaid, or (experimental) Snakemake [code]--rulegraph[/] "
+    "or [code]--dag[/] output (DOT or mermaid-js).",
 )
 @click.option(
     "--title",
@@ -877,6 +978,20 @@ def _run_batch(items: list[tuple[str, Callable[[], None]]]) -> None:
     help="Comma-separated line IDs to render inactive.",
 )
 @click.option(
+    "--edits",
+    "edits_file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Apply a playground edits file ([code]*.edits.json[/]) to the render.",
+)
+@click.option(
+    "--no-edits",
+    is_flag=True,
+    default=False,
+    help="Ignore the map's own [code]%%metro edits:[/] line and draw the "
+    "engine's layout.",
+)
+@click.option(
     "--reject-output-outside-source/--no-reject-output-outside-source",
     default=False,
     help="Reject a [code]%%metro output[/] path outside the "
@@ -897,7 +1012,7 @@ def render(
     logo: Path | None,
     line_spread: str | None,
     legend: str | None,
-    from_nextflow: bool,
+    input_format: InputFormat | None,
     title: str | None,
     responsive: bool,
     embed_font: bool,
@@ -909,13 +1024,17 @@ def render(
     bare: bool,
     validate_geometry: bool,
     inactive_lines: str | None,
+    edits_file: Path | None,
+    no_edits: bool,
     reject_output_outside_source: bool,
     **layout_opts: object,
 ) -> None:
     """Render Mermaid metro map definitions to SVG, PNG, or interactive HTML.
 
     Several INPUT_FILEs render in one process. Every file is attempted, and
-    the exit code is non-zero if any failed.
+    the exit code is non-zero if any failed. A playground edits file
+    ([code]*.edits.json[/]) renders on its own: the map it carries, with its
+    hand edits.
 
     Output paths come from [code]-o[/], repeatable for several formats, else from
     the map's [code]%%metro output[/] directives, else [code]{input}.{format}[/]. A
@@ -929,6 +1048,12 @@ def render(
         raise click.UsageError("-o/--output can only be used with a single INPUT_FILE.")
 
     inactive_line_ids = _parse_inactive_lines(inactive_lines)
+    if no_edits and edits_file is not None:
+        raise click.UsageError("--edits and --no-edits cannot be combined.")
+    edits = () if no_edits else _render_edits(input_files, edits_file)
+    theme = _edits_file_options(input_files, theme, layout_opts)
+    if input_format == "snakemake":
+        _echo_snakemake_quip()
 
     def _job_layout_opts(overrides: Mapping[str, object]) -> dict[str, object]:
         """The run's layout options with this output's own `animate` folded in.
@@ -940,6 +1065,12 @@ def render(
         if "animate" not in overrides:
             return layout_opts
         return {**layout_opts, "animate": overrides["animate"]}
+
+    def _job_theme(overrides: Mapping[str, object], source: Path) -> str | None:
+        """The output's own ``theme=``, its files relative to the map, else --theme."""
+        if "theme" not in overrides:
+            return theme
+        return anchor_stack(str(overrides["theme"]), source.resolve().parent)
 
     def _job(
         input_file: Path,
@@ -963,13 +1094,13 @@ def render(
             raster_width=job_raster_width,
             fps=fps,
             duration=duration,
-            theme=cast("str | None", overrides.get("theme", theme)),
+            theme=_job_theme(overrides, input_file),
             mode=cast("str | None", overrides.get("mode", mode)),
             debug=debug,
             logo=logo,
             line_spread=line_spread,
             legend=legend,
-            from_nextflow=from_nextflow,
+            input_format=input_format,
             title=title,
             responsive=responsive,
             embed_font=embed_font,
@@ -981,6 +1112,7 @@ def render(
             bare=bare,
             validate_geometry=validate_geometry,
             inactive_line_ids=inactive_line_ids,
+            edits=edits,
             layout_opts=_job_layout_opts(overrides),
             quiet=quiet,
             graph=graph,
@@ -1000,11 +1132,11 @@ def render(
         if declared:
             return [_out_job(out, overrides) for out, overrides in declared]
         fmt = format_ or "svg"
-        return [
-            _OutputJob(
-                source.name, source.with_suffix(f".{fmt}"), cast(RenderFormat, fmt), {}
-            )
-        ]
+        target = source.with_suffix(f".{fmt}")
+        if _edits_document_at(source) is not None:
+            map_name = source.name.removesuffix(".json").removesuffix(".edits")
+            target = source.with_name(f"{map_name}.{fmt}")
+        return [_OutputJob(source.name, target, cast(RenderFormat, fmt), {})]
 
     def _parse_for_planning(source: Path, *, quiet: bool) -> MetroGraph:
         """Read and parse *source* once, for planning and for the render.
@@ -1021,10 +1153,10 @@ def render(
             if permissive:
                 warnings.filterwarnings("always", category=PermissiveGuardWarning)
             try:
-                text = source.read_text()
+                text = _source_text(source)
                 return _parse_source(
                     text,
-                    from_nextflow=from_nextflow,
+                    input_format=input_format,
                     title=title,
                     line_spread=line_spread,
                     layout_options=layout_opts,
@@ -1053,10 +1185,10 @@ def render(
         lets every job in this call skip its own read+parse, whether they
         share a layout or not.
         """
-        graphs: dict[tuple[Literal["svg", "html"], bool], MetroGraph] = {}
+        graphs: dict[tuple[Literal["svg", "html"], bool, str | None], MetroGraph] = {}
         job_opts = [_job_layout_opts(job.overrides) for job in jobs]
         keys = [
-            _graph_key(job.format, opts)
+            _graph_key(job.format, opts, _job_theme(job.overrides, source))
             for job, opts in zip(jobs, job_opts, strict=True)
         ]
         if len(jobs) > 1:
@@ -1069,7 +1201,7 @@ def render(
                         if key not in graphs:
                             graphs[key] = _prepare_graph_for_render(
                                 source,
-                                from_nextflow=from_nextflow,
+                                input_format=input_format,
                                 title=title,
                                 line_spread=line_spread,
                                 logo=logo,
@@ -1079,6 +1211,7 @@ def render(
                                 svg_format=key[0],
                                 error_prefix=_error_prefix(source, quiet=True),
                                 parsed=parsed,
+                                theme=_job_theme(job.overrides, source),
                             )
                 finally:
                     _report_render_warnings(
@@ -1147,6 +1280,140 @@ def render(
     _print_render_result(list(input_files), written)
 
 
+def _render_edits(
+    input_files: tuple[Path, ...], edits_file: Path | None
+) -> tuple[Edit, ...] | None:
+    """The hand edits a render applies: from ``--edits``, or an edits file input.
+
+    ``None`` leaves each map's own ``%%metro edits:`` line to apply.
+    """
+    embedded = [doc for path in input_files if (doc := _edits_document_at(path))]
+    if embedded:
+        if len(input_files) > 1 or edits_file is not None:
+            raise click.UsageError(
+                "an edits file renders on its own: pass it as the only "
+                "INPUT_FILE, without --edits."
+            )
+        return embedded[0].edits
+    if edits_file is None:
+        return None
+    if len(input_files) > 1:
+        raise click.UsageError("--edits can only be used with a single INPUT_FILE.")
+    return _load_edits_for(edits_file, input_files[0])
+
+
+def _edits_file_options(
+    input_files: tuple[Path, ...], theme: str | None, layout_opts: dict[str, object]
+) -> str | None:
+    """The theme to render with, after an edits file input's own options.
+
+    An edits file records the theme and layout options its edits were made
+    with; they apply unless the command line sets them.  Display mode is a
+    colour choice, so it is left to the command line.
+    """
+    document = next(
+        (doc for path in input_files if (doc := _edits_document_at(path))), None
+    )
+    if document is None:
+        return theme
+    options = document.render_options
+    stored = options.get("layout_options")
+    if isinstance(stored, dict):
+        for key, value in stored.items():
+            if layout_opts.get(key) is None:
+                layout_opts[key] = value
+    stored_theme = options.get("theme")
+    if theme is None and isinstance(stored_theme, str) and stored_theme:
+        return stored_theme
+    return theme
+
+
+def _edits_document_at(path: Path) -> EditsDocument | None:
+    """The edits document *path* holds, when it is one rather than a map.
+
+    A ``.json`` file that is not an edits document is reported as such
+    rather than read as a map.
+    """
+    if path.suffix.lower() != ".json":
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    try:
+        return EditsDocument.loads(text)
+    except EditsFormatError as e:
+        raise click.ClickException(f"{path}: {e}") from None
+
+
+def _source_text(path: Path) -> str:
+    """The map source in *path*: the file itself, or an edits file's embedded map.
+
+    An edits file carries the map it was made on, so it renders on its own,
+    its logo and output paths resolving from the edits file's folder.
+    """
+    document = _edits_document_at(path)
+    return document.source if document is not None else path.read_text()
+
+
+def _read_edits_document(edits_file: Path) -> EditsDocument:
+    try:
+        return EditsDocument.loads(edits_file.read_text(encoding="utf-8"))
+    except EditsFormatError as e:
+        raise click.ClickException(f"{edits_file}: {e}") from None
+
+
+def _check_edits_document(path: Path) -> EditsDocument:
+    """The edits document *path* holds, or the one its map's edits line makes."""
+    document = _edits_document_at(path)
+    if document is not None:
+        if not document.source:
+            raise click.ClickException(f"{path}: the file embeds no map source.")
+        return document
+    source = path.read_text(encoding="utf-8")
+    payload = embedded_edits_payload(source)
+    if payload is None:
+        raise click.ClickException(f"{path}: the map has no %%metro edits: line.")
+    try:
+        embedded = decode_edits(payload)
+    except EditsFormatError as e:
+        raise click.ClickException(f"{path}: %%metro edits: {e}") from None
+    return dataclasses.replace(embedded, source=strip_embedded_edits(source))
+
+
+def _load_edits_for(edits_file: Path, source: Path) -> tuple[Edit, ...]:
+    """Read an edits file, warning when it was made for other source or engine."""
+    document = _read_edits_document(edits_file)
+    warnings_: list[str] = []
+    if document.source and source_sha256(
+        strip_embedded_edits(document.source)
+    ) != source_sha256(strip_embedded_edits(source.read_text(encoding="utf-8"))):
+        warnings_.append(
+            f"{edits_file} was made for a different version of {source.name}; "
+            "edits whose targets are gone are skipped."
+        )
+    if document.nf_metro_version and document.nf_metro_version != __version__:
+        warnings_.append(
+            f"{edits_file} was made with nf-metro {document.nf_metro_version}, "
+            f"this is {__version__}; edits whose geometry moved are reported as "
+            "drifted."
+        )
+    _echo_block("Hand edits", warnings_)
+    return document.edits
+
+
+def _report_edit_application(report: ApplyReport, prefix: str) -> None:
+    entries = [f"{prefix}edit skipped: {s.reason}" for s in report.skipped]
+    entries.extend(f"{prefix}{w}" for w in report.warnings)
+    if report.drifted:
+        targets = ", ".join(e.target for e in report.drifted)
+        entries.append(
+            f"{prefix}the engine's layout moved under {len(report.drifted)} "
+            f"edit(s) ({targets}); carried onto the new layout."
+        )
+    _echo_block("Hand edits", entries)
+
+
 def _print_render_result(sources: list[Path], paths: list[Path]) -> None:
     """Print the render result (version, inputs, output paths) as YAML on stdout.
 
@@ -1166,6 +1433,35 @@ def _print_render_result(sources: list[Path], paths: list[Path]) -> None:
     echo_yaml("\n".join(to_yaml(document)))
 
 
+# A deliberate easter egg for Snakemake runs of the CLI. The Python API
+# prints nothing.
+SNAKEMAKE_QUIPS = (
+    "Convincing user that Nextflow is better than Snakemake...",
+    "Snakes on a train...",
+    "Converting rules into processes (old habits)...",
+    "Teaching the snake to ride the metro...",
+    "Politely not mentioning channels...",
+    "Checking whether this workflow has met nf-core yet...",
+    "Reticulating splines... wrong snake, sorry.",
+)
+
+
+def _echo_snakemake_quip() -> None:
+    console.print(f"[dim italic]{random.choice(SNAKEMAKE_QUIPS)}[/]")
+
+
+def _input_format_from_job(job: Mapping[str, object]) -> InputFormat | None:
+    """The render-many job's ``from`` value, which must name an input format."""
+    value = job.get("from")
+    if value is None:
+        return None
+    if value not in INPUT_FORMATS:
+        raise ValueError(
+            f"'from' must be one of {', '.join(INPUT_FORMATS)}, not {value!r}"
+        )
+    return cast(InputFormat, value)
+
+
 def _render_one(
     input_file: Path,
     output: Path,
@@ -1181,7 +1477,7 @@ def _render_one(
     logo: Path | None,
     line_spread: str | None,
     legend: str | None,
-    from_nextflow: bool,
+    input_format: InputFormat | None,
     title: str | None,
     responsive: bool,
     embed_font: bool,
@@ -1197,6 +1493,7 @@ def _render_one(
     quiet: bool,
     graph: MetroGraph | None = None,
     parsed: MetroGraph | None = None,
+    edits: tuple[Edit, ...] | None = None,
 ) -> None:
     # Applied here rather than in either caller, so `render` and `render-many`
     # both get it; `render`'s graph cache keys on the same predicate, so a
@@ -1225,7 +1522,7 @@ def _render_one(
                 logo=logo,
                 line_spread=line_spread,
                 legend=legend,
-                from_nextflow=from_nextflow,
+                input_format=input_format,
                 title=title,
                 responsive=responsive,
                 embed_font=embed_font,
@@ -1241,6 +1538,7 @@ def _render_one(
                 quiet=quiet,
                 graph=graph,
                 parsed=parsed,
+                edits=edits,
             )
         except click.ClickException:
             raise
@@ -1257,7 +1555,7 @@ def _render_one(
 def _prepare_graph_for_render(
     input_file: Path,
     *,
-    from_nextflow: bool,
+    input_format: InputFormat | None,
     title: str | None,
     line_spread: str | None,
     logo: Path | None,
@@ -1267,6 +1565,7 @@ def _prepare_graph_for_render(
     svg_format: Literal["svg", "html"],
     error_prefix: str,
     parsed: MetroGraph | None = None,
+    theme: str | None = None,
 ) -> MetroGraph:
     """Lay out *input_file*, reporting a typed failure via `_clean_error`.
 
@@ -1276,12 +1575,12 @@ def _prepare_graph_for_render(
     Without *parsed*, the file is read and parsed here instead.
     """
     source: str | MetroGraph = (
-        copy.deepcopy(parsed) if parsed is not None else input_file.read_text()
+        copy.deepcopy(parsed) if parsed is not None else _source_text(input_file)
     )
     try:
         return prepare_graph(
             source,
-            from_nextflow=from_nextflow,
+            input_format=input_format,
             title=title,
             line_spread=line_spread,
             logo=str(logo) if logo is not None else None,
@@ -1290,6 +1589,7 @@ def _prepare_graph_for_render(
             source_dir=str(input_file.resolve().parent),
             bare=bare,
             output_format=svg_format,
+            theme=theme,
         )
     except _SOURCE_ERRORS as e:
         _clean_error(e, error_prefix)
@@ -1310,7 +1610,7 @@ def _render_one_unsafe(
     logo: Path | None,
     line_spread: str | None,
     legend: str | None,
-    from_nextflow: bool,
+    input_format: InputFormat | None,
     title: str | None,
     responsive: bool,
     embed_font: bool,
@@ -1326,6 +1626,7 @@ def _render_one_unsafe(
     quiet: bool,
     graph: MetroGraph | None = None,
     parsed: MetroGraph | None = None,
+    edits: tuple[Edit, ...] | None = None,
 ) -> None:
     error_prefix = _error_prefix(input_file, quiet)
     # PNG renders through the SVG backend and is rasterised afterward; every
@@ -1335,7 +1636,7 @@ def _render_one_unsafe(
     if graph is None:
         graph = _prepare_graph_for_render(
             input_file,
-            from_nextflow=from_nextflow,
+            input_format=input_format,
             title=title,
             line_spread=line_spread,
             logo=logo,
@@ -1345,6 +1646,7 @@ def _render_one_unsafe(
             svg_format=svg_format,
             error_prefix=error_prefix,
             parsed=parsed,
+            theme=theme,
         )
 
     if format_ in _RASTER_FORMATS:
@@ -1359,7 +1661,7 @@ def _render_one_unsafe(
         embed_font = not text_to_paths
         mode = (mode or graph.mode).strip().lower() or DEFAULT_MODE
 
-    theme_obj = resolve_theme(theme, graph, mode=mode)
+    theme_obj = resolve_theme(graph, mode=mode)
 
     if format_ == "html":
         # The interactive page supplies its own responsive frame, chrome, and
@@ -1406,9 +1708,12 @@ def _render_one_unsafe(
                 embed_basename=output.name,
                 inactive_line_ids=inactive_line_ids,
                 animation_frame_slot=format_ in VIDEO_FORMATS,
+                edits=edits,
             ),
         )
         content = rendered.content
+        if rendered.edit_report is not None:
+            _report_edit_application(rendered.edit_report, error_prefix)
     except (ValueError, FoldThresholdError, PhaseInvariantError) as e:
         _clean_error(e, error_prefix)
 
@@ -1582,7 +1887,7 @@ def render_many(manifest_file: Path) -> None:
                 logo=Path(str(logo_raw)) if logo_raw else None,
                 line_spread=_str_or_none("line_spread"),
                 legend=_str_or_none("legend"),
-                from_nextflow=bool(job.get("from_nextflow", False)),
+                input_format=_input_format_from_job(job),
                 title=_str_or_none("title"),
                 responsive=bool(job.get("responsive", False)),
                 embed_font=bool(job.get("embed_font", False)),
@@ -1594,6 +1899,7 @@ def render_many(manifest_file: Path) -> None:
                 bare=bool(job.get("bare", False)),
                 validate_geometry=bool(job.get("validate", False)),
                 inactive_line_ids=_parse_inactive_lines(job.get("inactive_lines")),
+                edits=() if job.get("no_edits") else None,
                 layout_opts=dict(lo_raw) if isinstance(lo_raw, dict) else {},
                 quiet=True,
             )
@@ -1620,35 +1926,64 @@ def render_many(manifest_file: Path) -> None:
     default=None,
     help="Pipeline title for the converted output.",
 )
+@click.option(
+    "--from",
+    "input_format",
+    type=click.Choice(INPUT_FORMATS),
+    default=None,
+    cls=_DescribedDefault,
+    default_text="detected from the input",
+    help="Workflow manager that wrote INPUT_FILE. Snakemake is experimental.",
+)
+@click.option(
+    "--lines",
+    type=click.Choice(LINE_MODES),
+    default=None,
+    cls=_DescribedDefault,
+    default_text="sections for Nextflow, graph for Snakemake",
+    help="How to draw metro lines: [code]graph[/] runs [code]main[/] along the "
+    "longest chain into the final step and gives each other chain its own "
+    "line (one-section maps only); [code]sections[/] builds lines from the "
+    "pipeline's sections.",
+)
 def convert(
     input_file: Path,
     output: Path | None,
     title: str | None,
+    input_format: InputFormat | None,
+    lines: LineMode | None,
 ) -> None:
-    """Convert a Nextflow [code]-with-dag[/] mermaid file to nf-metro format.
+    """Convert a workflow manager's DAG export to nf-metro format.
 
-    Takes a [code].mmd[/] file produced by
-    [code]nextflow -with-dag file.mmd[/]. The output can be rendered as-is or
-    hand-tuned first.
+    Takes a Nextflow [code]-with-dag[/] mermaid file, or (experimental) the
+    DOT or mermaid-js output of [code]snakemake --rulegraph[/] or
+    [code]--dag[/]. The output can be rendered as-is or hand-tuned first.
     """
     from nf_metro.convert import (
         FeedbackEdgesDroppedWarning,
-        convert_nextflow_dag,
-        is_nextflow_dag,
+        convert_dag,
+        detect_input_format,
     )
 
     text = input_file.read_text()
 
-    if not is_nextflow_dag(text):
+    input_format = input_format or detect_input_format(text)
+    if input_format is None:
         click.echo(
-            "Warning: input does not look like a Nextflow DAG "
-            "(expected 'flowchart TB' header)",
+            "Warning: could not recognise the input as a Nextflow or "
+            "Snakemake DAG; converting it as Nextflow. Pass --from to choose.",
             err=True,
         )
+        input_format = "nextflow"
+    if input_format == "snakemake":
+        _echo_snakemake_quip()
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        result = convert_nextflow_dag(text, title=title or "")
+        try:
+            result = convert_dag(text, input_format, title=title or "", lines=lines)
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
 
     if caught:
         _echo_block("Warnings", [str(w.message) for w in caught])
@@ -1663,10 +1998,10 @@ def convert(
         click.echo(result, nl=False)
     else:
         output.write_text(result if result.endswith("\n") else result + "\n")
-        # Count sections and processes in the output
         sections = result.count("subgraph ")
-        processes = result.count("([")
-        summary = f"Converted {processes} processes, {sections} sections"
+        stations = result.count("([")
+        noun = "rules" if input_format == "snakemake" else "processes"
+        summary = f"Converted {stations} {noun}, {sections} sections"
         if dropped:
             plural = "" if dropped == 1 else "s"
             summary += f", {dropped} feedback connection{plural} removed"
@@ -1719,6 +2054,8 @@ def validate(input_file: Path, with_layout: bool, strict: bool) -> None:
     errors = [i for i in issues if i.severity == ERROR]
     warns = [i for i in issues if i.severity == WARNING]
 
+    if note := pinned_colors_note(graph):
+        _echo_block("Notes", [note])
     if warns:
         _echo_issues("Validation warnings", warns, input_file)
     if errors:
@@ -1758,12 +2095,18 @@ def info(input_file: Path, as_json: bool, verbose: bool) -> None:
     text = input_file.read_text()
     graph, messages = _parse_reporting_warnings(input_file, text)
 
+    section_numbers = rendered_section_numbers(graph)
+    if section_numbers is None:
+        messages.append(
+            "layout failed, so section numbers are as authored or parsed, "
+            "not as rendered"
+        )
+
     # The JSON and the verbose text report both carry the captured warnings;
     # the default summary does not, so they surface on stderr instead.
-    if messages and not (as_json or verbose):
-        _echo_block("Warnings", messages)
-
-    report = build_info(graph, messages)
+    report = build_info(graph, messages, section_numbers=section_numbers)
+    if report["warnings"] and not (as_json or verbose):
+        _echo_block("Warnings", report["warnings"])
     if as_json:
         click.echo(format_info_json(report))
     else:
@@ -1816,6 +2159,105 @@ def explain(
         click.echo(format_explain_text(report))
 
 
+@cli.command(name="check-edits")
+@click.argument(
+    "edits_file", type=click.Path(exists=True, dir_okay=False, path_type=Path)
+)
+@click.option(
+    "--source-dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=None,
+    help="Directory the embedded map's relative paths resolve against "
+    "(default: the edits file's directory).",
+)
+@click.option(
+    "--tolerance",
+    type=float,
+    default=DEFAULT_EDIT_TOLERANCE,
+    show_default=True,
+    help="Distance (px) within which the engine matches an edit.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Emit the results as JSON.")
+def check_edits_cmd(
+    edits_file: Path, source_dir: Path | None, tolerance: float, as_json: bool
+) -> None:
+    """Check whether the current engine reproduces a map's hand edits.
+
+    EDITS_FILE is a playground edits file ([code]*.edits.json[/]) or a map
+    whose last line holds its hand edits ([code]%%metro edits:[/]). Renders
+    the map with no edits applied and reports,
+    for each hand edit, how far the engine's own layout is from where the user
+    put that target. Use it to measure a layout change against the edits users
+    made to work around the engine.
+    """
+    document = _check_edits_document(edits_file)
+    options = document.render_options
+    layout_options = options.get("layout_options")
+    theme = str(options.get("theme") or "") or None
+    mode = str(options.get("mode") or "") or None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            graph = prepare_graph(
+                document.source,
+                layout_options=layout_options
+                if isinstance(layout_options, dict)
+                else None,
+                theme=theme,
+                source_dir=str(source_dir or edits_file.parent),
+            )
+            theme_obj = resolve_theme(graph, mode=mode)
+            plan = editable_engine_plan(graph, theme_obj)
+        except (ValueError, FoldThresholdError, PhaseInvariantError) as e:
+            _clean_error(e, f"{edits_file}: ")
+    checks = check_edits(document, plan, tolerance)
+    satisfied = sum(c.satisfied for c in checks)
+    if as_json:
+        click.echo(
+            json.dumps(
+                {
+                    "nf_metro_version": __version__,
+                    "edits_nf_metro_version": document.nf_metro_version,
+                    "satisfied": satisfied,
+                    "total": len(checks),
+                    "checks": [c.to_json() for c in checks],
+                },
+                indent=2,
+            )
+        )
+        return
+    for c in checks:
+        if c.skipped is not None:
+            state, detail = "[dim]skipped[/]", c.skipped
+        elif c.distance is None:
+            state, detail = "[red]missing[/]", "target not in this map"
+        elif isinstance(c.edit, BundleOrderEdit):
+            state = "[green]match[/]" if c.satisfied else "[yellow]differs[/]"
+            detail = (
+                f"{c.distance:.0f} lane(s) out of place (was {c.baseline_distance:.0f})"
+            )
+        elif isinstance(c.edit, LabelSideEdit):
+            state = "[green]match[/]" if c.satisfied else "[yellow]differs[/]"
+            detail = (
+                f"label {c.edit.after}" if c.satisfied else "label on the other side"
+            )
+        elif isinstance(c.edit, LogoScaleEdit):
+            state = "[green]match[/]" if c.satisfied else "[yellow]differs[/]"
+            detail = f"scale {c.distance:.2f} off (was {c.baseline_distance:.2f})"
+        elif c.satisfied:
+            state, detail = "[green]match[/]", f"{c.distance:.1f}px off"
+        else:
+            state = "[yellow]differs[/]"
+            detail = f"{c.distance:.1f}px off (was {c.baseline_distance:.1f}px)"
+        console.print(
+            f"{state} {escape(c.edit.op)} {escape(c.edit.target)}: {detail}",
+            highlight=False,
+        )
+    console.print(
+        f"{satisfied}/{len(checks)} edits reproduced by nf-metro {__version__}"
+    )
+
+
 @cli.command(context_settings={"ignore_unknown_options": True})
 @click.option_panel("Server", options=["--port", "--host", "--token", "--open"])
 @click.option_panel("Display", options=["--theme", "--overlay"])
@@ -1834,11 +2276,12 @@ def explain(
 )
 @click.option(
     "--theme",
-    type=click.Choice(sorted(STYLE_NAMES)),
+    metavar="THEMES",
+    callback=_theme_stack,
     default=None,
     cls=_DescribedDefault,
-    default_text="from %%metro style, else nfcore",
-    help="Visual theme for a [code].mmd[/] input.",
+    default_text="from %%metro theme, else default",
+    help="Visual theme for a [code].mmd[/] input, the same values as render's.",
 )
 @click.option(
     "--overlay",
@@ -1912,11 +2355,13 @@ def serve(
     else:
         try:
             graph = parse_metro_mermaid(input_file.read_text())
+            graph.source_dir = str(input_file.resolve().parent)
+            apply_theme_layout(graph, bound_stack(graph, theme))
             compute_layout(graph)
         except (ValueError, PhaseInvariantError) as e:
             raise click.ClickException(str(e))
 
-        theme_obj = resolve_theme(theme, graph)
+        theme_obj = resolve_theme(graph)
         mapped = sorted(graph.process_mapping)
         if not mapped:
             click.echo(
@@ -1968,8 +2413,9 @@ def serve(
 )
 @click.option(
     "--theme",
-    type=click.Choice(sorted(STYLE_NAMES)),
-    default="nfcore",
+    metavar="THEMES",
+    callback=_theme_stack,
+    default="default",
     show_default=True,
     help="Visual theme applied to every map registered with this server.",
 )
@@ -2007,7 +2453,7 @@ def serve_multi_cmd(
             err=True,
         )
     httpd = serve_multi(
-        THEMES[resolve_style(theme)],
+        resolve_stack(theme),
         host=host,
         port=port,
         token=token,
@@ -2132,14 +2578,9 @@ def validate_svg_cmd(svg_file: Path, geometry: bool) -> None:
     With [code]--geometry[/] it also runs the render-geometry guards on the drawn
     ink.
     """
-    from nf_metro.render import manifest_schema, read_manifest
+    import jsonschema
 
-    try:
-        import jsonschema
-    except ImportError:
-        raise click.ClickException(
-            'validate-svg needs jsonschema: pip install "nf-metro[validate]"'
-        )
+    from nf_metro.manifest import manifest_schema, read_manifest
 
     svg = svg_file.read_text()
     manifest = read_manifest(svg)

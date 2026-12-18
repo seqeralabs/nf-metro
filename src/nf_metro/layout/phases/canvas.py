@@ -2,19 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from functools import cache
 
 from nf_metro.layout.auto_layout import _transitive_successors
-from nf_metro.layout.constants import (
-    TITLE_BAND_CLEARANCE,
-    TITLE_BAND_OVERLAP_FLOOR,
-)
-from nf_metro.layout.phases.bbox import (
-    _min_drawn_section_bbox_top,
-    _min_section_bbox_top,
-)
-from nf_metro.parser.model import MetroGraph
+from nf_metro.layout.geometry import shift_section_rails
+from nf_metro.layout.phases.bbox import _min_section_bbox_top
+from nf_metro.parser.model import MetroGraph, Section
 
 
 def _section_row_directions(
@@ -236,15 +230,22 @@ def _renumber_sections_by_route(graph: MetroGraph) -> None:
             ]
             current = min(remaining_roots or remaining, key=visual_key)
 
+    assign_section_badge_numbers(graph.sections[sid] for sid in ordered_ids)
+
+
+def assign_section_badge_numbers(sections: Iterable[Section]) -> None:
+    """Preserve authored numbers and fill gaps, numbering drawn sections first."""
+    ordered_sections = sorted(sections, key=lambda section: not section.draws_box)
     reserved = {
         section.number_override
-        for section in graph.sections.values()
-        if section.number_override is not None
+        for section in ordered_sections
+        if section.number_override is not None and section.number_override > 0
     }
     next_number = 1
-    for sid in sorted(ordered_ids, key=lambda sid: not graph.sections[sid].draws_box):
-        section = graph.sections[sid]
+    for section in ordered_sections:
         if section.number_override is not None:
+            # The parser treats a number of 0 as unassigned, so this pass must
+            # run after that assignment.
             section.number = section.number_override
             continue
         while next_number in reserved:
@@ -272,24 +273,16 @@ def translate_graph(graph: MetroGraph, dx: float, dy: float) -> None:
     for st in graph.stations.values():
         st.x += dx
         st.y += dy
-        if st.rail_top_y is not None:
-            st.rail_top_y += dy
-        if st.rail_bottom_y is not None:
-            st.rail_bottom_y += dy
-        st.rail_used_ys = [y + dy for y in st.rail_used_ys]
     for section in graph.sections.values():
         section.bbox_x += dx
         section.bbox_y += dy
+        shift_section_rails(graph, section, dy)
     for port in graph.ports.values():
         port.x += dx
         port.y += dy
     graph.bypass_label_obstacles = {
         sid: (x0 + dx, y0 + dy, x1 + dx, y1 + dy)
         for sid, (x0, y0, x1, y1) in graph.bypass_label_obstacles.items()
-    }
-    graph._rail_y = {
-        sid: {line_id: y + dy for line_id, y in rails.items()}
-        for sid, rails in graph._rail_y.items()
     }
     graph._placement_ref_y = {sid: y + dy for sid, y in graph._placement_ref_y.items()}
     graph._placement_ref_bbox_top = {
@@ -298,55 +291,26 @@ def translate_graph(graph: MetroGraph, dx: float, dy: float) -> None:
 
 
 def _canvas_top_shortfall(graph: MetroGraph, section_y_padding: float) -> float:
-    """Downward shift needed so the graph clears both top floors (0 if none).
-
-    Containment: every section must sit ``section_y_padding`` below the canvas
-    top.  Title: when the map is titled *and* ``graph.reserve_title_band`` (set
-    by :func:`~nf_metro.api.prepare_graph` -- false for ``--bare`` or a logo
-    folded into the legend, cases where render draws nothing up there), a
-    *drawn* section whose header badge overlaps the title band (box top above
-    ``TITLE_BAND_OVERLAP_FLOOR``) is lifted clear to ``TITLE_BAND_CLEARANCE``
-    -- a map already clearing the title, and implicit holders (which draw no
-    badge), are left untouched.
-    """
-    min_all = _min_section_bbox_top(graph, section_y_padding)
-    shortfall = max(0.0, section_y_padding - min_all)
-    if graph.title and graph.reserve_title_band:
-        min_drawn = _min_drawn_section_bbox_top(graph)
-        if min_drawn is not None and min_drawn < TITLE_BAND_OVERLAP_FLOOR:
-            shortfall = max(shortfall, TITLE_BAND_CLEARANCE - min_drawn)
-    return shortfall
+    """Downward shift so every section sits ``section_y_padding`` below the
+    canvas top (0 if it already does)."""
+    return max(0.0, section_y_padding - _min_section_bbox_top(graph, section_y_padding))
 
 
 def _canvas_top_preserved(
     graph: MetroGraph, section_y_padding: float, shift: float
 ) -> bool:
-    """True if ``shift`` keeps every section within its top floor.
-
-    The containment floor (``section_y_padding``) bounds all sections; the
-    no-overlap floor (``TITLE_BAND_OVERLAP_FLOOR``) bounds drawn sections on a
-    titled map whose title band will actually be drawn (see
-    ``graph.reserve_title_band``).  Lets the grid snap reject a candidate that
-    would lift the top above a floor.
-    """
+    """True if ``shift`` keeps every section ``section_y_padding`` below the
+    canvas top.  Lets the grid snap reject a candidate that would lift the top
+    above that floor."""
     min_all = _min_section_bbox_top(graph, section_y_padding)
-    if min_all + shift < section_y_padding - 1e-6:
-        return False
-    if graph.title and graph.reserve_title_band:
-        min_drawn = _min_drawn_section_bbox_top(graph)
-        if (
-            min_drawn is not None
-            and min_drawn + shift < TITLE_BAND_OVERLAP_FLOOR - 1e-6
-        ):
-            return False
-    return True
+    return min_all + shift >= section_y_padding - 1e-6
 
 
 def _shift_graph_into_canvas(graph: MetroGraph, section_y_padding: float) -> None:
     """Shift the whole graph down if the topmost section is above the canvas.
 
     Lifts the graph by ``_canvas_top_shortfall`` so it clears the canvas-top
-    margin and, on a titled map, the title band.  No-op when it already does.
+    margin.  No-op when it already does.
     """
     shortfall = _canvas_top_shortfall(graph, section_y_padding)
     if shortfall > 0:

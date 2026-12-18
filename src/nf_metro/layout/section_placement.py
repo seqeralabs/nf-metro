@@ -14,23 +14,18 @@ import warnings
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterator
 
+from nf_metro.layout.bypass_requests import margin_loop_at, seat_position
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
-    CURVE_RADIUS,
     EDGE_TO_BUNDLE_CLEARANCE,
-    INTER_ROW_HEADER_CLEARANCE,
-    MERGE_GAP_MIN,
-    MIN_INTER_SECTION_GAP,
     MIN_INTER_SECTION_ROW_GAP,
     MIN_PORT_STATION_GAP,
-    MIN_STATION_FLAT_LENGTH,
     OFFSET_STEP,
     PLACEMENT_X_GAP,
     PLACEMENT_Y_GAP,
     PORT_MIN_GAP,
     SAME_COORD_TOLERANCE,
     SECTION_HEADER_PROTRUSION,
-    SECTION_X_PADDING,
     graph_offset_step,
 )
 from nf_metro.layout.geometry import (
@@ -39,9 +34,17 @@ from nf_metro.layout.geometry import (
     lanes_run_along_x,
     lanes_run_along_y,
     packed_section_visual_order,
+    section_bbox_span,
     section_column_span,
     section_row_span,
     shift_section,
+)
+from nf_metro.layout.pass_metrics import (
+    active_curve_radius,
+    active_metrics,
+    merge_gap_min,
+    min_inter_section_gap,
+    min_station_flat_length,
 )
 from nf_metro.layout.route_topology import divergence_junction_sources
 from nf_metro.layout.routing.common import (
@@ -51,7 +54,7 @@ from nf_metro.layout.routing.common import (
     max_grid_row_with_content,
     merge_junction_ids,
     resolve_section,
-    section_exists_above_row,
+    section_precedes,
     stack_diverted_junction_branches,
 )
 from nf_metro.layout.seam_topology import (
@@ -281,7 +284,12 @@ def _compute_section_offsets(
     _pack_cells(scoped, packs, col_offsets, col_widths, right_align_cols, section_x_gap)
 
     _finalize_spanning_sections(
-        scoped, col_widths, row_heights, section_x_gap, section_y_gap
+        scoped,
+        col_widths,
+        row_heights,
+        section_x_gap,
+        section_y_gap,
+        rail_ids={sid for sid in scoped if graph.is_rail_section(sid)},
     )
 
     return min_col, max_col
@@ -294,7 +302,7 @@ def _effective_section_width(section: Section) -> float:
     inflating the column; Stage 1.5 of compute_layout absorbs the leftward
     overhang via a global x_offset bump.
     """
-    return section.bbox_x + section.bbox_w + SECTION_X_PADDING
+    return section.bbox_x + section.bbox_w + active_metrics().section_x_padding
 
 
 def _scoped_cell_packs(
@@ -476,12 +484,14 @@ def _finalize_spanning_sections(
     row_heights: dict[int, float],
     section_x_gap: float,
     section_y_gap: float,
+    rail_ids: set[str],
 ) -> None:
     """Align spanning-section left edges to their column and size their bbox.
 
     A section that spans multiple columns may have a different local bbox_x
     from internal layout, offsetting its left edge from single-span sections
-    in the same starting column.
+    in the same starting column.  A rail section keeps the box its rails
+    were laid in.
     """
     for section in scoped.values():
         if section.grid_col_span <= 1:
@@ -496,6 +506,8 @@ def _finalize_spanning_sections(
         current_left = section.offset_x + section.bbox_x
         if abs(current_left - target_left) > SAME_COORD_TOLERANCE:
             section.offset_x -= current_left - target_left
+        if section.id in rail_ids:
+            continue
 
         rspan = section.grid_row_span
         if rspan > 1:
@@ -623,7 +635,6 @@ def place_sections(
     components = _weakly_connected_components(graph, section_edges)
     if len(components) <= 1 or graph.layout_provenance.has_authored_grids():
         _place_section_group(graph, section_edges, section_x_gap, section_y_gap, None)
-        _reserve_over_top_headroom(graph)
         return
 
     # Deterministic stacking order: top-most original row first, then the
@@ -668,43 +679,6 @@ def place_sections(
         for s in comp_secs:
             s.grid_row += row_shift
         next_grid_row = max(s.grid_row + s.grid_row_span - 1 for s in comp_secs) + 1
-    _reserve_over_top_headroom(graph)
-
-
-def _reserve_over_top_headroom(graph: MetroGraph) -> None:
-    """Shift rows down to clear the canvas title for an over-the-top loop.
-
-    A RIGHT-entry section fed by a same-row, lower-column source is reached by
-    a loop over the section's top (see ``_route_right_entry_over_top``), whether
-    the entry is a vertical-flow section's cross-axis port or a reversed (RL)
-    section's leading port.  When no section sits above that section's row, the
-    loop's horizontal would climb into the canvas-top title band.  Reserve a
-    header-clearance band above the topmost such row -- pushing it and every
-    lower row down -- so the loop runs between the title and the header badge.
-    """
-    headroom = INTER_ROW_HEADER_CLEARANCE + CURVE_RADIUS
-    target_rows: set[int] = set()
-    for port in graph.ports.values():
-        if not (port.is_entry and port.side == PortSide.RIGHT):
-            continue
-        psec = graph.sections.get(port.section_id)
-        if psec is None:
-            continue
-        for edge in graph.edges_to(port.id):
-            src_port = graph.ports.get(edge.source)
-            ssec = graph.sections.get(src_port.section_id) if src_port else None
-            if ssec is None:
-                continue
-            if ssec.grid_row == psec.grid_row and _section_precedes(graph, ssec, psec):
-                if not section_exists_above_row(graph, psec.grid_row):
-                    target_rows.add(psec.grid_row)
-                break
-    if not target_rows:
-        return
-    min_target = min(target_rows)
-    for section in graph.sections.values():
-        if section.grid_row >= min_target:
-            section.offset_y += headroom
 
 
 def _rows_overlap(a: Section, b: Section) -> bool:
@@ -741,8 +715,8 @@ def _wrap_bundle_row_minimums(graph: MetroGraph) -> dict[tuple[int, int], float]
     (LEFT/RIGHT) entry port wraps through the inter-row gap as a
     horizontal run (see ``_route_left_entry_wrap``).  To keep that run
     clear of both bounding obstacles it needs a band of
-    ``INTER_ROW_EDGE_CLEARANCE`` below the upper bbox bottom, the bundle
-    span, and ``INTER_ROW_HEADER_CLEARANCE`` above the lower row (clearing
+    ``inter_row_edge_clearance()`` below the upper bbox bottom, the bundle
+    span, and ``inter_row_header_clearance()`` above the lower row (clearing
     its header badge, not just the bbox edge); a narrow gap squeezes the
     bundle flush against a box.  Returns, per adjacent
     ``(upper_row, lower_row)`` pair, the required bbox-to-bbox gap so the
@@ -780,13 +754,13 @@ def _wrap_bundle_row_minimums(graph: MetroGraph) -> dict[tuple[int, int], float]
         # leg up into that box.  A RIGHT entry's descent seats against the
         # target column itself, never a row-absent neighbour, so it keeps the
         # plain-drop reading.
-        if port.side == PortSide.LEFT and _section_precedes(graph, src_sec, tgt_sec):
+        if port.side == PortSide.LEFT and section_precedes(graph, src_sec, tgt_sec):
             if not (
                 _left_entry_descent_hugs_absent_neighbour(graph, tgt_sec)
                 and _bypass_has_intervening_section(graph, src_sec, tgt_sec)
             ):
                 continue
-        elif port.side == PortSide.RIGHT and _section_precedes(graph, tgt_sec, src_sec):
+        elif port.side == PortSide.RIGHT and section_precedes(graph, tgt_sec, src_sec):
             continue
         src_row, tgt_row = src_sec.grid_row, tgt_sec.grid_row
         if abs(src_row - tgt_row) == 1:
@@ -874,8 +848,8 @@ def _merge_trunk_row_minimums(graph: MetroGraph) -> dict[tuple[int, int], float]
     bypass channel routes in the inter-row gap *above* the bottom row (see
     ``bypass_bottom_y``).  That channel is a horizontal run spanning the
     trunk's columns, so -- like an inter-row wrap bundle -- it needs
-    ``INTER_ROW_EDGE_CLEARANCE`` below the upper row's bbox, the bundle span,
-    and ``INTER_ROW_HEADER_CLEARANCE`` above the bottom row's header.  Unlike a
+    ``inter_row_edge_clearance()`` below the upper row's bbox, the bundle span,
+    and ``inter_row_header_clearance()`` above the bottom row's header.  Unlike a
     wrap, the bottom-row target need not share a column with the upper-row
     sections the channel crosses, so the column-overlap test that gates header
     widening misses this gap; the reservation here makes the placement pass
@@ -946,7 +920,7 @@ def _inter_row_routing_minimums(graph: MetroGraph) -> dict[tuple[int, int], floa
             through_band
             + BUNDLE_TO_BUNDLE_CLEARANCE
             + max(over_top_lines - 1, 0) * offset_step
-            + CURVE_RADIUS
+            + active_curve_radius()
         )
         minimums[gap] = max(minimums.get(gap, 0.0), stacked)
     return minimums
@@ -1007,7 +981,7 @@ def _over_top_wrap_row_minimums(graph: MetroGraph) -> dict[tuple[int, int], int]
     ):
         if src_sec.grid_row != tgt_sec.grid_row:
             continue
-        src_left = _section_precedes(graph, src_sec, tgt_sec)
+        src_left = section_precedes(graph, src_sec, tgt_sec)
         if port.side is PortSide.RIGHT and not src_left:
             continue
         if port.side is PortSide.LEFT and src_left:
@@ -1017,23 +991,6 @@ def _over_top_wrap_row_minimums(graph: MetroGraph) -> dict[tuple[int, int], int]
             continue
         per_gap[(row - 1, row)][edge.target].add(edge.line_id)
     return _widest_lines_per_gap(per_gap)
-
-
-def _section_precedes(graph: MetroGraph, a: Section, b: Section) -> bool:
-    """Whether section *a* sits to the left of *b* along the flow axis.
-
-    Grid column orders sections in different cells; two sections packed into one
-    cell (:attr:`MetroGraph.cell_packs`) share a column, so their directive order
-    (earlier = left) breaks the tie.
-    """
-    if a.grid_col != b.grid_col:
-        return a.grid_col < b.grid_col
-    members = packed_section_visual_order(
-        graph.sections, graph.cell_packs.get((a.grid_col, a.grid_row), ())
-    )
-    if a.id in members and b.id in members:
-        return members.index(a.id) < members.index(b.id)
-    return False
 
 
 def _bypass_has_intervening_section(
@@ -1297,7 +1254,7 @@ def _min_gap_for_bundles(
     (:data:`BUNDLE_TO_BUNDLE_CLEARANCE`).
 
     For an empty list, returns 0 (no gap requirement from routing; the
-    caller's static :data:`MIN_INTER_SECTION_GAP` floor still applies).
+    caller's ``min_inter_section_gap()`` floor applies on its own).
     """
     if not bundle_line_counts:
         return 0.0
@@ -1456,7 +1413,7 @@ def _column_pair_min_gap(
     pack_for_section: dict[str, tuple[str, ...]],
     merge_routing_pairs: set[tuple[int, int]],
     runway_reservation_pairs: set[tuple[int, int]],
-    min_gap: float = MIN_INTER_SECTION_GAP,
+    min_gap: float | None = None,
 ) -> tuple[float, list[int]]:
     """Minimum inter-section gap needed between columns ``col`` and ``col+1``.
 
@@ -1467,18 +1424,21 @@ def _column_pair_min_gap(
 
     Principled bundle width: A + Σ bundle_widths + (count-1)*B + A.  For a
     single bundle of one line this collapses to 2*A; with the default A=16 px
-    that's 32 px, smaller than the static MIN_INTER_SECTION_GAP=40 px so
+    that's 32 px, smaller than the :func:`min_inter_section_gap` floor (40 px at
+    the base radius), so
     single-line gaps are NOT widened past the standard layout column gap.
     Multi-line or multi-bundle corridors deterministically claim only the
     horizontal space their visual width actually occupies.
     """
+    if min_gap is None:
+        min_gap = min_inter_section_gap()
     gap = (col, col + 1)
     bundles = _bundles_in_gap(graph, col_assign, *gap, pack_for_section)
     offset_step = graph_offset_step(graph)
     bundle_min = _min_gap_for_bundles(bundles, offset_step=offset_step)
     effective_min = max(min_gap, bundle_min)
     if gap in merge_routing_pairs:
-        effective_min = max(effective_min, MERGE_GAP_MIN)
+        effective_min = max(effective_min, merge_gap_min())
     if gap in runway_reservation_pairs:
         # A handler owning a fixed channel one curve runway farther into the gap
         # than the symmetric A/B allocation -- a merge-around descent, or a
@@ -1488,7 +1448,7 @@ def _column_pair_min_gap(
         # rounds at full radius.
         effective_min = max(
             effective_min,
-            bundle_min + CURVE_RADIUS,
+            bundle_min + active_curve_radius(),
         )
     return effective_min, bundles
 
@@ -1582,20 +1542,22 @@ def _enforce_min_column_gaps(
     col_assign: dict[str, int],
     min_col: int,
     max_col: int,
-    min_gap: float = MIN_INTER_SECTION_GAP,
+    min_gap: float | None = None,
     requested_gap: float | None = None,
 ) -> None:
     """Shift columns rightward so adjacent section bboxes have enough room.
 
     For each adjacent column pair, computes the minimum gap needed to
     accommodate the routing bundle (based on line count) and the static
-    floor (MIN_INTER_SECTION_GAP).  If the physical gap is too narrow,
+    floor (min_inter_section_gap()).  If the physical gap is too narrow,
     columns are shifted rightward.  Warns when the gap had to be widened
     beyond the user's requested value.
 
     Operates in ``offset_x`` space (Stage 1.3, before global coordinates
     settle), so extents include ``offset_x`` and the shift adds to it.
     """
+    if min_gap is None:
+        min_gap = min_inter_section_gap()
     if max_col <= min_col:
         return
 
@@ -1644,7 +1606,7 @@ def reenforce_column_gaps(graph: MetroGraph) -> None:
         col_assign,
         min_col,
         max_col,
-        min_gap=MIN_INTER_SECTION_GAP,
+        min_gap=min_inter_section_gap(),
         right_extent=lambda s: s.bbox_x + s.bbox_w,
         left_extent=lambda s: s.bbox_x,
         shift=lambda s, dx: shift_section(graph, s, dx=dx),
@@ -1836,7 +1798,7 @@ def position_ports(section: Section, graph: MetroGraph) -> None:
             for sid in internal_ids
             if sid in graph.stations
         ):
-            exit_gap = max(exit_gap, MIN_STATION_FLAT_LENGTH)
+            exit_gap = max(exit_gap, min_station_flat_length())
         exit_target_y = trailing_y + flow * exit_gap
         entry_target_y = leading_y - flow * MIN_PORT_STATION_GAP
         for pid in exit_set:
@@ -1887,7 +1849,10 @@ def _position_ports_on_boundary(
         if free_axis == "y" and port is not None and not port.is_entry:
             anchor = _find_downstream_bundle_y(pid, section, graph)
         if anchor is None:
+            graph.downstream_anchored_exit_ids.discard(pid)
             anchor = _find_connected_internal_coord(pid, section, graph, free_axis)
+        else:
+            graph.downstream_anchored_exit_ids.add(pid)
         if free_axis == "y":
             default = section.bbox_y + section.bbox_h / 2
         else:
@@ -1900,12 +1865,7 @@ def _position_ports_on_boundary(
             port.x = station.x
             port.y = station.y
 
-    if free_axis == "y":
-        span_start = section.bbox_y
-        span_end = section.bbox_y + section.bbox_h
-    else:
-        span_start = section.bbox_x
-        span_end = section.bbox_x + section.bbox_w
+    span_start, span_end = section_bbox_span(section, free_axis)
 
     _spread_overlapping_ports(
         port_ids,
@@ -1945,15 +1905,21 @@ def _find_downstream_bundle_y(
     )
     src_ys: set[float] = set()
     for sid in internal_ids:
+        st = stations.get(sid)
+        if st is None or st.is_port:
+            continue
+        direct = False
         for edge in graph.edges_from(sid):
             if edge.target != exit_port_id:
                 continue
-            st = stations.get(sid)
-            if st and not st.is_port:
+            loop = margin_loop_at(graph, edge, exit_port_id)
+            if loop is not None:
+                src_ys.add(round(seat_position(graph, loop, stations)[1], 1))
+            elif not direct:
+                direct = True
                 src_ys.add(round(st.y, 1))
-                if len(src_ys) >= 2:
-                    return None
-                break
+            if len(src_ys) >= 2:
+                return None
 
     entry_ids: list[str] = []
     for edge in graph.edges_from(exit_port_id):
@@ -2020,17 +1986,27 @@ def _find_connected_internal_coord(
     Returns the average X or Y (determined by *axis*) of all connected
     internal stations, or None if no connections found.  Bypass V
     helpers (ids starting with ``__bypass_``) are skipped so the port
-    anchors to the visible trunk rather than an off-trunk routing aid.
+    anchors to the visible trunk rather than an off-trunk routing aid,
+    and so is an edge that reaches the port through a request loop not
+    yet seated as a station.
     """
     internal_ids = (
         set(section.station_ids) - set(section.entry_ports) - set(section.exit_ports)
     )
     vals: list[float] = []
     for edge in graph.edges_from(port_id):
-        if edge.target in internal_ids and not is_bypass_v(edge.target):
+        if (
+            edge.target in internal_ids
+            and not is_bypass_v(edge.target)
+            and margin_loop_at(graph, edge, port_id) is None
+        ):
             vals.append(getattr(graph.stations[edge.target], axis))
     for edge in graph.edges_to(port_id):
-        if edge.source in internal_ids and not is_bypass_v(edge.source):
+        if (
+            edge.source in internal_ids
+            and not is_bypass_v(edge.source)
+            and margin_loop_at(graph, edge, port_id) is None
+        ):
             vals.append(getattr(graph.stations[edge.source], axis))
     if vals:
         return sum(vals) / len(vals)

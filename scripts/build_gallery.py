@@ -31,6 +31,7 @@ sys.path.insert(0, str(project_root / "tests"))
 from layout_metrics import compute_metrics  # noqa: E402
 
 from nf_metro.api import prepare_graph, resolve_theme  # noqa: E402
+from nf_metro.edits import apply_hand_edits  # noqa: E402
 from nf_metro.render.svg import build_render_plan, emit_render_plan  # noqa: E402
 
 DEBUG_RENDERS = "--debug" in sys.argv
@@ -59,13 +60,24 @@ def _parse_changed_list(argv: list[str]) -> set[Path] | None:
 ONLY_CHANGED = _parse_changed_list(sys.argv)
 
 
+# Every map source an entry in gallery.yaml or a per-directory section renders.
+# render_unlisted_fixtures() renders whatever is left over.
+_claimed_sources: set[Path] = set()
+
+
 def _skip_render(mmd_path: Path) -> bool:
-    """True when an incremental build can reuse *mmd_path*'s pre-seeded base SVG."""
+    """True when an incremental build can reuse *mmd_path*'s pre-seeded base SVG.
+
+    Every section asks this of each map it owns, so the call also claims the
+    map for that section.
+    """
+    _claimed_sources.add(mmd_path.resolve())
     return ONLY_CHANGED is not None and mmd_path.resolve() not in ONLY_CHANGED
 
 
 EXAMPLES_DIR = project_root / "examples"
 NEXTFLOW_FIXTURES_DIR = project_root / "tests" / "fixtures" / "nextflow"
+SNAKEMAKE_FIXTURES_DIR = project_root / "tests" / "fixtures" / "snakemake"
 TEST_FIXTURES_DIR = project_root / "tests" / "fixtures"
 GUIDE_DIR = project_root / "examples" / "guide"
 # Markdown content lives in the repo-root docs/ dir (the Astro site in website/
@@ -161,6 +173,11 @@ _manifest: dict[str, str] = {}
 # and reported as per-render deltas in the render-diff page. Advisory only.
 _metrics: dict[str, dict[str, float | None]] = {}
 
+# Render parameters per SVG filename, written to RENDERS_DIR/sources.json so the
+# render-diff can replay a map the PR adds against the base code
+# (scripts/render_added_on_base.py).
+_sources: dict[str, dict[str, str | bool]] = {}
+
 _SVG_DIMS_RE = re.compile(r'<svg[^>]*\bwidth="([\d.]+)"[^>]*\bheight="([\d.]+)"')
 
 
@@ -214,7 +231,7 @@ def render_mmd(
     *,
     debug: bool = DEBUG_RENDERS,
     self_color_scheme: bool = True,
-    from_nextflow: bool = False,
+    input_format: str | None = None,
 ) -> str:
     """Parse, layout, and render a .mmd file to SVG; write it and return it.
 
@@ -231,23 +248,31 @@ def render_mmd(
     text = mmd_path.read_text()
     graph = prepare_graph(
         text,
-        from_nextflow=from_nextflow,
+        input_format=input_format,
         source_dir=str(mmd_path.resolve().parent),
     )
     graph.embed_manifest = False
-    theme = resolve_theme(None, graph)
+    theme = resolve_theme(graph)
     plan = build_render_plan(
         graph,
         theme,
         debug=debug,
         inactive_line_ids=graph.default_inactive_line_ids(),
     )
+    plan, _ = apply_hand_edits(plan, None, graph.hand_edits)
     svg_str = emit_render_plan(
         plan,
         self_color_scheme=self_color_scheme,
     )
     svg_path.write_text(svg_str)
     _record_metrics(graph, plan, svg_path.name, svg_str)
+    if mmd_path.resolve().is_relative_to(project_root):
+        _sources[svg_path.name] = {
+            "src": mmd_path.resolve().relative_to(project_root).as_posix(),
+            "debug": debug,
+            "self_color_scheme": self_color_scheme,
+            "input_format": input_format,
+        }
     return svg_str
 
 
@@ -429,25 +454,38 @@ def build_gallery() -> None:
         print(f"  {stem}: {status}")
 
 
+def _render_conversions(
+    sources: dict[str, Path], input_format: str, section: str
+) -> None:
+    """Render each DAG export in *sources* (output stem -> path) via conversion."""
+    for name, path in sources.items():
+        svg_path = RENDERS_DIR / f"{name}.svg"
+        if _skip_render(path):
+            _manifest[svg_path.name] = section
+            continue
+        try:
+            render_mmd(path, svg_path, input_format=input_format)
+            _manifest[svg_path.name] = section
+            print(f"  {name}: OK")
+        except Exception as e:
+            print(f"  {name}: FAIL - {e}")
+            _drop(name, str(e))
+
+
 def render_nextflow_examples() -> None:
     """Render Nextflow DAG fixtures and hand-tuned example to docs/assets/renders/."""
     RENDERS_DIR.mkdir(parents=True, exist_ok=True)
     section = "Nextflow Conversions"
     print("Nextflow examples:")
 
-    # Auto-converted renders from Nextflow DAG fixtures
-    for mmd_path in sorted(NEXTFLOW_FIXTURES_DIR.glob("*.mmd")):
-        svg_path = RENDERS_DIR / f"nf_{mmd_path.stem}.svg"
-        if _skip_render(mmd_path):
-            _manifest[svg_path.name] = section
-            continue
-        try:
-            render_mmd(mmd_path, svg_path, from_nextflow=True)
-            _manifest[svg_path.name] = section
-            print(f"  nf_{mmd_path.stem}: OK")
-        except Exception as e:
-            print(f"  nf_{mmd_path.stem}: FAIL - {e}")
-            _drop(f"nf_{mmd_path.stem}", str(e))
+    _render_conversions(
+        {
+            f"nf_{path.stem}": path
+            for path in sorted(NEXTFLOW_FIXTURES_DIR.glob("*.mmd"))
+        },
+        "nextflow",
+        section,
+    )
 
     for entry in _config["render_only"]["nextflow_conversions"]:
         src_path = EXAMPLES_DIR / f"{entry['id']}.mmd"
@@ -465,6 +503,28 @@ def render_nextflow_examples() -> None:
             except Exception as e:
                 print(f"  {entry['output']}: FAIL - {e}")
 
+    print()
+
+
+def render_snakemake_examples() -> None:
+    """Render Snakemake rule-graph fixtures to docs/assets/renders/.
+
+    Each workflow's ``--dag`` and mermaid-js exports convert to the same map as
+    its DOT ``--rulegraph`` (``tests/test_convert_snakemake.py``), so only the
+    rule graph is rendered.
+    """
+    RENDERS_DIR.mkdir(parents=True, exist_ok=True)
+    section = "Snakemake Conversions (experimental)"
+    print("Snakemake examples:")
+
+    _render_conversions(
+        {
+            f"smk_{path.name.removesuffix('.rulegraph.dot')}": path
+            for path in sorted(SNAKEMAKE_FIXTURES_DIR.glob("*.rulegraph.dot"))
+        },
+        "snakemake",
+        section,
+    )
     print()
 
 
@@ -523,6 +583,51 @@ def render_test_fixtures() -> None:
     print()
 
 
+def _unlisted_fixtures() -> list[Path]:
+    """Every map source under ``fixture_roots`` that no other section claimed."""
+    excluded = [project_root / d for d in _RENDER_ONLY["fixture_excludes"]]
+    return [
+        path
+        for root in _RENDER_ONLY["fixture_roots"]
+        for path in sorted((project_root / root).rglob("*.mmd"))
+        if path.resolve() not in _claimed_sources
+        and not any(path.is_relative_to(d) for d in excluded)
+    ]
+
+
+def render_unlisted_fixtures() -> None:
+    """Render every committed map that no gallery.yaml entry names.
+
+    A fixture added beside a fix reaches the render-diff by being committed,
+    with no registration step to forget. The SVG is named after the source path
+    so it cannot land on a registered map's name. A map that aborts gets no
+    entry and does not fail the build: reproducers of open defects live in
+    these directories, and one that starts rendering appears in the diff as new.
+
+    Runs after every other section so their claims are complete.
+    """
+    RENDERS_DIR.mkdir(parents=True, exist_ok=True)
+    section = "Unlisted Fixtures"
+    print("Unlisted fixtures:")
+    for mmd_path in _unlisted_fixtures():
+        name = "__".join(mmd_path.relative_to(project_root).with_suffix("").parts)
+        svg_path = RENDERS_DIR / f"{name}.svg"
+        if _skip_render(mmd_path):
+            if svg_path.exists():
+                _manifest[svg_path.name] = section
+            continue
+        svg_path.unlink(missing_ok=True)
+        _manifest.pop(svg_path.name, None)
+        try:
+            render_mmd(mmd_path, svg_path)
+        except Exception as e:
+            print(f"  {name}: ABORTS ({type(e).__name__}) - no render-diff entry")
+            continue
+        _manifest[svg_path.name] = section
+        print(f"  {name}: OK")
+    print()
+
+
 def write_manifest() -> None:
     """Write render manifest mapping SVG filenames to sections."""
     manifest_path = RENDERS_DIR / "manifest.json"
@@ -537,6 +642,13 @@ def write_metrics() -> None:
     print(f"Metrics written to {metrics_path} ({len(_metrics)} entries)")
 
 
+def write_sources() -> None:
+    """Write the per-render source and parameters used by the render-diff."""
+    sources_path = RENDERS_DIR / "sources.json"
+    sources_path.write_text(json.dumps(_sources, indent=2, sort_keys=True) + "\n")
+    print(f"Sources written to {sources_path} ({len(_sources)} entries)")
+
+
 if __name__ == "__main__":
     if ONLY_CHANGED is None:
         # Clean stale renders so removed gallery entries don't persist
@@ -549,11 +661,14 @@ if __name__ == "__main__":
         _seed_from_base()
     render_guide_examples()
     render_nextflow_examples()
+    render_snakemake_examples()
     build_pipelines_page()
     render_test_fixtures()
     build_gallery()
+    render_unlisted_fixtures()
     build_gallery_manifest()
     build_pipelines_manifest()
     write_manifest()
     write_metrics()
+    write_sources()
     sys.exit(report_dropped())

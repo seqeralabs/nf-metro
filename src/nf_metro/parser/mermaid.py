@@ -109,6 +109,16 @@ def _line_hint(line: int | None) -> str:
 
 def _check_unsupported_input(text: str) -> None:
     """Detect common unsupported input formats and raise helpful errors."""
+    from nf_metro.convert import detect_input_format
+
+    if detect_input_format(text) == "snakemake":
+        raise ValueError(
+            "This looks like raw Snakemake --rulegraph or --dag output. Use "
+            "'nf-metro convert' to convert it to nf-metro format first, or "
+            "pass '--from snakemake' (experimental) to 'nf-metro render'.\n\n"
+            "See: https://seqeralabs.github.io/nf-metro/latest/snakemake/"
+        )
+
     lines = text.strip().split("\n")
     has_flowchart = any(line.strip().startswith("flowchart ") for line in lines)
     has_metro_directives = any(line.strip().startswith("%%metro") for line in lines)
@@ -118,7 +128,7 @@ def _check_unsupported_input(text: str) -> None:
             "This looks like raw Nextflow DAG output (flowchart syntax "
             "without %%metro directives). Use 'nf-metro convert' to "
             "convert it to nf-metro format first, or pass "
-            "'--from-nextflow' to 'nf-metro render'.\n\n"
+            "'--from nextflow' to 'nf-metro render'.\n\n"
             "See: https://seqeralabs.github.io/nf-metro/latest/nextflow/"
         )
 
@@ -195,7 +205,7 @@ def _validate_edge_annotations(graph: MetroGraph) -> None:
             "Fix by adding line annotations, e.g.:\n"
             "  fastp -->|qc| falco\n\n"
             "Lines must also be declared with %%metro line: directives, e.g.:\n"
-            "  %%metro line: qc | Quality Control | #4CAF50"
+            "  %%metro line: qc | Quality Control"
         )
 
     if undeclared_lines:
@@ -208,8 +218,7 @@ def _validate_edge_annotations(graph: MetroGraph) -> None:
             + "\n\n"
             "Declare each line with a %%metro line: directive, e.g.:\n"
             + "\n".join(
-                f"  %%metro line: {lid} | {lid} | #hexcolor"
-                for lid in sorted(undeclared_lines)
+                f"  %%metro line: {lid} | {lid}" for lid in sorted(undeclared_lines)
             )
         )
 

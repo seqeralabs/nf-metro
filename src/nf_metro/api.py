@@ -15,14 +15,26 @@ string.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 
+if TYPE_CHECKING:
+    from nf_metro.convert import InputFormat
+    from nf_metro.edits import ApplyReport, Edit
+
+from nf_metro.edits import apply_hand_edits
 from nf_metro.errors import EmptyGraphError, UnknownInactiveLineError
 from nf_metro.layout import PhaseInvariantError, compute_layout
-from nf_metro.options import LAYOUT_OPTIONS, is_line_order
+from nf_metro.layout.title_band import resolve_title_band_bottom
+from nf_metro.options import (
+    INVALID,
+    LAYOUT_OPTIONS,
+    coerce,
+    is_line_order,
+    validate_layout_options,
+)
 from nf_metro.parser import parse_metro_mermaid
 from nf_metro.parser.commitments import (
     CommitmentConflictError,
@@ -32,7 +44,7 @@ from nf_metro.parser.directives import apply_legend_directive
 from nf_metro.parser.model import LineSpread, MetroGraph, PermissiveGuardWarning
 from nf_metro.render.font_embed import apply_font_portability
 from nf_metro.render.html import emit_render_plan_html
-from nf_metro.render.legend import logo_certainly_shows, logo_is_resolvable
+from nf_metro.render.legend import logo_is_resolvable
 from nf_metro.render.ns import class_prefix_context
 from nf_metro.render.plan import RenderPlan
 from nf_metro.render.style import Theme
@@ -42,16 +54,15 @@ from nf_metro.text_metrics import (
     metrics_face_context,
     metrics_face_for_portability,
 )
-from nf_metro.themes import resolve_theme
+from nf_metro.themes import ResolvedTheme, bound_stack, resolve_theme
+from nf_metro.themes.stack import THEMEABLE_LAYOUT_OPTIONS
 
 
 @dataclass
 class RenderConfig:
     """Render-side options that control SVG/HTML output format and appearance.
 
-    Pass as ``config=RenderConfig(...)`` to :func:`render_string` instead of
-    the individual keyword arguments.  When *config* is supplied to
-    ``render_string``, the matching flat keyword arguments are ignored.
+    Pass as ``config=RenderConfig(...)`` to :func:`render_string`.
     """
 
     output_format: Literal["svg", "html"] = "svg"
@@ -75,6 +86,9 @@ class RenderConfig:
     # set) replaces that default outright, so ``frozenset()`` forces every line
     # active regardless of the directive.
     inactive_line_ids: frozenset[str] | None = None
+    # Hand edits (nf_metro.edits) override the finished plan, after routing.
+    # ``None`` applies the map's own %%metro edits: line; ``()`` applies none.
+    edits: tuple[Edit, ...] | None = None
 
     @property
     def font_portability(self) -> Literal["embed", "paths"] | None:
@@ -101,10 +115,24 @@ def apply_layout_overrides(graph: MetroGraph, opts: Mapping[str, object]) -> Non
         if opt.parse_time:
             continue
         value = opts.get(opt.name)
+        if opt.parse is not None and isinstance(value, str):
+            value, expected = coerce(opt, value)
+            if value is INVALID:
+                raise ValueError(f"{opt.name}: expected {expected}")
         if value is not None:
             setattr(graph, opt.target_attr, value)
             if opt.name == "line_order" and is_line_order(value):
                 graph.layout_provenance.record_caller_line_order(value)
+
+
+def apply_theme_layout(graph: MetroGraph, resolved: ResolvedTheme) -> None:
+    """Write the theme's layout options the map's directives left unset.
+
+    Explicit caller options are applied afterwards and win over both.
+    """
+    for name, value in resolved.layout.items():
+        if name not in graph.directive_options:
+            setattr(graph, THEMEABLE_LAYOUT_OPTIONS[name].target_attr, value)
 
 
 @dataclass(frozen=True)
@@ -113,6 +141,7 @@ class RenderResult:
 
     content: str
     plan: RenderPlan
+    edit_report: ApplyReport | None = None
 
 
 def _emit_svg_plan(graph: MetroGraph, plan: RenderPlan, cfg: RenderConfig) -> str:
@@ -147,6 +176,7 @@ def render_graph_result(
             metrics_face=cfg.metrics_face,
             inactive_line_ids=effective_inactive,
         )
+        plan, report = apply_hand_edits(plan, cfg.edits, graph.hand_edits)
         content = emit_render_plan_html(
             plan,
             animate=graph.animate,
@@ -156,7 +186,7 @@ def render_graph_result(
             self_color_scheme=cfg.self_color_scheme,
             baked_mode=cfg.baked_mode,
         )
-        return RenderResult(content, plan)
+        return RenderResult(content, plan, report)
 
     plan = build_render_plan(
         graph,
@@ -167,7 +197,8 @@ def render_graph_result(
         metrics_face=cfg.metrics_face,
         inactive_line_ids=effective_inactive,
     )
-    return RenderResult(_emit_svg_plan(graph, plan, cfg), plan)
+    plan, report = apply_hand_edits(plan, cfg.edits, graph.hand_edits)
+    return RenderResult(_emit_svg_plan(graph, plan, cfg), plan, report)
 
 
 def render_graph(graph: MetroGraph, theme_obj: Theme, cfg: RenderConfig) -> str:
@@ -184,13 +215,16 @@ def _resolve_commitment_options(
     layout_options: Mapping[str, object] | None,
     layout_commitments: LayoutCommitmentOverlay | None,
 ) -> dict[str, object]:
-    """Merge *layout_options* with a caller's committed values, if any.
+    """Validate *layout_options* and merge a caller's committed values, if any.
 
+    Each supplied option must fall within its registry entry's declared range;
+    a directive or CLI flag is held to the same range when its text is parsed.
     A committed value must agree with an explicitly supplied option of the
     same name; a caller and its layout options disagreeing is a programming
     error in the caller, not a user-facing one.
     """
     opts = dict(layout_options or {})
+    validate_layout_options(opts)
     if layout_commitments is not None:
         for name, committed in (
             ("fold_threshold", layout_commitments.caller.fold_threshold),
@@ -210,7 +244,7 @@ def _resolve_commitment_options(
 def _parse_source(
     text: str,
     *,
-    from_nextflow: bool = False,
+    input_format: InputFormat | None = None,
     title: str | None = None,
     line_spread: str | None = None,
     layout_options: Mapping[str, object] | None = None,
@@ -221,7 +255,7 @@ def _parse_source(
     Runs the grammar, directives, and pre-layout inference, applying the
     parse-time half of the option cascade (``fold_threshold``,
     ``auto_process``, ``process_scope``, ``line_order`` provenance,
-    ``line_spread``) and the ``--from-nextflow`` conversion, but never
+    ``line_spread``) and the *input_format* conversion (``--from``), but never
     :func:`~nf_metro.layout.compute_layout`.
 
     Hand the result to :func:`prepare_graph` to finish the job (there, as
@@ -229,10 +263,10 @@ def _parse_source(
     """
     opts = _resolve_commitment_options(layout_options, layout_commitments)
 
-    if from_nextflow:
-        from nf_metro.convert import convert_nextflow_dag
+    if input_format is not None:
+        from nf_metro.convert import convert_dag
 
-        text = convert_nextflow_dag(text, title=title or "")
+        text = convert_dag(text, input_format, title=title or "")
 
     fold = opts.get("fold_threshold")
     auto_process = opts.get("auto_process")
@@ -256,7 +290,7 @@ def _parse_source(
 def _prepare_graph_state(
     text: str | MetroGraph,
     *,
-    from_nextflow: bool = False,
+    input_format: InputFormat | None = None,
     title: str | None = None,
     line_spread: str | None = None,
     logo: str | None = None,
@@ -266,6 +300,7 @@ def _prepare_graph_state(
     bare: bool = False,
     output_format: Literal["svg", "html"] = "svg",
     layout_commitments: LayoutCommitmentOverlay | None = None,
+    theme: str | None = None,
 ) -> MetroGraph:
     """Run the production preparation cascade up to the layout boundary.
 
@@ -284,7 +319,7 @@ def _prepare_graph_state(
     else:
         graph = _parse_source(
             text,
-            from_nextflow=from_nextflow,
+            input_format=input_format,
             title=title,
             line_spread=line_spread,
             layout_options=layout_options,
@@ -297,11 +332,13 @@ def _prepare_graph_state(
             "recognised"
         )
 
+    if source_dir:
+        graph.source_dir = source_dir
+    apply_theme_layout(graph, bound_stack(graph, theme))
     apply_layout_overrides(graph, opts)
 
     if source_dir:
-        graph.source_dir = source_dir
-        for attr in ("logo_path", "logo_path_light", "logo_path_dark"):
+        for attr in MetroGraph.LOGO_PATH_FIELDS:
             raw: str = getattr(graph, attr)
             if not raw:
                 continue
@@ -322,7 +359,7 @@ def _prepare_graph_state(
     if title is not None:
         graph.title = title
 
-    for attr in ("logo_path", "logo_path_light", "logo_path_dark"):
+    for attr in MetroGraph.LOGO_PATH_FIELDS:
         raw = getattr(graph, attr)
         if raw and not logo_is_resolvable(raw):
             # `logo=` (the CLI's --logo) is applied after the source-directory
@@ -334,9 +371,11 @@ def _prepare_graph_state(
             origin = "logo=" if from_parameter else "%%metro logo:"
             raise ValueError(f"{origin} path {raw!r} not found")
 
-    logo_in_legend = logo_certainly_shows(graph) and graph.legend_position != "none"
-    graph.reserve_title_band = output_format == "html" or (
-        not bare and not logo_in_legend
+    html = output_format == "html"
+    graph.title_band_bottom = resolve_title_band_bottom(
+        graph,
+        draws_chrome=html or not bare,
+        legend_drawn=not html and graph.legend_placement.position != "none",
     )
     return graph
 
@@ -344,7 +383,7 @@ def _prepare_graph_state(
 def prepare_graph(
     text: str | MetroGraph,
     *,
-    from_nextflow: bool = False,
+    input_format: InputFormat | None = None,
     title: str | None = None,
     line_spread: str | None = None,
     logo: str | None = None,
@@ -354,12 +393,13 @@ def prepare_graph(
     bare: bool = False,
     output_format: Literal["svg", "html"] = "svg",
     metrics_face: MetricsFace = MetricsFace.FALLBACK,
+    theme: str | None = None,
 ) -> MetroGraph:
     """Parse *text*, apply option overrides, and compute the layout in place.
 
     *text* is the map's text, or an already-parsed graph, for a caller that
     needs the same source laid out more than once (e.g. an SVG and an HTML
-    output of one map) without re-reading or re-parsing it: ``from_nextflow``,
+    output of one map) without re-reading or re-parsing it: ``input_format``,
     ``line_spread``, and the parse-time layout options have already been
     consumed by that parse and are ignored here, and ``layout_commitments``
     is rejected outright (it can only apply during parsing). Layout settles
@@ -368,11 +408,16 @@ def prepare_graph(
 
     ``bare`` and ``output_format`` mirror the eventual render call (the CLI's
     ``--bare``/``--format`` flags): used here only to resolve
-    ``graph.reserve_title_band`` before layout runs, so the title-band
-    clearance in ``layout/phases/canvas.py`` doesn't reserve space for a
-    header the render won't actually draw. HTML output always draws its own
-    title/logo band regardless of ``bare``/``%%metro legend:`` (its embedded
-    SVG forces the legend off and ignores ``bare``), so it always reserves.
+    ``graph.title_band_bottom`` before layout runs, so the title-band
+    clearance in ``layout/title_band.py`` reserves exactly the canvas-top
+    title and standalone logo the render will draw. HTML output always draws
+    that band regardless of ``bare``, and its embedded SVG forces the legend
+    off, so a configured logo is always standalone there.
+
+    ``theme`` is the render's theme stack when the caller picks one (the CLI's
+    ``--theme``); without it the map's ``%%metro theme:`` applies. Layout
+    options the stack sets fill those the map's directives leave unset, and
+    ``layout_options`` override both.
 
     Returns the settled graph.
 
@@ -386,6 +431,9 @@ def prepare_graph(
     not through a dedicated type); catch ``ValueError`` separately to cover
     that case too.
 
+    - A *layout_options* value of the wrong type or outside the range its
+      :data:`~nf_metro.options.LAYOUT_OPTIONS` entry declares (for example a
+      ``track_gap`` above 3): :class:`ValueError`.
     - A source that parses to no stations at all (an empty file, or one whose
       ``graph`` block holds nothing the grammar recognises):
       :class:`~nf_metro.errors.EmptyGraphError` (also a :class:`ValueError`).
@@ -420,7 +468,7 @@ def prepare_graph(
     """
     graph = _prepare_graph_state(
         text,
-        from_nextflow=from_nextflow,
+        input_format=input_format,
         title=title,
         line_spread=line_spread,
         logo=logo,
@@ -429,6 +477,7 @@ def prepare_graph(
         source_dir=source_dir,
         bare=bare,
         output_format=output_format,
+        theme=theme,
     )
 
     with metrics_face_context(metrics_face):
@@ -453,25 +502,13 @@ def render_string(
     config: RenderConfig | None = None,
     theme: str | None = None,
     mode: str | None = None,
-    output_format: Literal["svg", "html"] = "svg",
-    from_nextflow: bool = False,
+    input_format: InputFormat | None = None,
     title: str | None = None,
     line_spread: str | None = None,
     logo: str | None = None,
     legend: str | None = None,
     layout_options: Mapping[str, object] | None = None,
     source_dir: str = "",
-    debug: bool = False,
-    responsive: bool = False,
-    embed_font: bool = False,
-    text_to_paths: bool = False,
-    svg_class_prefix: str = "",
-    inject_dark_mode_css: bool = True,
-    chrome_css: bool = True,
-    self_color_scheme: bool = True,
-    bare: bool = False,
-    embed_basename: str = "metro_map.html",
-    inactive_line_ids: frozenset[str] | None = None,
 ) -> str:
     """Render *text* to an SVG (default) or interactive HTML string.
 
@@ -484,19 +521,13 @@ def render_string(
     its ``%%metro logo:`` paths resolve; a caller rendering file text must pass
     it or those paths only resolve when the process cwd happens to match.
 
-    *config* groups all render-side options into a :class:`RenderConfig` bundle.
-    When supplied, the individual render-side keyword arguments (``output_format``,
-    ``debug``, ``responsive``, ``embed_font``, ``text_to_paths``,
-    ``svg_class_prefix``, ``inject_dark_mode_css``, ``chrome_css``,
-    ``self_color_scheme``, ``bare``, ``embed_basename``, ``inactive_line_ids``)
-    are ignored in favour of *config*, and passing any of them with a non-default
-    value alongside *config* warns. Pass one or the other, not both.
-
-    *self_color_scheme* — when ``True`` (default) the root ``<svg>`` element
-    declares ``color-scheme: light dark`` so ``light-dark()`` custom properties
-    resolve against the viewer's OS preference. Set ``False`` when inlining the
-    SVG into a host page that owns the color-scheme (matches ``--no-self-color-scheme``
-    on the CLI).
+    *config* is a :class:`RenderConfig` carrying every render-side option
+    (output format, ``debug``, ``responsive``, ``embed_font``, and so on). Its
+    ``self_color_scheme`` (default ``True``) makes the root ``<svg>`` declare
+    ``color-scheme: light dark`` so ``light-dark()`` custom properties resolve
+    against the viewer's OS preference; set it ``False`` when inlining the SVG
+    into a host page that owns the color-scheme (the CLI's
+    ``--no-self-color-scheme``).
 
     Raises everything :func:`prepare_graph` documents, plus three render-only
     cases from the draw step (:func:`render_graph`):
@@ -513,9 +544,8 @@ def render_string(
       :class:`~nf_metro.layout.routing.convergences.ConvergenceInvariantError`,
       :class:`~nf_metro.render.section_header.SectionHeaderClashError`,
       :class:`~nf_metro.render.section_header.SectionHeaderOverflowError`,
-      :class:`~nf_metro.render.section_header.SectionHeaderBandError`,
-      :class:`~nf_metro.render.bridges.BridgeInvariantError`, or
-      :class:`~nf_metro.layout.routing.offsets.OffsetAnchorError`. These are
+      :class:`~nf_metro.render.section_header.SectionHeaderBandError`, or
+      :class:`~nf_metro.render.bridges.BridgeInvariantError`. These are
       deliberately **not** part of the :class:`~nf_metro.NfMetroError`
       hierarchy: they signal a defect in nf-metro's own drawing of an
       otherwise-valid graph, not a problem with the caller's input, so they
@@ -530,38 +560,10 @@ def render_string(
       settlement's reasoning and its code have come apart, which leaves no
       geometry worth a best-effort draw.
     """
-    flat = RenderConfig(
-        output_format=output_format,
-        debug=debug,
-        responsive=responsive,
-        embed_font=embed_font,
-        text_to_paths=text_to_paths,
-        svg_class_prefix=svg_class_prefix,
-        inject_dark_mode_css=inject_dark_mode_css,
-        chrome_css=chrome_css,
-        self_color_scheme=self_color_scheme,
-        baked_mode=(mode or "").strip() or None,
-        bare=bare,
-        embed_basename=embed_basename,
-        inactive_line_ids=inactive_line_ids,
-    )
-    if config is not None:
-        defaults = RenderConfig()
-        shadowed = sorted(
-            name
-            for name, value in vars(flat).items()
-            if value != getattr(defaults, name)
-        )
-        if shadowed:
-            warnings.warn(
-                f"render_string: config= supersedes the flat render kwargs; "
-                f"ignoring {shadowed}",
-                stacklevel=2,
-            )
-    effective_cfg = config or flat
+    effective_cfg = config or RenderConfig(baked_mode=(mode or "").strip() or None)
     graph = prepare_graph(
         text,
-        from_nextflow=from_nextflow,
+        input_format=input_format,
         title=title,
         line_spread=line_spread,
         logo=logo,
@@ -571,8 +573,101 @@ def render_string(
         bare=effective_cfg.bare,
         output_format=effective_cfg.output_format,
         metrics_face=effective_cfg.metrics_face,
+        theme=theme,
     )
-    if config is None and flat.baked_mode is None:
-        flat.baked_mode = graph.mode.strip() or None
-    theme_obj = resolve_theme(theme, graph, mode=mode)
+    if config is None and effective_cfg.baked_mode is None:
+        effective_cfg.baked_mode = graph.mode.strip() or None
+    theme_obj = resolve_theme(graph, mode=mode)
     return render_graph(graph, theme_obj, effective_cfg)
+
+
+def editable_engine_plan(
+    graph: MetroGraph, theme_obj: Theme, *, debug: bool = False
+) -> RenderPlan:
+    """Return the engine's unedited plan as the playground draws it.
+
+    It is measured with the embedded font the playground ships, and it does
+    not depend on any edit, so a caller can keep it across edits to one map.
+    """
+    return build_render_plan(
+        graph,
+        theme_obj,
+        debug=debug,
+        metrics_face=metrics_face_for_portability("embed"),
+        inactive_line_ids=graph.resolve_inactive_line_ids(None),
+    )
+
+
+def render_editable(
+    engine_plan: RenderPlan,
+    edits: Sequence[Mapping[str, Any]] = (),
+    gestures: Sequence[Mapping[str, Any]] = (),
+    *,
+    include_baseline: bool = True,
+    rebase: bool = True,
+    anchor: Sequence[Mapping[str, Any]] | None = None,
+    engine_svg: bool = False,
+) -> dict[str, Any]:
+    """Render an engine plan with hand edits for the playground's editor.
+
+    *edits* is the current changeset as JSON edits and *gestures* new editor
+    gestures (edits naming only a target and ``after``) to fold into it, in
+    order.  *rebase* carries the changeset onto *engine_plan* first; a caller
+    whose changeset came back from this same plan can skip it.  *anchor*, when
+    given, is the changeset as the user last edited it, carried instead of
+    *edits*, so carrying is never chained through other layouts.  Returns
+    JSON-ready data: the SVG, the canonical changeset, the edited geometry,
+    the engine's geometry (``baseline``, when asked for), which edits were
+    skipped or found drifted, which geometry rules the result breaks, and why
+    any gesture was refused.  *engine_svg* also returns the engine's own
+    drawing (``engine_svg``), so the editor can show it without the edits.
+    """
+    from nf_metro.edits import (
+        EditsFormatError,
+        apply_edits,
+        edit_to_json,
+        edits_from_json_list,
+        fold_edit,
+        rebase_edits,
+        snapshot_geometry,
+    )
+
+    changeset = edits_from_json_list(edits)
+    drifted: tuple[Any, ...] = ()
+    if rebase:
+        source = changeset if anchor is None else edits_from_json_list(anchor)
+        changeset, drifted = rebase_edits(engine_plan, source)
+    gesture_errors: list[str] = []
+    for gesture in gestures:
+        try:
+            changeset = fold_edit(engine_plan, changeset, gesture)
+        except EditsFormatError as e:
+            gesture_errors.append(str(e))
+    plan, report = apply_edits(engine_plan, changeset)
+
+    def drawn(p: RenderPlan) -> str:
+        svg = emit_render_plan(
+            p, animate=p.graph.animate, responsive=True, self_color_scheme=False
+        )
+        return apply_font_portability(svg, "embed")
+
+    svg = drawn(plan)
+    geometry = snapshot_geometry(plan)
+    payload: dict[str, Any] = {
+        "svg": svg,
+        "edits": [edit_to_json(e) for e in changeset],
+        "geometry": geometry,
+        "skipped": [
+            {"edit": edit_to_json(s.edit), "reason": s.reason} for s in report.skipped
+        ],
+        "drifted": [edit_to_json(e) for e in (*drifted, *report.drifted)],
+        "rule_warnings": list(report.warnings),
+        "gesture_errors": gesture_errors,
+    }
+    if engine_svg:
+        payload["engine_svg"] = svg if plan is engine_plan else drawn(engine_plan)
+    if include_baseline:
+        payload["baseline"] = (
+            geometry if plan is engine_plan else snapshot_geometry(engine_plan)
+        )
+    return payload

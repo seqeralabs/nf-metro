@@ -286,7 +286,6 @@ def test_topology_and_trace_preserve_every_authored_edge() -> None:
     )
     query = build_route_topology_query(graph)
     assert query is not None
-    assert query.authored_edge(internal.id) is internal
     assert query.resolved_paths(internal.id) == (
         (ResolvedEdge("fastqc", "trim", "wgs"),),
     )
@@ -444,7 +443,9 @@ graph LR
     assert any(is_converge_junction(edge.target) for edge in internal_path)
 
 
-def test_repeated_bypasses_record_every_parallel_resolved_path() -> None:
+def test_repeated_bypasses_record_one_chained_path_per_skipping_edge() -> None:
+    """A connector skipping several columns resolves as one path that steps
+    through one helper per skipped column, in column order."""
     graph = _parse(
         """\
 %%metro line: red | Red | #f00
@@ -472,16 +473,16 @@ graph LR
     connector_id = topology.connectors[0].id
     paths = _resolved_paths_by_id(graph)[connector_id]
 
-    assert len(paths) == 3
-    assert {path[0].target for path in paths} == {
-        "__bypass_a_p_1",
-        "__bypass_b_p_2",
-        "__bypass_q_p_3",
-    }
-    for path in paths:
-        assert path[0].source == "p"
-        assert path[-1].target == "z"
-        assert all(left.target == right.source for left, right in zip(path, path[1:]))
+    assert len(paths) == 1
+    (path,) = paths
+    assert path[0].source == "p"
+    assert path[-1].target == "z"
+    assert all(left.target == right.source for left, right in zip(path, path[1:]))
+    assert [edge.target for edge in path if is_bypass_v(edge.target)] == [
+        "__bypass_a__p",
+        "__bypass_b__p",
+        "__bypass_q__p",
+    ]
 
 
 def test_route_topology_query_reverse_maps_duplicate_connectors_in_order() -> None:
@@ -539,9 +540,6 @@ def test_route_topology_query_resolves_ordered_fans_merges_and_ports() -> None:
     assert tuple(view.group for view in query.convergences) == topology.convergences
     for view in query.divergences:
         assert query.divergence_for_junction(view.junction_id) is view
-        assert query.connector_ids_for_junction(view.junction_id) == (
-            view.group.connector_ids
-        )
         assert query.connector_ids_for_port(view.exit_port_id) == (
             query.endpoint_group_for_port(view.exit_port_id).connector_ids
         )
@@ -556,17 +554,15 @@ def test_route_topology_query_resolves_ordered_fans_merges_and_ports() -> None:
             )
             == view.group.entry_group_ids
         )
+    divergences_by_id = {view.group.id: view for view in query.divergences}
     for view in query.convergences:
         assert query.convergence_for_junction(view.junction_id) is view
-        assert query.connector_ids_for_junction(view.junction_id) == (
-            view.group.connector_ids
-        )
         assert (
             query.endpoint_group_for_port(view.entry_port_id).id
             == view.group.entry_group_id
         )
         assert view.source_junction_ids == tuple(
-            query.divergence_by_id(divergence_id).junction_id
+            divergences_by_id[divergence_id].junction_id
             for divergence_id in view.group.divergence_ids
         )
 
@@ -1097,7 +1093,7 @@ def test_corpus_topology_shapes_match_byte_identical_resolved_graphs() -> None:
         )
 
     assert digest.hexdigest() == (
-        "c508268526537691bc46f2ff2e7644deb0d5c01314c652af0c3b90a82e16af50"
+        "6920eb4b51ffbfbfe2340aee077c6f718ed755520f837ea74d857a16852221a4"
     )
     assert saw_bypass_path
 

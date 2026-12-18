@@ -68,12 +68,11 @@ def test_continuation_stays_on_its_fanned_predecessors_track(graph):
 
 
 def test_shared_row_trunk_lane_is_preserved(graph):
-    # Packed-column row-mates share one inter-section trunk lane. The single
-    # exception is a port that center_ports seats on its own fan's vertical
-    # midpoint (_entry_fan_centre_ports): its fan geometry outranks the shared
-    # lane. Such a port is excluded from the lane set; every other port must
-    # coincide on the one shared lane.
-    centred = set(_entry_fan_centre_ports(graph))
+    # Packed-column row-mates share one inter-section trunk lane. A port that
+    # center_ports seats on its own fan's vertical midpoint
+    # (_entry_fan_centre_ports) answers to its fan instead, so it is left out
+    # of the lane set; every other port must coincide on the one shared lane.
+    centred = _entry_fan_centre_ports(graph)
     lanes = set()
     for sid in ("orf_calling", "psite_id", "te", "reporting"):
         section = graph.sections[sid]
@@ -85,16 +84,18 @@ def test_shared_row_trunk_lane_is_preserved(graph):
             if port and st and port.side in (PortSide.LEFT, PortSide.RIGHT):
                 lanes.add(round(st.y, 1))
     assert len(lanes) == 1, lanes
-    orf_entry = "orf_calling__entry_left_7"
+    orf_entry = "orf_calling__entry_left"
     assert orf_entry in centred
-    assert round(graph.stations[orf_entry].y, 1) not in lanes
+    fan_ys = [graph.stations[t].y for t in centred[orf_entry]]
+    midpoint = (max(fan_ys) + min(fan_ys)) / 2.0
+    assert abs(graph.stations[orf_entry].y - midpoint) < _TOL
 
 
 def test_feeder_sharing_its_entry_port_lane_keeps_its_own_track(
     variantbenchmarking_graph,
 ):
     graph = variantbenchmarking_graph
-    entry = graph.stations["preprocess__entry_left_6"]
+    entry = graph.stations["preprocess__entry_left"]
     subsample = graph.stations["subsample"]
     liftover = graph.stations["liftover"]
     # subsample sits on its entry port's lane, between that port and liftover:

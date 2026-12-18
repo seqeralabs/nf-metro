@@ -79,8 +79,8 @@ def test_exit_aligns_to_relocated_target_entry() -> None:
     RIGHT entry's settled Y so the run is straight.
     """
     graph, _routes, _offsets = _route_fixture()
-    exit_port = graph.stations.get("middle__exit_left_1")
-    entry_port = graph.stations.get("report__entry_right_3")
+    exit_port = graph.stations.get("middle__exit_left")
+    entry_port = graph.stations.get("report__entry_right")
     assert exit_port is not None and entry_port is not None
     assert graph.sections["report"].grid_row > graph.sections["middle"].grid_row, (
         "report did not relocate to a lower row"
@@ -110,12 +110,12 @@ def test_motivating_epitopeprediction_is_clean() -> None:
     def order(port: str) -> list[str]:
         return sorted(lines, key=lambda lid: offsets[(port, lid)])
 
-    assert order("binding_prediction__exit_left_1") == order(
-        "reporting__entry_right_3"
-    ), "exit and entry ports must stack the bundle in the same order"
+    assert order("binding_prediction__exit_left") == order("reporting__entry_right"), (
+        "exit and entry ports must stack the bundle in the same order"
+    )
 
-    exit_port = graph.stations["binding_prediction__exit_left_1"]
-    entry_port = graph.stations["reporting__entry_right_3"]
+    exit_port = graph.stations["binding_prediction__exit_left"]
+    entry_port = graph.stations["reporting__entry_right"]
     assert abs(entry_port.y - exit_port.y) < 1.0, (
         f"exit y={exit_port.y:.1f} != entry y={entry_port.y:.1f}: the "
         f"binding_prediction -> reporting run is not straight"

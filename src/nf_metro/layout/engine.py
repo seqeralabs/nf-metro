@@ -22,277 +22,166 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from nf_metro.layout.constants import (
-    CURVE_RADIUS,
     DESCENDER_CLEARANCE,
     EDGE_TO_BUNDLE_CLEARANCE,
-    FONT_HEIGHT,
     ICON_STACK_LABEL_CLEARANCE,
-    INTER_ROW_EDGE_CLEARANCE,
-    LABEL_OFFSET,
     LABEL_OVERLAP_TOL,
     MIN_Y_SPACING_FLOOR,
-    SAME_COORD_TOLERANCE,
     SECTION_X_GAP,
-    SECTION_X_PADDING,
     SECTION_Y_GAP,
-    SECTION_Y_PADDING,
     X_OFFSET,
     X_SPACING,
     Y_OFFSET,
     Y_SPACING,
     graph_offset_step,
 )
-from nf_metro.layout.geometry import lanes_run_along_x, perpendicular_port_sides
+from nf_metro.layout.geometry import lanes_run_along_x
+from nf_metro.layout.pass_metrics import (
+    LayoutMetrics,
+    active_curve_radius,
+    active_metrics,
+    inter_row_edge_clearance,
+    label_height_approx,
+)
+from nf_metro.layout.phase_state import CANONICAL_STAGE_ORDER, call_guard
 
 if TYPE_CHECKING:
     from nf_metro.render.style import Theme
+from nf_metro.layout.bypass_requests import seat_margin_helpers
 from nf_metro.layout.layers import assign_layers
 from nf_metro.layout.ordering import assign_tracks
-from nf_metro.layout.phases._common import (  # noqa: F401
-    _bbox_cols_overlap,
-    _build_section_subgraph,
-    _canvas_width,
-    _classify_multi_station_ys,
-    _classify_section_station_ys,
-    _expand_bbox_for_y,
-    _fan_offsets,
-    _grid_group_section_ids,
+from nf_metro.layout.phases._common import (
     _grid_rows_top_to_bottom,
-    _max_stations_per_layer,
-    _route_crosses_section_boundary,
-    _row_contiguous_column_groups,
     _scoped_sections,
-    _section_bundle_lines,
-    _section_trunk_y,
     _snapshot_placement_refs,
-    _station_marker_bbox,
     continuation_track_predecessors,
-    first_vertical_leg_x,
-    is_loop_side_branch_station,
+    row_slot_spacing,
 )
-from nf_metro.layout.phases.balancing import (  # noqa: F401
-    _balance_direct_external_feeder_ys,
-    _balance_section_content_around_trunk,
-    _compact_below_trunk_band,
+from nf_metro.layout.phases.balancing import (
     _fan_free_content_upward,
     _fan_source_inputs_upward,
     _recenter_loop_side_stations,
-    _shift_and_propagate_loop_stations,
-    _shift_linear_consumer_chain,
     _shift_sparse_loop_stations_to_clear_bundle,
     _snap_inter_section_port_pairs,
 )
-from nf_metro.layout.phases.bbox import (  # noqa: F401
-    _aggregate_bypass_spans,
+from nf_metro.layout.phases.bbox import (
     _fit_bboxes_to_content_top,
     _level_column_anchor_edges,
-    _lift_would_cause_uturn,
-    _loop_corner_x,
-    _min_section_bbox_top,
-    _predicted_bypass_bottom_in_row,
     _reserve_perp_port_edge_inset,
     _reserve_row_gap_for_top_padding,
-    _section_fit_top,
     _shrink_and_tighten_rows,
-    _shrink_bboxes_to_content_bottom,
     _snapshot_struct_heights_below_top,
-    _tighten_lower_rows_after_shrink,
     _top_align_side_entered_vertical_to_feeder,
-    grow_section_bands_to_content,
     push_lower_rows_after_bbox_grow,
-    refit_empty_section_tops_to_content,
     refit_tops_after_entry_resnap,
 )
-from nf_metro.layout.phases.canvas import (  # noqa: F401
+from nf_metro.layout.phases.canvas import (
     _renumber_sections_by_route,
     _shift_graph_into_canvas,
-    translate_graph,
 )
-from nf_metro.layout.phases.fan_bundles import (  # noqa: F401
+from nf_metro.layout.phases.fan_bundles import (
     _align_symfan_section_to_row_feeder,
     _apply_half_grid_2branch_symfan,
     _apply_half_grid_symmetric_diamonds,
-    _carry_full_bundle_continuations,
+    _carry_continuation_tracks,
     _carry_symmetric_branch_continuations,
     _center_lr_entry_ports_on_fork,
     _center_lr_exit_ports_on_join,
-    _convergence_source_ys,
-    _divergence_target_ys,
+    _centre_full_bundle_columns,
     _expand_orphaned_half_grid_stations,
-    _iter_symmetric_diamonds,
     _recenter_full_bundle_columns,
     _redistribute_fanout_siblings,
-    _redistribute_full_bundle_columns,
-    _section_symfan_uses_half_grid,
+    symfan_close_port_ids,
 )
-from nf_metro.layout.phases.grid_snap import (  # noqa: F401
+from nf_metro.layout.phases.grid_snap import (
     _register_half_grid_reconvergence_branches,
+    _seat_row_anchors,
     _snap_all_y_to_grid,
     _snap_canvas_y_to_grid,
+    row_seat_refs,
+    snap_entry_fork_branches,
 )
-from nf_metro.layout.phases.guards import (  # noqa: F401
-    _BISECTION_FIRST_VALID,
-    _FLOW_ALIGNED_SIDES,
-    _PASS_C_BISECTION_ORDER,
+from nf_metro.layout.phases.guards import (
     BackwardFlowError,
     FoldThresholdError,
     MixedEntryDirectionError,
     PhaseInvariantError,
     SettledRouteValidationError,
-    _bisection_should_run,
-    _ensure_routes,
     _guard_anchors_frozen_during_placement,
-    _guard_bypass_port_no_slot_gaps,
     _guard_bypass_v_flat_visible,
     _guard_centered_line_spread_balanced,
     _guard_converge_siblings_merge_locally,
-    _guard_convergence_shallow_feeder_concentric,
     _guard_coordinates_finite,
-    _guard_entry_approach_from_port_side,
-    _guard_entry_landing_no_station_backtrack,
-    _guard_entry_port_fed_only_by_ports,
-    _guard_exit_inherits_entry_bundle_order,
     _guard_explicit_grid_directions,
-    _guard_fan_bundles_coincide_or_separate,
-    _guard_fan_merge_no_partition_crossing,
-    _guard_fanout_junction_resolves_upstream,
-    _guard_fanout_junction_shares_exit_port_y,
-    _guard_fanout_tail_join,
-    _guard_feeder_exits_section_through_side,
     _guard_file_icon_no_name_label,
-    _guard_flow_exit_anchored_to_carrier,
     _guard_fold_relocated_flow_ports_face_connections,
     _guard_independent_components_disjoint,
-    _guard_inter_row_run_clearance,
-    _guard_inter_section_descent_edge_clearance,
-    _guard_inter_section_route_no_backtrack,
-    _guard_inter_section_route_no_full_width_backtrack,
-    _guard_inter_section_routes_in_row_band,
     _guard_interchange_bar_clears_non_members,
     _guard_interchange_label_clears_connector,
-    _guard_merge_port_approach_side,
-    _guard_merge_port_outgoing_side_preserved,
     _guard_multi_section_cell_packed,
-    _guard_no_artefactual_counter_flow,
-    _guard_no_coincident_station_coords,
     _guard_no_diagonal_strikes_horizontal_label,
-    _guard_no_distinct_line_fanout_crossing,
-    _guard_no_dogleg_crosses_exempt_trunk,
     _guard_no_label_overlap,
     _guard_no_line_crosses_file_icon,
-    _guard_no_line_crosses_non_consumer,
     _guard_no_line_strikes_label,
     _guard_no_mixed_entry_directions,
     _guard_no_negative_grid_columns,
-    _guard_no_opposing_line_overlap,
-    _guard_no_route_through_section,
     _guard_no_same_row_backward_feed,
-    _guard_no_split_same_line_fanout_descents,
-    _guard_no_stacked_elbow_graze,
-    _guard_no_station_overlap,
     _guard_no_wrapped_label_trunk_strike,
-    _guard_off_track_clear_of_anchor,
     _guard_off_track_consumer_on_trunk,
     _guard_off_track_input_column_stack,
     _guard_off_track_not_hub,
-    _guard_off_track_output_clears_non_producer,
-    _guard_partial_branch_offset_gaps,
-    _guard_partial_trunk_descent_seated,
-    _guard_perp_entry_boundary_consistent,
-    _guard_perp_entry_feed_not_collinear,
-    _guard_perp_exit_over_leadin_no_overdip,
     _guard_ports_on_boundaries,
-    _guard_post_convergence_trunk_continues,
     _guard_rail_above_label_band,
-    _guard_rail_connector_ports_no_stub,
+    _guard_rail_interior_as_laid,
     _guard_rail_one_station_per_column,
     _guard_rail_stations_seat_on_rails,
-    _guard_right_entry_corridor_descent_no_jog,
-    _guard_right_entry_drop_in_when_clear,
-    _guard_routes_enter_sections_at_ports,
-    _guard_row_gaps,
-    _guard_row_trunk_cy_consistent,
     _guard_section_bboxes_positive,
-    _guard_section_top_padding,
-    _guard_serpentine_no_backtrack,
     _guard_side_entered_vertical_top_not_below_feeder,
     _guard_single_trunk_off_track_step,
-    _guard_station_x_column_drift,
     _guard_stations_in_sections,
     _guard_symfan_entry_port_on_feeder_trunk,
     _guard_symmetric_diamond_branches_half_pitch,
     _guard_symmetric_diamond_branches_straddle_trunk,
     _guard_tall_anchor_stack_well_formed,
-    _guard_tb_exit_corner_column_order,
     _guard_tb_top_entry_drop_hugs_top,
-    _guard_terminus_icons_within_bbox,
-    _guard_topmost_row_top_entry_hugs_section,
-    _guard_trunk_bands_crossing_optimal,
-    _guard_trunk_continuation_drops_straight,
-    _guard_wrap_exit_anchored_to_carrier,
-    _inter_section_backtrack_legs,
     _port_anchor_snapshot,
-    _route_exit_side,
     _run_pass_c_guards,
-    _section_lacks_flow_aligned_port,
-    inter_section_route_backtrack_legs,
     iter_line_label_strikes,
     run_validate_guards,
 )
-from nf_metro.layout.phases.junctions import (  # noqa: F401
-    _junction_incoming_line_count,
-    _junction_outgoing_line_count,
+from nf_metro.layout.phases.junctions import (
     _position_junctions,
-    _position_merge_junction,
-    _required_junction_margin,
-    _resolve_source_section_id,
-    _resolve_source_xy,
 )
-from nf_metro.layout.phases.off_track import (  # noqa: F401
-    _align_phantom_pass_throughs,
-    _bump_off_track_clear_of_trunks,
+from nf_metro.layout.phases.off_track import (
     _compute_fork_join_gaps,
-    _insert_phantom_pass_throughs,
     _lift_off_track_stations,
     _line_crossed_file_icon_sinks,
     _off_track_anchor_of,
-    _off_track_groups,
-    _off_track_output_below,
-    _place_off_track_relative_to_anchors,
     _reanchor_off_track_to_consumer,
 )
-from nf_metro.layout.phases.planned_fans import (  # noqa: F401
+from nf_metro.layout.phases.planned_fans import (
     _apply_planned_fan_geometry,
     _apply_planned_fan_port_geometry,
     _fit_planned_fan_bboxes,
     _snapshot_planned_fan_centrelines,
-    planned_fan_layout_section_ids,
+    planned_fan_layout_station_ids,
 )
-from nf_metro.layout.phases.ports import (  # noqa: F401
+from nf_metro.layout.phases.ports import (
+    SIDE_ENTRY_STAGE,
     _align_entry_ports,
     _align_exit_ports,
-    _align_lr_entry_port,
-    _align_lr_exit_port,
     _align_ports_to_downstream,
-    _align_tb_entry_port,
     _align_tb_section_bbox_bottoms,
-    _clamp_tb_entry_port,
-    _nudge_port_from_stations,
-    _propagate_through_junctions,
-    _push_ports_from_termini,
-    _push_termini_from_port,
     _realign_fold_lr_exit_ports,
-    _reconcile_flow_exit_carrier_anchors,
-    _resolve_downstream_entry_y,
-    _resolve_tb_exit_y,
-    _set_port_x,
-    _set_port_y,
+    _seat_flow_exit_carriers,
     _snap_grid_group_entry_ports,
     _snap_grid_group_exit_ports,
     _snap_sole_layer_stations_to_ports,
     _space_ports_from_termini,
+    derive_side_entry_ports,
+    prune_settled_cross_column_perp_bridges,
 )
-from nf_metro.layout.phases.row_align import (  # noqa: F401
+from nf_metro.layout.phases.row_align import (
     _align_row_trunk_ys,
     _align_row_y_grids,
     _compact_row_content_to_bbox_top,
@@ -303,45 +192,33 @@ from nf_metro.layout.phases.row_align import (  # noqa: F401
     _top_align_row_bboxes_only,
     _top_align_row_sections,
 )
-from nf_metro.layout.phases.single_section import (  # noqa: F401
-    _adjust_lr_entry_inset,
-    _adjust_lr_exit_gap,
-    _adjust_lr_label_clearance,
-    _adjust_tb_entry_shifts,
-    _adjust_tb_labels,
-    _adjust_terminus_icon_clearance,
+from nf_metro.layout.phases.single_section import (
     _align_terminus_to_upstream,
-    _enforce_min_extent,
-    _has_horizontal_predecessor_section,
     _layout_single_section,
-    _mirror_primary,
-    _multiline_label_padding,
-    _multiline_track_spacing,
-    _normalize_min,
-    _resolve_station_collisions,
     _shift_lr_perp_entry_stations,
-    _terminus_icon_clearance,
-    _terminus_icon_clearance_vertical,
-    _terminus_icons_extend_forward,
-    _terminus_y_overhang,
+    reserve_fan_stagger_runway,
 )
 from nf_metro.layout.phases.snapshots import (
     capture_phase_snapshot,
     phase_snapshots_enabled,
 )
-from nf_metro.layout.phases.spacing import (  # noqa: F401
+from nf_metro.layout.phases.spacing import (
     _MAX_SPREAD_ITERS,
-    _SPREAD_SLACK,
     _bypass_label_obstacles,
     _label_clearance_issues,
     _reflowed_and_residual_overlaps,
     _reflowed_label_station_ids,
     _residual_label_overlaps,
     _spread_bump,
-    _struck_stations_and_collinear,
     _warn_if_pinned_x_spacing_crowds_labels,
 )
+from nf_metro.layout.rail_mode import (
+    lay_section_rails,
+    place_laid_rails,
+    position_rail_section_ports,
+)
 from nf_metro.layout.routing.context import is_far_side_around_below_left_entry
+from nf_metro.layout.title_band import apply_title_band_lift
 from nf_metro.parser.model import (
     LayoutGeometryWarning,
     LineSpread,
@@ -387,8 +264,8 @@ def compute_min_y_spacing(
     ICON_STACK_LABEL_CLEARANCE``.  A terminus icon's two extents come from
     :func:`~nf_metro.layout.phases.single_section.terminus_cross_extents`
     (icon body, plus a stacked back page above and a caption below); a
-    labelled station's is ``LABEL_OFFSET + FONT_HEIGHT +
-    DESCENDER_CLEARANCE``.  We take the worst case across all candidate
+    labelled station's is the label offset, the label's line height and
+    ``DESCENDER_CLEARANCE``.  We take the worst case across all candidate
     pairs in every LR/RL section, then clamp to ``floor`` so a label-light
     graph stays at the default pitch.
 
@@ -402,11 +279,11 @@ def compute_min_y_spacing(
     The result is applied uniformly to the whole render -- the grid
     stays global, no per-section overrides.
     """
-    from nf_metro.layout.pass_metrics import active_font_scale
     from nf_metro.layout.phases.single_section import terminus_cross_extents
 
-    scale = active_font_scale()
-    label_extent = LABEL_OFFSET + FONT_HEIGHT * scale + DESCENDER_CLEARANCE
+    label_extent = (
+        active_metrics().label_offset + label_height_approx() + DESCENDER_CLEARANCE
+    )
     clearance = ICON_STACK_LABEL_CLEARANCE
 
     required = floor
@@ -466,7 +343,7 @@ def _far_side_wrap_left_clearances(graph: MetroGraph) -> dict[str, float]:
         offset_step = graph_offset_step(graph)
         clearance = (
             (n - 1) * offset_step
-            + CURVE_RADIUS
+            + active_curve_radius()
             + offset_step
             + EDGE_TO_BUNDLE_CLEARANCE
         )
@@ -482,8 +359,8 @@ def compute_layout(
     y_spacing: float | None = None,
     x_offset: float = X_OFFSET,
     y_offset: float = Y_OFFSET,
-    section_x_padding: float = SECTION_X_PADDING,
-    section_y_padding: float = SECTION_Y_PADDING,
+    section_x_padding: float | None = None,
+    section_y_padding: float | None = None,
     section_x_gap: float | None = None,
     section_y_gap: float | None = None,
     validate: bool = _VALIDATE_DEFAULT,
@@ -535,13 +412,22 @@ def compute_layout(
         section_y_gap = (
             graph.section_y_gap if graph.section_y_gap is not None else SECTION_Y_GAP
         )
+    if section_x_padding is not None:
+        graph.section_x_padding = section_x_padding
+    if section_y_padding is not None:
+        graph.section_y_padding = section_y_padding
+    from nf_metro.themes import resolve_theme
+
+    graph.layout_metrics = LayoutMetrics.of(graph, resolve_theme(graph))
+    section_x_padding = graph.layout_metrics.section_x_padding
+    section_y_padding = graph.layout_metrics.section_y_padding
 
     # Read the phase-snapshot enable flag once (issue #363) and stash it on
     # the graph so per-stage call sites can snapshot without signature churn.
     # Off by default: when unset, each _snap call is a single attribute read.
     graph._phase_snapshots_enabled = phase_snapshots_enabled()
 
-    from nf_metro.layout.pass_metrics import font_scale_context, stroke_scale_context
+    from nf_metro.layout.pass_metrics import graph_layout_context
 
     def _layout_pass(validate_pass: bool) -> None:
         _compute_layout_scaled(
@@ -557,54 +443,58 @@ def compute_layout(
             validate=validate_pass,
         )
 
-    with (
-        font_scale_context(graph.font_scale),
-        stroke_scale_context(graph.stroke_scale),
-    ):
+    with graph_layout_context(graph):
         # Topology-blind bypass insertion (parse time) can miss a line drawn
         # through a marker it doesn't consume; the geometric pass re-lays out
-        # with bypass helpers for any such crossing it can cleanly fix.  The
-        # pre-bypass passes defer the final-geometry guards (the breeze-through
-        # guard and the closing "after final" checkpoint), so a crossing the
-        # re-lay would move clear of is collected rather than aborting on a
-        # transient layout state; the settled geometry is validated below, so a
-        # validate=True render asserts the exact geometry it draws.
+        # with bypass helpers for any such crossing it can cleanly fix.  Every
+        # pass defers the final-geometry guards (the breeze-through guard and
+        # the closing "after final" checkpoint), so a crossing the re-lay would
+        # move clear of is collected rather than aborting on a transient layout
+        # state; the settled geometry is validated below, so a validate=True
+        # render asserts the exact geometry it draws.
         from nf_metro.layout.geometric_bypass import apply_geometric_bypass
 
         graph._defer_final_guards = True
         graph._after_final_deferred = False
+        graph.title_band_lift = 0.0
         _layout_pass(validate)
-        changed = apply_geometric_bypass(graph, _layout_pass)
-        graph._defer_final_guards = False
-
         # Bypass helpers re-feed the bypassed section's height into downstream
         # placement, which lags by one pass, so a kept fix needs one more settling
-        # pass to reach its fixed point; that pass runs the deferred "after final"
-        # checkpoint on the settled geometry.  When the bypass changed nothing the
-        # first pass already holds the final geometry, so the deferred checkpoint
-        # runs against it directly -- but only when the first pass actually
-        # reached it (``_after_final_deferred``), so layout paths that never
-        # reach the checkpoint (rail, flat) are exempt.
-        if changed:
+        # pass to reach its fixed point.
+        if apply_geometric_bypass(graph, _layout_pass):
             _layout_pass(validate)
-        elif validate and graph._after_final_deferred:
+        graph._defer_final_guards = False
+
+        # Every placement decision above is taken against a canvas top at y=0,
+        # exactly as for a map with no title/logo band; the settled map then
+        # moves below the band in one translation, so the deferred "after
+        # final" checkpoint validates the geometry render draws.  Layout paths
+        # that never reach that checkpoint (``_after_final_deferred`` unset:
+        # rail, flat) are exempt from it.
+        apply_title_band_lift(graph)
+        if graph.has_rail_sections:
+            call_guard(_guard_rail_interior_as_laid, graph, "at layout end")
+        if validate and graph._after_final_deferred:
             _run_after_final_checkpoint(graph, section_y_gap, section_y_padding)
 
         if validate and graph._final_route_guards_deferred:
             from nf_metro.layout.fan_plans import FanRouteInvariantError
             from nf_metro.layout.routing.convergences import ConvergenceInvariantError
+            from nf_metro.layout.routing.corridor_cohort_integration import (
+                CorridorCohortCompilationError,
+            )
             from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
             from nf_metro.layout.routing.invariants import CurveInvariantError
             from nf_metro.render.section_header import SectionHeaderClashError
             from nf_metro.render.svg import build_render_plan
-            from nf_metro.themes import resolve_theme
 
             try:
-                build_render_plan(graph, validation_theme or resolve_theme(None, graph))
+                build_render_plan(graph, validation_theme or resolve_theme(graph))
             except (
                 CurveInvariantError,
                 FanRouteInvariantError,
                 ConvergenceInvariantError,
+                CorridorCohortCompilationError,
                 ExitTurnInvariantError,
                 SectionHeaderClashError,
             ) as exc:
@@ -615,7 +505,7 @@ def compute_layout(
         # Must run after every layout/re-layout pass has settled: it only marks
         # half-grid station ids for post-layout invariants. Moving it earlier lets
         # the mark feed a subsequent pass's placement decisions (Stage 6.4's grid
-        # snap, Stage 6.18's orphan expansion), corrupting their geometry.
+        # snap, Stage 6.12's orphan expansion), corrupting their geometry.
         _register_half_grid_reconvergence_branches(graph)
 
 
@@ -633,6 +523,11 @@ def _compute_layout_scaled(
     validate: bool,
 ) -> None:
     """Layout body, run under the graph's active font-scale context."""
+
+    # The obstacle boxes describe the previous pass's settled geometry, and
+    # every re-lay in this pass translates them again.  Each pass starts from
+    # unseated routes, as a first pass does, and reseats them at its end.
+    graph.bypass_label_obstacles = {}
 
     # Diagonal labels are a horizontal-trunk feature: a TB section places its
     # labels beside vertical pills, where the same tilt doesn't read, so an
@@ -678,6 +573,9 @@ def _compute_layout_scaled(
             section_y_padding=section_y_padding,
             section_y_gap=section_y_gap,
         )
+        from nf_metro.layout.window_plan import place_window_stations
+
+        place_window_stations(graph, None)
         return
 
     auto_x = x_spacing is None
@@ -802,14 +700,6 @@ def _compute_layout_scaled(
         validate=validate,
     )
 
-    _retrofit_section_rails_phase(
-        graph,
-        x_spacing=x_spacing,
-        y_spacing=y_spacing,
-        section_x_padding=section_x_padding,
-        section_y_padding=section_y_padding,
-    )
-
     # Record the bypassed-station label box behind each bypass V so the router
     # can seat the V's flat-run corners clear of the label.  Read on the render
     # path, so it is populated independent of ``validate``; computed once the
@@ -822,29 +712,36 @@ def _compute_layout_scaled(
     _snap(graph, "final")
 
     if validate:
-        _guard_no_label_overlap(graph, "final")
-        _guard_no_diagonal_strikes_horizontal_label(graph, "final")
-        _guard_no_line_strikes_label(graph, "final")
-        _guard_bypass_v_flat_visible(graph, "final")
-        _guard_no_wrapped_label_trunk_strike(graph, "final")
-        _guard_file_icon_no_name_label(graph, "final")
-        _guard_no_line_crosses_file_icon(graph, "final")
-        _guard_centered_line_spread_balanced(graph, "final")
-        _guard_rail_above_label_band(graph, "final")
-        _guard_rail_stations_seat_on_rails(graph, "final")
-        _guard_rail_one_station_per_column(graph, "final")
-        _guard_single_trunk_off_track_step(graph, "final")
-        _guard_off_track_consumer_on_trunk(graph, "final")
-        _guard_symfan_entry_port_on_feeder_trunk(graph, "final")
-        _guard_off_track_input_column_stack(graph, "final")
-        _guard_off_track_not_hub(graph, "final")
-        _guard_interchange_bar_clears_non_members(graph, "final")
-        _guard_interchange_label_clears_connector(graph, "final")
-        _guard_tb_top_entry_drop_hugs_top(graph, "final")
-        _guard_side_entered_vertical_top_not_below_feeder(graph, "final")
-        _guard_symmetric_diamond_branches_straddle_trunk(graph, "final")
-        _guard_symmetric_diamond_branches_half_pitch(graph, "final")
-        _guard_converge_siblings_merge_locally(graph, "final")
+        call_guard(_guard_no_label_overlap, graph, "final")
+        call_guard(_guard_no_diagonal_strikes_horizontal_label, graph, "final")
+        call_guard(_guard_no_line_strikes_label, graph, "final")
+        call_guard(_guard_bypass_v_flat_visible, graph, "final")
+        call_guard(_guard_no_wrapped_label_trunk_strike, graph, "final")
+        call_guard(_guard_file_icon_no_name_label, graph, "final")
+        call_guard(_guard_no_line_crosses_file_icon, graph, "final")
+        call_guard(_guard_centered_line_spread_balanced, graph, "final")
+        call_guard(_guard_rail_above_label_band, graph, "final")
+        call_guard(_guard_rail_stations_seat_on_rails, graph, "final")
+        call_guard(_guard_rail_one_station_per_column, graph, "final")
+        call_guard(_guard_single_trunk_off_track_step, graph, "final")
+        call_guard(_guard_off_track_consumer_on_trunk, graph, "final")
+        call_guard(_guard_symfan_entry_port_on_feeder_trunk, graph, "final")
+        call_guard(_guard_off_track_input_column_stack, graph, "final")
+        call_guard(_guard_off_track_not_hub, graph, "final")
+        call_guard(_guard_interchange_bar_clears_non_members, graph, "final")
+        call_guard(_guard_interchange_label_clears_connector, graph, "final")
+        call_guard(_guard_tb_top_entry_drop_hugs_top, graph, "final")
+        call_guard(_guard_side_entered_vertical_top_not_below_feeder, graph, "final")
+        call_guard(_guard_symmetric_diamond_branches_straddle_trunk, graph, "final")
+        call_guard(_guard_symmetric_diamond_branches_half_pitch, graph, "final")
+        call_guard(_guard_converge_siblings_merge_locally, graph, "final")
+
+
+def _has_bypass_v(graph: MetroGraph) -> bool:
+    return any(
+        v.is_hidden and v.bypasses_station_id is not None
+        for v in graph.stations.values()
+    )
 
 
 def _bypass_label_rakes(graph: MetroGraph) -> set[str]:
@@ -859,12 +756,30 @@ def _bypass_label_rakes(graph: MetroGraph) -> set[str]:
     }
 
 
+def _seated_bypass_label_rakes(graph: MetroGraph) -> set[str]:
+    """Bypass rakes left once every V is seated against its bypassed label.
+
+    The strike-clearance probes route against unseated boxes and cannot see
+    these rakes, which are the ones :func:`_clear_bypass_label_rakes` clears.
+    The graph's boxes are restored before returning.
+    """
+    if not _has_bypass_v(graph):
+        return set()
+    unseated = graph.bypass_label_obstacles
+    graph.bypass_label_obstacles = _bypass_label_obstacles(graph)
+    try:
+        return _bypass_label_rakes(graph)
+    finally:
+        graph.bypass_label_obstacles = unseated
+
+
 def _clear_bypass_label_rakes(
     graph: MetroGraph,
     *,
     issues: Callable[[], tuple[set[str], bool, set[tuple[str, str, int]]]],
     adjust: Callable[[tuple[str, str, int], int], None],
     lever_value: Callable[[tuple[str, str, int]], int],
+    lever_key: Callable[[tuple[str, str, int | str]], tuple[int, int, int]],
     growable_target: Callable[[str], tuple[Section, int] | None],
     relay: Callable[..., None],
     reseat: Callable[[], None],
@@ -879,18 +794,18 @@ def _clear_bypass_label_rakes(
     seated boxes are local: the entry value is restored before returning, so the
     fan/convergence loop reasons about unseated routes.
     """
-    if not any(
-        v.is_hidden and v.bypasses_station_id is not None
-        for v in graph.stations.values()
-    ):
+    if not _has_bypass_v(graph):
         return
     entry_obstacles = dict(graph.bypass_label_obstacles)
     graph.bypass_label_obstacles = _bypass_label_obstacles(graph)
-    rake_levers = {
-        ("gap", target[0].id, target[1])
-        for sid in _bypass_label_rakes(graph)
-        if (target := growable_target(sid)) is not None
-    }
+    rake_levers = sorted(
+        {
+            ("gap", target[0].id, target[1])
+            for sid in _bypass_label_rakes(graph)
+            if (target := growable_target(sid)) is not None
+        },
+        key=lever_key,
+    )
     struck_pre, collinear_pre, _ = issues() if rake_levers else (set(), False, ())
     if not rake_levers or collinear_pre:
         graph.bypass_label_obstacles = entry_obstacles
@@ -965,6 +880,31 @@ def _strike_lever_value(graph: MetroGraph, lever: tuple[str, str, int | str]) ->
     return sec.label_strike_layer_gaps.get(int(key), 0)
 
 
+def _strike_lever_key(
+    graph: MetroGraph,
+) -> Callable[[tuple[str, str, int | str]], tuple[int, int, int]]:
+    """Sort key putting strike-clearance levers in model order.
+
+    The grow loops visit levers in this order, which fixes the insertion order
+    of each section's lever dicts, and the minimization pass then shrinks
+    levers in that insertion order.  Levers sort by kind, section declaration
+    rank, then layer index (``gap``) or the producer's position in the
+    section's ``station_ids`` (``off_lead``).
+    """
+    kind_rank = {"entry": 0, "exit": 1, "gap": 2, "off_lead": 3}
+    section_rank = {sid: rank for rank, sid in enumerate(graph.sections)}
+
+    def key(lever: tuple[str, str, int | str]) -> tuple[int, int, int]:
+        kind, sid, slot = lever
+        if kind == "off_lead":
+            position = graph.sections[sid].station_ids.index(str(slot))
+        else:
+            position = int(slot)
+        return kind_rank[kind], section_rank[sid], position
+
+    return key
+
+
 def _off_track_output_producers(graph: MetroGraph) -> set[str]:
     """On-track stations that feed an off-track output (a producer-fed sink).
 
@@ -980,6 +920,29 @@ def _off_track_output_producers(graph: MetroGraph) -> set[str]:
         for off_id, anchor_id in _off_track_anchor_of(graph).items()
         if not any(e.target == anchor_id for e in graph.edges_from(off_id))
     }
+
+
+def _bypass_v_flat_lever(
+    graph: MetroGraph, section_id: str, gap_layer: int
+) -> tuple[str, str, int]:
+    """The lever that lengthens a bypass-V flat collapsed at *gap_layer*.
+
+    A layer gap pushes every station at or past its layer a column out.  Past
+    the section's last layer there is no such station: the short run is the V's
+    run-out into an exit port, which only the exit runway lengthens.
+    """
+    section = graph.sections[section_id]
+    last_layer = max(
+        (
+            graph.stations[sid].layer
+            for sid in section.station_ids
+            if not graph.stations[sid].is_port
+        ),
+        default=-1,
+    )
+    if gap_layer > last_layer:
+        return ("exit", section_id, 0)
+    return ("gap", section_id, gap_layer)
 
 
 def _strike_growable_target(
@@ -1169,12 +1132,15 @@ def _apply_label_strike_clearance(
     _growable_target = partial(_strike_growable_target, graph)
     _adjust = partial(_adjust_strike_lever, graph)
     _lever_value = partial(_strike_lever_value, graph)
+    _lever_key = _strike_lever_key(graph)
 
     off_track_output_producers = _off_track_output_producers(graph)
 
     def _issues() -> tuple[set[str], bool, set[tuple[str, str, int]]]:
         struck_, collinear_, flat_gaps_ = _label_clearance_issues(graph)
-        flat_levers_ = {("gap", sid, layer) for sid, layer in flat_gaps_}
+        flat_levers_ = {
+            _bypass_v_flat_lever(graph, sid, layer) for sid, layer in flat_gaps_
+        }
         return struck_, collinear_, flat_levers_
 
     def _levers_for_struck(sid: str) -> set[tuple[str, str, int | str]]:
@@ -1185,6 +1151,7 @@ def _apply_label_strike_clearance(
         issues=_issues,
         adjust=_adjust,
         lever_value=_lever_value,
+        lever_key=_lever_key,
         growable_target=_growable_target,
         relay=_relay,
         reseat=_reseat,
@@ -1198,38 +1165,49 @@ def _apply_label_strike_clearance(
             levers |= _levers_for_struck(sid)
         if not levers:
             break
-        for lever in levers:
+        for lever in sorted(levers, key=_lever_key):
             _adjust(lever, 1)
         _relay()
         after, collinear, after_flats = _issues()
         after_count = len(after) + len(after_flats)
         if collinear or after_count >= count:
-            for lever in levers:
+            for lever in sorted(levers, key=_lever_key):
                 _adjust(lever, -1)
             _relay()
-            fallback_levers = set(levers)
+            # Retry with the gap after each struck layer, then without the flat
+            # levers: one flat lever can be what raises the collinear overlay.
+            strike_levers: set[tuple[str, str, int | str]] = set()
+            next_gaps: set[tuple[str, str, int | str]] = set()
             for sid in struck:
+                strike_levers |= _levers_for_struck(sid)
                 target = _growable_target(sid)
                 if target is not None:
-                    section, layer = target
-                    fallback_levers.add(("gap", section.id, layer + 1))
-            if fallback_levers == levers:
-                break
-            for lever in fallback_levers:
-                _adjust(lever, 1)
-            _relay()
-            after, collinear, after_flats = _issues()
-            after_count = len(after) + len(after_flats)
-            if collinear or after_count >= count:
-                for lever in fallback_levers:
+                    next_gaps.add(("gap", target[0].id, target[1] + 1))
+            next_gaps -= levers
+            retries = (levers | next_gaps, strike_levers, strike_levers | next_gaps)
+            accepted = False
+            for retry in dict.fromkeys(
+                frozenset(r) for r in retries if r and r != levers
+            ):
+                for lever in sorted(retry, key=_lever_key):
+                    _adjust(lever, 1)
+                _relay()
+                after, collinear, after_flats = _issues()
+                after_count = len(after) + len(after_flats)
+                if not collinear and after_count < count:
+                    accepted = True
+                    break
+                for lever in sorted(retry, key=_lever_key):
                     _adjust(lever, -1)
                 _relay()
+            if not accepted:
                 break
         struck, flat_levers, count = after, after_flats, after_count
 
     # Minimization: shrink each grown lever column by column, keeping a drop only
-    # while the labels stay clear, no collinear overlay appears, and no bypass-V
-    # flat re-collapses, so every lever lands at its least load-bearing value.
+    # while the labels stay clear, no collinear overlay appears, no bypass-V
+    # flat re-collapses, and no seated bypass rake appears that was clear before
+    # the shrinking started, so every lever lands at its least load-bearing value.
     # Skipped entirely when nothing grew, so a clean layout never pays a re-lay
     # (and is never perturbed by one).
     grown: list[tuple[str, str, int | str]] = (
@@ -1255,75 +1233,60 @@ def _apply_label_strike_clearance(
         ]
     )
     if grown:
+        entry_rakes = _seated_bypass_label_rakes(graph)
         for lever in grown:
             while _lever_value(lever) > 0:
                 _adjust(lever, -1)
                 _relay()
                 still_struck, collinear, still_flat = _label_clearance_issues(graph)
-                if still_struck or collinear or still_flat:
+                if (
+                    still_struck
+                    or collinear
+                    or still_flat
+                    or _seated_bypass_label_rakes(graph) - entry_rakes
+                ):
                     _adjust(lever, 1)
                     break
         _relay(validate_layout=validate)
 
 
-def _retrofit_section_rails_phase(
-    graph: MetroGraph,
-    *,
-    x_spacing: float,
-    y_spacing: float,
-    section_x_padding: float,
-    section_y_padding: float,
-) -> None:
-    """Overwrite each rail-flagged section's internal geometry with rail layout.
+# A rail panel's stations reach the graph at the Stage 2.1 globalisation, so
+# its lay is checkable from there on.
+_RAIL_LAY_HELD_STAGES = frozenset(
+    CANONICAL_STAGE_ORDER[CANONICAL_STAGE_ORDER.index("2.1") :]
+)
 
-    The normal pipeline has positioned every section's bbox and inter-section
-    ports; this replaces only the *internal* geometry of rail-flagged sections
-    (rails + spanning pills), anchored at the bbox the placement chose.  Non-rail
-    sections and all inter-section placement keep the normal machinery.
-    """
-    rail_section_ids = [
-        sid
-        for sid, mode in graph.line_spread_overrides.items()
-        if mode is LineSpread.RAILS
-    ]
-    if not rail_section_ids or graph.line_spread is LineSpread.RAILS:
-        return
 
-    from nf_metro.layout.labels import diagonal_label_pitch_by_section
-    from nf_metro.layout.rail_mode import retrofit_section_rails
-
-    section_pitch_map = diagonal_label_pitch_by_section(graph, x_spacing)
-    # Rails sit one base grid pitch apart and their labels hang above or below
-    # the bundle, so the diagonal-label widening of the global y_spacing (the
-    # spread loop, for between-station label clearance) must not also push the
-    # rails apart.  Column X still uses the label-aware pitch, where horizontal
-    # label room genuinely matters.
-    rail_pitch = getattr(graph, "_base_y_spacing", y_spacing)
-    for sid in rail_section_ids:
-        section = graph.sections.get(sid)
-        if section is None:
-            continue
-        retrofit_section_rails(
-            graph,
-            section,
-            x_spacing=section_pitch_map.get(sid, x_spacing),
-            y_spacing=rail_pitch,
-            section_x_padding=section_x_padding,
-            section_y_padding=section_y_padding,
-        )
+JUNCTION_STAGE = "5.1"
 
 
 def _snap(graph: MetroGraph, phase_id: str) -> None:
-    """Capture a per-phase coordinate snapshot when enabled (issue #363).
+    """Close a stage: stand the junctions on their ports, then snapshot.
 
-    The enable flag is read once in ``compute_layout`` and stashed on the
-    graph so the per-stage call sites stay signature-free; when disabled
-    this is a single attribute read plus an early return.
+    A junction's coordinates are a function of the ports it joins, so from
+    Stage 5.1 on every stage close re-derives them and no stage places one
+    itself.  A graph-wide rail spread never reaches the stage pipeline, so
+    it keeps its own junction placement; the render-side
+    ``reanchor_junctions`` likewise leaves it alone.  The per-phase
+    coordinate snapshot (issue #363) and the bisection guards then see the
+    stage as it closed.  The snapshot's enable flag is read once in
+    ``compute_layout`` and stashed on the graph so the per-stage call sites
+    stay signature-free.
     """
     graph._stages_completed.append(phase_id)
+    if SIDE_ENTRY_STAGE in graph._stages_completed:
+        derive_side_entry_ports(graph)
+    if JUNCTION_STAGE in graph._stages_completed:
+        _position_junctions(graph)
     capture_phase_snapshot(
         graph, phase_id, getattr(graph, "_phase_snapshots_enabled", False)
     )
+    if (
+        graph._validate_active
+        and graph.has_rail_sections
+        and phase_id in _RAIL_LAY_HELD_STAGES
+    ):
+        call_guard(_guard_rail_interior_as_laid, graph, f"after Stage {phase_id}")
 
 
 def _layout_once(
@@ -1339,27 +1302,20 @@ def _layout_once(
     section_y_gap: float,
     validate: bool,
 ) -> None:
-    """Run one full positioning pass at the given spacing (idempotent)."""
-    from nf_metro.layout.fan_plans import (
-        build_fan_plan_execution,
-        install_fan_plan_execution,
-    )
-    from nf_metro.parser.route_topology import build_route_topology_query
+    """Run one full positioning pass at the given spacing.
 
-    topology = build_route_topology_query(graph)
-    if topology is not None:
-        install_fan_plan_execution(
-            graph,
-            build_fan_plan_execution(
-                graph,
-                topology,
-                x_spacing=x_spacing,
-                y_spacing=y_spacing,
-                minimum_runway=INTER_ROW_EDGE_CLEARANCE,
-            ),
-        )
-    else:
-        graph.fan_plan_execution = None
+    Clears ``_cross_column_perp_bridge_ports`` before the pass and prunes it
+    against the pass's final boxes after, so it holds only this pass's bridges.
+    """
+    from nf_metro.layout.bypass_requests import withdraw_bypass_requests
+    from nf_metro.layout.lane_plan import decide_lane_plan, seal_lane_plan, start_layout
+
+    graph._cross_column_perp_bridge_ports.clear()
+    start_layout(graph)
+    graph._diagonal_windows = None
+    graph._co_row_groups = None
+    withdraw_bypass_requests(graph)
+    _install_fan_plans(graph, x_spacing, y_spacing)
     if not graph.sections:
         _compute_flat_layout(
             graph,
@@ -1368,6 +1324,7 @@ def _layout_once(
             x_offset=x_offset,
             y_offset=y_offset,
         )
+        seal_lane_plan(graph, decide_lane_plan(graph))
         return
 
     _compute_section_layout(
@@ -1381,6 +1338,31 @@ def _layout_once(
         section_x_gap=section_x_gap,
         section_y_gap=section_y_gap,
         validate=validate,
+    )
+    prune_settled_cross_column_perp_bridges(graph)
+
+
+def _install_fan_plans(graph: MetroGraph, x_spacing: float, y_spacing: float) -> None:
+    """Plan the graph's fans over its current resolved routes."""
+    from nf_metro.layout.fan_plans import (
+        build_fan_plan_execution,
+        install_fan_plan_execution,
+    )
+    from nf_metro.parser.route_topology import build_route_topology_query
+
+    topology = build_route_topology_query(graph)
+    if topology is None:
+        graph.fan_plan_execution = None
+        return
+    install_fan_plan_execution(
+        graph,
+        build_fan_plan_execution(
+            graph,
+            topology,
+            x_spacing=x_spacing,
+            y_spacing=y_spacing,
+            minimum_runway=inter_row_edge_clearance(),
+        ),
     )
 
 
@@ -1418,6 +1400,7 @@ def _compute_flat_layout(
             x_offset + station.layer * x_spacing + layer_extra.get(station.layer, 0)
         )
         station.y = y_offset + track_rank[station.track] * y_spacing
+    reserve_fan_stagger_runway(graph, graph, None)
 
     _snap(graph, "flat")
 
@@ -1433,8 +1416,8 @@ def _compute_flat_layout(
 # left unregistered -- hence outside the purity / anchor-frozen guards -- fails
 # CI.  See CONTRACT.md (anchor invariant) and #503.
 #
-# Coordinate-inheritance passes (Stage 6.7a's ``_carry_full_bundle_continuations``
-# and its 6.7b/6.7c/6.7d siblings) copy or centre on a coordinate an earlier
+# Coordinate-inheritance passes (the Stage 4.8 close's continuation carries,
+# section slide and fork and join centring) copy or centre on a coordinate an earlier
 # phase settled, so purity cannot hold for them by construction; they are called
 # directly and CONTRACT.md documents each one's stage instead.
 _PLACEMENT_PHASES_RUN: set[str] = set()
@@ -1453,8 +1436,11 @@ def _run_placement(
     before = _port_anchor_snapshot(graph) if validate else None
     fn(graph, *args)
     if validate and before is not None:
-        _guard_anchors_frozen_during_placement(
-            graph, before, f"Stage {stage} {fn.__name__}"
+        call_guard(
+            _guard_anchors_frozen_during_placement,
+            graph,
+            before,
+            f"Stage {stage} {fn.__name__}",
         )
 
 
@@ -1483,8 +1469,8 @@ def _compute_section_layout(
     y_spacing: float = Y_SPACING,
     x_offset: float = X_OFFSET,
     y_offset: float = Y_OFFSET,
-    section_x_padding: float = SECTION_X_PADDING,
-    section_y_padding: float = SECTION_Y_PADDING,
+    section_x_padding: float | None = None,
+    section_y_padding: float | None = None,
     section_x_gap: float = SECTION_X_GAP,
     section_y_gap: float = SECTION_Y_GAP,
     validate: bool = False,
@@ -1505,27 +1491,28 @@ def _compute_section_layout(
        stay local.
     2. **Globalise** (Stage 2.1).  Single-stage coord-regime
        transition: translate stations and bboxes to canvas coordinates.
-    3. **Pass A - port positioning** (Stages 3.1 to 3.6).  Place ports
+    3. **Pass A - port positioning** (Stages 3.1 to 3.4).  Place ports
        on bbox edges, align entry ports, shift LR/RL perp-entry
        stations, align fold-section exit ports (re-flushing the rows the
-       exit move pushes down), reserve the perpendicular-port edge inset
-       on X, level a grid column's shared-runway edges.
+       exit move pushes down).
     4. **Pass B - downstream alignment & trunk-Y consolidation**
-       (Stages 4.1 to 4.10).  Pull ports toward downstream content,
+       (Stages 4.1 to 4.9).  Pull ports toward downstream content,
        snap to grid-group stations, space from termini, recompute
-       bboxes, align trunk Ys, redistribute fan-out and full-bundle
-       columns.
-    5. **Pass C - junctions & off-track lift** (Stages 5.1 to 5.5).
+       bboxes, close every LR/RL port level once (trunk Ys, carrier
+       exits, full-bundle column centring, port pairs, the grid seat),
+       redistribute fan-out columns.
+    5. **Pass C - junctions & off-track lift** (Stages 5.1 to 5.4).
        Position junctions, lift off-track stations, re-align row bbox
-       tops, compact, snap inter-section port pairs.
+       tops, compact.
     6. **Pass C - vertical settling & finishing** (Stages 6.1 to
-       6.18a).  Fan content upward, snap to grid, re-anchor off-track,
-       recenter full-bundle columns and restore their invariants,
-       balance content around trunk, loop-side X recenter, bbox shrink +
+       6.15).  Fan content upward, snap to grid, re-anchor off-track,
+       balance content around trunk, loop-side X recenter, seat the
+       MARGIN request helpers, decide the lane plan and each station's x
+       (the window plan), reserve the
+       perpendicular-port edge inset on X, level a grid column's
+       shared-runway edges, align TB bbox bottoms, bbox shrink +
        row tighten / push, captioned-icon pad, fit bbox tops to content,
-       re-snap the canvas grid, re-align vertical-flow entry ports and
-       junctions with their settled feeders, settle semantic fans, seat
-       orphaned half-pitch stations.
+       re-snap the canvas grid, refit the tops Stage 4.8a left slack.
 
     Inline ``# ---- Stage N - ... ----`` dividers below mark each
     stage's start; ``# Stage X.Y:`` comments above each helper call
@@ -1533,6 +1520,11 @@ def _compute_section_layout(
     label order: the content-top fit leaves a non-grid shift behind, and
     the canvas snap is what closes it out, so the snap has to come last.
     """
+    graph._fork_file_below = {}
+    if section_x_padding is None:
+        section_x_padding = active_metrics().section_x_padding
+    if section_y_padding is None:
+        section_y_padding = active_metrics().section_y_padding
     from nf_metro.layout.section_placement import (
         _reflect_stacked_split_consumer_tracks,
         place_sections,
@@ -1541,13 +1533,18 @@ def _compute_section_layout(
     )
 
     # On-track consumers are not yet grid-snapped; the off-track reanchor
-    # (Stage 6.6 / 6.8) refuses to run until Stage 6.4 sets this True.
+    # (Stage 6.6) refuses to run until Stage 6.4 sets this True.
     graph._consumers_grid_snapped = False
     # Fresh inter-phase bookkeeping for this pass: _snap appends each stage id
     # to _stages_completed, and phase_state's write-before-read checks consult
-    # both this list and _validate_active.
+    # both this list and _validate_active.  The half-grid and symfan marks are
+    # this pass's own, so no stage reads a mark an earlier pass made.
     graph._stages_completed = []
+    graph.half_grid_station_ids.clear()
+    graph.symfan_trunk_station_ids.clear()
     graph._validate_active = validate
+    graph._rail_lay = {}
+    graph._rail_y = {}
 
     # ---- Stage 1 - Section construction (local coords) ------------------
     # Lay out each section internally, snap row Y grids, place sections on
@@ -1560,7 +1557,24 @@ def _compute_section_layout(
     section_pitch_map = diagonal_label_pitch_by_section(graph, x_spacing)
     continuation_predecessors = continuation_track_predecessors(graph)
     section_subgraphs: dict[str, MetroGraph] = {}
+    # Rails sit one base grid pitch apart (their labels hang above or below
+    # the bundle), so the spread loop's diagonal-label widening of an
+    # auto-resolved y_spacing does not reach them; a pinned y_spacing is the
+    # pitch itself.
+    rail_pitch = (
+        graph._base_y_spacing if graph._base_y_spacing is not None else y_spacing
+    )
     for sec_id, section in graph.sections.items():
+        if graph.is_rail_section(sec_id):
+            section_subgraphs[sec_id] = lay_section_rails(
+                graph,
+                section,
+                x_spacing=section_pitch_map.get(sec_id, x_spacing),
+                y_spacing=rail_pitch,
+                section_x_padding=section_x_padding,
+                section_y_padding=section_y_padding,
+            )
+            continue
         sub = _layout_single_section(
             graph,
             section,
@@ -1574,17 +1588,28 @@ def _compute_section_layout(
             section_subgraphs[sec_id] = sub
 
     _snap(graph, "1.1")
-    _guard_no_same_row_backward_feed(graph)
-    _guard_no_mixed_entry_directions(graph)
+    call_guard(_guard_no_same_row_backward_feed, graph)
+    call_guard(_guard_no_mixed_entry_directions, graph)
     if validate:
-        _guard_section_bboxes_positive(graph, "after Stage 1.1")
-        _guard_no_negative_grid_columns(graph, "after Stage 1.1")
-        _guard_explicit_grid_directions(graph, "after Stage 1.1")
-        _guard_fold_relocated_flow_ports_face_connections(graph, "after Stage 1.1")
-        _guard_tall_anchor_stack_well_formed(graph, "after Stage 1.1")
+        call_guard(_guard_section_bboxes_positive, graph, "after Stage 1.1")
+        call_guard(_guard_no_negative_grid_columns, graph, "after Stage 1.1")
+        call_guard(_guard_explicit_grid_directions, graph, "after Stage 1.1")
+        call_guard(
+            _guard_fold_relocated_flow_ports_face_connections, graph, "after Stage 1.1"
+        )
+        call_guard(_guard_tall_anchor_stack_well_formed, graph, "after Stage 1.1")
 
     # Stage 1.2: Align Y grids across same-row, same-direction sections
     _align_row_y_grids(graph, section_subgraphs, y_spacing, section_y_padding)
+    for sec_id, sub in section_subgraphs.items():
+        if graph.is_rail_section(sec_id):
+            continue
+        reserve_fan_stagger_runway(
+            graph,
+            sub,
+            graph.sections[sec_id],
+            y_grid=row_slot_spacing(graph._row_y_grid_info, sec_id, y_spacing),
+        )
     _snap(graph, "1.2")
 
     # Stage 1.3: Place sections on the canvas
@@ -1592,8 +1617,8 @@ def _compute_section_layout(
     _reflect_stacked_split_consumer_tracks(graph, section_subgraphs)
     _snap(graph, "1.3")
     if validate:
-        _guard_independent_components_disjoint(graph, "after Stage 1.3")
-        _guard_multi_section_cell_packed(graph, "after Stage 1.3")
+        call_guard(_guard_independent_components_disjoint, graph, "after Stage 1.3")
+        call_guard(_guard_multi_section_cell_packed, graph, "after Stage 1.3")
 
     # Stage 1.4: Renumber sections along connected visual routes
     _renumber_sections_by_route(graph)
@@ -1655,12 +1680,14 @@ def _compute_section_layout(
         # Update section bbox to global coords
         section.bbox_x += section.offset_x + x_offset
         section.bbox_y += section.offset_y + y_offset
+        if graph.is_rail_section(sec_id):
+            place_laid_rails(graph, section, sub, section.offset_y + y_offset)
 
     _snap(graph, "2.1")
     if validate:
-        _guard_coordinates_finite(graph, "after Stage 2.1")
-        _guard_stations_in_sections(graph, "after Stage 2.1")
-        _guard_section_bboxes_positive(graph, "after Stage 2.1")
+        call_guard(_guard_coordinates_finite, graph, "after Stage 2.1")
+        call_guard(_guard_stations_in_sections, graph, "after Stage 2.1")
+        call_guard(_guard_section_bboxes_positive, graph, "after Stage 2.1")
 
     # ---- Stage 3 - Pass A: Port initialisation & section geometry --------
     # Position ports on bbox edges, align entry ports, shift internal
@@ -1670,16 +1697,20 @@ def _compute_section_layout(
 
     # Stage 3.1: Position ports on section boundaries (after bbox is in global coords)
     for sec_id, section in graph.sections.items():
-        position_ports(section, graph)
+        if graph.is_rail_section(sec_id):
+            position_rail_section_ports(graph, section)
+        else:
+            position_ports(section, graph)
 
     _snap(graph, "3.1")
     if validate:
-        _guard_ports_on_boundaries(graph, "after Stage 3.1")
+        call_guard(_guard_ports_on_boundaries, graph, "after Stage 3.1")
 
     # Stage 3.2: Align LEFT/RIGHT entry ports with their incoming
     # connection's Y so inter-section horizontal runs are straight.
-    # Uses _resolve_source_xy() to derive junction coordinates
-    # on-the-fly, removing the dependency on pre-positioned junctions.
+    # Junctions are not placed until Stage 5.1, so a feeder that is a
+    # junction is read through _resolve_source_xy(), which derives it from
+    # its ports.
     _align_entry_ports(graph)
     _snap(graph, "3.2")
 
@@ -1704,32 +1735,13 @@ def _compute_section_layout(
     _align_exit_ports(graph)
     _snap(graph, "3.4")
 
-    # Stage 3.5: Hold each horizontal-flow section's left and right edges clear
-    # of the perpendicular (TOP/BOTTOM) ports Stages 3.2 to 3.4 just seated
-    # along X, the rotation of the inset the Y-axis sizing keeps for a vertical
-    # flow's LEFT/RIGHT ports.  Runs here because those stages are the last to
-    # move a perpendicular port relative to its own box; a grow can widen a
-    # section into its column neighbour, so re-enforce the inter-column gaps.
-    if _reserve_perp_port_edge_inset(graph):
-        reenforce_column_gaps(graph)
-    _snap(graph, "3.5")
-
-    # Stage 3.6: Level the anchored edges of the boxes in a grid column that
-    # start their content at one X, the X mirror of the row top-align at Stage
-    # 5.3.  Runs once every X-axis box mover has settled (Stage 1.1 sizing, the
-    # Stage 3.3 runway grow, the Stage 3.5 perp inset), so the levelled edge is
-    # not re-broken by a later widen.
-    _level_column_anchor_edges(graph)
-    _snap(graph, "3.6")
-
     if validate:
-        _guard_ports_on_boundaries(graph, "after top-align")
+        call_guard(_guard_ports_on_boundaries, graph, "after top-align")
 
     # ---- Stage 4 - Pass B: Downstream alignment & trunk-Y consolidation -
     # Stage 4.5's port-terminus spacing can expand bboxes via
     # ``_expand_bbox_for_y``; Stage 4.7 re-runs row top-align to undo
-    # the resulting bbox-top drift.  Stages 4.9 / 4.10 run only on
-    # ``center_ports`` graphs.
+    # the resulting bbox-top drift.
 
     # Stage 4.1: For non-fold LR/RL sections, pull exit-entry port pairs
     # toward the downstream section's stations so lines flow directly.
@@ -1774,19 +1786,41 @@ def _compute_section_layout(
     _top_align_row_sections(graph)
     _snap(graph, "4.7")
 
-    # Stage 4.8: Align trunk Ys across same-row sections.  Shifts
-    # content downward in shallower sections so the inter-section bundle
-    # passes through at a single Y per row.  Bbox tops are preserved.
-    _align_row_trunk_ys(graph)
+    # Stage 4.8: carry every continuation chain onto its head's lane, then
+    # close every LR/RL port level once (CONTRACT.md, Stage 4.8).  Each step
+    # below writes only ports no earlier step decided; nothing after the close
+    # re-decides one.
+    _carry_continuation_tracks(graph, skip=planned_fan_layout_station_ids(graph))
+    # Same-row trunk and seam levels, one solve per group.
+    decided = _align_row_trunk_ys(graph, section_y_padding, y_spacing)
+    # Carrier-owned exits take their carrier's row; the seat moves each carrier
+    # with its exit.
+    carriers = _seat_flow_exit_carriers(graph)
+    _apply_planned_fan_port_geometry(graph)
+    centred = (
+        _centre_full_bundle_columns(graph, y_spacing) if graph.center_ports else {}
+    )
+    # Same-row exit/entry pairs no step above decided share one Y.
+    _snap_inter_section_port_pairs(graph, decided | carriers.keys())
+    seat = _seat_row_anchors(graph, y_spacing, carriers, centred)
     # Stage 4.8a: A carrier trunk the alignment just pulled down can land on the
     # first station of a vertical section it feeds through a perpendicular entry
     # port.  Drop that consumer a grid step so the shared exit/entry port keeps
     # its carrier row instead of being clamped off it into a diagonal.
     _reserve_side_entry_carrier_clearance(graph, y_spacing)
-    _apply_planned_fan_port_geometry(graph)
-    # Carrier eligibility needs final boundary X coordinates for its corridor
-    # check and final carrier Ys after row-trunk alignment.
-    _reconcile_flow_exit_carrier_anchors(graph)
+    if graph.center_ports or graph.diamond_style == "symmetric":
+        snap_entry_fork_branches(graph, seat, section_y_padding)
+        _recenter_full_bundle_columns(graph, y_spacing)
+        _carry_symmetric_branch_continuations(graph, section_y_padding)
+        _align_symfan_section_to_row_feeder(graph)
+        _center_lr_entry_ports_on_fork(
+            graph,
+            y_spacing,
+            frozenset(p for g in seat.groups for p in g.anchors)
+            | symfan_close_port_ids(graph),
+        )
+        _center_lr_exit_ports_on_join(graph)
+    graph._row_seat_refs = row_seat_refs(graph, seat)
     _snap(graph, "4.8")
 
     # The trunk anchors (LR/RL port Ys) are now resolved.  The phases below
@@ -1807,27 +1841,6 @@ def _compute_section_layout(
     if _fit_planned_fan_bboxes(graph, section_x_padding, section_y_padding):
         reenforce_column_gaps(graph)
     _snap(graph, "4.9")
-
-    # Stage 4.10: Symmetrically fan a column of full-bundle stations
-    # around the trunk Y when no unique trunk exists (e.g. Reporting's
-    # Shiny app + Quarto report, both carrying the full bundle).
-    #
-    # Why both Stage 4.10 and Stage 6.7's recenter: Stage 4.10's
-    # symmetric layout is read by Stage 5.2's bbox-growth, compaction,
-    # and snap-to-grid passes (an empty trunk row in fanned columns
-    # lets Stages 5.4 / 6.13 shrink the section bbox to the compact
-    # extent).  Stage 6.7 then re-fans the same columns using the
-    # post-row-alignment trunk Y, which can have drifted from Stage
-    # 4.10's port-Y anchor.  Skipping Stage 4.10 changes intermediate
-    # bbox sizes and is not empty-render-diff; the two passes are
-    # load-bearing in combination.
-    _run_placement(
-        graph, validate, "4.10", _redistribute_full_bundle_columns, y_spacing
-    )
-    # Stage 4.10a: carry each fanned column's sole successor back onto its
-    # predecessor's lane, which the fan just moved out from under it.
-    _carry_full_bundle_continuations(graph)
-    _snap(graph, "4.10")
 
     _settle_pass_c(
         graph,
@@ -1855,13 +1868,6 @@ def _settle_pass_c(
         y_spacing=y_spacing,
         section_y_padding=section_y_padding,
     )
-    _stack_rows(
-        graph,
-        validate=validate,
-        y_spacing=y_spacing,
-        section_y_padding=section_y_padding,
-        section_y_gap=section_y_gap,
-    )
     _finalize_layout(
         graph,
         validate=validate,
@@ -1878,24 +1884,27 @@ def _place_pass_c_content(
     y_spacing: float,
     section_y_padding: float,
 ) -> None:
-    """Stage 5.1 through Stage 6.12: position junctions, lift off-track
-    inputs, settle vertical content, and recenter fans / loop-side
-    stations within each section."""
+    """Stage 5.1 through Stage 6.12c: position junctions, lift off-track
+    inputs, settle vertical content, recenter fans / loop-side stations
+    within each section, decide the lane plan, and size the boxes its lanes
+    reach."""
+    from nf_metro.layout.lane_plan import (
+        build_lane_plan,
+        decide_lane_plan,
+        seal_lane_plan,
+        seam_order_breaches,
+    )
+    from nf_metro.layout.section_placement import reenforce_column_gaps
+    from nf_metro.layout.window_plan import place_window_stations
+
     # ---- Stage 5 - Pass C: Junctions & off-track lift ------------------
-    # All port positions are now final; Stage 5.1 positions junctions
-    # once.  Stage 5.2 lifts off-track stations; Stages 5.3 to 5.5
-    # then re-align row bbox tops, compact, and re-snap inter-section
-    # port pairs.  Stage 6 below handles the rest of Pass C.
+    # From Stage 5.1 every stage close derives the junctions from the ports
+    # it leaves.  Stage 5.2 lifts off-track stations; Stages 5.3 and 5.4
+    # then re-align row bbox tops and compact.  Stage 6 below handles the
+    # rest of Pass C.
 
-    # A vertical-flow (TB/BT) section's perpendicular entry port is pinned a
-    # fixed offset above its first station; the bbox growth between Stage 3.2's
-    # alignment and here can lift the section top past it, leaving the port off
-    # its boundary edge.  Re-align before the pass-C guards check boundaries
-    # (Stage 6.16 re-aligns again after the late vertical settling).
-    _align_entry_ports(graph, vertical_only=True)
-
-    # Stage 5.1: Position junction stations in the inter-section gap.
-    _position_junctions(graph)
+    # Stage 5.1: Position junction stations in the inter-section gap.  The
+    # stage close derives them, as every later close does.
     _snap(graph, "5.1")
 
     # Stage 5.2: Lift off_track stations above their section's top track.
@@ -1928,20 +1937,11 @@ def _place_pass_c_content(
     if validate:
         _run_pass_c_guards(graph, "after Stage 5.4")
 
-    # Stage 5.5: Snap inter-section LR/RL port pairs to a common Y so
-    # the trunk bundle stays perfectly horizontal across boundaries.
-    # Picks the downstream entry port's Y as the anchor since it sits
-    # on the row's aligned trunk grid.
-    _snap_inter_section_port_pairs(graph)
-    _snap(graph, "5.5")
-    if validate:
-        _run_pass_c_guards(graph, "after Stage 5.5")
-
     # ---- Stage 6 - Pass C: Vertical settling & finishing ---------------
     # The long settle: fan free / source content upward, half-grid
     # symfan, snap to grid, bbox-bottom and off-track-reanchor
     # post-snap fixups, full-bundle recenter + its invariant-restore
-    # sub-phases, terminus pin / auto-balance, loop-side X recenter,
+    # sub-phases, terminus pin, loop-side X recenter,
     # bbox shrink + row tighten / push, captioned-icon pad.  Most
     # phases here run unconditionally; a few are gated on
     # ``center_ports`` or on a specific topology (see each comment).
@@ -1997,22 +1997,13 @@ def _place_pass_c_content(
     # This final pass restores clean grid positions before validation.
     _snap_all_y_to_grid(graph, y_spacing)
     # On-track consumer Ys are now final/grid-snapped; the off-track
-    # reanchor (Stage 6.6 / 6.8) may run from here on.
+    # reanchor (Stage 6.6) may run from here on.
     graph._consumers_grid_snapped = True
     _snap(graph, "6.4")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.4")
 
-    # Stage 6.5: Grow TB-section bbox bottoms so they align with the
-    # downstream LR section's bbox bottom.  Without this the TB
-    # section's bbox ends right at the inter-section exit port Y,
-    # making the line look pinned to the section edge.
-    _align_tb_section_bbox_bottoms(graph, section_y_padding)
-    _snap(graph, "6.5")
-    if validate:
-        _run_pass_c_guards(graph, "after Stage 6.5")
-
-    # Stage 6.6: Re-anchor off-track inputs to their consumer's final
+    # Stage 6.6: Re-anchor off-track stations to their consumer's final
     # (snapped) Y.  Stage 5.2's lift placed them relative to pre-snap
     # consumer Ys; snapping the consumer to the grid can shift it by
     # up to half a pitch, which would collapse the y_spacing gap above
@@ -2020,68 +2011,10 @@ def _place_pass_c_content(
     # consumer.y - n*y_spacing on the final grid and grows the bbox
     # upward if the new position rises above the padding zone.
     _reanchor_off_track_to_consumer(graph, y_spacing, section_y_padding)
-    # Same canvas-fit safeguard as after Stage 5.2: a reanchor-driven
-    # bbox grow can push the topmost section above the canvas top.
     _shift_graph_into_canvas(graph, section_y_padding)
     _snap(graph, "6.6")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.6")
-
-    # Stage 6.7: Re-center full-bundle columns around the row's final
-    # trunk Y.  Under ``center_ports``, ``_redistribute_full_bundle_columns``
-    # runs early when only local port Ys are available; for terminal
-    # sections whose port Y differs from the row's eventual trunk Y, the
-    # symmetric fan ends up offset from the trunk row (e.g. Reporting's
-    # Shiny at the trunk row, Quarto two slots below, instead of one above
-    # and one below).  This re-center uses the final inter-section bundle
-    # Y as the anchor so the trunk row stays empty in each fanned column.
-    #
-    # Under ``diamond_style: symmetric`` this is the sole pass (no early
-    # Stage 4.10 companion runs) -- see ``_recenter_full_bundle_columns``'s
-    # docstring for why anchoring on the final row trunk is correct even
-    # without an earlier guess to correct.
-    #
-    # Stage 6.8 and Stage 6.9 below restore invariants the recenter
-    # breaks.
-    if graph.center_ports or graph.diamond_style == "symmetric":
-        _run_placement_per_row(
-            graph,
-            validate,
-            "6.7",
-            _recenter_full_bundle_columns,
-            y_spacing,
-        )
-        # Stage 6.7a: re-carry the sole successors of the columns the recenter
-        # just re-fanned; the Stage 4.10a carry ran against the earlier guess.
-        _carry_full_bundle_continuations(graph)
-        # Stage 6.7b: carry each symmetric fork's dead-end continuation onto its
-        # branch track.  Stage 6.7c/6.7d then pin the section, its entry port and
-        # the reconvergence spine that port feeds to the incoming bundle -- all
-        # must follow the recenter that fixes the branch Ys they align to.
-        _carry_symmetric_branch_continuations(graph, section_y_padding)
-        _align_symfan_section_to_row_feeder(graph)
-        _center_lr_entry_ports_on_fork(graph, y_spacing)
-        _center_lr_exit_ports_on_join(graph)
-        _snap(graph, "6.7")
-
-        # Stage 6.8: Re-anchor off-track inputs after the recenter.
-        # The recenter moves consumers to the final trunk-anchored Y,
-        # which can leave the off-track icon stranded at the old
-        # consumer Y (overlapping the consumer station instead of
-        # sitting one row above it).  Uses each consumer's post-
-        # recenter Y as the new anchor and grows the section bbox
-        # upward when the lifted band moves above its current top.
-        _reanchor_off_track_to_consumer(graph, y_spacing, section_y_padding)
-        _snap(graph, "6.8")
-
-        # Stage 6.9: Re-run row top-align.  A Stage 6.8 reanchor-
-        # driven bbox grow leaves the section's bbox above its row
-        # mates'; pull row mates' bbox tops up to match so the section
-        # row stays flush along its top edge.
-        _top_align_row_bboxes_only(graph)
-        _snap(graph, "6.9")
-        if validate:
-            _run_pass_c_guards(graph, "after Stage 6.9")
 
     # Stage 6.10: After fan-re-centering, single-station downstream
     # columns (e.g. terminus file icons) may have stayed at their
@@ -2092,26 +2025,6 @@ def _place_pass_c_content(
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.10")
 
-    # Stage 6.11: Auto-balance pass.  For sections whose final layout
-    # still leaves an empty band above the trunk while more siblings
-    # sit below than above, lift bottommost movable siblings into the
-    # empty top band so content sits symmetrically around the trunk.
-    # Runs after re-centering and terminus-Y pinning so it sees the
-    # final trunk Y.  U-turn-safe and bbox-bounded.
-    # Frozen reference for Stage 6.11 (see _snapshot_placement_refs).
-    _snapshot_placement_refs(graph)
-    _run_placement_per_row(
-        graph,
-        validate,
-        "6.11",
-        _balance_section_content_around_trunk,
-        section_y_padding,
-        y_spacing,
-    )
-    _snap(graph, "6.11")
-    if validate:
-        _run_pass_c_guards(graph, "after Stage 6.11")
-
     # Stage 6.12: Recenter fan-out side stations on their loop midpoint.
     # The layer-based X assignment places off-trunk siblings (e.g. propd,
     # dream, DESeq2 fanned off limma between section entry and annotate
@@ -2121,12 +2034,70 @@ def _place_pass_c_content(
     # Reposition each side station to the midpoint of the two diagonal
     # corner Xs derived from the actual routing geometry.
     _run_placement_per_row(graph, validate, "6.12", _recenter_loop_side_stations)
+    # Reads each inbound bundle's span from the station Xs the recentre settles.
+    _shift_sparse_loop_stations_to_clear_bundle(graph, y_spacing, section_y_padding)
+    if graph.diamond_style == "symmetric":
+        _apply_half_grid_symmetric_diamonds(graph, y_spacing)
+    # Reads the half-grid marks, so it follows every pass that places or
+    # dissolves a half-pitch pair; the planned-fan marks name only plan-owned
+    # stations, which it skips.
+    _expand_orphaned_half_grid_stations(graph, y_spacing, section_y_padding)
+    # Every mover of stations within a row has run: the MARGIN request helpers
+    # take their seats beside their settled anchors, and the lane plan is
+    # decided with them in it.  The box sizers below read its lanes and move no
+    # station relative to another.
+    seat_margin_helpers(graph)
+    # The window plan seats each station's x against the decided record's lane
+    # offsets, so it runs between the decision and the seal.
+    decided = decide_lane_plan(graph)
+    place_window_stations(graph, decided)
+    if validate and decided is not None and build_lane_plan(graph) != decided:
+        raise PhaseInvariantError(
+            "Stage 6.12: the window plan moved a station across an order or "
+            "sign the lane record reads"
+        )
+    if validate and decided is not None:
+        breaches = seam_order_breaches(graph, decided)
+        if breaches:
+            raise PhaseInvariantError(
+                "Stage 6.12: the lane plan changes bundle order across a seam "
+                "(drawing rule 5): " + "; ".join(breaches)
+            )
     _snap(graph, "6.12")
+    seal_lane_plan(graph, decided)
+    if graph.has_rail_sections:
+        call_guard(_guard_rail_interior_as_laid, graph, "at the Stage 6.12 seal")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.12")
 
+    # Stage 6.12a: Hold each horizontal-flow section's left and right edges
+    # clear of its perpendicular (TOP/BOTTOM) ports' outermost lanes, the
+    # rotation of the inset the Y-axis sizing keeps for a vertical flow's
+    # LEFT/RIGHT ports.  A grow can widen a section into its column neighbour,
+    # so re-enforce the inter-column gaps.
+    if _reserve_perp_port_edge_inset(graph):
+        reenforce_column_gaps(graph)
+    _snap(graph, "6.12a")
 
-def _stack_rows(
+    # Stage 6.12b: Level the anchored edges of the boxes in a grid column that
+    # start their content at one X, the X mirror of the row top-align at Stage
+    # 5.3.  Runs once every X-axis box mover has settled (Stage 1.1 sizing, the
+    # Stage 3.3 runway grow, the Stage 6.12a perp inset), so the levelled edge
+    # is not re-broken by a later widen.
+    _level_column_anchor_edges(graph)
+    _snap(graph, "6.12b")
+
+    # Stage 6.12c: Grow TB-section bbox bottoms so they align with the
+    # downstream LR section's bbox bottom.  Without this the TB section's bbox
+    # ends right at the inter-section exit port Y, making the line look pinned
+    # to the section edge.
+    _align_tb_section_bbox_bottoms(graph, section_y_padding)
+    _snap(graph, "6.12c")
+    if validate:
+        _run_pass_c_guards(graph, "after Stage 6.12c")
+
+
+def _finalize_layout(
     graph: MetroGraph,
     *,
     validate: bool,
@@ -2134,9 +2105,10 @@ def _stack_rows(
     section_y_padding: float,
     section_y_gap: float,
 ) -> None:
-    """Stage 6.13 and Stage 6.14: the cross-row inter-row stacking -- shrink
-    and tighten row-mate bboxes, then shift sparse loop-side stations and
-    propagate the resulting bbox growth to lower rows."""
+    """Stage 6.13 through the final guards: the inter-row stacking (shrink and
+    tighten row-mate boxes, push lower rows clear of a grown box), symmetric
+    top padding with the fold exits lowered onto their targets, the canvas grid
+    snap, and the top refit of the Stage 4.8a consumers."""
     # Stage 6.13: Shrink rowspan / row-mate bboxes whose content moved
     # up after compact (e.g. ``_fan_source_inputs_upward`` lifted the
     # bottom rows away from the bbox bottom), then pull lower rows up
@@ -2148,34 +2120,16 @@ def _stack_rows(
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.13")
 
-    # Stage 6.14: Shift sparse loop-side stations (e.g. ``grea`` -- one
-    # incoming, one outgoing, single-line consumer) onto a half-grid Y
-    # when sharing the full-row Y with a busier sibling whose inbound
-    # bundle would otherwise cross the sparse station's marker bbox.
-    # When the shift grows a section's bbox downward, the helper also
-    # pushes lower-row sections down internally to restore
-    # ``section_y_gap``.
-    _shift_and_propagate_loop_stations(
-        graph, y_spacing, section_y_padding, section_y_gap
-    )
+    # Stage 6.14: The Stage 6.12 sparse loop shift may grow a box downward
+    # after row offsets were fixed from the pre-grow heights; push the rows
+    # below it down to restore ``section_y_gap``.
+    push_lower_rows_after_bbox_grow(graph, section_y_gap)
     _snap(graph, "6.14")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.14")
 
-
-def _finalize_layout(
-    graph: MetroGraph,
-    *,
-    validate: bool,
-    y_spacing: float,
-    section_y_padding: float,
-    section_y_gap: float,
-) -> None:
-    """Stage 6.15a through the final guards: restore symmetric top padding,
-    re-snap the canvas to the grid, re-align perpendicular entry ports with
-    their feeders, and run the closing Pass C invariant checks."""
     # Stage 6.15a: Restore top padding symmetric with the bottom.  Fan
-    # re-distribution (Stages 4.9 / 4.10 / 6.7 / 6.11) can lift a branch
+    # re-distribution (Stage 4.9 and the Stage 4.8 close) can lift a branch
     # above the content-top line the bbox was sized for, crowding the
     # topmost marker against the bbox top while the bottom keeps its full
     # band.  Grow each bbox top to a full ``section_y_padding`` above the
@@ -2214,108 +2168,18 @@ def _finalize_layout(
     # to integer multiples of ``y_spacing``.  No-op when residues are
     # mixed.
     _snap_canvas_y_to_grid(graph, y_spacing, section_y_padding)
+    # Stage 4.8a dropped these consumers' content without lowering their box
+    # top; refit it after the last Y move.
+    if graph._carrier_clearance_shifted:
+        refit_tops_after_entry_resnap(
+            graph, set(graph._carrier_clearance_shifted), section_y_padding
+        )
     _snap(graph, "6.15")
     if validate:
         _run_pass_c_guards(graph, "after Stage 6.15")
 
-    # Stage 6.16: Re-align entry ports and junctions with their now-settled
-    # feeders.  A vertical-flow (TB/BT) section's perpendicular entry port is
-    # pinned a fixed offset above its first internal station, so the late
-    # vertical settling (Stages 6.13-6.15) that shifts the section's content
-    # also drags the entry port off the upstream feeder Y it was snapped to in
-    # Stage 3.2, re-introducing an inter-section S-kink.  Re-running the
-    # alignment for vertical-flow sections only re-snaps the port to its
-    # now-settled feeder, while leaving the horizontal-flow (LR/RL) ports on
-    # the positions the settling deliberately gave them.  Junctions then
-    # re-anchor to the settled exit/entry port Ys regardless of direction
-    # (they live in inter-section space and aren't moved by the settling
-    # phases, so otherwise a fan-out bundle dips to a stale junction Y).
-    perp_entry_ys_before_resnap = {
-        pid: graph.stations[pid].y
-        for sec in graph.sections.values()
-        for pid in sec.entry_ports
-        if pid in graph.stations
-        and pid in graph.ports
-        and graph.ports[pid].side in perpendicular_port_sides(sec.direction or "LR")
-    }
-    _align_entry_ports(graph, vertical_only=True)
-    # The re-snap above is the last mover of these ports, so a top sized while
-    # one sat higher may be lowered.  Scoped to the sections
-    # that actually moved: replaying the fit corpus-wide re-opens the transient
-    # row-flush the content-hug pass is entitled to undo.
-    resnapped = {
-        graph.stations[pid].section_id or ""
-        for pid, was in perp_entry_ys_before_resnap.items()
-        if abs(graph.stations[pid].y - was) > SAME_COORD_TOLERANCE
-    }
-    # Stage 4.8a dropped these consumers' content without lowering their box top,
-    # leaving the same top slack a re-snapped port would; hug them here too.
-    resnapped |= graph._carrier_clearance_shifted
-    if resnapped:
-        refit_tops_after_entry_resnap(graph, resnapped, section_y_padding)
-    _apply_planned_fan_port_geometry(graph)
-    _position_junctions(graph)
-    _snap(graph, "6.16")
     if validate:
-        _run_pass_c_guards(graph, "after Stage 6.16")
-
-    # Stage 6.17: Re-materialise semantic fan frames against their settled
-    # centreline, then compact unsupported legacy diamonds where requested.
-    _run_placement(
-        graph,
-        validate,
-        "6.17",
-        _apply_planned_fan_geometry,
-        _snapshot_planned_fan_centrelines(graph),
-    )
-    if graph.diamond_style == "symmetric":
-        _apply_half_grid_symmetric_diamonds(graph, y_spacing)
-    _snap(graph, "6.17")
-
-    # Stage 6.18: Seat orphaned half-pitch stations on a full grid row (see
-    # _expand_orphaned_half_grid_stations and CONTRACT.md Stage 6.18).  Must
-    # follow every pass that places or dissolves a half-pitch pair, so the
-    # half-grid marks are final.
-    _expand_orphaned_half_grid_stations(graph, y_spacing, section_y_padding)
-    _snap(graph, "6.18")
-
-    # Stage 6.17 is a late semantic placement, downstream of the corpus-wide
-    # content-top fit.  Refit only the sections whose plan-owned coordinates it
-    # materialised, and only when their top band carries no routing approach.
-    planned_fan_sections = planned_fan_layout_section_ids(graph)
-    if planned_fan_sections:
-        refit_empty_section_tops_to_content(
-            graph,
-            planned_fan_sections,
-            section_y_padding,
-        )
-        # The band a planned fan lifted content into may be one the row above
-        # already reaches, and the grow below cannot breach that ceiling.
-        # Widening the row boundary first gives it the room to reach the full
-        # band, exactly as the corpus-wide fit does at Stage 6.15a.
-        _reserve_row_gap_for_top_padding(
-            graph,
-            section_y_padding,
-            section_y_gap,
-            planned_fan_sections,
-        )
-        grow_section_bands_to_content(
-            graph,
-            planned_fan_sections,
-            section_y_padding,
-            section_y_gap,
-        )
-        push_lower_rows_after_bbox_grow(graph, section_y_gap)
-        # This placement is the last mover of content, so the settled extents
-        # the fidelity check reads are the ones measured here.
-        _snapshot_struct_heights_below_top(graph, section_y_padding)
-    _snap(graph, "6.18a")
-
-    if validate:
-        if graph._defer_final_guards:
-            graph._after_final_deferred = True
-        else:
-            _run_after_final_checkpoint(graph, section_y_gap, section_y_padding)
+        graph._after_final_deferred = True
 
 
 def _run_after_final_checkpoint(
@@ -2323,9 +2187,9 @@ def _run_after_final_checkpoint(
 ) -> None:
     """Run the closing ``after final`` validate checkpoint on the settled graph.
 
-    The single call site for the checkpoint's guard set: ``_finalize_layout``
-    runs it directly, and ``compute_layout`` re-runs it here once the
-    geometric-bypass cycle has settled the geometry a deferred pass skipped.
+    ``_finalize_layout`` only records that a validated pass reached the
+    checkpoint; ``compute_layout`` runs it once every pass has settled and the
+    title-band lift has moved the map to where render draws it.
     """
     run_validate_guards(
         graph,

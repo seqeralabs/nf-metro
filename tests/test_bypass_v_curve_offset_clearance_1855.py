@@ -126,7 +126,7 @@ def test_offset_lane_is_what_binds_the_box():
         for section, helper, lane, _top, bot in _lane_clearances(graph)
         if section == "processing"
     }
-    lane, bottom_clearance = rows["__bypass_quant_search_2"]
-    anchor = graph.stations["__bypass_quant_search_2"].y
+    lane, bottom_clearance = rows["__bypass_quant__search"]
+    anchor = graph.stations["__bypass_quant__search"].y
     assert lane > anchor + _TOL, (lane, anchor)
     assert bottom_clearance >= _V_CURVE_CLEARANCE - _TOL

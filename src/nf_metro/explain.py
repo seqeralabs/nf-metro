@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from nf_metro.parser.model import MetroGraph, Section
 
 from nf_metro.introspect import station_kind
+from nf_metro.parser.model import MERGE_JUNCTION_PREFIX
 from nf_metro.parser.provenance import (
     ConnectorEndpointRole,
     DecisionReason,
@@ -270,6 +271,12 @@ def _add_direction_decisions(
                 "The tall-anchor packer selected horizontal flow and locked it "
                 "so later direction inference cannot rotate the stacked chain."
             )
+        elif provenance.reason is DecisionReason.RAIL_SECTION_DIRECTION:
+            rule = provenance.reason.value
+            detail = (
+                "Rails run left to right, so the section's horizontal flow is "
+                "locked before direction inference reads the grid."
+            )
         elif provenance.reason is DecisionReason.FLOW_REORIENTED_DIRECTION:
             rule = provenance.reason.value
             detail = (
@@ -383,7 +390,7 @@ def _add_junction_decisions(graph: MetroGraph, decisions: list[dict[str, Any]]) 
         out_edges = graph.edges_from(jid)
         in_edges = graph.edges_to(jid)
 
-        if jid.startswith("__merge_"):
+        if jid.startswith(MERGE_JUNCTION_PREFIX):
             src_sections = sorted(
                 {
                     graph.section_for_station(e.source) or "?"

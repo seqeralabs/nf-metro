@@ -12,10 +12,11 @@ from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
     CURVE_RADIUS,
     DIAGONAL_RUN,
-    MIN_STRAIGHT_INTER,
 )
 from nf_metro.layout.routing.common import RoutedPath
 from nf_metro.parser.model import MetroGraph
+
+MIN_STRAIGHT_INTER = 15.0
 
 
 def route_inter_section_edges(

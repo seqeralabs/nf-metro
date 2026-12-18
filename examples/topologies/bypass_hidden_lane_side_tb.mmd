@@ -1,0 +1,15 @@
+%%metro title: Hidden bypass lane side (TB section)
+%%metro line: line1 | Line 1
+%%metro line: line2 | Line 2
+graph LR
+    subgraph s [Section]
+        %%metro direction: TB
+        step1[step1]
+        step2[step2]
+        step3[step3]
+        _skip
+        step1 -->|line1,line2| step2
+        step2 -->|line1,line2| step3
+        step1 -->|line1| _skip
+        _skip -->|line1| step3
+    end

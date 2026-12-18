@@ -30,13 +30,14 @@ SEMANTIC_VALID_LAYOUT_BROKEN = [
 ]
 
 DEFERRED_ROUTE_GUARD_FAILURES = [
+    # seed_15's render aborts on two lines sharing one channel.
     (
         "hash_seed_determinism/seed_15.mmd",
-        "bundle 's8__exit_left_8'->'s10__entry_right_19' corner (623.0,616.0)",
+        "collinear overlay",
     ),
     (
         "hash_seed_determinism/seed_77.mmd",
-        "destination-tail bundle into port 's16__entry_right_18'",
+        "[peel-off bundle braids into port] peel-off bundle into port",
     ),
 ]
 
@@ -427,12 +428,12 @@ def test_render_per_output_theme_override(tmp_path):
     _declare(
         mmd,
         "%%metro output: seqera.svg | theme=seqera",
-        "%%metro output: nfcore.svg | theme=nfcore",
+        "%%metro output: default.svg | theme=default",
     )
     result = CliRunner().invoke(cli, ["render", str(mmd)])
     assert result.exit_code == 0, result.output
     assert (tmp_path / "seqera.svg").read_text() != (
-        tmp_path / "nfcore.svg"
+        tmp_path / "default.svg"
     ).read_text()
 
 
@@ -619,14 +620,19 @@ def test_info_output():
 
 def test_info_default_matches_formatter():
     """Default text output equals the non-verbose formatter, byte-for-byte."""
-    from nf_metro.introspect import build_info, format_info_text
+    from nf_metro.introspect import (
+        build_info,
+        format_info_text,
+        rendered_section_numbers,
+    )
     from nf_metro.parser import parse_metro_mermaid
 
     runner = CliRunner()
     result = runner.invoke(cli, ["info", str(RNASEQ_MMD)])
     assert result.exit_code == 0
     graph = parse_metro_mermaid(RNASEQ_MMD.read_text())
-    expected = format_info_text(build_info(graph), verbose=False)
+    report = build_info(graph, section_numbers=rendered_section_numbers(graph))
+    expected = format_info_text(report, verbose=False)
     assert result.stdout == expected + "\n"
     # The verbose-only sections must not leak into the default output.
     assert "Section dependency graph:" not in result.output
@@ -688,7 +694,7 @@ def test_render_with_theme(tmp_path):
     out = tmp_path / "output.svg"
     runner = CliRunner()
     result = runner.invoke(
-        cli, ["render", str(RNASEQ_MMD), "-o", str(out), "--theme", "light"]
+        cli, ["render", str(RNASEQ_MMD), "-o", str(out), "--theme", "transparent"]
     )
     assert result.exit_code == 0, result.output
     assert out.exists()
@@ -1303,7 +1309,7 @@ def test_render_many_theme_option(tmp_path):
     out = tmp_path / "out.svg"
     manifest = _write_manifest(
         tmp_path,
-        [{"input": str(RNASEQ_MMD), "output": str(out), "theme": "light"}],
+        [{"input": str(RNASEQ_MMD), "output": str(out), "theme": "transparent"}],
     )
     result = CliRunner().invoke(cli, ["render-many", str(manifest)])
     assert result.exit_code == 0, result.output
@@ -1419,7 +1425,7 @@ def test_render_empty_flag_forces_all_active(tmp_path):
     assert result.exit_code == 0, result.output
     svg = out.read_text()
     assert 'stroke="#ff0000"' in svg
-    assert 'stroke="#0000ff"' in svg
+    assert 'stroke="#6161FF"' in svg
 
 
 def test_render_many_inactive_lines_list(tmp_path):
@@ -1715,10 +1721,10 @@ def test_info_verbose_carries_warnings_once(tmp_path):
 @pytest.mark.parametrize(
     "style, expected",
     [
-        ("", "nfcore"),
-        ("%%metro style: dark\n", "nfcore"),
+        ("", "default"),
         ("%%metro style: seqera\n", "seqera"),
-        ("%%metro style: nonesuch\n", "nfcore"),
+        ("%%metro style: seqera, london-tube\n", "seqera, london-tube"),
+        ("%%metro style: nonesuch\n", "default"),
     ],
 )
 def test_info_reports_the_resolved_theme(tmp_path, style, expected):
@@ -1762,7 +1768,7 @@ def test_manifest_flag_overrides_a_map_that_opted_out(tmp_path):
 
 
 def test_theme_option_accepts_every_style_directive_value(tmp_path):
-    """`--theme` takes the values `%%metro style:` takes, alias included."""
+    """`--theme` takes the values `%%metro style:` takes."""
     from nf_metro.themes import STYLE_NAMES
 
     src = _simple_map(tmp_path)
@@ -1775,37 +1781,33 @@ def test_theme_option_accepts_every_style_directive_value(tmp_path):
         assert out.exists()
 
 
-def test_theme_alias_renders_as_the_brand_it_names(tmp_path):
-    """`--theme dark` draws what `--theme nfcore` draws."""
+def test_a_mode_is_not_a_theme_name(tmp_path):
+    """`--mode` picks the palette; `--theme dark` names no theme."""
     src = _simple_map(tmp_path)
-    aliased = tmp_path / "aliased.svg"
-    canonical = tmp_path / "canonical.svg"
-    for target, name in ((aliased, "dark"), (canonical, "nfcore")):
-        result = CliRunner().invoke(
-            cli, ["render", str(src), "-o", str(target), "--theme", name]
-        )
-        assert result.exit_code == 0, result.output
-    assert aliased.read_text() == canonical.read_text()
+    result = CliRunner().invoke(
+        cli, ["render", str(src), "-o", str(tmp_path / "x.svg"), "--theme", "dark"]
+    )
+    assert result.exit_code != 0
+    assert "unknown theme 'dark'" in result.output
 
 
 class _ServerStarted(Exception):
     """Raised by a stub server to end the command before it binds a port."""
 
 
-def test_serve_multi_accepts_the_theme_alias(monkeypatch):
-    """The alias resolves before `serve-multi` looks the theme up."""
-    from nf_metro.themes import THEMES
+def test_serve_multi_serves_its_theme_stack(monkeypatch):
+    from nf_metro.themes import resolve_stack
 
     started: dict[str, object] = {}
 
-    def _stub_serve_multi(theme, **kwargs):
-        started["theme"] = theme
+    def _stub_serve_multi(stack, **kwargs):
+        started["stack"] = stack
         raise _ServerStarted
 
     monkeypatch.setattr("nf_metro.live.server.serve_multi", _stub_serve_multi)
-    result = CliRunner().invoke(cli, ["serve-multi", "--theme", "dark"])
+    result = CliRunner().invoke(cli, ["serve-multi", "--theme", "seqera"])
     assert isinstance(result.exception, _ServerStarted), result.output
-    assert started["theme"] is THEMES["nfcore"]
+    assert started["stack"] is resolve_stack("seqera")
 
 
 @pytest.mark.parametrize(
@@ -2073,3 +2075,109 @@ def test_render_result_names_every_input_in_a_batch(tmp_path):
         str(tmp_path / "a.svg"),
         str(tmp_path / "b.svg"),
     ]
+
+
+def _info_section_numbers(path: Path) -> dict[str, int | None]:
+    import json
+
+    result = CliRunner().invoke(cli, ["info", str(path), "--json"])
+    assert result.exit_code == 0, result.output
+    return {sec["id"]: sec["number"] for sec in json.loads(result.stdout)["sections"]}
+
+
+def test_info_reports_the_numbers_the_render_draws_for_number_zero():
+    """A section set to 0 draws no badge, so ``info`` reports none for it and
+    numbers the others as the render does."""
+    numbers = _info_section_numbers(FIXTURES_DIR / "section_number_zero.mmd")
+    assert numbers == {"first": None, "second": 1, "third": None, "fourth": 2}
+
+
+def test_info_reports_an_authored_number_override(tmp_path):
+    path = tmp_path / "override.mmd"
+    path.write_text(
+        "graph LR\n"
+        "    subgraph first [First]\n"
+        "        %%metro number: 7\n"
+        "        a[A]\n"
+        "    end\n"
+        "    subgraph second [Second]\n"
+        "        b[B]\n"
+        "    end\n"
+    )
+    assert _info_section_numbers(path) == {"first": 7, "second": 1}
+
+
+def test_info_text_shows_no_number_for_a_number_zero_section():
+    result = CliRunner().invoke(
+        cli, ["info", str(FIXTURES_DIR / "section_number_zero.mmd")]
+    )
+    assert result.exit_code == 0
+    assert "- number: null\n    name: First" in result.stdout
+    assert "- number: 1\n    name: Second" in result.stdout
+
+
+def test_rendered_section_numbers_raises_no_layout_warnings():
+    """Layout spacing warnings belong to render, not to ``info``."""
+    import warnings
+
+    from nf_metro.introspect import rendered_section_numbers
+    from nf_metro.parser import parse_metro_mermaid
+
+    graph = parse_metro_mermaid(RNASEQ_MMD.read_text())
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert rendered_section_numbers(graph) is not None
+    assert not caught
+
+
+def test_info_reports_no_number_for_a_hidden_section(tmp_path):
+    """A hidden section draws no box and so no badge; it reports none."""
+    path = tmp_path / "hidden.mmd"
+    path.write_text(
+        "%%metro line: main | Main | #ff0000\n"
+        "graph LR\n"
+        "    subgraph first [First]\n"
+        "        a[A]\n"
+        "    end\n"
+        "    subgraph _middle [Middle]\n"
+        "        b[B]\n"
+        "    end\n"
+        "    subgraph last [Last]\n"
+        "        c[C]\n"
+        "    end\n"
+        "    a -->|main| b\n"
+        "    b -->|main| c\n"
+    )
+    assert _info_section_numbers(path) == {"first": 1, "_middle": None, "last": 2}
+
+
+def test_info_falls_back_to_authored_numbers_when_layout_fails(monkeypatch):
+    """With no laid-out numbers, an authored 0 still reports none and the
+    warning says the numbers are not the rendered ones."""
+    import json
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("nf_metro.layout.engine.compute_layout", fail)
+    result = CliRunner().invoke(
+        cli, ["info", str(FIXTURES_DIR / "section_number_zero.mmd"), "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["warnings"] == [
+        "layout failed, so section numbers are as authored or parsed, not as rendered"
+    ]
+    assert {sec["id"]: sec["number"] for sec in report["sections"]} == {
+        "first": None,
+        "second": 2,
+        "third": None,
+        "fourth": 4,
+    }
+
+
+def test_info_reports_renumbered_sections_of_a_real_map():
+    """Route renumbering swaps two sections' numbers against parse order."""
+    numbers = _info_section_numbers(EXAMPLES_DIR / "differentialabundance.mmd")
+    assert numbers["reporting"] == 5
+    assert numbers["plots"] == 4

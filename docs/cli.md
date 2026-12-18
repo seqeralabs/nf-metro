@@ -9,7 +9,7 @@ nf-metro ships eleven commands.
 | ------------------------------------------ | -------------------------------------------------------------- |
 | [`render`](#nf-metro-render)               | Render one or more `.mmd` files to SVG or interactive HTML     |
 | [`render-many`](#nf-metro-render-many)     | Render a JSON manifest of render jobs in one process           |
-| [`convert`](#nf-metro-convert)             | Convert a Nextflow `-with-dag` Mermaid file to nf-metro format |
+| [`convert`](#nf-metro-convert)             | Convert a Nextflow or Snakemake DAG export to nf-metro format  |
 | [`validate`](#nf-metro-validate)           | Check a `.mmd` file for errors without producing output        |
 | [`info`](#nf-metro-info)                   | Show what nf-metro parsed and derived from a map               |
 | [`explain`](#nf-metro-explain)             | Show _why_ the layout engine made each decision                |
@@ -24,10 +24,10 @@ Every command also takes `--help`.
 
 ## Terminal output
 
-Help, errors, warnings, and progress are rendered in colour with [rich-click](https://ewels.github.io/rich-click/), with warnings and errors grouped into yellow and red panels.
+Help, errors, warnings, and progress are rendered in color with [rich-click](https://ewels.github.io/rich-click/), with warnings and errors grouped into yellow and red panels.
 `render`'s and `info`'s YAML results go to stdout, with warnings, summaries, and progress on stderr, so a caller can parse either command's stdout without picking through human-readable text.
 Other commands print their result to stdout as they always have.
-Piped stdout is never coloured.
+Piped stdout is never colored.
 
 ![`nf-metro --help`](assets/img/nf-metro-help.svg)
 
@@ -71,15 +71,13 @@ See the [precedence table](/nf-metro/guide/#cli-flags-and-directive-precedence) 
 | -------------------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `-o`, `--output PATH`                                                | `%%metro output:`, else `<input>.<format>` | Output file path (only valid with a single `INPUT_FILE`). Repeat it to write several formats from one run: `-o map.svg -o map.png`. With no `-o`, the map's `%%metro output:` directive supplies the path(s), each with its own [per-output overrides](#per-output-render-overrides); with neither, the sibling `<input>.<format>`                                                                                           |
 | `--format [svg\|html\|png\|gif\|webp\|mp4\|webm]`                    | inferred from `--output`, else `svg`       | Output format: `svg`, `png`, `html` for an interactive self-contained page, or `gif`/`webp`/`mp4`/`webm` for a [looping video](#looping-video-of-the-animation). `-o map.png` selects PNG on its own                                                                                                                                                                                                                         |
-| `--from-nextflow`                                                    | off                                        | Convert Nextflow `-with-dag` Mermaid input before rendering                                                                                                                                                                                                                                                                                                                                                                  |
+| `--from [nextflow\|snakemake]`                                       | none (an nf-metro map)                     | Convert a workflow manager's DAG before rendering: Nextflow `-with-dag` Mermaid input, or (experimental) Snakemake `--rulegraph` or `--dag` output (DOT or mermaid-js)                                                                                                                                                                                                                                                       |
 | `--debug / --no-debug`                                               | off                                        | Show the debug overlay (ports, hidden stations, edge waypoints)                                                                                                                                                                                                                                                                                                                                                              |
 | `--reject-output-outside-source / --no-reject-output-outside-source` | off                                        | Refuse a `%%metro output:` declaration that resolves outside the pipeline repository holding the `.mmd` (an absolute path, or a `..` escape past the repo root), or into its `.git/`, instead of writing there. Outside a git working tree the boundary falls back to the `.mmd`'s own directory. Never applies to an explicit `-o`. Meant for rendering a map you didn't author, e.g. a CI job rendering a fork PR's `.mmd` |
 
 #### Per-output render overrides
 
-A `%%metro output:` path may carry its own render settings after a `|`, so one
-`nf-metro render` pass writes several differently-configured files with no CLI
-flags at all:
+A `%%metro output:` path may carry its own render settings after a `|`, so one `nf-metro render` pass writes several differently-configured files with no CLI flags at all:
 
 ```metro
 %%metro output: nf-core-demo_metro_map.svg
@@ -90,12 +88,9 @@ flags at all:
 %%metro output: nf-core-demo_metro_map_light.png    | mode=light
 ```
 
-Right of the first `|` is a space- or comma-separated list of `key=value`
-tokens; `animate` may also be written bare, meaning `animate=true`. An
-override applies to every path on its own line and beats the matching global
-flag for that output alone. Only options that change how the map is _drawn_
-are accepted — nothing here can change what the map _is_, so every declared
-output is the same diagram:
+Right of the first `|` is a space- or comma-separated list of `key=value` tokens; `animate` may also be written bare, meaning `animate=true`.
+An override applies to every path on its own line and beats the matching global flag for that output alone.
+Only options that change how the map is _drawn_ are accepted, and nothing here can change what the map _is_, so every declared output is the same diagram:
 
 | Key            | Equivalent flag  | Example                    |
 | -------------- | ---------------- | -------------------------- |
@@ -105,34 +100,40 @@ output is the same diagram:
 | `scale`        | `--scale`        | `scale=3`                  |
 | `raster_width` | `--raster-width` | `raster_width=800`         |
 
-An unknown key, or a value the matching flag would reject, is warned about and
-ignored; the output itself still renders under the run's global options.
+An unknown key, or a value the matching flag would reject, is warned about and ignored; the output renders under the run's global options.
 
-`mode` and `theme` are baked when the SVG is serialized rather than when the
-map is laid out, so the static SVG and both PNGs above share a single layout
-run — only the animated SVG needs one of its own. Four files, two layouts.
+`mode` is baked when the SVG is serialized rather than when the map is laid out, so the static SVG and both PNGs above share a single layout run, and only the animated SVG needs one of its own.
+Four files, two layouts.
+Outputs with different `theme` values are laid out separately, because a theme can set layout options.
+`theme` takes the same stacks and theme files as `--theme`: quote a stack (`theme="seqera, london-tube"`), and theme files resolve against the `.mmd`.
 
 ### Theme and branding
 
-| Option                                                                                        | Default                      | Description                                                                                                                                                                                                                                                                                                                                        |
-| --------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--theme [dark\|light\|nfcore\|nfcore-dark\|nfcore-light\|seqera\|seqera-dark\|seqera-light]` | from `style:`, else `nfcore` | Visual theme. A bare brand name (`nfcore`, `seqera`) takes the mode from `--mode`, and the suffixed names pin a mode. `dark` is a legacy alias for `nfcore`. Takes the same names as its directive twin `%%metro style:`, but exactly as spelled here. An unknown or wrong-case name exits with an error, where the directive warns and falls back |
-| `--mode [light\|dark]`                                                                        | from `mode:`, else `dark`    | Display mode, independent of the brand. Bakes the chosen mode's palette. Use it for light or dark PNG export. Directive twin: `%%metro mode:`                                                                                                                                                                                                      |
-| `--logo PATH`                                                                                 | none                         | Logo image path (errors if the path does not exist). Directive twin: `%%metro logo:`                                                                                                                                                                                                                                                               |
-| `--title TEXT`                                                                                | from `title:`                | Pipeline title. Directive twin: `%%metro title:`                                                                                                                                                                                                                                                                                                   |
-| `--caption TEXT`                                                                              | none                         | Free-text caption or attribution line rendered bottom-left of the map (for example, `Adapted from Author et al., Journal (Year)`). Directive twin: `%%metro caption:`                                                                                                                                                                              |
+| Option                 | Default                       | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--theme THEMES`       | from `theme:`, else `default` | Visual theme: a built-in name (`default`, `seqera`, `transparent`, `london-tube`, `nyc-subway`, `paris-metro`, `tokyo-metro`, `washington-metro`), a `.yaml` theme file, or a comma-separated list of both, merged left to right over `default` (see [Themes](/nf-metro/themes/)). `--mode` picks the palette a PNG bakes. Takes the same values as its directive twin `%%metro theme:`, whose theme files resolve against the `.mmd` rather than the working directory. An unknown name or missing file exits with an error, where the directive warns and falls back |
+| `--mode [light\|dark]` | from `mode:`, else `dark`     | Display mode, independent of the brand. Bakes the chosen mode's palette. Use it for light or dark PNG export. Directive twin: `%%metro mode:`                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `--logo PATH`          | none                          | Logo image path (errors if the path does not exist). Directive twin: `%%metro logo:`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `--title TEXT`         | from `title:`                 | Pipeline title. Directive twin: `%%metro title:`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `--caption TEXT`       | none                          | Free-text caption or attribution line rendered bottom-left of the map (for example, `Adapted from Author et al., Journal (Year)`). Directive twin: `%%metro caption:`                                                                                                                                                                                                                                                                                                                                                                                                  |
 
-`--theme light` is the transparent embed theme rather than a brand.
-Because it has no light/dark pair, `--mode` does not apply to it.
+`--theme transparent` (also accepted as `light`) is the transparent embed theme.
+Because it has one palette, `--mode` does not apply to it.
 
 ### Legend and logo
 
-| Option                      | Default | Description                                                                                                                                               |
-| --------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--legend TEXT`             | auto    | Position the legend and logo block: keyword (`bl`/`br`/`tl`/`tr`/`bottom`/`right`/`none`), `<keyword> \| canvas`, `<keyword> \| dx,dy`, or absolute `x,y` |
-| `--logo-scale FLOAT`        | 1.0     | Scale the logo within the legend block (1.0 = default auto-size)                                                                                          |
-| `--legend-min-height FLOAT` | 0       | Minimum legend content height in pixels (useful for single-line maps where the logo would otherwise be tiny)                                              |
-| `--legend-logo-gap FLOAT`   | auto    | Horizontal gap in pixels between the logo and the legend entries                                                                                          |
+| Option                                                  | Default    | Description                                                                                                                                                                                                        |
+| ------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--legend TEXT`                                         | auto       | Position the legend and logo block: keyword (`bl`/`br`/`tl`/`tr`/`bottom`/`right`/`none`), `<keyword> \| canvas`, `<keyword> \| dx,dy`, or absolute `x,y`                                                          |
+| `--legend-layout [vertical\|horizontal]`                | `vertical` | Stack the legend entries, or lay them out in rows that wrap at the map's width                                                                                                                                     |
+| `--legend-align [left\|right\|center\|between\|evenly]` | left       | Where the legend entries sit in the box: left, right, center, or with the spare room shared between them or evenly round them                                                                                      |
+| `--legend-width FLOAT`                                  | auto       | Legend box width in pixels; the entries flow to fit it                                                                                                                                                             |
+| `--legend-height FLOAT`                                 | auto       | Legend box height in pixels; the entries flow to fit it                                                                                                                                                            |
+| `--legend-logo [left\|top\|right\|bottom]`              | `left`     | Side of the legend entries the logo sits on                                                                                                                                                                        |
+| `--logo-position TEXT`                                  | `legend`   | Where the logo goes: `legend`, `title` (top-left, beside the title), or its own block placed like `--legend` (`tl`/`tr`/`bl`/`br`/`bottom`/`right`, with an optional `\| canvas` or `\| dx,dy`, or absolute `x,y`) |
+| `--logo-scale FLOAT`                                    | 1.0        | Scale the logo, in the legend block or standalone (1.0 = default auto-size)                                                                                                                                        |
+| `--legend-min-height FLOAT`                             | 0          | Minimum legend content height in pixels (useful for single-line maps where the logo would otherwise be tiny)                                                                                                       |
+| `--legend-logo-gap FLOAT`                               | auto       | Gap in pixels between the logo and the legend entries                                                                                                                                                              |
 
 ### Layout
 
@@ -143,6 +144,8 @@ Because it has no light/dark pair, `--mode` does not apply to it.
 | `--y-spacing FLOAT`                        | auto                   | Vertical spacing between tracks (auto is derived from the map's content so captioned icons and dense labels do not collide)                                                                                                                                                         |
 | `--section-x-gap FLOAT`                    | 50                     | Horizontal gap between sections                                                                                                                                                                                                                                                     |
 | `--section-y-gap FLOAT`                    | 50                     | Vertical gap between sections                                                                                                                                                                                                                                                       |
+| `--section-x-padding FLOAT`                | 50                     | Space between a section's box and its stations along x                                                                                                                                                                                                                              |
+| `--section-y-padding FLOAT`                | 50                     | Space between a section's box and its stations along y                                                                                                                                                                                                                              |
 | `--track-gap FLOAT`                        | 1                      | Visual gap in pixels (0 to 3) between adjacent line strokes in a bundle, edge to edge rather than center to center. 0 means the lines touch. Values above 3 are rejected                                                                                                            |
 | `--fold-threshold INTEGER`                 | 15                     | Max station-columns a section row may reach before the auto-layout wraps it onto the next row. Raise it to keep a long horizontal trunk on one row                                                                                                                                  |
 | `--diamond-style [straight\|symmetric]`    | `straight`             | Fork-join (diamond) layout: `straight` keeps the top branch on the main track, `symmetric` fans the branches evenly                                                                                                                                                                 |
@@ -151,8 +154,11 @@ Because it has no light/dark pair, `--mode` does not apply to it.
 | `--center-ports / --no-center-ports`       | off                    | Center inter-section ports on the shorter of the two connected sections. Lines then enter and exit at the visual midpoint                                                                                                                                                           |
 | `--compact-offsets / --no-compact-offsets` | off                    | Size each station only for the lines actually passing through it, rather than reserving a slot for every declared line                                                                                                                                                              |
 | `--label-angle FLOAT`                      | theme default (0)      | Angle in degrees for station labels (0 = horizontal). Useful for dense trunks where horizontal labels collide                                                                                                                                                                       |
+| `--label-offset FLOAT`                     | 11                     | Gap between a station marker and its label                                                                                                                                                                                                                                          |
+| `--diagonal-run FLOAT`                     | 30                     | Length of the 45-degree transition between two tracks                                                                                                                                                                                                                               |
+| `--curve-radius-ratio FLOAT`               | from theme (10 px)     | Corner radius at the line center, in multiples of the line width; `--stroke-scale` scales it                                                                                                                                                                                        |
 | `--font-scale FLOAT`                       | 1.0                    | Scale every text size and the label-width metrics that drive layout spacing                                                                                                                                                                                                         |
-| `--stroke-scale FLOAT`                     | 1.0                    | Scale track stroke weight and station pill size, widening bundle spacing, marker clearance, and rail pitch to match                                                                                                                                                                 |
+| `--stroke-scale FLOAT`                     | 1.0                    | Scale track stroke weight and station pill size, widening bundle spacing, marker clearance, corner radius and rail pitch to match                                                                                                                                                   |
 | `--scale FLOAT`                            | `2.0` png, `1.0` video | Raster formats only: multiply the rendered pixel dimensions                                                                                                                                                                                                                         |
 | `--raster-width INTEGER`                   | auto                   | Raster formats only: output width in pixels, height scaled with it. Overrides `--scale`. Resizes the picture, unlike `--width`                                                                                                                                                      |
 | `--width INTEGER`                          | auto                   | Output width in pixels. Grows the SVG canvas around a map drawn at its natural size; it does not scale the map                                                                                                                                                                      |
@@ -173,8 +179,29 @@ A flag given an out-of-range value exits with an error, while the equivalent `%%
 | `--inactive-lines TEXT`            | from `line:` directives | Comma-separated line IDs to render inactive: their strokes, chevrons, and legend swatches gray out, as do the stations, labels, and terminus icons touched only by inactive lines. Unknown IDs error. Fully replaces the map's `inactive`-marked lines. An empty value forces every line active. Does not edit the `.mmd` |
 | `--animate / --no-animate`         | off                     | Add animated balls traveling along the metro lines. A video output turns this on for you                                                                                                                                                                                                                                  |
 | `--fps FLOAT`                      | `12`                    | Video formats only: frames per second of the exported loop                                                                                                                                                                                                                                                                |
-| `--duration FLOAT`                 | the map's cycle         | Video formats only: length of one loop in seconds, compressing (or stretching) the map's own animation cycle into it                                                                                                                                                                                                      |
+| `--duration FLOAT`                 | the map's loop          | Video formats only: length of one loop in seconds, compressing (or stretching) the map's own animation loop into it                                                                                                                                                                                                       |
 | `--directional / --no-directional` | off                     | Draw static chevrons along each route pointing in the flow direction (source to target)                                                                                                                                                                                                                                   |
+
+### Hand edits
+
+A map saved from the playground keeps its hand edits on its last line (`%%metro edits:`).
+`nf-metro render map.mmd` applies them, with no option needed.
+
+A **Hand edits report** (`.edits.json`) carries its map, so it renders on its own:
+
+```bash frame="terminal"
+nf-metro render map.edits.json
+```
+
+This writes `map.svg` unless the map declares its outputs.
+It uses the theme and layout options the edits were made with, unless you set them on the command line.
+
+`--edits` applies an edits file to a map instead of the map's own edits, and `--no-edits` draws the engine's layout without them:
+
+| Option         | Default | Description                                                                                                                                                                                                                           |
+| -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--edits PATH` | none    | Apply a playground edits file (`*.edits.json`). Single input file only. Warns if the file was made for another version of the map or of nf-metro, and lists edits whose target is missing. See [Hand edits](/nf-metro/dev/free_edit/) |
+| `--no-edits`   | off     | Ignore the map's own `%%metro edits:` line and draw the engine's layout. Cannot be combined with `--edits`                                                                                                                            |
 
 ### Live-progress metadata
 
@@ -238,7 +265,7 @@ Clicking a line isolates it.
 Stations and sections that do not carry that line are hidden, and the view zooms to the bounding box of what remains.
 Click again, press `Esc`, or select **Reset** to restore the full view.
 
-The page's colours follow the map's mode.
+The page's colors follow the map's mode.
 `--mode` fixes them, and with no mode they follow the viewer's light/dark preference.
 [Embedding](/nf-metro/embedding/#the-self-contained-interactive-page) covers the snippet's theming on a host page.
 
@@ -255,10 +282,10 @@ A `.gif`, `.webp`, `.mp4`, or `.webm` output path does exactly that, and turns t
 nf-metro render pipeline.mmd -o pipeline.gif --duration 12 --fps 20
 ```
 
-The loop runs one full animation cycle and stops a frame short of repeating it, so it wraps with no stutter.
-Each ball is sampled from the same motion path the animated SVG drives it along, at the moment of the cycle that frame represents, and drawn behind the station markers as it is there.
+The loop runs one full animation loop and stops a frame short of repeating it, so it wraps with no stutter.
+Each ball is sampled from the same motion path the animated SVG drives it along, at the moment of the loop that frame represents, and drawn behind the station markers as it is there.
 
-`--duration` compresses (or stretches) the map's own cycle into a set number of seconds; leaving it off keeps the balls at exactly the speed the SVG moves them, which for a large pipeline can be a 40-second loop.
+`--duration` compresses (or stretches) the map's own loop into a set number of seconds; leaving it off keeps the balls at exactly the speed the SVG moves them, which makes the loop up to 60 seconds, or longer when one cycle alone exceeds that.
 `--fps` sets the frame rate.
 `--scale` and `--raster-width` size the frames as they size a PNG, except that a video defaults to natural size where a still doubles.
 
@@ -272,7 +299,7 @@ All four are muxed in-process by [PyAV](https://github.com/PyAV-Org/PyAV), which
 ### Validate the rendered geometry
 
 Pass `--validate` to check the _drawn_ SVG after rendering.
-It exits non-zero if a route is drawn through a station's label or marker, or if two distinct lines collapse into one stroke where they should run parallel.
+It exits non-zero if a route is drawn through a station's label or marker, if two distinct lines collapse into one stroke where they should run parallel, or if a `--directional` chevron sits off its own line's drawn stroke or in a bridge gap.
 It reads the geometry as it ends up on the page, after the per-line offsets and label shifts the layout applies.
 It therefore catches defects the pre-render checks cannot see:
 
@@ -306,13 +333,13 @@ Each job is an object with the required `input` and `output` keys, plus any subs
 | `input`                | Path to the source `.mmd` file (required)                                                                                                                                    |
 | `output`               | Path for the output file (required)                                                                                                                                          |
 | `format`               | `"svg"` (default) or `"html"`                                                                                                                                                |
-| `theme`                | Theme name (`nfcore`, `light`, `seqera`, and the mode-suffixed variants)                                                                                                     |
+| `theme`                | Theme stack, the same values as `render --theme`                                                                                                                             |
 | `mode`                 | `"light"` or `"dark"`. Bakes a concrete palette                                                                                                                              |
 | `debug`                | Show the debug overlay (default `false`)                                                                                                                                     |
 | `logo`                 | Logo image path (overrides `%%metro logo:`)                                                                                                                                  |
 | `line_spread`          | `"bundle"`, `"centered"`, or `"rails"`                                                                                                                                       |
 | `legend`               | Legend position keyword or coordinate                                                                                                                                        |
-| `from_nextflow`        | Convert from a Nextflow DAG first (default `false`)                                                                                                                          |
+| `from`                 | Convert a Nextflow (`nextflow`) or Snakemake (`snakemake`, experimental) DAG first                                                                                           |
 | `title`                | Pipeline title override                                                                                                                                                      |
 | `responsive`           | Emit viewBox-only SVG (default `false`)                                                                                                                                      |
 | `embed_font`           | Inline the Inter `@font-face` subset (default `false`)                                                                                                                       |
@@ -324,6 +351,7 @@ Each job is an object with the required `input` and `output` keys, plus any subs
 | `bare`                 | Omit the title and outer padding (default `false`)                                                                                                                           |
 | `validate`             | Run the render-geometry guards (default `false`)                                                                                                                             |
 | `inactive_lines`       | Line IDs to render inactive, as a comma-separated string or a JSON list. Omit the key to use the map's own inactive-by-directive lines. Give `[]` to force every line active |
+| `no_edits`             | Ignore the map's own `%%metro edits:` line (default `false`)                                                                                                                 |
 | `layout_options`       | Object of layout overrides, for example `{"manifest": false, "x_spacing": 60}`                                                                                               |
 
 <!-- prettier-ignore -->
@@ -343,19 +371,21 @@ Each job is an object with the required `input` and `output` keys, plus any subs
 
 ## `nf-metro convert`
 
-Convert a Nextflow `-with-dag` Mermaid file to nf-metro `.mmd` format.
+Convert a Nextflow `-with-dag` Mermaid file, or the output of `snakemake --rulegraph` or `--dag` (experimental), to nf-metro `.mmd` format.
 Render the output with `nf-metro render`, or hand-tune it first.
 
 ```bash frame="terminal"
 nf-metro convert [OPTIONS] INPUT_FILE
 ```
 
-| Option                | Default | Description                             |
-| --------------------- | ------- | --------------------------------------- |
-| `-o`, `--output PATH` | stdout  | Output `.mmd` file path                 |
-| `--title TEXT`        | none    | Pipeline title for the converted output |
+| Option                         | Default                                        | Description                                                                                                                                                                                                                                   |
+| ------------------------------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-o`, `--output PATH`          | stdout                                         | Output `.mmd` file path                                                                                                                                                                                                                       |
+| `--title TEXT`                 | none                                           | Pipeline title for the converted output                                                                                                                                                                                                       |
+| `--from [nextflow\|snakemake]` | detected from the input                        | Workflow manager that wrote `INPUT_FILE`. The Snakemake converter is experimental                                                                                                                                                             |
+| `--lines [graph\|sections]`    | `sections` for Nextflow, `graph` for Snakemake | How to draw lines. `graph` runs `main` along the longest chain into the final step and gives each other chain its own line. A map of several sections keeps its section lines and warns. `sections` builds lines from the pipeline's sections |
 
-See [Importing from Nextflow](/nf-metro/nextflow/) for details and examples.
+See [Importing from Nextflow](/nf-metro/nextflow/) and [Importing from Snakemake](/nf-metro/snakemake/) for details and examples.
 
 ## `nf-metro validate`
 
@@ -392,6 +422,8 @@ Parse warnings print as a `Warnings` panel on stderr rather than into the stdout
 
 `style:` reports the theme the map resolves to, using the same name `render --theme` accepts.
 
+Section numbers are the ones the render draws, honouring `%%metro number:` overrides; a section with no badge reports `null`: one set to `0`, a hidden one, or the implicit section of a map with no `subgraph`.
+
 <!-- RICH-CODEX {working_dir: .} -->
 
 ![`nf-metro info examples/rnaseq_sections.mmd`](assets/img/nf-metro-info.svg)
@@ -427,16 +459,16 @@ nf-metro serve [OPTIONS] INPUT_FILE [-- LAUNCH_CMD...]
 `%%metro process:` directives in the map tie stations to processes, and only mapped stations change state.
 [Live progress](/nf-metro/live/) covers the event format, the overlay styles, and the endpoints.
 
-| Option                                                                                        | Default       | Description                                                                                            |
-| --------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------ |
-| `--port INTEGER`                                                                              | 8080          | Port to listen on                                                                                      |
-| `--host TEXT`                                                                                 | `127.0.0.1`   | Interface to bind. The default is local only. Use `0.0.0.0` to accept connections from other hosts     |
-| `--theme [dark\|light\|nfcore\|nfcore-dark\|nfcore-light\|seqera\|seqera-dark\|seqera-light]` | from `style:` | Visual theme, the same choices as `render --theme`                                                     |
-| `--overlay [ring\|pulse\|dot\|led]`                                                           | `ring`        | Status-overlay style shown until a viewer picks another in the page                                    |
-| `--token TEXT`                                                                                | none          | If set, `/events` POSTs must supply `?token=...` or an `X-Metro-Token` header                          |
-| `--open`                                                                                      | off           | Open the live page in a browser                                                                        |
-| `--shutdown-after-complete`                                                                   | off           | Stop the server shortly after the run's completed or error event (or after the launched command exits) |
-| `--shutdown-grace FLOAT`                                                                      | 10            | Seconds to keep the map up after the run finishes, with `--shutdown-after-complete`                    |
+| Option                              | Default       | Description                                                                                            |
+| ----------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------ |
+| `--port INTEGER`                    | 8080          | Port to listen on                                                                                      |
+| `--host TEXT`                       | `127.0.0.1`   | Interface to bind. The default is local only. Use `0.0.0.0` to accept connections from other hosts     |
+| `--theme THEMES`                    | from `theme:` | Visual theme, the same values as `render --theme`                                                      |
+| `--overlay [ring\|pulse\|dot\|led]` | `ring`        | Status-overlay style shown until a viewer picks another in the page                                    |
+| `--token TEXT`                      | none          | If set, `/events` POSTs must supply `?token=...` or an `X-Metro-Token` header                          |
+| `--open`                            | off           | Open the live page in a browser                                                                        |
+| `--shutdown-after-complete`         | off           | Stop the server shortly after the run's completed or error event (or after the launched command exits) |
+| `--shutdown-grace FLOAT`            | 10            | Seconds to keep the map up after the run finishes, with `--shutdown-after-complete`                    |
 
 With an SVG input the map is served exactly as drawn.
 `--theme` therefore applies only to a `.mmd` input.
@@ -466,13 +498,13 @@ The index at `http://HOST:PORT/` lists every run with a live status.
 nf-metro serve-multi [OPTIONS]
 ```
 
-| Option                                                                                        | Default     | Description                                                                                        |
-| --------------------------------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------- |
-| `--port INTEGER`                                                                              | 8080        | Port to listen on                                                                                  |
-| `--host TEXT`                                                                                 | `127.0.0.1` | Interface to bind. The default is local only. Use `0.0.0.0` to accept connections from other hosts |
-| `--theme [dark\|light\|nfcore\|nfcore-dark\|nfcore-light\|seqera\|seqera-dark\|seqera-light]` | `nfcore`    | Visual theme, the same choices as `render --theme`                                                 |
-| `--overlay [ring\|pulse\|dot\|led]`                                                           | `ring`      | Status-overlay style shown until a viewer picks another in the page                                |
-| `--token TEXT`                                                                                | none        | If set, POSTs to `/maps` and `/r/*/events` must supply `?token=...` or an `X-Metro-Token` header   |
+| Option                              | Default     | Description                                                                                        |
+| ----------------------------------- | ----------- | -------------------------------------------------------------------------------------------------- |
+| `--port INTEGER`                    | 8080        | Port to listen on                                                                                  |
+| `--host TEXT`                       | `127.0.0.1` | Interface to bind. The default is local only. Use `0.0.0.0` to accept connections from other hosts |
+| `--theme THEMES`                    | `default`   | Visual theme, the same values as `render --theme`                                                  |
+| `--overlay [ring\|pulse\|dot\|led]` | `ring`      | Status-overlay style shown until a viewer picks another in the page                                |
+| `--token TEXT`                      | none        | If set, POSTs to `/maps` and `/r/*/events` must supply `?token=...` or an `X-Metro-Token` header   |
 
 The `metro.server` mode of the nf-metro Nextflow plugin does the register-and-emit automatically.
 See [Live progress](/nf-metro/live/#2b-persistent-server-many-runs).
@@ -494,6 +526,23 @@ nf-metro check-mapping [OPTIONS] INPUT_FILE
 | `--processes PATH` | none    | Newline-delimited process names, for example captured from a run. Authoritative alternative to `--dag` |
 | `--ignore TEXT`    | none    | Regex for processes deliberately left unmapped (plumbing). Repeatable                                  |
 
+## `nf-metro check-edits`
+
+Measure how close the current engine gets to a user's hand edits.
+It renders the map without the edits, from a map with a `%%metro edits:` line or from an edits file (with the file's theme and options).
+For each edit it reports how far the engine's layout is from the user's, in pixels, or in lanes out of place for a bundle.
+Use it to test a layout change; see [Hand edits](/nf-metro/dev/free_edit/).
+
+```bash frame="terminal"
+nf-metro check-edits [OPTIONS] EDITS_FILE
+```
+
+| Option              | Default                    | Description                                                                           |
+| ------------------- | -------------------------- | ------------------------------------------------------------------------------------- |
+| `--source-dir DIR`  | the edits file's directory | Directory the embedded map's relative paths (such as logos) resolve against           |
+| `--tolerance FLOAT` | `2.0`                      | Largest distance in pixels that counts as reproduced. Bundle order must match exactly |
+| `--json`            | off                        | Emit the results as JSON                                                              |
+
 ## `nf-metro validate-svg`
 
 Validate a rendered SVG's embedded manifest against the [manifest JSON Schema](/nf-metro/manifest/#manifest-schema).
@@ -502,16 +551,9 @@ Validate a rendered SVG's embedded manifest against the [manifest JSON Schema](/
 nf-metro validate-svg [OPTIONS] SVG_FILE
 ```
 
-Schema validation needs `jsonschema`, which is not a runtime dependency.
-It ships in the `validate` extra:
-
-```bash frame="terminal"
-pip install "nf-metro[validate]"
-```
-
-| Option       | Default | Description                                                                                                                                                                                                                                             |
-| ------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--geometry` | off     | Also run the artifact-only render-geometry guards on the drawn ink (label strikes and non-consumer marker crossings), not only the manifest schema. The offset-collapse check needs the engine's assigned offsets and runs only via `render --validate` |
+| Option       | Default | Description                                                                                                                                                                                                                                                                            |
+| ------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--geometry` | off     | Also run the artifact-only render-geometry guards on the drawn ink (label strikes, non-consumer marker crossings and off-stroke direction chevrons), not only the manifest schema. The offset-collapse check needs the engine's assigned offsets and runs only via `render --validate` |
 
 ## `nf-metro embed-script`
 

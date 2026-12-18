@@ -33,32 +33,45 @@ from collections.abc import (
     Sequence,
 )
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any, Literal, NamedTuple, Protocol
 
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
-    BYPASS_CLEARANCE,
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
-    CURVE_RADIUS,
     EDGE_TO_BUNDLE_CLEARANCE,
     FLOW_ALIGNED_PORT_ADVICE,
-    MIN_CORRIDOR_Y_OVERLAP,
     OFFSET_STEP,
     SAME_COORD_TOLERANCE,
     SAME_Y_TOLERANCE,
+    X_SPACING,
+    Y_SPACING,
     graph_offset_step,
 )
 from nf_metro.layout.geometry import (
+    Axis,
     AxisFrame,
     axis_split,
     cotravelling_lane_clearance,
-    flow_port_sides,
+    flow_entry_side,
     lanes_run_along_y,
     point_to_polyline_distance,
+    segment_intersects_bbox,
+)
+from nf_metro.layout.lane_plan import (
+    entry_crossed_pairs,
+    entry_crossing_lines,
+    recorded_crossing_pairs,
+)
+from nf_metro.layout.pass_metrics import (
+    active_curve_radius,
+    active_metrics,
+    bypass_clearance,
+    min_corridor_y_overlap,
 )
 from nf_metro.layout.phase_state import GuardSpec
+from nf_metro.layout.phases._common import marker_cross_exempt
 from nf_metro.layout.route_plan import FanRouteEmitter
 from nf_metro.layout.route_topology import (
     convergence_entry_port_id,
@@ -67,6 +80,7 @@ from nf_metro.layout.route_topology import (
     merge_fanout_junction_ids,
 )
 from nf_metro.layout.routing.common import (
+    NO_LANDING_ORDERS,
     CorridorLane,
     Direction,
     HTrunkSeg,
@@ -93,6 +107,7 @@ from nf_metro.layout.routing.common import (
     iter_port_peeloff_bundles,
     iter_same_destination_approach_bundles,
     iter_vertical_segments,
+    leg_key,
     merge_fanout_pivot_reference,
     opening_horizontal_vertical,
     opposing_entry_confluence_slots,
@@ -102,9 +117,11 @@ from nf_metro.layout.routing.common import (
     port_peeloff_tail,
     resolve_section,
     same_destination_approach_slots,
+    segment_direction,
     segments_properly_cross,
     tail_on_slot,
     trunk_segment_crossings,
+    turn_unit_vectors,
     vertical_direction,
     vertical_flow_sections,
 )
@@ -120,8 +137,9 @@ from nf_metro.parser.model import (
     PortSide,
     Section,
     Station,
+    is_bypass_v,
 )
-from nf_metro.parser.route_topology import build_route_topology_query
+from nf_metro.parser.route_topology import ResolvedEdge, build_route_topology_query
 
 # Segments shorter than this are sub-pixel artefacts of per-line
 # offsets and carry no meaningful direction of travel.
@@ -393,13 +411,15 @@ def _opening_turn(pts: Sequence[tuple[float, float]]) -> _OpeningTurn | None:
     opening = opening_horizontal_vertical(pts)
     if opening is None:
         return None
-    (x0, y0), (x1, y1), (_x2, y2) = opening
-    run_dir = horizontal_direction(x1 - x0)
+    (_x0, y0), (x1, _y1), _end = opening
+    run_dir = segment_direction(opening[0], opening[1])
+    turn_dir = segment_direction(opening[1], opening[2])
+    assert run_dir is not None and turn_dir is not None
     return _OpeningTurn(
         run_y=y0,
         turn_x=x1,
         run_dir=run_dir,
-        turn_dir=vertical_direction(y2 - y1),
+        turn_dir=turn_dir,
         corridor_y=_reversed_corridor_y(pts, run_dir),
     )
 
@@ -1222,7 +1242,7 @@ def check_orthogonal_turns_form_curves(
             requested = (
                 desired[k]
                 if desired and k < len(desired) and desired[k] is not None
-                else CURVE_RADIUS
+                else active_curve_radius()
             )
             floor = min(_ORTHOGONAL_TURN_FLOOR, requested)
             if eff < floor - _ORTHOGONAL_TURN_TOL:
@@ -1257,7 +1277,7 @@ class PlannedFanLandingRadiusViolation:
             f"landing corner at ({self.corner[0]:.0f}, {self.corner[1]:.0f}) "
             f"requests radius {self.requested:.1f} and resolves to "
             f"{self.effective:.1f}, despite having runway for the standard "
-            f"{CURVE_RADIUS:.1f}px curve"
+            f"{active_curve_radius():.1f}px curve"
         )
 
 
@@ -1300,25 +1320,25 @@ def check_planned_fan_landing_radius(
                 continue
             desired = list(
                 route.curve_radii
-                or [CURVE_RADIUS for _ in range(max(0, len(points) - 2))]
+                or [active_curve_radius() for _ in range(max(0, len(points) - 2))]
             )
             if landing_radius_index >= len(desired):
                 continue
             requested = desired[landing_radius_index]
-            desired[landing_radius_index] = CURVE_RADIUS
+            desired[landing_radius_index] = active_curve_radius()
             available = resolve_curve_radius_at(
                 points,
                 desired,
                 landing_radius_index,
             )
-            if available < CURVE_RADIUS - _ORTHOGONAL_TURN_TOL:
+            if available < active_curve_radius() - _ORTHOGONAL_TURN_TOL:
                 continue
             effective = resolve_curve_radii(points, route.curve_radii)[
                 landing_radius_index
             ]
             if (
-                requested >= CURVE_RADIUS - _ORTHOGONAL_TURN_TOL
-                and effective >= CURVE_RADIUS - _ORTHOGONAL_TURN_TOL
+                requested >= active_curve_radius() - _ORTHOGONAL_TURN_TOL
+                and effective >= active_curve_radius() - _ORTHOGONAL_TURN_TOL
             ):
                 continue
             violations.append(
@@ -1487,6 +1507,24 @@ def classify_merge_port_feeders(
     return horizontal, below, above
 
 
+def _feeding_exits(graph: MetroGraph, port_id: str, line_id: str) -> set[str]:
+    """The exit ports *line_id* reaches *port_id* from, through junctions."""
+    found: set[str] = set()
+    seen: set[str] = set()
+    stack = [port_id]
+    while stack:
+        node = stack.pop()
+        for edge in graph.edges_to(node):
+            if edge.line_id != line_id or edge.source in seen:
+                continue
+            seen.add(edge.source)
+            if edge.source in graph.junction_ids:
+                stack.append(edge.source)
+            elif edge.source in graph.ports and not graph.ports[edge.source].is_entry:
+                found.add(edge.source)
+    return found
+
+
 def check_merge_port_approach_side(
     graph,  # noqa: ANN001 - MetroGraph (avoid import cycle)
     offsets: dict[tuple[str, str], float],
@@ -1496,7 +1534,9 @@ def check_merge_port_approach_side(
     For every reconvergence merge port (see
     :func:`classify_merge_port_feeders`), a line rising from below must
     sit at or below every horizontal co-traveller, and a line descending
-    from above must sit at or above every horizontal co-traveller.
+    from above must sit at or above every horizontal co-traveller.  A
+    co-traveller leaving one exit port in the joiner's bundle bounds nothing:
+    the two keep that exit's order across the seam.
     """
     violations: list[MergePortApproachViolation] = []
     for port_id in graph.ports:
@@ -1504,10 +1544,23 @@ def check_merge_port_approach_side(
         if classified is None:
             continue
         horizontal, below, above = classified
-        horiz_offs = [offsets.get((port_id, lid), 0.0) for lid in horizontal]
-        max_horiz = max(horiz_offs)
-        min_horiz = min(horiz_offs)
+        exits = {
+            lid: _feeding_exits(graph, port_id, lid)
+            for lid in {*horizontal, *below, *above}
+        }
+
+        def bounds(joiner: str) -> list[float]:
+            return [
+                offsets.get((port_id, lid), 0.0)
+                for lid in horizontal
+                if not exits[lid] & exits[joiner]
+            ]
+
         for lid in below:
+            bound = bounds(lid)
+            if not bound:
+                continue
+            max_horiz = max(bound)
             off = offsets.get((port_id, lid), 0.0)
             if off < max_horiz - COORD_TOLERANCE_FINE:
                 violations.append(
@@ -1520,6 +1573,10 @@ def check_merge_port_approach_side(
                     )
                 )
         for lid in above:
+            bound = bounds(lid)
+            if not bound:
+                continue
+            min_horiz = min(bound)
             off = offsets.get((port_id, lid), 0.0)
             if off > min_horiz + COORD_TOLERANCE_FINE:
                 violations.append(
@@ -1596,7 +1653,7 @@ def check_station_bundle_contiguous_at_fan_port(
     For every multi-line station bordering a strictly-wider port at the same
     base Y (the trunk-row station of a fan-in convergence or fan-out hub), the
     station's distinct offset lanes must form one contiguous ``OFFSET_STEP``
-    run.  The port's slot spread is owned by the port-offset phases and
+    run.  The port's slot spread is owned by the lane plan and
     resolved into the station via a routing riser, so it must not leak into the
     station's own marker bundle.
     """
@@ -1643,8 +1700,9 @@ def check_convergence_shallow_feeder_concentric(
     holds at any flow-side entry of an LR or RL section where same-row bypass
     lines join flat feeders (:func:`same_row_bypass_entry`): each bypass line
     must sit on the side of the flat band it arrives from, below it when it
-    climbs in and above it when it comes down.  Mirrors the gating of
-    ``_order_convergence_entry_ports``, which assigns the slot.
+    climbs in and above it when it comes down.  The lane plan's port orders
+    (``build_lane_plan``) assign the slot.  A pair of lines the lane plan
+    records crossing at the entry (:func:`entry_crossed_pairs`) is exempt.
     """
     from nf_metro.layout.routing.offsets import (
         _convergence_feeders,
@@ -1661,7 +1719,7 @@ def check_convergence_shallow_feeder_concentric(
             continue
         sec = graph.section_for_port(port)
         if not lanes_run_along_y(sec.direction) or (
-            port.side is not flow_port_sides(sec.direction)[0]
+            port.side is not flow_entry_side(sec.direction)
         ):
             continue
         feeders = (
@@ -1674,7 +1732,7 @@ def check_convergence_shallow_feeder_concentric(
             shallow = [lid for lid, _, is_bypass in feeders if not is_bypass]
             bypass = [lid for lid, _, is_bypass in feeders if is_bypass]
         else:
-            entry = same_row_bypass_entry(graph, port_id, offsets)
+            entry = same_row_bypass_entry(graph, port_id)
             if entry is None:
                 continue
             shallow, bypass = list(entry.flat), list(entry.rising)
@@ -1682,26 +1740,39 @@ def check_convergence_shallow_feeder_concentric(
         if not shallow:
             continue
         lane = {lid: offsets.get((port_id, lid), 0.0) for lid in graph.lines}
-        if bypass:
-            max_shallow = max(lane[lid] for lid in shallow)
-            min_bypass = min(lane[lid] for lid in bypass)
-            if max_shallow > min_bypass + COORD_TOLERANCE_FINE:
-                messages.append(
-                    f"convergence entry {port_id!r}: shallow feeder sits at offset "
-                    f"{max_shallow:.1f}, port-far of the climbing risers (min "
-                    f"{min_bypass:.1f}); it weaves across the turning bundle "
-                    f"instead of nesting on top"
-                )
-        if descending:
-            min_shallow = min(lane[lid] for lid in shallow)
-            max_descending = max(lane[lid] for lid in descending)
-            if max_descending > min_shallow - COORD_TOLERANCE_FINE:
-                messages.append(
-                    f"convergence entry {port_id!r}: a line coming down into the "
-                    f"port sits at offset {max_descending:.1f}, not above the "
-                    f"flat feeders (min {min_shallow:.1f}); it crosses them to "
-                    f"reach its lane"
-                )
+        crossed = entry_crossed_pairs(graph, port_id)
+        weaving = [
+            (lane[s], lane[b])
+            for s in shallow
+            for b in bypass
+            if lane[s] > lane[b] + COORD_TOLERANCE_FINE
+            and frozenset((s, b)) not in crossed
+        ]
+        if weaving:
+            max_shallow = max(s for s, _b in weaving)
+            min_bypass = min(b for _s, b in weaving)
+            messages.append(
+                f"convergence entry {port_id!r}: shallow feeder sits at offset "
+                f"{max_shallow:.1f}, port-far of the climbing risers (min "
+                f"{min_bypass:.1f}); it weaves across the turning bundle "
+                f"instead of nesting on top"
+            )
+        crossing = [
+            (lane[s], lane[d])
+            for s in shallow
+            for d in descending
+            if lane[d] > lane[s] - COORD_TOLERANCE_FINE
+            and frozenset((s, d)) not in crossed
+        ]
+        if crossing:
+            min_shallow = min(s for s, _d in crossing)
+            max_descending = max(d for _s, d in crossing)
+            messages.append(
+                f"convergence entry {port_id!r}: a line coming down into the "
+                f"port sits at offset {max_descending:.1f}, not above the "
+                f"flat feeders (min {min_shallow:.1f}); it crosses them to "
+                f"reach its lane"
+            )
     return messages
 
 
@@ -1841,20 +1912,11 @@ def _lines_reaching_exit(
     separate run leaving it shares the name only: no stroke spans the section
     for the exit slot to keep, so the two ends are free to differ.
     """
-    reaching: set[str] = set()
-    for line_id in lines:
-        seen = {reference_id}
-        queue = [reference_id]
-        while queue:
-            current_id = queue.pop()
-            if current_id == exit_port_id:
-                reaching.add(line_id)
-                break
-            for edge in graph.edges_from(current_id):
-                if edge.line_id == line_id and edge.target not in seen:
-                    seen.add(edge.target)
-                    queue.append(edge.target)
-    return reaching
+    return {
+        line_id
+        for line_id in lines
+        if exit_port_id in graph.line_reach(line_id, (reference_id,))
+    }
 
 
 def _entry_order_reference(
@@ -1873,6 +1935,59 @@ def _entry_order_reference(
         return entry_id
     consumer = perp_entry_consumer(graph, entry_id)
     return consumer.id if consumer is not None else entry_id
+
+
+def _leaves_the_row(
+    graph: MetroGraph,
+    reference_id: str,
+    exit_port_id: str,
+    line_id: str,
+) -> bool:
+    """Whether *line_id* reaches a station off *reference_id*'s lane-axis
+    coordinate inside the exit's section on its way to *exit_port_id*."""
+    section_id = graph.ports[exit_port_id].section_id
+    lateral = "y" if lanes_run_along_y(graph.sections[section_id].direction) else "x"
+    level = getattr(graph.stations[reference_id], lateral)
+    seen = {reference_id}
+    stack = [reference_id]
+    while stack:
+        node = stack.pop()
+        for edge in graph.edges_from(node):
+            target = edge.target
+            if edge.line_id != line_id or target in seen or target == exit_port_id:
+                continue
+            station = graph.stations[target]
+            if station.section_id != section_id:
+                continue
+            seen.add(target)
+            if not station.is_port and abs(getattr(station, lateral) - level) > (
+                COORD_TOLERANCE
+            ):
+                return True
+            stack.append(target)
+    return False
+
+
+def _reversals_all_leave_the_row(
+    graph: MetroGraph,
+    reference_id: str,
+    exit_port_id: str,
+    entry_order: tuple[str, ...],
+    exit_order: tuple[str, ...],
+) -> bool:
+    """Whether every pair *exit_order* reverses from *entry_order* is two
+    lines that both leave the entry's row inside the section."""
+    rank = {lid: i for i, lid in enumerate(exit_order)}
+    leaves = {
+        lid: _leaves_the_row(graph, reference_id, exit_port_id, lid)
+        for lid in entry_order
+    }
+    return all(
+        leaves[a] and leaves[b]
+        for i, a in enumerate(entry_order)
+        for b in entry_order[i + 1 :]
+        if rank[a] > rank[b]
+    )
 
 
 def check_exit_inherits_entry_bundle_order(
@@ -1895,6 +2010,11 @@ def check_exit_inherits_entry_bundle_order(
 
     The order an exit inherits comes from :func:`_entry_order_reference`, which
     for a perpendicular entry is the trunk rather than the port itself.
+
+    Two lines that both leave the entry's row inside the section part there
+    and take their own order, which the plan rejoins them in: their pair is
+    not held to the entry's order.  A line running level through the section
+    keeps its order against every other line.
     """
 
     def _order(port_id: str, lines: set[str]) -> tuple[str, ...]:
@@ -1925,6 +2045,10 @@ def check_exit_inherits_entry_bundle_order(
         through_entry_order = _order(reference_id, through_lines)
         through_exit_order = _order(port_id, through_lines)
         if through_entry_order != through_exit_order:
+            if _reversals_all_leave_the_row(
+                graph, reference_id, port_id, through_entry_order, through_exit_order
+            ):
+                continue
             violations.append(
                 ExitBundleOrderViolation(
                     section_id=section.id,
@@ -2102,7 +2226,20 @@ class DiagonalOverlapViolation:
 
 
 _COLLINEAR_LATERAL_TOL = COORD_TOLERANCE
-_COLLINEAR_MIN_SPAN = 40.0
+_COLLINEAR_MIN_VISIBLE_SPAN = 20.0
+
+
+def _collinear_min_span() -> float:
+    """Overlap along a shared channel that two distinct lines may brush through.
+
+    Each end of an overlapping run is where a line turns onto or off it, and
+    each turn takes a curve radius of the run, so what a viewer sees stacked is
+    the span less two radii.  The threshold holds that visible length at
+    ``_COLLINEAR_MIN_VISIBLE_SPAN``; a radius below the base keeps the base
+    radius's 40px.
+    """
+    return max(40.0, _COLLINEAR_MIN_VISIBLE_SPAN + 2 * active_curve_radius())
+
 
 # A diagonal bundle's lines must keep a true perpendicular separation, not a
 # fixed-axis one whose perpendicular component degrades to zero as the diagonal
@@ -2139,7 +2276,7 @@ def _collinear_overlay_violations(
     final offset-applied axis-aligned segments, and flags any
     different-line pair whose channel coordinate coincides within
     ``_COLLINEAR_LATERAL_TOL`` and whose overlap along the axis exceeds
-    ``_COLLINEAR_MIN_SPAN``.  Overlaps that merely converge onto a shared
+    :func:`_collinear_min_span`.  Overlaps that merely converge onto a shared
     endpoint in ``endpoint_xy`` (a port for inter-section routes, any
     station for intra-section routes) are excused.
     """
@@ -2170,7 +2307,7 @@ def _collinear_overlay_violations(
                 continue
             olo, ohi = max(lo_a, lo_b), min(hi_a, hi_b)
             span = ohi - olo
-            if span <= _COLLINEAR_MIN_SPAN:
+            if span <= _collinear_min_span():
                 continue
             if _converges_at_shared_port(endpoint_xy, ea, eb, ax_a, c_a, olo, ohi):
                 continue
@@ -2202,7 +2339,7 @@ def _inter_section_collinear(
     final, offset-applied geometry: it flags pairs of DIFFERENT-line
     axis-aligned inter-section segments whose channel coordinate
     coincides within ``_COLLINEAR_LATERAL_TOL`` and whose overlap along
-    the axis exceeds ``_COLLINEAR_MIN_SPAN``.
+    the axis exceeds :func:`_collinear_min_span`.
 
     Legitimate cases are excluded: lines converging onto a shared
     endpoint port (an unavoidable single approach), tight parallel
@@ -2270,7 +2407,7 @@ def _converges_at_shared_port(
     single point), but a long co-run alongside the port is a real overlay:
     the convergence must collapse to the port, not run parallel-on-top for
     a meaningful length.  Excuse the overlap only when it reaches the port
-    marker AND extends no further than ``_COLLINEAR_MIN_SPAN`` from it.
+    marker AND extends no further than :func:`_collinear_min_span` from it.
     """
     tol = COORD_TOLERANCE + _COLLINEAR_LATERAL_TOL
     for pid in (set(edge_a) & set(edge_b)) & port_xy.keys():
@@ -2285,7 +2422,7 @@ def _converges_at_shared_port(
             continue
         # Distance the overlap reaches away from the port along the axis.
         reach = max(anchor - olo, ohi - anchor)
-        if reach <= _COLLINEAR_MIN_SPAN:
+        if reach <= _collinear_min_span():
             return True
     return False
 
@@ -2351,7 +2488,7 @@ def _diagonal_coincidence(seg_a: _Seg, seg_b: _Seg) -> tuple[float, float] | Non
     pb_lo, pb_hi = perp(bx1, by1), perp(bx2, by2)
     olo, ohi = max(0.0, min(tb_lo, tb_hi)), min(length, max(tb_lo, tb_hi))
     span = ohi - olo
-    if span <= _COLLINEAR_MIN_SPAN:
+    if span <= _collinear_min_span():
         return None
     if abs(tb_hi - tb_lo) < COORD_TOLERANCE:
         return None
@@ -2384,7 +2521,7 @@ def _diagonal_collinear(
     axis, so on a diagonal the perpendicular separation shrinks to
     ``OFFSET_STEP * sin(theta)`` and the lines fuse into one stroke.  This flags
     any different-line pair whose diagonals run near-parallel, overlap by more
-    than ``_COLLINEAR_MIN_SPAN``, and stay closer than ``_DIAGONAL_MIN_PERP_SEP``
+    than :func:`_collinear_min_span`, and stay closer than ``_DIAGONAL_MIN_PERP_SEP``
     apart without crossing.  Rail-section internal edges (rendered on explicit
     parallel rails) are excluded, matching the axis-aligned intra check.
     """
@@ -2483,7 +2620,8 @@ def check_partial_branch_offset_gaps(
     across the section, so its interior gaps are deliberate and this
     check stays a no-op there.  The narrower non-compact rule -- no slot
     reserved for a line the section does not carry at all -- is settled
-    in ``offsets._close_section_dead_lanes`` rather than reported here.
+    by the lane plan's track lanes (``build_lane_plan``) rather than reported
+    here.
     """
     if not graph.compact_offsets:
         return []
@@ -2549,7 +2687,7 @@ def check_no_same_line_parallel_descents(
     source or target endpoint, sit more than ``_COLLINEAR_LATERAL_TOL`` but
     no more than ``EDGE_TO_BUNDLE_CLEARANCE`` apart (a merged trunk falls
     below the floor; genuinely-distant corridors above the ceiling), and
-    overlap by more than ``_COLLINEAR_MIN_SPAN``.
+    overlap by more than :func:`_collinear_min_span`.
     """
     segs: list[tuple[str, tuple[str, str], float, float, float]] = []
     for rp in routes:
@@ -2578,7 +2716,7 @@ def check_no_same_line_parallel_descents(
                 continue
             olo, ohi = max(lo_a, lo_b), min(hi_a, hi_b)
             span = ohi - olo
-            if span <= _COLLINEAR_MIN_SPAN:
+            if span <= _collinear_min_span():
                 continue
             violations.append(
                 SameLineParallelRun(
@@ -2810,7 +2948,8 @@ def check_merge_fanout_pivots_shared(
 # A vertical riser this close outside a section edge reads as climbing the box;
 # a minimal side-exit lead-in (one curve radius off the port) lands exactly
 # here, whereas a deliberate descent channel is seated a further offset step out.
-_MIN_RISER_EDGE_CLEARANCE = CURVE_RADIUS + COORD_TOLERANCE
+def _min_riser_edge_clearance() -> float:
+    return active_curve_radius() + COORD_TOLERANCE
 
 
 @dataclass(frozen=True)
@@ -2867,7 +3006,7 @@ def _flanking_walls(
     right: _Flank | None = None
     for sec in sections:
         overlap = min(hi, sec.bbox_y + sec.bbox_h) - max(lo, sec.bbox_y)
-        if overlap <= CURVE_RADIUS:
+        if overlap <= active_curve_radius():
             continue
         right_edge = sec.bbox_x + sec.bbox_w
         if right_edge <= x + COORD_TOLERANCE and (left is None or right_edge > left[1]):
@@ -2886,7 +3025,7 @@ def check_no_riser_hugs_section_edge(
     """Return inter-section vertical risers hugging one wall of their gap.
 
     A vertical inter-section leg flanked by a section on *both* sides -- rising
-    in an inter-column gap -- must clear both walls by ``_MIN_RISER_EDGE_CLEARANCE``.
+    in an inter-column gap -- must clear both walls by ``_min_riser_edge_clearance()``.
     One that instead sits within that band of a wall climbs the outside of the
     box rather than the middle of the gap.
 
@@ -2936,7 +3075,7 @@ def check_no_riser_hugs_section_edge(
                 continue
             near = left if (x - left[1]) <= (right[1] - x) else right
             near_sec, near_edge, span = near
-            if abs(x - near_edge) >= _MIN_RISER_EDGE_CLEARANCE:
+            if abs(x - near_edge) >= _min_riser_edge_clearance():
                 continue
             violations.append(
                 RiserHugsSectionEdge(
@@ -3796,7 +3935,7 @@ def _exempt_dogleg_crossing_forced(
         # and exempt run never share a line.
         same_line=False,
         counter_running=counter_running,
-        curve_radius=CURVE_RADIUS,
+        curve_radius=active_curve_radius(),
     )
     band = inter_row_gap_band(graph, movable.y) if graph is not None else None
     lanes = exempt_dogleg_lanes(movable, exempt, separation=separation, band=band)
@@ -3830,12 +3969,14 @@ def check_no_dogleg_crosses_exempt_trunk(
     if not exempt:
         return []
     violations: list[DoglegCrossesExemptTrunk] = []
+    k = {id(r): (r.edge.source, r.edge.target, r.line_id) for r in routes}
+    forced = recorded_crossing_pairs(graph) if graph is not None else frozenset()
     for rp in routes:
         if not rp.is_inter_section or rp.normalize_exempt:
             continue
         for rank, seg in iter_horizontal_trunks(rp):
             for erp, exempt_rank, eseg in exempt:
-                if erp.line_id == rp.line_id:
+                if erp.line_id == rp.line_id or (k[id(rp)], k[id(erp)]) in forced:
                     continue
                 if abs(seg.y - eseg.y) >= 2 * OFFSET_STEP:
                     continue
@@ -4050,7 +4191,7 @@ def check_stacked_elbow_clearance(
 
     Two vertical inter-section risers of different lines that merely *meet*
     at one elbow band - their Y spans overlap by less than
-    ``MIN_CORRIDOR_Y_OVERLAP`` - are not a parallel bundle: one is a deep
+    ``min_corridor_y_overlap()`` - are not a parallel bundle: one is a deep
     descent landing on a lane the other then leaves.  When such a pair sits
     within ``BUNDLE_TO_BUNDLE_CLEARANCE`` in X, the corners off the two risers
     overlap and graze.  They must instead be distributed across the gap as
@@ -4105,7 +4246,7 @@ def check_stacked_elbow_clearance(
             # Lower bound: the two risers must genuinely meet (a non-meeting
             # pair leaves a Y gap and so cannot graze); upper bound is the
             # parallel-run floor.
-            if not (COORD_TOLERANCE < overlap < MIN_CORRIDOR_Y_OVERLAP):
+            if not (COORD_TOLERANCE < overlap < min_corridor_y_overlap()):
                 continue
             violations.append(
                 StackedElbowGraze(
@@ -4363,6 +4504,133 @@ def check_concentric_bundle_corners(
     return violations
 
 
+_XY = tuple[float, float]
+
+
+@dataclass(frozen=True)
+class NonNestedCornerPair:
+    """Two lines' corners that bend together a few lanes apart off one arc centre.
+
+    The outer corner is the one farther from the shared bend's centre, so a
+    concentric pair has ``outer_radius == inner_radius + lane_gap``.
+    """
+
+    outer_line: str
+    outer_edge: tuple[str, str]
+    outer_xy: tuple[float, float]
+    outer_radius: float
+    inner_line: str
+    inner_edge: tuple[str, str]
+    inner_xy: tuple[float, float]
+    inner_radius: float
+    lane_gap: float
+    centre_spread: float
+
+    def message(self) -> str:
+        """Human-readable summary of the pair."""
+        return (
+            f"non-nested corners: {self.outer_line!r} "
+            f"{self.outer_edge[0]!r}->{self.outer_edge[1]!r} at "
+            f"({self.outer_xy[0]:.1f},{self.outer_xy[1]:.1f}) r="
+            f"{self.outer_radius:.1f} bends {self.lane_gap:.1f}px outside "
+            f"{self.inner_line!r} {self.inner_edge[0]!r}->{self.inner_edge[1]!r} "
+            f"at ({self.inner_xy[0]:.1f},{self.inner_xy[1]:.1f}) r="
+            f"{self.inner_radius:.1f}; their arc centres are "
+            f"{self.centre_spread:.1f}px apart"
+        )
+
+
+def check_cross_edge_corners_concentric(
+    graph: MetroGraph,
+    routes: list[RoutedPath],
+    offsets: dict[tuple[str, str], float],
+) -> list[NonNestedCornerPair]:
+    """Return corner pairs of distinct lines that translate a bend together off-centre.
+
+    Any two routes are compared, whatever edges they belong to, which is what
+    sets this apart from :func:`check_concentric_bundle_corners`: corners on
+    unrelated edges that turn the same way and nest as lanes of one bundle by
+    :func:`~nf_metro.layout.routing.corners.bend_nests_across_edges`, the
+    predicate the routing nests them by, must share an arc centre.  A corner
+    traversed in the opposite direction shares the bend.  Each physical pair is
+    reported once, however many same-line routes overlay either corner.
+    """
+    from nf_metro.layout.routing.corners import bend_nests_across_edges
+
+    offset_step = graph_offset_step(graph)
+    by_bend: defaultdict[_XY, list[tuple[RoutedPath, list[_XY], float, _XY, _XY]]] = (
+        defaultdict(list)
+    )
+    for route in routes:
+        points = apply_route_offsets(route, offsets)
+        radii = _resolved_corner_radii(route, points)
+        for rank in range(1, len(points) - 1):
+            if not is_orthogonal_turn(points[rank - 1], points[rank], points[rank + 1]):
+                continue
+            incoming = _segment_unit(points[rank - 1], points[rank])
+            outgoing = _segment_unit(points[rank], points[rank + 1])
+            assert incoming is not None and outgoing is not None
+            bend = (outgoing[0] - incoming[0], outgoing[1] - incoming[1])
+            by_bend[bend].append(
+                (
+                    route,
+                    points[rank - 1 : rank + 2],
+                    radii[rank - 1],
+                    incoming,
+                    outgoing,
+                )
+            )
+
+    found: dict[frozenset[tuple[str, float, float]], NonNestedCornerPair] = {}
+    for bend, corners in by_bend.items():
+        for index, (route_a, corner_a, radius_a, incoming, outgoing) in enumerate(
+            corners
+        ):
+            for route_b, corner_b, radius_b, _incoming, _outgoing in corners[
+                index + 1 :
+            ]:
+                if route_a.line_id == route_b.line_id or not bend_nests_across_edges(
+                    corner_a, corner_b, incoming, outgoing, offset_step
+                ):
+                    continue
+                point_a, point_b = corner_a[1], corner_b[1]
+                lane_gap = abs(point_b[0] - point_a[0])
+                translated = _translated_corner(
+                    point_a, radius_a, point_b, radius_b, incoming, outgoing
+                )
+                if translated is None or translated[2] <= _CONCENTRIC_CENTRE_TOLERANCE:
+                    continue
+                key = frozenset(
+                    (
+                        (route_a.line_id, round(point_a[0], 1), round(point_a[1], 1)),
+                        (route_b.line_id, round(point_b[0], 1), round(point_b[1], 1)),
+                    )
+                )
+                if key in found:
+                    continue
+                toward_centre = (point_b[0] - point_a[0]) * bend[0] + (
+                    point_b[1] - point_a[1]
+                ) * bend[1]
+                outer, inner = (
+                    ((route_a, point_a, radius_a), (route_b, point_b, radius_b))
+                    if toward_centre > 0
+                    else ((route_b, point_b, radius_b), (route_a, point_a, radius_a))
+                )
+                found[key] = NonNestedCornerPair(
+                    outer_line=outer[0].line_id,
+                    outer_edge=(outer[0].edge.source, outer[0].edge.target),
+                    outer_xy=outer[1],
+                    outer_radius=outer[2],
+                    inner_line=inner[0].line_id,
+                    inner_edge=(inner[0].edge.source, inner[0].edge.target),
+                    inner_xy=inner[1],
+                    inner_radius=inner[2],
+                    lane_gap=lane_gap,
+                    centre_spread=translated[2],
+                )
+    return list(found.values())
+
+
 def _fan_corner_observations(
     route: RoutedPath, points: list[tuple[float, float]]
 ) -> list[_CornerObservation]:
@@ -4400,7 +4668,7 @@ def concentric_corner_fans(
     edges reads as one fan at every corner it turns together, not just its first
     and last.  Each route's own exit-turn corner is excluded (anchored
     separately).  Only fans spanning two or more distinct lines -- the ones whose
-    innermost lane the ``CURVE_RADIUS`` floor governs -- are returned.
+    innermost lane the corner radius floor governs -- are returned.
 
     This is the single definition of "one concentric fan" shared by the
     re-anchoring pass that seats each innermost lane at the floor and the oracle
@@ -4485,16 +4753,16 @@ def concentric_corner_fans(
 
 @dataclass(frozen=True)
 class SubFloorBundleCorner:
-    """A concentric bundle fan seats its innermost lane off ``CURVE_RADIUS``.
+    """A concentric bundle fan seats its innermost lane off the corner radius.
 
     A bundle of ``n`` lines nesting one lane-step apart draws one radius set at
-    every 90-degree turn it makes together -- ``CURVE_RADIUS`` for the innermost
+    every 90-degree turn it makes together -- the corner radius for the innermost
     line of that turn, one step wider for each line further out -- and only
     reassigns which line is innermost as the turn direction flips.  Anchoring the
     fan's *reference* line rather than its *tightest* line at the floor shifts the
-    whole nest uniformly, seating the innermost lane off ``CURVE_RADIUS`` -- above
+    whole nest uniformly, seating the innermost lane off the corner radius -- above
     it when the reference line is interior, below it when the anchor is an inside
-    lane.  The innermost resolved radius must equal ``CURVE_RADIUS`` exactly.
+    lane.  The innermost resolved radius must equal the corner radius exactly.
 
     Runway-clamped corners (the resolved radius falls short of the route's
     declared radius because a short leg cannot fit it) are excluded: that shrink
@@ -4512,7 +4780,7 @@ class SubFloorBundleCorner:
             f"concentric fan {self.edge_source!r}->{self.edge_target!r} corner "
             f"{self.corner_index} draws radii {list(self.radii)}, seating its "
             f"innermost lane at {min(self.radii):.0f} rather than "
-            f"CURVE_RADIUS={CURVE_RADIUS:.0f}"
+            f"the corner radius {active_curve_radius():.0f}"
         )
 
 
@@ -4521,7 +4789,7 @@ def check_bundle_corner_radius_floor(
     routes: list[RoutedPath],
     offsets: dict[tuple[str, str], float],
 ) -> list[SubFloorBundleCorner]:
-    """Return concentric bundle fans whose innermost lane is off ``CURVE_RADIUS``.
+    """Return concentric bundle fans whose innermost lane is off the corner radius.
 
     A corpus oracle over bundle radius sizing rather than a render guard: an
     off-floor arc renders without aborting (a pinch or slack, not undrawable
@@ -4532,7 +4800,7 @@ def check_bundle_corner_radius_floor(
     an arc centre (see :func:`concentric_corner_fans`), so a bundle whose true
     innermost lane lives on a sibling edge is judged whole rather than as a
     per-edge fragment.  Every such fan must seat its innermost lane at
-    ``CURVE_RADIUS`` exactly.
+    the corner radius exactly.
     """
     violations: list[SubFloorBundleCorner] = []
     for fan in concentric_corner_fans(routes, offsets):
@@ -4548,7 +4816,7 @@ def check_bundle_corner_radius_floor(
             declared_radius = (
                 declared[index]
                 if declared is not None and index < len(declared)
-                else CURVE_RADIUS
+                else active_curve_radius()
             )
             # A corner drawing short of its declared radius is runway-clamped, a
             # geometric limit rather than a sizing choice this oracle governs.
@@ -4559,7 +4827,7 @@ def check_bundle_corner_radius_floor(
         if runway_clamped or not members:
             continue
         innermost = min(radius for _observation, radius in members)
-        if abs(innermost - CURVE_RADIUS) <= COORD_TOLERANCE:
+        if abs(innermost - active_curve_radius()) <= COORD_TOLERANCE:
             continue
         witness = min(members, key=lambda member: member[1])[0]
         radii = tuple(sorted(round(radius, 1) for _observation, radius in members))
@@ -4777,37 +5045,47 @@ def check_coincident_corner_radii(
     routes: list[RoutedPath],
     offsets: dict[tuple[str, str], float],
 ) -> list[CoincidentCornerRadiusViolation]:
-    """Return same-line turns shared by two routes that resolve to unequal radii.
+    """Return same-line turns shared by two routes that draw as two corners.
 
-    Classifies every axis-aligned turn on the *final* offset-applied geometry
-    and buckets it by ``(line, vertex)``.  Concentrically nested bundle-mates sit
+    Classifies every turn on the *final* offset-applied geometry and buckets it
+    by ``(line, vertex)``.  Concentrically nested bundle-mates sit
     ``OFFSET_STEP`` apart in separate buckets; only legs sharing the vertex
-    within a pixel land together, and those are one stroke, so their resolved
-    (segment-clamped) radii must match.  A disagreement is a doubled corner.
+    within a pixel land together, and those are one stroke.  At a right-angle
+    turn their resolved (segment-clamped) radii must match.  A diagonal turn is
+    bucketed by each leg's direction too, and its legs sharing that leg must
+    meet it where their curves leave it, one radius past (or before) the
+    vertex, at one point.  A disagreement is a doubled corner.
     """
     buckets: dict[
-        tuple[str, int, int], list[tuple[RoutedPath, tuple[float, float], float]]
+        tuple[object, ...], list[tuple[RoutedPath, tuple[float, float], float, float]]
     ] = defaultdict(list)
     for r in routes:
         pts = apply_route_offsets(r, offsets)
         if len(pts) < 3:
             continue
         radii = _resolved_corner_radii(r, pts)
-        for k in range(1, len(pts) - 1):
-            if k - 1 >= len(radii) or not is_orthogonal_turn(
-                pts[k - 1], pts[k], pts[k + 1]
-            ):
+        for k in range(1, min(len(pts) - 1, len(radii) + 1)):
+            prev, corner, nxt = pts[k - 1], pts[k], pts[k + 1]
+            at = (r.line_id, round(corner[0]), round(corner[1]))
+            arm = radii[k - 1]
+            if is_orthogonal_turn(prev, corner, nxt):
+                buckets[at].append((r, corner, arm, arm))
                 continue
-            key = (r.line_id, round(pts[k][0]), round(pts[k][1]))
-            buckets[key].append((r, pts[k], radii[k - 1]))
+            units = turn_unit_vectors(prev, corner, nxt)
+            if units is None:
+                continue
+            u_in, u_out = units
+            for side, leg, sign in (("in", u_in, -1.0), ("out", u_out, 1.0)):
+                meets = corner[0] * leg[0] + corner[1] * leg[1] + sign * arm
+                buckets[(*at, side, leg_key(leg))].append((r, corner, arm, meets))
 
     violations: list[CoincidentCornerRadiusViolation] = []
     for members in buckets.values():
         if len(members) < 2:
             continue
-        lo = min(members, key=lambda m: m[2])
-        hi = max(members, key=lambda m: m[2])
-        if hi[2] - lo[2] > COORD_TOLERANCE:
+        lo = min(members, key=lambda m: m[3])
+        hi = max(members, key=lambda m: m[3])
+        if hi[3] - lo[3] > COORD_TOLERANCE:
             violations.append(
                 CoincidentCornerRadiusViolation(
                     line_id=lo[0].line_id,
@@ -4946,7 +5224,8 @@ def _segment_unit(
 # of slack covers the branch's turn-in arc and per-line bundle offsets; a real
 # desync between the branch drop level and the trunk channel is an order of
 # magnitude larger.
-_MERGE_BRANCH_HANG_TOL = 2 * CURVE_RADIUS
+def _merge_branch_hang_tol() -> float:
+    return 2 * active_curve_radius()
 
 
 @dataclass
@@ -5214,7 +5493,7 @@ def check_merge_feeders_land_on_trunk(
 
     * **At a marker** -- the merge junction or the entry port.  A marker is
       line-agnostic while the arriving stroke rides its own bundle lane, so a
-      terminus within :data:`_MERGE_BRANCH_HANG_TOL` of one counts as arrived.
+      terminus within :func:`_merge_branch_hang_tol` of one counts as arrived.
     * **On a sibling's path** -- the trunk it converges onto.  Here the slack is
       :data:`COORD_TOLERANCE`, because the point of converging is that the two
       lines become one stroke; a terminus a bundle offset off the trunk's
@@ -5236,7 +5515,7 @@ def check_merge_feeders_land_on_trunk(
             if edge.source not in junction_ids:
                 continue
             end = pts[-1]
-            if min(math.dist(end, m) for m in markers) <= _MERGE_BRANCH_HANG_TOL:
+            if min(math.dist(end, m) for m in markers) <= _merge_branch_hang_tol():
                 continue
             gap = min(
                 (
@@ -5270,7 +5549,7 @@ def check_merge_branches_meet_trunk(
     entry-port successor.  Each feeder route must terminate where it joins the
     converging structure: a branch lands on the trunk's channel, the trunk
     reaches the entry port.  A feeder whose endpoint is farther than
-    :data:`_MERGE_BRANCH_HANG_TOL` from every sibling feeder's path, the merge
+    :func:`_merge_branch_hang_tol` from every sibling feeder's path, the merge
     junction, and the entry port is a stub hanging in open space -- the
     symptom of the branch drop level disagreeing with the trunk's real channel.
     """
@@ -5291,7 +5570,7 @@ def check_merge_branches_meet_trunk(
                 default=float("inf"),
             )
             gap = min(d_merge, d_entry, d_sibling)
-            if gap > _MERGE_BRANCH_HANG_TOL:
+            if gap > _merge_branch_hang_tol():
                 violations.append(
                     MergeBranchHang(
                         merge_id=merge_id,
@@ -5310,7 +5589,8 @@ def check_merge_branches_meet_trunk(
 # corner radii of slack covers the endpoint's turn-in arc and the per-line
 # bundle offset that fans it off the marker; a genuine hang (a desynced drop
 # level, a stub that never reaches its trunk) is an order of magnitude larger.
-_HANGING_ROUTE_TOL = 2 * CURVE_RADIUS
+def _hanging_route_tol() -> float:
+    return 2 * active_curve_radius()
 
 
 @dataclass(frozen=True)
@@ -5320,7 +5600,7 @@ class HangingRoute:
     Every route must begin and end on a real anchor: a station, port, or
     junction marker, or a point on another route it legitimately joins (a
     bundle mate, a branch onto a trunk, a peel-off).  An endpoint farther than
-    :data:`_HANGING_ROUTE_TOL` from all of those is a stub hanging in open
+    :func:`_hanging_route_tol` from all of those is a stub hanging in open
     space -- the universal symptom underneath the family-specific endpoint
     desyncs (merge branches, rail stubs).  ``which`` names the offending end
     (``"source"`` or ``"target"``); ``gap`` is the distance to the nearest
@@ -5357,9 +5637,10 @@ def check_no_hanging_routes(
     The general backstop for the hanging-path defect class: it asserts the
     property every family-specific endpoint guard encodes locally -- that a
     routed segment terminates at a real anchor -- once, over every route.  An
-    endpoint is anchored when it lies within :data:`_HANGING_ROUTE_TOL` of a
-    station/port/junction marker (all live in ``graph.stations``, including
-    terminus/file-icon hosts) or of any *other* route's rendered path (the
+    endpoint is anchored when it lies within :func:`_hanging_route_tol` of a
+    station/port/junction's lanes as drawn (:func:`drawn_lane_span`; all live in
+    ``graph.stations``, including terminus/file-icon hosts) or of any *other*
+    route's rendered path (the
     join point of a bundle mate, a branch onto its trunk, or a peel-off).
 
     Rail-mode endpoints are skipped: a rail stub terminates on its rail rather
@@ -5373,7 +5654,15 @@ def check_no_hanging_routes(
         if routes_to_check is not None
         else None
     )
-    anchor_xy = [(st.x, st.y) for st in graph.stations.values()]
+    from nf_metro.layout.routing.offsets import drawn_lane_span
+
+    rail_anchors = [
+        drawn_lane_span(graph, st, offsets)
+        for st in graph.stations.values()
+        if graph.station_is_rail(st.id)
+    ]
+    own_spans: dict[str, tuple[tuple[float, float], tuple[float, float]]] = {}
+    other_anchors: list[tuple[tuple[float, float], tuple[float, float]]] | None = None
     rendered = [(r, apply_route_offsets(r, offsets)) for r in routes]
     polylines = [(r, pts) for r, pts in rendered if len(pts) >= 2]
 
@@ -5385,11 +5674,27 @@ def check_no_hanging_routes(
         for which, end, node in ends:
             if graph.station_is_rail(node):
                 continue
+            own = graph.stations.get(node)
+            if own is not None:
+                own_span = own_spans.get(node)
+                if own_span is None:
+                    own_span = own_spans[node] = drawn_lane_span(graph, own, offsets)
+                if point_to_polyline_distance(end, own_span) <= _hanging_route_tol():
+                    continue
+            if other_anchors is None:
+                other_anchors = [
+                    drawn_lane_span(graph, st, offsets)
+                    for st in graph.stations.values()
+                    if not graph.station_is_rail(st.id)
+                ]
             d_marker = min(
-                (((end[0] - x) ** 2 + (end[1] - y) ** 2) ** 0.5 for x, y in anchor_xy),
+                (
+                    point_to_polyline_distance(end, anchor)
+                    for anchor in (*rail_anchors, *other_anchors)
+                ),
                 default=float("inf"),
             )
-            if d_marker <= _HANGING_ROUTE_TOL:
+            if d_marker <= _hanging_route_tol():
                 continue
             d_join = min(
                 (
@@ -5399,7 +5704,7 @@ def check_no_hanging_routes(
                 ),
                 default=float("inf"),
             )
-            if d_join <= _HANGING_ROUTE_TOL:
+            if d_join <= _hanging_route_tol():
                 continue
             violations.append(
                 HangingRoute(
@@ -6054,7 +6359,7 @@ def check_fan_opening_geometry(
                 )
             )
             continue
-        requested = CURVE_RADIUS
+        requested = active_curve_radius()
         if route.fan_route_emitter is not None:
             requested = max(
                 requested, context.entry_runways.get(route.edge.source, 0.0)
@@ -6119,7 +6424,7 @@ def check_fan_opening_geometry(
                 continue
             for corner_index in (1, 2):
                 radius = shape.radii[corner_index - 1]
-                if radius < CURVE_RADIUS - COORD_TOLERANCE_FINE:
+                if radius < active_curve_radius() - COORD_TOLERANCE_FINE:
                     violations.append(
                         StarvedTurnViolation(
                             shape.route.edge.source,
@@ -6127,7 +6432,7 @@ def check_fan_opening_geometry(
                             shape.route.line_id,
                             shape.points[corner_index],
                             radius,
-                            CURVE_RADIUS,
+                            active_curve_radius(),
                         )
                     )
     return violations
@@ -6427,7 +6732,12 @@ def check_exit_row_bypass_no_early_upstep(
         src_y = src_station.y
         exclude = {sid for sid in (src_sec.id, tgt_sec.id) if sid is not None}
         if _h_segment_crosses_other_section(
-            graph, src_station.x, tgt_station.x, src_y, exclude, margin=BYPASS_CLEARANCE
+            graph,
+            src_station.x,
+            tgt_station.x,
+            src_y,
+            exclude,
+            margin=bypass_clearance(),
         ):
             continue
         lo, hi = (
@@ -6596,7 +6906,7 @@ def check_opposing_gap_channel_clearance(
                 if adown is bdown or a.line_id == b.line_id:
                     continue
                 overlap = min(ahi, bhi) - max(alo, blo)
-                if overlap <= MIN_CORRIDOR_Y_OVERLAP:
+                if overlap <= min_corridor_y_overlap():
                     continue
                 if abs(xa - xb) >= BUNDLE_TO_BUNDLE_CLEARANCE - COORD_TOLERANCE:
                     continue
@@ -6767,17 +7077,21 @@ class LooseDestinationTail:
 def check_peeloff_concentric(
     graph: MetroGraph,
     routes: list[RoutedPath],
-    curve_radius: float = CURVE_RADIUS,
+    curve_radius: float | None = None,
+    landing_orders: Mapping[str, Sequence[str]] = NO_LANDING_ORDERS,
 ) -> list[PeeloffBundleCrossing | LooseDestinationTail]:
     """Return peel-off bundles that do not nest into one band at a LEFT entry port.
 
     Every contiguous concentric peel-off bundle - lines sharing one bypass trunk
     rising into a common LEFT entry port - owes the band
     :class:`PeeloffBundleCrossing` describes.  That band is set up front by
-    ``_convergence_line_order`` (riser peel-x) and
-    ``_order_convergence_entry_ports`` (port slots), so the bundle nests through
-    the standard layout path rather than by repair here.
+    ``_convergence_line_order`` (riser peel-x) and the lane plan's port
+    orders (port slots), so the bundle nests through
+    the standard layout path rather than by repair here.  A port in
+    *landing_orders* owes the band in the order the plan lands it.
     """
+    if curve_radius is None:
+        curve_radius = active_curve_radius()
     step = graph_offset_step(graph)
     out: list[PeeloffBundleCrossing | LooseDestinationTail] = []
     checked: set[tuple[str, int, int, int]] = set()
@@ -6808,7 +7122,7 @@ def check_peeloff_concentric(
             )
         if loose:
             continue
-        targets = peeloff_target_slots(bundle, step)
+        targets = peeloff_target_slots(bundle, step, landing_orders)
         for line_id, tail in bundle.per_line.items():
             slot = targets[line_id]
             if not tail_on_slot(tail, slot):
@@ -6830,7 +7144,7 @@ def check_peeloff_concentric(
         )
         if key in checked:
             continue
-        targets = peeloff_target_slots(bundle, step)
+        targets = peeloff_target_slots(bundle, step, landing_orders)
         for line_id, tail in bundle.per_line.items():
             slot = targets[line_id]
             if not tail_on_slot(tail, slot):
@@ -6981,48 +7295,47 @@ class CurveInvariantError(RuntimeError):
     """
 
 
-def assert_render_curve_invariants(
+def _outside_recorded_crossings(
+    graph: MetroGraph,
+    routes: Sequence[RoutedPath],
+    violations: list[BundleOrderViolation],
+) -> list[BundleOrderViolation]:
+    """*violations* less each pair a recorded entry crossing exchanges on the
+    last segment into its entry
+    (:func:`~nf_metro.layout.lane_plan.entry_crossing_lines`)."""
+    last = {(r.edge.source, r.edge.target): len(r.points) - 2 for r in routes}
+    return [
+        violation
+        for violation in violations
+        if violation.segment_index
+        != last.get((violation.edge_source, violation.edge_target))
+        or not {violation.line_a, violation.line_b}
+        <= entry_crossing_lines(graph, violation.edge_target)
+    ]
+
+
+def render_curve_violations(
     graph: MetroGraph,
     routes: list[RoutedPath],
     offsets: dict[tuple[str, str], float],
     *,
-    curve_radius: float = CURVE_RADIUS,
-) -> None:
-    """Raise :class:`CurveInvariantError` if the final render routes are defective.
+    curve_radius: float | None = None,
+    landing_orders: Mapping[str, Sequence[str]] = NO_LANDING_ORDERS,
+) -> list[tuple[str, Sequence[_HasMessage]]]:
+    """Every render-time curve check, labelled, with the violations it finds.
 
-    Runs the bundle-curve correctness checks on the *final* ``route_edges``
-    output -- the exact geometry the renderer is about to draw.  The
-    stage-boundary guards in :func:`compute_layout` only run under
-    ``validate=True`` (off for ``nf-metro render``), so a handler that builds a
-    bundle with an inconsistent fan (flip), a hand-picked corner radius
-    (non-concentric), or a collapsed channel could reach the canvas unchecked.
-    This closes that gap: every render path routes through here, so such a
-    curve aborts the render with a message naming the offending edge instead of
-    being drawn.
-
-    It is a **backstop**, not the primary correctness mechanism.  Every
-    inter-section route is built from a centreline through the bundle builder
-    (see ``docs/dev/inter_section_dispatch.mdx``), which makes a flip, a pinch,
-    or a collinear overlay impossible by construction.  In normal operation
-    these checks never fire; a failure means a genuinely new, un-tabled shape
-    reached the renderer built some other way, and the fix is to route it
-    through the builder too -- not to relax the check.
-
-    ``graph.permissive`` (``--permissive`` / ``%%metro permissive:``) downgrades
-    the abort to a warning, as a supported best-effort render mode.
-
-    A layout that bridges a perpendicular connection across grid columns (a
-    ``direction:`` override -- explicit or inferred -- that feeds a section's
-    perpendicular entry/drop from outside its own column) also downgrades to a
-    warning.  The run/trunk is held in its bbox, but the multi-line bundle
-    through such a forced-perpendicular drop is an unsupported shape the builder
-    cannot make clean; the render proceeds best-effort and the warning names the
-    actionable fix rather than aborting.
+    The check set :func:`assert_render_curve_invariants` enforces on every
+    render.  *landing_orders* holds the landing order the routes' plan decided
+    for each port it lands whole.
     """
-    named_checks: list[tuple[str, Sequence[_HasMessage]]] = [
+    if curve_radius is None:
+        curve_radius = active_curve_radius()
+    return [
         (
             "bundle order (line crosses its bundle-mate)",
-            check_bundle_order_preserved(routes),
+            _outside_recorded_crossings(
+                graph, routes, check_bundle_order_preserved(routes)
+            ),
         ),
         (
             "non-concentric bundle corner",
@@ -7098,7 +7411,7 @@ def assert_render_curve_invariants(
         ),
         (
             "peel-off bundle braids into port",
-            check_peeloff_concentric(graph, routes, curve_radius),
+            check_peeloff_concentric(graph, routes, curve_radius, landing_orders),
         ),
         (
             "opposing feeder confluence changes lane order",
@@ -7126,16 +7439,90 @@ def assert_render_curve_invariants(
             check_port_corner_within_bbox(graph, routes),
         ),
     ]
-    messages: list[str] = []
+
+
+def assert_render_curve_invariants(
+    graph: MetroGraph,
+    routes: list[RoutedPath],
+    offsets: dict[tuple[str, str], float],
+    *,
+    curve_radius: float | None = None,
+    landing_orders: Mapping[str, Sequence[str]] = NO_LANDING_ORDERS,
+) -> None:
+    """Raise :class:`CurveInvariantError` if the final render routes are defective.
+
+    Runs the bundle-curve correctness checks on the *final* ``route_edges``
+    output -- the exact geometry the renderer is about to draw.  The
+    stage-boundary guards in :func:`compute_layout` only run under
+    ``validate=True`` (off for ``nf-metro render``), so a handler that builds a
+    bundle with an inconsistent fan (flip), a hand-picked corner radius
+    (non-concentric), or a collapsed channel could reach the canvas unchecked.
+    This closes that gap: every render path routes through here, so such a
+    curve aborts the render with a message naming the offending edge instead of
+    being drawn.
+
+    It is a **backstop**, not the primary correctness mechanism.  Every
+    inter-section route is built from a centreline through the bundle builder
+    (see ``docs/dev/inter_section_dispatch.mdx``), which makes a flip, a pinch,
+    or a collinear overlay impossible by construction.  In normal operation
+    these checks never fire; a failure means a genuinely new, un-tabled shape
+    reached the renderer built some other way, and the fix is to route it
+    through the builder too -- not to relax the check.
+
+    ``graph.permissive`` (``--permissive`` / ``%%metro permissive:``) downgrades
+    the abort to a warning, as a supported best-effort render mode.
+
+    A perpendicular entry port whose feeder descends outside the section's
+    own box (``graph._cross_column_perp_bridge_ports``) is held on the
+    section's column and reached by a best-effort L-shaped lead-in, a shape the
+    builder cannot always make clean.  A failure every one of whose named routes
+    is such a lead-in downgrades to a warning naming the actionable fix; every
+    other failure in the map aborts.
+
+    *landing_orders* is the plan's landing order for each port it decided
+    (:func:`~nf_metro.layout.routing.landing_deal.planned_landing_orders` of
+    the plan that emitted *routes*).
+    """
+    if curve_radius is None:
+        curve_radius = active_curve_radius()
+    named_checks = render_curve_violations(
+        graph,
+        routes,
+        offsets,
+        curve_radius=curve_radius,
+        landing_orders=landing_orders,
+    )
+    # A permissive render warns on every failure below, so nothing is bridged.
+    bridged_ports: set[str] = (
+        set() if graph.permissive else graph._cross_column_perp_bridge_ports
+    )
+    defects: list[str] = []
+    bridged: list[str] = []
+    hit_ports: set[str] = set()
     for label, violations in named_checks:
-        if violations:
-            first = violations[0]
-            extra = f" (+{len(violations) - 1} more)" if len(violations) > 1 else ""
-            messages.append(f"[{label}] {first.message()}{extra}")
-    if not messages:
+        on_bridge = []
+        for violation in violations:
+            ports = _bridged_lead_in_ports(violation, bridged_ports)
+            if ports:
+                on_bridge.append(violation)
+                hit_ports |= ports
+        _summarise(label, on_bridge, bridged)
+        _summarise(label, [v for v in violations if v not in on_bridge], defects)
+
+    if bridged:
+        sections = sorted({graph.ports[pid].section_id for pid in hit_ports})
+        warnings.warn(
+            f"section(s) {', '.join(sections)} have a perpendicular connection "
+            f"bridged across grid columns; routing draws a best-effort lead-in "
+            f"and the bundle geometry along it may be imperfect. "
+            f"{FLOW_ALIGNED_PORT_ADVICE}\n  " + "\n  ".join(bridged),
+            category=LayoutGeometryWarning,
+            stacklevel=2,
+        )
+    if not defects:
         return
 
-    detail = "\n  ".join(messages)
+    detail = "\n  ".join(defects)
     msg = (
         "render aborted: a routing handler produced defective bundle curves. "
         "The handler for the named edge built the bundle with an inconsistent "
@@ -7147,18 +7534,552 @@ def assert_render_curve_invariants(
     if graph.permissive:
         warnings.warn(msg, category=PermissiveGuardWarning, stacklevel=2)
         return
-    bridged = sorted(graph._cross_column_perp_bridges)
-    if bridged:
-        warnings.warn(
-            f"section(s) {', '.join(bridged)} have a perpendicular connection "
-            f"bridged across grid columns; routing draws a best-effort lead-in "
-            f"and the bundle geometry through the drop may be imperfect. "
-            f"{FLOW_ALIGNED_PORT_ADVICE}\n  {detail}",
-            category=LayoutGeometryWarning,
-            stacklevel=2,
-        )
-        return
     raise CurveInvariantError(msg)
+
+
+# ---------------------------------------------------------------------------
+# A bypass is one whole-lane detour
+# ---------------------------------------------------------------------------
+
+
+class BypassClause(StrEnum):
+    """The ways a drawn bypass fails to be one whole-lane detour."""
+
+    # A route of the leg runs through another station's drawn marker, whichever
+    # line it carries.
+    MARKER_STRIKE = "marker_strike"
+    # One authored edge resolves to more than one path.
+    DRAWN_TWICE = "drawn_twice"
+    # A helper serves a station outside the flow span between the leg's ends.
+    STRAY_HELPER = "stray_helper"
+    # A displaced helper sits inside one column slot of a column neighbour.
+    PART_LANE_DETOUR = "part_lane_detour"
+    # A helper detours round a column none of whose stations lies within one
+    # column slot of either end lane.
+    NEEDLESS_DETOUR = "needless_detour"
+    # A leg's displaced helpers do not share one lane.
+    CHAIN_CHANGES_LANE = "chain_changes_lane"
+    # One line has several displaced helpers round the same station.
+    UNSHARED_LOOP = "unshared_loop"
+    # A loop that returns to its lane has its flat run off the centre of the
+    # stations it skips.
+    LOOP_OFF_CENTRE = "loop_off_centre"
+
+
+@dataclass(frozen=True)
+class BypassDetourViolation:
+    """A leg that passes a station is not one whole-lane detour round it.
+
+    ``source_id`` and ``target_id`` are the leg's endpoints (the authored
+    edge's, for ``drawn_twice``; absent for ``unshared_loop``, which spans
+    legs), and ``station_id`` is the station the clause is about.
+    """
+
+    clause: BypassClause
+    line_id: str
+    detail: str
+    source_id: str | None = None
+    target_id: str | None = None
+    station_id: str | None = None
+
+    def message(self) -> str:
+        """Human-readable summary suitable for the engine error message."""
+        leg = (
+            f" leg {self.source_id!r} -> {self.target_id!r}"
+            if self.source_id and self.target_id
+            else ""
+        )
+        at = f" at station {self.station_id!r}" if self.station_id else ""
+        return (
+            f"bypass clause {self.clause.value!r}: line {self.line_id!r}{leg}{at}: "
+            f"{self.detail}"
+        )
+
+
+@dataclass(frozen=True)
+class _BypassLeg:
+    """One stretch of an authored edge between two non-helper nodes.
+
+    ``flow`` and ``lane`` are the axes along and across the flow of the leg's
+    section, ``lane.step`` being the lane pitch.
+    """
+
+    source: str
+    target: str
+    line_id: str
+    helpers: tuple[str, ...]
+    section_id: str
+    flow: Axis
+    lane: Axis
+    source_flow: float
+    target_flow: float
+    source_lane: float
+    target_lane: float
+    routes: tuple[RoutedPath, ...]
+
+    def violation(
+        self, clause: BypassClause, station_id: str | None, detail: str
+    ) -> BypassDetourViolation:
+        return BypassDetourViolation(
+            clause,
+            self.line_id,
+            detail,
+            source_id=self.source,
+            target_id=self.target,
+            station_id=station_id,
+        )
+
+
+@dataclass
+class _Point:
+    """A route point, readable through :meth:`Axis.get` like a station."""
+
+    x: float
+    y: float
+
+
+def _strictly_between(value: float, end_a: float, end_b: float) -> bool:
+    low, high = sorted((end_a, end_b))
+    return low + COORD_TOLERANCE < value < high - COORD_TOLERANCE
+
+
+def _within(value: float, end_a: float, end_b: float) -> bool:
+    low, high = sorted((end_a, end_b))
+    return low - COORD_TOLERANCE <= value <= high + COORD_TOLERANCE
+
+
+def _bypass_legs(path: Sequence[ResolvedEdge]) -> list[tuple[ResolvedEdge, ...]]:
+    """Split a resolved edge path after every edge that ends on a real node."""
+    legs: list[tuple[ResolvedEdge, ...]] = []
+    current: list[ResolvedEdge] = []
+    for edge in path:
+        current.append(edge)
+        if not is_bypass_v(edge.target):
+            legs.append(tuple(current))
+            current = []
+    if current:
+        legs.append(tuple(current))
+    return legs
+
+
+def _leg_section(graph: MetroGraph, edges: tuple[ResolvedEdge, ...]) -> str | None:
+    """The section a leg is drawn in, or ``None`` for a cross-section leg."""
+    if len(edges) > 1:
+        return graph.stations[edges[0].target].section_id
+    source_section = graph.section_for_station(edges[0].source)
+    target_section = graph.section_for_station(edges[0].target)
+    return source_section if source_section == target_section else None
+
+
+def _make_bypass_leg(
+    graph: MetroGraph,
+    edges: tuple[ResolvedEdge, ...],
+    routes_by_edge: Mapping[tuple[str, str, str], list[RoutedPath]],
+) -> _BypassLeg | None:
+    source, target = edges[0].source, edges[-1].target
+    stations = graph.stations
+    if source not in stations or target not in stations:
+        return None
+    section = graph.sections.get(_leg_section(graph, edges) or "")
+    if section is None:
+        return None
+    frame = AxisFrame.for_direction(
+        section.direction,
+        graph._resolved_x_spacing or X_SPACING,
+        graph._resolved_y_spacing or Y_SPACING,
+    )
+    flow, lane = frame.primary, frame.secondary
+    return _BypassLeg(
+        source=source,
+        target=target,
+        line_id=edges[0].line_id,
+        helpers=tuple(edge.target for edge in edges[:-1]),
+        section_id=section.id,
+        flow=flow,
+        lane=lane,
+        source_flow=flow.get(stations[source]),
+        target_flow=flow.get(stations[target]),
+        source_lane=lane.get(stations[source]),
+        target_lane=lane.get(stations[target]),
+        routes=tuple(
+            route
+            for edge in edges
+            for route in routes_by_edge.get(
+                (edge.source, edge.target, edge.line_id), []
+            )
+        ),
+    )
+
+
+def _marker_boxes(
+    graph: MetroGraph,
+    offsets: dict[tuple[str, str], float],
+    leg: _BypassLeg,
+) -> list[tuple[str, tuple[float, float, float, float]]]:
+    """Drawn marker boxes of the leg's section's stations, bar the leg's ends.
+
+    A box spans the bundle's drawn offsets (:func:`drawn_bundle_span`), which sit
+    on the side the renderer draws them, across the section's lane axis.
+    """
+    from nf_metro.layout.routing.offsets import drawn_bundle_span
+
+    radius = active_metrics().station_radius * graph.stroke_scale
+    boxes = []
+    for sid in graph.sections[leg.section_id].station_ids:
+        station = graph.stations.get(sid)
+        if (
+            station is None
+            or station.is_port
+            or station.is_hidden
+            or sid in graph.junction_ids
+            or sid in (leg.source, leg.target)
+            or marker_cross_exempt(graph, sid)
+        ):
+            continue
+        low, high = drawn_bundle_span(graph, station, offsets)
+        centre = leg.lane.get(station) + (low + high) / 2
+        half = (high - low) / 2 + radius
+        if leg.lane.name == "x":
+            box = (centre - half, station.y - radius, centre + half, station.y + radius)
+        else:
+            box = (station.x - radius, centre - half, station.x + radius, centre + half)
+        boxes.append((sid, box))
+    return boxes
+
+
+def _first_segment_in(
+    points: Sequence[tuple[float, float]], box: tuple[float, float, float, float]
+) -> tuple[tuple[float, float], tuple[float, float]] | None:
+    for a, b in zip(points, points[1:]):
+        if segment_intersects_bbox(a[0], a[1], b[0], b[1], box):
+            return a, b
+    return None
+
+
+def _marker_strikes(
+    leg: _BypassLeg,
+    boxes: Sequence[tuple[str, tuple[float, float, float, float]]],
+    drawn: Mapping[int, list[tuple[float, float]]],
+) -> list[BypassDetourViolation]:
+    found = []
+    for sid, box in boxes:
+        for route in leg.routes:
+            hit = _first_segment_in(drawn[id(route)], box)
+            if hit is not None:
+                (x0, y0), (x1, y1) = hit
+                found.append(
+                    leg.violation(
+                        BypassClause.MARKER_STRIKE,
+                        sid,
+                        f"runs through the marker on ({x0:.1f}, {y0:.1f}) -> "
+                        f"({x1:.1f}, {y1:.1f})",
+                    )
+                )
+                break
+    return found
+
+
+def _off_lane(graph: MetroGraph, leg: _BypassLeg, helper_id: str) -> bool:
+    return (
+        abs(leg.lane.get(graph.stations[helper_id]) - leg.source_lane) > COORD_TOLERANCE
+    )
+
+
+def _displaced_helpers(graph: MetroGraph, leg: _BypassLeg) -> list[str]:
+    """The leg's helpers that sit off the lane the leg starts on."""
+    return [v for v in leg.helpers if _off_lane(graph, leg, v)]
+
+
+def _column_slot(
+    graph: MetroGraph, leg: _BypassLeg, helper_id: str
+) -> tuple[list[float], float]:
+    """The lanes of a helper's column peers, and the column's slot.
+
+    A helper is an ordinary station of the column it passes, so its detour is
+    measured in that column's own spacing: the lane pitch, or the narrower gap
+    two neighbouring peers of the helper keep where the column packs tighter.
+    The column is the skipped station's, wherever along the flow the helper
+    itself is drawn, unless that station lies outside the leg's span.
+    """
+    helper = graph.stations[helper_id]
+    skipped = graph.stations.get(helper.bypasses_station_id or "", helper)
+    helper_flow = leg.flow.get(skipped)
+    if not _strictly_between(helper_flow, leg.source_flow, leg.target_flow):
+        helper_flow = leg.flow.get(helper)
+    lanes = sorted(
+        leg.lane.get(station)
+        for sid in graph.sections[leg.section_id].station_ids
+        if sid != helper_id
+        and (station := graph.stations.get(sid)) is not None
+        and not station.is_port
+        and not station.off_track
+        and sid not in graph.junction_ids
+        and abs(leg.flow.get(station) - helper_flow) <= COORD_TOLERANCE
+    )
+    helper_lane = leg.lane.get(graph.stations[helper_id])
+    gaps = [
+        b - a
+        for a, b in zip(lanes, lanes[1:])
+        if b - a > COORD_TOLERANCE and not a < helper_lane < b
+    ]
+    return lanes, min([*gaps, leg.lane.step])
+
+
+def _helper_clauses(graph: MetroGraph, leg: _BypassLeg) -> list[BypassDetourViolation]:
+    stations = graph.stations
+    found: list[BypassDetourViolation] = []
+    end_lanes = (leg.source_lane, leg.target_lane)
+    clear_columns: list[str] = []
+    displaced = 0
+    for helper_id in leg.helpers:
+        skipped_id = stations[helper_id].bypasses_station_id
+        if skipped_id not in stations:
+            continue
+        skipped = stations[skipped_id]
+        if not _strictly_between(
+            leg.flow.get(skipped), leg.source_flow, leg.target_flow
+        ):
+            found.append(
+                leg.violation(
+                    BypassClause.STRAY_HELPER,
+                    skipped_id,
+                    f"helper {helper_id!r} serves a station outside the leg's span",
+                )
+            )
+        if not _off_lane(graph, leg, helper_id):
+            continue
+        displaced += 1
+        peers, slot = _column_slot(graph, leg, helper_id)
+        helper_lane = leg.lane.get(stations[helper_id])
+        nearest = min((abs(lane - helper_lane) for lane in peers), default=slot)
+        # The row pitch is the lane unit only where lanes stack along Y.
+        if leg.lane.name == "y" and nearest < slot - COORD_TOLERANCE:
+            found.append(
+                leg.violation(
+                    BypassClause.PART_LANE_DETOUR,
+                    skipped_id,
+                    f"helper {helper_id!r} sits {nearest:.1f} from a column "
+                    f"neighbour, inside its {slot:.1f} slot",
+                )
+            )
+        if all(
+            abs(lane - end) > slot + COORD_TOLERANCE
+            for lane in peers
+            for end in end_lanes
+        ):
+            clear_columns.append(skipped_id)
+    # A chained detour is one detour: it is needless only when no column it
+    # passes holds a station within a slot of the leg's lane.
+    if displaced and len(clear_columns) == displaced:
+        found.append(
+            leg.violation(
+                BypassClause.NEEDLESS_DETOUR,
+                clear_columns[0],
+                "the leg detours round columns with no station within one "
+                "column slot of either end lane",
+            )
+        )
+    return found
+
+
+def _leaves_lane_at(leg: _BypassLeg, flow: float) -> bool:
+    """Whether the leg's drawn route is off its source lane at *flow*."""
+    for route in leg.routes:
+        for a, b in zip(route.points, route.points[1:]):
+            fa, fb = leg.flow.get(_Point(*a)), leg.flow.get(_Point(*b))
+            if (
+                not min(fa, fb) - COORD_TOLERANCE
+                <= flow
+                <= max(fa, fb) + COORD_TOLERANCE
+            ):
+                continue
+            la, lb = leg.lane.get(_Point(*a)), leg.lane.get(_Point(*b))
+            t = 0.0 if abs(fb - fa) <= COORD_TOLERANCE else (flow - fa) / (fb - fa)
+            if abs(la + t * (lb - la) - leg.source_lane) > COORD_TOLERANCE:
+                return True
+    return False
+
+
+def _loop_off_centre(
+    leg: _BypassLeg, skipped_flows: Sequence[float], skipped_id: str
+) -> BypassDetourViolation | None:
+    """The flat of a returning loop must be centred over the stations it skips."""
+    points = [_Point(*p) for route in leg.routes for p in route.points]
+    if not points:
+        return None
+    depths = [abs(leg.lane.get(p) - leg.source_lane) for p in points]
+    deepest = max(depths)
+    flat = [
+        leg.flow.get(p)
+        for p, depth in zip(points, depths)
+        if deepest - depth <= COORD_TOLERANCE
+    ]
+    flat_lo, flat_hi = min(flat), max(flat)
+    offset = (flat_lo + flat_hi) / 2 - (min(skipped_flows) + max(skipped_flows)) / 2
+    if abs(offset) <= COORD_TOLERANCE:
+        return None
+    return leg.violation(
+        BypassClause.LOOP_OFF_CENTRE,
+        skipped_id,
+        f"loop flat {flat_lo:.1f}-{flat_hi:.1f} sits {offset:+.1f} off the centre "
+        f"of the {len(skipped_flows)} station(s) it skips",
+    )
+
+
+def _leg_clauses(
+    graph: MetroGraph,
+    offsets: dict[tuple[str, str], float],
+    leg: _BypassLeg,
+    drawn: Mapping[int, list[tuple[float, float]]],
+) -> list[BypassDetourViolation]:
+    boxes = _marker_boxes(graph, offsets, leg)
+    found = _marker_strikes(leg, boxes, drawn)
+    found += _helper_clauses(graph, leg)
+    displaced = _displaced_helpers(graph, leg)
+    helper_lanes = [leg.lane.get(graph.stations[v]) for v in displaced]
+    if helper_lanes and max(helper_lanes) - min(helper_lanes) > COORD_TOLERANCE:
+        found.append(
+            leg.violation(
+                BypassClause.CHAIN_CHANGES_LANE,
+                None,
+                "its helpers sit on different lanes: "
+                + ", ".join(f"{lane:.1f}" for lane in helper_lanes),
+            )
+        )
+    # A station the leg passes on its own lane is struck, judged as one
+    # above, not skipped: the loop is centred over the ones it leaves the
+    # lane to pass.
+    skipped = [
+        (sid, flow)
+        for sid, _box in boxes
+        if _strictly_between(
+            flow := leg.flow.get(graph.stations[sid]),
+            leg.source_flow,
+            leg.target_flow,
+        )
+        and _within(leg.lane.get(graph.stations[sid]), leg.source_lane, leg.target_lane)
+        and _leaves_lane_at(leg, flow)
+    ]
+    returns_to_lane = abs(leg.source_lane - leg.target_lane) <= COORD_TOLERANCE
+    if displaced and returns_to_lane and skipped:
+        off_centre = _loop_off_centre(
+            leg, [flow for _sid, flow in skipped], skipped[0][0]
+        )
+        if off_centre is not None:
+            found.append(off_centre)
+    return found
+
+
+def _unshared_loops(
+    graph: MetroGraph, legs: Sequence[_BypassLeg]
+) -> list[BypassDetourViolation]:
+    """Lines that detour round one station with more than one helper."""
+    loops: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for leg in legs:
+        for helper_id in _displaced_helpers(graph, leg):
+            skipped_id = graph.stations[helper_id].bypasses_station_id
+            if skipped_id in graph.stations:
+                loops[(skipped_id, leg.line_id)].add(helper_id)
+    return [
+        BypassDetourViolation(
+            BypassClause.UNSHARED_LOOP,
+            line_id,
+            f"{len(helpers)} helpers detour round it separately: "
+            + ", ".join(sorted(helpers)),
+            station_id=station_id,
+        )
+        for (station_id, line_id), helpers in loops.items()
+        if len(helpers) > 1
+    ]
+
+
+def check_bypass_is_one_whole_lane_detour(
+    graph: MetroGraph,
+    routes: list[RoutedPath],
+    offsets: dict[tuple[str, str], float],
+) -> list[BypassDetourViolation]:
+    """Return each way a drawn bypass is not one whole-lane detour.
+
+    A leg passing a station is drawn as one detour: a single helper path
+    displaced a whole lane pitch, centred over the stations it skips, and drawn
+    once.  Each authored edge's resolved paths are cut into legs at the real
+    stations they reach, and a leg drawn inside one section is measured on that
+    section's drawn geometry against :class:`BypassClause`.
+
+    Reported against the corpus, not the render path: the defects render without
+    aborting, so ``tests/test_bypass_detour_oracle_2140.py`` lists the fixtures
+    that carry one.
+    """
+    resolution = graph.route_resolution
+    if resolution is None:
+        return []
+    routes_by_edge: dict[tuple[str, str, str], list[RoutedPath]] = defaultdict(list)
+    for route in routes:
+        routes_by_edge[(route.edge.source, route.edge.target, route.line_id)].append(
+            route
+        )
+    drawn = {id(route): apply_route_offsets(route, offsets) for route in routes}
+    legs: list[_BypassLeg] = []
+    violations: list[BypassDetourViolation] = []
+    for record in resolution.authored_edges:
+        if len(record.edge_paths) > 1:
+            first = record.edge_paths[0]
+            violations.append(
+                BypassDetourViolation(
+                    BypassClause.DRAWN_TWICE,
+                    first[0].line_id,
+                    f"authored edge {record.authored_edge_id} is drawn along "
+                    f"{len(record.edge_paths)} paths",
+                    source_id=first[0].source,
+                    target_id=first[-1].target,
+                )
+            )
+        seen: set[tuple[ResolvedEdge, ...]] = set()
+        for path in record.edge_paths:
+            for edges in _bypass_legs(path):
+                if edges in seen:
+                    continue
+                seen.add(edges)
+                leg = _make_bypass_leg(graph, edges, routes_by_edge)
+                if leg is not None:
+                    legs.append(leg)
+                    violations += _leg_clauses(graph, offsets, leg, drawn)
+    return violations + _unshared_loops(graph, legs)
+
+
+def _summarise(label: str, violations: Sequence[_HasMessage], out: list[str]) -> None:
+    """Append one ``[label] first-message (+N more)`` line when non-empty."""
+    if not violations:
+        return
+    extra = f" (+{len(violations) - 1} more)" if len(violations) > 1 else ""
+    out.append(f"[{label}] {violations[0].message()}{extra}")
+
+
+_EDGE_FIELDS = ("edge", "edge_a", "edge_b")
+_EDGE_FIELD_PAIRS = (("source", "target"), ("edge_source", "edge_target"))
+
+
+def _violation_edges(violation: _HasMessage) -> set[tuple[str, str]]:
+    """The ``(source, target)`` edges a violation names in its fields."""
+    edges: set[tuple[str, str]] = set()
+    for name in _EDGE_FIELDS:
+        if hasattr(violation, name):
+            source, target = getattr(violation, name)
+            edges.add((source, target))
+    for src, tgt in _EDGE_FIELD_PAIRS:
+        if hasattr(violation, src) and hasattr(violation, tgt):
+            edges.add((getattr(violation, src), getattr(violation, tgt)))
+    return edges
+
+
+def _bridged_lead_in_ports(violation: _HasMessage, bridged_ports: set[str]) -> set[str]:
+    """The bridged ports *violation*'s edges lead into, when every edge does.
+
+    Empty otherwise.  A violation naming no edge is never on the bridge: it
+    cannot be pinned to the best-effort lead-in, so it keeps its hard abort.
+    """
+    targets = {target for _source, target in _violation_edges(violation)}
+    return targets if targets and targets <= bridged_ports else set()
 
 
 def _check_spec(
@@ -7356,7 +8277,7 @@ CHECK_REGISTRY: tuple[GuardSpec, ...] = (
             "whose bundle sizes tightly for a reason nothing here models would "
             "abort rather than render imperfectly. Restricted to the cross-edge "
             "fans of corners that turn together and share an arc centre -- the "
-            "sets whose innermost lane must seat at CURVE_RADIUS -- with "
+            "sets whose innermost lane must seat at the corner radius -- with "
             "runway-clamped corners excluded."
         ),
     ),
@@ -7374,12 +8295,41 @@ CHECK_REGISTRY: tuple[GuardSpec, ...] = (
             "to the plan, exactly as `check_no_fused_cotravelling_lines` reasons."
         ),
     ),
+    _check_spec(
+        check_cross_edge_corners_concentric,
+        "C",
+        issue_pin=("#2165",),
+        narrow_reason=(
+            "A corpus oracle over corner nesting rather than a render guard: a "
+            "non-nested pair renders without aborting, and failing repository "
+            "maps are held by a ratchet, so a render guard would abort maps "
+            "that are imperfect rather than undrawable. Restricted to distinct "
+            "lines whose corners turn together a whole one to three lanes "
+            "apart, every leg longer than that gap."
+        ),
+    ),
+    _check_spec(
+        check_bypass_is_one_whole_lane_detour,
+        "C",
+        issue_pin=("#2140", "#2219"),
+        narrow_reason=(
+            "A corpus oracle over the drawn bypass rather than a render guard: "
+            "the defects it names render without aborting, so a novel map would "
+            "abort for a bypass that is imperfect rather than undrawable. "
+            "Reported per clause against the "
+            "witness list in `tests/test_bypass_detour_oracle_2140.py`, and "
+            "restricted to legs drawn inside one section, measured on the lane "
+            "axis of that section."
+        ),
+    ),
 )
 
 
 __all__ = [
     "CHECK_REGISTRY",
     "GuardSpec",
+    "BypassClause",
+    "BypassDetourViolation",
     "BottomRowClimbDive",
     "BottomRowClimbOffTrack",
     "ExitRowEarlyUpStep",
@@ -7400,6 +8350,7 @@ __all__ = [
     "MergeFeederOffTrunk",
     "MergePortApproachViolation",
     "NonConcentricCornerViolation",
+    "NonNestedCornerPair",
     "LooseDestinationTail",
     "LooseSameDestinationFinalVertical",
     "OpposingGapChannelCrowding",
@@ -7422,6 +8373,7 @@ __all__ = [
     "StackedElbowGraze",
     "UndeclaredGapChannel",
     "UndeclaredTrunk",
+    "check_bypass_is_one_whole_lane_detour",
     "check_bottom_row_climb_stays_at_row_level",
     "check_bottom_row_climb_run_on_source_track",
     "check_exit_row_bypass_no_early_upstep",
@@ -7432,6 +8384,7 @@ __all__ = [
     "check_same_destination_approach_bundle",
     "check_trunks_declared",
     "check_concentric_bundle_corners",
+    "check_cross_edge_corners_concentric",
     "check_bundle_corner_radius_floor",
     "check_standard_source_bundle_corner_inputs",
     "check_coincident_corner_radii",
