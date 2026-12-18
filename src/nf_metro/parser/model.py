@@ -6,17 +6,21 @@ import warnings
 from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict
 
 from nf_metro.errors import NfMetroError, UnknownInactiveLineError
+from nf_metro.options import Placement
 from nf_metro.parser.provenance import LayoutProvenance
 
 if TYPE_CHECKING:
     from nf_metro.edits.model import Edit
     from nf_metro.layout.bypass_requests import SectionSeats
     from nf_metro.layout.fan_plans import FanPlanExecution, FanPlanQuery
+    from nf_metro.layout.lane_plan import LanePlan
     from nf_metro.layout.pass_metrics import LayoutMetrics
+    from nf_metro.layout.rail_mode import RailLay
     from nf_metro.layout.route_plan import FanPlan
+    from nf_metro.layout.window_plan import CoRowWindowRecord
     from nf_metro.parser.route_topology import (
         ResolvedEdge,
         RouteResolutionTrace,
@@ -33,19 +37,6 @@ class RowGridInfo(TypedDict):
     slot_count: int
     slot_spacing: float
     max_y_pad: float
-
-
-class PartialTrunkDescent(NamedTuple):
-    """A partial row-mate's Stage 4.8 handover descent and its two endpoint ports.
-
-    Stage 6.4 re-seats the partial's handover port ``descent`` below the carrier
-    port it hands to; carrying both port IDs lets that restore work from the
-    carrier's post-snap Y instead of blindly re-adding the descent.
-    """
-
-    partial_port: str
-    carrier_port: str
-    descent: float
 
 
 class LayoutGeometryWarning(UserWarning):
@@ -257,10 +248,16 @@ class BypassRequestState:
     helper_ids: set[str] = field(default_factory=set)
     # Every request helper id any pass has made.
     known_ids: set[str] = field(default_factory=set)
+    # (helper, line) for each parser chain helper a request spliced into
+    # another line's path: withdrawn like a request helper, on that line only.
+    spliced: set[tuple[str, str]] = field(default_factory=set)
     # Each section's seat record, decided at Stage 1.1.
     seats: dict[str, SectionSeats] = field(default_factory=dict)
-    # Whether Stage 6.18a has seated the MARGIN helpers.
+    # Whether Stage 6.12 has seated the MARGIN helpers.
     margin_seated: bool = False
+    # Each vertical-flow station a request helper skirts, and the side along X
+    # the helper sits on, decided at its section's Stage 1.1.
+    beside_label_sides: dict[str, float] = field(default_factory=dict)
     # The graph's edges and trace before the pass resolved any request, and its
     # edges after: the next pass restores the authored edges exactly when
     # nothing else rewrote them in between.
@@ -645,14 +642,12 @@ class MetroGraph:
     fan_plan_execution: FanPlanExecution | None = field(
         default=None, compare=False, repr=False
     )
+    _lane_plan: LanePlan | None = field(default=None, compare=False, repr=False)
     bypass_requests: tuple[BypassRequest, ...] = field(
         default=(), compare=False, repr=False
     )
     _bypass_request_state: BypassRequestState = field(
         default_factory=BypassRequestState, compare=False, repr=False
-    )
-    _linear_entry_pill_lines_cache: dict[str, tuple[str, ...]] = field(
-        default_factory=dict, compare=False, repr=False
     )
     groups: list[StationGroup] = field(default_factory=list)
     grid_overrides: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
@@ -745,7 +740,7 @@ class MetroGraph:
     # ``%%metro interchange:`` or inferred by auto-layout; expanded into
     # co-column sub-stations in ``resolve._expand_interchanges``.
     interchanges: list["Interchange"] = field(default_factory=list)
-    legend_position: str = "bottom"
+    legend_placement: Placement = Placement("bottom")
     legend_min_height: float = 0.0
     # Opt-in diagonal station labels. None means "use the theme
     # default" (0 = horizontal); a directive value overrides the theme.
@@ -766,11 +761,6 @@ class MetroGraph:
     _pending_legend_combos: list[tuple[list[str], str]] = field(
         default_factory=list, repr=False
     )
-    # Placement modifiers for the bundled legend+logo block. The corner/edge
-    # keyword lives in legend_position; these refine where that block lands.
-    legend_anchor: str = "content"  # "content" (section bbox) or "canvas"
-    legend_offset: tuple[float, float] | None = None  # nudge applied to anchor
-    legend_at: tuple[float, float] | None = None  # absolute top-left override
     logo_path: str = ""
     logo_path_light: str = ""
     logo_path_dark: str = ""
@@ -791,6 +781,14 @@ class MetroGraph:
     declared_outputs: list[tuple[str, dict[str, object]]] = field(default_factory=list)
     logo_scale: float = 1.0  # multiplies the logo size, in the legend or standalone
     legend_logo_gap: float | None = None  # px gap between logo and legend entries
+    legend_logo: str = "left"  # side of the entries the bundled logo sits on
+    legend_layout: str = "vertical"  # entries stacked, or "horizontal" in rows
+    # Where entries sit in the room the box leaves: left, right, center,
+    # between or evenly; None is left, or centred by a top or bottom logo.
+    legend_align: str | None = None
+    legend_width: float | None = None  # legend box size in px; None fits the entries
+    legend_height: float | None = None
+    logo_position: Placement = Placement("legend")
     # Multiplies every text size for the render (station labels, title,
     # section labels, legend, terminus/icon captions) and the label-width
     # metrics that drive layout spacing, so render and layout scale together.
@@ -859,20 +857,47 @@ class MetroGraph:
     # (``_snap_all_y_to_grid``) skips them rather than dragging them onto the row
     # group's grid origin, which a rowspan neighbour can leave fractional.
     symfan_trunk_station_ids: set[str] = field(default_factory=set, repr=False)
-    # Cross-phase channel: {section_id: PartialTrunkDescent} for a partial
-    # row-mate whose trunk Stage 4.8 (``_align_row_trunk_ys``) seats one handover
-    # lane below the row carrier so a direct port-to-port connector runs flat.
-    # Stage 6.4 (``_snap_all_y_to_grid``) may snap that sub-grid offset onto the
-    # carrier slot; the restore re-seats the partial's handover port from the
-    # carrier port's post-snap Y, so it lands right whether the snap collapsed the
-    # descent (shared row grid) or preserved it (explicit-grid solo section).
-    _partial_trunk_descents: dict[str, PartialTrunkDescent] = field(
-        default_factory=dict, repr=False
-    )
+    # Cross-phase channel: flow-side exit port IDs Stage 3.1
+    # (``_position_ports_on_boundary``) placed on their downstream bundle Y.
+    # Stage 6.4's grid snap reads it: rounding such an exit onto its own
+    # section's grid breaks the level run into its consumer by up to half a
+    # pitch, which is too short for a full-radius S.
+    downstream_anchored_exit_ids: set[str] = field(default_factory=set, repr=False)
     # Sections whose content Stage 4.8a dropped to reserve a side-entered
     # vertical consumer's entry clearance.  Their box top stayed put while the
-    # content moved, so Stage 6.16 folds them into its top-refit set.
+    # content moved, so Stage 6.15 refits their tops.
     _carrier_clearance_shifted: set[str] = field(default_factory=set, repr=False)
+    # Stage 4.8 close: each symmetric-fork branch file -> True when it sits on
+    # the fan side of its fork centre; Stage 5.2 and the reanchor read it.
+    _fork_file_below: dict[str, bool] = field(default_factory=dict, repr=False)
+    # Stage 3.2, in full each pass: each vertical-flow side entry port levelled
+    # with a same-row feeder -> that feeder (a port or junction id), and each
+    # side entry whose consumer mirrors its feeder across the seam -> the
+    # feeder's exit port.  Every later stage close derives the levelled ports
+    # from their feeders and checks the mirrors.
+    _side_entry_sources: dict[str, str] = field(default_factory=dict, repr=False)
+    _side_entry_mirrors: dict[str, str] = field(default_factory=dict, repr=False)
+    # Stage 6.12 window plan: each horizontal-flow diagonal's
+    # (source, target, line) -> its window's start and end as offsets from the
+    # source's x, which routing emits as recorded; ``None`` until the plan runs.
+    _diagonal_windows: dict[tuple[str, str, str], tuple[float, float]] | None = field(
+        default=None, repr=False
+    )
+    # Stage 6.12 window plan: each co-row diagonal group member's
+    # (source, target, line) -> its group and window, which routing's own groups
+    # must match under validate; ``None`` until the plan runs.
+    _co_row_groups: dict[tuple[str, str, str], CoRowWindowRecord] | None = field(
+        default=None, repr=False
+    )
+    # Stage 6.12 window plan: each horizontal-flow station label's x offset from
+    # its station, decided with the station's x; the render places the label
+    # there.
+    label_offsets: dict[str, float] = field(default_factory=dict, repr=False)
+    # The Stage 4.8 seat's hand-off to Stage 6.4, port ids only: "hold" is the
+    # divergence-restore group's ports (the only LR/RL ports Stage 6.4 may
+    # write) and "refs" maps each seated snap group (its sorted section ids) to
+    # the port whose Y carries the group's grid origin.
+    _row_seat_refs: dict[str, Any] = field(default_factory=dict, repr=False)
     # Precondition flag for the off-track reanchor: set True right after the
     # Stage 6.4 grid snap so on-track consumer Ys are final.  The reanchor
     # (``_reanchor_off_track_to_consumer``) refuses to run while False,
@@ -909,6 +934,9 @@ class MetroGraph:
     # rail-mode layout so the dedicated router can resolve a port's per-line
     # rail Y.  Empty when rail mode is off.
     _rail_y: dict[str, dict[str, float]] = field(default_factory=dict, repr=False)
+    # Each per-section rail panel as its rail owner laid it, relative to its
+    # box; the rail-interior guard holds every later stage to it.
+    _rail_lay: dict[str, RailLay] = field(default_factory=dict, repr=False)
     # Content pitch from compute_min_y_spacing, before the spread loop widens
     # y_spacing for diagonal labels.  A single-trunk section's off-track lift
     # step uses this base pitch so a widened pitch doesn't strand the icon far

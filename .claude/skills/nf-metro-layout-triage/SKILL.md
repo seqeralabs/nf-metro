@@ -120,7 +120,7 @@ Assume an nf-metro checkout at `$PWD` (or a worktree off it) and the `nf-metro` 
        --output-dir "$OUT"
    ```
 
-   If you already have pytest output captured in a log file (e.g. `pytest tests/test_layout_invariants.py -rfX --tb=no -q > /tmp/inv.log`), pass it via `--fail-list /tmp/inv.log` to skip re-running the suite.
+   The corpus checks in `tests/test_layout_invariants.py` run inside `tests/test_corpus_sweep.py::test_corpus_map[<map>]`, so the default run is the corpus sweep focused on them plus the file's own tests; each map's failure message lists its failing checks, and the tool adds the checks' known failures from the sweep registry. If you already have pytest output captured in a log file (e.g. `pytest tests/test_corpus_sweep.py --corpus-check test_layout_invariants tests/test_layout_invariants.py -n 4 -rfX --tb=short -q > /tmp/inv.log`), pass it via `--fail-list /tmp/inv.log` to skip re-running the suite. Keep `--tb` other than `no`: the check names are in the failure messages.
 
 4. **Serve the output**. The HTML is self-contained (SVGs are inlined as base64) but a local server makes loading and JSON export reliable:
 

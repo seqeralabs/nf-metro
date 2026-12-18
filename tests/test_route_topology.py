@@ -286,7 +286,6 @@ def test_topology_and_trace_preserve_every_authored_edge() -> None:
     )
     query = build_route_topology_query(graph)
     assert query is not None
-    assert query.authored_edge(internal.id) is internal
     assert query.resolved_paths(internal.id) == (
         (ResolvedEdge("fastqc", "trim", "wgs"),),
     )
@@ -541,9 +540,6 @@ def test_route_topology_query_resolves_ordered_fans_merges_and_ports() -> None:
     assert tuple(view.group for view in query.convergences) == topology.convergences
     for view in query.divergences:
         assert query.divergence_for_junction(view.junction_id) is view
-        assert query.connector_ids_for_junction(view.junction_id) == (
-            view.group.connector_ids
-        )
         assert query.connector_ids_for_port(view.exit_port_id) == (
             query.endpoint_group_for_port(view.exit_port_id).connector_ids
         )
@@ -558,17 +554,15 @@ def test_route_topology_query_resolves_ordered_fans_merges_and_ports() -> None:
             )
             == view.group.entry_group_ids
         )
+    divergences_by_id = {view.group.id: view for view in query.divergences}
     for view in query.convergences:
         assert query.convergence_for_junction(view.junction_id) is view
-        assert query.connector_ids_for_junction(view.junction_id) == (
-            view.group.connector_ids
-        )
         assert (
             query.endpoint_group_for_port(view.entry_port_id).id
             == view.group.entry_group_id
         )
         assert view.source_junction_ids == tuple(
-            query.divergence_by_id(divergence_id).junction_id
+            divergences_by_id[divergence_id].junction_id
             for divergence_id in view.group.divergence_ids
         )
 
@@ -1099,7 +1093,7 @@ def test_corpus_topology_shapes_match_byte_identical_resolved_graphs() -> None:
         )
 
     assert digest.hexdigest() == (
-        "ca3a48767c1bcfd2440a628eb8d440392250375b20e967dc616624ef0ddb925b"
+        "d44f48a2b04a17bd570280f9316912bd29d258908ead15de077332e828c41741"
     )
     assert saw_bypass_path
 

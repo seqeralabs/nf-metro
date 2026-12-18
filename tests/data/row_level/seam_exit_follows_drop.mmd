@@ -1,0 +1,61 @@
+%%metro title: Seam_exit_drop
+%%metro line: l0 | Vcf_Quant_Report | #e6194b
+%%metro line: l1 | Polish_Gather_Count | #3cb44b
+
+graph LR
+    subgraph sec0 [Sort 0]
+        %%metro exit: bottom | l0, l1
+        s0n0[trim]
+        s0n2[vcf]
+        s0n3[stats_assemble]
+        s0n4[annotate]
+        s0n3 -->|l0,l1| s0n4
+        s0n0 -->|l1| s0n2
+        s0n2 -->|l1| s0n3
+    end
+    subgraph sec1 [Sort_Index 1]
+        s1n1[normalize_count]
+        s1n3[call]
+        s1n1 -->|l0| s1n3
+    end
+    subgraph sec2 [Annotate_Gather 2]
+        %%metro direction: TB
+        s2n0[gather_index_stats]
+        s2n1[fastqc_count]
+        s2n2[classify_align]
+        s2n3[sort]
+        s2n0 -->|l0| s2n1
+        s2n1 -->|l0| s2n2
+        s2n2 -->|l0| s2n3
+    end
+    subgraph sec3 [Call 3]
+        %%metro exit: right | l0
+        s3n1[QC_ALIGN]
+        s3n2[merge]
+        s3n3[export]
+        s3n1 -->|l0| s3n2
+        s3n2 -->|l0| s3n3
+    end
+    subgraph sec4 [Annotate_Filter 4]
+        s4n0[summarise_polish]
+        s4n1[gather]
+        s4n0 -->|l1| s4n1
+    end
+    subgraph sec5 [Qc 5]
+        %%metro entry: top | l1
+        s5n0[classify]
+        s5n1[gather_index]
+        s5n2[cluster]
+        s5n3[filter]
+        s5n4[sort]
+        s5n0 -->|l1| s5n1
+        s5n1 -->|l1| s5n2
+        s5n2 -->|l1| s5n3
+        s5n3 -->|l1| s5n4
+    end
+    s0n4 -->|l0| s1n1
+    s1n3 -->|l0| s2n0
+    s2n3 -->|l0| s3n1
+    s3n3 -->|l0| s4n0
+    s0n4 -->|l1| s4n0
+    s4n1 -->|l1| s5n0

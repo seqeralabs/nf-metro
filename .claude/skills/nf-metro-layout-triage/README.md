@@ -39,8 +39,8 @@ The page itself is fully self-contained (SVGs are inlined as base64) - you can s
 
 The script either runs pytest itself (default) or reads a pre-captured pytest log.
 
-- **Default**: invoke `pytest tests/test_layout_invariants.py -rfX --tb=no -q --no-header` in the worktree, parse the `FAILED` and `XFAIL` lines.
-- **`--fail-list <path>`**: skip pytest and parse the given text file. The file just needs to contain pytest-shaped `FAILED tests/test_layout_invariants.py::<name>[<fixture>]` or `XFAIL ...` lines somewhere in it; everything else is ignored.
+- **Default**: invoke `pytest tests/test_corpus_sweep.py --corpus-check test_layout_invariants tests/test_layout_invariants.py -rfX --tb=short -q --no-header` in the worktree and parse its failures. The file's corpus checks run inside `test_corpus_map[<map>]`, whose failure message names the map and then each failing check as `test_layout_invariants::<check>` on its own line; the tool turns each into a `(check, map)` card, with the map as its repo-relative path. The corpus sweep passes a listed known failure silently, so the tool also reads those from the sweep registry. `--pytest-target` replaces the pytest arguments.
+- **`--fail-list <path>`**: skip pytest and parse the given text file. It reads `test_corpus_map` failure messages (captured with any `--tb` other than `no`) and pytest-shaped `FAILED tests/test_layout_invariants.py::<name>[<fixture>]` or `XFAIL ...` lines for the file's ordinary tests; everything else is ignored. Known failures are not added in this mode.
 
 ## Exporting triage state
 

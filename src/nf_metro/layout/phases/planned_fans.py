@@ -6,11 +6,15 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from nf_metro.layout.constants import COORD_TOLERANCE_FINE
 from nf_metro.layout.geometry import AxisFrame, lanes_run_along_x, lanes_run_along_y
 from nf_metro.layout.pass_metrics import icon_half_height_approx, station_radius_approx
+from nf_metro.layout.phase_state import require_phase_field
 from nf_metro.layout.phases._common import (
+    continuation_track_predecessors,
     grow_section_bbox_max_edge,
     grow_section_bbox_min_edge,
+    row_slot_spacing,
 )
 from nf_metro.parser.model import MetroGraph, PortSide, Section, Station
 
@@ -29,6 +33,68 @@ def planned_fan_layout_station_ids(graph: MetroGraph) -> set[str]:
         for plan in _planned_fans(graph)
         for station_id in plan.layout_station_ids
     }
+
+
+def planned_fan_centreline_port_ids(graph: MetroGraph) -> set[str]:
+    """Return the boundary ports a planned fan's centreline passes through."""
+    return {
+        port_id for plan in _planned_fans(graph) for port_id in plan.centreline_port_ids
+    }
+
+
+def planned_anchor_levels(graph: MetroGraph) -> dict[str, tuple[float, str, str]]:
+    """Map each decided plan's anchor and centreline ports to (level, plan key, anchor).
+
+    A plan layout station on a continuation chain that crosses the plan's
+    boundary fixes the centreline: the chain's lane is decided at the Stage 4.8
+    open (its outside head's lane when the chain enters the plan, the station's
+    own lane when an outside continuation was carried onto it), and the station
+    sits at its lane offset from the centreline.  A plan whose crossing chains
+    imply one centreline, anchored at offset 0 on a port, is decided; Stage 4.9
+    and 6.12 read it through the anchor.
+    """
+    relation = continuation_track_predecessors(graph)
+    successors: dict[str, list[str]] = {}
+    for node, predecessor in relation.items():
+        successors.setdefault(predecessor, []).append(node)
+    decided: dict[str, tuple[float, str, str]] = {}
+    for plan in _planned_fans(graph):
+        frame = plan.frame
+        sign = plan.appearance_lane_sign
+        if frame is None or frame.secondary.name != "y" or sign is None:
+            continue
+        layout = set(plan.layout_station_ids)
+        offsets = dict.fromkeys(plan.centreline_station_ids, 0.0)
+        for branch in plan.branches:
+            if branch.lane_offset is not None:
+                for station_id in branch.lane_station_ids:
+                    offsets.setdefault(station_id, branch.lane_offset)
+        implied: list[float] = []
+        for station_id, offset in offsets.items():
+            station = graph.stations.get(station_id)
+            if station is None:
+                continue
+            head = relation.get(station_id)
+            if head is not None and head not in layout:
+                implied.append(graph.stations[head].y - sign * offset)
+            implied.extend(
+                station.y - sign * offset
+                for node in successors.get(station_id, ())
+                if node not in layout
+                and abs(graph.stations[node].y - station.y) < COORD_TOLERANCE_FINE
+            )
+        anchor = plan.centreline_anchor
+        if (
+            not implied
+            or max(implied) - min(implied) > COORD_TOLERANCE_FINE
+            or anchor is None
+            or anchor.station_id not in graph.ports
+            or abs(anchor.lane_offset) > COORD_TOLERANCE_FINE
+        ):
+            continue
+        for port_id in dict.fromkeys((anchor.station_id, *plan.centreline_port_ids)):
+            decided[port_id] = (implied[0], plan.fork_station_id, anchor.station_id)
+    return decided
 
 
 def planned_fan_layout_section_ids(graph: MetroGraph) -> set[str]:
@@ -50,6 +116,30 @@ def planned_fan_port_ids(graph: MetroGraph) -> set[str]:
     }
 
 
+def planned_fan_lane_scale(graph: MetroGraph, plan: FanPlan) -> float:
+    """How far a planned fan's canonical lane pitch stretches in the laid-out map.
+
+    A single-section Y-frame fan seats its lanes on its row's grid pitch
+    (``row_slot_spacing``), so each canonical lane offset scales by that pitch
+    over the plan's appearance lane pitch.  Any other plan keeps its pitch.
+    """
+    frame = plan.frame
+    lane_pitch = plan.appearance_lane_pitch
+    if frame is None or frame.secondary.name != "y" or not lane_pitch:
+        return 1.0
+    section_ids = {
+        owner
+        for sid in plan.layout_station_ids
+        if sid in graph.stations
+        and (owner := graph.stations[sid].section_id) is not None
+    }
+    if len(section_ids) != 1:
+        return 1.0
+    require_phase_field(graph, "_row_y_grid_info")
+    (section_id,) = section_ids
+    return row_slot_spacing(graph._row_y_grid_info, section_id, lane_pitch) / lane_pitch
+
+
 def _centreline_coordinate(graph: MetroGraph, plan: FanPlan) -> float | None:
     frame = plan.frame
     anchor = plan.centreline_anchor
@@ -63,7 +153,9 @@ def _centreline_coordinate(graph: MetroGraph, plan: FanPlan) -> float | None:
             f"planned fan {plan.id!r} centreline anchor "
             f"{anchor.station_id!r} is missing"
         )
-    return plan.appearance_centreline_coordinate(anchor, station)
+    return plan.appearance_centreline_coordinate(
+        anchor, station, planned_fan_lane_scale(graph, plan)
+    )
 
 
 def _apply_planned_fan_port_geometry(graph: MetroGraph) -> None:
@@ -118,7 +210,12 @@ def _apply_planned_fan_geometry(
             raise PhaseInvariantError(
                 f"planned fan {plan.id!r} has no frozen placement centreline"
             ) from error
-        _materialise_plan_stations(graph.stations, plan, centreline)
+        _materialise_plan_stations(
+            graph.stations,
+            plan,
+            centreline,
+            lane_scale=planned_fan_lane_scale(graph, plan),
+        )
         _order_straight_fan_section_tracks(graph, plan)
         _align_straight_fan_join_station(graph, plan, centreline)
 
@@ -241,6 +338,7 @@ def _materialise_plan_stations(
     centreline: float,
     *,
     section_id: str | None = None,
+    lane_scale: float = 1.0,
 ) -> None:
     """Place one plan into a station mapping from its settled centreline."""
     frame = plan.frame
@@ -257,7 +355,9 @@ def _materialise_plan_stations(
     for branch in plan.branches:
         if branch.lane_offset is None:
             continue
-        coordinate = plan.appearance_coordinate(centreline, branch.lane_offset)
+        coordinate = plan.appearance_coordinate(
+            centreline, branch.lane_offset, lane_scale
+        )
         for station_id in branch.lane_station_ids:
             station = stations.get(station_id)
             if station is not None and eligible(station):

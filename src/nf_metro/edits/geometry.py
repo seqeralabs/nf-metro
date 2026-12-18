@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from nf_metro.edits.model import (
     Box,
@@ -14,9 +14,11 @@ from nf_metro.edits.model import (
     MoveStationEdit,
     point_json,
     round_coord,
+    round_scale,
 )
 from nf_metro.edits.rules import MIN_TURN_ROOM
 from nf_metro.layout.constants import DIAGONAL_RUN, X_SPACING, Y_SPACING
+from nf_metro.render.legend import legend_layout
 from nf_metro.render.plan import RenderPlan, route_ids
 
 
@@ -73,6 +75,37 @@ def _logical_end(graph: Any, station_id: str, line_id: str, upstream: bool) -> s
             return current
         seen.add(nxt)
         current = nxt
+
+
+def logo_alone(plan: RenderPlan) -> bool:
+    """Whether *plan* draws its logo on its own, outside the legend."""
+    return plan.logo_site in ("title", "placed")
+
+
+def logo_move_refusal(plan: RenderPlan) -> str | None:
+    """Why *plan*'s logo cannot be moved on its own, or None when it can."""
+    if logo_alone(plan):
+        return None
+    if plan.logo_site == "legend":
+        return "this map draws its logo in the legend"
+    return "this map draws no logo"
+
+
+def logo_box(plan: RenderPlan) -> tuple[float, float, float, float] | None:
+    """The logo's ``(x, y, w, h)`` as *plan* draws it, or None without one."""
+    if logo_alone(plan):
+        return (plan.logo_x, plan.logo_y, plan.logo_w, plan.logo_h)
+    if not (plan.logo_site == "legend" and plan.show_legend):
+        return None
+    layout = legend_layout(
+        cast(Any, plan.graph),
+        cast(Any, plan.theme),
+        plan.legend_x,
+        plan.legend_y,
+        plan.legend_logo_size,
+        wrap=plan.legend_wrap,
+    )
+    return None if layout is None else layout.logo
 
 
 def _canvas_box(plan: RenderPlan) -> Box:
@@ -169,13 +202,35 @@ def snapshot_geometry(plan: RenderPlan) -> dict[str, Any]:
                     "y": round_coord(plan.legend_y),
                     "w": round_coord(plan.legend_w),
                     "h": round_coord(plan.legend_h),
+                    "size": [
+                        None if v is None else round_coord(v)
+                        for v in (plan.graph.legend_width, plan.graph.legend_height)
+                    ],
                 }
             }
             if plan.show_legend
             else {}
         ),
+        "logos": _logos(plan),
         "routes": routes,
         "bundles": bundles,
+    }
+
+
+def _logos(plan: RenderPlan) -> dict[str, Any]:
+    box = logo_box(plan)
+    if box is None:
+        return {}
+    x, y, w, h = box
+    return {
+        "logo": {
+            "x": round_coord(x),
+            "y": round_coord(y),
+            "w": round_coord(w),
+            "h": round_coord(h),
+            "scale": round_scale(plan.graph.logo_scale),
+            "in_legend": not logo_alone(plan),
+        }
     }
 
 
@@ -227,6 +282,11 @@ def engine_values(plan: RenderPlan) -> dict[tuple[str, str], Any]:
         values[(node_op(station), station.id)] = (station.x, station.y)
     if plan.show_legend:
         values[("move_legend", "legend")] = (plan.legend_x, plan.legend_y)
+        values[("legend_size", "legend")] = (plan.legend_w, plan.legend_h)
+    if logo_alone(plan):
+        values[("move_logo", "logo")] = (plan.logo_x, plan.logo_y)
+    if logo_box(plan) is not None:
+        values[("logo_scale", "logo")] = float(plan.graph.logo_scale)
     for station_id, side in label_sides(plan).items():
         values[("label_side", station_id)] = side
     for bid, members in plan.bundles.items():

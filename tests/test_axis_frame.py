@@ -8,7 +8,6 @@ from nf_metro.layout.geometry import (
     AxisFrame,
     box_growth_sign,
     lane_delta,
-    lane_delta_to_normal_offset,
     lanes_run_along_y,
     station_lane_coord,
 )
@@ -113,28 +112,15 @@ def test_station_lane_coord_applies_sign_at_draw_accessor(
 
 
 @pytest.mark.parametrize("offset", [4.0, 12.5])
-@pytest.mark.parametrize("direction, travel", [("LR", (1.0, 0.0)), ("TB", (0.0, 1.0))])
-def test_lane_delta_round_trips_to_positive_builder_offset(
-    direction: str, travel: tuple[float, float], offset: float
+@pytest.mark.parametrize(
+    "direction, sign", [("LR", 1.0), ("RL", 1.0), ("TB", -1.0), ("BT", 1.0)]
+)
+def test_lane_delta_is_the_lane_signed_offset(
+    direction: str, sign: float, offset: float
 ) -> None:
-    # The bundle builder fans along the right-normal of travel and expects
-    # positive offsets.  LR and TB are the same forward flow rotated 90 degrees,
-    # so a positive lane offset maps back to the same positive builder offset for
-    # both -- TB's -1 lane sign and its rotated travel cancel.  This is why the
-    # stored offset never negates.
+    # The stored offset stays positive; the lane sign is applied only here.
     frame = AxisFrame.for_direction(direction, X_SPACING, Y_SPACING)
-    delta = lane_delta(frame, offset)
-    assert delta == frame.secondary_sign * offset
-
-    normal_offset = lane_delta_to_normal_offset(delta, travel)
-    assert normal_offset == pytest.approx(offset)
-
-
-def test_lane_delta_to_normal_offset_is_sign_lookup_for_axis_aligned_travel() -> None:
-    # For axis-aligned travel the projection collapses to a +/-1 sign lookup,
-    # invariant to the leg's length.
-    assert lane_delta_to_normal_offset(5.0, (3.0, 0.0)) == pytest.approx(5.0)
-    assert lane_delta_to_normal_offset(5.0, (0.0, 7.0)) == pytest.approx(-5.0)
+    assert lane_delta(frame, offset) == sign * offset
 
 
 @pytest.mark.parametrize("direction", ["LR", "RL", "TB"])

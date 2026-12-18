@@ -119,7 +119,7 @@ const asset = (path: string) =>
           </button>
           <button id="btn-line" title="Insert a line definition">Line</button>
           <button id="btn-edge" title="Insert an edge">Edge</button>
-          <button id="btn-logo" title="Attach a logo image">Logo</button>
+          <button id="btn-logo" title="Add or change the logo, in the legend or logo panel">Logo</button>
           <a class="source-help" href={`${base}guide/`} target="_blank">Syntax guide ↗</a>
         </div>
         <textarea id="editor"></textarea>
@@ -147,7 +147,7 @@ const asset = (path: string) =>
               <button id="btn-fit-canvas" title="Trim the canvas round the map">Fit canvas</button>
             </span>
             <span class="toolbar-end">
-              <button id="btn-map-settings" class="map-settings-toggle" aria-pressed="false" title="Theme, colours, logo and layout options for the whole map">Map settings</button>
+              <button id="btn-map-settings" class="map-settings-toggle" aria-pressed="false" title="Theme, colours and layout options for the whole map">Map settings</button>
               <button id="btn-screen" class="icon-btn hidden" aria-pressed="false" title="Fill the whole screen (Escape leaves)" aria-label="Full screen">⛶</button>
               <button id="btn-full-window" class="icon-btn" aria-pressed="false" title="Fill the browser window, over the site header and sidebar (add ?full=1 to the link to open this way)" aria-label="Full window">⤢</button>
               <button id="btn-edit-help" class="help-btn" title="How the edit tools work (?)" aria-label="Help">?</button>
@@ -208,7 +208,6 @@ const asset = (path: string) =>
                   <option value="light">light</option>
                 </select>
               </label>
-              <button id="btn-style-logo" title="Add or change the map's logo">Logo…</button>
               <label class="check"><input type="checkbox" id="opt-animate" /> Animate</label>
               <label class="check"><input type="checkbox" id="opt-directional" /> Chevrons</label>
               <div class="group-head">
@@ -235,7 +234,6 @@ const asset = (path: string) =>
               <label>Line gap <input type="number" id="opt-track-gap" min="0" max="3" step="0.5" placeholder="1.0" /></label>
               <label>Font scale <input type="number" id="opt-font-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
               <label>Stroke scale <input type="number" id="opt-stroke-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
-              <label>Logo scale <input type="number" id="opt-logo-scale" min="0.1" step="0.1" placeholder="1.0" /></label>
               <label>Fold cols <input type="number" id="opt-fold-threshold" min="1" step="1" placeholder="auto" /></label>
               <label>X-spacing <input type="number" id="opt-x-spacing" min="1" step="10" placeholder="auto" /></label>
               <label>Y-spacing <input type="number" id="opt-y-spacing" min="1" step="10" placeholder="auto" /></label>

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from nf_metro.options import Placement
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import LineSpread, unique_node_id
 
@@ -1155,47 +1156,34 @@ def test_parse_legend_min_height_invalid_ignored():
 
 def test_parse_legend_keyword_defaults():
     graph = parse_metro_mermaid("%%metro legend: br\ngraph LR\n")
-    assert graph.legend_position == "br"
-    assert graph.legend_anchor == "content"
-    assert graph.legend_offset is None
-    assert graph.legend_at is None
+    assert graph.legend_placement == Placement("br")
 
 
 def test_parse_legend_canvas_anchor():
     graph = parse_metro_mermaid("%%metro legend: br | canvas\ngraph LR\n")
-    assert graph.legend_position == "br"
-    assert graph.legend_anchor == "canvas"
+    assert graph.legend_placement == Placement("br", anchor="canvas")
 
 
 def test_parse_legend_offset():
     graph = parse_metro_mermaid("%%metro legend: br | +0,120\ngraph LR\n")
-    assert graph.legend_position == "br"
-    assert graph.legend_offset == (0.0, 120.0)
+    assert graph.legend_placement == Placement("br", offset=(0.0, 120.0))
 
 
 def test_parse_legend_offset_negative():
     graph = parse_metro_mermaid("%%metro legend: tr | -10,-20\ngraph LR\n")
-    assert graph.legend_offset == (-10.0, -20.0)
+    assert graph.legend_placement.offset == (-10.0, -20.0)
 
 
 def test_parse_legend_absolute_coordinates():
     graph = parse_metro_mermaid("%%metro legend: 40,560\ngraph LR\n")
-    assert graph.legend_position == "free"
-    assert graph.legend_at == (40.0, 560.0)
+    assert graph.legend_placement == Placement("free", at=(40.0, 560.0))
 
 
-def test_parse_legend_unknown_keyword_warns_and_ignores():
+@pytest.mark.parametrize("value", ["middle", "br | sideways", "40,560 | canvas"])
+def test_parse_legend_malformed_warns_and_ignores(value):
     with pytest.warns(UserWarning):
-        graph = parse_metro_mermaid("%%metro legend: middle\ngraph LR\n")
-    assert graph.legend_position == "bottom"  # default unchanged
-
-
-def test_parse_legend_unknown_qualifier_warns():
-    with pytest.warns(UserWarning):
-        graph = parse_metro_mermaid("%%metro legend: br | sideways\ngraph LR\n")
-    assert graph.legend_position == "br"
-    assert graph.legend_anchor == "content"
-    assert graph.legend_offset is None
+        graph = parse_metro_mermaid(f"%%metro legend: {value}\ngraph LR\n")
+    assert graph.legend_placement == Placement("bottom")  # default unchanged
 
 
 def test_parse_logo_single_path():

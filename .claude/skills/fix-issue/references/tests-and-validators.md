@@ -26,7 +26,12 @@ Brief the single writer to do the following before any production code change:
    stations share a grid cell", "trunk centre is symmetric about the fan
    midpoint"). Place it under `tests/`, ideally extending the layout
    invariants suite.
-2. **Parametrise the test over multiple fixtures**, not a single `.mmd`.
+2. **Run the test over multiple fixtures**, not a single `.mmd`. A check that
+   only observes a map's layout, routes or render is registered with
+   `@corpus_check(<fixtures>, path_of=_resolve_fixture)` in
+   `test_layout_invariants.py` and runs inside `tests/test_corpus_sweep.py`,
+   one test per map (`--corpus-check <check name>` runs just it); a check that
+   monkeypatches phases or needs its own layout run stays parametrised.
    The existing `test_layout_invariants.py` historically over-relies on
    `tests/fixtures/da_pipeline.mmd`; new invariants should be exercised against
    several gallery fixtures so they generalise. This applies to geometry

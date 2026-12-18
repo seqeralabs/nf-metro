@@ -73,6 +73,29 @@ def shift_section(
             port.y += dy
     section.bbox_x += dx
     section.bbox_y += dy
+    shift_section_rails(graph, section, dy)
+
+
+def shift_section_rails(graph: MetroGraph, section: Section, dy: float) -> None:
+    """Move a section's rail centrelines and its stations' rail spans by *dy*.
+
+    Both are absolute Ys held beside the station positions, so every rigid
+    move of a section's stations carries them along.
+    """
+    if not dy:
+        return
+    rails = graph._rail_y.get(section.id)
+    if rails is not None:
+        graph._rail_y[section.id] = {lid: y + dy for lid, y in rails.items()}
+    for sid in section.station_ids:
+        st = graph.stations.get(sid)
+        if st is None:
+            continue
+        if st.rail_top_y is not None:
+            st.rail_top_y += dy
+        if st.rail_bottom_y is not None:
+            st.rail_bottom_y += dy
+        st.rail_used_ys = [y + dy for y in st.rail_used_ys]
 
 
 def iter_section_overlaps(
@@ -286,20 +309,6 @@ def lanes_run_along_y(direction: str) -> bool:
     return AxisFrame.axes_for_direction(direction)[1] == "y"
 
 
-def flow_start_coord(direction: str, coords: Iterable[float]) -> float | None:
-    """The flow-axis coordinate *direction*'s flow starts from, among *coords*.
-
-    The smallest coordinate for a forward flow (LR/TB) and the largest for a
-    reversed one (RL/BT).  Callers comparing something against "the end the flow
-    starts at" get the extreme that means it without branching on the sense, and
-    can order against it by scaling both sides by :meth:`AxisFrame.flow_sign`.
-
-    ``None`` for an empty *coords*.
-    """
-    sign = AxisFrame.flow_sign(direction)
-    return min(coords, key=lambda c: c * sign, default=None)
-
-
 def lanes_run_along_x(direction: str) -> bool:
     """``True`` when a section stacks its lines (the secondary/lane axis) on X.
 
@@ -360,9 +369,9 @@ def section_lane_sign(
 def section_lanes_follow_line_priority(graph: MetroGraph, section: Section) -> bool:
     """Whether *section* stacks its lanes in line-priority order.
 
-    A seam delivering several lines imposes its own lane order; with at most one
-    line entering, ``offsets._reorder_reconvergence`` leaves the lanes on
-    priority.
+    A seam delivering several lines imposes its own lane order.  With at most
+    one line entering, the lane plan lays a bypass's lines on the side its
+    placement opens toward.
     """
     entering = {
         edge.line_id
@@ -498,31 +507,6 @@ def lane_delta(frame: AxisFrame, offset: float) -> float:
     on the screen axis the lines stack along, without reference to a station.
     """
     return frame.secondary_sign * offset
-
-
-def lane_delta_to_normal_offset(delta: float, travel: Point) -> float:
-    """Map a lane-axis delta to the bundle builder's right-normal offset.
-
-    ``routing.bundle.build_concentric_bundle`` fans members along the right-hand
-    normal of travel (``(-ty, tx)`` in screen coords, Y growing downward) and
-    expects positive offsets.  A *delta* from :func:`lane_delta` lives on the
-    secondary (lane) screen axis -- Y for a horizontal flow, X for a vertical
-    one -- so projecting it onto the unit right-normal of *travel* restates it in
-    the builder's convention; for axis-aligned travel it is a +/-1 sign lookup.
-    This is the sole point where the lane-sign and builder-normal conventions
-    meet (used by the perpendicular turn-in corner hybrid site).
-    """
-    tx, ty = travel
-    length = math.hypot(tx, ty)
-    if length == 0.0:
-        return delta
-    nx, ny = -ty / length, tx / length
-    # The call site's travel is axis-aligned, so the lane delta sits wholly on
-    # the screen axis perpendicular to travel: Y for horizontal flow, X for
-    # vertical.  Project that displacement onto the unit right-normal.
-    travels_horizontally = abs(tx) >= abs(ty)
-    dx, dy = (0.0, delta) if travels_horizontally else (delta, 0.0)
-    return dx * nx + dy * ny
 
 
 def single_corner_centreline(
@@ -804,6 +788,13 @@ def iter_serpentine_backtracks(
             yield sid, against, limit, section
 
 
+def interval_overlap(
+    first_lo: float, first_hi: float, second_lo: float, second_hi: float
+) -> float:
+    """The length two intervals share; negative is the gap between them."""
+    return min(first_hi, second_hi) - max(first_lo, second_lo)
+
+
 def spans_share_corridor(
     first_lo: float, first_hi: float, second_lo: float, second_hi: float
 ) -> bool:
@@ -814,7 +805,8 @@ def spans_share_corridor(
     neighbours that have to be separated from each other.
     """
     return (
-        min(first_hi, second_hi) - max(first_lo, second_lo) > min_corridor_y_overlap()
+        interval_overlap(first_lo, first_hi, second_lo, second_hi)
+        > min_corridor_y_overlap()
     )
 
 

@@ -15,7 +15,7 @@ from single_axis_ratchet import single_axis_sites, single_axis_sites_from_source
 
 _LAYOUT_DIR = Path(__file__).resolve().parents[1] / "src" / "nf_metro" / "layout"
 
-_BASELINE = {"x": 26, "y": 47}
+_BASELINE = {"x": 25, "y": 46}
 
 _EXEMPTIONS = {
     "geometry.py::section_row_span": (
@@ -24,11 +24,9 @@ _EXEMPTIONS = {
     "geometry.py::section_column_span": (
         "the column span has a paired row span primitive"
     ),
-    "labels.py::_clamp_label_to_section": (
-        "horizontal label clamping has a separately named vertical primitive"
-    ),
     "labels.py::_clamp_label_vertical": (
-        "vertical label clamping has a separately named horizontal primitive"
+        "a label's horizontal extent is sized by the Stage 6.12 window plan, so "
+        "only its vertical extent is clamped"
     ),
     "phases/_common.py::_bbox_cols_overlap": (
         "column overlap is an explicitly X-scoped interval primitive"

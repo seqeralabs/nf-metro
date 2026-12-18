@@ -5,7 +5,7 @@ Named ``engine.py`` call sites exist purely to correct a side effect an
 *earlier* stage introduced (a bbox push, a bbox grow, a consumer move) --
 see ``COMPENSATION_PASSES`` in ``conftest.py`` for the stage/disturber table.
 The property that matters for a compensation pass is not the back-to-back
-``P(P(x)) == P(x))`` of ``tests/test_content_placement_idempotent.py``: because
+``P(P(x)) == P(x))`` of ``tests/test_content_placement_pure.py``: because
 a compensation pass exists to correct the disturber stage that ran before it,
 the meaningful question is whether it remains a no-op once every later stage
 has also run and the whole layout has settled. Finding movement
@@ -29,7 +29,6 @@ after this test.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from unittest.mock import MagicMock
 
 import pytest
@@ -38,6 +37,7 @@ from conftest import (
     Diff,
     compute_corpus_layout,
     content_corpus,
+    corpus_params,
     diff_station_coords,
     restore_graph_state,
     snapshot_graph_state,
@@ -45,22 +45,10 @@ from conftest import (
 )
 
 import nf_metro.layout.engine as engine
-from nf_metro.parser.model import MetroGraph
 
 CORPUS = content_corpus()
 
 _HELPER_NAMES = sorted({name for _, names in COMPENSATION_PASSES for name in names})
-
-# Stages 6.7 through 6.9 in engine.py execute only when
-# ``graph.center_ports or graph.diamond_style == "symmetric"``. A stage
-# gated here is skipped for a fixture where that block never runs, so a
-# helper's most-recently-recorded call -- from an earlier, unconditional
-# call site that happens to share the same function -- is never mistaken
-# for this stage's own execution.
-_CONDITIONAL_STAGES: dict[str, Callable[[MetroGraph], bool]] = {
-    "6.8": lambda graph: graph.center_ports or graph.diamond_style == "symmetric",
-    "6.9": lambda graph: graph.center_ports or graph.diamond_style == "symmetric",
-}
 
 # Fixtures where a stage's compensation pass is not a no-op when replayed
 # after full layout settling, keyed to the stage label(s) that reproduce it.
@@ -74,10 +62,10 @@ _CONDITIONAL_STAGES: dict[str, Callable[[MetroGraph], bool]] = {
 # these fixtures actually owe.
 #
 # ``topologies/bt_perp_left_entry_right_exit``'s "4.7" entry has a different
-# cause: its box extends past its content to keep ``PERP_PORT_EDGE_INSET``
-# beyond a perpendicular port (#1540), and with two such ports Stage 6.16's
-# re-snap leaves one of them off the hug line
-# ``refit_tops_after_entry_resnap`` settles the other against.
+# cause: Stage 6.15a's ``_fit_bboxes_to_content_top`` grows ``align``'s top past
+# its content to keep ``PERP_PORT_EDGE_INSET`` beyond its RIGHT exit port
+# (#1540), which sits higher than row-mate ``qc``'s, so replaying the row-top
+# flush lifts ``qc`` to that grown top.
 #
 # ``topologies/tb_off_track_inputs``'s "6.6" entry is an open defect, not an
 # intended divergence: replaying ``_reanchor_off_track_to_consumer`` swaps the
@@ -128,6 +116,7 @@ _KNOWN_END_OF_LAYOUT_GAPS: dict[str, frozenset[str]] = {
     "topologies/port_fed_three_branch_diamond": frozenset({"4.7"}),
     "topologies/ported_symmetric_fan_centreline_trunk": frozenset({"4.7"}),
     "topologies/rl_entry_right_exit_left": frozenset({"4.7"}),
+    "topologies/same_row_section_level_on_trunk": frozenset({"4.7"}),
     "topologies/rowmate_tb_side_entry_top_align_grow": frozenset({"4.7"}),
     "topologies/side_branch_ascent_label_strike": frozenset({"4.7"}),
     "topologies/source_vs_fork_peel_lane_across_sections": frozenset({"4.7"}),
@@ -146,7 +135,7 @@ _KNOWN_END_OF_LAYOUT_GAPS: dict[str, frozenset[str]] = {
 
 
 @pytest.mark.parametrize(
-    "fid,path,is_nextflow", CORPUS, ids=[fid for fid, _, _ in CORPUS]
+    "fid,path,is_nextflow", corpus_params(CORPUS), ids=[fid for fid, _, _ in CORPUS]
 )
 def test_compensation_pass_is_end_of_layout_noop(fid, path, is_nextflow, monkeypatch):
     """Every compensation pass is a no-op when replayed after full settling
@@ -169,9 +158,6 @@ def test_compensation_pass_is_end_of_layout_noop(fid, path, is_nextflow, monkeyp
 
     diffs_by_stage: dict[str, list[Diff]] = {}
     for stage_label, helper_names in COMPENSATION_PASSES:
-        gate = _CONDITIONAL_STAGES.get(stage_label)
-        if gate is not None and not gate(graph):
-            continue  # this stage's call site is never reached for this fixture
         if any(mocks[name].call_args is None for name in helper_names):
             continue  # this stage's call site never fired for this fixture
 

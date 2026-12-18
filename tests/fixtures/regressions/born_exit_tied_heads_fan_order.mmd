@@ -1,0 +1,19 @@
+%%metro line: a | A | #3cb44b
+%%metro line: b | B | #4363d8
+%%metro line: c | C | #f58231
+
+graph LR
+    subgraph z0 [Zone 0]
+        s0[S0]
+        s1[S1]
+    end
+    subgraph z1 [Zone 1]
+        u0[U0]
+    end
+    subgraph z2 [Zone 2]
+        t0[T0]
+        t1[T1]
+    end
+    s0 -->|b| u0
+    s1 -->|c| t0
+    s1 -->|a| t1

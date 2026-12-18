@@ -23,12 +23,13 @@ is NEVER variable beyond the line's position within the bundle.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import NamedTuple
 
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
+    NESTED_BEND_MAX_LANES,
     OFFSET_STEP,
 )
 from nf_metro.layout.pass_metrics import active_curve_radius
@@ -58,6 +59,38 @@ def wholesale_corner_translation(
         tangent_shift <= tolerance
         and max(incoming_leg_offset, outgoing_leg_offset) > tolerance
         and abs(incoming_leg_offset - outgoing_leg_offset) <= tolerance
+    )
+
+
+def bend_nests_across_edges(
+    corner_a: Sequence[tuple[float, float]],
+    corner_b: Sequence[tuple[float, float]],
+    incoming: tuple[float, float],
+    outgoing: tuple[float, float],
+    offset_step: float,
+) -> bool:
+    """Whether two distinct lines' corners turning one bend are lanes of one bundle.
+
+    Each corner is its ``(before, vertex, after)`` points.  They are lanes when
+    the bend translates wholesale by a whole number of lanes, one to
+    ``NESTED_BEND_MAX_LANES``, and every leg outruns that gap: a leg no longer
+    than the gap is a lane jog, not a bundle bend.
+    """
+    point_a, point_b = corner_a[1], corner_b[1]
+    # A wholesale translation of an orthogonal corner is diagonal, so |dx| is
+    # the lane gap in any flow direction.
+    gap = abs(point_a[0] - point_b[0])
+    lanes = gap / offset_step
+    whole = round(lanes)
+    return (
+        wholesale_corner_translation(point_a, point_b, incoming, outgoing)
+        and 1 <= whole <= NESTED_BEND_MAX_LANES
+        and abs(lanes - whole) * offset_step <= COORD_TOLERANCE_FINE
+        and all(
+            math.hypot(at[0] - before[0], at[1] - before[1]) > gap
+            and math.hypot(after[0] - at[0], after[1] - at[1]) > gap
+            for before, at, after in (corner_a, corner_b)
+        )
     )
 
 
@@ -690,87 +723,16 @@ def l_shape_stagger(
 ) -> float:
     """Signed lateral offset of line *i* in an *n*-line L-shape vertical channel.
 
-    The ``delta`` half of :func:`l_shape_radii` -- where line *i* sits relative
-    to the channel centre -- with no radius computation.  A centreline builder
+    Where line *i* sits relative to the channel centre.  A centreline builder
     derives every corner radius from the geometry it lays out, so a handler that
     only needs to place the channel (not size a hand-rolled arc) takes this.
 
     Going DOWN, ``i = 0`` is rightmost (positive delta); going UP it is leftmost
-    (negative delta), matching :func:`l_shape_radii`'s inside/outside convention.
+    (negative delta).
     """
     if vertical is Direction.D:
         return ((n - 1) / 2 - i) * offset_step
     return (i - (n - 1) / 2) * offset_step
-
-
-def l_shape_radii(
-    i: int,
-    n: int,
-    vertical: Direction,
-    offset_step: float = OFFSET_STEP,
-) -> tuple[float, float, float]:
-    """Compute offset and radii for a standard inter-section L-shape.
-
-    An L-shape routes ``horizontal -> vertical -> horizontal`` with two
-    corners.  The bundle of *n* parallel lines fans out in the vertical
-    channel, and each line gets a different radius at each corner so
-    the arcs are concentric (nested) rather than overlapping.
-
-    Parameters
-    ----------
-    i : int
-        This line's index within the bundle (0 to n-1), as assigned by
-        ``compute_bundle_info()``.
-    n : int
-        Total number of lines in the bundle.
-    vertical : Direction
-        ``Direction.D`` if the vertical segment goes downward (dy > 0),
-        ``Direction.U`` if it goes upward.
-    offset_step : float
-        Spacing between adjacent lines in the bundle.
-
-    The innermost line turns at the active corner radius.
-
-    Returns
-    -------
-    delta : float
-        X offset from the vertical channel center for this line.
-    r_first : float
-        Corner radius at the first turn (horizontal -> vertical).
-    r_second : float
-        Corner radius at the second turn (vertical -> horizontal).
-
-    Geometry
-    --------
-    Going DOWN (right -> down -> right):
-        * Corner 1 is a CW turn.  i=0 is placed rightmost (positive
-          delta), on the outside, so it gets the largest radius.
-        * Corner 2 is a CCW turn.  The rightmost line is now on the
-          inside, so it gets the smallest radius.
-
-    Going UP (right -> up -> right):
-        * Corner 1 is a CCW turn.  i=0 is placed leftmost (negative
-          delta), on the inside, so it gets the smallest radius.
-        * Corner 2 is a CW turn.  The leftmost line is now on the
-          outside, so it gets the largest radius.
-    """
-    off = (n - 1 - i) * offset_step
-    max_off = (n - 1) * offset_step
-    delta = l_shape_stagger(i, n, vertical, offset_step)
-    base_radius = active_curve_radius()
-
-    if vertical is Direction.D:
-        # Corner 1 (CW):  rightmost = outside -> largest radius
-        r_first = corner_radius(off, max_off, outside=True, base_radius=base_radius)
-        # Corner 2 (CCW): rightmost = inside  -> smallest radius
-        r_second = corner_radius(off, max_off, outside=False, base_radius=base_radius)
-    else:
-        # Corner 1 (CCW): leftmost = inside  -> smallest radius
-        r_first = corner_radius(off, max_off, outside=False, base_radius=base_radius)
-        # Corner 2 (CW):  leftmost = outside -> largest radius
-        r_second = corner_radius(off, max_off, outside=True, base_radius=base_radius)
-
-    return delta, r_first, r_second
 
 
 # ---------------------------------------------------------------------------

@@ -42,7 +42,7 @@ disconnected toys), the more likely an interaction bug surfaces.
 | **Off-track inputs** | inputs sit above their consumer, not on a line | `off_track.py` |
 | **Off-track outputs** | producer-fed sinks below the line (#573) | `_space_off_track_output_columns` |
 | **Wide labels** | auto-wrap, column spread, diagonal strike-through | `labels.py`, label-strike levers (#513) |
-| **Dense bundle** | many lines sharing a trunk, tall station pills | `offsets.py`, `compute_bundle_info` |
+| **Dense bundle** | many lines sharing a trunk, tall station pills | `lane_plan.py`, `compute_bundle_info` |
 | **Bypass** | line routing around an intervening section box | bypass handlers (#484), bypass-V (#632) |
 | **Skip edges on a spine** | linear chain with forward jumps | fold-suppression gate (#551) |
 | **Tall-narrow anchor** | one dominant tall fan beside a narrow chain | `_detect_tall_anchor_chain` (#552) |

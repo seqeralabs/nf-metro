@@ -213,7 +213,7 @@ def test_track_gap_zero_renders_touching_lines():
 
 def test_track_gap_widens_bundle_offsets():
     """track_gap=3 produces a wider centre-to-centre offset than the default."""
-    from nf_metro.layout.constants import resolve_offset_step
+    from nf_metro.layout.constants import graph_offset_step
     from nf_metro.layout.routing.offsets import compute_station_offsets
 
     default = parse_metro_mermaid(_TWO_LINE)
@@ -224,7 +224,7 @@ def test_track_gap_widens_bundle_offsets():
     default_offsets = compute_station_offsets(default)
     gapped_offsets = compute_station_offsets(
         gapped,
-        offset_step=resolve_offset_step(gapped.track_gap, THEMES["default"].line_width),
+        offset_step=graph_offset_step(gapped, THEMES["default"].line_width),
     )
     # At least one station should have a wider spread with track_gap=3.
     default_spread = (

@@ -8,8 +8,8 @@ an avoidable kink whenever the exit row threads clear across the span.
 
 Covers:
 
-* Happy-path: every gallery example, showcase fixture, and topology fixture
-  routes without an exit-row bypass stepping up over a clear corridor.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
 * Regression: the reported ``seqinspector`` map routes the
   FASTQ-Files line to MultiQC straight along its exit row.
 * Meaningfulness: the checker fires on the reported up-step geometry and stays
@@ -34,19 +34,8 @@ from nf_metro.parser.model import Edge
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
 SHOWCASE = EXAMPLES / "showcase"
-EXAMPLE_TOPOLOGIES = EXAMPLES / "topologies"
-FIXTURE_TOPOLOGIES = REPO_ROOT / "tests" / "fixtures" / "topologies"
 
 REPORTED_FIXTURE = SHOWCASE / "seqinspector.mmd"
-
-
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    paths.extend(sorted(EXAMPLES.glob("*.mmd")))
-    paths.extend(sorted(SHOWCASE.glob("*.mmd")))
-    paths.extend(sorted(EXAMPLE_TOPOLOGIES.glob("*.mmd")))
-    paths.extend(sorted(FIXTURE_TOPOLOGIES.glob("*.mmd")))
-    return paths
 
 
 def _route(path: Path):
@@ -55,17 +44,6 @@ def _route(path: Path):
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
     return graph, routes
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_exit_row_bypass_early_upstep_in_gallery(path: Path) -> None:
-    """Every shipped fixture routes same-row bypasses straight along a clear
-    exit row, never stepping up to a mid-lane over the corridor."""
-    graph, routes = _route(path)
-    violations = check_exit_row_bypass_no_early_upstep(graph, routes)
-    assert not violations, "\n".join(v.message() for v in violations)
 
 
 def test_reported_fastq_line_runs_along_its_exit_row() -> None:

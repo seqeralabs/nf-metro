@@ -1,0 +1,117 @@
+{
+  "title": "Two decisions before the next layout change starts",
+  "description": "Decision page for one layout change: two plain questions with a whole map render for each option to flip between, plus one settled change shown for completeness.",
+  "intro": "**What this step is:** the layout engine moves some stations a second time after it has already placed them. This step makes it decide those positions once, earlier, so maps come out the same but the code is simpler (planning step 7rp-4a).\n\nFor each decision, pick one option (the recommended one is marked) and add a comment if you want. Each map is shown once per option, labelled by the option; click it to step through them, or use \"Show on all maps\" on an option. Answers save as you go and Claude reads them.",
+  "decisions": [
+    {
+      "id": "d1",
+      "label": "D1",
+      "title": "Should this PR keep stations centred between branches the way main does, and leave the code that does it for a later step?",
+      "what": "Keeps a station exactly halfway between the two branches it joins (the 6.4 'hold').",
+      "context": "On main, wherever a line splits into two branches that meet again, the station where they meet sits exactly in the middle, so the shape comes out mirror-symmetric. Section 6 of riboseq_metro is one example.",
+      "options": [
+        {
+          "label": "Yes, keep it as main does",
+          "recommended": true,
+          "means": "No map changes from this. The centring code keeps running as it does today, and a later step that settles station positions in one place removes it (7rp-2).",
+          "is_main": true
+        },
+        {
+          "label": "No, change it in this PR",
+          "means": "riboseq_metro section 6 loses its mirror symmetry: the joining station shifts off-centre. Expect another design round before this PR can ship."
+        }
+      ],
+      "why": {
+        "reasons": [
+          "**No map moves.** Every render stays exactly as on main, so this PR can be judged on its code alone.",
+          "**The right owner.** The later step that settles station positions in one place (7rp-2) can replace the centring code properly instead of twice."
+        ],
+        "caveat": "The old centring code lives on until that later step lands, so the cleanup is only partly done here.",
+        "pick_other_if": "you would rather finish the cleanup now and accept another design round and an off-centre section 6 in riboseq_metro."
+      },
+      "look": "Flip the riboseq_metro map between the two options: section 6 loses its mirror symmetry under \"No, change it in this PR\".",
+      "pairs": [
+        {
+          "heading": "riboseq_metro",
+          "views": [
+            {
+              "option": "Yes, keep it as main does",
+              "image": "/path/to/renders/riboseq_metro__main.png"
+            },
+            {
+              "option": "No, change it in this PR",
+              "image": "/path/to/renders/riboseq_metro__hold_moved.png",
+              "note": "section 6 off-centre"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d2",
+      "label": "D2",
+      "title": "When a line enters a top-to-bottom section from the side, should its entry height be set twice (a first guess, then the final value) so that no map fails to draw?",
+      "what": "Decides how high a line enters a top-to-bottom section when it comes in from the side (the side-entry aligner, Stages 3.2 and 4.8).",
+      "context": "On main that height is set three times as layout goes on. Some maps, such as 04_directions, need a first value in place before the final one is known.",
+      "options": [
+        {
+          "label": "Yes, set it twice",
+          "recommended": true,
+          "means": "04_directions and every other map draw as they do on main. One extra recalculation stays allowed, listed for removal in a later step (7rp-2).",
+          "is_main": true
+        },
+        {
+          "label": "No, set it only once",
+          "means": "04_directions fails to draw at all. Fixing that needs more design work before this PR."
+        }
+      ],
+      "why": {
+        "reasons": [
+          "**Nothing breaks.** 04_directions and every other map draw as they do on main.",
+          "**The cost is visible.** The extra recalculation is listed with the step that removes it (7rp-2), so it cannot be forgotten."
+        ],
+        "caveat": "One map still has its entry height worked out twice until 7rp-2.",
+        "pick_other_if": "you prefer the simpler code now and accept that 04_directions fails to draw until a redesign."
+      },
+      "look": "Flip the 04_directions map to \"No, set it only once\": there is no image because the map fails to draw.",
+      "pairs": [
+        {
+          "heading": "04_directions",
+          "views": [
+            {
+              "option": "Yes, set it twice",
+              "image": "/path/to/renders/04_directions__main.png"
+            },
+            {
+              "option": "No, set it only once",
+              "image": null,
+              "note": "the map fails to draw"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "settled",
+      "title": "Already decided: size the space around fanned-out branches before the final tidy-up",
+      "what": "Sets the space around a group of branches that fan out from one station (the fan frame, Stages 6.17 and 6.18a).",
+      "context": "Ruled earlier on the owning issue and shown for completeness. Gaps and section boxes only get tighter.",
+      "look": "Flip fanout_hub_two_line_trunk from Main to This PR: the gap between Stage 2 and Stage 3 closes by 26 px.",
+      "pairs": [
+        {
+          "heading": "fanout_hub_two_line_trunk",
+          "views": [
+            {
+              "label": "Main",
+              "image": "/path/to/renders/fanout_hub_two_line_trunk__main.png"
+            },
+            {
+              "label": "This PR",
+              "image": "/path/to/renders/fanout_hub_two_line_trunk__pr.png"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

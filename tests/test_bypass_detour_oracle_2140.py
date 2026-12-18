@@ -17,12 +17,12 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import replace
-from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from conftest import route_graph
+from conftest import ROUTE_EMISSION_ABORT_FIXTURES, route_graph
+from corpus_sweep import corpus_check, corpus_routed, per_map_cache
 
 from nf_metro.convert.nextflow import convert_nextflow_dag
 from nf_metro.convert.snakemake import convert_snakemake_dag
@@ -50,6 +50,10 @@ _ONE_LINE_TWO_PATHS = (
 _SKIP_SEEN_ONLY_ON_THE_ROW_GRID = (
     "#2219: the skipped station lands on the leg's row only on the Stage 1.2 row "
     "grid, after the Stage 1.1 track test found no station to detour round"
+)
+
+_PARSER_LOOPS_FIRE_IT = (
+    "#2140: the parser makes these request loops, and the clause fires on the same map"
 )
 
 # (fixture path relative to the repo root, clause) -> "#issue: why it fires".
@@ -92,13 +96,6 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         "marker_strike",
     ): _SKIP_SEEN_ONLY_ON_THE_ROW_GRID,
     (
-        "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd",
-        "marker_strike",
-    ): (
-        f"{_SKIP_SEEN_ONLY_ON_THE_ROW_GRID} (rnaseq past salmon); "
-        f"{_ONE_LINE_TWO_PATHS} (riboseq past salmon and psite_counts_gene)"
-    ),
-    (
         "tests/fixtures/regressions/perp_entry_column_feeder_conflict.mmd",
         "marker_strike",
     ): (
@@ -129,6 +126,145 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
         )
         for clause in ("chain_changes_lane", "unshared_loop")
     },
+    **{
+        ("tests/fixtures/regressions/approach_order_draft_off_lane.mmd", clause): (
+            f"#2140: the parser makes these loops and the layout draws them: {why}"
+        )
+        for clause, why in (
+            ("loop_off_centre", "l3's loop sits 1.2 px off the centre of s1n2"),
+            ("marker_strike", "l2 runs through s2n0"),
+            ("unshared_loop", "l2's chain helper and request helper pass s1n3 apart"),
+        )
+    },
+    (
+        "tests/fixtures/regressions/departure_order_perpendicular_seam.mmd",
+        "marker_strike",
+    ): (
+        "#2094: m4's leg runs through q0x3, which it skips: the exit port "
+        "takes its track after Stage 1.1, where the resolver judged the leg on the "
+        "port's earlier track and seated no loop; #2140: m1 runs through q3x0, which "
+        "the parser's loops leave unseated"
+    ),
+    **{
+        pair: _PARSER_LOOPS_FIRE_IT
+        for pair in (
+            (
+                "examples/topologies/entry_cohort_interleaved_fixed_lane.mmd",
+                "loop_off_centre",
+            ),
+            (
+                "examples/topologies/member_channel_runway_candidate_outside_band.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/co_column_feeders_shared_diagonal_bt.mmd",
+                "chain_changes_lane",
+            ),
+            (
+                "tests/fixtures/curve_invariant_repros/trunk_lane_taken_by_turning_line.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/approach_order_carry_crossing.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/approach_order_carry_sandwich.mmd",
+                "loop_off_centre",
+            ),
+            (
+                "tests/fixtures/regressions/approach_order_carry_sandwich.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/approach_order_feeders_not_interleaved.mmd",
+                "loop_off_centre",
+            ),
+            (
+                "tests/fixtures/regressions/approach_order_interleaved_feeders.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/approach_order_overridden_later.mmd",
+                "loop_off_centre",
+            ),
+            (
+                "tests/fixtures/regressions/approach_order_shared_line_feeders.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/cohort_corner_turn_order.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/cohort_junction_fed_gap_boundary.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/cohort_top_exit_landing_order.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_carry_replay.mmd",
+                "loop_off_centre",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_carry_replay.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_fork_port_stop.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_fork_port_stop_tb.mmd",
+                "loop_off_centre",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_fork_port_stop_tb.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_fork_port_stop_tb.mmd",
+                "part_lane_detour",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_fork_port_stop_tb.mmd",
+                "unshared_loop",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_fork_two_feeders.mmd",
+                "loop_off_centre",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_fork_two_feeders.mmd",
+                "part_lane_detour",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_level_exit_feeder.mmd",
+                "loop_off_centre",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_level_exit_feeder.mmd",
+                "marker_strike",
+            ),
+            (
+                "tests/fixtures/regressions/departure_order_shared_run_no_record.mmd",
+                "marker_strike",
+            ),
+        )
+    },
+    (
+        "tests/fixtures/regressions/departure_order_fork_port_stop.mmd",
+        "loop_off_centre",
+    ): (
+        "#2094: l2's loop round s0n3 rides its source's lane and "
+        "sits 6.6 px off the centre of the stations it skips"
+    ),
+    (
+        "tests/fixtures/regressions/departure_order_fork_two_feeders.mmd",
+        "marker_strike",
+    ): ("#2094: l2 runs through s1n1's marker on its vertical leg"),
 }
 
 
@@ -163,6 +299,16 @@ def _fixture_graph(path: Path) -> MetroGraph:
     return graph
 
 
+# Maps whose routing aborts before there is a drawing to judge; each abort is
+# pinned where named.
+_ROUTING_ABORTS = ROUTE_EMISSION_ABORT_FIXTURES | {
+    # test_hash_seed_determinism.py
+    "tests/fixtures/hash_seed_determinism/seed_41.mmd",
+    # test_known_curve_aborts.py
+    "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd",
+}
+
+
 def _corpus() -> list[str]:
     """Repo-relative paths of every map the oracle sweeps.
 
@@ -174,7 +320,7 @@ def _corpus() -> list[str]:
     for root in (EXAMPLES, FIXTURES):
         for path in sorted(root.rglob("*")):
             relative = path.relative_to(REPO_ROOT)
-            if "invalid" in relative.parts:
+            if "invalid" in relative.parts or relative.as_posix() in _ROUTING_ABORTS:
                 continue
             if path.suffix == ".mmd" or path.name.endswith(".rulegraph.dot"):
                 found.append(relative.as_posix())
@@ -185,12 +331,18 @@ CORPUS = _corpus()
 WITNESS_FIXTURES = sorted({path for path, _clause in KNOWN_BYPASS_WITNESSES})
 
 
-@lru_cache(maxsize=None)
+@per_map_cache
 def _fixture_clauses(relative: str) -> frozenset[str]:
+    path = REPO_ROOT / relative
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = _fixture_graph(REPO_ROOT / relative)
-        routes, offsets = _routed(graph)
+        if path.suffix == ".mmd" and "nextflow" not in Path(relative).parts:
+            # The same layout and centred routing as ``_routed``, read from the
+            # sweep's shared per-map cache.
+            graph, routes, offsets = corpus_routed(path, centred=True)
+        else:
+            graph = _fixture_graph(path)
+            routes, offsets = _routed(graph)
         return frozenset(
             _clauses(check_bypass_is_one_whole_lane_detour(graph, routes, offsets))
         )
@@ -517,7 +669,7 @@ def test_witness_reasons_name_an_issue() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("relative", CORPUS)
+@corpus_check(CORPUS, path_of=lambda relative: REPO_ROOT / relative)
 def test_bypass_violations_match_witness_list(relative: str) -> None:
     listed, found = _witness_clauses(relative), _fixture_clauses(relative)
     unlisted, stale = sorted(found - listed), sorted(listed - found)

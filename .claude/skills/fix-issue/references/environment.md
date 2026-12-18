@@ -30,7 +30,7 @@ python -m nf_metro render <file.mmd> -o /tmp/out.png
 python -m pytest -k <selector>
 ```
 
-CLAUDE.md now recommends `PYTHONPATH` over an editable install, which agrees
+AGENTS.md recommends `PYTHONPATH` over an editable install, which agrees
 with this file. fix-issue work uses `nf-metro-dev`. Note that the
 `render-topologies` skill brings its own per-issue editable env, so a renderer
 briefed to use it is a deliberate exception to the rule below.

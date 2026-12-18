@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING
 import networkx as nx
 
 from nf_metro.graph_views import line_graphs
+from nf_metro.layout.phase_state import call_guard
 from nf_metro.layout.routing.corners import resolve_curve_radii
 from nf_metro.parser.model import Edge, MetroGraph
 
@@ -289,7 +290,7 @@ def compute_bridges(
                     add(sib, sib_seg, span)
 
     result = dict(breaks)
-    _guard_bridges(routes, polylines, node_xy, result)
+    call_guard(_guard_bridges, routes, polylines, node_xy, result)
     return result
 
 

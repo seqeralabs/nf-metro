@@ -28,7 +28,11 @@ from nf_metro.layout.route_plan import (
 from nf_metro.layout.route_reservations import reservation_ids_by_claimant_member
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.parser.model import Edge
-from nf_metro.parser.route_topology import ResolvedEdge
+from nf_metro.parser.route_topology import (
+    ResolvedEdge,
+    resolved_edge_of,
+    route_resolved_edge,
+)
 
 if TYPE_CHECKING:
     from nf_metro.layout.route_plan import RoutePlan
@@ -89,21 +93,13 @@ class RouteSystemEmissionExecution:
     _covered_by_member: Mapping[EmissionMemberId, EmissionMemberId]
 
     def system_for_edge(self, edge: Edge | ResolvedEdge) -> RouteSystemEmission | None:
-        resolved = (
-            edge
-            if isinstance(edge, ResolvedEdge)
-            else ResolvedEdge(edge.source, edge.target, edge.line_id)
-        )
+        resolved = resolved_edge_of(edge)
         return self._by_edge.get(resolved)
 
     def member_for_edge(
         self, edge: Edge | ResolvedEdge
     ) -> RouteSystemEmissionMember | None:
-        resolved = (
-            edge
-            if isinstance(edge, ResolvedEdge)
-            else ResolvedEdge(edge.source, edge.target, edge.line_id)
-        )
+        resolved = resolved_edge_of(edge)
         return self._member_by_edge.get(resolved)
 
     def covered_edges(self) -> frozenset[ResolvedEdge]:
@@ -116,11 +112,7 @@ class RouteSystemEmissionExecution:
 
     def attribute_route(self, route: RoutedPath) -> None:
         edge = route.edge
-        resolved = (
-            edge
-            if isinstance(edge, ResolvedEdge)
-            else ResolvedEdge(edge.source, edge.target, edge.line_id)
-        )
+        resolved = resolved_edge_of(edge)
         system = self._by_edge.get(resolved)
         member = self._member_by_edge.get(resolved)
         if system is None or member is None:
@@ -524,7 +516,7 @@ def validate_route_system_emission(
             ):
                 raise RuntimeError("attributed route has no canonical emission member")
             continue
-        edge = ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
+        edge = route_resolved_edge(route)
         member = execution.member_for_edge(edge)
         if member is None:
             raise RuntimeError(

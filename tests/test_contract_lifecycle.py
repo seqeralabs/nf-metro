@@ -63,7 +63,7 @@ def test_contract_has_stage_table():
     )
     # Spot-check the table spans Pass-A construction through final Pass-C.
     assert "1.1" in STAGE_IDS
-    assert "6.16" in STAGE_IDS
+    assert "6.15" in STAGE_IDS
 
 
 def test_contract_links_its_design_record():

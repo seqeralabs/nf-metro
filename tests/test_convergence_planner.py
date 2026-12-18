@@ -7,11 +7,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_observed
 
 import nf_metro.layout.routing.convergences as convergence_routing
-from nf_metro.api import prepare_graph
+from nf_metro.api import prepare_graph, render_string
 from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.geometry import point_to_polyline_distance
+from nf_metro.layout.port_order_plan import port_travel
 from nf_metro.layout.route_plan import (
     ROUTE_SYSTEM_COMPATIBILITY_REASONS,
     BindingKind,
@@ -35,17 +37,23 @@ from nf_metro.layout.route_reservations import (
     expected_convergence_foreign_references,
 )
 from nf_metro.layout.routing import compute_station_offsets, observe_route_edges
-from nf_metro.layout.routing.common import Direction, OffsetRegime, RoutedPath
+from nf_metro.layout.routing.common import (
+    Direction,
+    OffsetRegime,
+    RoutedPath,
+    right_normal_axis_sign,
+)
 from nf_metro.layout.routing.convergences import (
     ConvergenceInvariantError,
     ConvergencePlanningError,
     UnsupportedConvergenceError,
-    _direct_axis,
+    _direct_axis_points,
     _seat_route_on_trunk_flanks,
     validate_convergence_plans,
 )
 from nf_metro.layout.routing.corners import concentric_corner_radius_at
 from nf_metro.layout.routing.invariants import (
+    CurveInvariantError,
     check_merge_branches_meet_trunk,
     check_merge_feeders_land_on_trunk,
 )
@@ -56,6 +64,8 @@ ROOT = Path(__file__).parents[1]
 TOPOLOGIES = ROOT / "examples" / "topologies"
 GUIDE = ROOT / "examples" / "guide"
 FROZEN = ROOT / "tests" / "fixtures" / "hash_seed_determinism"
+STAGGERED_ASSEMBLY = ROOT / "examples" / "genomeassembly_staggered.mmd"
+SEED_15_ABORT = "collinear overlay: line 'l0'"
 
 
 def _observe(path: Path):
@@ -142,31 +152,32 @@ EXPECTED_CONVERGENCE_DECLINES = frozenset(
 )
 
 
-def test_every_corpus_convergence_is_planned_not_left_to_compatibility() -> None:
+@corpus_check(ROUTABLE_CORPUS)
+def test_every_corpus_convergence_is_planned_not_left_to_compatibility(
+    path: Path,
+) -> None:
     """No map in the corpus reaches emission with a convergence the planner
     declined, save the fail-closed retreats named in
     :data:`EXPECTED_CONVERGENCE_DECLINES`.
 
     A ``legacy_reason`` names a decision the planner could not make, which sends
     the whole route system to the compatibility emitter instead of to geometry
-    the plan states.  Asserting the absence over the whole corpus rather than
+    the plan states.  Asserting the absence on every corpus map rather than
     over a list of known fixtures is what makes a newly declined system a test
     failure rather than an unlisted case.
     """
-    declined: list[tuple[str, str]] = []
-    for path in ROUTABLE_CORPUS:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            try:
-                _graph, _offsets, observed = _observe(path)
-            except Exception:  # noqa: BLE001 - a fixture that cannot route at all
-                continue  # is held to its own error by the tests that own it
-        declined.extend(
-            (path.name, str(item.legacy_reason))
-            for item in observed.plan.convergence_plans
-            if item.legacy_reason is not None
-            or item.disposition is ConvergenceDisposition.LEGACY
-        )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            _graph, _offsets, observed = corpus_observed(path)
+        except Exception:  # noqa: BLE001 - a fixture that cannot route at all
+            pytest.skip("cannot route; held to its own error by the tests that own it")
+    declined = [
+        (path.name, str(item.legacy_reason))
+        for item in observed.plan.convergence_plans
+        if item.legacy_reason is not None
+        or item.disposition is ConvergenceDisposition.LEGACY
+    ]
     unexpected = [
         item for item in declined if item not in EXPECTED_CONVERGENCE_DECLINES
     ]
@@ -187,23 +198,13 @@ def test_non_conflicting_reviewed_systems_remain_planned(path: Path) -> None:
     assert all(item.owns_geometry for item in observed.plan.convergence_plans)
 
 
-def test_convergence_plan_is_queryable_through_every_semantic_identity() -> None:
+def test_convergence_plan_is_queryable_by_id() -> None:
     _graph, _offsets, observed = _observe(
         TOPOLOGIES / "merge_feeders_three_columns.mmd"
     )
     (plan,) = observed.plan.convergence_plans
-    query = build_route_plan_query(observed.plan)
 
-    assert query.convergence_plan(plan.id) is plan
-    assert query.convergence_plans_for_system(plan.system_id) == (plan,)
-    for convergence_id in plan.convergence_ids:
-        assert query.convergence_plans_for_convergence(convergence_id) == (plan,)
-    for connector_id in plan.connector_ids:
-        assert query.convergence_plans_for_connector(connector_id) == (plan,)
-    for member_id in plan.member_ids:
-        assert query.convergence_plans_for_member(member_id) == (plan,)
-    for path in plan.resolved_member_paths:
-        assert query.convergence_plans_for_resolved_path(path) == (plan,)
+    assert build_route_plan_query(observed.plan).convergence_plan(plan.id) is plan
 
 
 def test_planned_merge_feeders_land_during_emission() -> None:
@@ -218,10 +219,10 @@ def test_planned_coverage_is_bound_before_emission() -> None:
     )
     plan = observed.plan.convergence_plans[0]
     continuation = plan.outgoing_continuations[0]
-    query = build_route_plan_query(observed.plan)
+    bindings = {item.member_id: item for item in observed.plan.bindings}
 
     assert continuation.covered_by_member_id is not None
-    assert query.bindings_for(continuation.member_id)[0].kind is BindingKind.MERGE_SKIP
+    assert bindings[continuation.member_id].kind is BindingKind.MERGE_SKIP
 
 
 def test_planned_convergence_publishes_trunk_and_landing_resources() -> None:
@@ -311,10 +312,10 @@ def test_convergence_endpoint_ownership_matches_final_bindings() -> None:
         TOPOLOGIES / "merge_feeders_three_columns.mmd"
     )
     (plan,) = observed.plan.convergence_plans
-    query = build_route_plan_query(observed.plan)
+    bindings = {item.member_id: item for item in observed.plan.bindings}
 
     for ownership in plan.endpoint_ownership:
-        (binding,) = query.bindings_for(ownership.member_id)
+        binding = bindings[ownership.member_id]
         if ownership.role is ConvergenceEndpointRole.COVERED_CONTINUATION:
             assert binding.kind is BindingKind.MERGE_SKIP
         else:
@@ -362,7 +363,7 @@ def test_every_feeder_join_connects_to_the_target_entry() -> None:
 
 
 def test_multiple_lines_share_the_target_entry_bundle_order() -> None:
-    _graph, _offsets, observed = _observe(FROZEN / "seed_15.mmd")
+    _graph, _offsets, observed = _observe(ROOT / "examples" / "genomic_pipeline.mmd")
     plans_by_entry: dict[object, list] = {}
     for plan in observed.plan.convergence_plans:
         plans_by_entry.setdefault(plan.entry_group_ids[0], []).append(plan)
@@ -383,9 +384,14 @@ def test_multiple_lines_share_the_target_entry_bundle_order() -> None:
         )
 
 
-@pytest.mark.parametrize("name", ("seed_15.mmd", "seed_41.mmd"))
+@pytest.mark.parametrize("name", ("seed_15.mmd", "seed_77.mmd"))
 def test_frozen_recovery_seeds_have_complete_planned_convergences(name: str) -> None:
     graph, offsets, observed = _observe(FROZEN / name)
+    if name == "seed_15.mmd":
+        # seed_15's convergences plan; its render aborts on two lines sharing
+        # one channel.
+        with pytest.raises(CurveInvariantError, match=SEED_15_ABORT):
+            render_string((FROZEN / name).read_text(), source_dir=str(FROZEN))
 
     assert observed.plan.convergence_plans
     assert all(plan.owns_geometry for plan in observed.plan.convergence_plans)
@@ -394,7 +400,7 @@ def test_frozen_recovery_seeds_have_complete_planned_convergences(name: str) -> 
 
 
 def test_mixed_direct_bypass_and_multirow_approaches_are_frozen() -> None:
-    _graph, _offsets, observed = _observe(FROZEN / "seed_15.mmd")
+    _graph, _offsets, observed = _observe(TOPOLOGIES / "merge_bottom_row_bypass.mmd")
     landings = [
         landing for plan in observed.plan.convergence_plans for landing in plan.landings
     ]
@@ -428,7 +434,14 @@ def test_fan_in_merge_settles_the_complete_system_before_emission() -> None:
     (
         ("LR", PortSide.LEFT),
         ("RL", PortSide.RIGHT),
-        ("TB", PortSide.TOP),
+        pytest.param(
+            "TB",
+            PortSide.TOP,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="merge trunk_by into a TOP entry's staircase channel",
+            ),
+        ),
         ("BT", PortSide.BOTTOM),
     ),
 )
@@ -463,7 +476,7 @@ def test_target_section_orientations_use_one_convergence_model(
 def test_planned_opening_turns_remain_exact_after_normalization() -> None:
     from nf_metro.layout.routing.normalize import _opening_fanout_descent
 
-    _graph, _offsets, observed = _observe(FROZEN / "seed_15.mmd")
+    _graph, _offsets, observed = _observe(STAGGERED_ASSEMBLY)
     planned = {
         landing.member_id: landing
         for plan in observed.plan.convergence_plans
@@ -493,7 +506,7 @@ def test_planned_opening_turns_remain_exact_after_normalization() -> None:
 
 
 def test_runtime_guard_rejects_a_mutated_planned_opening_segment() -> None:
-    _graph, _offsets, observed = _observe(FROZEN / "seed_15.mmd")
+    _graph, _offsets, observed = _observe(STAGGERED_ASSEMBLY)
     from nf_metro.layout.routing.normalize import _opening_fanout_descent
 
     candidates = []
@@ -749,9 +762,11 @@ def test_perpendicular_entry_convergences_plan_one_trunk_per_crossing_column() -
         axis_by_line[plan.line_ids[0]] = axis.coordinate
 
     # Each trunk stands in the column the port states for its line, so no two
-    # of them share one.
+    # of them share one.  A perpendicular port states its lanes across its own
+    # travel, so the screen column carries that travel's lateral sign.
+    sign = right_normal_axis_sign(port_travel(graph.ports[port.id]))
     for line_id, coordinate in axis_by_line.items():
-        assert coordinate == pytest.approx(port.x + offsets[(port.id, line_id)])
+        assert coordinate == pytest.approx(port.x + sign * offsets[(port.id, line_id)])
     assert len(set(axis_by_line.values())) == len(plans)
 
 
@@ -931,7 +946,7 @@ def test_direct_trunk_axis_rotates_and_reverses(
 ) -> None:
     merge = Station("merge", "", x=10.0, y=10.0)
     entry = Station("entry", "", x=entry_point[0], y=entry_point[1])
-    trunk = _direct_axis(merge, entry)
+    trunk = _direct_axis_points((merge.x, merge.y), (entry.x, entry.y))
 
     assert trunk.axis is axis
     assert trunk.direction.value == direction

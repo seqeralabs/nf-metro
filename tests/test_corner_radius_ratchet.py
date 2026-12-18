@@ -48,7 +48,6 @@ ROUTING_PATHS = [
 APPROVED_RADIUS_HELPERS = frozenset(
     {
         "corner_radius",
-        "l_shape_radii",
         "concentric_corner_radius",
         "concentric_corner_radius_at",
         "largest_concentric_reference",
@@ -84,7 +83,7 @@ def _called_name(call: ast.Call) -> str | None:
 class _Scope:
     """Lexical scope: maps a local name to the RHS expressions bound to it.
 
-    A tuple-unpack target (``_, r_first, r_second = l_shape_radii(...)``) records
+    A tuple-unpack target (``r_first, r_second = resolve_curve_radii(...)``) records
     the source ``Call`` so the unpacked radius traces to its producing helper.
     """
 
@@ -370,7 +369,7 @@ _ACCEPTED = {
     """,
     "tuple-unpack": """
         def f():
-            _, r_first, r_second = l_shape_radii(i, n, v)
+            r_first, r_second = resolve_curve_radii(pts, want)
             return P(curve_radii=[r_first, r_second])
     """,
     "alias-hop": """

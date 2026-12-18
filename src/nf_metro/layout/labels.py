@@ -23,9 +23,10 @@ import math
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from nf_metro.layout.bypass_requests import request_helper_ids
+from nf_metro.layout.bypass_requests import beside_label_side, request_helper_ids
 from nf_metro.layout.constants import (
     COLLISION_MULTIPLIER,
+    COORD_TOLERANCE_FINE,
     DESCENDER_CLEARANCE,
     DIAGONAL_SLOPE_RATIO,
     LABEL_BBOX_MARGIN,
@@ -774,8 +775,8 @@ def find_wrapped_label_trunk_strikes(
 
     Routes are measured at their drawn Y (``station_offsets`` applied) so this
     sees the same geometry as ``_guard_no_line_strikes_label``.  Returns
-    ``(station_id, trunk_y, line_id)`` for each strike, shared by the
-    render-time lift, that guard, and the layout invariant test so all agree
+    ``(station_id, trunk_y, line_id)`` for each strike, shared by that guard
+    and the layout invariant test so both agree
     on what "a line strikes a wrapped label" means.
     """
     if not routes:
@@ -856,48 +857,6 @@ def _label_anchor_ys(
         station.y + max_off + safe_below,
         station.y + max_off + safe_below * COLLISION_MULTIPLIER,
     )
-
-
-def _lift_wrapped_labels_off_foreign_trunks(
-    placements: list[LabelPlacement],
-    graph: MetroGraph,
-    routes: list["RoutedPath"] | None,
-    station_offsets: dict[tuple[str, str], float] | None,
-    safe_offsets: dict[str, tuple[float, float]],
-    label_offset: float,
-) -> None:
-    """Pull a wrapped label back to its un-pushed anchor when its block
-    overruns a foreign trunk.
-
-    place_labels settles each label's side and any both-sides-collision
-    push-out from single-line geometry; ``_wrap_overlapping_labels`` then
-    stacks crowded labels onto extra lines that grow the block toward the row
-    above (above placement) or below.  A label the push-out drove toward a
-    neighbouring track can then overrun a metro line the station does not
-    serve.  Restoring the label to its un-pushed anchor (the closest it
-    naturally sits to its own pill) keeps the grown block clear; a graze with a
-    neighbouring label is preferable to a line drawn through the name.
-    """
-    struck = {
-        sid
-        for sid, _y, _lid in find_wrapped_label_trunk_strikes(
-            graph, placements, routes, station_offsets
-        )
-    }
-    if not struck:
-        return
-    for p in placements:
-        if p.station_id not in struck:
-            continue
-        st = graph.stations.get(p.station_id)
-        if st is None:
-            continue
-        base_y, _pushed_y = _label_anchor_ys(
-            graph, p, st, station_offsets, safe_offsets, label_offset
-        )
-        # Move only inward: the base sits closer to the pill than the push-out.
-        if (base_y > p.y) if p.above else (base_y < p.y):
-            p.y = base_y
 
 
 def _relax_collision_pushed_labels(
@@ -1028,10 +987,9 @@ def _edge_solo(
     Returns a dict mapping section_id -> (lo_solo, hi_solo).  The edge
     station override (prefer outward labels) should only apply when the
     extreme Y has a single station; otherwise it kills alternation on
-    crowded tracks.
+    crowded tracks.  Stations within ``COORD_TOLERANCE_FINE`` of an extreme
+    share it, so float noise in translated coordinates cannot split a row.
     """
-    from collections import Counter
-
     result: dict[str, tuple[bool, bool]] = {}
     sec_ys: dict[str, list[float]] = {}
     for s in stations:
@@ -1040,8 +998,10 @@ def _edge_solo(
 
     for sec_id, ys in sec_ys.items():
         y_lo, y_hi = section_y_range[sec_id]
-        counts = Counter(ys)
-        result[sec_id] = (counts.get(y_lo, 0) == 1, counts.get(y_hi, 0) == 1)
+        result[sec_id] = (
+            sum(abs(y - y_lo) <= COORD_TOLERANCE_FINE for y in ys) == 1,
+            sum(abs(y - y_hi) <= COORD_TOLERANCE_FINE for y in ys) == 1,
+        )
 
     return result
 
@@ -1281,7 +1241,9 @@ def _trial_cost(
     costs 1, each push (still colliding after flip) costs 2.  A small
     fractional penalty is added for labels that face inward (toward the
     section's Y center, i.e. into the route-line bundle), weighted by
-    label width so the longest labels dominate the tiebreaker.
+    label width so the longest labels dominate the tiebreaker.  A station
+    within ``COORD_TOLERANCE_FINE`` of the center faces neither way, so
+    float noise in translated coordinates cannot pick its side.
     """
     solo = _edge_solo(stations, section_y_range)
 
@@ -1369,9 +1331,10 @@ def _trial_cost(
         # the section Y center, i.e. into the route-line bundle),
         # weighted by label width so longer labels drive the decision.
         if y_mid is not None and y_lo < y_hi:  # type: ignore[possibly-undefined]
-            if not candidate.above and station.y < y_mid:
+            off_mid = station.y - y_mid
+            if not candidate.above and off_mid < -COORD_TOLERANCE_FINE:
                 cost += label_text_width(station.label) * 0.001
-            elif candidate.above and station.y > y_mid:
+            elif candidate.above and off_mid > COORD_TOLERANCE_FINE:
                 cost += label_text_width(station.label) * 0.001
 
         placements.append(candidate)
@@ -1396,6 +1359,9 @@ class _LabelCtx:
     panel_extents: dict[str, tuple[float, float]]
     interchange_spans: dict[str, tuple[float, float]]
     tb_positive_fan: set[str]
+    # The Stage 6.12 pass that measures each label's route-free reach: it
+    # reads the boxes and grows none of them.
+    route_free: bool = False
 
 
 def _build_label_ctx(
@@ -1593,7 +1559,12 @@ def _place_tb_label(
     station: Station,
     placements: list[LabelPlacement],
 ) -> LabelPlacement:
-    """Place a TB-section label beside the horizontal pill (left, else right)."""
+    """Place a TB-section label beside the horizontal pill.
+
+    It goes on the side Stage 1.1 recorded and reserved room on (away from
+    the request helper that skirts the station), else left, and takes the
+    other side only when that one collides.
+    """
     graph = ctx.graph
     lines = graph.station_lines(station.id)
     # The pill spans the bundle as drawn, which sits to one side of the station
@@ -1614,7 +1585,7 @@ def _place_tb_label(
         drawn = [-half, half]
     pill_left = station.x + min(drawn) - TB_PILL_EDGE_OFFSET
     pill_right = station.x + max(drawn) + TB_PILL_EDGE_OFFSET
-    left = _request_helper_side(graph, station, "x") != -1.0
+    left = beside_label_side(graph, station.id) != -1.0
     candidate = (
         label_beside_pill(station, pill_left, left=True)
         if left
@@ -1628,7 +1599,7 @@ def _place_tb_label(
         )
     if station.section_id:
         tb_sec = graph.sections.get(station.section_id)
-        if tb_sec and tb_sec.bbox_w > 0:
+        if tb_sec and tb_sec.bbox_w > 0 and not ctx.route_free:
             margin = LABEL_BBOX_MARGIN
             lx_min, _, lx_max, _ = _label_bbox(candidate)
             lx_min -= margin
@@ -1684,7 +1655,7 @@ def _place_angled_label(
         )
     if station.section_id:
         sec = graph.sections.get(station.section_id)
-        if sec is not None and sec.bbox_w > 0:
+        if sec is not None and sec.bbox_w > 0 and not ctx.route_free:
             _grow_section_for_box(sec, _label_bbox(candidate))
     return candidate
 
@@ -1804,6 +1775,28 @@ def _clear_obstacle_overlap(
     return candidate
 
 
+def route_free_label_xs(
+    graph: MetroGraph,
+    station_offsets: dict[tuple[str, str], float],
+    icon_obstacles: list[tuple[float, float, float, float]],
+) -> dict[str, tuple[float, str]]:
+    """Each station label's ``(x, text)`` from a label pass that reads no route.
+
+    The pass places every label from the station coordinates, lane offsets and
+    icon obstacles alone, and leaves every section box as it found it.
+    """
+    ctx, sorted_stations = _build_label_ctx(
+        graph, active_metrics().label_offset, station_offsets, icon_obstacles, 0.0
+    )
+    ctx = replace(ctx, route_free=True)
+    placements = _make_obstacle_placements(
+        [*icon_obstacles, *_request_helper_lanes(graph, station_offsets)]
+    )
+    for station in sorted_stations:
+        placements.append(_place_station_label(ctx, station, placements))
+    return {p.station_id: (p.x, p.text) for p in placements if p.obstacle_bbox is None}
+
+
 def _clamp_label_to_section(
     ctx: _LabelCtx,
     station: Station,
@@ -1812,25 +1805,16 @@ def _clamp_label_to_section(
     max_off: float,
     placements: list[LabelPlacement],
 ) -> LabelPlacement:
-    """Keep a label within its section bbox, growing the box where needed."""
-    if not station.section_id:
+    """Keep a label within its section box's vertical extent.
+
+    The box's horizontal extent already covers the label: Stage 6.12 sizes it
+    to each label's route-free reach at the station's decided x.
+    """
+    if not station.section_id or ctx.route_free:
         return candidate
     sec = ctx.graph.sections.get(station.section_id)
     if not (sec and sec.bbox_w > 0):
         return candidate
-
-    text_half_w = label_text_width(candidate.text) / 2
-    margin = LABEL_BBOX_MARGIN
-    # Horizontal: expand section bbox if needed, keeping the label centered
-    # on its station.
-    label_left = candidate.x - text_half_w - margin
-    label_right = candidate.x + text_half_w + margin
-    if label_left < sec.bbox_x:
-        old_right = sec.bbox_x + sec.bbox_w
-        sec.bbox_x = label_left
-        sec.bbox_w = old_right - label_left
-    if label_right > sec.bbox_x + sec.bbox_w:
-        sec.bbox_w = label_right - sec.bbox_x
     return _clamp_label_vertical(
         candidate,
         sec,
@@ -1838,7 +1822,7 @@ def _clamp_label_to_section(
         ctx.label_offset,
         min_off,
         max_off,
-        margin,
+        LABEL_BBOX_MARGIN,
         placements,
     )
 
@@ -1868,7 +1852,8 @@ def place_labels(
     icon_obstacles: list[tuple[float, float, float, float]] | None = None,
     routes: list["RoutedPath"] | None = None,
     label_angle: float = 0.0,
-    lift_wrapped_off_trunks: bool = True,
+    lift_wrapped_labels: bool = True,
+    read_recorded: bool = False,
 ) -> list[LabelPlacement]:
     """Place station labels, alternating above/below stations.
 
@@ -1885,13 +1870,17 @@ def place_labels(
     anchored at the pill and tilted (transit-map style); they hang on one
     side and pack by their narrow rotated footprint.
 
-    ``lift_wrapped_off_trunks`` runs the final render-time passes that pull a
-    wrapped label back to its un-pushed anchor: one when the wrapped block no
-    longer needs the both-sides-collision push-out
-    (:func:`_relax_collision_pushed_labels`), one when the grown block overruns
-    a foreign trunk.  Callers measuring overlaps for the layout (the spacing
-    search probe) pass False so the engine sees the pre-lift geometry and the
-    deliberate neighbour graze never trips the label-overlap guard.
+    ``lift_wrapped_labels`` runs the final render-time pass that pulls a
+    wrapped label back to its un-pushed anchor when the wrapped block does not
+    need the both-sides-collision push-out
+    (:func:`_relax_collision_pushed_labels`).  Callers measuring overlaps for
+    the layout (the spacing search probe) pass False so the engine sees the
+    pre-lift geometry and the deliberate neighbour graze never trips the
+    label-overlap guard.
+
+    ``read_recorded`` puts each label Stage 6.12 recorded at its station's x
+    plus the recorded offset (``graph.label_offsets``), the x its box was sized
+    for; the drawn render passes it.
     """
     if label_offset is None:
         label_offset = active_metrics().label_offset
@@ -1902,8 +1891,12 @@ def place_labels(
     placements: list[LabelPlacement] = _make_obstacle_placements(
         [*(icon_obstacles or []), *_request_helper_lanes(graph, station_offsets)]
     )
+    recorded = graph.label_offsets if read_recorded else {}
     for station in sorted_stations:
-        placements.append(_place_station_label(ctx, station, placements))
+        placement = _place_station_label(ctx, station, placements)
+        if station.id in recorded:
+            placement.x = station.x + recorded[station.id]
+        placements.append(placement)
 
     diamond_siblings = _compute_diamond_branch_siblings(graph)
     if diamond_siblings:
@@ -1918,12 +1911,9 @@ def place_labels(
 
     _wrap_overlapping_labels(ctx, placements)
 
-    if lift_wrapped_off_trunks:
+    if lift_wrapped_labels:
         _relax_collision_pushed_labels(
             placements, graph, station_offsets, ctx.safe_offsets, label_offset
-        )
-        _lift_wrapped_labels_off_foreign_trunks(
-            placements, graph, routes, station_offsets, ctx.safe_offsets, label_offset
         )
 
     if graph.label_angle:

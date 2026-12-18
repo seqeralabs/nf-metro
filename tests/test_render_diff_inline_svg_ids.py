@@ -189,8 +189,8 @@ def test_build_diff_output_isolates_panel_stylesheets(tmp_path):
     assert build_diff(base_dir, pr_dir, output_dir)
 
     page = (output_dir / "index.html").read_text()
-    base_start = page.index('class="side side-base"')
-    pr_start = page.index('class="side side-pr"')
+    base_start = page.index('<figure class="cv-fig" data-v="base"')
+    pr_start = page.index('<figure class="cv-fig" data-v="pr"')
     side_base = page[base_start:pr_start]
     side_pr = page[pr_start:]
 

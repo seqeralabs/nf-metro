@@ -11,6 +11,7 @@ from functools import cached_property
 from types import MappingProxyType
 from typing import Any
 
+from nf_metro.options import LogoSite
 from nf_metro.parser.model import LineSpread, MetroGraph
 from nf_metro.text_metrics import MetricsFace
 
@@ -211,7 +212,7 @@ class RenderPlan:
     legend_h: float
     show_legend: bool
     show_logo: bool
-    logo_in_legend: bool
+    logo_site: LogoSite
     adaptive_logo: bool
     effective_logo: str
     resolved_logo_light: str
@@ -235,6 +236,8 @@ class RenderPlan:
     # One entry per route, in ``routes`` order; empty unless the map is
     # directional.
     directional_chevrons: tuple[tuple[ChevronVertices, ...], ...] = ()
+    # Width a horizontal legend's rows wrap at; None for a vertical legend.
+    legend_wrap: float | None = None
 
     @cached_property
     def route_index(self) -> Mapping[str, int]:
@@ -350,32 +353,6 @@ def thaw_render_value(value: Any) -> Any:
     if isinstance(value, tuple | frozenset):
         return [thaw_render_value(item) for item in value]
     return value
-
-
-def contains_mutable_model_reference(value: Any) -> bool:
-    """Return whether a value contains a mutable parser or layout object."""
-    from nf_metro.layout.routing.common import RoutedPath
-    from nf_metro.parser.model import Edge, Port, Section, Station
-
-    model_types = (MetroGraph, Station, Section, Edge, Port, RoutedPath)
-    if isinstance(value, model_types):
-        return True
-    if isinstance(value, FrozenMap):
-        return any(
-            contains_mutable_model_reference(key)
-            or contains_mutable_model_reference(item)
-            for key, item in value.entries
-        )
-    if isinstance(value, FrozenRecord):
-        return contains_mutable_model_reference(value.values)
-    if isinstance(value, RenderPlan):
-        return any(
-            contains_mutable_model_reference(getattr(value, field.name))
-            for field in fields(value)
-        )
-    if isinstance(value, tuple | frozenset):
-        return any(contains_mutable_model_reference(item) for item in value)
-    return False
 
 
 def route_id(source: str, target: str, line_id: str) -> str:

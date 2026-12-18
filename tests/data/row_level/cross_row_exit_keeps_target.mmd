@@ -1,0 +1,58 @@
+%%metro title: Cross_row_exit
+%%metro style: seqera
+%%metro line: l0 | Count | #e6194b
+%%metro line: l1 | Filter | #3cb44b
+
+graph LR
+    subgraph sec0 [Cluster_Stats 0]
+        s0n0[qc_sort]
+        s0n2[bin_bam]
+        s0n3[sort]
+        s0n2 -->|l0| s0n3
+    end
+    subgraph sec1 [Vcf 1]
+        s1n0[filter_normalize]
+        s1n1[bam]
+        s1n2[report_trim]
+        s1n3[trim_polish_qc]
+        s1n4[STATS]
+        s1n0 -->|l1| s1n1
+        s1n1 -->|l1| s1n2
+        s1n2 -->|l1| s1n3
+        s1n3 -->|l1| s1n4
+    end
+    subgraph sec2 [Filter 2]
+        s2n0[cluster_trim]
+        s2n1[cluster]
+        s2n2[markdup_filter]
+        s2n3[bin_summarise_classify]
+        s2n4[trim_classify_count]
+        s2n0 -->|l0| s2n1
+        s2n1 -->|l0| s2n2
+        s2n2 -->|l0| s2n3
+        s2n3 -->|l0| s2n4
+    end
+    subgraph sec3 [Trim_Quant 3]
+        %%metro entry: left | l0, l1
+        s3n0[index_bin]
+        s3n1[classify_polish_export]
+        s3n2[normalize]
+        s3n3[filter]
+        s3n0 -->|l0,l1| s3n1
+        s3n1 -->|l1| s3n2
+        s3n2 -->|l1| s3n3
+    end
+    subgraph sec4 [Filter_Filter 4]
+        s4n0[polish]
+        s4n1[COUNT]
+        s4n2[fastqc_vcf]
+        s4n3[CLASSIFY_BIN]
+        s4n0 -->|l1| s4n1
+        s4n1 -->|l1| s4n2
+        s4n2 -->|l1| s4n3
+    end
+    s0n3 -->|l0| s2n0
+    s2n4 -->|l0,l1| s3n0
+    s0n0 -->|l1| s1n0
+    s1n4 -->|l1| s2n4
+    s3n3 -->|l1| s4n0
