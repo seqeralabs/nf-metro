@@ -3860,43 +3860,6 @@ def _fork_feed_lane_sign(
     return _section_lane_frame(graph, section, positive_fan).secondary_sign
 
 
-def _fork_departure(
-    fork_id: str,
-    edge: ResolvedEdge,
-    points: tuple[tuple[float, float], ...],
-    incident: Sequence[
-        tuple[ResolvedEdge, tuple[float, float], tuple[tuple[float, float], ...]]
-    ],
-) -> tuple[float, float]:
-    """Where the route of *edge* meets fork *fork_id*, past any lead-in.
-
-    A branch leaving a junction can open with a lead-in seated back along the
-    run feeding it, drawn over that run rather than away from it; the branch
-    leaves the fork where its route parts from the feed.  A feed meets the fork
-    at its last point.
-    """
-    if edge.source != fork_id:
-        return points[-1]
-    feeds = [
-        other for other_edge, _point, other in incident if other_edge.target == fork_id
-    ]
-
-    def on_feed(point: tuple[float, float]) -> bool:
-        return any(
-            point_to_polyline_distance(point, feed) <= COORD_TOLERANCE_FINE
-            for feed in feeds
-        )
-
-    departure = points[0]
-    if not on_feed(departure):
-        return departure
-    for point in points[1:]:
-        if not on_feed(point):
-            break
-        departure = point
-    return departure
-
-
 def _validate_fan_runtime_frame(
     graph: MetroGraph,
     plan: FanPlan,
@@ -4014,10 +3977,10 @@ def _validate_fan_runtime_frame(
         None,
     )
     fork_endpoints = tuple(
-        (line_id, _fork_departure(plan.fork_station_id, edge, points, incident))
+        (line_id, point)
         for (station_id, line_id), incident in endpoints.items()
         if station_id == plan.fork_station_id
-        for edge, _point, points in incident
+        for _edge, point, _points in incident
     )
     if carrier is None:
         for line_id, point in fork_endpoints:

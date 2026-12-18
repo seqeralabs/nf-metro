@@ -18,7 +18,6 @@ import pytest
 
 from nf_metro.api import render_string
 from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.fan_plans import _fork_departure
 from nf_metro.layout.geometry import section_lane_sign
 from nf_metro.layout.phases.junctions import _resolve_source_xy
 from nf_metro.layout.route_topology import divergence_junction_sources
@@ -33,7 +32,6 @@ from nf_metro.layout.routing.normalize import _h_segment_crosses_other_section
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
-from nf_metro.parser.route_topology import ResolvedEdge
 
 TOPOLOGIES = Path("examples/topologies")
 FIXTURES = (
@@ -354,21 +352,3 @@ def test_trailing_top_exit_junction_is_predicted_on_its_column() -> None:
     predicted = _resolve_source_xy(graph, junction.id, set(graph.junctions))
     assert predicted is not None
     assert abs(predicted[0] - junction.x) <= TOLERANCE
-
-
-def test_fork_departure_reads_past_a_lead_in_over_the_feed() -> None:
-    """A branch whose route opens with a lead-in drawn back over its feed leaves
-    the fork where it parts from that feed, not at the lead-in's start."""
-    fork = "j"
-    feed = ResolvedEdge("p", fork, "l")
-    branch = ResolvedEdge(fork, "t", "l")
-    feed_points = ((375.0, 256.0), (359.0, 256.0))
-    branch_points = ((369.0, 256.0), (359.0, 256.0), (359.0, 368.0))
-    incident = [
-        (feed, feed_points[-1], feed_points),
-        (branch, branch_points[0], branch_points),
-    ]
-    assert _fork_departure(fork, branch, branch_points, incident) == (359.0, 256.0)
-    assert _fork_departure(fork, feed, feed_points, incident) == (359.0, 256.0)
-    straight = ((359.0, 256.0), (480.0, 256.0))
-    assert _fork_departure(fork, branch, straight, incident) == (359.0, 256.0)
