@@ -92,6 +92,11 @@ _HELPER_NAMES = sorted({name for _, names in COMPENSATION_PASSES for name in nam
 # ``analysis`` box top clears that row while its ``report`` row-mate's top,
 # hugged by Stage 6.15a, sits lower; replaying 4.7's row flush pulls the
 # ``report`` top, and its content with it, back up to ``analysis``'s.
+#
+# ``topologies/same_destination_vertical_convergence``'s "4.7" entry: the label
+# room Stage 6.12 records for ``s5`` reaches above row-mate ``s2``'s content
+# and Stage 6.15a fits ``s5``'s top to it, so replaying the row-top flush lifts
+# ``s2`` to that top.
 _KNOWN_END_OF_LAYOUT_GAPS: dict[str, frozenset[str]] = {
     "examples/differentialabundance": frozenset({"4.7"}),
     "examples/differentialabundance_default": frozenset({"4.7"}),

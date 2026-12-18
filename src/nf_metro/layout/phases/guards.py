@@ -6331,8 +6331,8 @@ def assert_render_layout_invariants(
 def assert_render_header_clearance(graph: MetroGraph, *, strict: bool = False) -> None:
     """Guard the final render geometry against a section-header collision.
 
-    Runs on the final render geometry, after envelope settlement and the group
-    band reservation have set every box edge.
+    Runs on the final render geometry, after envelope settlement has set every
+    box edge; a group band's room is reserved in its box at layout.
 
     Warns by default; raises :class:`LayoutInvariantError` under *strict*,
     matching the sibling chokepoints.

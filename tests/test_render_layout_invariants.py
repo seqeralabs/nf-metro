@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from nf_metro.layout import window_plan
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.phases._common import routes_through_own_section_interior
 from nf_metro.layout.phases.guards import (
@@ -30,6 +31,7 @@ from nf_metro.layout.phases.guards import (
     assert_render_layout_invariants,
     render_layout_invariant_specs,
 )
+from nf_metro.layout.phases.ports import carry_ports_with_section_edges
 from nf_metro.layout.routing import (
     compute_station_offsets,
     route_edges,
@@ -766,23 +768,43 @@ def test_tb_exit_port_stays_on_bbox_boundary(name: str) -> None:
     )
 
 
-# Maps whose label room grows a section box outward past the edge one of its
-# ports is anchored to.  The Tier-A guards read the settled boxes and the
-# settled routes, so the port travels with the edge that moved and the runs
-# landing on it are re-observed against it.
+# Maps whose label room grows a section box at layout past the edge one of its
+# ports is anchored to.  The port is carried with the edge before any route is
+# drawn to it, and the Tier-A guards read the settled boxes and routes.
 LABEL_GROWN_PORT_EDGE_FIXTURES = [
-    "rnaseq_sections.mmd",
     "variant_calling.mmd",
-    "topologies/bypass_fan_in_outer_slot.mmd",
+    "rail_section.mmd",
+    "showcase/seqinspector.mmd",
     "topologies/fold_stacked_branch.mmd",
-    "topologies/tb_left_exit_step.mmd",
-    "topologies/top_entry_left_neighbour.mmd",
+    "topologies/opposing_bypass_corridor.mmd",
+    "topologies/same_destination_short_overlap.mmd",
 ]
 
 PORT_ANCHOR_GUARDS = (
     "_guard_ports_on_boundaries",
     "_guard_inter_section_route_clears_own_section_interior",
 )
+
+
+@pytest.mark.parametrize("name", LABEL_GROWN_PORT_EDGE_FIXTURES)
+def test_label_grown_fixture_carries_a_port_at_layout(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each fixture's label room moves a port-anchored box edge at layout."""
+    carried: list[str] = []
+
+    def recording_carry(
+        graph: MetroGraph, before: dict[str, tuple[float, float, float, float]]
+    ) -> tuple[str, ...]:
+        moved = carry_ports_with_section_edges(graph, before)
+        carried.extend(moved)
+        return moved
+
+    monkeypatch.setattr(window_plan, "carry_ports_with_section_edges", recording_carry)
+    graph = parse_metro_mermaid((EXAMPLES / name).read_text())
+    graph.source_dir = str((EXAMPLES / name).parent)
+    compute_layout(graph)
+    assert carried, f"{name}: no label-grown box edge carries a port"
 
 
 @pytest.mark.parametrize("name", LABEL_GROWN_PORT_EDGE_FIXTURES)

@@ -495,7 +495,7 @@ on (`_reserve_loop_entry_runway`).
 `record_beside_label_sides` fixes the side along X of every labelled station's
 beside-pill label (`beside_label_sides` on the same state; a later Stage 1.1 of
 the section replaces its entries): opposite the helper that skirts the
-station, else the high-x side, taking the other side where that one meets a
+station, else the low-x side, taking the other side where that one meets a
 terminus icon at its drawn size, a helper lane's box or an earlier label.  Its
 room is a function of the side, the text, the section's whole-graph line count
 and the metrics (`beside_label_room`), sized for the widest bundle the station
@@ -504,8 +504,9 @@ whose lines run through the label's height (`_column_runs`: a column's
 in-section neighbours, and its port runs taken to the flow's start or end
 edge) or else the box edge; a column in the way moves out, with everything
 beyond it, by the shortfall, and a box edge moves out by the shortfall.  The
-Stage 6.6 off-track fit and the Stage 6.12 close read the same room, and the
-render label pass (`_place_tb_label`) draws the label on its recorded side.
+Stage 6.6 off-track fit reads the same room, the Stage 6.12 close reads the
+label's recorded box (`label_extents`), and the render label pass
+(`_place_tb_label`) draws the label on its recorded side.
 
 **Materialisation.**  `seat_margin_helpers` runs once per pass at the close
 of Stage 6.12, after the last stage that moves a station within its row and
@@ -1445,8 +1446,9 @@ in pipeline order.
   and each box's x edges grow to its labels' reach, the edge ports riding
   them.  At the close the label pass reads the decided record and records each
   label's box relative to its station (`graph.label_extents`); at Stage 6.12b
-  every box grows to contain them with `LABEL_BBOX_MARGIN`, its edge ports
-  riding the grown edge, and a vertical-flow box that a label overflows along
+  every box grows along x to contain them with `LABEL_BBOX_MARGIN`, its edge ports
+  riding the grown edge (Stages 6.13 and 6.15a hold them along y), and a
+  vertical-flow box that a label overflows along
   x raises `PhaseInvariantError` (Stage 1.1 reserved that room).  Rail-mode
   layouts record no windows and take the label offsets and box extents alone.  Under `validate` a rebuilt record
   that differs from the decided one raises `PhaseInvariantError`: a window
@@ -2355,9 +2357,9 @@ They are design evidence, not part of this specification.
   consumed, with its translations, that may publish clearance requirements.
   The replay reads exactly that pass's inputs (station coordinates, section
   boxes, bypass-label obstacles, station offsets and the reserved bands it
-  seated corridors in), not the boxes the label pass after it grows: that
-  pass seated its corridors against the inputs it read, and a box the ledger
-  never saw can leave a corridor with no band that fits. The bands are the ones a
+  seated corridors in): that pass seated its corridors against those inputs,
+  and routing against any others can leave a corridor with no band that
+  fits. The bands are the ones a
   settlement re-route measured from the ledger it consumed, and none where
   settlement moved nothing and nothing was re-routed; the replay without the
   grant reads the same ones. It is the only pass that runs the corridor-cohort
@@ -2645,7 +2647,7 @@ a convention.
 
 Every label's room is reserved before routing: Stage 1.1 sizes a vertical box
 for its side labels, Stage 6.12 records every label's box relative to its
-station and grows a box to it, carrying each port on a moved edge with that
+station and grows a box along x to it, carrying each port on a moved edge with that
 edge (`carry_ports_with_section_edges`, `phases/ports.py`), and Stages 6.13 and
 6.15a count the recorded labels as content. A rail panel is sized for its
 tilted labels by its lay. A below group caption band takes its room the same

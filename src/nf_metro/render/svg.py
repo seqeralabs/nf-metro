@@ -2462,9 +2462,8 @@ def _settle_render_geometry(
     # ledger and may publish a clearance requirement, and only a ledger settled
     # to its minimum widths compiles without a spurious aperture shortfall; this
     # observation is that pass.  It replays the inputs the routing pass it
-    # follows read, not the section boxes the label pass after that one grows:
-    # that pass seated its corridors against the boxes it read, and routing
-    # against grown ones can leave a corridor with no band that fits.  The
+    # follows read: that pass seated its corridors against them, and routing
+    # against any others can leave a corridor with no band that fits.  The
     # reserved bands are among those inputs, so the observation and its
     # ungranted replay seat corridors in exactly the bands the drawn pass did,
     # none where no settlement re-route consumed the ledger; bands the drawn
