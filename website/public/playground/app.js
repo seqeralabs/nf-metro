@@ -3468,11 +3468,24 @@ function replaySourceChange(change, side) {
   // Skipped unless the source is still what the entry recorded.
   const expected = change[side === "before" ? "after" : "before"];
   if (editor.getValue() === expected) {
-    const last = editor.lastLine();
+    // Replace only the span that differs, so the cursor and scroll position
+    // outside it are left alone.
+    const from = editor.getValue();
+    const to = change[side];
+    let head = 0;
+    while (head < from.length && head < to.length && from[head] === to[head])
+      head++;
+    let tail = 0;
+    while (
+      tail < from.length - head &&
+      tail < to.length - head &&
+      from[from.length - 1 - tail] === to[to.length - 1 - tail]
+    )
+      tail++;
     editor.replaceRange(
-      change[side],
-      { line: 0, ch: 0 },
-      { line: last, ch: editor.getLine(last).length },
+      to.slice(head, to.length - tail),
+      editor.posFromIndex(head),
+      editor.posFromIndex(from.length - tail),
       foldingOrigin("source-replay"),
     );
   } else toast("The source changed since, so this step was skipped.");
