@@ -1569,9 +1569,7 @@ const EDGE_RE = new RegExp(
     ID_PART +
     ")",
 );
-const DECL_RE = new RegExp("^\\s*(" + ID_PART + ")\\s*" + SHAPE + "?\\s*$");
 const BARE_DECL_RE = new RegExp("^\\s*(" + ID_PART + ")\\s*$");
-const HAS_ARROW = /--+>|--+|==+>|-\.->/;
 
 function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1677,47 +1675,41 @@ function standaloneDeclId(line) {
   return line.match(BARE_DECL_RE)?.[1] ?? null;
 }
 
-const ARROW_IN_SHAPE = new RegExp(EDGE_TOKEN.source);
-const EDGE_ENDPOINT_RE = new RegExp(
-  "^\\s*[A-Za-z_][A-Za-z0-9_]*\\s*(?:" + SHAPE.replace(/\*/g, "+") + ")?\\s*$",
+// Mirrors the parser's `edge: NAME SHAPE? ARROW EDGELABEL? NAME SHAPE?`: a
+// shape's text may hold its own closing bracket but never an arrow. Chains,
+// `-.->`, trailing text and invalid ids are dropped by the parser, so they
+// match nothing here and declare nothing.
+const EDGE_ID = "[A-Za-z_][A-Za-z0-9_]*";
+const EDGE_SHAPE_INNER = "(?:(?!-->|---|==>).)+";
+const EDGE_SHAPE = `(?:\\(\\[${EDGE_SHAPE_INNER}\\]\\)|\\[\\[${EDGE_SHAPE_INNER}\\]\\]|\\(\\(${EDGE_SHAPE_INNER}\\)\\)|\\[${EDGE_SHAPE_INNER}\\]|\\(${EDGE_SHAPE_INNER}\\)|\\{${EDGE_SHAPE_INNER}\\})`;
+const EDGE_LINE_RE = new RegExp(
+  `^\\s*(${EDGE_ID})\\s*(${EDGE_SHAPE})?\\s*(?:-->|---|==>)\\s*(?:\\|[^|\\n]*\\|)?\\s*(${EDGE_ID})\\s*(${EDGE_SHAPE})?\\s*$`,
 );
 
-// The two endpoints of an edge line the parser accepts: exactly one arrow
-// outside any label, each side a bare id with an optional non-empty shape
-// that holds no arrow. Anything else (chains, `-.->`, trailing text, invalid
-// ids) is dropped by the parser and declares nothing.
-function edgeSegments(line) {
-  const masked = line.replace(
-    /\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|\n]*\|/g,
-    (m) => "x".repeat(m.length),
-  );
-  const arrows = [...masked.matchAll(new RegExp(EDGE_TOKEN.source, "g"))];
-  if (arrows.length !== 1) return [];
-  const [arrow] = arrows;
-  const parts = [
-    line.slice(0, arrow.index),
-    line.slice(arrow.index + arrow[0].length).replace(/^\s*\|[^|\n]*\|/, ""),
-  ];
-  const whole = parts.every(
-    (p) => EDGE_ENDPOINT_RE.test(p) && !ARROW_IN_SHAPE.test(p),
-  );
-  return whole ? parts : [];
+// The `id[label]` text of each shaped endpoint of an edge line the parser
+// accepts.
+function edgeEndpoints(line) {
+  const m = line.match(EDGE_LINE_RE);
+  if (!m) return [];
+  return [
+    [m[1], m[2]],
+    [m[3], m[4]],
+  ]
+    .filter(([, shape]) => shape)
+    .map(([id, shape]) => ({ id, text: id + shape }));
 }
 
 // Every declaration of station `id`, in source order: a line of its own, or
 // an edge line that labels it. The parser takes the last as the label, a
 // bare one resetting it to the id. Comments declare nothing.
 function stationDecls(id) {
-  const inline = new RegExp("^\\s*" + escapeRe(id) + "\\s*" + SHAPE);
   const found = [];
   docLines().forEach((line, n) => {
     if (/^\s*%%/.test(line)) return;
     if (standaloneDeclId(line) === id) found.push({ n, inline: false });
     else {
-      const part = edgeSegments(line)
-        .map((p) => p.replace(/^\s*\|[^|]*\|/, ""))
-        .find((p) => inline.test(p));
-      if (part) found.push({ n, inline: true, part });
+      const end = edgeEndpoints(line).find((e) => e.id === id);
+      if (end) found.push({ n, inline: true, part: end.text });
     }
   });
   return found;
@@ -3441,7 +3433,7 @@ function setFreeEdits(edits, { record = true } = {}) {
 }
 
 // Moves one entry from `from` to `to`: a snapshot restores the changeset, a
-// text entry replays its line (`side` is "before" or "after").
+// text or source entry replays its edit (`side` is "before" or "after").
 function stepFreeEdit(from, to, side) {
   if (pendingGestures.length || !from.length) return false;
   const entry = from.pop();

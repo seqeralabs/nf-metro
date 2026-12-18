@@ -3042,7 +3042,7 @@ test("lines the parser drops declare nothing; the palette shows an inline label"
     (m) => window.__nfMetro.setValue(m),
     FREE_MAP.replace(
       "    n1 -->|a,b| n2\n",
-      "    n1 -->|a,b| n2\n    n1 -->|a| n3[Dropped] -->|a| n2\n    n1-1 -->|a| n2[Dropped]\n    n1 -.->|a| n2[Dropped]\n",
+      "    n1 -->|a,b| n2\n    n1 -->|a| n3[Dropped] -->|a| n2\n    n1-1 -->|a| n2[Dropped]\n    n1 -->|a| n5[T [x]]\n    n1 -.->|a| n2[Dropped]\n",
     ).replace("    n4[N4]\n", "    n4[N4]\n    n3 -->|a| n4[Late]\n"),
   );
   await renderIdle();
@@ -3050,6 +3050,10 @@ test("lines the parser drops declare nothing; the palette shows an inline label"
   await page.keyboard.press("Control+k");
   await page.locator("#command-search").fill("Late");
   await expect(page.locator(".command-item")).toContainText(["Late (n4)"]);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await page.locator("#command-search").fill("T [x]");
+  await expect(page.locator(".command-item")).toContainText(["T [x] (n5)"]);
   await page.keyboard.press("Escape");
   await page
     .locator('#preview text.nf-metro-station-label[data-station-id="n3"]')
