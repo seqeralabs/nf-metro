@@ -1090,7 +1090,9 @@ in pipeline order.
   junction stands `JUNCTION_MARGIN` out from its exit port along the way the
   line leaves it: on the port's X, below a BOTTOM exit and above a TOP one; on
   the port's Y, beyond a LEFT/RIGHT exit. `_resolve_source_xy` predicts the
-  same position through the shared `_divergence_junction_xy`. Merge junctions
+  same position through the shared `_divergence_junction_xy`, except for a
+  horizontal-flow section's perpendicular TOP exit, which it reads on the
+  port's row. Merge junctions
   sit at
   `max(pred.x) + JUNCTION_MARGIN, entry_port.y`. A fan-out junction on a
   LEFT/RIGHT exit stands `EDGE_TO_BUNDLE_CLEARANCE` from the wall instead

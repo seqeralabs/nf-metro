@@ -7,6 +7,7 @@ from nf_metro.layout.constants import (
     JUNCTION_MARGIN,
 )
 from nf_metro.layout.geometry import sections_share_a_column
+from nf_metro.layout.routing.common import is_trailing_exit
 from nf_metro.parser.model import LineSpread, MetroGraph, PortSide, Station
 from nf_metro.parser.route_topology import build_route_topology_query
 
@@ -82,7 +83,7 @@ def _divergence_junction_xy(
     leaves it, so the feeder reaches it as one straight run on the port's own
     column (TOP/BOTTOM) or row (LEFT/RIGHT).  :func:`_junction_positions` writes
     this position and :func:`_resolve_source_xy` predicts it before junctions
-    are placed, so both read it here.
+    are placed (a perpendicular TOP exit aside), so both read it here.
     """
     side = graph.ports[exit_port_id].side
     margin = JUNCTION_MARGIN
@@ -339,6 +340,13 @@ def _resolve_source_xy(
         exit_port_obj = graph.ports.get(e.source)
         if not exit_port_obj:
             return exit_st.x, exit_st.y
+        if exit_port_obj.side is PortSide.TOP:
+            # A side entry levelled with this fork holds the exit port's own
+            # row: levelling it with the fork above would lift it off its box.
+            # A vertical-flow section's trailing TOP exit keeps its fork's
+            # column, which a TOP/BOTTOM entry beyond it aligns to.
+            trailing = is_trailing_exit(graph, exit_port_obj)
+            return exit_st.x + (0.0 if trailing else JUNCTION_MARGIN), exit_st.y
         return _divergence_junction_xy(
             graph, edge_source, e.source, exit_st.x, exit_st.y
         )
