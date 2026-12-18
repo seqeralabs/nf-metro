@@ -95,6 +95,7 @@ def stack_detour_side(
     in *section*'s column: the side its lanes fan to (the lane sign of
     ``_section_lane_frame``, positive-fan aware), as a row hop's U-bypass
     passes on its lane-fan side."""
+    # Not at module level: routing.common and routing.context import this module.
     from nf_metro.layout.routing.context import _section_lane_frame
 
     return int(_section_lane_frame(graph, section, positive_fan).secondary_sign)
