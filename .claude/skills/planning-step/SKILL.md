@@ -108,8 +108,8 @@ The writer brief carries these rules on top of fix-issue's:
   excuses, such as a recorded crossing. The drawn check stays as a backstop.
 - **Count the rule kernel's trigger.** If the step writes a decision as
   candidates filtered by hard rules and then ranked in order, say so in the
-  PR body and check #2094's deferred rule-kernel note: its trigger is the
-  third such step.
+  PR body and add one to the count in #2094 Q3 (the deferred rule kernel)
+  at tie-off: its trigger is the third such step.
 - **Remove the allowlist rows** the PR deletes and lower the ceiling in
   `tests/test_layout_iteration_guard.py` in the same PR. Remove the strict
   xfail of any witness the step fixes.

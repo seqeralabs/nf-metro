@@ -3835,9 +3835,9 @@ def seal_lane_plan(graph: MetroGraph, decided: LanePlan | None) -> None:
 
 
 def seam_order_breaches(graph: MetroGraph, plan: LanePlan) -> list[str]:
-    """Each seam where *plan* changes the order of lines an exit hands an
-    entry, through junctions, other than by a recorded crossing at the
-    entry."""
+    """Each seam where *plan* breaks drawing rule 5: it changes the order of
+    lines an exit hands an entry, through junctions, other than by a
+    recorded crossing at the entry."""
     orders = plan.port_orders.orders
     exchanged = _recorded_exchanges(plan)
     breaches = []
