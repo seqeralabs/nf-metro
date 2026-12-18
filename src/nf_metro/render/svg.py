@@ -4192,6 +4192,14 @@ def _render_first_class_sections(
         if theme.uppercase_section_labels:
             label_lines = tuple(line.upper() for line in label_lines)
         section_label_style = text_style(theme.section_label_font_size, "bold")
+        # A wrapped title's first <tspan> carries its own dy, which replaces
+        # the <text>'s in browsers and resvg, so the centring shift has to
+        # ride on that first line instead.
+        vcentre: dict[str, object] = (
+            {"line_offset": TEXT_VCENTER_EM}
+            if len(label_lines) > 1
+            else {"dy": TEXT_VCENTER_DY}
+        )
         d.append(
             draw.Text(
                 "\n".join(label_lines),
@@ -4201,13 +4209,13 @@ def _render_first_class_sections(
                 fill=theme.section_label_color,
                 font_family=theme.label_font_family,
                 font_weight=theme.section_label_font_weight,
-                dy=TEXT_VCENTER_DY,
                 line_height=(
                     DEFAULT_TEXT_METRICS.line_height(
                         section_label_style, TextRole.SECTION_HEADER
                     )
                     / theme.section_label_font_size
                 ),
+                **vcentre,
                 **label_kwargs,
             )
         )
