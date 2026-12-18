@@ -9,6 +9,7 @@ from typing import Any, NamedTuple
 
 import drawsvg as draw
 
+from nf_metro._inter_metrics import INTER_REGULAR_METRICS, INTER_UNITS_PER_EM
 from nf_metro.parser.model import TEXT_MAX_COORD, CanvasText, TextAlign
 from nf_metro.render.ns import ns
 from nf_metro.render.palette import color_pair, pinned_color_pair
@@ -21,7 +22,7 @@ from nf_metro.text_metrics import (
 )
 
 # Inter's cap height, in em: the baseline sits this far below the glyph tops.
-_BASELINE_SHIFT = 0.73
+_BASELINE_SHIFT = INTER_REGULAR_METRICS[ord("H")][4] / INTER_UNITS_PER_EM
 _ANCHORS: dict[TextAlign, tuple[str, float]] = {
     "left": ("start", 0.0),
     "center": ("middle", 0.5),

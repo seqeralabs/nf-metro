@@ -2931,3 +2931,45 @@ test("pressing another text box closes the open editor; empty text removes a box
   await expect.poll(getValue).not.toContain("t2 |");
   expect(await getValue()).toContain("t1 |");
 });
+
+test("clearing a text box's text is one undo step, from the map or the panel", async () => {
+  const glyphOf = async () =>
+    page.locator('#preview [data-text-id="t1"] text').first().boundingBox();
+  for (const mode of ["select", "free-edit"]) {
+    await loadTextMap(mode);
+    const g = await glyphOf();
+    await page.mouse.dblclick(g.x + g.width / 2, g.y + g.height / 2);
+    await page.locator(".nfm-inline-text").fill("");
+    await page.keyboard.press("Escape");
+    await expect.poll(getValue).not.toContain("t1 |");
+    await page.keyboard.press("ControlOrMeta+z");
+    await renderIdle();
+    expect(await getValue()).toContain("| Hello text");
+  }
+
+  await loadTextMap("select");
+  const g = await glyphOf();
+  await page.mouse.click(g.x + g.width / 2, g.y + g.height / 2);
+  await page.locator(".prop-text").fill("");
+  await page.locator(".prop-text").blur();
+  await expect.poll(getValue).not.toContain("t1 |");
+});
+
+test("text size is capped, a rejected option is not carried, a blank position is ignored", async () => {
+  await loadTextMap("select", TEXT_MAP.replace("size=18", "size=600"));
+  const g = await page
+    .locator('#preview [data-text-id="t1"] text')
+    .first()
+    .boundingBox();
+  await page.mouse.click(g.x + g.width / 2, g.y + g.height / 2);
+  const size = page.locator("#prop-body input[type=number]").first();
+  await size.fill("900");
+  await size.blur();
+  await expect.poll(getValue).toContain("size=500");
+  expect(await getValue()).not.toContain("size=600");
+
+  const x = page.locator("#prop-body .prop-grid-dense input").first();
+  await x.fill("");
+  await x.blur();
+  expect(await getValue()).toContain("20,20,140");
+});

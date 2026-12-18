@@ -12,7 +12,7 @@ import difflib
 import re
 import warnings
 from collections.abc import Callable, Collection, Iterator
-from typing import Literal
+from typing import Literal, cast
 
 from nf_metro.options import (
     INVALID,
@@ -51,6 +51,7 @@ from nf_metro.parser.model import (
     MetroLine,
     PortSide,
     StationGroup,
+    TextAlign,
 )
 
 
@@ -681,7 +682,7 @@ def _parse_text_directive(value: str, graph: MetroGraph) -> None:
         elif key == "size" and (size := _positive(raw, TEXT_MAX_SIZE)) is not None:
             box.font_size = size
         elif key == "align" and raw.lower() in TEXT_ALIGNS:
-            box.align = next(a for a in TEXT_ALIGNS if a == raw.lower())
+            box.align = cast(TextAlign, raw.lower())
         elif key == "color" and raw:
             pair = _parse_line_color(text_id, raw, key="text")
             if pair is not None:
