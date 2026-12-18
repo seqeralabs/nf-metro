@@ -5570,6 +5570,10 @@ def _perp_entry_junction_straight_drop(
     travels instead would run this line past the boundary it is crossing, on a
     column none of its siblings stand in.
 
+    A junction fed along a row holds each line's lane on Y, so the drop turns
+    down from that lane; one fed through a vertical-flow section's trailing
+    exit holds it on X, so the drop leaves the fork's own Y.
+
     Returns ``None`` when this shortcut doesn't apply, so the caller
     continues with the ordinary lead-in.
     """
@@ -5582,10 +5586,14 @@ def _perp_entry_junction_straight_drop(
         ctx, edge, resolve_section(ctx.graph, tgt), tx, edge.line_id
     )
     column = tx if crossing_x is None else crossing_x
+    fed_down_the_column = is_trailing_exit(
+        ctx.graph, ctx.graph.ports.get(ctx.divergence_exit_ports.get(src.id, ""))
+    )
+    launch_y = sy if fed_down_the_column else sy + src_off
     drop = route_along(
         edge,
         [(edge, edge.line_id, 0.0)],
-        [(column, sy + src_off), (column, ty)],
+        [(column, launch_y), (column, ty)],
         base_radius=ctx.curve_radius,
         normalize_exempt=True,
     )
