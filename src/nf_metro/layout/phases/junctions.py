@@ -8,7 +8,7 @@ from nf_metro.layout.constants import (
 )
 from nf_metro.layout.geometry import sections_share_a_column
 from nf_metro.layout.routing.common import is_trailing_exit
-from nf_metro.parser.model import LineSpread, MetroGraph, PortSide, Station
+from nf_metro.parser.model import LineSpread, MetroGraph, Port, PortSide, Station
 from nf_metro.parser.route_topology import build_route_topology_query
 
 
@@ -81,9 +81,7 @@ def _divergence_junction_xy(
 
     The junction sits a margin out from the port along the direction the line
     leaves it, so the feeder reaches it as one straight run on the port's own
-    column (TOP/BOTTOM) or row (LEFT/RIGHT).  :func:`_junction_positions` writes
-    this position and :func:`_resolve_source_xy` predicts it before junctions
-    are placed (a perpendicular TOP exit aside), so both read it here.
+    column (TOP/BOTTOM) or row (LEFT/RIGHT).
     """
     side = graph.ports[exit_port_id].side
     margin = JUNCTION_MARGIN
@@ -236,10 +234,9 @@ def _junction_positions(graph: MetroGraph) -> dict[str, tuple[float, float]]:
                 entry_port_xs.append(successor.x)
 
         if exit_port_x is not None and exit_port_y is not None and entry_port_xs:
-            exit_port_obj = graph.ports.get(exit_port_id) if exit_port_id else None
-            if exit_port_obj is not None:
+            if exit_port_id is not None and exit_port_id in graph.ports:
                 positions[jid] = _divergence_junction_xy(
-                    graph, jid, exit_port_obj.id, exit_port_x, exit_port_y
+                    graph, jid, exit_port_id, exit_port_x, exit_port_y
                 )
             else:
                 nearest_entry_x = min(entry_port_xs, key=lambda x: abs(x - exit_port_x))
@@ -301,6 +298,22 @@ def _resolve_source_section_id(
     return src_section_id
 
 
+def _top_exit_alignment_xy(
+    graph: MetroGraph, exit_port: Port, exit_station: Station
+) -> tuple[float, float]:
+    """The point an entry aligns to when fed through a junction off a TOP exit.
+
+    Not the junction's own position (:func:`_divergence_junction_xy`, a margin
+    above the port): a side entry levelled with the fork holds the exit port's
+    row, since levelling it with the junction would lift it off its box.  A
+    vertical-flow section's trailing TOP exit keeps the port's column, which a
+    TOP/BOTTOM entry beyond it aligns to; any other TOP exit reads
+    ``JUNCTION_MARGIN`` to the port's right.
+    """
+    trailing = is_trailing_exit(graph, exit_port)
+    return exit_station.x + (0.0 if trailing else JUNCTION_MARGIN), exit_station.y
+
+
 def _resolve_source_xy(
     graph: MetroGraph,
     edge_source: str,
@@ -310,9 +323,9 @@ def _resolve_source_xy(
     """Return effective (x, y) for an edge source.
 
     For port stations, returns coordinates directly.  For junctions,
-    derives coordinates from the feeding exit port, mirroring
-    ``_position_junctions`` logic so that entry-port alignment does
-    not depend on junctions being pre-positioned.  Recurses through
+    derives coordinates from the feeding exit port before junctions are
+    positioned: the junction's own position (:func:`_divergence_junction_xy`),
+    or for a TOP exit :func:`_top_exit_alignment_xy`.  Recurses through
     chained junctions (junction-to-junction edges) to find the
     underlying exit port.
     """
@@ -341,12 +354,7 @@ def _resolve_source_xy(
         if not exit_port_obj:
             return exit_st.x, exit_st.y
         if exit_port_obj.side is PortSide.TOP:
-            # A side entry levelled with this fork holds the exit port's own
-            # row: levelling it with the fork above would lift it off its box.
-            # A vertical-flow section's trailing TOP exit keeps its fork's
-            # column, which a TOP/BOTTOM entry beyond it aligns to.
-            trailing = is_trailing_exit(graph, exit_port_obj)
-            return exit_st.x + (0.0 if trailing else JUNCTION_MARGIN), exit_st.y
+            return _top_exit_alignment_xy(graph, exit_port_obj, exit_st)
         return _divergence_junction_xy(
             graph, edge_source, e.source, exit_st.x, exit_st.y
         )

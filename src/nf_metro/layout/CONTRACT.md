@@ -1089,11 +1089,10 @@ in pipeline order.
 - **Postcondition**: Every junction has finite `(x, y)`. A fan-out
   junction stands `JUNCTION_MARGIN` out from its exit port along the way the
   line leaves it: on the port's X, below a BOTTOM exit and above a TOP one; on
-  the port's Y, beyond a LEFT/RIGHT exit. `_resolve_source_xy` predicts the
-  same position through the shared `_divergence_junction_xy`, except for a
-  horizontal-flow section's perpendicular TOP exit, which it reads on the
-  port's row. Merge junctions
-  sit at
+  the port's Y, beyond a LEFT/RIGHT exit (`_divergence_junction_xy`).
+  `_resolve_source_xy` reads that position before junctions are placed, except
+  off a TOP exit, where entry alignment reads the port's own row instead
+  (`_top_exit_alignment_xy`). Merge junctions sit at
   `max(pred.x) + JUNCTION_MARGIN, entry_port.y`. A fan-out junction on a
   LEFT/RIGHT exit stands `EDGE_TO_BUNDLE_CLEARANCE` from the wall instead
   wherever a branch descends the junction's own X - the column is then a
