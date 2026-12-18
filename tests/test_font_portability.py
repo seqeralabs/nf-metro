@@ -5,6 +5,8 @@ Invariants:
   Inter data and replaces font-family references with "Inter".
 - font_portability="paths" replaces every <text> element with <path> elements
   and leaves no <text> elements in the output.
+- paths mode draws glyph ink on the rows resvg draws the plain <text> on, for
+  every dominant-baseline the renderer emits.
 """
 
 import re
@@ -161,74 +163,95 @@ def test_portable_render_uses_inter_metrics_during_layout() -> None:
     assert embedded_width == pytest.approx(107.46630859375)
 
 
-def test_text_to_paths_applies_dominant_baseline() -> None:
-    """dominant-baseline shifts glyph baselines instead of dropping the attribute."""
-    from fontTools.ttLib import TTFont  # type: ignore[import]
+# ── paths: dominant-baseline ─────────────────────────────────────────────────
+#
+# The oracle is resvg drawing the plain <text> with the same bundled Inter
+# faces: paths mode must put the glyph ink on the rows the rasteriser puts it.
 
-    from nf_metro.render.font_embed import _FONTS_DIR, text_to_paths
-
-    font = TTFont(str(_FONTS_DIR / "Inter-Bold.woff2"))
-    upem = font["head"].unitsPerEm
-    scale = 13.0 / upem
-    cap_height = font["OS/2"].sCapHeight * scale
-    central = ((font["hhea"].ascent + font["hhea"].descent) / 2.0) * scale
-    middle = (font["OS/2"].sxHeight / 2.0) * scale
-
-    cases = [
-        ("auto", 131.0),
-        ("hanging", 131.0 + cap_height),
-        ("central", 131.0 + central),
-        ("middle", 131.0 + middle),
-    ]
-    for baseline, expected_y in cases:
-        source = (
-            '<svg xmlns="http://www.w3.org/2000/svg">'
-            '<text x="80" y="131.0" font-size="13.0" font-weight="bold" '
-            f'text-anchor="middle" dominant-baseline="{baseline}">Trim reads</text>'
-            "</svg>"
-        )
-        converted = text_to_paths(source)
-        match = re.search(r"translate\([-0-9.]+,([-0-9.]+)\)", converted)
-        assert match, (
-            f"no path transform for dominant-baseline={baseline!r}: {converted}"
-        )
-        assert float(match.group(1)) == pytest.approx(expected_y, abs=0.01), (
-            f"dominant-baseline={baseline!r}: got y={match.group(1)}, "
-            f"expected {expected_y:.3f}"
-        )
+_INK_ZOOM = 8.0
+_INK_TOLERANCE = 2 / _INK_ZOOM
+BASELINES_FIXTURE = (
+    Path(__file__).parent / "fixtures" / "text_to_paths" / "text_to_paths_baselines.mmd"
+)
 
 
-def test_text_to_paths_hanging_station_label_matches_plain_svg() -> None:
-    """Issue #2166: below-station labels keep their top edge at y in paths mode."""
+def _ink_rows(
+    element: str, width: float = 400, height: float = 400
+) -> tuple[float, float]:
+    """``(top, bottom)`` of *element*'s rasterised ink, in SVG px."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    from nf_metro.render.raster import svg_to_png
+
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" '
+        f'height="{height}" viewBox="0 0 {width} {height}">{element}</svg>'
+    )
+    alpha = Image.open(BytesIO(svg_to_png(svg, scale=_INK_ZOOM))).getchannel("A")
+    bbox = alpha.point(lambda a: 255 if a >= 128 else 0).getbbox()
+    assert bbox, f"no ink drawn for {element[:120]}"
+    return bbox[1] / _INK_ZOOM, bbox[3] / _INK_ZOOM
+
+
+def _assert_same_ink_rows(text_elem: str, paths_elem: str, **canvas) -> None:
+    text_top, text_bottom = _ink_rows(text_elem, **canvas)
+    paths_top, paths_bottom = _ink_rows(paths_elem, **canvas)
+    assert paths_top == pytest.approx(text_top, abs=_INK_TOLERANCE)
+    assert paths_bottom == pytest.approx(text_bottom, abs=_INK_TOLERANCE)
+
+
+@pytest.mark.parametrize("baseline", ["auto", "hanging", "central"])
+@pytest.mark.parametrize("weight", ["normal", "bold"])
+def test_text_to_paths_places_ink_where_text_draws(weight: str, baseline: str) -> None:
+    from nf_metro.render.font_embed import text_to_paths
+
+    text = (
+        f'<text x="80" y="131" font-family="Inter" font-size="13" '
+        f'font-weight="{weight}" text-anchor="middle" '
+        f'dominant-baseline="{baseline}">Trim reads</text>'
+    )
+    _assert_same_ink_rows(text, text_to_paths(text))
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        'data-station-id="trim"',
+        'data-station-id="qc"',
+        'data-station-id="align"',
+        'class="nf-metro-group-label"',
+    ],
+)
+def test_text_to_paths_map_labels_match_text_render(selector: str) -> None:
     from nf_metro.api import RenderConfig, render_string
 
-    source = (
-        "%%metro title: Baseline\n"
-        "%%metro line: a | A | #e63946\n"
-        "graph LR\n"
-        "    subgraph s1 [Section]\n"
-        "        x[Trim reads]\n"
-        "        y[Align]\n"
-        "        x -->|a| y\n"
-        "    end\n"
-    )
-    plain = render_string(source, config=RenderConfig(embed_font=True))
-    ttp = render_string(source, config=RenderConfig(text_to_paths=True))
+    source = BASELINES_FIXTURE.read_text()
+    text_svg = render_string(source, config=RenderConfig(embed_font=True))
+    paths_svg = render_string(source, config=RenderConfig(text_to_paths=True))
 
-    plain_match = re.search(
-        r'<text\b[^>]*\by="([^"]+)"[^>]*dominant-baseline="hanging"[^>]*data-station-id="x"',
-        plain,
+    text_elem = re.search(rf"<text\b[^>]*\b{selector}[^>]*>[^<]*</text>", text_svg)
+    paths_elem = re.search(
+        rf"<g\b[^>]*\b{selector}[^>]*>(?:<path\b[^>]*/>)+</g>", paths_svg
     )
-    assert plain_match, "expected hanging station label for station x"
-    anchor_y = float(plain_match.group(1))
+    assert text_elem, f"no <text {selector}> in the embedded-font render"
+    assert paths_elem, f"no <g {selector}> of glyph paths in the paths render"
+    dims = re.search(r'<svg\b[^>]*\bwidth="([\d.]+)"[^>]*\bheight="([\d.]+)"', text_svg)
+    assert dims
+    _assert_same_ink_rows(
+        text_elem.group(0),
+        paths_elem.group(0),
+        width=float(dims.group(1)),
+        height=float(dims.group(2)),
+    )
 
-    group_match = re.search(
-        r'<g\b[^>]*data-station-id="x"[^>]*>(.*?)</g>', ttp, re.DOTALL
-    )
-    assert group_match, "expected <g> for station x in text-to-paths output"
-    path_match = re.search(r"translate\([-0-9.]+,([-0-9.]+)\)", group_match.group(1))
-    assert path_match
-    # Inter cap height is 1490/2048 * 13 = ~9.458px; baseline must sit below anchor_y.
-    assert float(path_match.group(1)) == pytest.approx(
-        anchor_y + 13.0 * 1490 / 2048, abs=0.01
-    )
+
+def test_text_to_paths_rejects_an_unplaced_dominant_baseline() -> None:
+    from nf_metro.render.font_embed import text_to_paths
+
+    with pytest.raises(ValueError, match="middle"):
+        text_to_paths(
+            '<svg xmlns="http://www.w3.org/2000/svg"><text x="0" y="20" '
+            'font-size="13" dominant-baseline="middle">A</text></svg>'
+        )

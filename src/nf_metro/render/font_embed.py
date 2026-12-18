@@ -23,7 +23,7 @@ import html
 import re
 from collections import namedtuple
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import TYPE_CHECKING, Literal
 
 from nf_metro.text_metrics import (
     DEFAULT_TEXT_METRICS,
@@ -32,6 +32,9 @@ from nf_metro.text_metrics import (
     TextStyle,
     is_bold_weight,
 )
+
+if TYPE_CHECKING:
+    from fontTools.ttLib import TTFont
 
 __all__ = [
     "apply_font_portability",
@@ -91,48 +94,21 @@ _DEFS_END = "</defs>"
 _FontPair = namedtuple("_FontPair", ["regular", "bold"])
 
 
-class _FontBaselineMetrics(NamedTuple):
-    """Font-unit vertical metrics used to resolve SVG dominant-baseline."""
-
-    ascent: float
-    descent: float
-    cap_height: float
-    x_height: float
+# Inter has no BASE table, so SVG engines synthesise its hanging baseline at
+# this fraction of the hhea ascent (WebKit and resvg exactly; Blink from an
+# ascent rounded to whole pixels, within 0.5px at label sizes).
+_HANGING_ASCENT_RATIO = 0.8
 
 
-def _baseline_metrics_from_tables(hhea: object, os2: object) -> _FontBaselineMetrics:
-    ascent = float(getattr(hhea, "ascent", 0))
-    descent = float(getattr(hhea, "descent", 0))
-    cap_height = float(getattr(os2, "sCapHeight", 0) or ascent)
-    x_height = float(getattr(os2, "sxHeight", 0) or cap_height * 0.7)
-    return _FontBaselineMetrics(
-        ascent=ascent,
-        descent=descent,
-        cap_height=cap_height,
-        x_height=x_height,
-    )
-
-
-def _dominant_baseline_shift(
-    dominant_baseline: str,
-    metrics: _FontBaselineMetrics,
-    scale: float,
-) -> float:
-    """Return downward SVG pixel shift from anchor y to the alphabetic baseline."""
-    key = dominant_baseline.strip().lower()
-    if key == "hanging":
-        return metrics.cap_height * scale
-    if key == "central":
-        return ((metrics.ascent + metrics.descent) / 2.0) * scale
-    if key == "middle":
-        return (metrics.x_height / 2.0) * scale
-    if key in ("text-before-edge", "text-top"):
-        return metrics.ascent * scale
-    if key in ("text-after-edge", "text-bottom", "ideographic"):
-        return metrics.descent * scale
-    if key == "mathematical":
-        return (metrics.cap_height / 2.0) * scale
-    return 0.0
+def _baseline_drops(font: TTFont) -> dict[str, float]:
+    """Font-unit drop from the anchor y to the alphabetic baseline, per
+    ``dominant-baseline`` value the renderer emits."""
+    hhea = font["hhea"]
+    return {
+        "auto": 0.0,
+        "hanging": _HANGING_ASCENT_RATIO * hhea.ascent,
+        "central": (hhea.ascent + hhea.descent) / 2.0,
+    }
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -268,13 +244,10 @@ def text_to_paths(svg: str) -> str:
     glyphsets = _FontPair(regular.getGlyphSet(), bold.getGlyphSet())
     cmaps = _FontPair(regular.getBestCmap(), bold.getBestCmap())
     upems = _FontPair(regular["head"].unitsPerEm, bold["head"].unitsPerEm)
-    vmetrics = _FontPair(
-        _baseline_metrics_from_tables(regular["hhea"], regular["OS/2"]),
-        _baseline_metrics_from_tables(bold["hhea"], bold["OS/2"]),
-    )
+    drops = _FontPair(_baseline_drops(regular), _baseline_drops(bold))
 
     def _replace(match: re.Match[str]) -> str:
-        return _text_elem_to_paths(match, glyphsets, cmaps, upems, vmetrics)
+        return _text_elem_to_paths(match, glyphsets, cmaps, upems, drops)
 
     return _TEXT_ELEM_RE.sub(_replace, svg)
 
@@ -296,7 +269,7 @@ def _text_elem_to_paths(
     glyphsets: _FontPair,
     cmaps: _FontPair,
     upems: _FontPair,
-    vmetrics_pair: _FontPair,
+    baseline_drops: _FontPair,
 ) -> str:
     """Convert one matched <text …>content</text> to a <g> of <path> elements."""
     from fontTools.pens.svgPathPen import SVGPathPen  # type: ignore[import]
@@ -324,11 +297,16 @@ def _text_elem_to_paths(
     glyphset = glyphsets.bold if is_bold else glyphsets.regular
     cmap = cmaps.bold if is_bold else cmaps.regular
     upem = upems.bold if is_bold else upems.regular
-    vmetrics = vmetrics_pair.bold if is_bold else vmetrics_pair.regular
+    drops = baseline_drops.bold if is_bold else baseline_drops.regular
     scale = font_size / upem
 
+    if dominant_baseline not in drops:
+        raise ValueError(
+            f"text_to_paths has no placement for dominant-baseline="
+            f"{dominant_baseline!r}; supported: {', '.join(drops)}"
+        )
     dy = _parse_dy(dy_str, font_size)
-    baseline_y = y + dy + _dominant_baseline_shift(dominant_baseline, vmetrics, scale)
+    baseline_y = y + dy + drops[dominant_baseline] * scale
 
     metrics_style = TextStyle(font_size, font_weight, MetricsFace.INTER)
 
