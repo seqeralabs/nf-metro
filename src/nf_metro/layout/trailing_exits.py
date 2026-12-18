@@ -97,17 +97,15 @@ def stack_diverted_junction_branches(
     return result
 
 
-def stack_detour_side(
-    graph: MetroGraph, section: Section, positive_fan: set[str] | None = None
-) -> int:
+def stack_detour_side(graph: MetroGraph, section: Section) -> int:
     """Screen-axis sign of the side *section*'s lanes fan to (the lane sign of
-    ``_section_lane_frame``, positive-fan aware): the side a run down its
+    ``_section_lane_frame``): the side a run down its
     trailing exit's column takes round the stack there when nothing else
     decides it, as a row hop's U-bypass passes on its lane-fan side."""
     # Not at module level: routing.common and routing.context import this module.
     from nf_metro.layout.routing.context import _section_lane_frame
 
-    return int(_section_lane_frame(graph, section, positive_fan).secondary_sign)
+    return int(_section_lane_frame(graph, section).secondary_sign)
 
 
 def stack_detours(graph: MetroGraph) -> dict[tuple[str, str], frozenset[str]]:

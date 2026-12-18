@@ -1530,7 +1530,7 @@ def test_a_turned_placement_plans_the_turned_record(path: Path, turn: _Turn) -> 
     convention the turn does not carry.
 
     A fork branch's side is read from its exit's lanes, so it turns with them
-    only where the turn carries every lane direction.  A junction branch
+    only where the turn carries every lane direction.  A run
     diverting round the stack in a vertical-flow section's trailing-exit column
     is recorded under its own rule, an idiom only vertical-flow sections draw,
     so a turn onto or off one keeps its kind, its reach and the side the
