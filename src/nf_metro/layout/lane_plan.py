@@ -1439,8 +1439,8 @@ class _Tracks:
     def _downstream(self, exit_id: str, lid: str) -> list[_Reach] | None:
         """Where *lid* heads for past *exit_id*, per consumer: an off-band
         consumer's cell lateral (a far-side approach reversing it), else the
-        approach record read from the exit, or from the consumer entry when it
-        states a side across a parallel travel."""
+        approach record read from the exit, or from the consumer entry, flow-side
+        or perpendicular, when it states a side across a parallel travel."""
         graph, builder = self.graph, self.builder
         here = builder.cell_centre(exit_id)
         if here is None:
@@ -1460,8 +1460,7 @@ class _Tracks:
                 out.append(_Reach(lateral, _ahead(cell, here, travel), node))
                 continue
             lateral = -builder.approach(exit_id, node).lateral
-            if entry:
-                assert port is not None
+            if port is not None and port.is_entry:
                 own = builder.approach(node, exit_id)
                 parallel = _dot(port_travel(port), travel)
                 if own.kind is not ApproachKind.LEVEL and abs(parallel) > 0.5:

@@ -2786,6 +2786,12 @@ def _around_stack_geometry(
     vx = _around_stack_channel_x(f, f.src_col, flows_down)
 
     own_offset = lane_offset(edge.line_id)
+    if not fans_distinct:
+        # The detour rides the source lane, but its final run lands where the
+        # entry itself crosses the line.
+        landing = _perp_entry_landing_x(ctx, edge, tgt_sec, tgt.x, edge.line_id)
+        if landing is not None:
+            tx = landing + AxisFrame.flow_sign(src_sec.direction) * own_offset
     points = (
         (sx, sy),
         (sx, cy_out),
