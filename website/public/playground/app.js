@@ -1367,7 +1367,7 @@ function refreshLineColors() {
       label.className = "swatch";
       const input = document.createElement("input");
       input.type = "color";
-      wireColorInput(input, def.id);
+      wireLineColorInput(input, def.id);
       const span = document.createElement("span");
       span.textContent = def.id;
       label.append(input, span);
@@ -1510,14 +1510,22 @@ let colorDrags = 0;
 // rewritten at most every 100 ms. CodeMirror folds consecutive changes whose
 // shared origin starts with "*" into one undo step, so each drag (ended by
 // `change`) undoes at once.
-function wireColorInput(input, lineId) {
-  let origin = `*line-colour-${++colorDrags}`;
-  const apply = throttle(() => setLineColor(lineId, input.value, origin), 100);
+// Throttled colour dragging: `write(value, origin)` is called as the picker
+// moves, every call of one drag sharing an origin, and `done` fires when the
+// drag ends.
+function wireColorInput(input, write, done = () => {}) {
+  let origin = `*colour-${++colorDrags}`;
+  const apply = throttle(() => write(input.value, origin), 100);
   input.addEventListener("input", apply);
   input.addEventListener("change", () => {
     apply.flush();
-    origin = `*line-colour-${++colorDrags}`;
+    done();
+    origin = `*colour-${++colorDrags}`;
   });
+}
+
+function wireLineColorInput(input, lineId) {
+  wireColorInput(input, (value, origin) => setLineColor(lineId, value, origin));
 }
 
 /* ------------------------------- snippets ------------------------------ */
@@ -1764,23 +1772,30 @@ function asOneEdit(fn) {
   return (...args) => editor.operation(() => fn(...args));
 }
 
-function replaceLine(n, text) {
+// `origin` groups writes into one CodeMirror undo step ("*" prefix).
+function replaceLine(n, text, origin) {
   editor.replaceRange(
     text,
     { line: n, ch: 0 },
     { line: n, ch: editor.getLine(n).length },
+    origin,
   );
 }
 
-function insertLineAt(n, text) {
-  editor.replaceRange(text + "\n", { line: n, ch: 0 });
+function insertLineAt(n, text, origin) {
+  editor.replaceRange(text + "\n", { line: n, ch: 0 }, undefined, origin);
 }
 
-function removeLines(indices) {
+function removeLines(indices, origin) {
   [...new Set(indices)]
     .sort((a, b) => b - a)
     .forEach((n) =>
-      editor.replaceRange("", { line: n, ch: 0 }, { line: n + 1, ch: 0 }),
+      editor.replaceRange(
+        "",
+        { line: n, ch: 0 },
+        { line: n + 1, ch: 0 },
+        origin,
+      ),
     );
 }
 
@@ -2230,6 +2245,7 @@ function jumpToStation(id) {
 
 function setMode(mode) {
   editMode = mode;
+  if (mode !== "select" && mode !== "free-edit") selectedText = null;
   pendingSource = null;
   closeLinePicker();
   document
@@ -2787,7 +2803,7 @@ function renderLineProps(body, id) {
     const color = document.createElement("input");
     color.type = "color";
     color.value = swatchColor(def);
-    wireColorInput(color, def.id);
+    wireLineColorInput(color, def.id);
     const reset = document.createElement("button");
     reset.type = "button";
     reset.textContent = "Use theme colour";
@@ -3160,11 +3176,14 @@ function sectionBox(id) {
   return { ...sec.bbox, x: sec.bbox.x + shift[0], y: sec.bbox.y + shift[1] };
 }
 
+function pushCapped(stack, entry) {
+  stack.push(entry);
+  if (stack.length > UNDO_LIMIT) stack.shift();
+}
+
 function pushUndo(stack, edits) {
   const snapshot = JSON.stringify(edits);
-  if (stack[stack.length - 1] === snapshot) return;
-  stack.push(snapshot);
-  if (stack.length > UNDO_LIMIT) stack.shift();
+  if (stack[stack.length - 1] !== snapshot) pushCapped(stack, snapshot);
 }
 
 function setFreeEdits(edits, { record = true } = {}) {
@@ -4057,7 +4076,6 @@ function drawStationGrid(g, s) {
 function drawFreeHandles(g, s) {
   const geo = lastGeometry;
   drawStationGrid(g, s);
-  drawTextHandles(g, s);
   Object.entries(geo.sections).forEach(([id, sec]) => {
     const b = sec.bbox;
     if (isFreeSelected("section", id)) sectionOutline(g, s, b);
@@ -4158,6 +4176,7 @@ function drawFreeHandles(g, s) {
           "data-id": primary.id,
         }),
     );
+  drawTextHandles(g, s);
 }
 
 function drawRouteHandles(g, s, id, pts) {
@@ -4260,6 +4279,9 @@ function onOverlayPointerDown(e) {
   if (editMode === "free-edit" && engineView) return;
   const text = textTarget(e.target);
   if (text) {
+    // startDrag cancels the pointerdown, so focus would never leave the
+    // editor and it would keep editing the previous box.
+    closeInlineText();
     startDrag(e, text);
     return;
   }
@@ -5813,7 +5835,11 @@ function wireFreeEdit() {
 // Free text boxes are `%%metro text:` lines. The line is their only record,
 // so moving, resizing, typing and styling all rewrite it, in either mode.
 const TEXT_LINE_RE =
-  /^\s*%%metro\s+text:\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?([^|]*)\|(.*)$/;
+  /^\s*%%metro\s+text:\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?(?=\s|\|)([^|]*)\|(.*)$/;
+// The renderer's limits (parser/model.py): beyond them it clamps or ignores.
+const TEXT_MAX_COORD = 20000;
+const TEXT_MAX_SIZE = 500;
+const TEXT_ALIGNS = ["left", "center", "right"];
 const TEXT_DEFAULT_WIDTH = 160;
 const TEXT_MIN_WIDTH = 20;
 // Free-edit undo entries for text changes, beside the changeset snapshots.
@@ -5866,11 +5892,13 @@ function parseTextLine(line) {
     const key = (at < 0 ? option : option.slice(0, at)).toLowerCase();
     const value = at < 0 ? "" : option.slice(at + 1);
     if ((key === "bold" || key === "italic") && !value) def[key] = true;
-    else if (key === "size" && Number(value) > 0) def.size = Number(value);
     else if (
-      key === "align" &&
-      ["left", "center", "right"].includes(value.toLowerCase())
+      key === "size" &&
+      Number(value) > 0 &&
+      Number(value) <= TEXT_MAX_SIZE
     )
+      def.size = Number(value);
+    else if (key === "align" && TEXT_ALIGNS.includes(value.toLowerCase()))
       def.align = value.toLowerCase();
     else if (key === "color" && value) {
       [def.color, def.dark = null] = splitColorField(value);
@@ -5881,8 +5909,10 @@ function parseTextLine(line) {
 
 function formatTextLine(def) {
   const num = (v) => String(round2(v));
-  const xy = [Math.max(0, def.x), Math.max(0, def.y)];
-  const where = [...xy, ...(def.w ? [def.w] : [])].map(num).join(",");
+  const clamp = (v) => Math.min(Math.max(0, v), TEXT_MAX_COORD);
+  const where = [def.x, def.y, ...(def.w ? [def.w] : [])]
+    .map((v) => num(clamp(v)))
+    .join(",");
   const options = [
     def.size ? `size=${num(def.size)}` : "",
     def.bold ? "bold" : "",
@@ -5909,22 +5939,15 @@ function textDef(id) {
 function writeTextLine(id, text, origin) {
   const lines = docLines();
   const n = textLineNo(id, lines);
-  if (n >= 0 && text === null) {
-    editor.replaceRange("", { line: n, ch: 0 }, { line: n + 1, ch: 0 }, origin);
-  } else if (n >= 0) {
-    editor.replaceRange(
-      text,
-      { line: n, ch: 0 },
-      { line: n, ch: lines[n].length },
-      origin,
-    );
-  } else if (text !== null) {
+  if (n >= 0 && text === null) removeLines([n], origin);
+  else if (n >= 0) replaceLine(n, text, origin);
+  else if (text !== null) {
     const graph = lines.findIndex((l) => /^\s*(graph|flowchart)\b/.test(l));
     const head = graph < 0 ? lines.length : graph;
     let at = 0;
     for (let i = 0; i < head; i++)
       if (/^\s*%%metro\b/.test(lines[i])) at = i + 1;
-    editor.replaceRange(text + "\n", { line: at, ch: 0 }, undefined, origin);
+    insertLineAt(at, text, origin);
   }
 }
 
@@ -5949,11 +5972,11 @@ function endTextChange() {
   if (!session || editMode !== "free-edit") return;
   const after = lineOf(session.id);
   if (after === session.before) return;
-  editUndo.push(
+  pushCapped(
+    editUndo,
     TEXT_UNDO +
       JSON.stringify({ id: session.id, before: session.before, after }),
   );
-  if (editUndo.length > UNDO_LIMIT) editUndo.shift();
   editRedo = [];
   updateFreeEditStatus();
 }
@@ -5970,7 +5993,8 @@ function replayTextChange(entry, side) {
   // replaced it since otherwise.
   const expected = change[side === "before" ? "after" : "before"];
   if (lineOf(change.id) === expected)
-    writeTextLine(change.id, change[side], "*text-replay");
+    writeTextLine(change.id, change[side], `*text-replay-${++textSessions}`);
+  else toast("That text box changed in the source, so this step was skipped.");
   doRender();
   updateFreeEditStatus();
 }
@@ -6015,6 +6039,7 @@ function deleteText(id) {
 // through to what lies beneath.
 function textTarget(target) {
   if (editMode !== "select" && editMode !== "free-edit") return null;
+  if (editMode === "free-edit" && engineView) return null;
   const handle = target.closest('[data-h="text"], [data-h="text-resize"]');
   if (handle)
     return {
@@ -6199,6 +6224,7 @@ function closeInlineText() {
   inlineText = null;
   flush();
   area.remove();
+  if (textDef(id)?.text === "") deleteText(id);
   previewSvg()
     ?.querySelector(`[data-text-id="${cssEsc(id)}"]`)
     ?.removeAttribute("visibility");
@@ -6215,13 +6241,14 @@ function onTextRender() {
 
 function hexOf(color) {
   if (!color) return null;
-  if (/^#[0-9a-f]{6}$/i.test(color)) return color.toLowerCase();
+  const hex6 = expandHex(color);
+  if (hex6) return hex6.toLowerCase();
   const probe = document.createElement("span");
   probe.style.color = color;
   document.body.append(probe);
-  const hex = rgbToHex(getComputedStyle(probe).color);
+  const resolved = rgbToHex(getComputedStyle(probe).color);
   probe.remove();
-  return hex;
+  return resolved;
 }
 
 function textColorControl(id, def, side) {
@@ -6239,28 +6266,24 @@ function textColorControl(id, def, side) {
     input.title = "Set a colour first; dark mode follows it until you pick one";
   }
   input.setAttribute("aria-label", input.title);
-  const apply = throttle(() => {
-    const now = textDef(id);
-    if (!now) return;
-    const patch =
-      side === "dark"
-        ? { color: now.color || input.value, dark: input.value }
-        : { color: input.value };
-    updateText(id, patch, { ongoing: true });
-  }, 100);
-  input.addEventListener("input", apply);
-  input.addEventListener("change", () => {
-    apply.flush();
-    endTextChange();
-  });
+  wireColorInput(
+    input,
+    (value) => {
+      const now = textDef(id);
+      if (!now) return;
+      const patch =
+        side === "dark"
+          ? { color: now.color || value, dark: value }
+          : { color: value };
+      updateText(id, patch, { ongoing: true });
+    },
+    endTextChange,
+  );
   return input;
 }
 
 function numberField(value, placeholder, onCommit) {
-  const input = document.createElement("input");
-  input.type = "number";
-  input.step = "1";
-  input.value = value ?? "";
+  const input = numControl(value ?? "");
   input.placeholder = placeholder;
   input.addEventListener("change", () =>
     onCommit(input.value.trim() === "" ? null : Number(input.value)),
@@ -6293,6 +6316,7 @@ function renderTextProps(body, id) {
     updateText(id, { size: v > 0 ? v : null }),
   );
   size.min = "1";
+  size.max = String(TEXT_MAX_SIZE);
   const width = numberField(def.w, "no wrap", (v) =>
     updateText(id, { w: v > 0 ? v : null }),
   );
@@ -6323,7 +6347,7 @@ function renderTextProps(body, id) {
   const align = document.createElement("select");
   align.title = "Alignment";
   align.setAttribute("aria-label", "Alignment");
-  ["left", "center", "right"].forEach((value) => {
+  TEXT_ALIGNS.forEach((value) => {
     const opt = document.createElement("option");
     opt.value = value;
     opt.textContent = value;
@@ -6352,12 +6376,12 @@ function renderTextProps(body, id) {
   colors.append(reset);
   body.append(propRow("Colour (light, dark)", colors));
 
-  const x = numberField(def.x, "", (v) => updateText(id, { x: v ?? 0 }));
-  const y = numberField(def.y, "", (v) => updateText(id, { y: v ?? 0 }));
-  const at = document.createElement("div");
-  at.className = "prop-grid";
-  at.append(x, y);
-  body.append(propRow("Position x, y", at));
+  body.append(
+    propRow(
+      "Position x, y",
+      numberInputs([def.x, def.y], ([x, y]) => updateText(id, { x, y })),
+    ),
+  );
 
   body.append(deleteControl("Delete text", () => deleteText(id)));
 }

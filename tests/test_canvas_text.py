@@ -1,14 +1,17 @@
 """Free text boxes: the ``%%metro text:`` directive, layout and drawing."""
 
+import re
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 
 from nf_metro.api import render_editable
 from nf_metro.layout.engine import compute_layout
 from nf_metro.parser.mermaid import parse_metro_mermaid
-from nf_metro.render.canvas_text import LINE_HEIGHT
+from nf_metro.parser.model import TEXT_ALIGNS, TEXT_MAX_COORD, TEXT_MAX_SIZE
 from nf_metro.render.svg import build_render_plan, render_svg
+from nf_metro.text_metrics import DEFAULT_TEXT_METRICS, TextRole, text_style
 from nf_metro.themes import DEFAULT_DARK_THEME
 
 _MAP = (
@@ -19,6 +22,10 @@ _MAP = (
     "    a[Input] -->|main| b[Output]\n"
 )
 _SVG = "{http://www.w3.org/2000/svg}"
+
+
+def _line_pitch(size: float) -> float:
+    return DEFAULT_TEXT_METRICS.line_height(text_style(size), TextRole.FIGURE_CAPTION)
 
 
 def _graph(*texts: str):
@@ -77,9 +84,15 @@ def test_absurd_numbers_are_clamped_or_ignored(capsys):
         "%%metro text: huge | 10,10 size=1e6 | y",
     )
     big, huge = graph.texts
-    assert (big.x, big.y, big.width) == (100_000.0, 20.0, 100_000.0)
+    assert (big.x, big.y, big.width) == (TEXT_MAX_COORD, 20.0, TEXT_MAX_COORD)
     assert big.font_size is None and huge.font_size is None
     assert render_svg(graph, DEFAULT_DARK_THEME)
+
+
+def test_an_unwrapped_line_cannot_size_the_canvas_past_the_limit():
+    graph = _graph("%%metro text: wide | 10,10 size=500 | " + "W" * 3000)
+    (block,) = build_render_plan(graph, DEFAULT_DARK_THEME).text_blocks
+    assert block.w == TEXT_MAX_COORD
 
 
 def test_redeclared_id_replaces_the_box():
@@ -121,7 +134,7 @@ def test_text_wraps_to_its_width_and_sizes_its_box():
     assert len(block.lines) > 1
     assert " ".join(block.lines) == "one two three four five six seven"
     assert block.w == 90
-    assert block.h == pytest.approx(len(block.lines) * 10 * LINE_HEIGHT)
+    assert block.h == pytest.approx(len(block.lines) * _line_pitch(10))
 
 
 def test_canvas_grows_to_hold_a_text_box():
@@ -201,5 +214,20 @@ def test_hand_edits_keep_text_boxes_in_the_window_and_geometry():
     assert canvas["y"] + canvas["height"] >= 500
     size = DEFAULT_DARK_THEME.label_font_size
     assert result["geometry"]["texts"]["n"] == pytest.approx(
-        {"x": 600, "y": 500, "w": 80, "h": size * LINE_HEIGHT, "size": size}
+        {"x": 600, "y": 500, "w": 80, "h": _line_pitch(size), "size": size}
     )
+
+
+def test_playground_text_limits_match_the_parser():
+    app = (
+        Path(__file__).parent.parent / "website/public/playground/app.js"
+    ).read_text()
+
+    def js_constant(name: str) -> str:
+        match = re.search(rf"const {name} = (.+?);", app)
+        assert match, name
+        return match.group(1)
+
+    assert float(js_constant("TEXT_MAX_COORD")) == TEXT_MAX_COORD
+    assert float(js_constant("TEXT_MAX_SIZE")) == TEXT_MAX_SIZE
+    assert re.findall(r'"(\w+)"', js_constant("TEXT_ALIGNS")) == list(TEXT_ALIGNS)

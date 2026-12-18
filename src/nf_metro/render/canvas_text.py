@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 
 import drawsvg as draw
 
-from nf_metro.parser.model import CanvasText
+from nf_metro.parser.model import TEXT_MAX_COORD, CanvasText, TextAlign
 from nf_metro.render.ns import ns
 from nf_metro.render.palette import color_pair, pinned_color_pair
 from nf_metro.render.style import Theme, adaptive_value
@@ -20,10 +20,13 @@ from nf_metro.text_metrics import (
     text_style,
 )
 
-LINE_HEIGHT = 1.25
 # Inter's cap height, in em: the baseline sits this far below the glyph tops.
 _BASELINE_SHIFT = 0.73
-_ANCHORS = {"left": ("start", 0.0), "center": ("middle", 0.5), "right": ("end", 1.0)}
+_ANCHORS: dict[TextAlign, tuple[str, float]] = {
+    "left": ("start", 0.0),
+    "center": ("middle", 0.5),
+    "right": ("end", 1.0),
+}
 
 
 class TextBlock(NamedTuple):
@@ -38,7 +41,7 @@ class TextBlock(NamedTuple):
     font_size: float
     bold: bool
     italic: bool
-    align: str
+    align: TextAlign
     # ``(light, dark)`` the map pins, or None to follow the title colour.
     color: tuple[str, str] | None
 
@@ -72,7 +75,12 @@ def layout_texts(texts: Iterable[CanvasText], theme: Theme) -> tuple[TextBlock, 
         size = text.font_size or theme.label_font_size
         measure = partial(_advance, text_style(size, "bold" if text.bold else "400"))
         lines = _wrap(text.text, text.width, measure)
-        width = text.width or max((measure(line) for line in lines), default=0.0)
+        width = text.width or min(
+            max((measure(line) for line in lines), default=0.0), TEXT_MAX_COORD
+        )
+        pitch = DEFAULT_TEXT_METRICS.line_height(
+            text_style(size, "bold" if text.bold else "400"), TextRole.FIGURE_CAPTION
+        )
         color = (
             pinned_color_pair(theme, text.color, text.dark_color)
             if text.color
@@ -84,7 +92,7 @@ def layout_texts(texts: Iterable[CanvasText], theme: Theme) -> tuple[TextBlock, 
                 x=text.x,
                 y=text.y,
                 w=width,
-                h=len(lines) * size * LINE_HEIGHT,
+                h=len(lines) * pitch,
                 lines=tuple(lines),
                 font_size=size,
                 bold=text.bold,
@@ -103,7 +111,7 @@ def draw_texts(
     for block in blocks:
         light, dark = block.color or color_pair(theme, "title_color")
         fill = light if theme.mode == "light" else dark
-        anchor, share = _ANCHORS.get(block.align, _ANCHORS["left"])
+        anchor, share = _ANCHORS[block.align]
         # On each line, not the group: text-to-paths reads only <text> attributes.
         attrs: dict[str, Any] = {
             "fill": html.escape(fill),
@@ -121,7 +129,7 @@ def draw_texts(
         if block.italic:
             attrs["font_style"] = "italic"
         group = draw.Group(class_=ns("nf-metro-text"), data_text_id=block.id)
-        line_height = block.font_size * LINE_HEIGHT
+        line_height = block.h / len(block.lines)
         x = block.x + block.w * share
         # Alphabetic baseline that centres the glyphs in each line box.
         drop = (line_height + _BASELINE_SHIFT * block.font_size) / 2

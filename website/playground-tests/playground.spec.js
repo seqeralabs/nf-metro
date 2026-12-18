@@ -2652,3 +2652,35 @@ test("undoing a text change does not reach into a different map", async () => {
   await renderIdle();
   expect(await getValue()).toBe(other);
 });
+
+test("pressing another text box closes the open editor; empty text removes a box", async () => {
+  const two = TEXT_MAP.replace(
+    "Hello text\n",
+    "Hello text\n%%metro text: t2 | 200,20,100 size=18 | Second\n",
+  );
+  const glyphOf = async (id) =>
+    page.locator(`#preview [data-text-id="${id}"] text`).first().boundingBox();
+  await loadTextMap("select", two);
+  const first = await glyphOf("t1");
+  await page.mouse.dblclick(
+    first.x + first.width / 2,
+    first.y + first.height / 2,
+  );
+  await expect(page.locator(".nfm-inline-text")).toBeFocused();
+  const second = await glyphOf("t2");
+  await page.mouse.click(
+    second.x + second.width / 2,
+    second.y + second.height / 2,
+  );
+  await expect(page.locator(".nfm-inline-text")).toHaveCount(0);
+  await expect(page.locator("#prop-body")).toContainText("id: t2");
+
+  await page.mouse.dblclick(
+    second.x + second.width / 2,
+    second.y + second.height / 2,
+  );
+  await page.locator(".nfm-inline-text").fill("");
+  await page.keyboard.press("Escape");
+  await expect.poll(getValue).not.toContain("t2 |");
+  expect(await getValue()).toContain("t1 |");
+});

@@ -6,7 +6,7 @@ import warnings
 from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, TypedDict, get_args
 
 from nf_metro.errors import NfMetroError, UnknownInactiveLineError
 from nf_metro.parser.provenance import LayoutProvenance
@@ -400,6 +400,13 @@ class StationGroup:
     position: Literal["above", "below"] = "below"
 
 
+TextAlign = Literal["left", "center", "right"]
+TEXT_ALIGNS: tuple[TextAlign, ...] = get_args(TextAlign)
+# Far beyond any real map; keeps a typo from sizing a canvas out of memory.
+TEXT_MAX_COORD = 20_000.0
+TEXT_MAX_SIZE = 500.0
+
+
 @dataclass
 class CanvasText:
     """A free text box placed on the canvas by ``%%metro text:``.
@@ -417,7 +424,7 @@ class CanvasText:
     font_size: float | None = None
     bold: bool = False
     italic: bool = False
-    align: Literal["left", "center", "right"] = "left"
+    align: TextAlign = "left"
     color: str | None = None
     dark_color: str | None = None
 
