@@ -634,7 +634,7 @@
       {
         "rule": "later-pass-read",
         "site": "phases/spacing.py:_probe_label_placements",
-        "callee": "route_edges_centred",
+        "callee": "observe_route_edges_centred",
         "removed_by": "#2171",
         "replacement": "read lane offsets and routes from the plan-time record; do not run compute_station_offsets or route_edges mid-layout"
       }

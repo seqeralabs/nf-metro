@@ -67,13 +67,23 @@ def _probe_label_placements(graph: MetroGraph, *, icon_aware: bool = False) -> _
     search and the label-overlap guard reason about the unlifted geometry; the
     lift only moves a label closer to its own pill and never changes which
     labels overlap their neighbours in a way the search should react to.
+
+    Routes are taken as the render's first pass takes them: a convergence pair
+    short of clearance records its requirement instead of raising.
     """
     from nf_metro.layout.labels import place_labels
-    from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
+    from nf_metro.layout.routing import (
+        compute_station_offsets,
+        observe_route_edges_centred,
+    )
 
     with _restoring_layout_geometry(graph):
         offsets = compute_station_offsets(graph)
-        routes = route_edges_centred(graph, station_offsets=offsets)
+        routes = observe_route_edges_centred(
+            graph,
+            station_offsets=offsets,
+            allow_convergence_clearance_requirements=True,
+        ).routes
         placements = place_labels(
             graph,
             station_offsets=offsets,

@@ -2291,9 +2291,11 @@ def _settle_render_geometry(
     ) -> tuple[dict[tuple[str, str], float], list[RoutedPath], RoutePlan]:
         # The shift moved section-anchored geometry; refresh the bypass-label
         # obstacle boxes (derived from station Ys, read by the router) so the
-        # re-route does not seat a bypass corner against a stale box.
-        graph.bypass_label_obstacles = _bypass_label_obstacles(graph)
+        # re-route does not seat a bypass corner against a stale box.  The
+        # obstacle probe routes, so the junctions it routes through are
+        # re-anchored to the moved ports first.
         reanchor_junctions(graph)
+        graph.bypass_label_obstacles = _bypass_label_obstacles(graph)
         offsets = compute_station_offsets(graph, offset_step=offset_step)
         moved_routes, moved_plan = _route(
             offsets,
