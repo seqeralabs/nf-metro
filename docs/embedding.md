@@ -74,7 +74,7 @@ nf-metro render pipeline.mmd -o pipeline.svg --text-to-paths   # zero font depen
 ```
 
 Use `--embed-font` when you want labels to stay selectable and searchable.
-Use `--text-to-paths` when the consumer is a strict renderer, or when you need pixel fidelity with no font handling at all.
+Use `--text-to-paths` when the consumer is a strict renderer or cannot load fonts: every label is drawn as glyph outlines, so it looks the same in any viewer.
 
 ### Bare fragment - `--bare`
 

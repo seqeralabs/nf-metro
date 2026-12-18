@@ -108,17 +108,16 @@ def test_text_to_paths_is_valid_svg() -> None:
 def test_text_to_paths_anchor_uses_centralized_inter_advance() -> None:
     from nf_metro.render.font_embed import text_to_paths
 
-    source = (
-        '<svg xmlns="http://www.w3.org/2000/svg">'
-        '<text x="100" y="20" font-size="13" font-weight="600" '
-        'text-anchor="middle">WWW</text></svg>'
-    )
-    converted = text_to_paths(source)
-    match = re.search(r"translate\(([-0-9.]+),20\.000\)", converted)
-    assert match, converted
     style = TextStyle(13.0, "600", MetricsFace.INTER)
-    expected_x = 100.0 - DEFAULT_TEXT_METRICS.advance("WWW", style, TextRole.DEBUG) / 2
-    assert float(match.group(1)) == pytest.approx(expected_x, abs=0.001)
+    start_x = 100.0 - DEFAULT_TEXT_METRICS.advance("WWW", style, TextRole.DEBUG) / 2
+    template = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<text x="{}" y="20" font-size="13" font-weight="600" '
+        'text-anchor="{}">WWW</text></svg>'
+    )
+    centred = text_to_paths(template.format(100, "middle"))
+    assert "<path " in centred
+    assert centred == text_to_paths(template.format(repr(start_x), "start"))
 
 
 def test_text_to_paths_draws_visible_replacement_for_missing_glyph() -> None:
@@ -202,17 +201,59 @@ def _assert_same_ink_rows(text_elem: str, paths_elem: str, **canvas) -> None:
     assert paths_bottom == pytest.approx(text_bottom, abs=_INK_TOLERANCE)
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        "Trim reads",
+        '<tspan x="80" dy="0em">Trim</tspan>'
+        '<tspan x="80" dy="1.2099609375em">paired reads</tspan>',
+    ],
+    ids=["one-line", "wrapped"],
+)
 @pytest.mark.parametrize("baseline", ["auto", "hanging", "central"])
 @pytest.mark.parametrize("weight", ["normal", "bold"])
-def test_text_to_paths_places_ink_where_text_draws(weight: str, baseline: str) -> None:
+def test_text_to_paths_places_ink_where_text_draws(
+    weight: str, baseline: str, content: str
+) -> None:
     from nf_metro.render.font_embed import text_to_paths
 
     text = (
         f'<text x="80" y="131" font-family="Inter" font-size="13" '
         f'font-weight="{weight}" text-anchor="middle" '
-        f'dominant-baseline="{baseline}">Trim reads</text>'
+        f'dominant-baseline="{baseline}">{content}</text>'
     )
     _assert_same_ink_rows(text, text_to_paths(text))
+
+
+def test_text_to_paths_keeps_the_label_halo_width() -> None:
+    """A halo's stroke is in user px around the glyphs, so the paths copy lights
+    about as many pixels as the text it replaces."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    from nf_metro.render.font_embed import text_to_paths
+    from nf_metro.render.raster import svg_to_png
+
+    halo = (
+        '<text x="100" y="50" font-family="Inter" font-size="13" '
+        'font-weight="bold" fill="#fff" stroke="#fff" stroke-width="3" '
+        'stroke-linejoin="round" text-anchor="middle" '
+        'dominant-baseline="hanging">Trim reads</text>'
+    )
+
+    def lit_pixels(element: str) -> int:
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" '
+            f'viewBox="0 0 200 100"><rect width="200" height="100"/>{element}</svg>'
+        )
+        grey = Image.open(BytesIO(svg_to_png(svg, scale=4))).convert("L")
+        return sum(grey.point(lambda v: 1 if v > 128 else 0).getdata())
+
+    unstroked = lit_pixels(halo.replace('stroke-width="3"', 'stroke-width="0"'))
+    text_lit, paths_lit = lit_pixels(halo), lit_pixels(text_to_paths(halo))
+    assert text_lit > unstroked * 1.5
+    assert paths_lit == pytest.approx(text_lit, rel=0.05)
 
 
 @pytest.mark.parametrize(
@@ -221,6 +262,7 @@ def test_text_to_paths_places_ink_where_text_draws(weight: str, baseline: str) -
         'data-station-id="trim"',
         'data-station-id="qc"',
         'data-station-id="align"',
+        'data-station-id="sort"',
         'class="nf-metro-group-label"',
     ],
 )
@@ -231,7 +273,9 @@ def test_text_to_paths_map_labels_match_text_render(selector: str) -> None:
     text_svg = render_string(source, config=RenderConfig(embed_font=True))
     paths_svg = render_string(source, config=RenderConfig(text_to_paths=True))
 
-    text_elem = re.search(rf"<text\b[^>]*\b{selector}[^>]*>[^<]*</text>", text_svg)
+    text_elem = re.search(
+        rf"<text\b[^>]*\b{selector}[^>]*>.*?</text>", text_svg, re.DOTALL
+    )
     paths_elem = re.search(
         rf"<g\b[^>]*\b{selector}[^>]*>(?:<path\b[^>]*/>)+</g>", paths_svg
     )

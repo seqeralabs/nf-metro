@@ -4,19 +4,21 @@
 
 %% Rendered with --text-to-paths in the render diff. Covers every
 %% dominant-baseline the renderer emits: a hanging label below a station
-%% (Trim reads), an auto label above one (Quality), central labels beside a
-%% vertical-flow station (Align, Sort) and a hanging group caption (Trimming).
+%% (Trim reads), a wrapped auto label above one (Quality control), central
+%% labels beside a vertical-flow station (Align, and Sort BAM wrapped) and a
+%% hanging group caption (Trimming). Station labels draw a halo, which shows
+%% against the section fill.
 
 graph LR
     subgraph s1 [Prepare]
         trim[Trim reads]
-        qc[Quality]
+        qc[Quality \n control]
         trim -->|a| qc
     end
     subgraph s2 [Align]
         %%metro direction: TB
         align[Align]
-        sort[Sort]
+        sort[Sort \n BAM]
         align -->|a| sort
     end
     qc -->|a| align

@@ -22,8 +22,9 @@ import functools
 import html
 import re
 from collections import namedtuple
+from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from nf_metro.text_metrics import (
     DEFAULT_TEXT_METRICS,
@@ -80,6 +81,10 @@ _TEXT_ELEM_RE = re.compile(
     r"<text\b([^>]*)>(.*?)</text>",
     re.DOTALL,
 )
+
+# Match one line of a multi-line label: drawsvg emits each as a <tspan> with
+# its own x and a dy from the previous line.
+_TSPAN_RE = re.compile(r"<tspan\b([^>]*)>(.*?)</tspan>", re.DOTALL)
 
 # Match individual attribute name="value" or name='value' pairs.
 _ATTR_RE = re.compile(r'([\w:.-]+)=["\']([^"\']*)["\']')
@@ -272,24 +277,14 @@ def _text_elem_to_paths(
     baseline_drops: _FontPair,
 ) -> str:
     """Convert one matched <text …>content</text> to a <g> of <path> elements."""
-    from fontTools.pens.svgPathPen import SVGPathPen  # type: ignore[import]
-
     attrs = _parse_attrs(match.group(1))
-    raw_content = match.group(2)
 
-    # Decode XML entities so we can look up actual Unicode code-points.
-    text_content = html.unescape(raw_content)
-    if not text_content:
-        return ""
-
-    x = float(attrs.get("x", "0"))
     y = float(attrs.get("y", "0"))
     font_size_str = attrs.get("font-size", "14")
     font_size = float(font_size_str.rstrip("px"))
     font_weight = attrs.get("font-weight", "400")
     fill = attrs.get("fill", "#000000")
     text_anchor = attrs.get("text-anchor", "start")
-    dy_str = attrs.get("dy", "0")
     dominant_baseline = attrs.get("dominant-baseline", "auto")
     transform = attrs.get("transform", "")
 
@@ -305,57 +300,23 @@ def _text_elem_to_paths(
             f"text_to_paths has no placement for dominant-baseline="
             f"{dominant_baseline!r}; supported: {', '.join(drops)}"
         )
-    dy = _parse_dy(dy_str, font_size)
-    baseline_y = y + dy + drops[dominant_baseline] * scale
-
     metrics_style = TextStyle(font_size, font_weight, MetricsFace.INTER)
 
-    # Compute per-character advances from the same tables used by layout.
-    glyphs: list[tuple[str | None, float]] = []
-    for ch in text_content:
-        codepoint = DEFAULT_TEXT_METRICS.inter_glyph_codepoint(ch, metrics_style)
-        gn = cmap.get(codepoint) if cmap else None
-        if gn is not None and gn in glyphset:
-            glyphs.append(
-                (
-                    gn,
-                    DEFAULT_TEXT_METRICS.advance(ch, metrics_style, TextRole.DEBUG),
-                )
-            )
-        else:
-            glyphs.append(
-                (
-                    None,
-                    DEFAULT_TEXT_METRICS.advance(ch, metrics_style, TextRole.DEBUG),
-                )
-            )
-
-    total_width = sum(adv for _, adv in glyphs)
-
-    if text_anchor == "middle":
-        start_x = x - total_width / 2.0
-    elif text_anchor == "end":
-        start_x = x - total_width
-    else:
-        start_x = x
-
+    # Each line's dy moves the pen from the previous line's position, and the
+    # dominant-baseline drop applies to every line alike.
+    pen_y = y + _parse_dy(attrs.get("dy", "0"), font_size)
     path_parts: list[str] = []
-    cx = start_x
-    for glyph_name, advance in glyphs:
-        if glyph_name is not None:
-            pen = SVGPathPen(glyphset)
-            glyphset[glyph_name].draw(pen)
-            d = pen.getCommands()
-            if d:
-                # Font coords: y-up.  SVG coords: y-down.
-                # translate(cx, baseline_y) scale(scale, -scale) maps
-                # font origin (0,0) to (cx, baseline_y) with y-axis flipped.
-                t = (
-                    f"translate({cx:.3f},{baseline_y:.3f})"
-                    f" scale({scale:.6f},{-scale:.6f})"
-                )
-                path_parts.append(f'<path d="{d}" transform="{t}"/>')
-        cx += advance
+    for line_x, line_dy, text in _text_lines(attrs, match.group(2), font_size):
+        pen_y += line_dy
+        path_parts += _line_paths(
+            text,
+            _anchored_start_x(text, line_x, text_anchor, metrics_style),
+            pen_y + drops[dominant_baseline] * scale,
+            scale,
+            glyphset,
+            cmap,
+            metrics_style,
+        )
 
     if not path_parts:
         return ""
@@ -371,6 +332,85 @@ def _text_elem_to_paths(
         group_attrs += " " + passthrough_attrs
 
     return f"<g {group_attrs}>{''.join(path_parts)}</g>"
+
+
+def _text_lines(
+    attrs: dict[str, str], content: str, font_size: float
+) -> list[tuple[float, float, str]]:
+    """``(x, dy, text)`` for each drawn line: one per ``<tspan>`` child, or the
+    element's own text when it has none.  Entities are decoded."""
+    if "<" not in content:
+        return [(float(attrs.get("x", "0")), 0.0, html.unescape(content))]
+    if _TSPAN_RE.sub("", content).strip():
+        raise ValueError(f"text_to_paths cannot place mixed <text> content {content!r}")
+    lines = []
+    for span in _TSPAN_RE.finditer(content):
+        span_attrs = _parse_attrs(span.group(1))
+        if "x" not in span_attrs:
+            raise ValueError(
+                f"text_to_paths needs an x on every <tspan>: {span.group(0)!r}"
+            )
+        lines.append(
+            (
+                float(span_attrs["x"]),
+                _parse_dy(span_attrs.get("dy", "0"), font_size),
+                html.unescape(span.group(2)),
+            )
+        )
+    return lines
+
+
+def _anchored_start_x(
+    text: str, x: float, text_anchor: str, metrics_style: TextStyle
+) -> float:
+    """Left edge of *text* anchored at *x*, measured with the layout's advances."""
+    width = sum(
+        DEFAULT_TEXT_METRICS.advance(ch, metrics_style, TextRole.DEBUG) for ch in text
+    )
+    if text_anchor == "middle":
+        return x - width / 2.0
+    if text_anchor == "end":
+        return x - width
+    return x
+
+
+def _line_paths(
+    text: str,
+    start_x: float,
+    baseline_y: float,
+    scale: float,
+    glyphset: Mapping[str, Any],
+    cmap: dict[int, str] | None,
+    metrics_style: TextStyle,
+) -> list[str]:
+    """One ``<path>`` per drawn glyph of *text*, in user-space coordinates.
+
+    The glyph transform is baked into the outline rather than set as a
+    ``transform`` attribute: a stroke inherited from the group (the label halo)
+    would otherwise be scaled down with the font units to a hairline."""
+    from fontTools.pens.svgPathPen import SVGPathPen  # type: ignore[import]
+    from fontTools.pens.transformPen import TransformPen  # type: ignore[import]
+
+    parts: list[str] = []
+    cx = start_x
+    for ch in text:
+        codepoint = DEFAULT_TEXT_METRICS.inter_glyph_codepoint(ch, metrics_style)
+        glyph_name = cmap.get(codepoint) if cmap else None
+        if glyph_name is not None and glyph_name in glyphset:
+            pen = SVGPathPen(glyphset, ntos=_coord)
+            glyphset[glyph_name].draw(
+                TransformPen(pen, (scale, 0, 0, -scale, cx, baseline_y))
+            )
+            d = pen.getCommands()
+            if d:
+                parts.append(f'<path d="{d}"/>')
+        cx += DEFAULT_TEXT_METRICS.advance(ch, metrics_style, TextRole.DEBUG)
+    return parts
+
+
+def _coord(value: float) -> str:
+    text = f"{value:.3f}".rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
 
 
 def _passthrough_attrs(attrs: dict[str, str]) -> str:
