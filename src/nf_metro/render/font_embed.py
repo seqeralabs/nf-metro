@@ -92,6 +92,8 @@ _ATTR_RE = re.compile(r'([\w:.-]+)=["\']([^"\']*)["\']')
 # Match an existing <style> block in the SVG.
 _STYLE_BLOCK_RE = re.compile(r"(<style>)(.*?)(</style>)", re.DOTALL)
 
+_LENGTH_RE = re.compile(r"([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(em|px)?")
+
 # Sentinel after </defs> for inserting a new <style> block.
 _DEFS_END = "</defs>"
 
@@ -145,16 +147,13 @@ def _parse_attrs(attrs_str: str) -> dict[str, str]:
 
 
 def _parse_length(value: str, font_size: float) -> float:
-    """Convert a length such as '0.3em', '5' or '5px' to pixels; 'normal' is 0."""
-    value = value.strip()
-    if value.endswith("em"):
-        return float(value[:-2]) * font_size
-    if value.endswith("px"):
-        return float(value[:-2])
-    try:
-        return float(value)
-    except ValueError:
+    """Convert a length such as '0.3em', '5' or '5px' to pixels; anything
+    else, 'normal' included, is 0."""
+    match = _LENGTH_RE.fullmatch(value.strip())
+    if match is None:
         return 0.0
+    number, unit = float(match.group(1)), match.group(2)
+    return number * font_size if unit == "em" else number
 
 
 # ── public API ───────────────────────────────────────────────────────────────

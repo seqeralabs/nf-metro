@@ -337,3 +337,25 @@ def test_text_to_paths_rejects_an_unplaced_dominant_baseline() -> None:
             '<svg xmlns="http://www.w3.org/2000/svg"><text x="0" y="20" '
             'font-size="13" dominant-baseline="middle">A</text></svg>'
         )
+
+
+@pytest.mark.parametrize(
+    ("value", "pixels"),
+    [
+        ("0.5em", 5.0),
+        ("3px", 3.0),
+        (" -2 ", -2.0),
+        (".25em", 2.5),
+        ("1e1px", 10.0),
+        ("0.1rem", 0.0),
+        ("2ex", 0.0),
+        ("normal", 0.0),
+        ("em", 0.0),
+    ],
+)
+def test_text_to_paths_reads_only_em_px_and_unitless_lengths(
+    value: str, pixels: float
+) -> None:
+    from nf_metro.render.font_embed import _parse_length
+
+    assert _parse_length(value, 10.0) == pytest.approx(pixels)
