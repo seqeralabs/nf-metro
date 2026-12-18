@@ -462,6 +462,8 @@ the side where its anchor is the outermost of them.
   - Stage 1.1 TB/BT label room (`record_beside_label_sides`,
     `_reserve_beside_label_room`): a side label takes the side away from the
     loop that skirts its station, and its room clears the loop's lane.
+  - Stage 1.1 box (`_layout_single_section`): the loop's seat counts with
+    the bypass Vs, so the box holds its lane with the curve clearance.
   - Stage 3.1 port anchoring (`_find_connected_internal_coord`) skips an edge
     that reaches its port through a loop; Stage 3.1's fan-in test
     (`_find_downstream_bundle_y`), the Stage 4.4 exit snap and the Stage 4.8

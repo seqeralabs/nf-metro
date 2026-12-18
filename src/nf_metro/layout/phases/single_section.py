@@ -13,7 +13,9 @@ from nf_metro.layout.bypass_requests import (
     margin_loop_view,
     record_beside_label_sides,
     resolve_section_bypass_requests,
+    seat_position,
     skirted_stations,
+    unseated_margin_loops,
 )
 from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
@@ -539,12 +541,19 @@ def _layout_single_section(
     # extent, and only by enough for the diversion curve to clear the
     # section edge (~the corner radius + half a station flat) - much less
     # than the full station_y_padding (which is reserved for label
-    # clearance around real stations).
+    # clearance around real stations).  A MARGIN loop not yet a station
+    # counts at its seat.
     real_for_bbox = [s for s in sub.stations.values() if not is_bypass_v(s.id)]
     if not real_for_bbox:
         real_for_bbox = list(sub.stations.values())
+    loop_seats = [
+        seat_position(graph, seat, sub.stations)
+        for seat in unseated_margin_loops(graph, section.id)
+    ]
     bypass_v_ys = [s.y for s in sub.stations.values() if is_bypass_v(s.id)]
+    bypass_v_ys += [y for _x, y in loop_seats]
     bypass_v_xs = [s.x for s in sub.stations.values() if is_bypass_v(s.id)]
+    bypass_v_xs += [x for x, _y in loop_seats]
     xs = [s.x for s in real_for_bbox]
     ys = [s.y for s in real_for_bbox]
     extra_label_h = _multiline_label_padding(sub)

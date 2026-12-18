@@ -160,3 +160,33 @@ def test_a_trunk_shift_may_not_grow_into_a_neighbouring_column(
             check(graph, graph.sections["grown"])
     else:
         check(graph, graph.sections["grown"])
+
+
+# Each map has a MARGIN loop whose lane lies beyond its vertical section's
+# stations.
+MARGIN_LOOP_LANES = (
+    "examples/topologies/bt_entry_same_line_bypass_on_chain.mmd",
+    "tests/data/canvas_placement/f8400937.mmd",
+    "tests/data/gate_witnesses/f8500449.mmd",
+    "tests/data/lane_plan_c9/later_part_crossing_bundle.mmd",
+)
+
+
+@pytest.mark.parametrize("path", MARGIN_LOOP_LANES, ids=lambda p: Path(p).stem)
+def test_a_vertical_box_holds_its_margin_loop_lanes(path: str) -> None:
+    source = ROOT / path
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(source.read_text(), source_dir=str(source.parent))
+    outside = [
+        (section.id, sid)
+        for section in graph.sections.values()
+        for sid in section.station_ids
+        if graph.stations[sid].is_hidden
+        and not (
+            section.bbox_x - 0.5
+            <= graph.stations[sid].x
+            <= section.bbox_x + section.bbox_w + 0.5
+        )
+    ]
+    assert outside == []
