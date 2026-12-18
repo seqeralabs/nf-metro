@@ -46,11 +46,13 @@ from nf_metro.layout.pass_metrics import (
     min_inter_section_gap,
     min_station_flat_length,
 )
-from nf_metro.layout.route_topology import divergence_junction_sources
+from nf_metro.layout.route_topology import (
+    divergence_junction_exit_ports,
+    divergence_junction_sources,
+)
 from nf_metro.layout.routing.common import (
     flanked_cross_row_riser_neighbour_col,
     inter_row_wrap_band,
-    lines_by_section,
     max_grid_row_with_content,
     merge_junction_ids,
     resolve_section,
@@ -939,29 +941,20 @@ def _around_stack_junction_row_minimums(
     per_gap: dict[tuple[int, int], dict[str, set[str]]] = defaultdict(
         lambda: defaultdict(set)
     )
-    section_lines = lines_by_section(graph)
-    for junction_id, exit_port_id in divergence_junction_sources(graph).items():
-        for edge in stack_diverted_junction_branches(
-            graph, junction_id, exit_port_id, section_lines
-        ):
-            src_row = graph.sections[graph.ports[exit_port_id].section_id].grid_row
-            tgt_row = graph.sections[graph.ports[edge.target].section_id].grid_row
-            step = 1 if tgt_row > src_row else -1
-            per_gap[_ordered_gap(src_row, src_row + step)][junction_id].add(
-                edge.line_id
-            )
-            per_gap[_ordered_gap(tgt_row - step, tgt_row)][junction_id].add(
-                edge.line_id
-            )
+    exit_ports = divergence_junction_exit_ports(graph)
+    diverted = stack_diverted_junction_branches(graph, exit_ports)
+    for junction_id, edge in diverted.items():
+        lo, hi = sorted(
+            graph.sections[graph.ports[port_id].section_id].grid_row
+            for port_id in (exit_ports[junction_id], edge.target)
+        )
+        per_gap[(lo, lo + 1)][junction_id].add(edge.line_id)
+        per_gap[(hi - 1, hi)][junction_id].add(edge.line_id)
     offset_step = graph_offset_step(graph)
     return {
         gap: inter_row_wrap_band(widest, offset_step)
         for gap, widest in _widest_lines_per_gap(per_gap).items()
     }
-
-
-def _ordered_gap(row_a: int, row_b: int) -> tuple[int, int]:
-    return (row_a, row_b) if row_a < row_b else (row_b, row_a)
 
 
 def _over_top_wrap_row_minimums(graph: MetroGraph) -> dict[tuple[int, int], int]:

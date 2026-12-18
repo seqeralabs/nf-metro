@@ -15,29 +15,26 @@ import warnings
 from pathlib import Path
 
 import pytest
+from conftest import parse_and_layout, route_graph
+from layout_metrics import drawn_polylines
+from layout_validator import check_edge_section_crossing
 
 from nf_metro.api import render_string
-from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.geometry import section_lane_sign
 from nf_metro.layout.phases.junctions import _resolve_source_xy
-from nf_metro.layout.route_topology import divergence_junction_sources
-from nf_metro.layout.routing import compute_station_offsets, route_edges
-from nf_metro.layout.routing.common import (
-    _v_segment_crosses_other_section,
-    apply_route_offsets,
-    lines_by_section,
-    stack_diverted_junction_branches,
-)
-from nf_metro.layout.routing.normalize import _h_segment_crosses_other_section
+from nf_metro.layout.route_topology import divergence_junction_exit_ports
+from nf_metro.layout.routing.common import stack_diverted_junction_branches
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
-from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
 
 TOPOLOGIES = Path("examples/topologies")
-FIXTURES = (
+STACKED_FORKS = (
     "tb_bottom_exit_junction_stacked_fork.mmd",
     "tb_bottom_exit_junction_stacked_fork_two_lines.mmd",
     "bt_top_exit_junction_stacked_fork_two_lines.mmd",
+)
+FIXTURES = (
+    *STACKED_FORKS,
     "bottom_exit_junction_collinear_top_entry.mmd",
     "bottom_exit_junction_offset_target.mmd",
 )
@@ -51,14 +48,9 @@ def _laid_out(name: str):
 def _laid_out_text(text: str, *, validate: bool = False):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = parse_metro_mermaid(text)
-        compute_layout(graph, validate=validate)
-        offsets = compute_station_offsets(graph)
-        routes = route_edges(graph, station_offsets=offsets)
-    polylines = [
-        (route, apply_route_offsets(route, offsets)) for route in routes if route.points
-    ]
-    return graph, offsets, polylines
+        graph = parse_and_layout(text, validate=validate)
+        routes, offsets = route_graph(graph)
+    return graph, offsets, routes, drawn_polylines(routes, offsets)
 
 
 def _fork(graph):
@@ -68,15 +60,8 @@ def _fork(graph):
 
 
 @pytest.mark.parametrize("name", FIXTURES)
-def test_renders(name: str) -> None:
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        assert render_string((TOPOLOGIES / name).read_text())
-
-
-@pytest.mark.parametrize("name", FIXTURES)
 def test_branches_leave_the_junction_on_the_feeder_lane(name: str) -> None:
-    graph, offsets, polylines = _laid_out(name)
+    graph, offsets, _routes, polylines = _laid_out(name)
     junction, port = _fork(graph)
     assert port.side in (PortSide.TOP, PortSide.BOTTOM)
     lane_sign = section_lane_sign(
@@ -112,23 +97,11 @@ def test_branches_leave_the_junction_on_the_feeder_lane(name: str) -> None:
 
 @pytest.mark.parametrize("name", FIXTURES)
 def test_inter_section_legs_clear_other_sections(name: str) -> None:
-    graph, _offsets, polylines = _laid_out(name)
-    for route, points in polylines:
-        if not route.is_inter_section:
-            continue
-        exclude = {
-            graph.stations[station_id].section_id
-            for station_id in (route.edge.source, route.edge.target)
-        }
-        for (x1, y1), (x2, y2) in zip(points, points[1:]):
-            if abs(x1 - x2) <= TOLERANCE:
-                assert not _v_segment_crosses_other_section(
-                    graph, x1, y1, y2, exclude
-                ), f"{route.edge.source}->{route.edge.target} drops through a box"
-            if abs(y1 - y2) <= TOLERANCE:
-                assert not _h_segment_crosses_other_section(
-                    graph, x1, x2, y1, exclude
-                ), f"{route.edge.source}->{route.edge.target} runs through a box"
+    graph, offsets, routes, _polylines = _laid_out(name)
+    violations = check_edge_section_crossing(
+        graph, margin=0.0, _precomputed=(offsets, routes)
+    )
+    assert not violations, [violation.message for violation in violations]
 
 
 _TWO_BRANCHES_PAST_THE_STACK = """\
@@ -211,24 +184,17 @@ graph LR
 """
 
 
-def _stack_diversions(graph) -> dict[str, tuple[str, ...]]:
-    section_lines = lines_by_section(graph)
-    return {
-        junction_id: tuple(
-            edge.target
-            for edge in stack_diverted_junction_branches(
-                graph, junction_id, exit_port_id, section_lines
-            )
-        )
-        for junction_id, exit_port_id in divergence_junction_sources(graph).items()
-    }
+def _stack_diversions(graph):
+    return stack_diverted_junction_branches(
+        graph, divergence_junction_exit_ports(graph)
+    )
 
 
-@pytest.mark.parametrize("name", FIXTURES[:3])
+@pytest.mark.parametrize("name", STACKED_FORKS)
 def test_one_branch_diverts_round_the_stack(name: str) -> None:
-    graph, _offsets, _polylines = _laid_out(name)
+    graph, _offsets, _routes, _polylines = _laid_out(name)
     junction, _port = _fork(graph)
-    assert len(_stack_diversions(graph)[junction.id]) == 1
+    assert junction.id in _stack_diversions(graph)
 
 
 @pytest.mark.parametrize(
@@ -241,9 +207,8 @@ def test_shared_stack_gap_keeps_the_straight_drops(text: str) -> None:
     second branch would divert too or a sibling leaves the column through it."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = parse_metro_mermaid(text)
-        compute_layout(graph)
-    assert not any(_stack_diversions(graph).values())
+        graph = parse_and_layout(text)
+    assert not _stack_diversions(graph)
 
 
 _ADJACENT_ROW_TRAILING_EXIT = """\
@@ -285,7 +250,9 @@ def test_adjacent_row_trailing_exit_turns_in_the_shared_gap() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         assert render_string(_ADJACENT_ROW_TRAILING_EXIT)
-        graph, _offsets, polylines = _laid_out_text(_ADJACENT_ROW_TRAILING_EXIT)
+        graph, _offsets, _routes, polylines = _laid_out_text(
+            _ADJACENT_ROW_TRAILING_EXIT
+        )
     (points,) = [
         points
         for route, points in polylines
@@ -341,7 +308,7 @@ def test_trailing_top_exit_junction_is_predicted_on_its_column() -> None:
     """Entry-port alignment reads a fork junction through
     ``_resolve_source_xy`` before junctions are placed, so a BT section's
     trailing TOP exit must be read on the column its junction stands in."""
-    graph, _offsets, _polylines = _laid_out(
+    graph, _offsets, _routes, _polylines = _laid_out(
         "bt_top_exit_junction_stacked_fork_two_lines.mmd"
     )
     junction, port = _fork(graph)

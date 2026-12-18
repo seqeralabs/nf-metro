@@ -259,16 +259,32 @@ def trailing_perp_side(direction: str) -> PortSide:
     return PortSide.BOTTOM if AxisFrame.flow_sign(direction) > 0 else PortSide.TOP
 
 
+def facing_perp_side(direction: str) -> PortSide:
+    """The TOP/BOTTOM side an entry faces a vertical-flow trailing exit from.
+
+    The opposite of :func:`trailing_perp_side`: an entry further along the
+    column meets the trunk through the edge turned towards the exit.
+    """
+    return PortSide.TOP if AxisFrame.flow_sign(direction) > 0 else PortSide.BOTTOM
+
+
+def trailing_exit_section(graph: MetroGraph, port: Port | None) -> Section | None:
+    """The vertical-flow section *port* is the trailing (flow-side) exit of."""
+    if port is None or port.is_entry:
+        return None
+    section = graph.sections.get(port.section_id)
+    if (
+        section is None
+        or not lanes_run_along_x(section.direction)
+        or port.side is not trailing_perp_side(section.direction)
+    ):
+        return None
+    return section
+
+
 def is_trailing_exit(graph: MetroGraph, port: Port | None) -> bool:
     """Whether *port* is a vertical-flow section's trailing (flow-side) exit."""
-    section = graph.sections.get(port.section_id) if port is not None else None
-    return (
-        port is not None
-        and not port.is_entry
-        and section is not None
-        and lanes_run_along_x(section.direction)
-        and port.side is trailing_perp_side(section.direction)
-    )
+    return trailing_exit_section(graph, port) is not None
 
 
 def lines_by_section(graph: MetroGraph) -> dict[str, set[str]]:
@@ -2606,7 +2622,7 @@ def compute_bundle_info(
     graph: MetroGraph,
     junction_ids: set[str],
     line_priority: dict[str, int],
-    bottom_exit_junctions: set[str] | None = None,
+    bottom_exit_junctions: AbstractSet[str] | None = None,
     station_offsets: Mapping[tuple[str, str], float] | None = None,
 ) -> dict[tuple[str, str, str], tuple[int, int]]:
     """Pre-compute bundle assignments for inter-section edges.
@@ -3177,12 +3193,7 @@ def _v_segment_crosses_other_section(
     *,
     include_margin_boundary: bool = True,
 ) -> bool:
-    """Whether a vertical segment at *x* crosses a non-exempt section.
-
-    The segment and each section use open Y interiors. The X test includes the
-    expanded box boundary by default; callers policing a prospective move can
-    request an open expanded boundary without changing the segment endpoints.
-    """
+    """Whether :func:`v_segment_crossed_sections` yields any section."""
     return any(
         v_segment_crossed_sections(
             graph,
@@ -3208,7 +3219,10 @@ def v_segment_crossed_sections(
 ) -> Iterator[Section]:
     """Each non-exempt section a vertical segment at *x* crosses.
 
-    Same crossing test as :func:`_v_segment_crosses_other_section`.
+    The segment and each section use open Y interiors.  Each box is widened by
+    *margin* either side, and *x* on that widened edge counts as crossing
+    unless *include_margin_boundary* is false, which callers policing a
+    prospective move use for an open edge without changing the endpoints.
     """
     lo_y, hi_y = (y1, y2) if y1 <= y2 else (y2, y1)
     for section in graph.sections.values():
@@ -3811,12 +3825,9 @@ def corridor_lanes(runs: Iterable[CorridorRun]) -> list[CorridorLane]:
 
 
 def stack_diverted_junction_branches(
-    graph: MetroGraph,
-    junction_id: str,
-    exit_port_id: str,
-    section_lines: Mapping[str, AbstractSet[str]],
-) -> tuple[Edge, ...]:
-    """The branch of a trailing-exit junction that diverts round its column's stack.
+    graph: MetroGraph, divergence_exit_ports: Mapping[str, str]
+) -> dict[str, Edge]:
+    """Per trailing-exit junction, the branch that diverts round its column's stack.
 
     A divergence junction fed through a vertical-flow section's trailing exit
     stands on that exit's column.  A branch into a facing entry further along
@@ -3825,21 +3836,33 @@ def stack_diverted_junction_branches(
     diversion owns the gap beside the column and the jogs into it outright, so
     it is taken only when it is the junction's sole diverting branch and every
     sibling carries straight on down the column into a facing entry; otherwise
-    no branch diverts (an empty result).
+    the junction has no entry here.  *divergence_exit_ports* maps each
+    divergence junction to the exit port feeding it.
     """
-    exit_port = graph.ports.get(exit_port_id)
-    src_sec = graph.sections.get(exit_port.section_id) if exit_port else None
-    if (
-        exit_port is None
-        or exit_port.is_entry
-        or src_sec is None
-        or not lanes_run_along_x(src_sec.direction)
-    ):
-        return ()
-    trailing = trailing_perp_side(src_sec.direction)
-    if exit_port.side is not trailing:
-        return ()
-    facing = PortSide.TOP if trailing is PortSide.BOTTOM else PortSide.BOTTOM
+    trailing_fed = {
+        junction_id: section
+        for junction_id, exit_port_id in divergence_exit_ports.items()
+        if (section := trailing_exit_section(graph, graph.ports.get(exit_port_id)))
+        is not None
+    }
+    if not trailing_fed:
+        return {}
+    section_lines = lines_by_section(graph)
+    result: dict[str, Edge] = {}
+    for junction_id, src_sec in trailing_fed.items():
+        branch = _stack_diverted_branch(graph, junction_id, src_sec, section_lines)
+        if branch is not None:
+            result[junction_id] = branch
+    return result
+
+
+def _stack_diverted_branch(
+    graph: MetroGraph,
+    junction_id: str,
+    src_sec: Section,
+    section_lines: Mapping[str, AbstractSet[str]],
+) -> Edge | None:
+    facing = facing_perp_side(src_sec.direction)
     diverted: list[Edge] = []
     for edge in graph.edges_from(junction_id):
         port = graph.ports.get(edge.target)
@@ -3850,7 +3873,7 @@ def stack_diverted_junction_branches(
             or port.side is not facing
             or not sections_share_a_column(src_sec, tgt_sec)
         ):
-            return ()
+            return None
         lo, hi = sorted((src_sec.grid_row, tgt_sec.grid_row))
         if any(
             lo < section.grid_row < hi
@@ -3859,7 +3882,7 @@ def stack_diverted_junction_branches(
             for section in graph.sections.values()
         ):
             diverted.append(edge)
-    return tuple(diverted) if len(diverted) == 1 else ()
+    return diverted[0] if len(diverted) == 1 else None
 
 
 def _compute_diagonal_placement(

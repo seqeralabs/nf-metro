@@ -91,7 +91,9 @@ def _fake_graph(**fields: object) -> SimpleNamespace:
 
 
 def _port(side: PortSide, *, is_entry: bool) -> SimpleNamespace:
-    return SimpleNamespace(side=side, is_entry=is_entry)
+    """A port on the target's section if *is_entry*, else on the source's."""
+    section_id = "tgt_sec" if is_entry else "src_sec"
+    return SimpleNamespace(side=side, is_entry=is_entry, section_id=section_id)
 
 
 def _ctx(**overrides: object) -> SimpleNamespace:
