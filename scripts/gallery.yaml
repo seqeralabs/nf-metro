@@ -1275,10 +1275,9 @@ gallery:
     description:
       "A TB section's bottom exit forks two lines at a junction: both enter the
       section below, which fans them apart, and one also runs on to the section
-      after it. That line carries straight on down the column over the fanning
-      section's own trunk, and each line leaves the fork on the lane its feeder
-      holds, so the fan starts at the entry with no step at the junction
-      (issue #2045)."
+      after it. That line detours round the fanning section rather than down
+      its trunk, and each line leaves the fork on the lane its feeder holds, so
+      the fan starts at the entry with no step at the junction (issue #2045)."
   - id: shared_cell_fork_trunk_align
     source_dir: examples/topologies
     category: Inter-section Routing
