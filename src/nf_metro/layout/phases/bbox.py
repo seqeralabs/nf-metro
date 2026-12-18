@@ -22,6 +22,7 @@ from nf_metro.layout.constants import (
 from nf_metro.layout.geometry import (
     grid_spans_overlap,
     measured_distance,
+    section_bbox_span,
     sections_share_a_column,
     shift_section,
 )
@@ -181,6 +182,14 @@ def _shift_rows_from(
             shift_section(graph, s, dy=deficit)
 
 
+def _box_top(section: Section) -> float:
+    return section_bbox_span(section, "y")[0]
+
+
+def _box_bottom(section: Section) -> float:
+    return section_bbox_span(section, "y")[1]
+
+
 def measure_row_gap_clearance(
     graph: MetroGraph, section_y_gap: float
 ) -> tuple[BoundaryClearanceDemand, ...]:
@@ -198,7 +207,9 @@ def measure_row_gap_clearance(
       Those need no column overlap with the upper-row endpoint bbox, only with
       the lower section they would otherwise crowd against;
     * the two row envelopes, for a bottommost-row merge trunk whose channel is
-      bounded by them rather than by the columns it travels.
+      bounded by them rather than by the columns it travels;
+    * the boxes a wrap run passes under and the boxes it passes over
+      (:func:`run_gap_shortfalls`).
 
     Pure measurement: the caller decides whether to translate.  Every blocker
     the deficit is measured from lies wholly above the boundary, and every box
@@ -212,10 +223,12 @@ def measure_row_gap_clearance(
     from nf_metro.layout.section_placement import (
         _inter_row_routing_minimums,
         _merge_trunk_row_minimums,
+        run_gap_shortfalls,
     )
 
     routing_min = _inter_row_routing_minimums(graph)
     envelope_min = _merge_trunk_row_minimums(graph)
+    runs = run_gap_shortfalls(graph, _box_top, _box_bottom, path_known=True)
 
     sections_by_row_start: dict[int, list[Section]] = defaultdict(list)
     for s in graph.sections.values():
@@ -287,6 +300,16 @@ def measure_row_gap_clearance(
                         if abs(s.bbox_y + s.bbox_h - envelope_bottom) <= COORD_TOLERANCE
                     ),
                     "the row envelope above it",
+                )
+            )
+        run = runs.get(r)
+        if run is not None:
+            candidates.append(
+                (
+                    run.deficit,
+                    run.band,
+                    run.blockers,
+                    "a wrap run under the boxes it passes",
                 )
             )
         deficit, required, blockers, source = max(candidates, key=lambda item: item[0])
@@ -1381,6 +1404,11 @@ def _tighten_lower_rows_after_shrink(graph: MetroGraph, section_y_gap: float) ->
     stations and ports) upward by that amount.  Junctions live in
     inter-section space and routing recomputes after layout, so
     their positions are left alone.
+
+    A gap hosting a wrap run also floors the pull at the run's band,
+    measured against the boxes the run passes under
+    (:func:`run_gap_shortfalls`): the row rises no further than that band
+    allows, and a gap already short of it is not pulled at all.
     """
     if not graph.sections:
         return
@@ -1388,6 +1416,7 @@ def _tighten_lower_rows_after_shrink(graph: MetroGraph, section_y_gap: float) ->
     from nf_metro.layout.section_placement import (
         _inter_row_routing_minimums,
         _merge_trunk_row_minimums,
+        run_gap_shortfalls,
     )
 
     # A horizontal run an inter-row gap must host -- an entry-wrap bundle or a
@@ -1494,6 +1523,11 @@ def _tighten_lower_rows_after_shrink(graph: MetroGraph, section_y_gap: float) ->
             # section pair records the two rows as related at all.
             envelope_top = min(ls.bbox_y for ls in lower)
             slack = min(slack, envelope_top - (global_floor + envelope_gap))
+        run = run_gap_shortfalls(
+            graph, _box_top, _structural_bottom, path_known=True
+        ).get(r)
+        if run is not None:
+            slack = min(slack, -run.deficit)
         if slack <= SAME_COORD_TOLERANCE:
             continue
 

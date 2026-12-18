@@ -86,6 +86,14 @@ _EXEMPTIONS = {
     "section_placement.py::_enforce_min_row_gaps": (
         "row-gap enforcement has a paired column-gap pass"
     ),
+    "section_placement.py::_wrap_run_column_spans": (
+        "a wrap run's inter-row gap is row-scoped like _wrap_bundle_row_minimums; "
+        "its column span is read through the paired section_column_span primitive"
+    ),
+    "section_placement.py::run_gap_shortfalls": (
+        "the measure of an inter-row gap a wrap run owes is row-scoped like "
+        "_wrap_bundle_row_minimums, which has no inter-column mirror"
+    ),
     (
         "section_placement.py::reenforce_column_gaps.<locals>."
         "<lambda:keyword:right_extent>"

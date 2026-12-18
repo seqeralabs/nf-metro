@@ -13,6 +13,7 @@ __all__ = ["place_sections", "position_ports"]
 import warnings
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterator
+from typing import NamedTuple
 
 from nf_metro.layout.bypass_requests import margin_loop_at, seat_position
 from nf_metro.layout.constants import (
@@ -31,6 +32,7 @@ from nf_metro.layout.constants import (
 from nf_metro.layout.geometry import (
     AxisFrame,
     box_growth_sign,
+    grid_spans_overlap,
     lanes_run_along_x,
     lanes_run_along_y,
     packed_section_visual_order,
@@ -50,6 +52,7 @@ from nf_metro.layout.route_topology import divergence_junction_sources
 from nf_metro.layout.routing.common import (
     flanked_cross_row_riser_neighbour_col,
     inter_row_wrap_band,
+    junction_source_ports,
     max_grid_row_with_content,
     merge_junction_ids,
     resolve_section,
@@ -921,6 +924,146 @@ def _inter_row_routing_minimums(graph: MetroGraph) -> dict[tuple[int, int], floa
     return minimums
 
 
+class RunGapShortfall(NamedTuple):
+    """How far one row boundary falls short of the band its wrap runs need."""
+
+    deficit: float
+    band: float
+    blockers: tuple[str, ...]
+
+
+def _wrap_run_column_spans(
+    graph: MetroGraph,
+) -> dict[tuple[int, int], set[tuple[int, int, str, str]]]:
+    """The grid columns each inter-row wrap run passes under, per row gap.
+
+    Edge selection and gap attribution are :func:`_wrap_bundle_row_minimums`'.
+    A run lies between the side of the source it leaves and the side of the
+    target it enters; a two-legged LEFT entry reached from its own side has no
+    flat leg in the gap.  Each entry is ``(lo_col, hi_col, source section id,
+    source port id)``.
+    """
+    spans: dict[tuple[int, int], set[tuple[int, int, str, str]]] = defaultdict(set)
+    divergence_ids = set(divergence_junction_sources(graph))
+    sides = (PortSide.LEFT, PortSide.RIGHT, PortSide.TOP)
+    for edge, port, src_sec, tgt_sec in _entry_wrap_edges(graph, sides):
+        if src_sec.grid_row_span != 1:
+            continue
+        two_leg = False
+        if port.side == PortSide.LEFT and section_precedes(graph, src_sec, tgt_sec):
+            if not (
+                _left_entry_descent_hugs_absent_neighbour(graph, tgt_sec)
+                and _bypass_has_intervening_section(graph, src_sec, tgt_sec)
+            ):
+                continue
+            two_leg = True
+        elif port.side == PortSide.RIGHT and section_precedes(graph, tgt_sec, src_sec):
+            continue
+        source_port = graph.ports.get(edge.source) or next(
+            iter(junction_source_ports(graph, edge.source)), None
+        )
+        exit_side = source_port.side if source_port is not None else None
+        port_id = source_port.id if source_port is not None else ""
+        src_lo, src_hi = section_column_span(src_sec)
+        tgt_lo, tgt_hi = section_column_span(tgt_sec)
+        span: tuple[int, int] | None
+        if two_leg:
+            span = None
+        elif port.side == PortSide.LEFT:
+            span = (
+                tgt_lo,
+                max(tgt_hi, src_lo - 1 if exit_side == PortSide.LEFT else src_hi),
+            )
+        elif port.side == PortSide.RIGHT:
+            span = (
+                min(tgt_lo, src_hi + 1 if exit_side == PortSide.RIGHT else src_lo),
+                tgt_hi,
+            )
+        elif src_hi < tgt_lo:
+            span = (src_hi + 1 if exit_side == PortSide.RIGHT else src_lo, tgt_hi)
+        elif src_lo > tgt_hi:
+            span = (tgt_lo, src_lo - 1 if exit_side == PortSide.LEFT else src_hi)
+        else:
+            span = (tgt_lo, tgt_hi)
+        src_row, tgt_row = src_sec.grid_row, tgt_sec.grid_row
+        if abs(src_row - tgt_row) == 1:
+            gap = (src_row, tgt_row) if tgt_row > src_row else (tgt_row, src_row)
+        elif port.side == PortSide.RIGHT and src_row < tgt_row:
+            gap = (src_row, src_row + 1)
+        elif port.side == PortSide.LEFT and src_row < tgt_row:
+            gap = (tgt_row - 1, tgt_row)
+            if (
+                span is not None
+                and edge.source in divergence_ids
+                and graph.is_packed_section(src_sec.id)
+            ):
+                spans[(src_row, src_row + 1)].add((*span, src_sec.id, port_id))
+        else:
+            continue
+        if span is not None:
+            spans[gap].add((*span, src_sec.id, port_id))
+    return spans
+
+
+def _under_columns(sections: list[Section], lo: int, hi: int) -> list[Section]:
+    return [s for s in sections if grid_spans_overlap(section_column_span(s), (lo, hi))]
+
+
+def run_gap_shortfalls(
+    graph: MetroGraph,
+    top: Callable[[Section], float],
+    bottom: Callable[[Section], float],
+    *,
+    path_known: bool,
+) -> dict[int, RunGapShortfall]:
+    """The one measure of what a row gap owes its wrap runs, per lower row.
+
+    A gap hosting a wrap run owes the run's band
+    (:func:`_inter_row_routing_minimums`), measured from the lowest box above
+    the run to the highest box below it.  Which boxes lie above the run is
+    read two ways:
+
+    * ``path_known=False`` (Stage 1.3, before any port or route exists): every
+      box ending in the upper row and every box starting in the lower row,
+      the whole-row reading;
+    * ``path_known=True`` (Stage 6.13 and :func:`measure_row_gap_clearance`):
+      of those, the boxes in the columns the run passes under.
+
+    Both readings key a row-spanning box on the row it ends in, so the path
+    reading never asks more of a gap than Stage 1.3 reserved unless a box
+    grew in between.  A deficit is signed: a negative one is the room the gap
+    has to spare.
+    """
+    routing = _inter_row_routing_minimums(graph)
+    live = [s for s in graph.sections.values() if s.bbox_h > 0]
+    spans = _wrap_run_column_spans(graph) if path_known else {}
+    out: dict[int, RunGapShortfall] = {}
+    for upper_row, lower_row in sorted(_wrap_bundle_row_minimums(graph)):
+        band = routing[(upper_row, lower_row)]
+        upper = [s for s in live if section_row_span(s)[1] == upper_row]
+        lower = [s for s in live if s.grid_row == lower_row]
+        if not path_known:
+            pairs = [(upper, lower)]
+        else:
+            pairs = []
+            for lo, hi, _src, _port in sorted(spans.get((upper_row, lower_row), ())):
+                pairs.append(
+                    (_under_columns(upper, lo, hi), _under_columns(lower, lo, hi))
+                )
+        for ups, lows in pairs:
+            if not ups or not lows:
+                continue
+            floor = max(bottom(s) for s in ups)
+            deficit = band - (min(top(s) for s in lows) - floor)
+            if lower_row not in out or deficit > out[lower_row].deficit:
+                out[lower_row] = RunGapShortfall(
+                    deficit,
+                    band,
+                    tuple(sorted(s.id for s in ups if bottom(s) >= floor - 1.0)),
+                )
+    return out
+
+
 def _over_top_wrap_row_minimums(graph: MetroGraph) -> dict[tuple[int, int], int]:
     """Per gap-above-a-row, the widest same-row over-top wrap bundle it hosts.
 
@@ -1579,6 +1722,14 @@ def _cols_overlap(a: Section, b: Section) -> bool:
     return a_left < b_right and b_left < a_right
 
 
+def _placed_top(section: Section) -> float:
+    return section.offset_y + section_bbox_span(section, "y")[0]
+
+
+def _placed_bottom(section: Section) -> float:
+    return section.offset_y + section_bbox_span(section, "y")[1]
+
+
 def _enforce_min_row_gaps(
     graph: MetroGraph,
     row_assign: dict[str, int],
@@ -1599,12 +1750,15 @@ def _enforce_min_row_gaps(
     inter-row horizontal run (an entry-wrap bundle or a bottommost-row
     merge-trunk channel) is widened so the run keeps full clearance from
     both bounding sections.  That requirement is bbox-to-bbox (no header
-    protrusion) and spans the row envelope, so it is checked against the
-    tightest envelope edges rather than only horizontally-overlapping pairs.
+    protrusion).  No port or route exists yet, so a wrap run's gap is read
+    across the whole rows (:func:`run_gap_shortfalls` with ``path_known``
+    false) and a merge trunk's across the row envelopes, rather than only
+    between horizontally-overlapping pairs.
     """
     if not row_assign:
         return
     wrap_min_by_pair = wrap_min_by_pair or {}
+    trunk_min = _merge_trunk_row_minimums(graph) if wrap_min_by_pair else {}
 
     min_row = min(row_assign.values())
     max_row = max(
@@ -1646,16 +1800,22 @@ def _enforce_min_row_gaps(
             header_deficit = min_gap - worst_gap
 
         # Routing deficit: keep an inter-row wrap bundle clear of both
-        # bounding sections.  Measured bbox-to-bbox across the whole row
-        # envelope (matching ``row_bottom_edge`` / ``row_top_edge``).
+        # bounding sections, and a bottommost merge trunk's channel clear of
+        # both row envelopes.  Bbox-to-bbox, no header protrusion.
         wrap_deficit = 0.0
         wrap_min = wrap_min_by_pair.get((row, row + 1))
         if wrap_min is not None:
-            envelope_bottom = max(s.offset_y + s.bbox_y + s.bbox_h for s in upper_secs)
-            envelope_top = min(s.offset_y + s.bbox_y for s in lower_secs)
-            envelope_gap = envelope_top - envelope_bottom
-            if envelope_gap < wrap_min:
-                wrap_deficit = wrap_min - envelope_gap
+            run = run_gap_shortfalls(
+                graph, _placed_top, _placed_bottom, path_known=False
+            ).get(row + 1)
+            if run is not None:
+                wrap_deficit = run.deficit
+            trunk_band = trunk_min.get((row, row + 1))
+            if trunk_band is not None:
+                envelope_gap = min(_placed_top(s) for s in lower_secs) - max(
+                    _placed_bottom(s) for s in upper_secs
+                )
+                wrap_deficit = max(wrap_deficit, trunk_band - envelope_gap)
 
         deficit = max(header_deficit, wrap_deficit)
         if deficit <= 0:
