@@ -26,7 +26,7 @@ from nf_metro.layout.phases.junctions import _resolve_source_xy
 from nf_metro.layout.port_order_plan import SideRule, port_travel
 from nf_metro.layout.route_topology import divergence_junction_exit_ports
 from nf_metro.layout.routing.common import right_normal_axis_sign
-from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
+from nf_metro.layout.routing.invariants import CurveInvariantError
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.trailing_exits import stack_diverted_junction_branches
 from nf_metro.parser.model import PortSide
@@ -373,14 +373,12 @@ def test_sibling_leaving_the_column_clears_the_stack() -> None:
 
 @pytest.mark.xfail(
     strict=True,
-    raises=ExitTurnInvariantError,
+    raises=CurveInvariantError,
     reason=(
         "#2135 step S4: several diverting branches of one fork share one "
-        "slotted band, as LR siblings do. Until then neither branch diverts, "
-        "both straight drops run down the column's one centre X, and the "
-        "emitted drop and the exit-turn template disagree on where the second "
-        "line steps onto it: ExitTurnInvariantError 'lane transition differs "
-        "from its template decision'"
+        "slotted band, as LR siblings do. Until then neither branch diverts "
+        "and both straight drops run down the column's one centre X, so l1 "
+        "and l4 overlay each other on one vertical channel"
     ),
 )
 def test_two_branches_past_the_stack_render() -> None:
@@ -388,8 +386,9 @@ def test_two_branches_past_the_stack_render() -> None:
         warnings.simplefilter("ignore")
         try:
             render_string(_TWO_BRANCHES_PAST_THE_STACK)
-        except ExitTurnInvariantError as error:
-            assert "lane transition differs from its template decision" in str(error)
+        except CurveInvariantError as error:
+            assert "collinear overlay: line 'l1'" in str(error)
+            assert "line 'l4'" in str(error)
             raise
 
 
