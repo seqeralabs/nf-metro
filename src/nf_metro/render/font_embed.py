@@ -68,6 +68,7 @@ _DROP_ATTRS = frozenset(
         "font-size",
         "text-anchor",
         "dy",
+        "letter-spacing",
         "dominant-baseline",
         "text-decoration",
         "aria-hidden",
@@ -143,15 +144,15 @@ def _parse_attrs(attrs_str: str) -> dict[str, str]:
     return dict(_ATTR_RE.findall(attrs_str))
 
 
-def _parse_dy(dy_str: str, font_size: float) -> float:
-    """Convert a dy value (e.g. '0.3em', '5', '5px') to pixels."""
-    dy_str = dy_str.strip()
-    if dy_str.endswith("em"):
-        return float(dy_str[:-2]) * font_size
-    if dy_str.endswith("px"):
-        return float(dy_str[:-2])
+def _parse_length(value: str, font_size: float) -> float:
+    """Convert a length such as '0.3em', '5' or '5px' to pixels; 'normal' is 0."""
+    value = value.strip()
+    if value.endswith("em"):
+        return float(value[:-2]) * font_size
+    if value.endswith("px"):
+        return float(value[:-2])
     try:
-        return float(dy_str)
+        return float(value)
     except ValueError:
         return 0.0
 
@@ -300,6 +301,7 @@ def _text_elem_to_paths(
             f"{dominant_baseline!r}; supported: {', '.join(drops)}"
         )
     metrics_style = TextStyle(font_size, font_weight, MetricsFace.INTER)
+    letter_spacing = _parse_length(attrs.get("letter-spacing", "0"), font_size)
 
     # Each line's dy moves the pen from the previous line's position, and the
     # dominant-baseline drop applies to every line alike.
@@ -309,12 +311,13 @@ def _text_elem_to_paths(
         pen_y += line_dy
         path_parts += _line_paths(
             text,
-            _anchored_start_x(text, line_x, text_anchor, metrics_style),
+            _anchored_start_x(text, line_x, text_anchor, metrics_style, letter_spacing),
             pen_y + drops[dominant_baseline] * scale,
             scale,
             glyphset,
             cmap,
             metrics_style,
+            letter_spacing,
         )
 
     if not path_parts:
@@ -342,7 +345,7 @@ def _text_lines(
     A dy applies to the first character it reaches, and the innermost one set
     wins: the ``<text>``'s own dy moves the first line only when that line's
     ``<tspan>`` sets none."""
-    outer_dy = _parse_dy(attrs.get("dy", "0"), font_size)
+    outer_dy = _parse_length(attrs.get("dy", "0"), font_size)
     if "<" not in content:
         return [(float(attrs.get("x", "0")), outer_dy, html.unescape(content))]
     if _TSPAN_RE.sub("", content).strip():
@@ -357,7 +360,7 @@ def _text_lines(
         lines.append(
             (
                 float(span_attrs["x"]),
-                _parse_dy(span_attrs["dy"], font_size)
+                _parse_length(span_attrs["dy"], font_size)
                 if "dy" in span_attrs
                 else (outer_dy if i == 0 else 0.0),
                 html.unescape(span.group(2)),
@@ -367,11 +370,19 @@ def _text_lines(
 
 
 def _anchored_start_x(
-    text: str, x: float, text_anchor: str, metrics_style: TextStyle
+    text: str,
+    x: float,
+    text_anchor: str,
+    metrics_style: TextStyle,
+    letter_spacing: float,
 ) -> float:
-    """Left edge of *text* anchored at *x*, measured with the layout's advances."""
+    """Left edge of *text* anchored at *x*, measured with the layout's advances.
+
+    Letter spacing counts after every character, the last included: that is the
+    width browsers anchor on."""
     width = sum(
-        DEFAULT_TEXT_METRICS.advance(ch, metrics_style, TextRole.DEBUG) for ch in text
+        DEFAULT_TEXT_METRICS.advance(ch, metrics_style, TextRole.DEBUG) + letter_spacing
+        for ch in text
     )
     if text_anchor == "middle":
         return x - width / 2.0
@@ -388,6 +399,7 @@ def _line_paths(
     glyphset: Mapping[str, Any],
     cmap: dict[int, str] | None,
     metrics_style: TextStyle,
+    letter_spacing: float,
 ) -> list[str]:
     """One ``<path>`` per drawn glyph of *text*, in user-space coordinates.
 
@@ -410,7 +422,10 @@ def _line_paths(
             d = pen.getCommands()
             if d:
                 parts.append(f'<path d="{d}"/>')
-        cx += DEFAULT_TEXT_METRICS.advance(ch, metrics_style, TextRole.DEBUG)
+        cx += (
+            DEFAULT_TEXT_METRICS.advance(ch, metrics_style, TextRole.DEBUG)
+            + letter_spacing
+        )
     return parts
 
 

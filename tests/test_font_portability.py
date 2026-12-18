@@ -174,10 +174,10 @@ BASELINES_FIXTURE = (
 )
 
 
-def _ink_rows(
+def _ink_box(
     element: str, width: float = 400, height: float = 400
-) -> tuple[float, float]:
-    """``(top, bottom)`` of *element*'s rasterised ink, in SVG px."""
+) -> tuple[float, float, float, float]:
+    """``(left, top, right, bottom)`` of *element*'s rasterised ink, in SVG px."""
     from io import BytesIO
 
     from PIL import Image
@@ -191,7 +191,16 @@ def _ink_rows(
     alpha = Image.open(BytesIO(svg_to_png(svg, scale=_INK_ZOOM))).getchannel("A")
     bbox = alpha.point(lambda a: 255 if a >= 128 else 0).getbbox()
     assert bbox, f"no ink drawn for {element[:120]}"
-    return bbox[1] / _INK_ZOOM, bbox[3] / _INK_ZOOM
+    left, top, right, bottom = (edge / _INK_ZOOM for edge in bbox)
+    return left, top, right, bottom
+
+
+def _ink_rows(
+    element: str, width: float = 400, height: float = 400
+) -> tuple[float, float]:
+    """``(top, bottom)`` of *element*'s rasterised ink, in SVG px."""
+    _, top, _, bottom = _ink_box(element, width, height)
+    return top, bottom
 
 
 def _assert_same_ink_rows(text_elem: str, paths_elem: str, **canvas) -> None:
@@ -224,6 +233,33 @@ def test_text_to_paths_places_ink_where_text_draws(
         f'dominant-baseline="{baseline}"{outer_dy}>{content}</text>'
     )
     _assert_same_ink_rows(text, text_to_paths(text))
+
+
+@pytest.mark.parametrize(
+    ("anchor", "anchored_share"), [("start", 0.0), ("middle", 0.5), ("end", 1.0)]
+)
+def test_text_to_paths_spaces_letters_where_text_draws(
+    anchor: str, anchored_share: float
+) -> None:
+    from nf_metro.render.font_embed import text_to_paths
+
+    spacing = 2.0
+    text = (
+        f'<text x="200" y="50" font-family="Inter" font-size="13" '
+        f'font-weight="bold" text-anchor="{anchor}" letter-spacing="{spacing:g}">'
+        "QUALITY CONTROL</text>"
+    )
+    text_left, _, text_right, _ = _ink_box(text)
+    paths_left, _, paths_right, _ = _ink_box(text_to_paths(text))
+
+    assert paths_right - paths_left == pytest.approx(
+        text_right - text_left, abs=_INK_TOLERANCE
+    )
+    # Browsers anchor on a width that includes the spacing after the last
+    # character; resvg leaves it out, so its ink sits that much further right.
+    assert paths_left == pytest.approx(
+        text_left - spacing * anchored_share, abs=_INK_TOLERANCE
+    )
 
 
 def test_text_to_paths_keeps_the_label_halo_width() -> None:
