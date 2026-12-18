@@ -1304,6 +1304,20 @@ test("on-map text edits survive awkward sources", async () => {
   await dbl(station("n1"));
   await expect(page.locator(".inline-text-edit")).toHaveCount(0);
 
+  // An arrow inside a label is not an edge, so a node named in it is not
+  // declared there.
+  await loadFreeMap();
+  await page.evaluate(
+    (m) => window.__nfMetro.setValue(m),
+    FREE_MAP.replace("n1[N1]", "n1[N1]\n    x[QC -- n1(v2)]"),
+  );
+  await expect
+    .poll(async () => Object.keys((await geometry())?.stations || {}).length)
+    .toBe(5);
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveValue("N1");
+  await page.keyboard.press("Escape");
+
   // A commented-out edge declares nothing, and a line the parser drops is
   // not offered for editing.
   await loadFreeMap(

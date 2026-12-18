@@ -1677,6 +1677,21 @@ function standaloneDeclId(line) {
   return line.match(BARE_DECL_RE)?.[1] ?? null;
 }
 
+// An edge line's node parts, split at its arrows; arrows inside a label's
+// brackets do not split.
+function edgeSegments(line) {
+  const masked = line.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, (m) =>
+    "x".repeat(m.length),
+  );
+  const parts = [];
+  let from = 0;
+  for (const arrow of masked.matchAll(new RegExp(ARROW, "g"))) {
+    parts.push(line.slice(from, arrow.index));
+    from = arrow.index + arrow[0].length;
+  }
+  return parts.length ? [...parts, line.slice(from)] : [];
+}
+
 // Every declaration of station `id`, in source order: a line of its own, or
 // an edge line that labels it. The parser takes the last as the label, a
 // bare one resetting it to the id. Comments declare nothing.
@@ -1684,12 +1699,12 @@ function stationDecls(id) {
   const inline = new RegExp(
     "^\\s*(?:\\|[^|]*\\|\\s*)?" + escapeRe(id) + "\\s*" + SHAPE,
   );
-  const segments = (line) => line.split(new RegExp(ARROW));
+
   const found = [];
   docLines().forEach((line, n) => {
     if (/^\s*%%/.test(line)) return;
     if (standaloneDeclId(line) === id) found.push({ n, inline: false });
-    else if (HAS_ARROW.test(line) && segments(line).some((p) => inline.test(p)))
+    else if (edgeSegments(line).some((part) => inline.test(part)))
       found.push({ n, inline: true });
   });
   return found;
