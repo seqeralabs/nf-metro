@@ -265,12 +265,14 @@ Validation reads lanes and routes only from the stage-6.12 checkpoint on.
 
 from __future__ import annotations
 
+import warnings
 from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from heapq import heapify, heappop, heappush
+from itertools import combinations
 from types import MappingProxyType
 from typing import NamedTuple, Self, TypeVar
 
@@ -306,9 +308,11 @@ from nf_metro.layout.routing.common import (
 )
 from nf_metro.layout.routing.context import _section_lane_frame
 from nf_metro.layout.routing.orientation import direction_vector
+from nf_metro.layout.rules import Rule
 from nf_metro.parser.model import (
     LineSpread,
     MetroGraph,
+    PermissiveGuardWarning,
     Port,
     PortSide,
     Section,
@@ -512,9 +516,8 @@ def _order_travels(
     return out
 
 
-def _consumers(builder: PortOrderBuilder, exit_id: str, line_id: str) -> list[str]:
+def _consumers(graph: MetroGraph, exit_id: str, line_id: str) -> list[str]:
     """The non-junction nodes *line_id* reaches from *exit_id*."""
-    graph = builder.graph
     found: list[str] = []
     seen: set[str] = set()
     frontier = [e.target for e in graph.edges_from(exit_id) if e.line_id == line_id]
@@ -523,7 +526,7 @@ def _consumers(builder: PortOrderBuilder, exit_id: str, line_id: str) -> list[st
         if node in seen:
             continue
         seen.add(node)
-        if node in builder.junctions:
+        if node in graph.junction_ids:
             frontier.extend(
                 e.target for e in graph.edges_from(node) if e.line_id == line_id
             )
@@ -572,7 +575,7 @@ def _far_sides(builder: PortOrderBuilder) -> frozenset[tuple[str, str, str]]:
             continue
         travel = EXIT_SIDE_DIRECTION[port.side]
         for line_id in graph.station_lines(exit_id):
-            for entry_id in _consumers(builder, exit_id, line_id):
+            for entry_id in _consumers(builder.graph, exit_id, line_id):
                 entry = graph.ports.get(entry_id)
                 if (
                     entry is None
@@ -1378,7 +1381,9 @@ class _Tracks:
         (:meth:`_turn_off`)."""
         if set(self.graph.station_lines(exit_id)) != {lid, *mates}:
             return 0
-        ends = {tuple(_consumers(self.builder, exit_id, m)) for m in (lid, *mates)}
+        ends = {
+            tuple(_consumers(self.builder.graph, exit_id, m)) for m in (lid, *mates)
+        }
         if len(ends) != 1:
             return 0
         (end,) = ends
@@ -1406,7 +1411,7 @@ class _Tracks:
         source's side in the entry's travel (its cell, else its approach)."""
         graph, builder = self.graph, self.builder
         sides = {0}
-        for node in _consumers(builder, exit_id, lid):
+        for node in _consumers(builder.graph, exit_id, lid):
             port = graph.ports.get(node)
             if port is None or not port.is_entry or self.perpendicular(node):
                 continue
@@ -1433,7 +1438,7 @@ class _Tracks:
             return None
         travel = EXIT_SIDE_DIRECTION[graph.ports[exit_id].side]
         out = []
-        for node in _consumers(builder, exit_id, lid):
+        for node in _consumers(builder.graph, exit_id, lid):
             cell = builder.cell_centre(node)
             if cell is None:
                 continue
@@ -1560,7 +1565,7 @@ class _Tracks:
         while exit_id not in followed:
             followed.add(exit_id)
             reached = {
-                lid: set(_consumers(self.builder, exit_id, lid)) for lid in group
+                lid: set(_consumers(self.builder.graph, exit_id, lid)) for lid in group
             }
             common = set.intersection(*reached.values())
             if len(common) == 1 and all(len(r) == 1 for r in reached.values()):
@@ -1634,7 +1639,7 @@ class _Tracks:
         if port.is_entry:
             ends = [x for x, _via in self.builder.upstream_sources(port_id, lid)]
         else:
-            ends = sorted(_consumers(self.builder, port_id, lid))
+            ends = sorted(_consumers(self.builder.graph, port_id, lid))
         travel = port_travel(port)
         return [
             end
@@ -1939,7 +1944,7 @@ class _Tracks:
                 continue
             reached: dict[str, set[str]] = {}
             for lid in graph.station_lines(exit_id):
-                for node in _consumers(self.builder, exit_id, lid):
+                for node in _consumers(self.builder.graph, exit_id, lid):
                     port = graph.ports.get(node)
                     if port is not None and port.is_entry:
                         reached.setdefault(node, set()).add(lid)
@@ -1987,7 +1992,7 @@ class _Tracks:
         low, high = extent
         sides: dict[str, tuple[int, bool]] = {}
         for lid in graph.station_lines(exit_id):
-            consumers = _consumers(builder, exit_id, lid)
+            consumers = _consumers(builder.graph, exit_id, lid)
             reaches = self._downstream(exit_id, lid)
             if (
                 not consumers
@@ -3822,7 +3827,70 @@ def seal_lane_plan(graph: MetroGraph, decided: LanePlan | None) -> None:
             f"the lane plan is decided at the close of stage {LANE_PLAN_STAGE}, "
             f"not after {graph._stages_completed[-1:]}"
         )
+    if decided is not None and (breaches := seam_order_breaches(graph, decided)):
+        message = f"rule {Rule.BUNDLE_ORDER_ACROSS_SEAM}: " + "; ".join(breaches)
+        if not graph.permissive:
+            from nf_metro.layout.phases.guards import PhaseInvariantError
+
+            raise PhaseInvariantError(message)
+        warnings.warn(message, PermissiveGuardWarning, stacklevel=2)
     graph._lane_plan = decided
+
+
+def seam_order_breaches(graph: MetroGraph, plan: LanePlan) -> list[str]:
+    """Each seam where *plan* changes the order of lines an exit hands an
+    entry, through junctions, other than by a recorded crossing at the
+    entry."""
+    orders = plan.port_orders.orders
+    exchanged = _recorded_exchanges(plan)
+    breaches = []
+    for exit_id, exit_order in sorted(orders.items()):
+        if exit_order.is_entry or not exit_order.lines:
+            continue
+        fed: dict[str, list[str]] = {}
+        for lid in exit_order.lines:
+            for node in _consumers(graph, exit_id, lid):
+                port = graph.ports.get(node)
+                if port is not None and port.is_entry:
+                    fed.setdefault(node, []).append(lid)
+        for entry_id, handed in sorted(fed.items()):
+            entry_order = orders.get(entry_id)
+            if entry_order is None or not entry_order.lines:
+                continue
+            position = {lid: i for i, lid in enumerate(entry_order.lines)}
+            kept = [lid for lid in handed if lid in position]
+            swapped = [
+                (a, b)
+                for i, a in enumerate(kept)
+                for b in kept[i + 1 :]
+                if position[a] > position[b]
+                and frozenset((a, b)) not in exchanged.get(entry_id, ())
+            ]
+            if swapped:
+                breaches.append(f"{exit_id} -> {entry_id} swaps {swapped}")
+    return breaches
+
+
+def _passing_pairs(crossing: ForcedCrossing) -> Iterator[frozenset[str]]:
+    """The passing line of a crossing between feeding bundles, paired with
+    each line it crosses."""
+    return (frozenset((crossing.lines[0], other)) for other in crossing.lines[1:])
+
+
+def _recorded_exchanges(plan: LanePlan) -> dict[str, set[frozenset[str]]]:
+    """Per entry, each pair of lines a recorded crossing exchanges there:
+    a passing line with each line it crosses, or two lines one bundle
+    exchanges in its last bend."""
+    pairs: dict[str, set[frozenset[str]]] = {}
+    for crossing in plan.tracks.forced:
+        if crossing.port is None or crossing.turn is not None:
+            continue
+        at = pairs.setdefault(crossing.port, set())
+        if crossing.across is None:
+            at.update(frozenset(p) for p in combinations(crossing.lines, 2))
+        else:
+            at.update(_passing_pairs(crossing))
+    return pairs
 
 
 def lane_plan_of(graph: MetroGraph) -> LanePlan:
@@ -3856,12 +3924,12 @@ def entry_crossed_pairs(graph: MetroGraph, port_id: str) -> frozenset[frozenset[
     if plan is None:
         return frozenset()
     return frozenset(
-        frozenset((crossing.lines[0], crossed))
+        pair
         for crossing in plan.tracks.forced
         if crossing.port == port_id
         and crossing.across is not None
         and crossing.turn is None
-        for crossed in crossing.lines[1:]
+        for pair in _passing_pairs(crossing)
     )
 
 
