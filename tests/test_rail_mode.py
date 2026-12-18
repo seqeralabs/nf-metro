@@ -1725,3 +1725,48 @@ def test_rail_mode_rejects_explicit_non_lr_direction():
     graph = parse_metro_mermaid(text)
     with pytest.raises(ValueError, match="rail mode"):
         compute_layout(graph, validate=True)
+
+
+RAIL_LEVEL_LABEL_GROUP = """\
+%%metro title: Rail section with horizontal labels
+%%metro line_spread: rails | calling
+%%metro line: a | Caller A
+%%metro line: b | Caller B
+%%metro group: Variant callers | x, y
+graph LR
+    subgraph calling [Calling]
+        hub[Recalibrate]
+        x[Caller A]
+        y[Caller B]
+        hub -->|a| x
+        hub -->|b| y
+    end
+"""
+
+
+def test_a_rail_panel_lays_room_for_a_group_band_under_its_level_labels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rail lay grows the panel to the below group band hung off its level
+    labels, so the render draws the band flush with the box it was laid in."""
+    from nf_metro.api import prepare_graph, render_string
+    from nf_metro.render import svg
+    from nf_metro.render.constants import GROUP_LABEL_BAND_PADDING
+
+    laid = prepare_graph(RAIL_LEVEL_LABEL_GROUP).sections["calling"]
+    gaps: list[float] = []
+    real = svg._assert_group_band_room_drawn
+
+    def spy(graph, bands) -> None:
+        box = graph.sections["calling"]
+        assert box.bbox_y + box.bbox_h == pytest.approx(laid.bbox_y + laid.bbox_h)
+        gaps.extend(
+            box.bbox_y + box.bbox_h - (band.band_far_y + GROUP_LABEL_BAND_PADDING)
+            for band in bands
+            if band.section_id == "calling" and band.tick_dy < 0
+        )
+        real(graph, bands)
+
+    monkeypatch.setattr(svg, "_assert_group_band_room_drawn", spy)
+    render_string(RAIL_LEVEL_LABEL_GROUP)
+    assert gaps == [pytest.approx(0.0, abs=0.01)]

@@ -761,6 +761,8 @@ def _layout_section_rails(
     section.bbox_h = bbox_h
     if graph.label_angle:
         _fit_box_to_tilted_labels(graph, section, placed, per_line_y)
+    else:
+        _fit_box_to_level_label_bands(graph, section, placed, per_line_y, below_ids)
     if section.direction != "LR":
         if graph.layout_provenance.author_owns_direction(section.id):
             raise ValueError(
@@ -775,6 +777,30 @@ def _layout_section_rails(
         )
 
     return section_bbox_span(section, "y")[1]
+
+
+def _fit_box_to_level_label_bands(
+    graph: MetroGraph,
+    section: Section,
+    placed: Mapping[str, Station],
+    rails: Mapping[str, float],
+    below_ids: list[str],
+) -> None:
+    """Grow the laid panel's box down to its below group bands
+    (:func:`~nf_metro.layout.labels.below_group_band_edge`) hung off its level
+    labels, each hanging :func:`_rail_label_hang` under the bottom rail."""
+    from nf_metro.layout.labels import below_group_band_edge
+
+    bottom = max(rails.values(), default=0.0)
+    spans = {
+        sid: (bottom + hang[0], bottom + hang[0] + hang[1])
+        for sid in below_ids
+        if (st := placed[sid]).label.strip()
+        and (hang := _rail_label_hang(graph, st)) is not None
+    }
+    band = below_group_band_edge(graph, section, spans, {}, placed)
+    if band is not None and band > section.bbox_y + section.bbox_h:
+        section.bbox_h = band - section.bbox_y
 
 
 def _fit_box_to_tilted_labels(
@@ -823,39 +849,37 @@ def _rail_label_band(
     above-labels) or below the bottom rail (for below-labels) that the section
     bbox contains every label.
     """
-    import math
+    band = 0.0
+    for sid in ids:
+        st = graph.stations.get(sid)
+        hang = None if st is None else _rail_label_hang(graph, st)
+        if hang is not None:
+            band = max(band, hang[0] + hang[1])
+    return band
 
+
+def _rail_label_hang(graph: MetroGraph, st: Station) -> tuple[float, float] | None:
+    """``(clearance, footprint)`` of *st*'s rail label off its rail, as
+    :func:`_rail_label_band` describes, or None for a station that hangs no
+    label off the rail panel."""
     from nf_metro.layout.labels import (
         _RAIL_LABEL_PANEL_CLEARANCE,
         _label_text_height,
         rail_label_drawn_width,
     )
 
+    if st.is_port or st.off_track or st.is_blank_terminus:
+        return None
+    h = _label_text_height(st.label)
     angle = abs(graph.label_angle or 0.0)
-    cos_a = abs(math.cos(math.radians(angle)))
-    sin_a = abs(math.sin(math.radians(angle)))
-    if angle:
-        clear = (
-            active_metrics().station_radius * graph.stroke_scale
-            + _RAIL_LABEL_PANEL_CLEARANCE
-        )
-    else:
-        clear = active_metrics().label_offset
-
-    band = 0.0
-    for sid in ids:
-        st = graph.stations.get(sid)
-        if st is None or st.is_port or st.off_track:
-            continue
-        if st.is_blank_terminus:
-            continue
-        h = _label_text_height(st.label)
-        if angle:
-            footprint = h * cos_a + rail_label_drawn_width(st.label) * sin_a
-        else:
-            footprint = h
-        band = max(band, clear + footprint)
-    return band
+    if not angle:
+        return active_metrics().label_offset, h
+    return (
+        active_metrics().station_radius * graph.stroke_scale
+        + _RAIL_LABEL_PANEL_CLEARANCE,
+        h * abs(math.cos(math.radians(angle)))
+        + rail_label_drawn_width(st.label) * abs(math.sin(math.radians(angle))),
+    )
 
 
 def _rail_above_label_stations(
