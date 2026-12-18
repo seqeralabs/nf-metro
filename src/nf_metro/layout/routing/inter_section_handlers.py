@@ -126,13 +126,13 @@ from nf_metro.layout.routing.context import (
     _get_offset,
     _has_intervening_sections,
     _hop_needs_bypass,
-    _intervening_section_obstructs,
     _resolve_section_col,
     _resolve_section_colrow,
     _RoutingCtx,
     _section_lane_frame,
     _tb_x_offset,
     boxed_fanout_junction,
+    column_stack_obstructs,
     fan_turning_slots,
     is_near_vertical_drop,
     packed_cell_same_row_bypass,
@@ -448,20 +448,17 @@ class _InterFacts:
         inter-column gap instead (:func:`_route_around_stack`): the U-bypass a
         multi-column row hop takes round an intervening section, read down the
         exit's own column, the one the drop descends
-        (:func:`_intervening_section_obstructs` along ``y``).
+        (:func:`column_stack_obstructs`).
 
         A junction branch carrying such an exit on down its column diverts the
         same way exactly when it is its junction's stack-diverted branch
         (:attr:`_RoutingCtx.stack_diverted_branches`).
         """
         if self.is_tb_bottom_exit:
-            return _intervening_section_obstructs(
-                self.graph,
-                self.src_col,
-                self.src_row,
-                self.src_col,
-                self.tgt_row,
-                axis="y",
+            # No trunk overlay here: a convergence sink's feeder diverts even
+            # past stacked branches carrying its line (convergence_sink_fold).
+            return column_stack_obstructs(
+                self.graph, self.src_col, self.src_row, self.tgt_row
             )
         return (
             bool(self.ctx.station_offsets)
@@ -2589,7 +2586,7 @@ def _around_stack_channel_x(f: _InterFacts, src_sec: Section) -> float:
     peels into the channel from the side of the bundle it stands on.
     """
     assert f.src_col is not None
-    side = stack_detour_side(src_sec)
+    side = stack_detour_side(f.graph, src_sec, f.ctx.positive_fan)
     step = f.ctx.curve_radius + f.ctx.offset_step
     if side < 0:
         return col_left_edge(f.graph, f.src_col, default=f.sx) - step
@@ -2643,7 +2640,6 @@ def _around_stack_geometry(
     sx, sy, tx, ty = f.sx, f.sy, f.tx, f.ty
     src_sec = resolve_section(graph, src)
     tgt_sec = resolve_section(graph, tgt)
-    # Guaranteed by the predicate, which fires only for a vertical-flow exit.
     assert src_sec is not None and tgt_sec is not None and f.src_col is not None
     flow_sign = AxisFrame.flow_sign(src_sec.direction)
     flows_down = flow_sign > 0

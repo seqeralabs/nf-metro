@@ -118,14 +118,15 @@ def _stacked_column_ctx(*, mid_row: int) -> SimpleNamespace:
         tb_sections={"src_sec"},
         station_offsets={"x": 1.0},
         graph=_fake_graph(
+            stations={},
             sections={
                 "src_sec": SimpleNamespace(
                     direction="TB", bbox_w=0.0, grid_col=0, grid_row=0
                 ),
                 "mid": SimpleNamespace(
-                    id="mid", grid_col=0, grid_row=mid_row, bbox_w=20.0
+                    id="mid", direction="LR", grid_col=0, grid_row=mid_row, bbox_w=20.0
                 ),
-            }
+            },
         ),
     )
 

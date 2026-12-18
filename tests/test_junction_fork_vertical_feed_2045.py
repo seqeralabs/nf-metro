@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from conftest import parse_and_layout, route_graph
 from layout_metrics import drawn_polylines
-from layout_validator import check_edge_section_crossing
+from layout_validator import _segments_cross, check_edge_section_crossing
 
 from nf_metro.api import render_string
 from nf_metro.layout.geometry import section_lane_sign
@@ -198,17 +198,6 @@ def test_one_branch_diverts_round_the_stack(name: str) -> None:
     assert junction.id in _stack_diversions(graph)
 
 
-def _cross(o, a, b) -> float:
-    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-
-
-def _segments_cross(p1, p2, q1, q2) -> bool:
-    """Whether two segments cross at a point interior to both."""
-    d1, d2 = _cross(q1, q2, p1), _cross(q1, q2, p2)
-    d3, d4 = _cross(p1, p2, q1), _cross(p1, p2, q2)
-    return d1 * d2 < -TOLERANCE and d3 * d4 < -TOLERANCE
-
-
 TWO_LINE_STACKED_FORKS = tuple(name for name in STACKED_FORKS if "two_lines" in name)
 
 
@@ -234,7 +223,7 @@ def test_diverted_branch_leaves_on_its_detour_side(name: str) -> None:
         f"of {straight[0][0]} from its channel at x={channel_x}"
     )
     assert not any(
-        _segments_cross(*a, *b)
+        _segments_cross(*a, *b) is not None
         for a in zip(detour, detour[1:])
         for b in zip(straight, straight[1:])
     )
@@ -264,11 +253,12 @@ def test_sibling_leaving_the_column_renders() -> None:
     strict=True,
     raises=ExitTurnInvariantError,
     reason=(
-        "#2045: both branches of a trailing-exit fork pass a stack, so neither "
-        "diverts and both straight drops run down the column's one centre X; "
-        "the emitted drop and the exit-turn template disagree on where the "
-        "second line steps onto it: ExitTurnInvariantError 'lane transition "
-        "differs from its template decision'"
+        "#2135 step S4: several diverting branches of one fork share one "
+        "slotted band, as LR siblings do. Until then neither branch diverts, "
+        "both straight drops run down the column's one centre X, and the "
+        "emitted drop and the exit-turn template disagree on where the second "
+        "line steps onto it: ExitTurnInvariantError 'lane transition differs "
+        "from its template decision'"
     ),
 )
 def test_two_branches_past_the_stack_render() -> None:

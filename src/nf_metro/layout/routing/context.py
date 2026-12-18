@@ -43,6 +43,7 @@ from nf_metro.layout.routing.common import (
     compute_bundle_info,
     facing_perp_side,
     fan_corridor_band,
+    lines_by_section,
     max_grid_row_with_content,
     merge_trunk_force_cross_row,
     resolve_section,
@@ -798,15 +799,57 @@ def _has_intervening_sections(
     Along ``axis="y"`` the grid is read transposed: *src_col* and *tgt_col* are
     rows and *src_row* is the column the sections must share.
     """
+    return bool(_intervening_sections(graph, src_col, tgt_col, src_row, axis))
+
+
+def _intervening_sections(
+    graph: MetroGraph,
+    src_col: int,
+    tgt_col: int,
+    src_row: int | None = None,
+    axis: Literal["x", "y"] = "x",
+) -> list[Section]:
+    """The sections :func:`_has_intervening_sections` finds."""
     lo, hi = min(src_col, tgt_col), max(src_col, tgt_col)
+    found = []
     for s in graph.sections.values():
         along, lane = (
             (s.grid_col, s.grid_row) if axis == "x" else (s.grid_row, s.grid_col)
         )
-        if s.bbox_w > 0 and lo < along < hi:
-            if src_row is None or lane == src_row:
-                return True
-    return False
+        if s.bbox_w > 0 and lo < along < hi and (src_row is None or lane == src_row):
+            found.append(s)
+    return found
+
+
+def column_stack_obstructs(
+    graph: MetroGraph,
+    col: int | None,
+    src_row: int | None,
+    tgt_row: int | None,
+    overlaid_line: str | None = None,
+) -> bool:
+    """Whether a run down grid column *col* between two rows would plough a
+    section stacked in a row between them.
+
+    With *overlaid_line*, a section that runs that line down its own vertical
+    (TB/BT) trunk does not count: the run overlays that trunk as one
+    continuous stroke.
+    """
+    if col is None or src_row is None or tgt_row is None or abs(tgt_row - src_row) <= 1:
+        return False
+    between = _intervening_sections(graph, src_row, tgt_row, col, axis="y")
+    if not between:
+        return False
+    if overlaid_line is None:
+        return True
+    section_lines = lines_by_section(graph)
+    return any(
+        not (
+            lanes_run_along_x(section.direction)
+            and overlaid_line in section_lines.get(section.id, ())
+        )
+        for section in between
+    )
 
 
 def _intervening_section_obstructs(
@@ -850,15 +893,12 @@ def stack_diverted_junction_branches(
 
     A divergence junction fed through a vertical-flow section's trailing exit
     stands on that exit's column.  A branch into a facing entry further along
-    the same column, past a section standing in a grid row between the two
-    (:func:`_intervening_section_obstructs` read down the exit's column), diverts
-    round the stack (``_route_around_stack``) unless every such section carries
-    the line down its own trunk (:func:`_overlays_column_trunks`).  The diversion
-    owns the gap beside the column and the jogs into it outright, so it is taken
-    only when it is the junction's sole diverting branch and every sibling
-    carries straight on down the column into a facing entry; otherwise the
-    junction has no entry here.  *divergence_exit_ports* maps each divergence
-    junction to the exit port feeding it.
+    the same column diverts round the stack when the run down the column would
+    plough a section between the two (:func:`column_stack_obstructs`).  The
+    diversion owns the gap beside the column and the jogs into it outright, so
+    a junction is listed only when exactly one branch diverts and every branch
+    runs down the column into a facing entry.  *divergence_exit_ports* maps
+    each divergence junction to the exit port feeding it.
     """
     result: dict[str, Edge] = {}
     for junction_id, exit_port_id in divergence_exit_ports.items():
@@ -871,17 +911,21 @@ def stack_diverted_junction_branches(
     return result
 
 
-def stack_detour_side(section: Section) -> int:
+def stack_detour_side(
+    graph: MetroGraph, section: Section, positive_fan: set[str] | None = None
+) -> int:
     """Screen-axis sign of the side a trailing-exit run detours round the stack
-    in *section*'s column: the side its lanes fan to
-    (:meth:`AxisFrame.secondary_sign_for`), as a row hop's U-bypass passes
-    below its band -- left of a TB column, right of a BT one."""
-    return int(AxisFrame.secondary_sign_for(section.direction))
+    in *section*'s column: the side its lanes fan to (the lane sign of
+    :func:`_section_lane_frame`, positive-fan aware), as a row hop's U-bypass
+    passes on its lane-fan side."""
+    return int(_section_lane_frame(graph, section, positive_fan).secondary_sign)
 
 
 def _stack_diverted_branch(
     graph: MetroGraph, junction_id: str, src_sec: Section
 ) -> Edge | None:
+    """The one branch off *junction_id* that diverts, or ``None`` when none or
+    several do, or any branch leaves the column or misses a facing entry."""
     facing = facing_perp_side(src_sec.direction)
     diverted: list[Edge] = []
     for edge in graph.edges_from(junction_id):
@@ -894,41 +938,11 @@ def _stack_diverted_branch(
             or not sections_share_a_column(src_sec, tgt_sec)
         ):
             return None
-        if _intervening_section_obstructs(
-            graph,
-            src_sec.grid_col,
-            src_sec.grid_row,
-            src_sec.grid_col,
-            tgt_sec.grid_row,
-            axis="y",
-        ) and not _overlays_column_trunks(graph, src_sec, tgt_sec, edge.line_id):
+        if column_stack_obstructs(
+            graph, src_sec.grid_col, src_sec.grid_row, tgt_sec.grid_row, edge.line_id
+        ):
             diverted.append(edge)
     return diverted[0] if len(diverted) == 1 else None
-
-
-def _overlays_column_trunks(
-    graph: MetroGraph, src_sec: Section, tgt_sec: Section, line_id: str
-) -> bool:
-    """Whether every section of *src_sec*'s column in a row between the two runs
-    *line_id* down a vertical (TB/BT) trunk.
-
-    A run continuing down the column through such a section overlays the line's
-    own trunk there -- one continuous stroke -- rather than ploughing through a
-    box it never calls at.
-    """
-    lo, hi = sorted((src_sec.grid_row, tgt_sec.grid_row))
-    return all(
-        lanes_run_along_x(section.direction)
-        and any(
-            line_id in graph.station_lines(sid)
-            for sid, station in graph.stations.items()
-            if station.section_id == section.id
-        )
-        for section in graph.sections.values()
-        if section.bbox_w > 0
-        and lo < section.grid_row < hi
-        and section.grid_col == src_sec.grid_col
-    )
 
 
 def _packed_cell_mate_obstructs(
