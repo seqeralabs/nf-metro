@@ -162,15 +162,6 @@ baseline.  Mirrors render geometry the way ``SECTION_HEADER_PROTRUSION``
 does; layout has no theme, so it reserves against the tallest title.
 """
 
-TITLE_BAND_OVERLAP_FLOOR: float = TITLE_BAND_BOTTOM + SECTION_HEADER_PROTRUSION
-"""``bbox_y`` at which a drawn section's header badge stops overlapping the title.
-
-The badge protrudes ``SECTION_HEADER_PROTRUSION`` above the box top, so a top
-below this sits its badge above the title's lowest glyph -- the defect.  This
-is the hard floor a titled map must never breach; a map already at or below it
-(box top above it) is left alone so the fix never over-pads a map that was
-already clear.
-"""
 
 TITLE_BAND_HEADER_GAP: float = 8.0
 """Visible gap left between the canvas-top band and a lifted header badge."""
@@ -220,30 +211,18 @@ theme's ``curve_radius_ratio`` when one is set."""
 OFFSET_STEP: float = 4.0
 """Per-line offset increment for parallel lines in bundles."""
 
+NESTED_BEND_MAX_LANES: int = 3
+"""Most lanes apart two lines' corners can turn one bend and still nest.
+
+Corners turning the same way further apart belong to separate bundles, whose
+arcs need not share a centre."""
+
 DEFAULT_LINE_WIDTH: float = 3.0
 """Stroke width used when converting a visual *track_gap* to an offset step.
 
 Matches the default theme (3 px). The seqera theme uses 4 px; that 1 px
 difference is absorbed by rounding elsewhere in the layout pipeline.
 """
-
-
-def resolve_offset_step(
-    track_gap: float | None, line_width: float = DEFAULT_LINE_WIDTH
-) -> float:
-    """Return the centre-to-centre bundle offset step for *track_gap*.
-
-    ``track_gap`` is the user-visible *visual* gap -- the empty space between
-    adjacent line stroke edges, not between their centres.  The centre-to-centre
-    offset is ``track_gap + line_width``.
-
-    ``None``  → built-in default (``OFFSET_STEP``, currently 4 px).
-    ``0``     → lines touch (zero gap between edges); offset = ``line_width``.
-    ``X > 0`` → ``X + line_width`` centre-to-centre.
-    """
-    if track_gap is None:
-        return OFFSET_STEP
-    return track_gap + line_width
 
 
 def graph_offset_step(
@@ -329,8 +308,6 @@ CROSS_ROW_THRESHOLD: float = 80.0
 FOLD_MARGIN: float = 30.0
 """Offset from fold edge for cross-row routing."""
 
-MIN_STRAIGHT_INTER: float = 15.0
-"""Minimum straight track length for inter-section routing."""
 
 MIN_STRAIGHT_PORT: float = 5.0
 """Curve radius offset for port-adjacent edges."""
@@ -393,8 +370,6 @@ channel), the required gap width is
 breathing space that reads visually as a separate stream rather than
 a single fatter bundle."""
 
-BYPASS_NEST_STEP: float = 8.0
-"""Per-line vertical offset for stacking multiple bypass routes."""
 
 HEADER_CLEARANCE: float = 30.0
 """Clearance above/below section headers for inter-row routing channels.
@@ -778,13 +753,6 @@ def _check_constant_relations() -> None:
         SAME_COORD_TOLERANCE < OFFSET_STEP,
         f"SAME_COORD_TOLERANCE ({SAME_COORD_TOLERANCE}) must stay below "
         f"OFFSET_STEP ({OFFSET_STEP}) so offset slots are not merged",
-    )
-    # Nesting multiple bypass routes must step them apart by more than the
-    # per-line offset, else stacked bypasses read as one bundle.
-    require(
-        OFFSET_STEP < BYPASS_NEST_STEP,
-        f"OFFSET_STEP ({OFFSET_STEP}) must stay below BYPASS_NEST_STEP "
-        f"({BYPASS_NEST_STEP}) so nested bypass routes separate visibly",
     )
     # A port offset from a station by up to the bundle's offset span must not
     # be mistaken for an elbow at that station.  The current value is

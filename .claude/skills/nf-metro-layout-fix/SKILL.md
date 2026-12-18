@@ -1,6 +1,7 @@
 ---
 name: nf-metro-layout-fix
-description: Drive code-level fixes to nf-metro when a real pipeline render exposes a layout bug that isn't a mmd mistake, without regressing pipelines that already ship metro maps. Use when working in nf-metro's src/ (layout engine, routing, parser) to fix kinks, station overlaps, breeze-past, asymmetric fans, bypass routing, or bbox overflow on a real pipeline diagram. Covers the savepoint tag pattern, the invariant-test-first-then-fix-then-runtime-validator loop, gallery regression vetting with build_gallery and build_render_diff, converting global fixes to conditional ones so other renders aren't pushed around, and the additive-commits-only PR chain workflow. If the work starts from a filed GitHub issue, use `fix-issue` instead: it covers this same invariant-test-first and gallery-vetting loop, and adds the diagnostic gates, worker tiering, and PR discipline. Use this skill for a bad render with no issue behind it. For authoring the mmd content itself (deciding lines, stations, sections), see the `pipeline-metro-diagram` skill. For routine gallery regression testing of nf-metro, see `render-topologies`.
+description: >-
+  Drive code-level fixes to nf-metro when a real pipeline render exposes a layout bug that isn't a mmd mistake, without regressing pipelines that already ship metro maps. Use when working in nf-metro's src/ (layout engine, routing, parser) to fix kinks, station overlaps, breeze-past, asymmetric fans, bypass routing, or bbox overflow on a real pipeline diagram. Covers the savepoint tag pattern, the invariant-test-first-then-fix-then-runtime-validator loop, gallery regression vetting with build_gallery and build_render_diff, converting global fixes to conditional ones so other renders aren't pushed around, and the additive-commits-only PR chain workflow. If the work starts from a filed GitHub issue, use `fix-issue` instead: it covers this same invariant-test-first and gallery-vetting loop, and adds the diagnostic gates, worker tiering, and PR discipline. Use this skill for a bad render with no issue behind it. For authoring the mmd content itself (deciding lines, stations, sections), see the `pipeline-metro-diagram` skill. For routine gallery regression testing of nf-metro, see `render-topologies`.
 ---
 
 # Fixing nf-metro Layout Bugs Surfaced by a Real Pipeline Render
@@ -110,6 +111,13 @@ For each layout issue:
    invariant — not produce a silently broken render. Add a
    `_guard_<name>` function called from `compute_layout`'s `validate` block
    that raises `PhaseInvariantError` with the offending coordinates.
+
+7. **Fix both copies of the rule.** Layout holds legacy and planned
+   machinery side by side. Follow "Planned and legacy layout code" in
+   [fix-issue's coordinator.md](../fix-issue/references/coordinator.md):
+   fix any second copy of the rule or say why not, add no heuristic to code
+   with a `removed_by` owner, and activate a planned piece your fix
+   completes. A conditional gate from step 5 is a heuristic too.
 
 ## Step 3: The "improvement ratchet"
 

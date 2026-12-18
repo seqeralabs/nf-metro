@@ -14,6 +14,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import (
@@ -82,7 +83,7 @@ def _containment(observed, reservation, realised):
 
 
 def _column_gap_realisations(route_plan, right_column: int):
-    query = build_route_plan_query(route_plan)
+    build_route_plan_query(route_plan)
     for reservation in route_plan.reservations:
         region = reservation.region
         if (
@@ -90,18 +91,18 @@ def _column_gap_realisations(route_plan, right_column: int):
             or region.right_column != right_column
         ):
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(route_plan, reservation.id)
         if realised is not None:
             yield reservation, realised
 
 
 def _row_gap_realisations(route_plan, lower_row: int):
-    query = build_route_plan_query(route_plan)
+    build_route_plan_query(route_plan)
     for reservation in route_plan.reservations:
         region = reservation.region
         if not isinstance(region, RowGapRegion) or region.lower_row != lower_row:
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(route_plan, reservation.id)
         if realised is not None:
             yield reservation, realised
 

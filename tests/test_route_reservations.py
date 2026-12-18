@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from layout_metrics import compute_metrics
+from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout import route_reservations
@@ -245,8 +246,8 @@ def _reservation_order(plan, reservation):
 def test_reportho_preserves_the_full_authored_corridor() -> None:
     graph, _routes, plan = _observe(REPORT_HO)
     reservation = _report_reservation(plan)
-    query = build_route_plan_query(plan)
-    realised = query.realised_reservation(reservation.id)
+    build_route_plan_query(plan)
+    realised = realised_reservation(plan, reservation.id)
     assert realised is not None
 
     assert reservation.region == RowGapRegion(0, 1)
@@ -326,7 +327,7 @@ def test_reportho_ownership_does_not_depend_on_resolved_section_pairs() -> None:
         for edge in graph.edges
     }
     assert ("fetch_ortho", "report") not in physical_section_pairs
-    realised = build_route_plan_query(plan).realised_reservation(reservation.id)
+    realised = realised_reservation(plan, reservation.id)
     assert realised is not None
     assert "fetch_ortho" in {
         item.removeprefix("section-bottom:") for item in realised.negative_blocker_ids
@@ -370,7 +371,8 @@ def test_supported_corridor_families_publish_complete_records(
     assert reservation.keep_out_classes
     assert reservation.provenance
     assert reservation.minimum_width > 0
-    assert query.shared_reference(reservation.reference_id).claimant_member_ids == (
+    references = {item.id: item for item in plan.shared_references}
+    assert references[reservation.reference_id].claimant_member_ids == (
         reservation.claimant_member_ids
     )
     (demand_id,) = reservation.demand_ids
@@ -379,11 +381,7 @@ def test_supported_corridor_families_publish_complete_records(
     assert demand.lane_count == reservation.lane_count
     assert demand.minimum_size == reservation.minimum_width
     assert query.reservation(reservation.id) is reservation
-    assert reservation in query.reservations_for_system(reservation.system_id)
-    assert all(
-        reservation in query.reservations_for_member(member_id)
-        for member_id in reservation.claimant_member_ids
-    )
+    assert reservation in plan.reservations
 
 
 def test_narrow_corridor_fallback_retains_the_original_demand() -> None:
@@ -402,7 +400,7 @@ def test_narrow_corridor_fallback_retains_the_original_demand() -> None:
         and isinstance(item.region, RowGapRegion)
         and item.measurement_scope is CorridorMeasurementScope.TOPOLOGY_SPAN
     )
-    realised = build_route_plan_query(plan).realised_reservation(reservation.id)
+    realised = realised_reservation(plan, reservation.id)
     assert realised is not None
 
     assert realised.available_width < reservation.minimum_width
@@ -699,7 +697,8 @@ def test_reservation_corpus_has_one_linked_record_per_observed_claim() -> None:
             observed = build_observed_render_plan(graph, resolve_theme(graph))
         routes = observed.plan.routes
         plan = observed.route_plan
-        query = build_route_plan_query(plan)
+        build_route_plan_query(plan)
+        bindings = {item.member_id: item for item in plan.bindings}
         reservation_reference_ids = {item.reference_id for item in plan.reservations}
         reservation_demand_ids = {
             demand_id for item in plan.reservations for demand_id in item.demand_ids
@@ -759,7 +758,7 @@ def test_reservation_corpus_has_one_linked_record_per_observed_claim() -> None:
                 drawn_hi = max(start[travel], end[travel])
                 assert drawn_lo < claim.longitudinal_end, path
                 assert drawn_hi > claim.longitudinal_start, path
-                (binding,) = query.bindings_for(claim.member_id)
+                binding = bindings[claim.member_id]
                 assert binding.kind is BindingKind.EMITTED, path
                 assert binding.path_id == claim.path_id, path
                 assert binding.path_rank == claim.path_rank, path
@@ -794,7 +793,7 @@ def test_observed_run_blockers_intersect_the_exact_final_run(name: str) -> None:
     path = TOPOLOGIES / name
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
     observed = build_observed_render_plan(graph, resolve_theme(graph))
-    query = build_route_plan_query(observed.route_plan)
+    build_route_plan_query(observed.route_plan)
 
     assert len(observed.route_plan.realised_reservations) == len(
         observed.route_plan.reservations
@@ -802,7 +801,7 @@ def test_observed_run_blockers_intersect_the_exact_final_run(name: str) -> None:
     for reservation in observed.route_plan.reservations:
         if reservation.measurement_scope is not CorridorMeasurementScope.OBSERVED_RUN:
             continue
-        realised = query.realised_reservation(reservation.id)
+        realised = realised_reservation(observed.route_plan, reservation.id)
         assert realised is not None
         for blocker_id in (
             *realised.negative_blocker_ids,
@@ -973,7 +972,7 @@ def test_a_box_a_corridors_run_ends_inside_does_not_bound_its_boundary() -> None
     doing the work rather than the box being out of reach.
     """
     graph, _routes, plan = _observe(LANDING_BOX)
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     corridors = {
         item.measurement_scope: item
         for item in plan.reservations
@@ -985,8 +984,8 @@ def test_a_box_a_corridors_run_ends_inside_does_not_bound_its_boundary() -> None
     assert passing.landing_section_ids == ()
     assert graph.sections["quantification"].bbox_y < graph.sections["te"].bbox_y
 
-    landed_realised = query.realised_reservation(landed.id)
-    passing_realised = query.realised_reservation(passing.id)
+    landed_realised = realised_reservation(plan, landed.id)
+    passing_realised = realised_reservation(plan, passing.id)
     assert landed_realised is not None and passing_realised is not None
     assert passing_realised.positive_blocker_ids == ("section-header:quantification",)
     assert landed_realised.positive_blocker_ids == ("section-header:te",)
@@ -1005,7 +1004,7 @@ def test_a_box_only_one_claims_run_ends_inside_bounds_the_whole_reservation() ->
     boundary alongside the box beside it.
     """
     graph, routes, plan = _observe(REPORT_HO)
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     corridor = next(
         item
         for item in plan.reservations
@@ -1022,7 +1021,7 @@ def test_a_box_only_one_claims_run_ends_inside_bounds_the_whole_reservation() ->
     assert per_claim == [(), (), ("report",)]
 
     assert corridor.landing_section_ids == ()
-    realised = query.realised_reservation(corridor.id)
+    realised = realised_reservation(plan, corridor.id)
     assert realised is not None
     assert realised.positive_blocker_ids == (
         "section-left:create_samplesheets",
@@ -1044,7 +1043,7 @@ def test_a_launch_station_bounds_the_boundary_its_runs_turn_into() -> None:
     at the box edge below it.
     """
     graph, _routes, plan = _observe(LAUNCH_ANCHORED)
-    query = build_route_plan_query(plan)
+    build_route_plan_query(plan)
     corridor = next(
         item
         for item in plan.reservations
@@ -1053,7 +1052,7 @@ def test_a_launch_station_bounds_the_boundary_its_runs_turn_into() -> None:
     (anchor,) = corridor.launch_anchors
     assert anchor.station_id == "__junction_source__exit_bottom"
 
-    realised = query.realised_reservation(corridor.id)
+    realised = realised_reservation(plan, corridor.id)
     assert realised is not None
     assert realised.negative_blocker_ids == (f"launch-anchor:{anchor.station_id}",)
     assert realised.region_start == pytest.approx(

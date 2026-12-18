@@ -10,26 +10,20 @@ the junction sideways, drops, then jogs back onto the port marker, reversing
 lateral direction at the section boundary (#1058). The drop must instead stay
 in the column.
 
-Encoded two ways: the strict ``compute_layout(validate=True)`` guard
-(``_guard_perp_entry_boundary_consistent``) must accept the targeted fixture,
-and across every topology fixture each TOP/BOTTOM entry port a single line both
-approaches and departs must be crossed at one consistent X.
+The strict ``compute_layout(validate=True)`` guard
+(``_guard_perp_entry_boundary_consistent``) must accept the targeted fixture;
+``test_strict_render_gate.py`` holds every shipped map to the same guard.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
-from nf_metro.layout.routing.invariants import check_perp_entry_boundary_consistent
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
 TOPOLOGIES_DIR = Path(__file__).parent.parent / "examples" / "topologies"
-TOPOLOGY_FILES = sorted(TOPOLOGIES_DIR.glob("*.mmd"))
-TOPOLOGY_IDS = [f.stem for f in TOPOLOGY_FILES]
 
 
 def test_tb_bottom_exit_fork_diamond_renders() -> None:
@@ -61,15 +55,3 @@ def test_tb_bottom_exit_fork_leg_drops_straight() -> None:
         f"junction->mid fork leg wanders off the entry column x={entry.x:.1f}: "
         f"visits xs={sorted(xs)}"
     )
-
-
-@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=TOPOLOGY_IDS)
-def test_perp_entry_boundary_consistent_across_fixtures(path: Path) -> None:
-    """No line reverses lateral direction crossing a perp entry port boundary."""
-    graph = parse_metro_mermaid(path.read_text())
-    compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-
-    violations = check_perp_entry_boundary_consistent(graph, routes)
-    assert not violations, "; ".join(v.message() for v in violations)

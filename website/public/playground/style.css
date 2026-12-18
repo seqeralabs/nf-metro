@@ -1832,7 +1832,8 @@ html:has(#split) li.CodeMirror-hint-active {
 #preview .nfm-h-edge[data-edge="sw"] {
   cursor: nesw-resize;
 }
-#preview .nfm-section-outline {
+#preview .nfm-section-outline,
+#preview .nfm-logo-outline {
   fill: none;
   stroke: #ffcb6b;
   stroke-dasharray: 6 4;
@@ -2024,4 +2025,18 @@ html:has(#split) li.CodeMirror-hint-active {
   display: flex;
   gap: 4px;
   margin-top: 4px;
+}
+
+.inline-text-edit {
+  position: fixed;
+  z-index: 1000;
+  padding: 2px 6px;
+  line-height: 1.2;
+  white-space: pre;
+  overflow: hidden;
+  resize: none;
+  color: var(--pg-text);
+  background: var(--pg-panel);
+  border: 1px solid var(--pg-accent);
+  border-radius: 4px;
 }

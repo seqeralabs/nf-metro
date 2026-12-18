@@ -55,6 +55,7 @@ from nf_metro.parser.route_topology import (
     RouteTopology,
     RouteTopologyQuery,
     build_route_topology_query,
+    route_resolved_edge,
     semantic_route_id,
 )
 
@@ -67,6 +68,10 @@ if TYPE_CHECKING:
     )
     from nf_metro.layout.routing.common import RoutedPath
     from nf_metro.layout.routing.context import _EdgeKey, _RoutingCtx
+    from nf_metro.layout.routing.corridor_cohort_integration import (
+        AcceptedCorridorCohortPlan,
+        CorridorCohortLedger,
+    )
     from nf_metro.layout.routing.system_emission import RouteSystemEmissionExecution
     from nf_metro.layout.settlement_demand import BoundaryClearanceRequirement
 
@@ -140,8 +145,12 @@ class SettlementStage(str, Enum):
     """Stable vocabulary for observing settlement progress.
 
     A render emits only ``DISCOVERY``, ``GENERAL_SETTLEMENT``, ``COHORT_FINAL``
-    and ``VALIDATION``.  The other four members are reserved vocabulary that no
-    production path may emit, which
+    and ``VALIDATION``; the corridor-cohort aperture observation, and the
+    re-route drawing its grant, each record ``GENERAL_SETTLEMENT``.
+    ``FINAL_SOLVE`` is emitted by the corridor cohort
+    compiler when it is handed a settlement trace.  ``COHORT_INTENT``,
+    ``APERTURE_SETTLEMENT`` and ``TYPED_MATERIALIZATION`` remain reserved
+    vocabulary no production path emits, which
     ``tests/test_corridor_cohort_integration.py`` asserts.
     """
 
@@ -341,6 +350,20 @@ class RouteMemberGeometryPlan:
         ):
             raise ValueError("member geometry plan channel disagrees with its segment")
 
+    def translated(self, move: CanvasMove) -> RouteMemberGeometryPlan:
+        return dataclasses.replace(
+            self,
+            points=tuple(translate_point(point, move) for point in self.points),
+            gap_channels=tuple(
+                dataclasses.replace(
+                    channel,
+                    start=translate_point(channel.start, move),
+                    end=translate_point(channel.end, move),
+                )
+                for channel in self.gap_channels
+            ),
+        )
+
     @property
     def owned_segment_ranks(self) -> tuple[int, ...]:
         """Physical segments whose coordinates remain immutable after emission."""
@@ -359,7 +382,7 @@ class EmissionRole(str, Enum):
 
 
 class ExitTurnDisposition(str, Enum):
-    """Whether one complete exit group uses planned or legacy geometry."""
+    """Whether the exit-turn planner owns one complete exit group, or declined it."""
 
     PLANNED = "planned"
     LEGACY = "legacy"
@@ -571,7 +594,6 @@ ROUTE_SYSTEM_COMPATIBILITY_REASONS: Mapping[str, Mapping[str, CompatibilityFamil
                     "fixed-anchor-owned-by-another-plan",
                     "entry-bundle-owns-the-shared-seam-lanes",
                     "lane-arms-pinned-to-overlapping-corners",
-                    "linear-entry-frame-ownership-conflict",
                     "merge-branch-shares-the-descent-corner",
                     "overlapping-planned-turn-axes",
                     "shared-source-ownership-conflict",
@@ -862,6 +884,25 @@ class DemandAxis(str, Enum):
         answers 0, leaving a caller that can receive it to rule it out first.
         """
         return 1 if self is DemandAxis.Y else 0
+
+
+CanvasMove: TypeAlias = tuple[float, float]
+"""A uniform move of the whole map, ``(dx, dy)``."""
+
+
+def translate_point(
+    point: tuple[float, float], move: CanvasMove
+) -> tuple[float, float]:
+    return point[0] + move[0], point[1] + move[1]
+
+
+def translate_coordinate(value: float, axis: DemandAxis, move: CanvasMove) -> float:
+    """*value*, a canvas coordinate on *axis*, after *move*."""
+    return value + move[axis.point_index]
+
+
+def _run_axis(direction: Direction) -> DemandAxis:
+    return DemandAxis.X if direction in {Direction.R, Direction.L} else DemandAxis.Y
 
 
 class KeepOutClass(str, Enum):
@@ -1166,12 +1207,9 @@ class ExitSourceLane:
     member_ids: tuple[EmissionMemberId, ...]
     station_ids: tuple[str, ...]
     input_offset: float
-    planned_offset: float
 
     def __post_init__(self) -> None:
-        if not math.isfinite(self.input_offset) or not math.isfinite(
-            self.planned_offset
-        ):
+        if not math.isfinite(self.input_offset):
             raise ValueError("exit source-lane offsets must be finite")
 
 
@@ -1311,6 +1349,10 @@ class ExitTurnPlan:
     disposition: ExitTurnDisposition
     legacy_reason: str | None
     provenance: tuple[ReservationDecisionRef, ...]
+    nest_order: tuple[str, ...] = ()
+    """The member lines in the order they turn off the source run, along its
+    travel: their axes read along the run.  Two of the plan's start legs nest
+    by it at a shared corner, a later turn-off outer along the run."""
 
     def __post_init__(self) -> None:
         planned = self.disposition is ExitTurnDisposition.PLANNED
@@ -1340,6 +1382,44 @@ class ExitTurnPlan:
             raise ValueError("exit turn has no source axis")
         if planned and self.source_axis is not expected_axis:
             raise ValueError("planned exit turn has inconsistent source orientation")
+
+    def translated(self, move: CanvasMove) -> ExitTurnPlan:
+        return dataclasses.replace(
+            self,
+            lane_transitions=tuple(
+                dataclasses.replace(
+                    item,
+                    source_point=translate_point(item.source_point, move),
+                    target_point=translate_point(item.target_point, move),
+                )
+                for item in self.lane_transitions
+            ),
+            axes=tuple(
+                dataclasses.replace(
+                    axis,
+                    coordinate=translate_coordinate(axis.coordinate, axis.axis, move),
+                    fixed_anchor_coordinate=(
+                        None
+                        if axis.fixed_anchor_coordinate is None
+                        else translate_coordinate(
+                            axis.fixed_anchor_coordinate, axis.axis, move
+                        )
+                    ),
+                )
+                for axis in self.axes
+            ),
+            assignments=tuple(
+                item
+                if item.launch_coordinate is None or item.run_direction is None
+                else dataclasses.replace(
+                    item,
+                    launch_coordinate=translate_coordinate(
+                        item.launch_coordinate, _run_axis(item.run_direction), move
+                    ),
+                )
+                for item in self.assignments
+            ),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1469,10 +1549,15 @@ class FanCentrelineAnchor:
             raise ValueError("fan centreline anchor offset must be finite")
 
     def coordinate(
-        self, frame: AxisFrame, station: Station, *, lane_sign: float
+        self,
+        frame: AxisFrame,
+        station: Station,
+        *,
+        lane_sign: float,
+        lane_scale: float = 1.0,
     ) -> float:
         """Resolve the centreline from the anchor station in ``frame``."""
-        return frame.secondary.get(station) - lane_sign * self.lane_offset
+        return frame.secondary.get(station) - lane_sign * self.lane_offset * lane_scale
 
 
 def fan_has_vacant_trunk(
@@ -1839,14 +1924,20 @@ class FanPlan:
             ):
                 raise ValueError("fan frame lane sign disagrees with its direction")
 
-    def appearance_coordinate(self, centreline: float, lane_offset: float) -> float:
-        """Map one canonical appearance offset onto the section's track axis."""
+    def appearance_coordinate(
+        self, centreline: float, lane_offset: float, lane_scale: float = 1.0
+    ) -> float:
+        """Map one canonical appearance offset onto the section's track axis.
+
+        *lane_scale* stretches the canonical lane pitch onto the pitch the
+        settled layout seats the fan's lanes on.
+        """
         if self.appearance_lane_sign is None:
             raise ValueError("legacy fan has no appearance coordinate")
-        return centreline + self.appearance_lane_sign * lane_offset
+        return centreline + self.appearance_lane_sign * lane_offset * lane_scale
 
     def appearance_centreline_coordinate(
-        self, anchor: FanCentrelineAnchor, station: Station
+        self, anchor: FanCentrelineAnchor, station: Station, lane_scale: float = 1.0
     ) -> float:
         """Resolve the fan centreline from an appearance-owned anchor."""
         if self.frame is None or self.appearance_lane_sign is None:
@@ -1855,6 +1946,7 @@ class FanPlan:
             self.frame,
             station,
             lane_sign=self.appearance_lane_sign,
+            lane_scale=lane_scale,
         )
 
     def _validate_layout_ownership(self, planned: bool) -> None:
@@ -2288,6 +2380,85 @@ class ConvergencePlan:
     def owns_geometry(self) -> bool:
         return self.disposition is ConvergenceDisposition.PLANNED
 
+    def translated(self, move: CanvasMove) -> ConvergencePlan:
+        trunk = self.trunk_axis
+        if trunk is not None:
+            travel = trunk.axis
+            across = DemandAxis.Y if travel is DemandAxis.X else DemandAxis.X
+
+            def along(value: float | None, axis: DemandAxis) -> float | None:
+                return (
+                    None if value is None else translate_coordinate(value, axis, move)
+                )
+
+            trunk = dataclasses.replace(
+                trunk,
+                coordinate=translate_coordinate(trunk.coordinate, across, move),
+                extent_start=translate_coordinate(trunk.extent_start, travel, move),
+                extent_end=translate_coordinate(trunk.extent_end, travel, move),
+                source_flank_coordinate=translate_coordinate(
+                    trunk.source_flank_coordinate, across, move
+                ),
+                target_flank_coordinate=translate_coordinate(
+                    trunk.target_flank_coordinate, across, move
+                ),
+                source_endpoint_coordinate=along(
+                    trunk.source_endpoint_coordinate, travel
+                ),
+                target_endpoint_coordinate=along(
+                    trunk.target_endpoint_coordinate, travel
+                ),
+            )
+        return dataclasses.replace(
+            self,
+            trunk_axis=trunk,
+            landings=tuple(
+                dataclasses.replace(
+                    item,
+                    join_point=translate_point(item.join_point, move),
+                    opening_turn_coordinate=(
+                        None
+                        if item.opening_turn_coordinate is None
+                        else translate_coordinate(
+                            item.opening_turn_coordinate, DemandAxis.X, move
+                        )
+                    ),
+                    opening_turn_segment=(
+                        None
+                        if item.opening_turn_segment is None
+                        else (
+                            translate_point(item.opening_turn_segment[0], move),
+                            translate_point(item.opening_turn_segment[1], move),
+                        )
+                    ),
+                    cross_run_start_coordinate=(
+                        None
+                        if item.cross_run_start_coordinate is None
+                        else translate_coordinate(
+                            item.cross_run_start_coordinate,
+                            DemandAxis.Y
+                            if item.approach_axis is DemandAxis.X
+                            else DemandAxis.X,
+                            move,
+                        )
+                    ),
+                )
+                for item in self.landings
+            ),
+            outgoing_continuations=tuple(
+                dataclasses.replace(
+                    item,
+                    start_point=translate_point(item.start_point, move),
+                    end_point=translate_point(item.end_point, move),
+                )
+                for item in self.outgoing_continuations
+            ),
+            endpoint_ownership=tuple(
+                dataclasses.replace(item, endpoint=translate_point(item.endpoint, move))
+                for item in self.endpoint_ownership
+            ),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class RouteSystem:
@@ -2456,6 +2627,40 @@ class RoutePlan:
     boundary_clearance_owner_ids: tuple[str, ...] = ()
     """Systems whose member geometry owns a settled boundary-clearance cohort."""
     settlement_trace: SettlementStageTrace = SettlementStageTrace()
+    corridor_cohort_ledger: CorridorCohortLedger | None = None
+    accepted_corridor_cohort_plan: AcceptedCorridorCohortPlan | None = None
+    """The corridor-cohort plan the observation that compiled it accepted.
+
+    Present only on the plan of an observation that ran the compiler; a pass
+    that reads it never compiles again."""
+
+    def translated(self, move: CanvasMove) -> RoutePlan:
+        """This plan for the whole map moved by *move*.
+
+        Every canvas coordinate the records hold moves by the same amount and
+        every length, offset and identity stays, so the result is the record
+        the same decisions publish when laid out at the moved position.
+        """
+        accepted = self.accepted_corridor_cohort_plan
+        return dataclasses.replace(
+            self,
+            exit_turn_plans=tuple(
+                item.translated(move) for item in self.exit_turn_plans
+            ),
+            convergence_plans=tuple(
+                item.translated(move) for item in self.convergence_plans
+            ),
+            member_geometry_plans=tuple(
+                item.translated(move) for item in self.member_geometry_plans
+            ),
+            reservations=tuple(item.translated(move) for item in self.reservations),
+            realised_reservations=tuple(
+                item.translated(move) for item in self.realised_reservations
+            ),
+            accepted_corridor_cohort_plan=(
+                None if accepted is None else accepted.translated(move)
+            ),
+        )
 
 
 @dataclass(slots=True)
@@ -2466,14 +2671,8 @@ class RouteObservation:
     plan: RoutePlan
 
 
-def _ordered_unique(values: Iterable[_T]) -> tuple[_T, ...]:
-    seen: set[_T] = set()
-    result: list[_T] = []
-    for value in values:
-        if value not in seen:
-            seen.add(value)
-            result.append(value)
-    return tuple(result)
+def ordered_unique(values: Iterable[_T]) -> tuple[_T, ...]:
+    return tuple(dict.fromkeys(values))
 
 
 def _inter_section_leg(graph: MetroGraph, edge: ResolvedEdge) -> bool:
@@ -2543,7 +2742,7 @@ def _semantic_components(
             join(record.connector_ids)
 
     for refs in refs_by_edge.values():
-        join(_ordered_unique(ref.connector_id for ref in refs))
+        join(ordered_unique(ref.connector_id for ref in refs))
 
     for connector_ids in coupled_connector_groups:
         if any(connector_id not in parent for connector_id in connector_ids):
@@ -2702,6 +2901,8 @@ class RoutePlanObserver:
     boundary_clearance_owner_ids: frozenset[str] = frozenset()
     member_geometry_plans: tuple[RouteMemberGeometryPlan, ...] = ()
     exit_turn_dispositions: tuple[tuple[ExitTurnPlanId, str | None], ...] = ()
+    corridor_cohort_ledger: CorridorCohortLedger | None = None
+    accepted_corridor_cohort_plan: AcceptedCorridorCohortPlan | None = None
     _family_by_edge: dict[_EdgeKey, RouteFamilyId] = field(default_factory=dict)
     _merge_skips: dict[_EdgeKey, _EdgeKey | None] = field(default_factory=dict)
 
@@ -2753,6 +2954,8 @@ def build_route_plan_observer(
     boundary_clearance_owner_ids: frozenset[str] = frozenset(),
     member_geometry_plans: tuple[RouteMemberGeometryPlan, ...] = (),
     exit_turn_dispositions: tuple[tuple[ExitTurnPlanId, str | None], ...] = (),
+    corridor_cohort_ledger: CorridorCohortLedger | None = None,
+    accepted_corridor_cohort_plan: AcceptedCorridorCohortPlan | None = None,
 ) -> RoutePlanObserver:
     """Create one transient observer after settled routing context construction."""
     return RoutePlanObserver(
@@ -2772,6 +2975,8 @@ def build_route_plan_observer(
         boundary_clearance_owner_ids=boundary_clearance_owner_ids,
         member_geometry_plans=member_geometry_plans,
         exit_turn_dispositions=exit_turn_dispositions,
+        corridor_cohort_ledger=corridor_cohort_ledger,
+        accepted_corridor_cohort_plan=accepted_corridor_cohort_plan,
     )
 
 
@@ -2899,7 +3104,7 @@ def _build_resolution_records(
             convergence_ids_by_connector[connector_id].append(convergence_group.id)
 
     connector_ids = tuple(item.id for item in topology.connectors)
-    system_ids = _ordered_unique(system_for((item,)) for item in connector_ids)
+    system_ids = ordered_unique(system_for((item,)) for item in connector_ids)
 
     return _ResolutionRecords(
         tuple(endpoint_groups),
@@ -2954,21 +3159,27 @@ class RouteSemanticScaffold:
 
     def connector_ids_for_edge(self, edge: ResolvedEdge) -> tuple[ConnectorId, ...]:
         """Return the edge's connectors in canonical topology order."""
-        return _ordered_unique(ref.connector_id for ref in self.refs_by_edge[edge])
+        return ordered_unique(ref.connector_id for ref in self.refs_by_edge[edge])
 
     def system_for(self, connector_ids: tuple[ConnectorId, ...]) -> RouteSystemId:
-        if not connector_ids:
-            raise ValueError("route-plan ownership record has no connectors")
-        system_id = self.system_by_connector[connector_ids[0]]
-        if any(
-            self.system_by_connector[item] != system_id for item in connector_ids[1:]
-        ):
-            raise ValueError("one topology record spans multiple route systems")
-        return system_id
+        return _system_of(self.system_by_connector, connector_ids)
 
     def system_for_edge(self, edge: ResolvedEdge) -> RouteSystemId:
         """Return the canonical route system containing *edge*."""
         return self.system_for(self.connector_ids_for_edge(edge))
+
+
+def _system_of(
+    system_by_connector: Mapping[ConnectorId, RouteSystemId],
+    connector_ids: tuple[ConnectorId, ...],
+) -> RouteSystemId:
+    """The one route system every connector of a topology record belongs to."""
+    if not connector_ids:
+        raise ValueError("route-plan ownership record has no connectors")
+    system_id = system_by_connector[connector_ids[0]]
+    if any(system_by_connector[item] != system_id for item in connector_ids[1:]):
+        raise ValueError("one topology record spans multiple route systems")
+    return system_id
 
 
 def build_route_semantic_scaffold(
@@ -3000,17 +3211,12 @@ def build_route_semantic_scaffold(
             system_by_connector[connector_id] = system_id
 
     def system_for(connector_ids: tuple[ConnectorId, ...]) -> RouteSystemId:
-        if not connector_ids:
-            raise ValueError("route-plan ownership record has no connectors")
-        system_id = system_by_connector[connector_ids[0]]
-        if any(system_by_connector[item] != system_id for item in connector_ids[1:]):
-            raise ValueError("one topology record spans multiple route systems")
-        return system_id
+        return _system_of(system_by_connector, connector_ids)
 
     resolution = _build_resolution_records(topology, query, system_for)
     member_id_by_edge: dict[ResolvedEdge, EmissionMemberId] = {}
     for edge in edge_order:
-        connector_ids = _ordered_unique(ref.connector_id for ref in refs_by_edge[edge])
+        connector_ids = ordered_unique(ref.connector_id for ref in refs_by_edge[edge])
         system_id = system_for(connector_ids)
         member_id_by_edge[edge] = EmissionMemberId(
             semantic_route_id(
@@ -3097,7 +3303,7 @@ def _bind_member(
 
 
 def _fan_plan_span(graph: MetroGraph, fan_plan: FanPlan) -> GridSpan:
-    section_ids = _ordered_unique(
+    section_ids = ordered_unique(
         station.section_id
         for station_id in fan_plan.owned_station_ids
         if (station := graph.stations.get(station_id)) is not None
@@ -3147,7 +3353,7 @@ def _build_fan_plan_resources(
             )
         )
 
-        all_line_ids = _ordered_unique(
+        all_line_ids = ordered_unique(
             line_id for branch in fan_plan.branches for line_id in branch.line_ids
         )
         demand_specs: list[
@@ -3259,6 +3465,8 @@ def _build_route_plan(
             provenance=_plan_provenance(graph, ()),
             curve_radius=active_curve_radius(),
             diagnostics=fan_diagnostics,
+            corridor_cohort_ledger=observer.corridor_cohort_ledger,
+            accepted_corridor_cohort_plan=observer.accepted_corridor_cohort_plan,
         )
 
     topology = scaffold.topology
@@ -3277,7 +3485,7 @@ def _build_route_plan(
 
     route_ranks: dict[ResolvedEdge, list[int]] = defaultdict(list)
     for path_rank, route in enumerate(routes):
-        edge = ResolvedEdge(route.edge.source, route.edge.target, route.line_id)
+        edge = route_resolved_edge(route)
         if edge in member_id_by_edge:
             route_ranks[edge].append(path_rank)
 
@@ -3312,19 +3520,19 @@ def _build_route_plan(
                 line_rank=line_rank.get(edge.line_id, len(line_rank)),
                 connector_ids=connector_ids,
                 leg_refs=leg_refs,
-                bundle_ids=_ordered_unique(item.bundle_id for item in connectors),
-                exit_group_ids=_ordered_unique(
+                bundle_ids=ordered_unique(item.bundle_id for item in connectors),
+                exit_group_ids=ordered_unique(
                     item.exit_group_id for item in connectors
                 ),
-                entry_group_ids=_ordered_unique(
+                entry_group_ids=ordered_unique(
                     item.entry_group_id for item in connectors
                 ),
-                divergence_ids=_ordered_unique(
+                divergence_ids=ordered_unique(
                     item
                     for connector_id in connector_ids
                     for item in resolution.divergence_ids_by_connector[connector_id]
                 ),
-                convergence_ids=_ordered_unique(
+                convergence_ids=ordered_unique(
                     item
                     for connector_id in connector_ids
                     for item in resolution.convergence_ids_by_connector[connector_id]
@@ -3369,7 +3577,7 @@ def _build_route_plan(
                     divergence.id,
                     entry_group_id,
                     connector_ids,
-                    _ordered_unique(
+                    ordered_unique(
                         query.connector(item).line_id for item in connector_ids
                     ),
                 )
@@ -3404,7 +3612,7 @@ def _build_route_plan(
                     convergence.id,
                     divergence_id,
                     connector_ids,
-                    _ordered_unique(
+                    ordered_unique(
                         query.connector(item).line_id for item in connector_ids
                     ),
                 )
@@ -3494,7 +3702,7 @@ def _build_route_plan(
             RouteSystem(
                 system_id,
                 connector_ids,
-                _ordered_unique(
+                ordered_unique(
                     query.connector(connector_id).line_id
                     for connector_id in connector_ids
                 ),
@@ -3549,6 +3757,8 @@ def _build_route_plan(
         boundary_clearance_owner_ids=tuple(
             sorted(observer.boundary_clearance_owner_ids)
         ),
+        corridor_cohort_ledger=observer.corridor_cohort_ledger,
+        accepted_corridor_cohort_plan=observer.accepted_corridor_cohort_plan,
     )
     from nf_metro.layout.route_reservations import attach_route_reservations
 
@@ -3566,97 +3776,25 @@ class RoutePlanQuery:
 
     plan: RoutePlan
     _members: Mapping[EmissionMemberId, EmissionMember]
-    _bindings: Mapping[EmissionMemberId, tuple[EmissionBinding, ...]]
-    _exit_turns_by_source: Mapping[str, tuple[ExitTurnPlan, ...]]
     _fan_plans: Mapping[FanPlanId, FanPlan]
-    _fan_plans_by_system: Mapping[RouteSystemId, tuple[FanPlan, ...]]
-    _fan_plans_by_member: Mapping[EmissionMemberId, tuple[FanPlan, ...]]
     _convergence_plans: Mapping[ConvergencePlanId, ConvergencePlan]
-    _convergence_plans_by_system: Mapping[RouteSystemId, tuple[ConvergencePlan, ...]]
-    _convergence_plans_by_convergence: Mapping[
-        ConvergenceId, tuple[ConvergencePlan, ...]
-    ]
-    _convergence_plans_by_connector: Mapping[ConnectorId, tuple[ConvergencePlan, ...]]
-    _convergence_plans_by_member: Mapping[EmissionMemberId, tuple[ConvergencePlan, ...]]
-    _convergence_plans_by_path: Mapping[
-        tuple[ResolvedEdge, ...], tuple[ConvergencePlan, ...]
-    ]
-    _shared_references: Mapping[SharedReferenceId, SharedReference]
     _demands: Mapping[DemandId, SymbolicDemand]
     _reservations: Mapping[RouteReservationId, RouteReservation]
-    _realisations: Mapping[RouteReservationId, RealisedRouteReservation]
-    _reservations_by_system: Mapping[RouteSystemId, tuple[RouteReservation, ...]]
-    _reservations_by_member: Mapping[EmissionMemberId, tuple[RouteReservation, ...]]
 
     def member(self, member_id: EmissionMemberId) -> EmissionMember:
         return self._members[member_id]
 
-    def bindings_for(self, member_id: EmissionMemberId) -> tuple[EmissionBinding, ...]:
-        return self._bindings.get(member_id, ())
-
-    def exit_turn_plans_for_source(self, source_id: str) -> tuple[ExitTurnPlan, ...]:
-        return self._exit_turns_by_source.get(source_id, ())
-
     def fan_plan(self, plan_id: FanPlanId) -> FanPlan:
         return self._fan_plans[plan_id]
 
-    def fan_plans_for_system(self, system_id: RouteSystemId) -> tuple[FanPlan, ...]:
-        return self._fan_plans_by_system.get(system_id, ())
-
-    def fan_plans_for_member(self, member_id: EmissionMemberId) -> tuple[FanPlan, ...]:
-        return self._fan_plans_by_member.get(member_id, ())
-
     def convergence_plan(self, plan_id: ConvergencePlanId) -> ConvergencePlan:
         return self._convergence_plans[plan_id]
-
-    def convergence_plans_for_system(
-        self, system_id: RouteSystemId
-    ) -> tuple[ConvergencePlan, ...]:
-        return self._convergence_plans_by_system.get(system_id, ())
-
-    def convergence_plans_for_convergence(
-        self, convergence_id: ConvergenceId
-    ) -> tuple[ConvergencePlan, ...]:
-        return self._convergence_plans_by_convergence.get(convergence_id, ())
-
-    def convergence_plans_for_connector(
-        self, connector_id: ConnectorId
-    ) -> tuple[ConvergencePlan, ...]:
-        return self._convergence_plans_by_connector.get(connector_id, ())
-
-    def convergence_plans_for_member(
-        self, member_id: EmissionMemberId
-    ) -> tuple[ConvergencePlan, ...]:
-        return self._convergence_plans_by_member.get(member_id, ())
-
-    def convergence_plans_for_resolved_path(
-        self, path: tuple[ResolvedEdge, ...]
-    ) -> tuple[ConvergencePlan, ...]:
-        return self._convergence_plans_by_path.get(path, ())
-
-    def shared_reference(self, reference_id: SharedReferenceId) -> SharedReference:
-        return self._shared_references[reference_id]
 
     def demand(self, demand_id: DemandId) -> SymbolicDemand:
         return self._demands[demand_id]
 
     def reservation(self, reservation_id: RouteReservationId) -> RouteReservation:
         return self._reservations[reservation_id]
-
-    def realised_reservation(
-        self, reservation_id: RouteReservationId
-    ) -> RealisedRouteReservation | None:
-        return self._realisations.get(reservation_id)
-
-    def reservations_for_system(
-        self, system_id: RouteSystemId
-    ) -> tuple[RouteReservation, ...]:
-        return self._reservations_by_system.get(system_id, ())
-
-    def reservations_for_member(
-        self, member_id: EmissionMemberId
-    ) -> tuple[RouteReservation, ...]:
-        return self._reservations_by_member.get(member_id, ())
 
 
 def _validate_exit_turn_assignment(
@@ -3667,6 +3805,7 @@ def _validate_exit_turn_assignment(
     axes: Mapping[ExitTurnAxisId, ExitTurnAxis],
     endpoint_groups: Mapping[EndpointGroupId, ResolvedEndpointGroup],
     section_grids: Mapping[str, GridCell],
+    line_ranks: Mapping[str, int],
 ) -> None:
     member = members[assignment.member_id]
     lane = lanes.get(assignment.source_lane_rank)
@@ -3756,7 +3895,7 @@ def _validate_exit_turn_assignment(
     if axis is not None and (
         assignment.member_id not in axis.claimant_member_ids
         or axis.line_id != lane.line_id
-        or axis.rank != lane.rank
+        or axis.rank != line_ranks[lane.line_id]
         or axis.axis is not exit_turn_plan.source_axis
         or axis.coordinate_regime is not CoordinateRegime.LAYOUT_CANVAS
     ):
@@ -3841,35 +3980,6 @@ def _validate_exit_turn_demands(
             raise ValueError("exit-turn lane-transition demand is inconsistent")
 
 
-def _expected_source_lane_gaps(
-    plan: RoutePlan, exit_turn_plan: ExitTurnPlan
-) -> tuple[float, ...]:
-    """The offset each adjacent source-lane pair must span, in lane order.
-
-    Lanes normally compact to one ``spacing`` step per rank.  Where a planned
-    fan states the offsets of this exit source, its frame decides the pitch
-    instead: a fan holds one slot per line identity it carries anywhere in its
-    system, so a slot whose line is absent at this station is reserved rather
-    than forgotten, and the pair straddling it spans as many steps as the
-    fan's own slots are apart.
-    """
-    slots = {
-        assignment.line_id: assignment.slot
-        for fan_plan in plan.fan_plans
-        if fan_plan.owns_geometry
-        for carrier in fan_plan.offset_carriers
-        if carrier.station_id == exit_turn_plan.source_id
-        for assignment in carrier.assignments
-    }
-    lines = tuple(lane.line_id for lane in exit_turn_plan.source_lanes)
-    if any(line_id not in slots for line_id in lines):
-        return tuple(exit_turn_plan.spacing for _line in lines[1:])
-    return tuple(
-        abs(slots[right] - slots[left]) * exit_turn_plan.spacing
-        for left, right in zip(lines, lines[1:])
-    )
-
-
 def _validate_planned_exit_turn_resources(
     plan: RoutePlan,
     exit_turn_plan: ExitTurnPlan,
@@ -3902,13 +4012,6 @@ def _validate_planned_exit_turn_resources(
         expected_span,
     ):
         raise ValueError("exit-turn plan has inconsistent provenance")
-    offsets = tuple(lane.planned_offset for lane in exit_turn_plan.source_lanes)
-    expected_gaps = _expected_source_lane_gaps(plan, exit_turn_plan)
-    if any(
-        abs(abs(right - left) - gap) > 1e-6
-        for (left, right), gap in zip(zip(offsets, offsets[1:]), expected_gaps)
-    ):
-        raise ValueError("planned exit-turn source lanes are not compact")
     turning_assignment_ids = tuple(
         item.member_id
         for item in exit_turn_plan.assignments
@@ -3996,16 +4099,9 @@ def _validate_planned_exit_turn_resources(
     ):
         raise ValueError("exit-turn axes have inconsistent cohort membership")
     if any(
-        (right.input_offset - left.input_offset)
-        * (right.planned_offset - left.planned_offset)
-        <= 0
-        or abs(abs(right.planned_offset - left.planned_offset) - gap) > 1e-6
-        for (left, right), gap in zip(
-            zip(
-                exit_turn_plan.source_lanes,
-                exit_turn_plan.source_lanes[1:],
-            ),
-            expected_gaps,
+        right.input_offset == left.input_offset
+        for left, right in zip(
+            exit_turn_plan.source_lanes, exit_turn_plan.source_lanes[1:]
         )
     ):
         raise ValueError("exit-turn source lanes do not preserve travel order")
@@ -4020,11 +4116,18 @@ def _validate_planned_exit_turn_resources(
         unique_axes = tuple(dict.fromkeys(cohort_axes))
         unique_axes = tuple(sorted(unique_axes, key=lambda axis: axis.rank))
         progression = right_normal_axis_sign(turn_direction)
+        spacing = exit_turn_plan.spacing
+        planned = {lane.rank: lane.input_offset for lane in exit_turn_plan.source_lanes}
         if any(
             abs(
                 right.coordinate
                 - left.coordinate
-                - progression * exit_turn_plan.spacing
+                - progression
+                * (
+                    spacing
+                    + abs(planned[right.rank] - planned[left.rank])
+                    - (right.rank - left.rank) * spacing
+                )
             )
             > 1e-6
             for left, right in zip(unique_axes, unique_axes[1:])
@@ -4203,7 +4306,7 @@ def _validate_exit_source_lanes(
                 owner = station_owners.setdefault(key, exit_turn_plan.id)
                 if owner != exit_turn_plan.id:
                     raise ValueError("exit-turn station lane has more than one owner")
-        elif lane.station_ids or lane.planned_offset != lane.input_offset:
+        elif lane.station_ids:
             raise ValueError("legacy exit-turn source lane cannot own offsets")
     lane_by_line = {lane.line_id: lane for lane in exit_turn_plan.source_lanes}
     return lane_by_rank, lane_by_line
@@ -4236,6 +4339,7 @@ def _validate_exit_turn_assignments(
     axes = {axis.id: axis for axis in exit_turn_plan.axes}
     if len(axes) != len(exit_turn_plan.axes):
         raise ValueError("exit-turn plan contains duplicate axes")
+    line_ranks = {lane.line_id: lane.rank for lane in exit_turn_plan.source_lanes}
     for assignment in exit_turn_plan.assignments:
         _validate_exit_turn_assignment(
             exit_turn_plan,
@@ -4245,6 +4349,7 @@ def _validate_exit_turn_assignments(
             axes,
             endpoint_groups,
             section_grids,
+            line_ranks,
         )
     return axes
 
@@ -4286,8 +4391,8 @@ def _validate_exit_lane_transitions(
             or transition.diagonal_run <= 0
             or transition.source_runway <= 0
             or transition.target_runway <= 0
-            or (source_owned and transition.source_lane_offset != lane.planned_offset)
-            or (target_owned and transition.target_lane_offset != lane.planned_offset)
+            or (source_owned and transition.source_lane_offset != lane.input_offset)
+            or (target_owned and transition.target_lane_offset != lane.input_offset)
         ):
             raise ValueError("exit-turn lane transition is inconsistent")
         owner = transition_owners.setdefault(transition.edge, exit_turn_plan.id)
@@ -4317,7 +4422,7 @@ def _validate_exit_turn_diagnostics(plan: RoutePlan) -> None:
 def _validate_exit_turn_records(
     plan: RoutePlan,
     members: Mapping[EmissionMemberId, EmissionMember],
-) -> dict[str, list[ExitTurnPlan]]:
+) -> None:
     systems = {system.id: system for system in plan.systems}
     endpoint_groups = {item.id: item for item in plan.endpoint_groups}
     divergences = {item.id: item for item in plan.divergences}
@@ -4331,7 +4436,6 @@ def _validate_exit_turn_records(
     exit_turn_plans = {item.id: item for item in plan.exit_turn_plans}
     if len(exit_turn_plans) != len(plan.exit_turn_plans):
         raise ValueError("route plan contains duplicate exit-turn plan ids")
-    by_source: dict[str, list[ExitTurnPlan]] = defaultdict(list)
     by_member: dict[EmissionMemberId, list[ExitTurnPlan]] = defaultdict(list)
     station_owners: dict[tuple[str, str], ExitTurnPlanId] = {}
     transition_owners: dict[ResolvedEdge, ExitTurnPlanId] = {}
@@ -4377,7 +4481,6 @@ def _validate_exit_turn_records(
             or exit_turn_plan.lane_transitions
         ):
             raise ValueError("legacy exit-turn plans cannot own geometry")
-        by_source[exit_turn_plan.source_id].append(exit_turn_plan)
         for member_id in exit_turn_plan.member_ids:
             by_member[member_id].append(exit_turn_plan)
 
@@ -4400,18 +4503,13 @@ def _validate_exit_turn_records(
         for item in plan.exit_turn_plans
     ):
         raise ValueError("exit-turn foreign-reference index is inconsistent")
-    return by_source
 
 
 def _validate_fan_records(
     plan: RoutePlan,
     members: Mapping[EmissionMemberId, EmissionMember],
     bindings: Mapping[EmissionMemberId, list[EmissionBinding]],
-) -> tuple[
-    dict[FanPlanId, FanPlan],
-    dict[RouteSystemId, list[FanPlan]],
-    dict[EmissionMemberId, list[FanPlan]],
-]:
+) -> dict[FanPlanId, FanPlan]:
     systems = {system.id: system for system in plan.systems}
     references = {item.id: item for item in plan.shared_references}
     demands = {item.id: item for item in plan.demands}
@@ -4519,7 +4617,7 @@ def _validate_fan_records(
     )
     if actual_diagnostics != expected_diagnostics:
         raise ValueError("fan legacy diagnostics are inconsistent")
-    return fan_plans, by_system, by_member
+    return fan_plans
 
 
 def _validate_convergence_resources(
@@ -4614,14 +4712,7 @@ def _validate_convergence_records(
     plan: RoutePlan,
     members: Mapping[EmissionMemberId, EmissionMember],
     bindings: Mapping[EmissionMemberId, list[EmissionBinding]],
-) -> tuple[
-    dict[ConvergencePlanId, ConvergencePlan],
-    dict[RouteSystemId, list[ConvergencePlan]],
-    dict[ConvergenceId, list[ConvergencePlan]],
-    dict[ConnectorId, list[ConvergencePlan]],
-    dict[EmissionMemberId, list[ConvergencePlan]],
-    dict[tuple[ResolvedEdge, ...], list[ConvergencePlan]],
-]:
+) -> dict[ConvergencePlanId, ConvergencePlan]:
     systems = {system.id: system for system in plan.systems}
     convergences = {item.id: item for item in plan.convergences}
     endpoint_groups = {item.id: item for item in plan.endpoint_groups}
@@ -4631,10 +4722,6 @@ def _validate_convergence_records(
     if len(plans) != len(plan.convergence_plans):
         raise ValueError("route plan contains duplicate convergence plan ids")
     by_system: dict[RouteSystemId, list[ConvergencePlan]] = defaultdict(list)
-    by_convergence: dict[ConvergenceId, list[ConvergencePlan]] = defaultdict(list)
-    by_connector: dict[ConnectorId, list[ConvergencePlan]] = defaultdict(list)
-    by_member: dict[EmissionMemberId, list[ConvergencePlan]] = defaultdict(list)
-    by_path: dict[tuple[ResolvedEdge, ...], list[ConvergencePlan]] = defaultdict(list)
     member_rank = {member.id: rank for rank, member in enumerate(plan.members)}
     members_by_convergence: dict[ConvergenceId, list[EmissionMember]] = defaultdict(
         list
@@ -4662,21 +4749,21 @@ def _validate_convergence_records(
         semantic_records = tuple(
             convergences[convergence_id] for convergence_id in item.convergence_ids
         )
-        expected_entry_groups = _ordered_unique(
+        expected_entry_groups = ordered_unique(
             record.entry_group_id for record in semantic_records
         )
-        expected_merge_junctions = _ordered_unique(
+        expected_merge_junctions = ordered_unique(
             record.junction_id for record in semantic_records
         )
         expected_target_ports = tuple(
             endpoint_groups[group_id].port_id for group_id in expected_entry_groups
         )
-        expected_connectors = _ordered_unique(
+        expected_connectors = ordered_unique(
             connector_id
             for record in semantic_records
             for connector_id in record.connector_ids
         )
-        expected_lines = _ordered_unique(record.line_id for record in semantic_records)
+        expected_lines = ordered_unique(record.line_id for record in semantic_records)
         if (
             item.entry_group_ids != expected_entry_groups
             or item.merge_junction_ids != expected_merge_junctions
@@ -4743,14 +4830,6 @@ def _validate_convergence_records(
                         "convergence endpoint owner has no emitted binding"
                     )
         by_system[item.system_id].append(item)
-        for convergence_id in item.convergence_ids:
-            by_convergence[convergence_id].append(item)
-        for connector_id in item.connector_ids:
-            by_connector[connector_id].append(item)
-        for member_id in item.member_ids:
-            by_member[member_id].append(item)
-        for path in item.resolved_member_paths:
-            by_path[path].append(item)
     for system in plan.systems:
         system_plans = tuple(by_system.get(system.id, ()))
         expected_plan_ids = tuple(item.id for item in system_plans)
@@ -4789,7 +4868,7 @@ def _validate_convergence_records(
         for item in plan.convergence_plans
     ):
         raise ValueError("convergence foreign-reference index is inconsistent")
-    return plans, by_system, by_convergence, by_connector, by_member, by_path
+    return plans
 
 
 def _validate_member_geometry_records(
@@ -4877,7 +4956,7 @@ def _validate_route_system_indexes(
     )
     if set(provenance_connector_ids) != set(connector_owner):
         raise ValueError("route-system connector index disagrees with provenance")
-    expected_system_order = _ordered_unique(
+    expected_system_order = ordered_unique(
         connector_owner[connector_id] for connector_id in provenance_connector_ids
     )
     if tuple(system.id for system in plan.systems) != expected_system_order:
@@ -4905,11 +4984,11 @@ def _validate_route_system_indexes(
             connector.connector_id for connector in connector_facts
         ):
             raise ValueError("route-system connector index is not canonical")
-        if system.line_ids != _ordered_unique(
+        if system.line_ids != ordered_unique(
             connector.line_id for connector in connector_facts
         ):
             raise ValueError("route-system line index disagrees with records")
-        if system.bundle_ids != _ordered_unique(
+        if system.bundle_ids != ordered_unique(
             connector.bundle_id for connector in connector_facts
         ):
             raise ValueError("route-system bundle index disagrees with records")
@@ -5037,7 +5116,7 @@ def build_route_plan_query(plan: RoutePlan) -> RoutePlanQuery:
     if len(members) != len(plan.members):
         raise ValueError("route plan contains duplicate emission member ids")
     _validate_route_system_records(plan, members)
-    exit_turns_by_source = _validate_exit_turn_records(plan, members)
+    _validate_exit_turn_records(plan, members)
     bindings: dict[EmissionMemberId, list[EmissionBinding]] = defaultdict(list)
     for binding in plan.bindings:
         if binding.member_id not in members:
@@ -5072,19 +5151,8 @@ def build_route_plan_query(plan: RoutePlan) -> RoutePlanQuery:
             raise ValueError("covered members require an emitted carrier")
 
     _validate_member_geometry_records(plan, members, bindings)
-    fan_plans, fan_plans_by_system, fan_plans_by_member = _validate_fan_records(
-        plan,
-        members,
-        bindings,
-    )
-    (
-        convergence_plans,
-        convergence_plans_by_system,
-        convergence_plans_by_convergence,
-        convergence_plans_by_connector,
-        convergence_plans_by_member,
-        convergence_plans_by_path,
-    ) = _validate_convergence_records(plan, members, bindings)
+    fan_plans = _validate_fan_records(plan, members, bindings)
+    convergence_plans = _validate_convergence_records(plan, members, bindings)
     _validate_final_geometry_ownership(plan, members, bindings)
 
     from nf_metro.layout.route_reservations import build_reservation_query_indexes
@@ -5093,46 +5161,10 @@ def build_route_plan_query(plan: RoutePlan) -> RoutePlanQuery:
     return RoutePlanQuery(
         plan,
         MappingProxyType(members),
-        MappingProxyType({key: tuple(value) for key, value in bindings.items()}),
-        MappingProxyType(
-            {key: tuple(value) for key, value in exit_turns_by_source.items()}
-        ),
         MappingProxyType(fan_plans),
-        MappingProxyType(
-            {key: tuple(value) for key, value in fan_plans_by_system.items()}
-        ),
-        MappingProxyType(
-            {key: tuple(value) for key, value in fan_plans_by_member.items()}
-        ),
         MappingProxyType(convergence_plans),
-        MappingProxyType(
-            {key: tuple(value) for key, value in convergence_plans_by_system.items()}
-        ),
-        MappingProxyType(
-            {
-                key: tuple(value)
-                for key, value in convergence_plans_by_convergence.items()
-            }
-        ),
-        MappingProxyType(
-            {key: tuple(value) for key, value in convergence_plans_by_connector.items()}
-        ),
-        MappingProxyType(
-            {key: tuple(value) for key, value in convergence_plans_by_member.items()}
-        ),
-        MappingProxyType(
-            {key: tuple(value) for key, value in convergence_plans_by_path.items()}
-        ),
-        MappingProxyType(reservation_indexes.references),
         MappingProxyType(reservation_indexes.demands),
         MappingProxyType(reservation_indexes.reservations),
-        MappingProxyType(reservation_indexes.realisations),
-        MappingProxyType(
-            {key: tuple(value) for key, value in reservation_indexes.by_system.items()}
-        ),
-        MappingProxyType(
-            {key: tuple(value) for key, value in reservation_indexes.by_member.items()}
-        ),
     )
 
 
@@ -5146,11 +5178,19 @@ def _json_value(value: object) -> object:
         return value.value
     if isinstance(value, tuple):
         return [_json_value(item) for item in value]
+    if isinstance(value, frozenset):
+        # Set iteration order depends on the hash seed; the JSON form is the
+        # one canonical key every element type shares.
+        return [_json_value(item) for item in sorted(value, key=_canonical_json)]
     if isinstance(value, (str, int, float, bool, type(None))):
         return value
     raise TypeError(f"route plan contains unsupported {type(value).__name__}")
 
 
+def _canonical_json(value: object) -> str:
+    return json.dumps(_json_value(value), sort_keys=True, separators=(",", ":"))
+
+
 def serialize_route_plan(plan: RoutePlan) -> str:
     """Return the canonical JSON representation of one immutable plan."""
-    return json.dumps(_json_value(plan), sort_keys=True, separators=(",", ":"))
+    return _canonical_json(plan)

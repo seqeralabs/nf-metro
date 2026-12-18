@@ -1401,6 +1401,10 @@ def _off_track_output_below(graph: MetroGraph) -> set[str]:
         # Inputs feed their anchor; only producer-fed sinks may drop down.
         if not _is_producer_fed_sink(graph, off_id, anchor_id):
             continue
+        if off_id in graph._fork_file_below:
+            if graph._fork_file_below[off_id]:
+                below.add(off_id)
+            continue
         baseline = section_baseline.get(off_st.section_id)
         if baseline is None:
             continue

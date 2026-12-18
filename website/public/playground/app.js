@@ -1011,8 +1011,10 @@ function selectionCommands() {
   const sectionNames = new Map(sectionBlocks().map((b) => [b.id, b.name]));
   const stationLabels = new Map();
   for (const line of docLines()) {
-    const m = !HAS_ARROW.test(line) && line.match(STATION_LABEL_RE);
-    if (m && !stationLabels.has(m[1])) stationLabels.set(m[1], m[2].trim());
+    const id = standaloneDeclId(line);
+    const decl = id && splitStationDecl(line);
+    if (decl) stationLabels.set(id, decl.label.trim());
+    else if (id) stationLabels.delete(id);
   }
   return [
     ...Object.keys(geo.sections).map((id) =>
@@ -1122,7 +1124,6 @@ const DIRECTIVE_CONTROLS = [
   ["opt-track-gap", "track_gap", "number"],
   ["opt-font-scale", "font_scale", "number"],
   ["opt-stroke-scale", "stroke_scale", "number"],
-  ["opt-logo-scale", "logo_scale", "number"],
   ["opt-fold-threshold", "fold_threshold", "number"],
   ["opt-x-spacing", "x_spacing", "number"],
   ["opt-y-spacing", "y_spacing", "number"],
@@ -1632,23 +1633,82 @@ function findSectionBlock(id) {
   return sectionBlocks().find((b) => b.id === id) || null;
 }
 
-function findStationDecl(id) {
-  const lines = docLines();
-  for (let n = 0; n < lines.length; n++) {
-    if (HAS_ARROW.test(lines[n])) continue;
-    const m = lines[n].match(DECL_RE);
-    if (m && m[1] === id) return n;
-  }
-  return -1;
+const STATION_DECL_RE = new RegExp(
+  "^(\\s*(" + ID_PART + ")\\s*)([[({].*[\\])}])(\\s*)$",
+);
+// Delimiters two characters wide, as the parser reads them.
+const TWO_CHAR_OPENS = ["([", "[[", "(("];
+const CLOSERS = { "[": "]", "(": ")", "{": "}" };
+// Edge tokens end a node and start an edge, so a label never holds one.
+const EDGE_SYMBOLS = { "-->": "→", "==>": "⇒", "---": "—" };
+const EDGE_TOKEN = new RegExp(Object.keys(EDGE_SYMBOLS).join("|"), "g");
+
+function delimiterWidth(text) {
+  return TWO_CHAR_OPENS.includes(text.slice(0, 2)) ? 2 : 1;
 }
 
-const STATION_LABEL_RE = /^\s*([A-Za-z0-9_]+)\s*[[({]+(.*?)[\])}]+\s*$/;
+// `id[label]` split around its label, or null for any other line (an edge
+// line, or one the parser would drop, included).
+function splitStationDecl(line) {
+  const m = line.match(STATION_DECL_RE);
+  if (!m) return null;
+  const width = delimiterWidth(m[3]);
+  const open = m[3].slice(0, width);
+  const close = m[3].slice(-width);
+  const label = m[3].slice(width, -width);
+  const paired = [...open]
+    .reverse()
+    .map((c) => CLOSERS[c])
+    .join("");
+  if (close !== paired || !label || label.match(EDGE_TOKEN)) return null;
+  return { head: m[1], id: m[2], open, label, close, tail: m[4] };
+}
+
+// `open` + label + `close`, as braces when the label's own edge brackets
+// would read as part of the delimiters; the parser keeps no shape.
+function shapedLabel(open, label, close) {
+  const text = open + label + close;
+  return text.slice(delimiterWidth(text), -delimiterWidth(text)) === label
+    ? text
+    : `{${label}}`;
+}
+
+// The id a line declares on its own (`id` or `id[label]`), or null.
+function standaloneDeclId(line) {
+  const decl = splitStationDecl(line);
+  if (decl) return decl.id;
+  return HAS_ARROW.test(line) ? null : (line.match(DECL_RE)?.[1] ?? null);
+}
+
+// Every declaration of station `id`, in source order: a line of its own, or
+// an edge line that labels it. The parser takes the last as the label, a
+// bare one resetting it to the id. Comments declare nothing.
+function stationDecls(id) {
+  const inline = new RegExp(
+    "(?:^|[^A-Za-z0-9_])" + escapeRe(id) + "\\s*" + SHAPE,
+  );
+  const found = [];
+  docLines().forEach((line, n) => {
+    if (/^\s*%%/.test(line)) return;
+    if (standaloneDeclId(line) === id) found.push({ n, inline: false });
+    else if (HAS_ARROW.test(line) && inline.test(line))
+      found.push({ n, inline: true });
+  });
+  return found;
+}
+
+// The line that labels station `id`, or null when that is an edge line,
+// which has no line of its own to edit.
+function editableStationDecl(id) {
+  const last = stationDecls(id).at(-1);
+  return last && !last.inline ? last.n : null;
+}
 
 function stationLabel(id) {
-  const n = findStationDecl(id);
-  if (n < 0) return id;
-  const m = editor.getLine(n).match(STATION_LABEL_RE);
-  return m ? m[2].trim() : id;
+  const n = editableStationDecl(id);
+  if (n == null) return id;
+  const decl = splitStationDecl(editor.getLine(n));
+  return decl ? decl.label.trim() : id;
 }
 
 function existingIds() {
@@ -1660,11 +1720,8 @@ function existingIds() {
   });
   parseLineDefs().forEach((d) => ids.add(d.id));
   docLines().forEach((line) => {
-    if (HAS_ARROW.test(line)) return;
-    const m = line.match(DECL_RE);
-    if (m) ids.add(m[1]);
-    const text = parseTextLine(line);
-    if (text) ids.add(text.id);
+    const id = standaloneDeclId(line) ?? textIdOf(line);
+    if (id) ids.add(id);
   });
   return ids;
 }
@@ -1875,22 +1932,31 @@ const reassignEdgeLine = asOneEdit(function reassignEdgeLine(lineNo, newLine) {
   doRender();
 });
 
-const renameStation = asOneEdit(function renameStation(id, label) {
-  const n = findStationDecl(id);
-  if (n < 0) return false;
+const renameStation = asOneEdit(function renameStation(id, text) {
+  const n = editableStationDecl(id);
+  if (n == null) return false;
+  const label = text.replace(EDGE_TOKEN, (token) => EDGE_SYMBOLS[token]);
   const line = editor.getLine(n);
-  const shaped = line.match(
-    /^(\s*[A-Za-z0-9_]+\s*)([[({]+)(.*?)([\])}]+)(\s*)$/,
-  );
+  const shaped = splitStationDecl(line);
   replaceLine(
     n,
     shaped
-      ? shaped[1] + shaped[2] + label + shaped[4] + shaped[5]
-      : line.replace(/^(\s*[A-Za-z0-9_]+)\s*$/, (_, id) => `${id}[${label}]`),
+      ? shaped.head +
+          shapedLabel(shaped.open, label, shaped.close) +
+          shaped.tail
+      : line.replace(
+          new RegExp(`^(\\s*${ID_PART})\\s*$`),
+          (_, head) => head + shapedLabel("[", label, "]"),
+        ),
   );
   doRender();
   return true;
 });
+
+function renameTitle(title) {
+  setDirective("title", title);
+  doRender();
+}
 
 const renameSection = asOneEdit(function renameSection(id, name) {
   const b = findSectionBlock(id);
@@ -2096,8 +2162,7 @@ function directionControl(id) {
 
 const deleteStation = asOneEdit(function deleteStation(id) {
   const remove = new Set();
-  const decl = findStationDecl(id);
-  if (decl >= 0) remove.add(decl);
+  stationDecls(id).forEach((d) => d.inline || remove.add(d.n));
   parseEdges().forEach((e) => {
     if (e.src === id || e.tgt === id) remove.add(e.lineNo);
   });
@@ -2119,9 +2184,8 @@ const deleteSection = asOneEdit(function deleteSection(id) {
   for (let n = b.start; n <= b.end; n++) remove.add(n);
   const inside = new Set();
   for (let n = b.start + 1; n < b.end; n++) {
-    if (HAS_ARROW.test(lines[n])) continue;
-    const m = lines[n].match(DECL_RE);
-    if (m) inside.add(m[1]);
+    const declared = standaloneDeclId(lines[n]);
+    if (declared) inside.add(declared);
   }
   parseEdges().forEach((e) => {
     if (e.lineNo > b.start && e.lineNo < b.end) {
@@ -2235,8 +2299,8 @@ function highlightSelection() {
 }
 
 function jumpToStation(id) {
-  const n = findStationDecl(id);
-  if (n < 0) return;
+  const n = stationDecls(id).at(-1)?.n;
+  if (n == null) return;
   editor.setCursor({ line: n, ch: editor.getLine(n).length });
   editor.scrollIntoView({ line: n, ch: 0 }, 60);
 }
@@ -2338,7 +2402,8 @@ const MODE_HELP = [
     [
       "Moves the drawn map by hand; the source does not change.",
       "Drag inside a section to move it with its content, or its border to resize it.",
-      "Drag stations, ports, junctions, the legend or any line to move that stretch.",
+      "Drag stations, ports, junctions, the legend, a standalone logo or any line to move that stretch.",
+      "Click the legend or the logo for its panel: its layout and size, the logo's place, scale and image. Drag an edge or corner handle of the legend to resize it, and its entries flow to fit; drag a corner handle of the logo to resize it.",
       "Dragging a bundled line moves the whole bundle; hold Cmd/Ctrl for one line.",
       "Moves snap to half a station step, onto straight lines and onto other sections' edges; hold Alt to move freely.",
       "Shift-click or Shift-drag to select several; arrow keys nudge the selection.",
@@ -2729,7 +2794,7 @@ function renderEdgeProps(body, sel) {
 
 function renderStationProps(body, id) {
   body.append(idRow("id: " + id));
-  if (findStationDecl(id) >= 0) {
+  if (editableStationDecl(id) != null) {
     body.append(
       propRow(
         "Label",
@@ -2907,9 +2972,11 @@ function currentGrid(id) {
     : null;
 }
 
-const renameLine = asOneEdit(function renameLine(lineId, name) {
+const renameLine = asOneEdit(function renameLine(lineId, text) {
   const def = lineDef(lineId);
-  if (!def) return;
+  // A pipe would split the declaration's fields.
+  const name = text.replaceAll("|", " ").trim();
+  if (!def || !name) return;
   replaceLine(
     def.line,
     editor
@@ -2939,6 +3006,7 @@ function wireEditTools() {
     addSection();
   });
   el("preview").addEventListener("click", onPreviewClick);
+  el("preview").addEventListener("dblclick", onPreviewDblClick);
   wireFreeEdit();
   wireCanvasText();
   el("prop-close").addEventListener("click", () => {
@@ -2956,6 +3024,134 @@ function wireEditTools() {
     if (!linePickerOpen()) return;
     if (!picker.contains(e.target) && !e.target.closest("#preview"))
       closeLinePicker();
+  });
+}
+
+function textSourceAt(x, y) {
+  for (const hit of document.elementsFromPoint(x, y)) {
+    const text = hit.closest("text");
+    if (!text) continue;
+    const source = (value, commit, multiline = false) => ({
+      text,
+      value,
+      commit,
+      multiline,
+    });
+    const station = text.getAttribute("data-station-id");
+    if (station) {
+      if (editableStationDecl(station) == null) continue;
+      return source(
+        stationLabel(station),
+        (v) => renameStation(station, v),
+        true,
+      );
+    }
+    const section = text.getAttribute("data-section-id");
+    const block = section && findSectionBlock(section);
+    if (block) return source(block.name, (v) => renameSection(section, v));
+    const line =
+      text.getAttribute("data-line-id") &&
+      lineDef(text.getAttribute("data-line-id"));
+    if (line) return source(line.name, (v) => renameLine(line.id, v));
+    if (text.classList.contains("nf-metro-title"))
+      return source(mapTitle(), renameTitle);
+  }
+  return null;
+}
+
+// Grows a textarea to its content, whatever its box-sizing.
+function fitTextArea(input) {
+  input.style.height = "auto";
+  const css = getComputedStyle(input);
+  const extra =
+    css.boxSizing === "border-box"
+      ? input.offsetHeight - input.clientHeight
+      : -(parseFloat(css.paddingTop) + parseFloat(css.paddingBottom));
+  input.style.height = `${input.scrollHeight + extra}px`;
+}
+
+// A textarea laid over drawn text. `onInput(value)` sees each edit and
+// `onClose(save, value)` runs once when it closes: Escape closes with save
+// false, any other way out (blur, a click elsewhere, the commit key) with true.
+// Free edit's canvas cancels pointerdown, so focus never leaves the input and
+// blur alone would not fire on a click elsewhere.
+function openTextEditor({
+  className,
+  host,
+  value,
+  style,
+  commitsOn,
+  onInput,
+  onClose,
+}) {
+  const input = document.createElement("textarea");
+  input.className = className;
+  input.value = value;
+  Object.assign(input.style, style);
+  host.append(input);
+  let closed = false;
+  const close = (save) => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("pointerdown", outside, true);
+    input.remove();
+    onClose(save, input.value);
+  };
+  const outside = (ev) => ev.target !== input && close(true);
+  document.addEventListener("pointerdown", outside, true);
+  input.addEventListener("input", () => {
+    fitTextArea(input);
+    onInput?.(input.value);
+  });
+  input.addEventListener("keydown", (k) => {
+    if (k.isComposing) return;
+    if (commitsOn(k)) {
+      k.preventDefault();
+      close(true);
+    } else if (k.key === "Escape") {
+      k.preventDefault();
+      k.stopPropagation();
+      close(false);
+    }
+  });
+  input.addEventListener("blur", () => close(true));
+  fitTextArea(input);
+  input.focus();
+  input.select();
+  return input;
+}
+
+function onPreviewDblClick(e) {
+  if (editMode !== "select" && editMode !== "free-edit") return;
+  const found = textSourceAt(e.clientX, e.clientY);
+  if (!found) return;
+  e.preventDefault();
+  window.getSelection()?.removeAllRanges();
+  const { text, value, commit, multiline } = found;
+  const box = text.getBoundingClientRect();
+  const fontSize =
+    parseFloat(text.getAttribute("font-size") || 13) *
+    (text.getScreenCTM()?.a || 1);
+  const font = getComputedStyle(text);
+  // Only station labels take line breaks, spelled as a literal `\n` in the
+  // source; every other text is one line.
+  openTextEditor({
+    className: "inline-text-edit",
+    host: el("preview").closest(".nfm-playground"),
+    value: multiline ? value.replaceAll("\\n", "\n") : value,
+    style: {
+      left: `${box.left}px`,
+      top: `${box.top}px`,
+      width: `${Math.max(box.width + 24, 120)}px`,
+      fontSize: `${Math.max(fontSize, 12)}px`,
+      fontFamily: font.fontFamily,
+      fontWeight: font.fontWeight,
+    },
+    commitsOn: (k) => k.key === "Enter" && (!k.shiftKey || !multiline),
+    onClose: (save, typed) => {
+      const next = typed.trim().replaceAll("\n", multiline ? "\\n" : " ");
+      if (save && next && next !== value) commit(next);
+    },
   });
 }
 
@@ -3059,6 +3255,7 @@ const KINDS = {
   port: { op: "move_port", table: "ports" },
   junction: { op: "move_junction", table: "junctions" },
   legend: { op: "move_legend", table: "legends" },
+  logo: { op: "move_logo", table: "logos" },
   route: { op: "route_shape", table: "routes" },
 };
 const NODE_KINDS = ["station", "port", "junction"];
@@ -3069,6 +3266,9 @@ const HANDLE_KINDS = {
   port: "port",
   junction: "junction",
   legend: "legend",
+  "legend-resize": "legend",
+  logo: "logo",
+  "logo-resize": "logo",
   segment: "route",
   vertex: "route",
 };
@@ -3112,6 +3312,7 @@ function editTarget(edit) {
     edit.port ||
     edit.junction ||
     edit.legend ||
+    edit.logo ||
     edit.bundle ||
     edit.route
   );
@@ -3500,7 +3701,7 @@ function updateFreeEditStatus() {
   const skipped = lastEditReport.skipped;
   if (skipped.length)
     parts.push(
-      `${plural(skipped.length, "edit")} no longer apply to this map: ` +
+      `${plural(skipped.length, "edit")} no longer ${skipped.length === 1 ? "applies" : "apply"} to this map: ` +
         skipped.map((s) => s.reason).join("; ") +
         ".",
     );
@@ -4116,6 +4317,21 @@ function drawFreeHandles(g, s) {
       g,
     );
   });
+  const logo = geo.logos && geo.logos.logo;
+  if (logo && !logo.in_legend)
+    svgEl(
+      "rect",
+      {
+        x: logo.x,
+        y: logo.y,
+        width: logo.w,
+        height: logo.h,
+        class: handleClass("nfm-h-legend", "logo", "logo"),
+        "data-h": "logo",
+        "data-id": "logo",
+      },
+      g,
+    );
   Object.entries(geo.junctions || {}).forEach(([id, j]) => {
     svgEl(
       "circle",
@@ -4166,6 +4382,43 @@ function drawFreeHandles(g, s) {
   });
   // Drawn last: a resize handle can sit exactly on a port at a box edge.
   const primary = primarySelection();
+  if (
+    logo &&
+    primary &&
+    primary.kind === (logo.in_legend ? "legend" : "logo")
+  ) {
+    if (logo.in_legend)
+      svgEl(
+        "rect",
+        {
+          x: logo.x,
+          y: logo.y,
+          width: logo.w,
+          height: logo.h,
+          class: "nfm-logo-outline",
+          "stroke-width": s / 3,
+        },
+        g,
+      );
+    logoResizeHandles(logo).forEach(([x, y, edge]) =>
+      squareHandle(g, x, y, s, {
+        class: "nfm-h nfm-h-resize",
+        "data-h": "logo-resize",
+        "data-edge": edge,
+        "data-id": "logo",
+      }),
+    );
+  }
+  const legend = geo.legends && geo.legends.legend;
+  if (legend && primary && primary.kind === "legend")
+    sectionResizeHandles(legend).forEach(([x, y, edge]) =>
+      squareHandle(g, x, y, s, {
+        class: "nfm-h nfm-h-resize",
+        "data-h": "legend-resize",
+        "data-edge": edge,
+        "data-id": "legend",
+      }),
+    );
   if (primary && primary.kind === "section" && geo.sections[primary.id])
     sectionResizeHandles(geo.sections[primary.id].bbox).forEach(
       ([x, y, edge]) =>
@@ -4264,6 +4517,37 @@ function sectionResizeHandles(b) {
     [x, y + h, "sw"],
     [x, y + h / 2, "w"],
   ];
+}
+
+function logoResizeHandles(b) {
+  const { x, y, w, h } = b;
+  return [
+    [x, y, "nw"],
+    [x + w, y, "ne"],
+    [x + w, y + h, "se"],
+    [x, y + h, "sw"],
+  ];
+}
+
+// The logo keeps its aspect ratio: the corner drag's larger stretch wins,
+// pinning the opposite corner.
+function resizedLogo(b, edge, dx, dy) {
+  const sx = edge.includes("w") ? -1 : 1;
+  const sy = edge.includes("n") ? -1 : 1;
+  const minFactor = 0.1 / b.scale;
+  const factor = Math.max(
+    minFactor,
+    Math.max((b.w + sx * dx) / b.w, (b.h + sy * dy) / b.h),
+  );
+  const w = b.w * factor;
+  const h = b.h * factor;
+  return {
+    x: sx < 0 ? b.x + b.w - w : b.x,
+    y: sy < 0 ? b.y + b.h - h : b.y,
+    w,
+    h,
+    scale: Math.round(b.scale * factor * 1000) / 1000,
+  };
 }
 
 /* ------------------------------ dragging ------------------------------ */
@@ -4522,7 +4806,42 @@ function dragResult(drag, p) {
     case "port":
     case "junction":
     case "legend":
+    case "logo":
       return groupMove(drag, rawDx, rawDy, free);
+    case "logo-resize": {
+      const logo = geo.logos && geo.logos.logo;
+      if (!logo) return null;
+      const box = resizedLogo(logo, drag.edge, rawDx, rawDy);
+      const gestures = [{ op: "logo_scale", logo: "logo", after: box.scale }];
+      // A standalone logo grows from its top-left corner; any other dragged
+      // corner moves it too, so the opposite corner stays put.
+      if (!logo.in_legend && (box.x !== logo.x || box.y !== logo.y))
+        gestures.push({
+          op: "move_logo",
+          logo: "logo",
+          after: [round2(box.x), round2(box.y)],
+        });
+      return { gestures, boxes: [box] };
+    }
+    case "legend-resize": {
+      const legend = geo.legends && geo.legends.legend;
+      if (!legend) return null;
+      const box = resizedBox(legend, drag.edge, rawDx, rawDy);
+      // A side the drag leaves alone keeps its own size, or keeps fitting
+      // the entries, so widening a legend into one row lets it get shorter.
+      const after = [
+        /[ew]/.test(drag.edge) ? box.w : legend.size[0],
+        /[ns]/.test(drag.edge) ? box.h : legend.size[1],
+      ];
+      const gestures = [{ op: "legend_size", legend: "legend", after }];
+      if (box.x !== legend.x || box.y !== legend.y)
+        gestures.push({
+          op: "move_legend",
+          legend: "legend",
+          after: [box.x, box.y],
+        });
+      return { gestures, boxes: [box] };
+    }
     case "section-resize": {
       const b = sectionBox(drag.id);
       const movingEdges = ([dx, dy]) => {
@@ -4904,7 +5223,7 @@ function moveGestures(group, dx, dy, guides = []) {
       const after = [round2(pos[0] + dx), round2(pos[1] + dy)];
       gestures.push({ op: KINDS[s.kind].op, [s.kind]: s.id, after });
       const entry = geometryEntry(s.kind, s.id);
-      if (s.kind === "legend")
+      if (s.kind === "legend" || s.kind === "logo")
         boxes.push({ x: after[0], y: after[1], w: entry.w, h: entry.h });
       else points.push(after);
     }
@@ -5132,6 +5451,10 @@ function resetGestures(kind, id) {
   if (kind === "route")
     return [{ op: "route_shape", route: id, after: entry.points }];
   const move = { op: KINDS[kind].op, [kind]: id, after: [entry.x, entry.y] };
+  if (kind === "legend")
+    return [move, { op: "legend_size", legend: id, after: [null, null] }];
+  if (kind === "logo")
+    return [move, { op: "logo_scale", logo: id, after: entry.scale }];
   if (kind === "station" && entry.label_side)
     return [move, { op: "label_side", station: id, after: entry.label_side }];
   return [move];
@@ -5141,6 +5464,8 @@ function resetGestures(kind, id) {
 const EXTRA_OPS = {
   section: ["section_bbox"],
   station: ["label_side"],
+  legend: ["legend_size"],
+  logo: ["logo_scale"],
 };
 
 function hasEdits(kind, id) {
@@ -5156,6 +5481,14 @@ function renderFreeProps(body) {
   const sel = primarySelection();
   const entry = sel && geometryEntry(sel.kind, sel.id);
   if (!entry) return;
+  if (sel.kind === "legend") {
+    renderLegendProps(body, entry);
+    return;
+  }
+  if (sel.kind === "logo") {
+    renderLogoProps(body, entry);
+    return;
+  }
   body.append(idRow(sel.id));
   if (sel.kind === "section") {
     const b = entry.bbox;
@@ -5247,6 +5580,235 @@ function renderFreeProps(body) {
     );
 }
 
+const LOGO_SIDES = [
+  ["left", "Left"],
+  ["top", "Top"],
+  ["right", "Right"],
+  ["bottom", "Bottom"],
+];
+
+const LOGO_PLACES = [
+  ["title", "By the title"],
+  ["tl", "Top left"],
+  ["tr", "Top right"],
+  ["bl", "Bottom left"],
+  ["br", "Bottom right"],
+  ["bottom", "Below the map"],
+  ["right", "Right of the map"],
+];
+
+// The map's `%%metro logo_position:`, "legend" with none.
+function logoPlacement() {
+  return (readDirective("logo_position") || "legend").trim().toLowerCase();
+}
+
+function setLogoDirective(key, value) {
+  setDirective(key, value);
+  doRender();
+}
+
+// A value outside `options` (a pinned `br | canvas`, say) is listed as
+// written, so the picker still shows what the map says.
+function selectControl(options, value, onChange) {
+  const select = document.createElement("select");
+  const listed = options.some(([v]) => v === value)
+    ? options
+    : [[value, value], ...options];
+  for (const [v, text] of listed)
+    select.append(new Option(text, v, v === value, v === value));
+  select.addEventListener("change", () => onChange(select.value));
+  return select;
+}
+
+function checkControl(text, checked, onChange) {
+  const label = document.createElement("label");
+  label.className = "check";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.checked = checked;
+  input.addEventListener("change", () => onChange(input.checked));
+  label.append(input, ` ${text}`);
+  return label;
+}
+
+function logoScaleRow(logo) {
+  return propRow(
+    "Logo scale (drag a corner handle to resize)",
+    scaleInput(logo.scale, (after) =>
+      sendGesture({ op: "logo_scale", logo: "logo", after }),
+    ),
+  );
+}
+
+function logoFileControls() {
+  if (readDirective("logo") === null) {
+    const add = actionControl("Add logo…", openLogo);
+    add.id = "prop-logo-file";
+    return [add];
+  }
+  const change = actionControl("Change logo…", openLogo);
+  change.id = "prop-logo-file";
+  return [change, actionControl("Remove logo", removeLogo)];
+}
+
+// A blank field leaves that side to fit the entries. A size too small for
+// them grows to the least that holds them, which the note reports.
+function legendSizeRows(legend) {
+  const wrap = document.createElement("div");
+  wrap.className = "prop-grid prop-grid-dense";
+  const drawn = [legend.w, legend.h];
+  const inputs = ["Legend width", "Legend height"].map((name, i) => {
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "1";
+    input.step = "1";
+    input.value = legend.size[i] === null ? "" : String(legend.size[i]);
+    input.placeholder = String(Math.round(drawn[i]));
+    input.setAttribute("aria-label", name);
+    input.addEventListener("change", () =>
+      sendGesture({
+        op: "legend_size",
+        legend: "legend",
+        after: inputs.map((x) =>
+          Number(x.value) > 0 ? Number(x.value) : null,
+        ),
+      }),
+    );
+    wrap.append(input);
+    return input;
+  });
+  const rows = [propRow("Size w, h (blank fits the entries)", wrap)];
+  if (legend.size.some((v, i) => v !== null && drawn[i] > v + 0.5)) {
+    const note = document.createElement("div");
+    note.className = "prop-empty";
+    note.id = "prop-legend-grown";
+    note.textContent = `Too small for the entries, so grown to ${Math.round(drawn[0])} × ${Math.round(drawn[1])}.`;
+    rows.push(note);
+  }
+  return rows;
+}
+
+function positionRow(kind, x, y) {
+  return propRow(
+    "Position x, y",
+    numberInputs([x, y], ([nx, ny]) =>
+      sendGesture({ op: KINDS[kind].op, [kind]: kind, after: [nx, ny] }),
+    ),
+  );
+}
+
+function renderLegendProps(body, entry) {
+  const logo = lastGeometry.logos && lastGeometry.logos.logo;
+  const inLegend = Boolean(logo && logo.in_legend);
+  if (readDirective("logo") !== null) {
+    const included = logoPlacement() === "legend";
+    body.append(
+      checkControl("Include logo", included, (on) =>
+        setLogoDirective("logo_position", on ? null : "title"),
+      ),
+    );
+    if (included)
+      body.append(
+        propRow(
+          "Logo side",
+          selectControl(
+            LOGO_SIDES,
+            (readDirective("legend_logo") || "left").toLowerCase(),
+            (v) => setLogoDirective("legend_logo", v === "left" ? null : v),
+          ),
+        ),
+      );
+  }
+  body.append(
+    propRow(
+      "Entries",
+      selectControl(
+        [
+          ["vertical", "Stacked"],
+          ["horizontal", "In rows"],
+        ],
+        (readDirective("legend_layout") || "vertical").toLowerCase(),
+        (v) => setLogoDirective("legend_layout", v === "vertical" ? null : v),
+      ),
+    ),
+    propRow(
+      "Align",
+      selectControl(
+        [
+          ["auto", "Auto"],
+          ["left", "Left"],
+          ["right", "Right"],
+          ["center", "Centre"],
+          ["between", "Space between"],
+          ["evenly", "Space evenly"],
+        ],
+        (readDirective("legend_align") || "auto").toLowerCase(),
+        (v) => setLogoDirective("legend_align", v === "auto" ? null : v),
+      ),
+    ),
+  );
+  body.append(...legendSizeRows(entry));
+  if (inLegend) body.append(logoScaleRow(logo));
+  body.append(positionRow("legend", entry.x, entry.y), ...logoFileControls());
+  const reset = [
+    ...resetGestures("legend", "legend"),
+    ...(inLegend ? resetGestures("logo", "logo").slice(1) : []),
+  ];
+  if (hasEdits("legend", "legend") || (inLegend && hasEdits("logo", "logo")))
+    body.append(
+      actionControl("Reset to engine layout", () => sendGesture(reset)),
+    );
+}
+
+function renderLogoProps(body, entry) {
+  const place = logoPlacement();
+  body.append(
+    propRow(
+      "Place",
+      selectControl(
+        place === "legend"
+          ? [["legend", "In the legend"], ...LOGO_PLACES]
+          : LOGO_PLACES,
+        place,
+        (v) => setLogoDirective("logo_position", v === "legend" ? null : v),
+      ),
+    ),
+    positionRow("logo", entry.x, entry.y),
+    logoScaleRow(entry),
+  );
+  if (place !== "legend" && lastGeometry.legends && lastGeometry.legends.legend)
+    body.append(
+      actionControl("Put back in the legend", () =>
+        setLogoDirective("logo_position", null),
+      ),
+    );
+  body.append(...logoFileControls());
+  if (hasEdits("logo", "logo"))
+    body.append(
+      actionControl("Reset to engine layout", () =>
+        sendGesture(resetGestures("logo", "logo")),
+      ),
+    );
+}
+
+// The toolbar's Logo button: the panel of whatever holds the logo, or the
+// file dialog when the map draws neither a legend nor a logo.
+function openLogoPanel() {
+  const logo = lastGeometry && lastGeometry.logos && lastGeometry.logos.logo;
+  const target =
+    logo && !logo.in_legend
+      ? { kind: "logo", id: "logo" }
+      : lastGeometry && lastGeometry.legends && lastGeometry.legends.legend
+        ? { kind: "legend", id: "legend" }
+        : null;
+  if (!target) {
+    openLogo();
+    return;
+  }
+  if (editMode !== "free-edit") setMode("free-edit");
+  setFreeSelection([target]);
+}
+
 function renderGroupProps(body) {
   const counts = {};
   freeSelected.forEach((s) => (counts[s.kind] = (counts[s.kind] || 0) + 1));
@@ -5311,6 +5873,19 @@ function numberInputs(values, onCommit) {
     return input;
   });
   return wrap;
+}
+
+function scaleInput(value, onCommit) {
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "0.1";
+  input.step = "0.1";
+  input.value = String(value);
+  input.addEventListener("change", () => {
+    const v = Number(input.value);
+    if (v > 0) onCommit(v);
+  });
+  return input;
 }
 
 function laneButton(text, title, onClick) {
@@ -5868,6 +6443,11 @@ function splitTextOptions(text) {
   }
   if (current) options.push(current);
   return options;
+}
+
+// The id of a `%%metro text:` line, or undefined.
+function textIdOf(line) {
+  return TEXT_LINE_RE.exec(line)?.[1];
 }
 
 function parseTextLine(line) {
@@ -7006,7 +7586,7 @@ function friendlyRenderError(msg) {
   if (/%%metro logo:.*not found/.test(msg)) {
     return (
       msg +
-      "\n\nThe playground can't read logo files from disk - use the Logo button to upload the image for that path, or give a path relative to the map."
+      "\n\nThe playground can't read logo files from disk - use the Logo button and Change logo… to upload the image for that path, or give a path relative to the map."
     );
   }
   return msg;
@@ -7491,8 +8071,7 @@ function wireControls() {
   el("convert-cancel").addEventListener("click", closeConvert);
   el("convert-submit").addEventListener("click", submitConvert);
 
-  el("btn-logo").addEventListener("click", openLogo);
-  el("btn-style-logo").addEventListener("click", openLogo);
+  el("btn-logo").addEventListener("click", openLogoPanel);
   el("logo-file").addEventListener("change", (e) =>
     handleLogoFile(e.target.files[0], "light"),
   );

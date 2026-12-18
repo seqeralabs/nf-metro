@@ -7,11 +7,15 @@ corpus, the exact ordered sequence of ``_guard_*`` invocations (name + phase)
 made during a ``validate=True`` layout, plus the terminal raise (type +
 message) when one occurs.
 
-The trace is collected with :func:`sys.setprofile`, which observes the real
-Python calls regardless of how the guards are dispatched, so it pins the call
-sequence independent of the dispatch mechanism.  The sequence is deterministic
-across ``PYTHONHASHSEED``, and the raise messages are built from the final,
-seed-independent coordinates.
+Every guard call in ``src/`` goes through
+:func:`nf_metro.layout.phase_state.call_guard`, and the trace is collected by
+installing a recorder on it (:func:`recording_guard_calls`).  Each entry is the
+guard's name and the value bound to its ``phase`` parameter (``None`` for a
+guard without one).  ``test_every_guard_call_goes_through_call_guard`` holds
+the premise: an AST scan of ``src/`` that rejects any ``_guard_*`` function, or
+a ``GuardSpec.fn``, called or aliased any other way, so no guard can run
+unrecorded.  The sequence is deterministic across ``PYTHONHASHSEED``, and the
+raise messages are built from the final, seed-independent coordinates.
 
 The baseline is one JSON file per fixture under ``tests/data/guard_golden/``,
 mirroring the fixture's own repo-relative path (e.g. the trace for
@@ -44,21 +48,28 @@ assuming the extra diffs are real.
 
 from __future__ import annotations
 
+import ast
+import functools
+import inspect
 import json
 import os
 import sys
 import warnings
+from collections.abc import Callable
 from pathlib import Path
-from types import FrameType
 from typing import Any
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_engine_guards_perf import _discover_fixtures, _layout  # noqa: E402
+from corpus_sweep import legacy_fixture_layout  # noqa: E402
+from test_engine_guards_perf import _discover_fixtures  # noqa: E402
+
+from nf_metro.layout.phase_state import recording_guard_calls  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+SRC_ROOT = REPO_ROOT / "src"
 GUARD_GOLDEN_DIR = Path(__file__).resolve().parent / "data" / "guard_golden"
 
 ALL_FIXTURES = _discover_fixtures()
@@ -74,36 +85,38 @@ def _baseline_path(fixture: str) -> Path:
     return GUARD_GOLDEN_DIR / Path(_rel(fixture)).with_suffix(".json")
 
 
+@functools.cache
+def _signature(fn: Callable[..., object]) -> inspect.Signature:
+    return inspect.signature(fn)
+
+
 def collect_guard_trace(fixture: str) -> dict[str, Any]:
     """Run a ``validate=True`` layout and record the guard call sequence.
 
     Returns ``{"trace": ["guard_name|phase", ...], "raised": None | [type,
-    message]}``.  ``trace`` is the in-order list of every ``_guard_*`` function
-    entered (name and phase joined for a compact, one-per-line baseline); when
-    the layout aborts, the offending guard is the final ``trace`` entry and
+    message]}``.  ``trace`` is the in-order list of every ``_guard_*`` call
+    (name and phase joined for a compact, one-per-line baseline); when the
+    layout aborts, the offending guard is the final ``trace`` entry and
     ``raised`` carries its exception type and message.
     """
     trace: list[str] = []
 
-    def _profiler(frame: FrameType, event: str, arg: Any):
-        if event != "call":
-            return
-        name = frame.f_code.co_name
-        if name.startswith("_guard_"):
-            phase = frame.f_locals.get("phase")
-            trace.append(f"{name}|{phase}")
+    def _record(
+        fn: Callable[..., object],
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
+    ) -> None:
+        bound = _signature(fn).bind(*args, **kwargs)
+        bound.apply_defaults()
+        trace.append(f"{fn.__name__}|{bound.arguments.get('phase')}")
 
     raised: list[str] | None = None
-    prev = sys.getprofile()
-    sys.setprofile(_profiler)
     try:
-        with warnings.catch_warnings():
+        with warnings.catch_warnings(), recording_guard_calls(_record):
             warnings.simplefilter("ignore")
-            _layout(fixture, validate=True)
+            legacy_fixture_layout(fixture, validate=True)
     except Exception as exc:  # noqa: BLE001 - the raise is the thing under test
         raised = [type(exc).__name__, str(exc)]
-    finally:
-        sys.setprofile(prev)
 
     return {"trace": trace, "raised": raised}
 
@@ -172,6 +185,129 @@ def test_baseline_covers_every_fixture() -> None:
         f"  missing from baseline: {sorted(str(p) for p in discovered - existing)}\n"
         f"  stale in baseline:     {sorted(str(p) for p in existing - discovered)}"
     )
+
+
+def _callee_name(call: ast.Call) -> str | None:
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
+
+
+def _is_guard_reference(node: ast.AST) -> bool:
+    """A ``_guard_*`` function or a ``GuardSpec.fn``, read rather than bound."""
+    if not isinstance(getattr(node, "ctx", None), ast.Load):
+        return False
+    if isinstance(node, ast.Name):
+        return node.id.startswith("_guard_")
+    if isinstance(node, ast.Attribute):
+        return node.attr.startswith("_guard_") or node.attr == "fn"
+    return False
+
+
+def _is_guard_lookup_by_name(node: ast.AST, parent: ast.AST) -> bool:
+    """A guard's name as a string handed to ``getattr`` or used as a key."""
+    if not (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.startswith("_guard_")
+    ):
+        return False
+    if isinstance(parent, ast.Call):
+        return _callee_name(parent) == "getattr"
+    return isinstance(parent, ast.Subscript) and parent.slice is node
+
+
+def unrecorded_guard_uses(source: str, filename: str) -> list[str]:
+    """Every guard reference in *source* that could run a guard unrecorded.
+
+    A guard may appear only as the first argument of ``call_guard`` or
+    ``GuardSpec``, as an operand of an ``is`` test, or under ``.__name__``.
+    Anything else, whether a direct call, an alias that could be called later,
+    an import under another name or a lookup by its name, is reported as
+    ``"file:line: <enclosing expression>"``.
+    """
+    tree = ast.parse(source, filename)
+    parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+    offences: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.alias):
+            if node.name.startswith("_guard_") and node.asname not in {None, node.name}:
+                offences.append(f"{filename}:{node.lineno}: {ast.unparse(node)}")
+            continue
+        parent = parents.get(node)
+        if parent is not None and _is_guard_lookup_by_name(node, parent):
+            offences.append(f"{filename}:{node.lineno}: {ast.unparse(parent)}")
+            continue
+        if not _is_guard_reference(node):
+            continue
+        parent = parents[node]
+        if (
+            isinstance(parent, ast.Call)
+            and parent.args[:1] == [node]
+            and _callee_name(parent) in {"call_guard", "GuardSpec"}
+        ):
+            continue
+        if isinstance(parent, ast.Compare) and all(
+            isinstance(op, (ast.Is, ast.IsNot)) for op in parent.ops
+        ):
+            continue
+        if isinstance(parent, ast.Attribute) and parent.attr == "__name__":
+            continue
+        offences.append(f"{filename}:{node.lineno}: {ast.unparse(parent)}")
+    return offences
+
+
+def test_every_guard_call_goes_through_call_guard() -> None:
+    """No guard in ``src/`` can run without the golden recorder seeing it."""
+    offences = [
+        offence
+        for path in sorted(SRC_ROOT.rglob("*.py"))
+        for offence in unrecorded_guard_uses(
+            path.read_text(), path.relative_to(REPO_ROOT).as_posix()
+        )
+    ]
+    assert not offences, (
+        "guards reached outside call_guard, invisible to the golden trace; "
+        "call them as call_guard(_guard_x, ...):\n  " + "\n  ".join(offences)
+    )
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "_guard_x(graph, 'final')",
+        "guards._guard_x(graph, 'final')",
+        "spec.fn(graph, 'final')",
+        "check = _guard_x",
+        "run_all([spec.fn])",
+        "call_guard(run, _guard_x)",
+        "from guards import _guard_x as check",
+        "getattr(guards, '_guard_x')(graph)",
+        "globals()['_guard_x'](graph)",
+    ],
+)
+def test_unrecorded_guard_use_is_reported(snippet: str) -> None:
+    assert unrecorded_guard_uses(snippet, "<plant>")
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "call_guard(_guard_x, graph, 'final')",
+        "call_guard(spec.fn, graph, phase, **needs)",
+        "GuardSpec(_guard_x, 'A')",
+        "spec.fn is _guard_x",
+        "name = self.fn.__name__",
+        "from guards import _guard_x",
+        "aborting = spec.name == '_guard_x'",
+    ],
+)
+def test_recorded_guard_use_is_accepted(snippet: str) -> None:
+    assert unrecorded_guard_uses(snippet, "<ok>") == []
 
 
 if __name__ == "__main__" or os.environ.get("NF_METRO_REGEN_GUARD_GOLDEN"):

@@ -2,7 +2,7 @@
 
 Public API:
 - route_edges: Main edge routing coordinator (placement-pure)
-- route_edges_centred: route_edges + applied bubble-centring marker moves
+- route_edges_centred: the drawn routes (route_edges; markers are centred at placement)
 - observe_route_edges: route_edges + its context-local semantic observation
 - observe_route_edges_centred: route_edges_centred + that same observation
 - RoutedPath: Routed path dataclass

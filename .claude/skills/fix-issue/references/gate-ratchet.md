@@ -113,6 +113,7 @@ Decide the tier before writing the check, regenerate under 3.11, and inspect the
 diff's shape: hundreds of changed goldens is expected for a broad tier and a
 signal you picked the wrong one for a narrow invariant.
 
-A new topology fixture therefore owes **four** committed artifacts, not one:
-the `.mmd`, its `GALLERY_ENTRIES`/`gallery.yaml` row (so the render-diff sees
-it), this guard-trace golden, and any hardcoded corpus-digest test above.
+A new topology fixture therefore owes **three** committed artifacts, not one:
+the `.mmd` (the render-diff picks it up by itself), this guard-trace golden,
+and any hardcoded corpus-digest test above. A `gallery.yaml` row is owed only
+when the map belongs on the Gallery page.

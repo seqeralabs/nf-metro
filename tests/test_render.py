@@ -562,6 +562,24 @@ def test_render_multiline_labels():
     assert "Line Two" in tspan_texts
 
 
+def test_render_multiline_label_keeps_blank_lines():
+    """A blank label line has content, or browsers drop its dy and close the gap."""
+    graph = parse_metro_mermaid(
+        "%%metro line: main | Main | #ff0000\n"
+        "graph LR\n"
+        "    a[One\\n\\nThree]\n"
+        "    b[Output]\n"
+        "    a -->|main| b\n"
+    )
+    compute_layout(graph)
+    root = ET.fromstring(render_svg(graph, DEFAULT_DARK_THEME))
+    tspans = root.findall(
+        ".//svg:text[@data-station-id='a']/svg:tspan",
+        {"svg": "http://www.w3.org/2000/svg"},
+    )
+    assert [t.text for t in tspans] == ["One", " ", "Three"]
+
+
 def test_render_rnaseq_sections_example():
     """The rnaseq_sections.mmd example should render without errors."""
     from pathlib import Path

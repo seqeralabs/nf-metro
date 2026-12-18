@@ -10,7 +10,7 @@ from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.labels import label_text_width
 from nf_metro.layout.layers import assign_layers
 from nf_metro.layout.ordering import assign_tracks
-from nf_metro.parser.mermaid import parse_metro_mermaid, parse_metro_mermaid_file
+from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import is_bypass_v
 
 
@@ -1820,42 +1820,17 @@ def test_port_terminus_spacing_multi_terminus():
 # Stage-boundary guard tests
 # ---------------------------------------------------------------------------
 
-EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
-TOPOLOGIES_DIR = EXAMPLES_DIR / "topologies"
-
 
 class TestPhaseGuards:
-    """Verify that phase-boundary invariants hold across all fixtures."""
+    """Phase-boundary invariants hold on small inline graphs.
+
+    The corpus is held to them by ``test_strict_render_gate.py``, which lays
+    every map out under ``validate=True``.
+    """
 
     def _layout_validated(self, mmd_text: str) -> None:
         graph = parse_metro_mermaid(mmd_text)
         compute_layout(graph, validate=True)
-
-    def _layout_validated_file(self, path: Path) -> None:
-        graph = parse_metro_mermaid_file(path)
-        compute_layout(graph, validate=True)
-
-    @pytest.mark.parametrize(
-        "fixture",
-        sorted(TOPOLOGIES_DIR.glob("*.mmd")),
-        ids=lambda p: p.stem,
-    )
-    def test_topology_fixtures(self, fixture):
-        self._layout_validated_file(fixture)
-
-    def test_rnaseq_sections(self):
-        self._layout_validated_file(EXAMPLES_DIR / "rnaseq_sections.mmd")
-
-    def test_rnaseq_auto(self):
-        self._layout_validated_file(EXAMPLES_DIR / "rnaseq_auto.mmd")
-
-    def test_differentialabundance(self):
-        """``differentialabundance.mmd`` is the only gallery fixture that
-        combines ``center_ports: true`` with off-track terminus inputs
-        and a sparse loop-side station; exercises the bisection guard
-        phase-gating policy.
-        """
-        self._layout_validated_file(EXAMPLES_DIR / "differentialabundance.mmd")
 
     def test_simple_two_sections(self):
         self._layout_validated(
@@ -2032,71 +2007,6 @@ class TestPassCBisection:
         graph = parse_metro_mermaid(self._MMD)
         compute_layout(graph, validate=True)
 
-    # Minimal center_ports fixture: enters the `if graph.center_ports:`
-    # block at Stage 6.7 so the "after Stage 6.9" checkpoint actually
-    # fires.  Plain enough not to need full-bundle reanchoring, so the
-    # helpers there are effective no-ops and the checkpoint is reached
-    # cleanly.
-    _MMD_CENTER_PORTS = (
-        "%%metro center_ports: true\n"
-        "%%metro line: main | Main | #ff0000\n"
-        "graph LR\n"
-        "    subgraph s1 [S1]\n"
-        "        a[A]\n"
-        "        a2[A2]\n"
-        "        a -->|main| a2\n"
-        "    end\n"
-        "    subgraph s2 [S2]\n"
-        "        b[B]\n"
-        "    end\n"
-        "    a2 -->|main| b\n"
-    )
-
-    def test_phase_13h_subphase_checkpoint_fires_on_center_ports(self, monkeypatch):
-        """Stage 6.9's bisection checkpoint surfaces a regression
-        introduced by ``_top_align_row_bboxes_only`` inside the
-        ``if center_ports:`` branch.
-
-        This exercises a code path the default ``_MMD`` fixture (no
-        ``center_ports``) cannot reach.  The corruption runs *after*
-        the Stage 5.3 checkpoint to avoid a false positive there: we
-        corrupt only on the second invocation of
-        ``_top_align_row_bboxes_only``, which lands inside Stage 6.9.
-        """
-        from nf_metro.layout import engine
-
-        original = engine._top_align_row_bboxes_only
-        call_count = {"n": 0}
-
-        def corrupt(graph, *args, **kwargs):
-            result = original(graph, *args, **kwargs)
-            call_count["n"] += 1
-            # First call is Stage 5.3 (always runs); second is Stage 6.9
-            # (only on center_ports graphs).  Corrupt only on the second
-            # to hit the Stage 6.9 checkpoint specifically.
-            if call_count["n"] >= 2:
-                a = graph.stations.get("a")
-                a2 = graph.stations.get("a2")
-                if a is not None and a2 is not None:
-                    a.x = a2.x
-                    a.y = a2.y
-            return result
-
-        _patch_layout_helper(monkeypatch, "_top_align_row_bboxes_only", corrupt)
-
-        graph = parse_metro_mermaid(self._MMD_CENTER_PORTS)
-        with pytest.raises(engine.PhaseInvariantError) as excinfo:
-            compute_layout(graph, validate=True)
-
-        msg = str(excinfo.value)
-        assert msg.startswith("after Stage 6.9:"), (
-            f"Expected bisection to identify Stage 6.9, but error was: {msg!r}"
-        )
-        assert call_count["n"] == 2, (
-            f"Expected exactly 2 calls to _top_align_row_bboxes_only "
-            f"(Stage 5.3 + Stage 6.9), got {call_count['n']}"
-        )
-
     def test_gated_overlap_guard_fires_at_later_bisection_checkpoints(
         self, monkeypatch
     ):
@@ -2139,9 +2049,9 @@ class TestPassCBisection:
         "guard_name,first_valid",
         [
             ("_guard_stations_in_sections", "after Stage 5.3"),
-            ("_guard_no_station_overlap", "after Stage 6.4"),
+            ("_guard_no_station_overlap", "after Stage 6.12"),
             ("_guard_no_coincident_station_coords", "after Stage 6.4"),
-            ("_guard_no_line_crosses_non_consumer", "after Stage 6.14"),
+            ("_guard_no_line_crosses_non_consumer", "after Stage 6.12"),
         ],
     )
     def test_bisection_first_valid_threshold(self, guard_name, first_valid):

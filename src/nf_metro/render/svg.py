@@ -22,7 +22,8 @@ import pickle
 import re
 import textwrap
 import warnings
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
@@ -62,13 +63,15 @@ from nf_metro.layout.pass_metrics import (
     active_curve_radius,
     graph_layout_context,
 )
+from nf_metro.layout.phase_state import call_guard
+from nf_metro.layout.phases._common import _restoring_layout_geometry
 from nf_metro.layout.phases.bbox import measure_row_gap_clearance
 from nf_metro.layout.phases.canvas import translate_graph
 from nf_metro.layout.phases.guards import (
     FoldThresholdError,
     LayoutInvariantError,
-    _guard_canvas_margin_settled,
     assert_canvas_corridors_hold_their_claims,
+    assert_junctions_on_their_anchors,
     assert_render_header_clearance,
     assert_render_layout_invariants,
     assert_reservations_are_settled,
@@ -90,11 +93,13 @@ from nf_metro.layout.route_plan import (
     RouteFamilyId,
     RouteMemberGeometryPlan,
     RoutePlan,
+    RoutePlanDiagnostic,
     RouteSystem,
     SettlementStage,
     SettlementStageTrace,
     grid_span_for_sections,
     register_settlement_stage,
+    translate_point,
 )
 from nf_metro.layout.route_reservations import (
     CanvasRect,
@@ -127,20 +132,33 @@ from nf_metro.layout.routing.corners import (
     padded_curve_radii,
     resolve_curve_radii,
 )
+from nf_metro.layout.routing.corridor_cohort_integration import (
+    CorridorCohortCompilationError,
+)
 from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 from nf_metro.layout.routing.families import BYPASS_ROUTE_FAMILIES
 from nf_metro.layout.routing.invariants import (
     CurveInvariantError,
     assert_render_curve_invariants,
 )
+from nf_metro.layout.routing.landing_deal import planned_landing_orders
 from nf_metro.layout.routing.offsets import drawn_bundle_span, drawn_line_offsets
-from nf_metro.layout.routing.reserved_bands import build_reserved_corridors
+from nf_metro.layout.routing.reserved_bands import (
+    ReservedCorridors,
+    build_reserved_corridors,
+)
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.routing.system_emission import (
     validate_published_route_attribution,
 )
-from nf_metro.layout.settlement_demand import BoundaryClearanceDemand
+from nf_metro.layout.settlement_demand import (
+    BoundaryClearanceDemand,
+    BoundaryClearanceRequirement,
+    BoundaryClearanceRequirementKind,
+)
+from nf_metro.layout.title_band import logo_site
 from nf_metro.manifest import manifest_metadata_svg, node_data_attrs
+from nf_metro.options import LogoSite, Placement
 from nf_metro.parser.model import (
     ICON_TYPE_DIR,
     ICON_TYPE_FILE,
@@ -343,16 +361,6 @@ def _compute_canvas_bounds(
     return max_x, max_y
 
 
-_CANVAS_MARGIN_MOVES = 3
-"""Times a render may move the map to clear the left and top canvas margins.
-
-The first move is measured against runs held against the canvas edge, and
-releasing them can uncover a few more pixels of demand, so the measurement is
-taken again on the moved geometry.  Each move strictly increases the room those
-runs have, so the demand cannot grow indefinitely; the cap bounds the re-routing
-a pathological map can provoke rather than expressing a geometric limit."""
-
-
 def _outboard_shortfall(envelope: float, ink: float, margin: float) -> float:
     """Room owed to *ink* drawn outboard of *envelope*, towards a zero edge.
 
@@ -390,7 +398,7 @@ def _content_origin(
 
     The section boxes frame the content, and a run drawn outside that envelope
     carries the frame out with it -- to exactly where
-    :func:`_canvas_margin_shift` seats it, since the two read the same ink.  A
+    :func:`_canvas_placement` seats it, since the two read the same ink.  A
     decoration placed against this boundary therefore sits flush with the
     content whichever of the two defines the edge.
 
@@ -411,42 +419,41 @@ def _content_origin(
     )
 
 
-def _canvas_margin_shift(
+def _canvas_placement(
     graph: MetroGraph,
     route_polylines: Sequence[Sequence[tuple[float, float]]],
     debug: bool,
     *,
     margins: tuple[float, float],
 ) -> tuple[float, float]:
-    """How far to move the map so ink outside the box envelope clears *margins*.
+    """The one move that puts the settled map on its canvas.
 
-    The canvas is a first-quadrant frame: it grows past the rightmost and
-    bottommost ink by a margin, while its left and top edges are pinned at
-    zero.  A run outside the section-box envelope on one of those two sides --
-    an inter-row return band wrapping left of the first box, a bundle rising
-    over the top of one -- therefore has only whatever room the box placement
-    happened to leave, and a wide enough bundle is drawn through it and off the
-    canvas.  Moving the whole map away from the edge by the shortfall seats that
-    run on the line the layout seats a first section against
-    (:data:`CANVAS_ORIGIN_MARGIN`), and the far margins absorb the move by
-    growing the canvas.
+    The canvas is a first-quadrant frame: its left and top edges are pinned at
+    zero while the far edges grow past the ink.  A run outside the section-box
+    envelope on a near side -- an inter-row return band wrapping left of the
+    first box, a bundle rising over the top of one -- is seated on the line the
+    layout seats a first section against (:data:`CANVAS_ORIGIN_MARGIN`).
 
     The top margin is measured from the map's own canvas top
     (``graph.title_band_lift``), which sits below any title/logo band.
 
-    Zero on both axes for a map that draws nothing outside its box envelope.
+    A shortfall under :data:`SAME_COORD_TOLERANCE` is nothing a viewer can
+    resolve, so the map does not move for one.
     """
     boxes = [section for section in graph.sections.values() if section.bbox_w > 0]
     if not boxes:
         return 0.0, 0.0
     ink_x, ink_y = _drawn_ink_origin(graph, route_polylines, debug)
     top = graph.title_band_lift
-    return (
+    shortfall = (
         _outboard_shortfall(min(s.bbox_x for s in boxes), ink_x, margins[0]),
         _outboard_shortfall(
             min(s.bbox_y for s in boxes) - top, ink_y - top, margins[1]
         ),
     )
+    if max(shortfall) <= SAME_COORD_TOLERANCE:
+        return 0.0, 0.0
+    return shortfall
 
 
 def _position_legend(
@@ -458,107 +465,137 @@ def _position_legend(
     logo_in_legend: bool,
     logo_w: float,
     logo_h: float,
-    legend_position: str,
+    placement: Placement,
     routes: list[RoutedPath],
     header_placements: dict[str, SectionHeaderPlacement],
     content_origin: tuple[float, float],
+    wrap: float | None = None,
 ) -> tuple[float, float, float, float, bool]:
     """Compute legend position and dimensions.
 
-    Returns (legend_x, legend_y, legend_w, legend_h, show_legend).
+    Returns (legend_x, legend_y, legend_w, legend_h, show_legend). ``wrap`` is
+    the width a horizontal legend's rows wrap at.
 
     ``content_origin`` is the top-left corner of the drawn content
     (:func:`_content_origin`), which a content-framed keyword anchors against.
 
-    ``legend_position`` is passed in because callers may override it per render
-    (only ``"none"`` is overridden in practice); the placement modifiers
-    (``legend_anchor``/``legend_offset``/``legend_at``) are read from ``graph``.
-
-    A casual corner keyword auto-relocates to the bottom-left when it would
-    overlap a section or a routed line. An explicit pin (canvas anchor, offset,
-    or absolute coordinates) is honoured as placed, but warns on overlap.
+    ``placement`` is passed in because callers may override it per render
+    (only to ``"none"`` in practice).
     """
     legend_logo_size = (logo_w, logo_h) if logo_in_legend else None
     legend_w, legend_h = compute_legend_dimensions(
-        graph, theme, logo_size=legend_logo_size
+        graph, theme, logo_size=legend_logo_size, wrap=wrap
     )
-    show_legend = legend_position != "none" and legend_w > 0
-    legend_x = 0.0
-    legend_y = 0.0
-
+    show_legend = placement.position != "none" and legend_w > 0
     if not show_legend:
-        return legend_x, legend_y, legend_w, legend_h, show_legend
+        return 0.0, 0.0, legend_w, legend_h, show_legend
+    legend_x, legend_y = _place_block(
+        "legend",
+        placement,
+        legend_w,
+        legend_h,
+        graph,
+        max_x,
+        max_y,
+        padding,
+        routes,
+        header_placements,
+        content_origin,
+    )
+    return legend_x, legend_y, legend_w, legend_h, show_legend
 
-    # Absolute placement (legend: x,y) pins the block top-left exactly.
-    if graph.legend_at is not None:
-        legend_x, legend_y = graph.legend_at
-        if _legend_overlaps_content(
-            legend_x, legend_y, legend_w, legend_h, graph, routes, header_placements
-        ):
+
+def _place_block(
+    name: str,
+    placement: Placement,
+    block_w: float,
+    block_h: float,
+    graph: MetroGraph,
+    max_x: float,
+    max_y: float,
+    padding: float,
+    routes: list[RoutedPath],
+    header_placements: dict[str, SectionHeaderPlacement],
+    content_origin: tuple[float, float],
+    avoid: Sequence[tuple[float, float, float, float]] = (),
+) -> tuple[float, float]:
+    """Top-left of a legend-style block (the legend, or a standalone logo).
+
+    A casual corner keyword auto-relocates to the bottom-left when it would
+    overlap a section, a routed line or an ``avoid`` box. An explicit pin
+    (canvas anchor, offset, or absolute coordinates) is honoured as placed,
+    but warns on overlap.
+    """
+
+    def overlaps(bx: float, by: float) -> bool:
+        return _legend_overlaps_content(
+            bx, by, block_w, block_h, graph, routes, header_placements
+        ) or any(
+            bx < ax + aw and ax < bx + block_w and by < ay + ah and ay < by + block_h
+            for ax, ay, aw, ah in avoid
+        )
+
+    if placement.at is not None:
+        block_x, block_y = placement.at
+        if overlaps(block_x, block_y):
             warnings.warn(
-                f"legend placed at {graph.legend_at} overlaps a section or route.",
+                f"{name} placed at {placement.at} overlaps a section or route.",
                 category=LayoutGeometryWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
-        return legend_x, legend_y, legend_w, legend_h, show_legend
+        return block_x, block_y
 
-    pos = legend_position
+    pos = placement.position
     gap = LEGEND_GAP
     inset = LEGEND_INSET
     content_left, content_top = content_origin
+    block_x = 0.0
+    block_y = 0.0
 
     # Frame the keyword anchor against the drawn content (default) or the canvas
     # margin. The canvas frame lets a corner fill the empty drawing margin.
-    if graph.legend_anchor == "canvas":
+    if placement.anchor == "canvas":
         left, top = padding, padding
     else:
         left, top = content_left, content_top
     right, bottom = max_x, max_y
 
     if pos == "bl":
-        legend_x = left
-        legend_y = bottom - legend_h
+        block_x = left
+        block_y = bottom - block_h
     elif pos == "br":
-        legend_x = right - legend_w - inset
-        legend_y = bottom - legend_h - inset
+        block_x = right - block_w - inset
+        block_y = bottom - block_h - inset
     elif pos == "tl":
-        legend_x = left + inset
-        legend_y = top + inset
+        block_x = left + inset
+        block_y = top + inset
     elif pos == "tr":
-        legend_x = right - legend_w - inset
-        legend_y = top + inset
+        block_x = right - block_w - inset
+        block_y = top + inset
     elif pos == "bottom":
-        legend_x = left
-        legend_y = bottom + gap
+        block_x = left
+        block_y = bottom + gap
     elif pos == "right":
-        legend_x = right + gap
-        legend_y = top
+        block_x = right + gap
+        block_y = top
 
-    # An explicit pin (canvas anchor or offset) means the author placed the
-    # block deliberately, so don't auto-relocate it; warn instead if it
-    # overlaps. A casual corner keyword relocates to the bottom-left when it
-    # would overlap a section or a routed line.
-    explicit_pin = graph.legend_anchor == "canvas" or graph.legend_offset is not None
-    if graph.legend_offset is not None:
-        legend_x += graph.legend_offset[0]
-        legend_y += graph.legend_offset[1]
+    explicit_pin = placement.anchor == "canvas" or placement.offset is not None
+    if placement.offset is not None:
+        block_x += placement.offset[0]
+        block_y += placement.offset[1]
 
     if explicit_pin:
-        if _legend_overlaps_content(
-            legend_x, legend_y, legend_w, legend_h, graph, routes, header_placements
-        ):
+        if overlaps(block_x, block_y):
             warnings.warn(
-                f"legend pinned at '{pos}' overlaps a section or route.",
+                f"{name} pinned at '{pos}' overlaps a section or route.",
                 category=LayoutGeometryWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
-    elif pos not in ("bottom", "right") and _legend_overlaps_content(
-        legend_x, legend_y, legend_w, legend_h, graph, routes, header_placements
-    ):
-        legend_x = content_left
-        legend_y = max_y + gap
+    elif pos not in ("bottom", "right") and overlaps(block_x, block_y):
+        block_x = content_left
+        block_y = max_y + gap
 
-    return legend_x, legend_y, legend_w, legend_h, show_legend
+    return block_x, block_y
 
 
 def _terminus_stacked_pad(theme: Theme, has_stacked: bool) -> float:
@@ -710,8 +747,8 @@ def render_svg(
     ``width``, ``height``, and ``animate`` fall back to the graph's fields
     (set by directive or CLI flag) when left unset.
 
-    If ``legend_position`` is given it overrides ``graph.legend_position``
-    for this render only, without mutating the graph.
+    If ``legend_position`` is given it replaces ``graph.legend_placement``
+    with that bare keyword for this render only, without mutating the graph.
 
     If ``responsive`` is True the root ``<svg>`` element omits fixed
     ``width``/``height`` attributes and adds
@@ -840,7 +877,7 @@ class _FinalPublishedGeometry(FinalCanvasGeometry):
     legend_h: float
     show_legend: bool
     show_logo: bool
-    logo_in_legend: bool
+    logo_site: LogoSite
     adaptive_logo: bool
     effective_logo: str
     resolved_logo_light: str
@@ -852,6 +889,7 @@ class _FinalPublishedGeometry(FinalCanvasGeometry):
     title_x: float
     title_y: float
     legend_logo_size: tuple[float, float] | None
+    legend_wrap: float | None
     manifest: Mapping[str, object] | None
     debug: bool
     chrome_css: bool
@@ -883,7 +921,7 @@ _FINAL_RENDER_PLAN_FINGERPRINT_SOURCES = {
     "legend_h": "published.legend_h",
     "show_legend": "published.show_legend",
     "show_logo": "published.show_logo",
-    "logo_in_legend": "published.logo_in_legend",
+    "logo_site": "published.logo_site",
     "adaptive_logo": "published.adaptive_logo",
     "effective_logo": "published.effective_logo",
     "resolved_logo_light": "published.resolved_logo_light",
@@ -895,6 +933,7 @@ _FINAL_RENDER_PLAN_FINGERPRINT_SOURCES = {
     "title_x": "published.title_x",
     "title_y": "published.title_y",
     "legend_logo_size": "published.legend_logo_size",
+    "legend_wrap": "published.legend_wrap",
     "manifest": "published.manifest",
     "debug": "published.debug",
     "chrome_css": "published.chrome_css",
@@ -941,6 +980,7 @@ def _build_render_plan_result(
             )
         except (
             ConvergenceInvariantError,
+            CorridorCohortCompilationError,
             CurveInvariantError,
             ExitTurnInvariantError,
             FanRouteInvariantError,
@@ -1251,7 +1291,7 @@ def _exit_turn_decision(plan: ExitTurnPlan) -> tuple[object, ...]:
             item.rank,
             item.member_ids,
             item.station_ids,
-            item.planned_offset,
+            item.input_offset,
         )
         for item in plan.source_lanes
     )
@@ -1883,6 +1923,210 @@ def _assert_final_canvas_read_only_guards(
     )
 
 
+@contextmanager
+def _restoring_route_observation_geometry(graph: MetroGraph) -> Iterator[None]:
+    """Undo what one settlement re-route writes onto *graph*, on exit.
+
+    Beyond the station moves and box edges :func:`_restoring_layout_geometry`
+    restores (junction re-anchoring and marker centring are both station
+    moves), a re-route refreshes the bypass-label obstacle boxes the next router
+    reads.
+    """
+    obstacles = graph.bypass_label_obstacles
+    try:
+        with _restoring_layout_geometry(graph):
+            yield
+    finally:
+        graph.bypass_label_obstacles = obstacles
+
+
+def _corridor_cohort_aperture_requirements(
+    plan: RoutePlan,
+) -> tuple[BoundaryClearanceRequirement, ...]:
+    return tuple(
+        requirement
+        for requirement in plan.boundary_clearance_requirements
+        if requirement.kind is BoundaryClearanceRequirementKind.CORRIDOR_COHORT_APERTURE
+    )
+
+
+def _corridor_grant_moved_plan_ids(plan: RoutePlan) -> frozenset[str]:
+    """Published convergence plans whose corridor grant moved their trunk."""
+    accepted = plan.accepted_corridor_cohort_plan
+    if accepted is None:
+        return frozenset()
+    published = {str(item.id) for item in plan.convergence_plans}
+    return frozenset(
+        frame.owner_id
+        for frame in accepted.trunk_grants
+        if abs(frame.coordinate_delta) > COORD_TOLERANCE_FINE
+        and frame.owner_id in published
+    )
+
+
+def _disposition_overrides(plan: RoutePlan) -> tuple[RoutePlanDiagnostic, ...]:
+    return tuple(
+        item
+        for item in plan.diagnostics
+        if item.code == "exit-turn-disposition-adopted"
+    )
+
+
+def _with_disposition_overrides(
+    plan: RoutePlan, overrides: Iterable[RoutePlanDiagnostic]
+) -> RoutePlan:
+    """*plan* also carrying each of *overrides* it does not already hold.
+
+    Two re-routes of one pass's inputs report equal overrides, so each is
+    carried once.
+    """
+    carried = tuple(
+        dict.fromkeys(item for item in overrides if item not in plan.diagnostics)
+    )
+    return replace(plan, diagnostics=plan.diagnostics + carried) if carried else plan
+
+
+def _assert_grant_moves_only_its_convergences(
+    ungranted_routes: Sequence[RoutedPath],
+    granted_routes: Sequence[RoutedPath],
+    granted_plan_ids: frozenset[str],
+) -> None:
+    """Reject a granted observation that moved any route outside its grant.
+
+    Both observations replay one pass's inputs and differ only in the grant,
+    so every route no granted convergence owns must match the ungranted one;
+    one that differs would carry an unrelated change into the render under
+    cover of the grant.
+    """
+
+    def by_edge(
+        routes: Sequence[RoutedPath],
+    ) -> dict[tuple[str, str, str], RoutedPath]:
+        return {
+            (route.edge.source, route.edge.target, route.line_id): route
+            for route in routes
+        }
+
+    ungranted = by_edge(ungranted_routes)
+    granted = by_edge(granted_routes)
+    if ungranted.keys() != granted.keys():
+        raise LayoutInvariantError(
+            "the convergence corridor grant observation routed a different edge set "
+            "from the ungranted observation"
+        )
+    for key, route in granted.items():
+        if route.convergence_plan_id in granted_plan_ids:
+            continue
+        before = ungranted[key].points
+        if len(before) != len(route.points) or any(
+            abs(old - new) > COORD_TOLERANCE_FINE
+            for old_point, new_point in zip(before, route.points)
+            for old, new in zip(old_point, new_point)
+        ):
+            raise LayoutInvariantError(
+                f"the convergence corridor grant moved route {key}, which no "
+                "granted convergence owns"
+            )
+
+
+def _assert_aperture_grant_closes(
+    owed: Sequence[tuple[BoundaryClearanceRequirement, BoundaryClearanceDemand]],
+    settlement: EnvelopeSettlement,
+) -> None:
+    """Prove from what *settlement* moved that it paid every owed aperture.
+
+    A translation at a boundary carries the boxes starting at or beyond it and
+    leaves the rest, and no settlement step narrows a separation, so the gap a
+    requirement measures grows by at least the translation's amount whenever
+    that translation carries every positive-side box and no negative-side one.
+    The amount is quantised upward, so it may exceed the deficit it pays.
+    """
+    for requirement, demand in owed:
+        grant = next(
+            (
+                translation
+                for translation in settlement.translations
+                if translation.axis is requirement.axis
+                and translation.boundary == requirement.boundary
+            ),
+            None,
+        )
+        carried = frozenset(() if grant is None else grant.section_ids)
+        if (
+            grant is None
+            or grant.amount < demand.deficit
+            or not carried.issuperset(requirement.positive_section_ids)
+            or not carried.isdisjoint(requirement.negative_section_ids)
+        ):
+            raise LayoutInvariantError(
+                f"envelope settlement did not pay the {demand.deficit:.2f}px the "
+                f"{requirement.description} is short; a render settles one "
+                "aperture batch and does not retry"
+            )
+
+
+@dataclass(frozen=True)
+class _RouteObservationInputs:
+    """The layout state one route observation read, kept so it can be replayed.
+
+    ``reserved_bands`` are the corridors that observation seated its routes in,
+    measured against the captured geometry, so a replay seats in them as they
+    are rather than measuring a ledger the observation never consumed.
+    """
+
+    station_positions: dict[str, tuple[float, float]]
+    section_boxes: dict[str, tuple[float, float, float, float]]
+    bypass_label_obstacles: dict[str, tuple[float, float, float, float]]
+    station_offsets: dict[tuple[str, str], float]
+    reserved_bands: ReservedCorridors
+
+    @classmethod
+    def capture(
+        cls,
+        graph: MetroGraph,
+        station_offsets: dict[tuple[str, str], float],
+        reserved_bands: ReservedCorridors,
+    ) -> _RouteObservationInputs:
+        return cls(
+            {sid: (st.x, st.y) for sid, st in graph.stations.items()},
+            {
+                sid: (sec.bbox_x, sec.bbox_y, sec.bbox_w, sec.bbox_h)
+                for sid, sec in graph.sections.items()
+            },
+            graph.bypass_label_obstacles,
+            dict(station_offsets),
+            reserved_bands,
+        )
+
+    def restore(self, graph: MetroGraph) -> dict[tuple[str, str], float]:
+        """Write the captured layout back onto *graph*; return its offsets."""
+        for sid, (x, y) in self.station_positions.items():
+            station = graph.stations[sid]
+            station.x, station.y = x, y
+        for sid, (bx, by, bw, bh) in self.section_boxes.items():
+            section = graph.sections[sid]
+            section.bbox_x, section.bbox_y, section.bbox_w, section.bbox_h = (
+                bx,
+                by,
+                bw,
+                bh,
+            )
+        graph.bypass_label_obstacles = self.bypass_label_obstacles
+        return dict(self.station_offsets)
+
+    def restore_station_x(self, graph: MetroGraph) -> None:
+        """Write the captured x back onto every non-port station of *graph*.
+
+        Routing centres stations along x and is the only writer of non-port x
+        since the capture, so this undoes that pass's centring and nothing else;
+        ports, section boxes and y are left as later passes put them.
+        """
+        for sid, (x, _y) in self.station_positions.items():
+            station = graph.stations[sid]
+            if not station.is_port:
+                station.x = x
+
+
 class _SettledRenderGeometry(NamedTuple):
     """What :func:`_settle_render_geometry` derives from a laid-out graph."""
 
@@ -1928,16 +2172,42 @@ def _settle_render_geometry(
     the reserved band back rather than deriving one from the row edges the
     translation just moved.
 
-    Settlement runs exactly once, against one ledger.  Re-routing publishes a
-    different ledger -- corridors appear, vanish, and change their required
-    width -- so settling again against it would be a fixpoint search over a
-    moving constraint set rather than an allocation against fixed demand.  The
-    plan published here is therefore the frozen ledger projected through the
-    translations, and the closing guard measures that; where the re-routed
-    ledger's gap demand differs from it,
+    Each settlement consumes one frozen ledger rather than chasing the one its
+    own re-route publishes: re-routing lets corridors appear, vanish, and change
+    their required width, so settling against the result would be a fixpoint
+    search over a moving constraint set rather than an allocation against fixed
+    demand.  The plan published here is the last ledger settled, projected
+    through that settlement's translations, and the closing guard measures that;
+    where the consuming re-route's gap demand differs from it,
     :func:`attach_reroute_ledger_delta` records the difference as a non-blocking
     diagnostic, so a demand this stage cannot chase is named rather than
-    invisible.
+    invisible.  Three bounded sequences follow the frozen pass, and none repeats:
+
+    - *Ordinary*: settle the frozen ledger once, re-route consuming it, adopt it.
+    - *Pending clearance*: a frozen plan carrying a convergence-clearance
+      requirement settles it together with the corridors, then observes a strict
+      plan that may not publish another requirement, settles that plan once more
+      for drawn positive-side containment, and re-routes consuming it.
+    - *Aperture*: last, one re-observation against the ledger the last
+      settlement consumed runs the corridor-cohort compiler, the only pass that
+      does, because only a ledger already settled to its minimum widths compiles
+      without a spurious shortfall.  It replays the inputs of the last routing
+      pass, including the reserved bands that pass seated its corridors in:
+      those of the ledger a settlement re-route consumed, and none where
+      settlement moved nothing and so re-routed nothing.  A convergence
+      corridor grant that moved a trunk is materialised by this observation
+      alone, so it is drawn once :func:`_assert_grant_moves_only_its_convergences`
+      proves it differs from the same observation routed without the grant on
+      the granted convergences alone.  Otherwise it is drawn whenever it
+      accepted a plan and published no requirement, as the last routing pass
+      replayed and seated by that plan.  Any other observation's geometry is
+      discarded.  A ``CORRIDOR_COHORT_APERTURE`` requirement it publishes is
+      settled once against that observed plan,
+      :func:`_assert_aperture_grant_closes` proves from the settlement's own
+      translations that the grant pays every measured deficit, and a re-route
+      consuming the plan, starting from the station x the last routing pass
+      read translated by the grant, draws the result.  Any deficit the grant
+      leaves is an invariant failure rather than a second batch.
 
     Rail-mode sections run a separate layout pipeline whose per-line centrelines
     are anchored during ``compute_layout`` and cannot be re-derived from a
@@ -1958,14 +2228,12 @@ def _settle_render_geometry(
     (``_assert_group_band_room_drawn``) covers the box this reservation grows: it
     rejects a band drawn past the room reserved for it.
 
-    Junction coordinates are a function of the ports they join rather than
-    independent data, so they are re-derived from the incoming section geometry
-    before anything is routed.  That keeps routing self-consistent no matter
-    which stage last moved a section: a junction left at a stale Y sits off the
-    bundle it belongs to and the connector into it degenerates into a
+    Junction coordinates are a function of the ports they join, and layout
+    leaves every junction on that derivation;
+    :func:`assert_junctions_on_their_anchors` enforces it, since a junction at a
+    stale Y sits off its bundle and the connector into it degenerates into a
     sub-radius dogleg.  A graph-wide rail layout anchors its junctions on
-    per-line rail Ys instead, by a rule the port-derived placement does not
-    reproduce, so it is exempt.
+    per-line rail Ys instead, so it is exempt.
     """
 
     # Non-empty exactly while a label pass has carried ports off the box edges
@@ -1974,6 +2242,7 @@ def _settle_render_geometry(
     carried_ports: tuple[str, ...] = ()
     carried_from: dict[str, tuple[float, float, float, float]] = {}
     settlement_trace = SettlementStageTrace()
+    last_route_inputs: _RouteObservationInputs | None = None
 
     def _place(
         station_offsets: dict[tuple[str, str], float], routes: list[RoutedPath]
@@ -1987,6 +2256,7 @@ def _settle_render_geometry(
             icon_obstacles=icon_obstacles,
             routes=routes,
             label_angle=graph.label_angle or 0.0,
+            read_recorded=True,
         )
         # Seating a label grows its section box outward; a port anchored to the
         # edge that moved travels with it, so the box keeps bounding the
@@ -2003,14 +2273,27 @@ def _settle_render_geometry(
         *,
         stage: SettlementStage,
         allow_clearance_requirements: bool = False,
+        reserved_bands: ReservedCorridors | None = None,
     ) -> tuple[list[RoutedPath], RoutePlan]:
-        nonlocal settlement_trace
+        nonlocal settlement_trace, last_route_inputs
+        if reserved_bands is None:
+            reserved_bands = (
+                ReservedCorridors()
+                if reservations is None
+                else build_reserved_corridors(
+                    graph, reservations, reservation_translations
+                )
+            )
+        last_route_inputs = _RouteObservationInputs.capture(
+            graph, station_offsets, reserved_bands
+        )
         observation = observe_route_edges_centred(
             graph,
             station_offsets=station_offsets,
             offset_step=offset_step,
             reservations=reservations,
             reservation_translations=reservation_translations,
+            reserved_bands=reserved_bands,
             allow_convergence_clearance_requirements=allow_clearance_requirements,
         )
         settlement_trace = register_settlement_stage(
@@ -2045,6 +2328,56 @@ def _settle_render_geometry(
         carried_ports = ()
         return offsets, moved_routes, moved_plan
 
+    def _assert_curves(
+        station_offsets: dict[tuple[str, str], float],
+        routes: list[RoutedPath],
+        plan: RoutePlan,
+    ) -> None:
+        assert_render_curve_invariants(
+            graph,
+            routes,
+            station_offsets,
+            landing_orders=planned_landing_orders(
+                graph, plan.accepted_corridor_cohort_plan
+            ),
+        )
+
+    def _publish_observed_routes(
+        station_offsets: dict[tuple[str, str], float],
+        routes: list[RoutedPath],
+        realised_plan: RoutePlan,
+        *,
+        decided_routes: list[RoutedPath],
+        decided_plan: RoutePlan,
+        ledger: RoutePlan,
+        sized_for: RoutePlan,
+        coordinate_translations: tuple[ReservationCoordinateTranslation, ...] = (),
+    ) -> tuple[list[LabelPlacement], RoutePlan]:
+        """Label and publish *routes*, once they hold *decided_plan*'s decisions.
+
+        The published plan is *ledger* adopted onto the labelled geometry, so it
+        is built only after the label pass has grown the boxes it reads;
+        *sized_for* is the ledger the settlement behind *routes* allocated
+        against, which the re-route delta is measured from.  The group bands
+        are reserved again after labelling, because *routes* can come from an
+        observation that replayed inputs from before the first reservation.
+        """
+        labels = _place(station_offsets, routes)
+        _reserve_group_band_space(graph, theme, station_offsets, labels)
+        _assert_curves(station_offsets, routes, realised_plan)
+        _assert_settlement_decisions_frozen(
+            decided_routes, decided_plan, routes, realised_plan
+        )
+        published = attach_reroute_ledger_delta(
+            adopt_route_reservation_ledger(
+                ledger, graph, coordinate_translations=coordinate_translations
+            ),
+            sized_for,
+            realised_plan,
+        )
+        _attach_published_reservation_attribution(routes, published)
+        return labels, published
+
     def _reconcile_carried_ports(
         station_offsets: dict[tuple[str, str], float],
         routes: list[RoutedPath],
@@ -2072,31 +2405,31 @@ def _settle_render_geometry(
                 )
             )
             labels = _place(station_offsets, routes)
-            assert_render_curve_invariants(graph, routes, station_offsets)
+            _assert_curves(station_offsets, routes, route_plan)
         return station_offsets, routes, route_plan, labels
 
-    reanchor_junctions(graph)
+    assert_junctions_on_their_anchors(graph)
     station_offsets = compute_station_offsets(graph, offset_step=offset_step)
     routes, route_plan = _route(
         station_offsets,
         stage=SettlementStage.DISCOVERY,
         allow_clearance_requirements=True,
     )
-    assert_render_curve_invariants(graph, routes, station_offsets)
+    _assert_curves(station_offsets, routes, route_plan)
 
     labels = _place(station_offsets, routes)
     station_offsets, routes, route_plan, labels = _reconcile_carried_ports(
         station_offsets, routes, route_plan, labels
     )
     _reserve_group_band_space(graph, theme, station_offsets, labels)
-    if render_header_collision(graph) and not graph.has_rail_sections:
+    if render_header_collision(graph):
         station_offsets, routes, route_plan = _resettle(
             allow_clearance_requirements=bool(
                 route_plan.boundary_clearance_requirements
             )
         )
         labels = _place(station_offsets, routes)
-        assert_render_curve_invariants(graph, routes, station_offsets)
+        _assert_curves(station_offsets, routes, route_plan)
         station_offsets, routes, route_plan, labels = _reconcile_carried_ports(
             station_offsets, routes, route_plan, labels
         )
@@ -2104,24 +2437,18 @@ def _settle_render_geometry(
     frozen_routes = routes
     frozen_plan = route_plan
 
-    # A rail layout pitches its rows to the interchange idiom rather than to
-    # ``section_y_gap``, and holds runs between them collinear; widening one of
-    # its row boundaries to the declared gap turns a flat run into a staircase.
-    # So the clearance a boundary owes is a demand only where the gap is what
-    # sets the pitch.
     def _measure_clearance(
         graph: MetroGraph,
     ) -> tuple[BoundaryClearanceDemand, ...]:
-        row_demands = (
-            ()
-            if graph.has_rail_sections
-            else measure_row_gap_clearance(graph, section_y_gap)
-        )
+        row_demands = measure_row_gap_clearance(graph, section_y_gap)
         return row_demands + measure_boundary_clearance_requirements(
             graph, frozen_plan.boundary_clearance_requirements
         )
 
-    grant_settlement: EnvelopeSettlement | None = None
+    rerouted_settlement: EnvelopeSettlement | None = None
+    adopted_dispositions: tuple[RoutePlanDiagnostic, ...] = ()
+    settled_plan = frozen_plan
+    drawn_plan = frozen_plan
     settlement = settle_route_envelopes(
         graph, frozen_plan, clearance=_measure_clearance
     )
@@ -2131,7 +2458,7 @@ def _settle_render_geometry(
         frozen_routes,
         settlement.coordinate_translations,
     ):
-        grant_settlement = settlement
+        rerouted_settlement = settlement
         pending_clearance = bool(frozen_plan.boundary_clearance_requirements)
         station_offsets, routes, routed_plan = _resettle(
             frozen_plan,
@@ -2143,7 +2470,7 @@ def _settle_render_geometry(
                 "clearance requirements"
             )
         labels = _place(station_offsets, routes)
-        assert_render_curve_invariants(graph, routes, station_offsets)
+        _assert_curves(station_offsets, routes, routed_plan)
         if pending_clearance:
             granted_routes = routes
             granted_plan = routed_plan
@@ -2160,11 +2487,12 @@ def _settle_render_geometry(
                     live_graph, containment_requirements
                 ),
             )
+            settled_plan = granted_plan
             station_offsets, routes, consumed_plan = _resettle(
                 granted_plan, settlement.coordinate_translations
             )
             labels = _place(station_offsets, routes)
-            assert_render_curve_invariants(graph, routes, station_offsets)
+            _assert_curves(station_offsets, routes, consumed_plan)
             _assert_settlement_decisions_frozen(
                 granted_routes, granted_plan, routes, consumed_plan
             )
@@ -2182,12 +2510,11 @@ def _settle_render_geometry(
             _assert_settlement_decisions_frozen(
                 frozen_routes, frozen_plan, routes, routed_plan
             )
-        # The published ledger is the one settlement consumed.  Re-observing
-        # would let corridors appear, vanish, and change their required width
-        # across the very step whose contract is coordinate translation only.
-        # The routed observation exists to draw and to prove the decisions
-        # frozen.
-        if not pending_clearance:
+            # The published ledger is the one settlement consumed.  Re-observing
+            # would let corridors appear, vanish, and change their required width
+            # across the very step whose contract is coordinate translation only.
+            # The routed observation exists to draw and to prove the decisions
+            # frozen.
             route_plan = attach_reroute_ledger_delta(
                 adopt_route_reservation_ledger(
                     frozen_plan,
@@ -2197,24 +2524,139 @@ def _settle_render_geometry(
                 frozen_plan,
                 routed_plan,
             )
-        # adopt_route_reservation_ledger rebuilds the published plan from the
-        # frozen pass, which never saw the re-route's own diagnostics; carry
-        # forward the one class that names a decision the re-route was itself
-        # forced to discard (_adopt_prior_dispositions).
-        adopted_dispositions = (
-            ()
-            if pending_clearance
-            else tuple(
-                item
-                for item in routed_plan.diagnostics
-                if item.code == "exit-turn-disposition-adopted"
-            )
-        )
-        if adopted_dispositions:
-            route_plan = replace(
-                route_plan, diagnostics=route_plan.diagnostics + adopted_dispositions
-            )
+            # adopt_route_reservation_ledger rebuilds the published plan from the
+            # frozen pass, which never saw the re-route's own diagnostics; carry
+            # forward the one class that names a decision the re-route was itself
+            # forced to discard (_adopt_prior_dispositions).
+            adopted_dispositions = _disposition_overrides(routed_plan)
+        route_plan = _with_disposition_overrides(route_plan, adopted_dispositions)
         _attach_published_reservation_attribution(routes, route_plan)
+        drawn_plan = routed_plan
+
+    # The corridor-cohort compiler runs only on a pass that both holds a prior
+    # ledger and may publish a clearance requirement, and only a ledger settled
+    # to its minimum widths compiles without a spurious aperture shortfall; this
+    # observation is that pass.  It replays the inputs the routing pass it
+    # follows read, not the section boxes the label pass after that one grows:
+    # that pass seated its corridors against the boxes it read, and routing
+    # against grown ones can leave a corridor with no band that fits.  The
+    # reserved bands are among those inputs, so the observation and its
+    # ungranted replay seat corridors in exactly the bands the drawn pass did,
+    # none where no settlement re-route consumed the ledger; bands the drawn
+    # pass never read would move runs the plan never decided.  The
+    # observation's geometry is restored away on exit, so an aperture grant
+    # settles and re-routes the drawn geometry, starting non-port stations at
+    # the x the drawn pass read, and the observation's routes are thrown away.
+    # A convergence grant that moved a trunk is only drawn by this observation,
+    # so its routes are kept -- once they are proven to differ on the granted
+    # convergences alone from the same observation routed without the grant.
+    # The drawn pass is no baseline for that, since it need not have planned
+    # against the ledger the observation compiles.  Without such a grant, an
+    # observation that accepted a plan and owes no clearance is the drawn pass
+    # replayed and seated by that plan, so it is drawn and the settled ledger,
+    # carrying the accepted record, is published.
+    assert last_route_inputs is not None
+    drawn_inputs = last_route_inputs
+    drawn_routes = routes
+    ungranted_routes: list[RoutedPath] = []
+    with _restoring_route_observation_geometry(graph):
+        observed_offsets = drawn_inputs.restore(graph)
+        observed_routes, observed_plan = _route(
+            observed_offsets,
+            settled_plan,
+            settlement.coordinate_translations,
+            stage=SettlementStage.GENERAL_SETTLEMENT,
+            allow_clearance_requirements=True,
+            reserved_bands=drawn_inputs.reserved_bands,
+        )
+        granted_plan_ids = _corridor_grant_moved_plan_ids(observed_plan)
+        observed_state = (
+            _RouteObservationInputs.capture(
+                graph, observed_offsets, drawn_inputs.reserved_bands
+            )
+            if granted_plan_ids
+            or (
+                observed_plan.accepted_corridor_cohort_plan is not None
+                and not observed_plan.boundary_clearance_requirements
+            )
+            else None
+        )
+        if granted_plan_ids:
+            ungranted_routes, _ = _route(
+                drawn_inputs.restore(graph),
+                settled_plan,
+                settlement.coordinate_translations,
+                stage=SettlementStage.GENERAL_SETTLEMENT,
+                reserved_bands=drawn_inputs.reserved_bands,
+            )
+    aperture_requirements = _corridor_cohort_aperture_requirements(observed_plan)
+    aperture_settlement: EnvelopeSettlement | None = None
+    if observed_state is not None:
+        if observed_plan.boundary_clearance_requirements:
+            raise LayoutInvariantError(
+                "the observation that applied a convergence corridor grant also "
+                "published a boundary clearance requirement; a render settles one "
+                "batch and does not retry"
+            )
+        translations: tuple[ReservationCoordinateTranslation, ...]
+        if granted_plan_ids:
+            _assert_grant_moves_only_its_convergences(
+                ungranted_routes, observed_routes, granted_plan_ids
+            )
+            ledger, translations = observed_plan, ()
+        else:
+            ledger, translations = settled_plan, settlement.coordinate_translations
+        station_offsets = observed_state.restore(graph)
+        routes = observed_routes
+        carried_ports = ()
+        labels, route_plan = _publish_observed_routes(
+            station_offsets,
+            routes,
+            observed_plan,
+            decided_routes=drawn_routes,
+            decided_plan=drawn_plan,
+            ledger=ledger,
+            sized_for=settled_plan,
+            coordinate_translations=translations,
+        )
+        # The republished ledger carries neither re-route's overrides, or only
+        # the observation's own when it is the ledger; carry both, once.
+        route_plan = _with_disposition_overrides(
+            replace(
+                route_plan,
+                accepted_corridor_cohort_plan=observed_plan.accepted_corridor_cohort_plan,
+            ),
+            adopted_dispositions + _disposition_overrides(observed_plan),
+        )
+    elif aperture_requirements:
+        drawn_inputs.restore_station_x(graph)
+        owed = tuple(
+            (requirement, demand)
+            for requirement in aperture_requirements
+            for demand in measure_boundary_clearance_requirements(graph, (requirement,))
+        )
+        aperture_settlement = settle_route_envelopes(
+            graph,
+            observed_plan,
+            clearance=lambda live_graph: measure_boundary_clearance_requirements(
+                live_graph, aperture_requirements
+            ),
+        )
+        _assert_aperture_grant_closes(owed, aperture_settlement)
+        station_offsets, routes, granted_routed_plan = _resettle(
+            observed_plan, aperture_settlement.coordinate_translations
+        )
+        labels, route_plan = _publish_observed_routes(
+            station_offsets,
+            routes,
+            granted_routed_plan,
+            decided_routes=observed_routes,
+            decided_plan=observed_plan,
+            ledger=observed_plan,
+            sized_for=observed_plan,
+            coordinate_translations=aperture_settlement.coordinate_translations,
+        )
+
     # Settlement measured its corridors against these box edges, so a label
     # pass behind it gives back whatever it grew them by: a port carried past
     # the run that lands on it, on an edge a realised reservation is measured
@@ -2222,8 +2664,10 @@ def _settle_render_geometry(
     if carried_ports:
         hold_port_anchored_edges(graph, carried_from, carried_ports)
     route_plan = attach_settlement_diagnostics(route_plan, settlement)
-    if grant_settlement is not None and grant_settlement is not settlement:
-        route_plan = attach_settlement_diagnostics(route_plan, grant_settlement)
+    if rerouted_settlement is not None and rerouted_settlement is not settlement:
+        route_plan = attach_settlement_diagnostics(route_plan, rerouted_settlement)
+    if aperture_settlement is not None:
+        route_plan = attach_settlement_diagnostics(route_plan, aperture_settlement)
     route_polylines = [apply_route_offsets(route, station_offsets) for route in routes]
     route_plan = replace(route_plan, settlement_trace=settlement_trace)
     return _SettledRenderGeometry(
@@ -2232,7 +2676,7 @@ def _settle_render_geometry(
         route_polylines,
         labels,
         route_plan,
-        settlement,
+        settlement if aperture_settlement is None else aperture_settlement,
     )
 
 
@@ -2269,7 +2713,52 @@ def _assert_settled_geometry_is_drawable(
     assert_render_header_clearance(graph, strict=effective_strict)
 
 
-def _settle_clear_of_the_canvas_margins(
+def _move_onto_the_canvas(
+    graph: MetroGraph, settled: _SettledRenderGeometry, move: tuple[float, float]
+) -> _SettledRenderGeometry:
+    """Translate *graph* and everything settled on it by *move*, as one body.
+
+    Routes, the polylines drawn from them, labels, the published plan and the
+    settlement move with the graph, so every record describes the geometry a
+    layout at the moved position would have published.
+    """
+    dx, dy = move
+    if not dx and not dy:
+        return settled
+    translate_graph(graph, dx, dy)
+    for route in settled.routes:
+        route.points = [translate_point(point, move) for point in route.points]
+    return settled._replace(
+        route_polylines=[
+            [translate_point(point, move) for point in polyline]
+            for polyline in settled.route_polylines
+        ],
+        labels=[
+            replace(
+                label,
+                x=label.x + dx,
+                y=label.y + dy,
+                obstacle_bbox=(
+                    None
+                    if label.obstacle_bbox is None
+                    else (
+                        *translate_point(
+                            (label.obstacle_bbox[0], label.obstacle_bbox[1]), move
+                        ),
+                        *translate_point(
+                            (label.obstacle_bbox[2], label.obstacle_bbox[3]), move
+                        ),
+                    )
+                ),
+            )
+            for label in settled.labels
+        ],
+        route_plan=settled.route_plan.translated(move),
+        settlement=settled.settlement.translated(move),
+    )
+
+
+def _settle_once_on_the_canvas(
     source_graph: MetroGraph,
     theme: Theme,
     offset_step: float,
@@ -2278,40 +2767,23 @@ def _settle_clear_of_the_canvas_margins(
     margins: tuple[float, float],
     debug: bool = False,
 ) -> tuple[MetroGraph, _SettledRenderGeometry]:
-    """Settle a copy of *source_graph*, moved clear of the left and top edges.
+    """Settle a copy of *source_graph* once, then place it on its canvas.
 
-    Where a run lands is only known once it is routed, so a map that routes
-    outside its box envelope is re-derived on a copy moved away from the edge by
-    :func:`_canvas_margin_shift`.  The move is rigid, so the re-route answers it
-    differently only where a run was being held against the canvas edge, and
-    releasing such a run can uncover a little more demand than the first
-    measurement saw -- hence a re-measurement rather than a single move.
+    Where a run lands is only known once it is routed, so the canvas is placed
+    after every routing decision, as one uniform move of the settled geometry
+    (:func:`_canvas_placement`).  No routing decision reads where the canvas
+    edge is, so the moved result is the map laid out at its final position.
 
-    The settled-geometry guards read the final pass, the only one describing
-    geometry a viewer sees.
-
-    A shortfall under :data:`SAME_COORD_TOLERANCE` is nothing a viewer can
-    resolve, and moving for one would spend a re-route on a sub-pixel residue,
-    so the measurement settles there rather than at exact zero.
+    The settled-geometry guards read the moved result, the geometry a viewer
+    sees.
     """
     graph = _copy_graph_for_render(source_graph)
     settled = _settle_render_geometry(graph, theme, offset_step, section_y_gap)
-    moved = 0.0, 0.0
-    for moves in range(_CANVAS_MARGIN_MOVES + 1):
-        shift = _canvas_margin_shift(
-            graph, settled.route_polylines, debug, margins=margins
-        )
-        if max(shift) <= SAME_COORD_TOLERANCE:
-            break
-        if moves == _CANVAS_MARGIN_MOVES:
-            _guard_canvas_margin_settled(
-                graph, "render", shift=shift, margins=margins, moves=moves
-            )
-            break
-        moved = moved[0] + shift[0], moved[1] + shift[1]
-        graph = _copy_graph_for_render(source_graph)
-        translate_graph(graph, *moved)
-        settled = _settle_render_geometry(graph, theme, offset_step, section_y_gap)
+    settled = _move_onto_the_canvas(
+        graph,
+        settled,
+        _canvas_placement(graph, settled.route_polylines, debug, margins=margins),
+    )
     _assert_settled_geometry_is_drawable(graph, settled)
     return graph, settled
 
@@ -2332,7 +2804,7 @@ def _settled_render_graph(source_graph: MetroGraph, theme: Theme) -> MetroGraph:
         else SECTION_Y_GAP
     )
     with graph_layout_context(source_graph):
-        graph, _settled = _settle_clear_of_the_canvas_margins(
+        graph, _settled = _settle_once_on_the_canvas(
             source_graph,
             scaled_theme,
             graph_offset_step(source_graph, scaled_theme.line_width),
@@ -2368,8 +2840,10 @@ def _build_render_plan_scaled(
     inactive_line_ids: frozenset[str] = frozenset(),
 ) -> tuple[RenderPlan, RoutePlan]:
     """Finish render geometry on a private graph copy and freeze the result."""
-    effective_legend_position = (
-        legend_position if legend_position is not None else source_graph.legend_position
+    legend_placement = (
+        source_graph.legend_placement
+        if legend_position is None
+        else Placement(legend_position)
     )
 
     offset_step = graph_offset_step(source_graph, theme.line_width)
@@ -2378,7 +2852,7 @@ def _build_render_plan_scaled(
         if source_graph.section_y_gap is not None
         else SECTION_Y_GAP
     )
-    graph, settled = _settle_clear_of_the_canvas_margins(
+    graph, settled = _settle_once_on_the_canvas(
         source_graph,
         theme,
         offset_step,
@@ -2444,9 +2918,12 @@ def _build_render_plan_scaled(
             theme.title_font_size,
             badges=theme.number_sections,
         )
-        _guard_section_headers_clear_routes(header_placements, header_polylines)
-        _guard_section_headers_fit_box_width(graph, header_placements)
-        _guard_section_headers_hold_the_reserved_band(
+        call_guard(
+            _guard_section_headers_clear_routes, header_placements, header_polylines
+        )
+        call_guard(_guard_section_headers_fit_box_width, graph, header_placements)
+        call_guard(
+            _guard_section_headers_hold_the_reserved_band,
             graph,
             header_placements,
             theme.section_label_font_size,
@@ -2478,39 +2955,70 @@ def _build_render_plan_scaled(
         else ""
     )
 
-    logo_in_legend = show_logo and effective_legend_position != "none"
-    legend_logo_size = (logo_w, logo_h) if logo_in_legend else None
+    site = logo_site(
+        graph,
+        show_logo=show_logo,
+        legend_drawn=legend_placement.position != "none",
+        draws_chrome=not bare,
+    )
+    legend_logo_size = (logo_w, logo_h) if site == "legend" else None
 
     # Whether this render draws the map title as standalone chrome: the one
     # predicate that both the canvas-sizing term and the title-draw block read,
     # so the two cannot drift and reintroduce a clipped or unmeasured title.
     draws_standalone_title = not bare and bool(graph.title)
 
+    content_origin = _content_origin(graph, route_polylines, debug, padding=padding)
+    legend_wrap = (
+        max_x - content_origin[0] if graph.legend_layout == "horizontal" else None
+    )
     legend_x, legend_y, legend_w, legend_h, show_legend = _position_legend(
         graph,
         theme,
         max_x,
         max_y,
         padding,
-        logo_in_legend,
+        site == "legend",
         logo_w,
         logo_h,
-        effective_legend_position,
+        legend_placement,
         routes,
         header_placements,
-        _content_origin(graph, route_polylines, debug, padding=padding),
+        content_origin,
+        legend_wrap,
     )
 
     if show_legend:
         max_x = max(max_x, legend_x + legend_w)
         max_y = max(max_y, legend_y + legend_h)
 
+    logo_x = 0.0
+    logo_y = 0.0
+    if site == "placed":
+        logo_w *= graph.logo_scale
+        logo_h *= graph.logo_scale
+        logo_x, logo_y = _place_block(
+            "logo",
+            graph.logo_position,
+            logo_w,
+            logo_h,
+            graph,
+            max_x,
+            max_y,
+            padding,
+            routes,
+            header_placements,
+            content_origin,
+            avoid=[(legend_x, legend_y, legend_w, legend_h)] if show_legend else (),
+        )
+        max_x = max(max_x, logo_x + logo_w)
+        max_y = max(max_y, logo_y + logo_h)
+
     text_blocks = layout_texts(graph.texts, theme)
     for block in text_blocks:
         max_x = max(max_x, block.x + block.w)
         max_y = max(max_y, block.y + block.h)
 
-    # Standalone logo positioning (only when no legend to embed it in)
     positive_fan = frozenset(tb_positive_fan_sections(graph))
     directional_chevrons = (
         compute_directional_chevrons(
@@ -2535,15 +3043,20 @@ def _build_render_plan_scaled(
         labels=labels,
         header_placements=header_placements,
         group_bands=group_bands,
-        legend_left=legend_x if show_legend else None,
+        legend_left=min(
+            (
+                x
+                for x, shown in ((legend_x, show_legend), (logo_x, site == "placed"))
+                if shown
+            ),
+            default=None,
+        ),
         caption_left=_watermark_x_inset(bare, padding) if graph.caption else None,
         debug=debug,
     )
     block_left = padding if block_left is None else max(block_left, 0.0)
-    logo_x = 0.0
-    logo_y = 0.0
     standalone_logo_box: tuple[float, float, float, float] | None = None
-    if show_logo and not show_legend:
+    if site == "title":
         logo_w *= graph.logo_scale
         logo_h *= graph.logo_scale
         logo_x = block_left
@@ -2630,7 +3143,7 @@ def _build_render_plan_scaled(
         legend_h=legend_h,
         show_legend=show_legend,
         show_logo=show_logo,
-        logo_in_legend=logo_in_legend,
+        logo_site=site,
         adaptive_logo=adaptive_logo,
         effective_logo=effective_logo,
         resolved_logo_light=resolved_logo_light,
@@ -2642,6 +3155,7 @@ def _build_render_plan_scaled(
         title_x=title_x,
         title_y=title_y,
         legend_logo_size=legend_logo_size,
+        legend_wrap=legend_wrap,
         manifest=manifest,
         debug=debug,
         chrome_css=chrome_css,
@@ -2712,7 +3226,7 @@ def _build_render_plan_scaled(
         legend_h=published_geometry.legend_h,
         show_legend=published_geometry.show_legend,
         show_logo=published_geometry.show_logo,
-        logo_in_legend=published_geometry.logo_in_legend,
+        logo_site=published_geometry.logo_site,
         adaptive_logo=published_geometry.adaptive_logo,
         effective_logo=published_geometry.effective_logo,
         resolved_logo_light=published_geometry.resolved_logo_light,
@@ -2724,6 +3238,7 @@ def _build_render_plan_scaled(
         title_x=published_geometry.title_x,
         title_y=published_geometry.title_y,
         legend_logo_size=published_geometry.legend_logo_size,
+        legend_wrap=published_geometry.legend_wrap,
         manifest=(
             freeze_render_value(published_geometry.manifest)
             if published_geometry.manifest is not None
@@ -2807,8 +3322,7 @@ def _emit_render_plan(
     padding = plan.padding
     legend_x, legend_y = plan.legend_x, plan.legend_y
     show_legend = plan.show_legend
-    show_logo = plan.show_logo
-    logo_in_legend = plan.logo_in_legend
+    logo_in_legend = plan.logo_site == "legend"
     adaptive_logo = plan.adaptive_logo
     effective_logo = plan.effective_logo
     resolved_logo_light = plan.resolved_logo_light
@@ -2862,26 +3376,24 @@ def _emit_render_plan(
             )
         )
 
+    def draw_standalone_logo() -> None:
+        if adaptive_logo:
+            _render_adaptive_logo(
+                d,
+                resolved_logo_light,
+                resolved_logo_dark,
+                logo_x,
+                logo_y,
+                logo_w,
+                logo_h,
+            )
+        else:
+            _render_logo(d, effective_logo, logo_x, logo_y, logo_w, logo_h)
+
     # Title / Logo (omitted in bare mode; standalone logo only when not in legend)
     if not bare:
-        standalone_logo_box = (
-            (logo_x, logo_y, logo_w, logo_h)
-            if show_logo and not logo_in_legend
-            else None
-        )
-        if standalone_logo_box is not None:
-            if adaptive_logo:
-                _render_adaptive_logo(
-                    d,
-                    resolved_logo_light,
-                    resolved_logo_dark,
-                    logo_x,
-                    logo_y,
-                    logo_w,
-                    logo_h,
-                )
-            else:
-                _render_logo(d, effective_logo, logo_x, logo_y, logo_w, logo_h)
+        if plan.logo_site == "title":
+            draw_standalone_logo()
         if plan.draws_standalone_title:
             d.append(
                 draw.Text(
@@ -2978,7 +3490,12 @@ def _emit_render_plan(
                 resolved_logo_dark if (adaptive_logo and _in_legend) else None
             ),
             logo_size=legend_logo_size,
+            wrap=plan.legend_wrap,
         )
+
+    # Drawn over the map like the legend, which a hand-moved logo may cover.
+    if plan.logo_site == "placed":
+        draw_standalone_logo()
 
     draw_texts(d, plan.text_blocks, theme, chrome_css)
 
@@ -3014,12 +3531,14 @@ def _emit_render_plan(
             )
         )
 
-    svg = d.as_svg()
+    # Browsers drop the dy of an empty <tspan>, closing up blank label lines.
+    svg = _EMPTY_TSPAN_RE.sub(r"\1&#160;\2", d.as_svg())
     if responsive:
         svg = _strip_svg_dimensions(svg)
     return svg
 
 
+_EMPTY_TSPAN_RE = re.compile(r"(<tspan\b[^>]*>)(</tspan>)")
 _SVG_OPEN_TAG_RE = re.compile(r"(<svg\b[^>]*?>)", re.DOTALL)
 _SVG_WH_ATTR_RE = re.compile(r'\s+(?:width|height)="[^"]*"')
 
@@ -3240,13 +3759,6 @@ def _title_origin(
 def _is_adaptive_mode(graph: MetroGraph) -> bool:
     """True when the %%metro logo: directive used pipe syntax (one or both variants)."""
     return bool(graph.logo_path_light) or bool(graph.logo_path_dark)
-
-
-def _has_adaptive_logos(graph: MetroGraph) -> bool:
-    """Return True when both logo variants are set and their files exist."""
-    return bool(resolve_logo_file(graph.logo_path_light, graph.source_dir)) and bool(
-        resolve_logo_file(graph.logo_path_dark, graph.source_dir)
-    )
 
 
 def _resolve_logo(
@@ -6015,10 +6527,11 @@ def _reserve_group_band_space(
     station_offsets: dict[tuple[str, str], float],
     labels: list[LabelPlacement],
 ) -> None:
-    """Grow section boxes for their ``below`` group bands, before settlement.
+    """Grow section boxes for their ``below`` group bands.
 
     Settlement translates whole rows rigidly, so a band holds its offset inside
-    its own box and one reservation covers the drawn geometry.
+    its own box and one reservation covers the drawn geometry.  It only grows a
+    box, so repeating it on geometry that already holds its bands is a no-op.
     """
     bands = _resolve_group_bands(graph, theme, station_offsets, labels)
     if bands:

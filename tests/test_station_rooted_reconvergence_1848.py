@@ -85,7 +85,7 @@ def test_hidden_station_rooted_branches_registered_half_grid():
     The join's section carries a half-grid LR entry port, so the spine the join
     sits on - and the branch column mirrored about it - lands half a pitch off
     the section's trunk grid.  The entry-port form of this fan records its
-    centred port there (``_register_half_grid_entry_fan_ports``); the
+    centred port there (the Stage 4.8 seat); the
     station-rooted form must likewise record its branches, so the grid-alignment
     invariants read the offsets as the fan's spine grid rather than stray
     off-grid placement (issue #1848).
@@ -115,7 +115,7 @@ def test_settled_spine_mark_leaves_off_track_classification_alone():
     dominant station row and anchors on the LR port instead, on the premise that
     a symmetric entry fork has vacated the trunk.  This fan's branches are real,
     populated rows, so that premise must not hold here.  The mark also lands
-    after Stage 6.6/6.8 have placed the section's off-track outputs, so a
+    after Stage 6.6 has placed the section's off-track outputs, so a
     classifier that saw it would answer one way during placement and the
     opposite way on the settled graph, and replaying the stage would move
     ``te_out`` a row (issue #1874).

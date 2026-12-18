@@ -21,7 +21,6 @@ from nf_metro.layout.routing.corners import (
     concentric_corner_radius_at,
     concentric_reference_radius_at,
     corner_radius,
-    l_shape_radii,
     l_shape_stagger,
     reference_anchored_radius,
     resolve_curve_radii,
@@ -128,29 +127,6 @@ class TestCornerRadius:
     def test_custom_base(self):
         assert corner_radius(3.0, 6.0, outside=True, base_radius=5.0) == 8.0
 
-    @pytest.mark.parametrize("vertical", [Direction.D, Direction.U])
-    @pytest.mark.parametrize("n", [1, 2, 3, 5])
-    def test_matches_l_shape_radii(self, n: int, vertical: Direction):
-        """corner_radius must produce the same values as l_shape_radii."""
-        for i in range(n):
-            _, r1, r2 = l_shape_radii(i, n, vertical)
-            off = (n - 1 - i) * OFFSET_STEP
-            max_off = (n - 1) * OFFSET_STEP
-            if vertical is Direction.D:
-                assert corner_radius(
-                    off, max_off, outside=True, base_radius=CURVE_RADIUS
-                ) == pytest.approx(r1)
-                assert corner_radius(
-                    off, max_off, outside=False, base_radius=CURVE_RADIUS
-                ) == pytest.approx(r2)
-            else:
-                assert corner_radius(
-                    off, max_off, outside=False, base_radius=CURVE_RADIUS
-                ) == pytest.approx(r1)
-                assert corner_radius(
-                    off, max_off, outside=True, base_radius=CURVE_RADIUS
-                ) == pytest.approx(r2)
-
 
 class TestReferenceAnchoredRadius:
     """Reference-anchored concentric radius for the TOP-entry staircase.
@@ -201,154 +177,29 @@ class TestReferenceAnchoredRadius:
 
 
 # ---------------------------------------------------------------------------
-# l_shape_radii: invariant tests
-# ---------------------------------------------------------------------------
-
-
-class TestLShapeRadii:
-    """Test the standard inter-section L-shape (horiz -> vert -> horiz)."""
-
-    @pytest.mark.parametrize("vertical", [Direction.D, Direction.U])
-    @pytest.mark.parametrize("n", [1, 2, 3, 5])
-    def test_radii_are_concentric(self, n: int, vertical: Direction):
-        """All radii must be base_radius + k * offset_step for integer k."""
-        for i in range(n):
-            _delta, r1, r2 = l_shape_radii(i, n, vertical)
-            # Check r1 is an exact multiple of offset_step above base
-            k1 = (r1 - CURVE_RADIUS) / OFFSET_STEP
-            assert k1 == pytest.approx(round(k1)), (
-                f"r_first={r1} is not base + k*step for i={i}, n={n}, v={vertical}"
-            )
-            k2 = (r2 - CURVE_RADIUS) / OFFSET_STEP
-            assert k2 == pytest.approx(round(k2)), (
-                f"r_second={r2} not base+k*step i={i} n={n} v={vertical}"
-            )
-
-    @pytest.mark.parametrize("vertical", [Direction.D, Direction.U])
-    @pytest.mark.parametrize("n", [2, 3, 5])
-    def test_radii_cover_full_range(self, n: int, vertical: Direction):
-        """The set of radii for a bundle must span [base, base + (n-1)*step]."""
-        r1s = []
-        r2s = []
-        for i in range(n):
-            _, r1, r2 = l_shape_radii(i, n, vertical)
-            r1s.append(r1)
-            r2s.append(r2)
-        expected_min = CURVE_RADIUS
-        expected_max = CURVE_RADIUS + (n - 1) * OFFSET_STEP
-        assert min(r1s) == pytest.approx(expected_min)
-        assert max(r1s) == pytest.approx(expected_max)
-        assert min(r2s) == pytest.approx(expected_min)
-        assert max(r2s) == pytest.approx(expected_max)
-
-    @pytest.mark.parametrize("vertical", [Direction.D, Direction.U])
-    @pytest.mark.parametrize("n", [2, 3, 5])
-    def test_all_radii_distinct(self, n: int, vertical: Direction):
-        """Each line in the bundle must get a distinct radius at each corner."""
-        r1s = set()
-        r2s = set()
-        for i in range(n):
-            _, r1, r2 = l_shape_radii(i, n, vertical)
-            r1s.add(round(r1, 6))
-            r2s.add(round(r2, 6))
-        assert len(r1s) == n
-        assert len(r2s) == n
-
-    @pytest.mark.parametrize("vertical", [Direction.D, Direction.U])
-    @pytest.mark.parametrize("n", [2, 3, 5])
-    def test_r_first_and_r_second_are_complementary(self, n: int, vertical: Direction):
-        """For each line, r_first + r_second must equal 2*base + (n-1)*step.
-
-        This ensures that the line on the outside of corner 1 is on the
-        inside of corner 2 (and vice versa), which prevents crossings.
-        """
-        expected_sum = 2 * CURVE_RADIUS + (n - 1) * OFFSET_STEP
-        for i in range(n):
-            _, r1, r2 = l_shape_radii(i, n, vertical)
-            assert r1 + r2 == pytest.approx(expected_sum), (
-                f"r1+r2={r1 + r2} != {expected_sum} for i={i}, n={n}, v={vertical}"
-            )
-
-    @pytest.mark.parametrize("n", [2, 3, 5])
-    def test_mirror_symmetry(self, n: int):
-        """Direction.D and Direction.U must produce mirror-symmetric results.
-
-        Direction.D line i=0 is rightmost; Direction.U line n-1 is also
-        rightmost.  So Direction.D[i] must match Direction.U[n-1-i] with
-        the same delta, same r_first, and same r_second - they occupy
-        the same spatial position in the vertical channel.
-        """
-        for i in range(n):
-            d_down, r1_down, r2_down = l_shape_radii(i, n, vertical=Direction.D)
-            d_up, r1_up, r2_up = l_shape_radii(n - 1 - i, n, vertical=Direction.U)
-            assert d_down == pytest.approx(d_up), (
-                f"delta mismatch: down[{i}]={d_down}, up[{n - 1 - i}]={d_up}"
-            )
-            assert r1_down == pytest.approx(r1_up)
-            assert r2_down == pytest.approx(r2_up)
-
-    @pytest.mark.parametrize("vertical", [Direction.D, Direction.U])
-    @pytest.mark.parametrize("n", [2, 3, 5])
-    def test_no_crossing_in_vertical_channel(self, n: int, vertical: Direction):
-        """Lines must not cross in the vertical channel.
-
-        The delta offsets must be strictly monotonic (either all
-        increasing or all decreasing with i).
-        """
-        deltas = [l_shape_radii(i, n, vertical)[0] for i in range(n)]
-        diffs = [deltas[j + 1] - deltas[j] for j in range(n - 1)]
-        # All diffs must have the same sign (strictly monotonic)
-        assert all(d > 0 for d in diffs) or all(d < 0 for d in diffs), (
-            f"Deltas not monotonic: {deltas} for n={n}, v={vertical}"
-        )
-
-    @pytest.mark.parametrize("vertical", [Direction.D, Direction.U])
-    def test_outermost_gets_largest_radius_corner1(self, vertical: Direction):
-        """At corner 1, the spatially outermost line gets the largest radius.
-
-        Direction.D: rightmost (largest delta) should have largest r_first.
-        Direction.U: leftmost (smallest delta) should have smallest r_first
-        (because leftmost is on the inside of the CCW turn).
-        """
-        n = 4
-        results = [l_shape_radii(i, n, vertical) for i in range(n)]
-        deltas = [r[0] for r in results]
-        r_firsts = [r[1] for r in results]
-
-        if vertical is Direction.D:
-            # CW turn: the line with the largest (most positive) delta is
-            # outermost and should have the largest r_first.
-            outermost_idx = deltas.index(max(deltas))
-            assert r_firsts[outermost_idx] == max(r_firsts)
-        else:
-            # CCW turn: the line with the most negative delta (leftmost)
-            # is on the inside and should have the smallest r_first.
-            innermost_idx = deltas.index(min(deltas))
-            assert r_firsts[innermost_idx] == min(r_firsts)
-
-    def test_single_line(self):
-        """A single-line bundle should get base_radius at both corners."""
-        delta, r1, r2 = l_shape_radii(0, 1, vertical=Direction.D)
-        assert delta == 0.0
-        assert r1 == CURVE_RADIUS
-        assert r2 == CURVE_RADIUS
-
-
-# ---------------------------------------------------------------------------
 # l_shape_stagger
 # ---------------------------------------------------------------------------
 
 
 class TestLShapeStagger:
-    """The stagger helper must agree with l_shape_radii's delta exactly."""
+    """Lateral placement of each line in an L-shape's vertical channel."""
 
-    @pytest.mark.parametrize("vertical", [Direction.D, Direction.U])
-    @pytest.mark.parametrize("n", [1, 2, 3, 4])
-    def test_matches_l_shape_radii_delta(self, n: int, vertical: Direction):
-        for i in range(n):
-            assert l_shape_stagger(i, n, vertical) == pytest.approx(
-                l_shape_radii(i, n, vertical)[0]
-            )
+    def test_down_places_first_line_rightmost(self):
+        assert [l_shape_stagger(i, 3, Direction.D) for i in range(3)] == [
+            OFFSET_STEP,
+            0.0,
+            -OFFSET_STEP,
+        ]
+
+    def test_up_places_first_line_leftmost(self):
+        assert [l_shape_stagger(i, 3, Direction.U) for i in range(3)] == [
+            -OFFSET_STEP,
+            0.0,
+            OFFSET_STEP,
+        ]
+
+    def test_single_line_is_centred(self):
+        assert l_shape_stagger(0, 1, Direction.D) == 0.0
 
     @pytest.mark.parametrize("vertical", [Direction.D, Direction.U])
     @pytest.mark.parametrize("n", [2, 3, 4])

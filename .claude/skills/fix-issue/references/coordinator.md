@@ -5,12 +5,20 @@ do; do not read the worker references to "check their work" - that is what the
 independent gates are for, and reading them puts worker-facing bytes in the
 context that is re-read every turn.
 
-## TEMPORARY: do not contradict the #2015 planner (delete when #2015 merges)
+## Planned and legacy layout code
 
-PR #2015 is replacing ad hoc geometry with a planned layout: lane order, tracks
-and corridor ownership are decided once, from typed constraints, and later
-phases consume them. A fix on `main` must not push the other way. Paste this
-into every diagnostician and writer brief:
+Layout holds two kinds of code side by side, and #2094 tracks both.
+
+- **Legacy machinery** is on its way out: `LEGACY` and `COMPATIBILITY`
+  dispositions, passes the compile mirrors, and every row in
+  `tests/data/layout_iteration_allowlist.json`. Each row names the step that
+  deletes it in `removed_by`.
+- **Planned machinery** replaces it: the live planners, plus pieces under
+  `src/nf_metro/layout/inactive/` that a named #2094 step switches on.
+
+The rule: legacy machinery is deleted, and planned machinery activated, as soon
+as each piece is complete. Paste these into every diagnostician and writer
+brief:
 
 - **Plan-time, from stated inputs.** The rule must come from the plan's own
   inputs, not from proximity ("roughly here") or from what a later pass produces.
@@ -19,10 +27,25 @@ into every diagnostician and writer brief:
   overrides a decision instead of consuming it.
 - **One owner per decision.** Do not add a second decider for lane order, a
   corridor, or a trunk row; extend the existing owner.
-- **No new heuristic that #2015's compiler would replace.** If the only fix is
-  such a patch, report it as a blocker on the issue rather than landing it.
+- **Fix both copies of a rule.** Fix the code that draws the repro. Then look
+  for a second copy of the same rule: a `LEGACY` or `COMPATIBILITY` path or a
+  mirrored pass that draws other maps, or a module under
+  `layout/inactive/`. Fix it in the same PR, or say in the PR body why not and
+  note it on the issue that owns its removal.
+- **No heuristic on code that is going.** Never add one to code that has a
+  `removed_by` owner in the allowlist. Fix the planned decision instead.
 
-Check the diagnosis and the diff against these at the post-diagnosis and
+**A fix that completes a planned piece activates it.** If the fix leaves a
+planned piece complete, the same PR activates it (`git mv` out of
+`layout/inactive/` if it lives there), deletes its legacy twin, removes the
+twin's allowlist rows and lowers the ceiling in
+`tests/test_layout_iteration_guard.py`. Do this only while the PR stays under
+the snowball checkpoint in [`scope-discipline.md`](scope-discipline.md).
+Otherwise the very next planning PR is that activation: record it in #2094's
+"Current position", and nothing jumps ahead of it. The `planning-step` skill
+runs that PR.
+
+Check the diagnosis and the diff against all of this at the post-diagnosis and
 pre-ready gates, and name any violation in the verdict.
 
 ## Step 0: Select an issue (only when none was given)
@@ -114,7 +137,7 @@ git worktree add ~/projects/nf-metro-fix-<N> -b fix/<N>-<slug> --no-track origin
 The worktree lives beside the checkout, not under `/tmp`: the OS reclaims
 `/tmp` on reboot, and a multi-day run with its ledger there has lost its tree
 mid-session more than once. Durable notes for the run (ledger, resume note,
-fuzz results) go in `~/nf-metro-scratch/<N>/`, never in `/tmp` or the
+sweep results) go in `~/nf-metro-scratch/<N>/`, never in `/tmp` or the
 session scratchpad.
 
 `--no-track` matters: without it the branch takes `main` as upstream, and a bare
@@ -243,6 +266,9 @@ of them before the words:
 - A preference for one variant is not a ruling that the others are
   unacceptable. Record the choice as the chosen path, not as a new forbidden
   geometry, unless they say so.
+- When several decisions with renders are open at once, put them on one page
+  with the [`decision-page`](../../decision-page/SKILL.md) skill, one question
+  per decision, and read the answers back from it.
 
 ## Pause and resume
 
@@ -385,7 +411,8 @@ Layout iteration is where sessions burn tokens and compute. Keep it tight:
   invariant test, the affected module, `--lf`, `-q --no-header -x`, Python 3.11
   for the routing/TB ratchets. CI runs the complete matrix on push and that is
   the authoritative full-suite signal. Do not run a local full suite per branch
-  or per worker. Reserve it for the three cases in Step 7.
+  or per worker. Reserve it for the three cases in Step 7, before the push;
+  never re-run it on a SHA CI has tested.
 - **Reuse the persistent env.** Do not `micromamba create` per issue - it
   re-solves the whole dependency set every session for nothing. See
   [`references/environment.md`](environment.md).
@@ -399,10 +426,14 @@ Layout iteration is where sessions burn tokens and compute. Keep it tight:
   only about a third of those re-encodes follow an idle gap, so this reaches
   roughly $10 of the ~$28 a session. When you do watch, watch once in the
   background rather than re-running `gh pr checks` each turn.
-- **Lean on the CI render-diff for regression review; don't rebuild the gallery
-  locally in a loop.** The CI preview (Step 8) is the authoritative whole-corpus
-  diff. A local `build_gallery` / render-diff sweep repeated many times just
-  duplicates it. Local rendering is for a *single* file's quick sanity check.
+- **Never repeat what CI checks, and test only what the next decision needs.**
+  CI runs the full test suite, the corpus sweep over every committed map, lint,
+  mypy and the render diff (Step 8) on every pushed SHA, so a local or VM run of
+  any of those after the push pays twice for one answer. Before the push, run
+  only the targeted tests, census or render the next step depends on; after it,
+  the CI result and preview are the evidence. Run a check CI lacks (for example
+  a validate-mode abort census when a change can move aborts) only when a
+  decision turns on it.
 - **Keep bulk command output out of every context.** Measured, tool output is
   **74.5% of all resident-context cost** across 36k worker Bash calls - far more
   than file reads. So brief every worker: pipe to `tail`, `grep -c` or `wc -l`,

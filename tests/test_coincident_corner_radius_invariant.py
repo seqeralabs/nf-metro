@@ -15,8 +15,8 @@ only wholly unowned cohorts.
 
 Covers:
 
-* Corpus: no shipped fixture routes a same-line turn shared by two legs with
-  unequal resolved radii.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
 * Meaningfulness: a hand-planted radius mismatch at a coincident corner is
   caught, so the corpus check is not vacuous.
 * Diagonal turns: same-line diagonals joining (or leaving) one leg at one
@@ -38,9 +38,6 @@ from nf_metro.layout.routing.normalize import _unify_coincident_corner_radii
 from nf_metro.parser.mermaid import parse_metro_mermaid_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-TOPOLOGIES = REPO_ROOT / "tests" / "fixtures" / "topologies"
-FIXTURES = REPO_ROOT / "tests" / "fixtures"
-EXAMPLES = REPO_ROOT / "examples"
 
 # Fixtures that route a same-line turn shared by two legs, so they genuinely
 # exercise the coincident-corner unification rather than passing vacuously.
@@ -52,15 +49,6 @@ COINCIDENT_CORNER_FIXTURES = [
 ]
 
 
-def _gather_fixtures() -> list[Path]:
-    paths: list[Path] = []
-    paths.extend(sorted(TOPOLOGIES.glob("*.mmd")))
-    paths.extend(sorted(FIXTURES.glob("*.mmd")))
-    paths.extend(sorted(EXAMPLES.glob("*.mmd")))
-    paths.extend(sorted((EXAMPLES / "topologies").glob("*.mmd")))
-    return paths
-
-
 def _route(path: Path):
     graph = parse_metro_mermaid_file(path)
     compute_layout(graph)
@@ -69,27 +57,14 @@ def _route(path: Path):
     return graph, routes, offsets
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_doubled_coincident_corner(path: Path) -> None:
-    """No same-line turn is shared by two legs with unequal resolved radii."""
-    graph, routes, offsets = _route(path)
-    violations = check_coincident_corner_radii(graph, routes, offsets)
-    assert not violations, (
-        f"{path.name}: {len(violations)} doubled coincident corner(s); "
-        f"first: {violations[0].message()}"
-    )
-
-
 @pytest.mark.parametrize("fixture", COINCIDENT_CORNER_FIXTURES)
 def test_named_fixtures_have_a_coincident_turn(fixture: str) -> None:
     """The named fixtures genuinely route a shared same-line turn.
 
-    Guards the corpus sweep against silently going vacuous if a layout change
+    Guards the corpus check against silently going vacuous if a layout change
     stops these fixtures from fusing same-line legs onto a shared corner: with
-    no such corner the unification has nothing to equalise and a passing
-    ``test_no_doubled_coincident_corner`` would prove nothing here.
+    no such corner the unification has nothing to equalise and a clean render
+    of these maps would prove nothing here.
     """
     _graph, routes, _offsets = _route(REPO_ROOT / fixture)
     assert shared_same_line_turn_vertices(routes), (
@@ -116,7 +91,7 @@ def _make_route(source: str, target: str, radius: float):
 def test_check_reports_unequal_radii_at_shared_turn() -> None:
     """Two same-line routes turning at one vertex with unequal radii are caught.
 
-    Proves the corpus sweep is not vacuous: the check fires on a hand-built
+    Proves the corpus check is not vacuous: the check fires on a hand-built
     doubled corner and stays silent once the radii match.
     """
     from nf_metro.parser.model import MetroGraph

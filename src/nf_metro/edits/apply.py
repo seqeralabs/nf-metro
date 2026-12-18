@@ -21,20 +21,27 @@ from nf_metro.edits.geometry import (
     engine_values,
     label_side,
     lane_order,
+    logo_alone,
+    logo_box,
+    logo_move_refusal,
     node_op,
     snapshot_geometry,
     station_pitch,
 )
 from nf_metro.edits.model import (
     EDIT_TYPES,
+    SCALE_TOLERANCE,
     Box,
     BundleOrderEdit,
     Edit,
     EditsFormatError,
     FitCanvasEdit,
     LabelSideEdit,
+    LegendSizeEdit,
+    LogoScaleEdit,
     MoveJunctionEdit,
     MoveLegendEdit,
+    MoveLogoEdit,
     MovePortEdit,
     MoveSectionEdit,
     MoveStationEdit,
@@ -46,6 +53,7 @@ from nf_metro.edits.model import (
     points_close,
     polylines_close,
     round_coord,
+    sizes_close,
 )
 from nf_metro.edits.rules import (
     MIN_TURN_ROOM,
@@ -82,12 +90,15 @@ from nf_metro.edits.sides import (
 from nf_metro.layout.constants import (
     DIAGONAL_RUN,
     EDGE_TO_BUNDLE_CLEARANCE,
+    TITLE_BAND_BOTTOM,
 )
 from nf_metro.layout.geometry import lanes_run_along_x, spans_share_corridor
 from nf_metro.layout.pass_metrics import active_curve_radius, graph_radius_context
+from nf_metro.layout.title_band import standalone_logo_bottom, title_band_lift
 from nf_metro.parser.model import PortSide
 from nf_metro.render.bridges import BridgeInvariantError
 from nf_metro.render.constants import LEGEND_GAP
+from nf_metro.render.legend import compute_legend_dimensions
 from nf_metro.render.plan import (
     FrozenMap,
     FrozenRecord,
@@ -95,7 +106,11 @@ from nf_metro.render.plan import (
     route_id,
     with_fields,
 )
-from nf_metro.render.svg import _icon_obstacles_by_station, _legend_overlaps_content
+from nf_metro.render.svg import (
+    _icon_obstacles_by_station,
+    _legend_overlaps_content,
+    _title_origin,
+)
 
 NODE_MOVES = (MoveStationEdit, MovePortEdit, MoveJunctionEdit)
 
@@ -176,6 +191,12 @@ class _Working:
         self.polylines = [list(points) for points in plan.route_polylines]
         self.radii: list[Any] = list(plan.route_curve_radii)
         self.legend_xy: Point = (plan.legend_x, plan.legend_y)
+        self.legend_wh: Point = (plan.legend_w, plan.legend_h)
+        self.logo_xy: Point = (plan.logo_x, plan.logo_y)
+        self.logo_wh: Point = (plan.logo_w, plan.logo_h)
+        self.logo_site = plan.logo_site
+        self.logo_factor = float(graph.logo_scale)
+        self.legend_size_req = (graph.legend_width, graph.legend_height)
         self.group_bands = list(plan.group_bands)
         # How far each route has been translated whole, so a route that only
         # moved keeps the engine's shape and is not reshaped by the rules.
@@ -687,6 +708,102 @@ class _Working:
         )
         self.legend_xy = edit.after
 
+    def move_logo(self, edit: MoveLogoEdit, report: _Report) -> None:
+        refusal = logo_move_refusal(self.plan)
+        if refusal is not None:
+            report.skip(edit, refusal)
+            return
+        engine = (self.plan.logo_x, self.plan.logo_y)
+        report.applied_or_drifted(
+            edit, not points_close(engine, edit.before, DRIFT_TOLERANCE)
+        )
+        self.logo_xy = edit.after
+        self.logo_site = "placed"
+
+    def logo_scale(self, edit: LogoScaleEdit, report: _Report) -> None:
+        plan = self.plan
+        if logo_box(plan) is None:
+            report.skip(edit, "this map draws no logo")
+            return
+        engine = float(plan.graph.logo_scale)
+        report.applied_or_drifted(edit, abs(engine - edit.before) > SCALE_TOLERANCE)
+        self.logo_factor = edit.after
+        if logo_alone(plan):
+            ratio = edit.after / engine
+            self.logo_wh = (plan.logo_w * ratio, plan.logo_h * ratio)
+        else:
+            self.relayout_legend()
+
+    def legend_size(self, edit: LegendSizeEdit, report: _Report) -> None:
+        plan = self.plan
+        if not plan.show_legend:
+            report.skip(edit, "this map draws no legend")
+            return
+        engine = (plan.legend_w, plan.legend_h)
+        report.applied_or_drifted(
+            edit, not sizes_close(edit.before, engine, DRIFT_TOLERANCE)
+        )
+        graph: Any = plan.graph
+        w, h = edit.after
+        self.legend_size_req = (
+            graph.legend_width if w is None else w,
+            graph.legend_height if h is None else h,
+        )
+        self.relayout_legend()
+
+    def legend_overrides(self) -> dict[str, Any]:
+        """The graph fields the logo and legend edits change."""
+        graph: Any = self.plan.graph
+        wanted = {
+            "logo_scale": self.logo_factor,
+            "legend_width": self.legend_size_req[0],
+            "legend_height": self.legend_size_req[1],
+        }
+        return {k: v for k, v in wanted.items() if getattr(graph, k) != v}
+
+    def relayout_legend(self) -> None:
+        plan = self.plan
+        self.legend_wh = compute_legend_dimensions(
+            cast(Any, with_fields(plan.graph, **self.legend_overrides())),
+            cast(Any, plan.theme),
+            logo_size=plan.legend_logo_size,
+            wrap=plan.legend_wrap,
+        )
+
+    def logo_fields(self, origin: Point) -> dict[str, Any]:
+        """The plan's logo and title fields once the edits are applied.
+
+        A logo still in the title band keeps its place in the window, as the
+        title does, and the title stays beside it when it is resized; one
+        moved out of the band leaves the title its place.
+        """
+        plan = self.plan
+        title_x, title_y = plan.title_x, plan.title_y
+        logo_x, logo_y = self.logo_xy
+        if _left_title_band(plan, self):
+            title_x, title_y = _title_origin(
+                plan.logo_x, cast(Any, plan.theme).title_font_size, None
+            )
+        if self.logo_site != "placed":
+            if self.logo_wh != (plan.logo_w, plan.logo_h) and logo_alone(plan):
+                title_x, title_y = _title_origin(
+                    plan.title_x,
+                    cast(Any, plan.theme).title_font_size,
+                    (logo_x, logo_y, *self.logo_wh),
+                )
+            logo_x, logo_y = logo_x + origin[0], logo_y + origin[1]
+        return {
+            "logo_x": logo_x,
+            "logo_y": logo_y,
+            "logo_w": self.logo_wh[0],
+            "logo_h": self.logo_wh[1],
+            "logo_site": self.logo_site,
+            "title_x": title_x + origin[0],
+            "title_y": title_y + origin[1],
+            "legend_w": self.legend_wh[0],
+            "legend_h": self.legend_wh[1],
+        }
+
     def clear_legend(self, changeset: Sequence[Edit]) -> None:
         """Move an engine-placed legend that edited boxes or lines now run
         under to below the drawing, as the engine does with one that would."""
@@ -694,7 +811,7 @@ class _Working:
             isinstance(e, MoveLegendEdit) for e in changeset
         ):
             return
-        size = (self.plan.legend_w, self.plan.legend_h)
+        size = self.legend_wh
 
         def covers(
             graph: Any, polylines: Sequence[Sequence[Point]], headers: Any
@@ -765,7 +882,8 @@ class _Working:
         lane the route now occupies), so a route whose end has come apart
         from its node, by an edit that moved one but not the other, has that
         end moved back onto the node.  Where several routes of the line meet,
-        :meth:`reconnect_lines` joins them instead.
+        :meth:`reconnect_lines` joins them instead.  A station whose lines
+        already take its lanes one each, in whatever order, is left alone.
         """
         graph: Any = self.plan.graph
         meeting: dict[tuple[str, str], int] = {}
@@ -773,6 +891,7 @@ class _Working:
             for node in {route.edge.source, route.edge.target}:
                 key = (node, route.line_id)
                 meeting[key] = meeting.get(key, 0) + 1
+        holding: dict[str, bool] = {}
         for i, route in enumerate(self.plan.routes):
             if len(self.polylines[i]) < 2:
                 continue
@@ -783,6 +902,10 @@ class _Working:
             ):
                 if meeting[(node, route.line_id)] > 1:
                     continue
+                if node not in holding:
+                    holding[node] = self._holds_its_lanes(node)
+                if holding[node]:
+                    continue
                 was, now = graph.stations[node], self.stations[node]
                 lane_end = engine[0] if at_start else engine[-1]
                 want = (now.x + lane_end[0] - was.x, now.y + lane_end[1] - was.y)
@@ -791,6 +914,25 @@ class _Working:
                 if math.hypot(dx, dy) < DRIFT_TOLERANCE:
                     continue
                 self.move_end(i, at_start, dx, dy)
+
+    def _holds_its_lanes(self, node_id: str) -> bool:
+        """Whether station *node_id*'s lines each end on a different one of
+        the lanes the engine gives it, wherever the station sits."""
+        station = self.stations[node_id]
+        if node_op(station) != MoveStationEdit.OP:
+            return False
+        indices = self.routes_at.get(node_id, ())
+        lanes = _lanes_at(self.plan, node_id, indices)
+        held: dict[str, set[Point]] = {}
+        for i, _, end in self._ends_at(node_id):
+            held.setdefault(self.plan.routes[i].line_id, set()).add(
+                (round(end[0] - station.x, 2), round(end[1] - station.y, 2))
+            )
+        if held.keys() != lanes.keys() or any(len(v) != 1 for v in held.values()):
+            return False
+        ends = sorted(next(iter(v)) for v in held.values())
+        places = sorted((round(x, 2), round(y, 2)) for x, y in lanes.values())
+        return all(points_close(a, b, _EPS) for a, b in zip(ends, places, strict=True))
 
     def seat_port_lanes(self) -> None:
         """Give every port its lines side by side across its edge.
@@ -1886,21 +2028,48 @@ def _content_coords(work: _Working, *, high: bool) -> tuple[list[float], list[fl
         xs.append(header.keepout[2] if high else header.keepout[0])
         ys.append(header.keepout[3] if high else header.keepout[1])
     if work.plan.show_legend:
-        xs.append(work.legend_xy[0] + (work.plan.legend_w if high else 0.0))
-        ys.append(work.legend_xy[1] + (work.plan.legend_h if high else 0.0))
+        xs.append(work.legend_xy[0] + (work.legend_wh[0] if high else 0.0))
+        ys.append(work.legend_xy[1] + (work.legend_wh[1] if high else 0.0))
+    if work.logo_site == "placed":
+        xs.append(work.logo_xy[0] + (work.logo_wh[0] if high else 0.0))
+        ys.append(work.logo_xy[1] + (work.logo_wh[1] if high else 0.0))
     for block in work.plan.text_blocks:
         xs.append(block.x + (block.w if high else 0.0))
         ys.append(block.y + (block.h if high else 0.0))
     return xs, ys
 
 
+def _left_title_band(plan: RenderPlan, work: _Working) -> bool:
+    """Whether *work* has moved a logo *plan* drew in the title band."""
+    return plan.logo_site == "title" and work.logo_site == "placed"
+
+
+def _edited_band(plan: RenderPlan, work: _Working) -> float | None:
+    """The title band's depth once *work*'s logo edits apply, or None when
+    they leave it as the engine resolved it."""
+    graph: Any = plan.graph
+    if plan.logo_site != "title":
+        return None
+    if work.logo_site == "title" and work.logo_factor == graph.logo_scale:
+        return None
+    band = TITLE_BAND_BOTTOM if graph.title else 0.0
+    if work.logo_site == "title":
+        band = max(band, standalone_logo_bottom(work.logo_factor))
+    return band
+
+
 def _fitted_window(plan: RenderPlan, work: _Working) -> Box:
     """The window round *work*'s content with the engine's margins, the title
-    clear above it as the engine leaves it."""
+    band above it at the depth *work*'s logo leaves it."""
     low = _content_origin(work)
     engine = _content_origin(_Working(plan))
     high = _content_extent(work)
-    x, y = low[0] - engine[0], low[1] - engine[1]
+    top = engine[1]
+    band = _edited_band(plan, work)
+    if band is not None:
+        graph: Any = plan.graph
+        top += title_band_lift(graph, band) - graph.title_band_lift
+    x, y = low[0] - engine[0], low[1] - top
     return Box(x, y, high[0] + plan.padding - x, high[1] + plan.padding - y)
 
 
@@ -2006,6 +2175,8 @@ def _apply(
     work.clear_legend(changeset)
 
     graph = work.frozen_graph()
+    if overrides := work.legend_overrides():
+        graph = with_fields(graph, **overrides)
     polylines = tuple(tuple(points) for points in work.polylines)
     radii = tuple(work.radii)
     window = _window(plan, work)
@@ -2025,6 +2196,7 @@ def _apply(
             header_placements=FrozenMap(tuple(work.headers.items())),
             legend_x=work.legend_xy[0],
             legend_y=work.legend_xy[1],
+            **work.logo_fields(origin),
         )
         return geometry_only, report.freeze()
     theme: Any = plan.theme
@@ -2078,14 +2250,11 @@ def _apply(
         svg_width=svg_width,
         svg_height=svg_height,
         canvas_origin=origin,
-        title_x=plan.title_x + origin[0],
-        title_y=plan.title_y + origin[1],
-        logo_x=plan.logo_x + origin[0],
-        logo_y=plan.logo_y + origin[1],
         manifest=manifest,
         legend_x=work.legend_xy[0],
         legend_y=work.legend_xy[1],
         group_bands=tuple(work.group_bands),
+        **work.logo_fields(origin),
     )
     return edited, report.freeze()
 
@@ -2511,6 +2680,10 @@ def _same_value(edit: Edit, engine: Any) -> bool:
         return bool(engine == edit.before)
     if isinstance(edit, FitCanvasEdit):
         return not isinstance(edit.before, Box) or bool(engine.close_to(edit.before))
+    if isinstance(edit, LogoScaleEdit):
+        return abs(engine - edit.before) <= SCALE_TOLERANCE
+    if isinstance(edit, LegendSizeEdit):
+        return sizes_close(engine, edit.before)
     return points_close(engine, edit.before)
 
 
@@ -2538,10 +2711,12 @@ def _rebased(plan: RenderPlan, edit: Edit, engine: Any) -> Edit:
         return replace(
             edit, before=tuple(engine), after=_merged_lane_order(engine, edit.after)
         )
-    if isinstance(edit, LabelSideEdit):
+    if isinstance(edit, (LabelSideEdit, LegendSizeEdit)):
         return replace(edit, before=engine)
     if isinstance(edit, FitCanvasEdit):
         return replace(edit, before=engine) if isinstance(edit.after, Box) else edit
+    if isinstance(edit, LogoScaleEdit):
+        return replace(edit, before=engine, after=edit.after * engine / edit.before)
     dx, dy = engine[0] - edit.before[0], engine[1] - edit.before[1]
     return replace(edit, before=engine, after=(edit.after[0] + dx, edit.after[1] + dy))
 
@@ -2568,12 +2743,23 @@ _COMPACT_ORDER = (
     BundleOrderEdit.OP,
     SectionBboxEdit.OP,
     MoveLegendEdit.OP,
+    LegendSizeEdit.OP,
+    MoveLogoEdit.OP,
+    LogoScaleEdit.OP,
     MoveSectionEdit.OP,
     FitCanvasEdit.OP,
 )
 # Coordinates within this (px) count as the same drawing.
 _COMPACT_TOLERANCE = 0.6
-_UNREPEATED_OPS = frozenset({LabelSideEdit.OP, MoveLegendEdit.OP})
+_UNREPEATED_OPS = frozenset(
+    {
+        LabelSideEdit.OP,
+        MoveLegendEdit.OP,
+        LegendSizeEdit.OP,
+        MoveLogoEdit.OP,
+        LogoScaleEdit.OP,
+    }
+)
 
 
 def compact_edits(plan: RenderPlan, edits: Iterable[Edit]) -> tuple[Edit, ...]:
@@ -2585,7 +2771,8 @@ def compact_edits(plan: RenderPlan, edits: Iterable[Edit]) -> tuple[Edit, ...]:
     there, a section move its nodes' own moves outweigh.  An edit the plan
     skips or finds drifted is kept: it draws nothing here only because its
     target is missing or moved, and it may draw again on another layout.  A
-    label flip or legend move is kept too, since no other edit draws it.
+    label flip, legend or logo move or resize is kept too, since no other edit
+    draws it.
     *edits* must already sit on *plan*.
     """
     changeset = _canonical(plan, edits)
@@ -2863,12 +3050,14 @@ def _turned_tracks(plan: RenderPlan, turn: _Turn) -> Any:
 def _seat_on_turned_lanes(
     plan: RenderPlan, turn: _Turn, turned_point: Any, nodes: dict[str, Point]
 ) -> None:
-    """Seat each turned station of *nodes* so its lines' offsets meet its lanes.
+    """Seat each turned station of *nodes* where its lanes meet its lines.
 
-    The new direction measures a station's lane offsets from a different
-    edge of its lanes than the turned layout does, so a turned station
-    whose lanes all sit one step off their offsets takes that step.  Lanes
-    in another order than the offsets are left as turned.
+    A station's marker spans the lanes the engine gives its lines, measured
+    from a different edge of them than the turned layout uses, and possibly
+    in another order: the turned layout keeps each line on its side of the
+    traveller.  So a turned station takes the place where the engine's lanes
+    fall on its turned lines, whichever line holds which lane.  A station
+    whose lines do not meet it at one place each is left as turned.
     """
     across = 1 if turn.new_flow[0] else 0
     ends: dict[str, set[tuple[str, float]]] = {}
@@ -2882,14 +3071,39 @@ def _seat_on_turned_lanes(
         ):
             if node in nodes and node in turn.stations:
                 v = turned_point((float(q[0]), float(q[1])))[across]
-                ends.setdefault(node, set()).add((str(route.get("line")), v))
-    for nid, lanes in ends.items():
+                ends.setdefault(node, set()).add((str(route.get("line")), round(v, 2)))
+    every = range(len(plan.routes))
+    for nid, held in ends.items():
+        lanes = _lanes_at(plan, nid, every)
+        if {line for line, _ in held} != lanes.keys() or len(held) != len(lanes):
+            continue
+        offsets = sorted(q[across] for q in lanes.values())
         seats = {
-            round(v - plan.station_offsets.get((nid, line), 0.0), 2)
-            for line, v in lanes
+            round(v - off, 2)
+            for v, off in zip(sorted(v for _, v in held), offsets, strict=True)
         }
         if len(seats) == 1:
             nodes[nid] = with_coord(nodes[nid], across, seats.pop())
+
+
+def _lanes_at(
+    plan: RenderPlan, node_id: str, indices: Iterable[int]
+) -> dict[str, Point]:
+    """Where each line meets node *node_id* in the engine's drawing, from the
+    node, over the routes *indices*."""
+    node: Any = plan.graph.stations[node_id]
+    lanes: dict[str, Point] = {}
+    for i in indices:
+        route, points = plan.routes[i], plan.route_polylines[i]
+        if len(points) < 2:
+            continue
+        for end_id, end in (
+            (route.edge.source, points[0]),
+            (route.edge.target, points[-1]),
+        ):
+            if end_id == node_id:
+                lanes.setdefault(route.line_id, (end[0] - node.x, end[1] - node.y))
+    return lanes
 
 
 def _turned_along(plan: RenderPlan, turn: _Turn, scale: float) -> Any:

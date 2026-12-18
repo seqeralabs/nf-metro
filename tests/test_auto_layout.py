@@ -9,11 +9,14 @@ from nf_metro.layout.auto_layout import (
     _adjust_explicit_tb_sections,
     _assign_grid_positions,
     _build_section_dag,
+    _check_grid_cells_unshared,
     _compute_fold_exit_side,
+    _grid_occupants,
     _infer_directions,
     _infer_port_sides,
     infer_section_layout,
 )
+from nf_metro.layout.phases.guards import PhaseInvariantError
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import (
     Edge,
@@ -240,6 +243,259 @@ def test_grid_preserves_explicit_overrides():
     # sec1 gets auto-assigned
     assert graph.sections["sec1"].grid_col == 0
     assert graph.sections["sec1"].grid_row == 0
+
+
+def _sections_mmd(
+    pins: list[str],
+    section_ids: str,
+    links: list[tuple[str, str]],
+    long_section: str = "",
+    tb_section: str = "",
+) -> str:
+    """Mermaid for two-station sections (eight in ``long_section``, TB flow in
+    ``tb_section``) joined by links."""
+    size = {sid: 8 if sid == long_section else 2 for sid in section_ids}
+    lines = ["%%metro line: l0 | L0 | #e6194b"]
+    lines += [f"%%metro grid: {pin}" for pin in pins]
+    lines.append("graph LR")
+    for sid in section_ids:
+        lines.append(f"    subgraph {sid} [{sid.upper()}]")
+        if sid == tb_section:
+            lines.append("        %%metro direction: TB")
+        lines += [f"        {sid}{i}[{sid}{i}]" for i in range(1, size[sid] + 1)]
+        lines += [f"        {sid}{i} -->|l0| {sid}{i + 1}" for i in range(1, size[sid])]
+        lines.append("    end")
+    lines += [f"    {src}{size[src]} -->|l0| {tgt}1" for src, tgt in links]
+    return "\n".join(lines) + "\n"
+
+
+def _assert_cells_unshared(graph: MetroGraph) -> None:
+    shared = {cell: s for cell, s in _grid_occupants(graph).items() if len(s) > 1}
+    assert not shared
+    assert all(col >= 0 for col, *_ in graph.grid_overrides.values())
+
+
+_CONVERGENCE_LINKS = [
+    ("a", "b"),
+    ("a", "f"),
+    ("b", "c"),
+    ("c", "d"),
+    ("a", "d"),
+    ("d", "e"),
+]
+
+
+@pytest.mark.parametrize(
+    ("pins", "section_ids", "links", "long_section"),
+    [
+        pytest.param(["b | 1,0"], "abc", [("a", "c")], "", id="packed-band"),
+        pytest.param(
+            ["x | 1,0"], "abcdefx", _CONVERGENCE_LINKS, "", id="convergence-spine"
+        ),
+        pytest.param(
+            ["x | 1,1"], "abcdefx", _CONVERGENCE_LINKS, "", id="convergence-stack"
+        ),
+        pytest.param(
+            ["x | 0,2", "y | 1,2"],
+            "abcdefxy",
+            _CONVERGENCE_LINKS,
+            "",
+            id="convergence-return-row-left-pins",
+        ),
+        pytest.param(
+            ["x | 2,2", "y | 1,2"],
+            "abcdefxy",
+            _CONVERGENCE_LINKS,
+            "",
+            id="convergence-return-row-straddled-pins",
+        ),
+        pytest.param(
+            ["x | 0,2"],
+            "abcdefx",
+            _CONVERGENCE_LINKS,
+            "e",
+            id="convergence-colspan-toward-pin",
+        ),
+    ],
+)
+def test_auto_sections_avoid_pinned_cells(pins, section_ids, links, long_section):
+    """An auto-placed section never lands on a cell an explicit grid pin holds."""
+    mmd = _sections_mmd(pins, section_ids, links, long_section)
+    _assert_cells_unshared(parse_metro_mermaid(mmd))
+
+
+def test_convergence_return_row_keeps_pinned_member():
+    """A pinned section downstream of a convergence keeps its authored cell."""
+    mmd = _sections_mmd(["e | 0,3"], "abcdef", _CONVERGENCE_LINKS)
+    graph = parse_metro_mermaid(mmd)
+
+    assert graph.grid_overrides["e"] == (0, 3, 1, 1)
+    _assert_cells_unshared(graph)
+
+
+@pytest.mark.parametrize(
+    ("length", "pins"),
+    [
+        pytest.param(7, [(0, 1)], id="return-row-left-end"),
+        pytest.param(7, [(1, 1)], id="return-row-middle"),
+        pytest.param(7, [(2, 1)], id="return-row-right-end"),
+        pytest.param(7, [(1, 2)], id="third-band"),
+        pytest.param(11, [(0, 3), (1, 1), (1, 3)], id="second-return-row"),
+    ],
+)
+def test_serpentine_return_row_seats_around_pins(length, pins):
+    """Pins on a folded chain's return rows keep their cells."""
+    # Folds at two station columns.
+    ids = [f"s{i}" for i in range(length)]
+    links = [(f"{a}_s1", a, f"{b}_s1", b, "main") for a, b in zip(ids, ids[1:])]
+    pin_ids = [f"pin{i}" for i in range(len(pins))]
+    graph = _make_graph_with_sections([*ids, *pin_ids], links)
+    for pin_id, (col, row) in zip(pin_ids, pins):
+        graph.grid_overrides[pin_id] = (col, row, 1, 1)
+    successors, predecessors, _ = _build_section_dag(graph)
+    _assign_grid_positions(graph, successors, predecessors, max_station_columns=2)
+
+    for pin_id, (col, row) in zip(pin_ids, pins):
+        assert graph.grid_overrides[pin_id] == (col, row, 1, 1)
+    _assert_cells_unshared(graph)
+
+
+@pytest.mark.parametrize(
+    ("pin_col", "fold_col"),
+    [
+        pytest.param(0, 2, id="pin-on-drop-row-off-fold-column"),
+        pytest.param(2, 3, id="pin-in-drop-cell"),
+    ],
+)
+def test_below_fold_drop_seats_clear_of_pins(pin_col, fold_col):
+    """A fold's below-fold drop survives a pin on its row; the fold column is
+    the first one whose fold and drop cells are both free."""
+    graph = _make_graph_with_sections(
+        ["sec1", "sec2a", "sec2b", "sec3", "sec4", "sec5", "pin"],
+        [
+            ("sec1_s1", "sec1", "sec2a_s1", "sec2a", "main"),
+            ("sec1_s1", "sec1", "sec2b_s1", "sec2b", "main"),
+            ("sec2a_s1", "sec2a", "sec3_s1", "sec3", "main"),
+            ("sec2b_s1", "sec2b", "sec3_s1", "sec3", "main"),
+            ("sec3_s1", "sec3", "sec4_s1", "sec4", "main"),
+            ("sec4_s1", "sec4", "sec5_s1", "sec5", "main"),
+        ],
+    )
+    graph.grid_overrides["pin"] = (pin_col, 2, 1, 1)
+    successors, predecessors, _ = _build_section_dag(graph)
+    fold_sections, below_fold, _ = _assign_grid_positions(
+        graph, successors, predecessors, max_station_columns=2
+    )
+
+    assert fold_sections == {"sec3"}
+    assert below_fold == {"sec4"}
+    assert graph.grid_overrides["sec3"] == (fold_col, 0, 1, 1)
+    assert graph.grid_overrides["sec4"] == (fold_col, 2, 1, 1)
+    _assert_cells_unshared(graph)
+
+
+def test_first_band_packs_against_pin_skip():
+    """A stack that skips a pinned cell pulls the stacks before it along, so
+    the first band has no gap between its stacks."""
+    links = [("a", "b"), ("a", "c"), ("b", "d"), ("c", "d"), ("d", "e")]
+    links += [("e", "f"), ("f", "g")]
+    graph = _make_graph_with_sections(
+        [*"abcdefg", "pin"],
+        [(f"{src}_s1", src, f"{tgt}_s1", tgt, "main") for src, tgt in links],
+    )
+    graph.grid_overrides["pin"] = (1, 1, 1, 1)
+    successors, predecessors, _ = _build_section_dag(graph)
+    _assign_grid_positions(graph, successors, predecessors, max_station_columns=3)
+
+    assert [graph.sections[sid].grid_col for sid in "abde"] == [1, 2, 3, 4]
+    assert graph.grid_overrides["c"] == (2, 1, 1, 1)
+    _assert_cells_unshared(graph)
+
+
+def test_band_after_return_starts_below_below_fold_drops():
+    """Drops taller than the return band push the next band below them, so a
+    band flowing back toward the fold column cannot land on a drop."""
+    chain = ["e", "f", "g", "h", "i", "j"]
+    links = [
+        ("a", "b"),
+        ("b", "c1"),
+        ("b", "c2"),
+        ("c1", "d1"),
+        ("c2", "d2"),
+        ("d1", "e"),
+        ("d2", "e"),
+        *zip(chain, chain[1:]),
+    ]
+    graph = _make_graph_with_sections(
+        ["a", "b", "c1", "c2", "d1", "d2", *chain],
+        [(f"{src}_s1", src, f"{tgt}_s1", tgt, "main") for src, tgt in links],
+    )
+    successors, predecessors, _ = _build_section_dag(graph)
+    _, below_fold, _ = _assign_grid_positions(
+        graph, successors, predecessors, max_station_columns=2
+    )
+
+    def cell(sid: str) -> tuple[int, int]:
+        return graph.sections[sid].grid_col, graph.sections[sid].grid_row
+
+    assert below_fold == {"d1", "d2"}
+    assert {cell(sid) for sid in "hij"}.isdisjoint({cell("d1"), cell("d2")})
+    _assert_cells_unshared(graph)
+
+
+def test_fold_rowspan_stops_before_pinned_cell():
+    """A fold bridge spanning its stacked left column stops above a pin."""
+    links = [("a", "b"), ("b", "c"), ("c", "d"), ("c", "e"), ("d", "g"), ("g", "h")]
+    graph = parse_metro_mermaid(_sections_mmd(["x | 4,1"], "abcdeghx", links, "c"))
+
+    assert graph.grid_overrides["g"] == (4, 0, 1, 1)
+    assert graph.grid_overrides["x"] == (4, 1, 1, 1)
+    _assert_cells_unshared(graph)
+
+
+def test_explicit_tb_rowspan_stops_before_pinned_cell():
+    """An explicit TB section spanning its stacked left column stops above a pin."""
+    links = [("a", "b"), ("a", "d"), ("b", "c")]
+    mmd = _sections_mmd(["x | 2,1"], "abcdx", links, tb_section="c")
+    graph = parse_metro_mermaid(mmd)
+
+    assert graph.grid_overrides["c"] == (2, 0, 1, 1)
+    assert graph.grid_overrides["x"] == (2, 1, 1, 1)
+    _assert_cells_unshared(graph)
+
+
+def test_explicit_tb_successor_keeps_row_when_bottom_is_pinned():
+    """A TB section's successor stays on its row when the span's bottom row
+    holds a pin in the successor's column."""
+    links = [("a", "b"), ("a", "d"), ("b", "c"), ("c", "e")]
+    mmd = _sections_mmd(["x | 3,1"], "abcdex", links, tb_section="c")
+    graph = parse_metro_mermaid(mmd)
+
+    assert graph.grid_overrides["c"] == (2, 0, 2, 1)
+    assert graph.grid_overrides["e"] == (3, 0, 1, 1)
+    _assert_cells_unshared(graph)
+
+
+def test_shared_grid_cell_outside_pack_fails_closed():
+    graph = _make_graph_with_sections(["a", "b", "c"], [])
+    graph.grid_overrides.update(
+        {"a": (0, 0, 1, 1), "b": (1, 0, 1, 1), "c": (0, 0, 1, 2)}
+    )
+    graph.cell_packs[0, 0] = ["a", "c"]
+    pinned = {"a", "b", "c"}
+    with pytest.raises(
+        PhaseInvariantError, match=r"\(1, 0\) holds pinned sections \['b', 'c'\];.*pack"
+    ):
+        _check_grid_cells_unshared(graph, pinned)
+
+    with pytest.raises(PhaseInvariantError) as excinfo:
+        _check_grid_cells_unshared(graph, pinned - {"b"})
+    message = str(excinfo.value)
+    assert "pinned sections ['c'] and auto-placed sections ['b']" in message
+    assert "pack" not in message
+
+    graph.grid_overrides["c"] = (0, 0, 1, 1)
+    _check_grid_cells_unshared(graph, pinned)
 
 
 # --- Phase 3: Direction inference ---

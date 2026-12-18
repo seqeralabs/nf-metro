@@ -1,11 +1,12 @@
 ---
 name: fix-issue
-description: Coordinator-led workflow for fixing GitHub issues on nf-metro: diagnostic-first, invariant-test-first, delegated to tiered workers. Use when the user references a GitHub issue (by number, URL, or description) and wants it fixed. Handles autonomous / net-negative requests. Trigger on "fix issue #N", "address #N", "work on issue N", or any request to fix a bug or implement a feature that references an issue - or with no issue number at all ("fix something impactful"), in which case the skill picks one itself. Use this whenever the work starts from a filed issue, including layout and routing bugs. For a bad render you are looking at with no issue filed, see `nf-metro-layout-fix`; for shepherding a chain of existing PRs back to main, see `pr-chain-vet`.
+description: >-
+  Coordinator-led workflow for fixing GitHub issues on nf-metro: diagnostic-first, invariant-test-first, delegated to tiered workers. Use when the user references a GitHub issue (by number, URL, or description) and wants it fixed. Handles autonomous / net-negative requests. Trigger on "fix issue #N", "address #N", "work on issue N", or any request to fix a bug or implement a feature that references an issue - or with no issue number at all ("fix something impactful"), in which case the skill picks one itself. Use this whenever the work starts from a filed issue, including layout and routing bugs. For a bad render you are looking at with no issue filed, see `nf-metro-layout-fix`; for shepherding a chain of existing PRs back to main, see `pr-chain-vet`.
 ---
 
 # Fix Issue
 
-Structured workflow for fixing nf-metro GitHub issues in an isolated worktree.
+Workflow for fixing nf-metro GitHub issues in an isolated worktree.
 Emphasises diagnostic-first investigation, invariant tests before code, and
 additive-only PR hygiene so a fix never silently regresses the gallery.
 
@@ -58,7 +59,7 @@ them, so a long run can lose the back half of this file or drop it entirely once
 other skills are invoked. The ordering below puts the procedure and the tier
 contract first for that reason; do not move the rationale above them.
 
-## The twelve steps
+## The steps
 
 Each step's detail is in the reference named beside it. Do not skip a step
 because its detail is not inline.
@@ -94,9 +95,10 @@ because its detail is not inline.
    verifier re-runs the fixed block against the frozen SHA. CI owns the full
    suite. [`writer-steps.md`](references/writer-steps.md),
    [`gate-ratchet.md`](references/gate-ratchet.md)
-8. **Visual review via the CI render preview.** The coordinator's single push
-   and draft-PR creation happens here. Any delta at all gets HIGH eyes on every
-   changed render. [`visual-review.md`](references/visual-review.md)
+8. **Visual review via the CI render preview.** The coordinator's one push
+   and draft PR happen here. HIGH eyes on every changed render; a visible
+   fix the diff lacks owes a fixture.
+   [`visual-review.md`](references/visual-review.md)
 9. **Narrow an over-applying fix.** Every D-delta gets a precondition that
    separates the helped case from the hurt one.
    [`visual-review.md`](references/visual-review.md)

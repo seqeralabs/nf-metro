@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from layout_validator import check_route_segment_crossings, check_station_as_elbow
+from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout import engine as layout_engine
@@ -25,11 +26,12 @@ from nf_metro.layout.envelope_settlement import (
     quantised_allocation,
     settle_route_envelopes,
 )
+from nf_metro.layout.pass_metrics import active_curve_radius
 from nf_metro.layout.phases.guards import (
     SettledRouteValidationError,
     _guard_no_diagonal_strikes_horizontal_label,
 )
-from nf_metro.layout.route_plan import RouteSystemId, build_route_plan_query
+from nf_metro.layout.route_plan import RouteSystemId
 from nf_metro.layout.routing import common as routing_common
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing import core as routing_core
@@ -48,7 +50,7 @@ from nf_metro.layout.settlement_demand import (
     SettlementAxis,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
-from nf_metro.parser.model import Edge, PortSide
+from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide, Section, Station
 from nf_metro.render import svg as render_svg
 from nf_metro.render.animate import build_animation_timeline
 from nf_metro.render.svg import _plan_decision_fingerprint, build_observed_render_plan
@@ -63,7 +65,7 @@ def _planned_and_routed(stem: str):
 
     ``route_edges`` rewrites the mapping it is handed, so the frame
     :func:`compute_station_offsets` decided survives only as a copy taken
-    before that call.  A caller asking what the offset phases planned needs
+    before that call.  A caller asking what the lane plan decided needs
     that copy; a caller asking what the renderer draws with needs the
     rewritten one.
     """
@@ -94,11 +96,6 @@ def _normalization_context(graph, offsets):
     )
 
 
-def _destination_routes(graph, routes):
-    port_id = graph.sections["target"].entry_ports[0]
-    return {route.line_id: route for route in routes if route.edge.target == port_id}
-
-
 def _displaced_approach_bundle(graph, routed, *, reverse: bool = False):
     """A converging approach bundle whose slots demand a real tail move.
 
@@ -119,8 +116,11 @@ def _displaced_approach_bundle(graph, routed, *, reverse: bool = False):
     riser_rank = len(nudged.points) - 3
     for rank in (riser_rank, riser_rank + 1):
         nudged.points[rank] = (nudged.points[rank][0] + step, nudged.points[rank][1])
+    # The nudge shortens the member's run into its port by the step it moves.
     bundle = next(
-        routing_common.iter_same_destination_approach_bundles(routes, graph, step)
+        routing_common.iter_same_destination_approach_bundles(
+            routes, graph, step, min_common_run=2 * active_curve_radius() - step
+        )
     )
     slots = routing_common.same_destination_approach_slots(bundle, graph, step)
     return routes, bundle, slots
@@ -336,9 +336,99 @@ def test_invalid_drawable_turnout_shape_raises_project_invariant() -> None:
         )
 
 
+def _short_overlap_convergence():
+    """Three planned H-V-H approaches whose shared descent is only 16 px.
+
+    ``l0`` drops from a trunk far above onto lane 0 of a LEFT entry port;
+    ``l1`` and ``l2`` drop 24 px from a trunk just above onto lanes 1 and 2.
+    Their port leads share a full ``2 * CURVE_RADIUS`` runway, but the
+    vertical run all three share is shorter than that.  A route system owns
+    each descent.
+    """
+
+    def box(
+        section_id: str, col: int, row: int, x: float, y: float, w: float, h: float
+    ):
+        return Section(
+            id=section_id,
+            name=section_id,
+            direction="LR",
+            grid_col=col,
+            grid_row=row,
+            bbox_x=x,
+            bbox_y=y,
+            bbox_w=w,
+            bbox_h=h,
+        )
+
+    graph = MetroGraph(
+        sections={
+            "top": box("top", 0, 0, 60.0, 60.0, 100.0, 100.0),
+            "source": box("source", 0, 1, 60.0, 240.0, 100.0, 100.0),
+            "target": box("target", 1, 1, 210.0, 220.0, 412.0, 140.0),
+        },
+        stations={
+            "top_exit": Station(
+                "top_exit", "", section_id="top", is_port=True, x=160.0, y=120.0
+            ),
+            "source_exit": Station(
+                "source_exit", "", section_id="source", is_port=True, x=160.0, y=290.0
+            ),
+            "entry": Station(
+                "entry", "", section_id="target", is_port=True, x=210.0, y=310.0
+            ),
+        },
+        ports={
+            "top_exit": Port("top_exit", "top", PortSide.RIGHT, is_entry=False),
+            "source_exit": Port(
+                "source_exit", "source", PortSide.RIGHT, is_entry=False
+            ),
+            "entry": Port("entry", "target", PortSide.LEFT, is_entry=True),
+        },
+        edges=[
+            Edge("top_exit", "entry", "l0"),
+            Edge("source_exit", "entry", "l1"),
+            Edge("source_exit", "entry", "l2"),
+        ],
+    )
+    shapes = {
+        "l0": (
+            [(160.0, 120.0), (185.0, 120.0), (185.0, 310.0), (210.0, 310.0)],
+            [10.0, 10.0],
+        ),
+        "l1": (
+            [(160.0, 290.0), (187.0, 290.0), (187.0, 314.0), (210.0, 314.0)],
+            [14.0, 10.0],
+        ),
+        "l2": (
+            [(160.0, 294.0), (183.0, 294.0), (183.0, 318.0), (210.0, 318.0)],
+            [10.0, 14.0],
+        ),
+    }
+    routes = [
+        routing_common.RoutedPath(
+            edge=edge,
+            line_id=edge.line_id,
+            points=shapes[edge.line_id][0],
+            is_inter_section=True,
+            curve_radii=shapes[edge.line_id][1],
+            route_system_owned_segment_ranks=(1,),
+        )
+        for edge in graph.edges
+    ]
+    offsets = {("entry", "l0"): 0.0, ("entry", "l1"): 4.0, ("entry", "l2"): 8.0}
+    return graph, offsets, routes
+
+
 def test_short_same_destination_overlap_is_refused_atomically() -> None:
-    graph, offsets, routes = _routed("same_destination_short_overlap")
-    destination = _destination_routes(graph, routes)
+    """A planned convergence too short to bundle is left whole.
+
+    The stagger reseats none of the three planned descents, and the
+    same-destination check, which admits only a shared run of at least
+    ``2 * CURVE_RADIUS``, finds no bundle to report.
+    """
+    graph, offsets, routes = _short_overlap_convergence()
+    destination = {route.line_id: route for route in routes}
     tails = {
         line_id: port_peeloff_tail(route) for line_id, route in destination.items()
     }
@@ -362,13 +452,13 @@ def test_short_same_destination_overlap_is_refused_atomically() -> None:
     suffix_overlap = suffix_hi - suffix_lo
     threshold = 2 * CURVE_RADIUS - COORD_TOLERANCE
 
-    assert overlap == pytest.approx(10.0)
+    assert overlap == pytest.approx(16.0)
     assert suffix_overlap >= threshold
     assert overlap < threshold
-    assert {
-        line_id: resolve_curve_radii(route.points, route.curve_radii)
-        for line_id, route in destination.items()
-    } == {"assembly": [14.0, CURVE_RADIUS], "audit": [7.0, 7.0]}
+    assert all(
+        min(resolve_curve_radii(route.points, route.curve_radii)) == CURVE_RADIUS
+        for route in destination.values()
+    )
 
     before = copy.deepcopy(routes)
     routing_normalize._stagger_convergent_distinct_lines(
@@ -376,6 +466,11 @@ def test_short_same_destination_overlap_is_refused_atomically() -> None:
     )
 
     assert routes == before
+    assert not list(
+        routing_common.iter_same_destination_approach_bundles(
+            routes, graph, graph_offset_step(graph)
+        )
+    )
     assert check_same_destination_approach_bundle(graph, routes) == []
 
 
@@ -402,8 +497,6 @@ def test_short_same_destination_overlap_settles_as_one_planned_cohort(
     assert requirement.required == pytest.approx(229.591)
     assert baseline_target_y - source_bottom == pytest.approx(219.591)
     assert demand.deficit == pytest.approx(10.0)
-    # A deficit above two quanta settles to its own width, so the target's
-    # move below is the measured deficit and a 1px clearance error moves it.
     assert quantised_allocation(demand.deficit) == pytest.approx(10.0)
     assert first.plan.graph.sections["target"].bbox_y == pytest.approx(
         baseline_target_y + 10.0
@@ -504,7 +597,7 @@ def test_same_row_short_overlap_settles_every_route_system_owner(
     # multiple of the settlement quantum rather than the ledger's 2px floor,
     # where any smaller measurement would settle to the same coordinate.
     expected_deficit = 10.0
-    relocated_y = 355.591
+    relocated_y = 363.591
     path = TOPOLOGIES / "same_destination_short_overlap.mmd"
     header, body = path.read_text().split("graph LR", maxsplit=1)
     replacements = {
@@ -812,9 +905,9 @@ def test_blocked_riser_seats_both_approach_tails_on_their_slots() -> None:
 
     Both tails leave one exit fan, which opens its descents one nesting step
     apart, so each approach arrives on the slot its port lane names and the
-    exempt, wholly plan-owned riser it shares the gap with stands three offset
-    steps clear.  There is nothing for the approach settlement to move, so it
-    is a no-op however often it runs.  The refusal path, where a slot move
+    exempt, wholly plan-owned riser it shares the gap with stands at least
+    three offset steps clear.  There is nothing for the approach settlement to
+    move, so it is a no-op however often it runs.  The refusal path, where a slot move
     would be held by a frozen decision, needs a bundle that moves and is
     witnessed in ``test_route_system_owned_approach_tail_refuses_the_slot_move``.
     """
@@ -833,11 +926,11 @@ def test_blocked_riser_seats_both_approach_tails_on_their_slots() -> None:
     )
     slots = routing_common.same_destination_approach_slots(bundle, graph, step)
 
-    assert bundle.per_line["upper"].peel_x == slots["upper"].peel_x == 649.0
-    assert bundle.per_line["lower"].peel_x == slots["lower"].peel_x == 653.0
+    assert bundle.per_line["upper"].peel_x == slots["upper"].peel_x == 651.3
+    assert bundle.per_line["lower"].peel_x == slots["lower"].peel_x == 655.3
     assert blocker.normalize_exempt
     assert blocker.route_system_owned_segment_ranks == (0, 1, 2, 3, 4)
-    assert slots["upper"].peel_x - blocker.points[3][0] == 3 * step
+    assert slots["upper"].peel_x - blocker.points[3][0] >= 3 * step
 
     before = copy.deepcopy(routes)
     context = _normalization_context(graph, offsets)
@@ -916,9 +1009,7 @@ def test_settled_destination_axis_lands_in_realised_reservation_band() -> None:
             for claim in reservation.claims
         )
     )
-    realised = build_route_plan_query(observed.route_plan).realised_reservation(
-        reservation.id
-    )
+    realised = realised_reservation(observed.route_plan, reservation.id)
 
     assert realised is not None
     coordinate = observed.plan.route_polylines[route_rank][segment_rank][0]

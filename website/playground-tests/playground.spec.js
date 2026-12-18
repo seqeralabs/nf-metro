@@ -588,6 +588,17 @@ test("a logo path outside the map gets a friendly hint", async () => {
   await expect(page.locator("#error")).toContainText("Logo button");
 });
 
+// The Logo button opens the legend's (or the logo's) panel in free edit,
+// whose Add/Change logo button opens the dialog. Back in Select mode after,
+// as the tests that share this page expect.
+async function openLogoDialog() {
+  await page.locator("#btn-logo").click();
+  const modal = page.locator("#logo-modal");
+  if (!(await modal.isVisible())) await page.locator("#prop-logo-file").click();
+  await expect(modal).toBeVisible();
+  await page.evaluate(() => window.__nfMetro.setMode("select"));
+}
+
 test("attaching a logo embeds it as a data URI and renders it", async () => {
   await page.evaluate(() => {
     window.__nfMetro.setValue(
@@ -595,8 +606,7 @@ test("attaching a logo embeds it as a data URI and renders it", async () => {
     );
   });
 
-  await page.locator("#btn-logo").click();
-  await expect(page.locator("#logo-modal")).toBeVisible();
+  await openLogoDialog();
   await expect(page.locator("#logo-submit")).toBeDisabled();
 
   await page.locator("#logo-file").setInputFiles({
@@ -616,7 +626,7 @@ test("attaching a logo embeds it as a data URI and renders it", async () => {
   await expect(page.locator("#preview svg image")).toHaveCount(1);
 
   // Removing it clears the directive and the embedded image.
-  await page.locator("#btn-logo").click();
+  await openLogoDialog();
   await page.locator("#logo-remove").click();
   await expect(page.locator("#preview svg image")).toHaveCount(0);
   expect(await page.evaluate(() => window.__nfMetro.getValue())).not.toContain(
@@ -809,7 +819,7 @@ test("a share link sizes the placeholder for an uploaded logo it leaves out", as
     ctx.fillRect(0, 0, 400, 100);
     return canvas.toDataURL("image/png").split(",")[1];
   });
-  await page.locator("#btn-logo").click();
+  await openLogoDialog();
   await page.locator("#logo-path").fill("../docs/images/wide_logo.png");
   await page.locator("#logo-file").setInputFiles({
     name: "wide_logo.png",
@@ -853,7 +863,7 @@ test("share link round-trips an attached logo", async () => {
       "%%metro line: a | A | #f00\ngraph LR\n  n1[N1] -->|a| n2[N2]\n",
     );
   });
-  await page.locator("#btn-logo").click();
+  await openLogoDialog();
   await page.locator("#logo-file").setInputFiles({
     name: "logo.png",
     mimeType: "image/png",
@@ -1169,6 +1179,143 @@ test("free edit is a mode with its own toolbar", async () => {
   await expect(page.locator("#help-modal")).toBeHidden();
   await page.locator('.mode-btn[data-mode="select"]').click();
   await expect(page.locator("#free-edit-bar")).toBeHidden();
+});
+
+test("double-clicking drawn text in free edit renames it in the source", async () => {
+  await loadFreeMap();
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  await page
+    .locator('#preview text.nf-metro-station-label[data-station-id="n1"]')
+    .dblclick();
+  await page.locator(".inline-text-edit").fill("Retitled");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("map");
+  await page.keyboard.press("Enter");
+  expect(await getValue()).toContain("n1[Retitled\\n\\nmap]");
+  await expect(page.locator("#free-edit-bar")).toBeVisible();
+  await page.locator('.mode-btn[data-mode="select"]').click();
+});
+
+test("only station labels take line breaks when edited on the map", async () => {
+  await loadFreeMap();
+  await page
+    .locator('#preview text.nf-metro-section-label[data-section-id="s1"]')
+    .dblclick();
+  await page.locator(".inline-text-edit").fill("Top");
+  await page.keyboard.press("Shift+Enter");
+  await expect(page.locator(".inline-text-edit")).toHaveCount(0);
+  expect(await getValue()).toContain("subgraph s1 [Top]");
+  expect(await getValue()).not.toContain("\\n");
+
+  await page.locator("#preview text.nf-metro-legend-text").first().dblclick();
+  await page.locator(".inline-text-edit").fill("A|B");
+  await page.keyboard.press("Enter");
+  expect(await getValue()).toContain("%%metro line: a | A B | #f00");
+});
+
+test("Enter that confirms an IME composition does not save the edit", async () => {
+  await loadFreeMap();
+  await page
+    .locator('#preview text.nf-metro-station-label[data-station-id="n1"]')
+    .dblclick();
+  const box = page.locator(".inline-text-edit");
+  await box.fill("Composing");
+  await box.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(box).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  expect(await getValue()).toContain("n1[N1]");
+});
+
+test("on-map text edits survive awkward sources", async () => {
+  const dbl = (sel, nth = 0) => page.locator(sel).nth(nth).dblclick();
+  const station = (id) =>
+    `#preview text.nf-metro-station-label[data-station-id="${id}"]`;
+  const legend = "#preview text.nf-metro-legend-text";
+  const edit = async (text) => {
+    await page.locator(".inline-text-edit").fill(text);
+    await page.keyboard.press("Enter");
+  };
+
+  // A label ending in a bracket keeps it, in the box and in the source.
+  await loadFreeMap(FREE_MAP.replace("n1[N1]", "n1[Align (STAR)]"));
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveValue("Align (STAR)");
+  await edit("Renamed");
+  expect(await getValue()).toContain("n1[Renamed]");
+
+  // A station declared inside an edge line has no line of its own to edit.
+  await loadFreeMap(
+    FREE_MAP.replace("    n1[N1]\n", "").replace(
+      "n1 -->|a,b| n2",
+      "n1[N1] -->|a,b| n2",
+    ),
+  );
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveCount(0);
+
+  // A line name that is only pipes is not written.
+  await loadFreeMap();
+  await dbl(legend);
+  await edit("|");
+  expect(await getValue()).toContain("%%metro line: a | A | #f00");
+
+  // Legend text names its line, so a display name two lines share still
+  // edits the entry that was double-clicked.
+  await loadFreeMap(FREE_MAP.replace("| B |", "| A |"));
+  await dbl(legend, 1);
+  await edit("Second");
+  expect(await getValue()).toContain("%%metro line: a | A | #f00");
+  expect(await getValue()).toContain("%%metro line: b | Second | #0af");
+
+  // The last declaration that carries a shape is the one that labels the
+  // station, so that is the line edited.
+  await loadFreeMap(
+    FREE_MAP.replace("    n1[N1]\n", "    n1[First]\n    n1[Second]\n"),
+  );
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveValue("Second");
+  await edit("Renamed");
+  expect(await getValue()).toContain("n1[First]");
+  expect(await getValue()).toContain("n1[Renamed]");
+
+  // Brackets typed at the edges of a label stay in it; a bare redeclaration
+  // after the labelled one is what labels the station, so it is edited.
+  await loadFreeMap(FREE_MAP.replace("n1[N1]", "n1(N1)"));
+  await dbl(station("n1"));
+  await edit("[x]");
+  expect(await getValue()).toContain("n1{[x]}");
+  await loadFreeMap(FREE_MAP.replace("    n1[N1]\n", "    n1[N1]\n    n1\n"));
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveValue("n1");
+  await edit("X");
+  expect(await getValue()).toContain("n1[X]");
+
+  // A commented-out edge declares nothing, and a line the parser drops is
+  // not offered for editing.
+  await loadFreeMap(
+    FREE_MAP.replace(
+      "  end\n  subgraph s2",
+      "  end\n%% n1[Old] --> n9\n  subgraph s2",
+    ),
+  );
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveValue("N1");
+  await page.keyboard.press("Escape");
+  await loadFreeMap(FREE_MAP.replace("n1[N1]", "n1[N1)"));
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveCount(0);
+
+  // A label may start with a bracket or hold a double dash, and an arrow
+  // typed into one is spelled as its symbol.
+  await loadFreeMap(FREE_MAP.replace("n1[N1]", "n1[(opt) QC -- trim]"));
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveValue(
+    "(opt) QC -- trim",
+  );
+  await edit("BAM --> CRAM");
+  expect(await getValue()).toContain("n1[BAM → CRAM]");
+  await page.evaluate(() => window.__nfMetro.setMode("select"));
 });
 
 test("each free-edit op moves the drawn geometry without touching the source", async () => {
@@ -2078,6 +2225,55 @@ test("dragging a section border in free edit resizes it at any zoom", async () =
   await page.evaluate(() => window.__nfMetro.resetEdits());
 });
 
+test("dragging the legend's edge wider flows its entries into one row", async () => {
+  await loadFreeMap(
+    FREE_MAP.replace("A | #f00", "Alignment of the reads | #f00")
+      .replace("B | #0af", "Base quality recalibration | #0af")
+      .replace(
+        "graph LR",
+        "%%metro marker_legend: circle, open | Optional step\n" +
+          "%%metro legend_layout: horizontal\ngraph LR",
+      ),
+  );
+  await page.locator('.mode-btn[data-mode="free-edit"]').click();
+  const textRows = () =>
+    page.evaluate(
+      () =>
+        new Set(
+          [...document.querySelectorAll('#preview [class*="legend-text"]')].map(
+            (t) => t.getAttribute("y"),
+          ),
+        ).size,
+    );
+  expect(await textRows()).toBeGreaterThan(1);
+  await page.locator('#nfm-overlay [data-h="legend"]').click();
+  const handle = page.locator(
+    '#nfm-overlay [data-h="legend-resize"][data-edge="e"]',
+  );
+  // Two more entries' width (about 520 map units) must fit in the pane.
+  const pane = await page.locator("#preview").boundingBox();
+  let hb = await handle.boundingBox();
+  while (hb.x + 600 * (await previewScale()).scale > pane.x + pane.width) {
+    await page.locator("#zoom-out").click();
+    hb = await handle.boundingBox();
+  }
+  const x = hb.x + hb.width / 2;
+  const y = hb.y + hb.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 600 * (await previewScale()).scale, y, {
+    steps: 10,
+  });
+  await page.mouse.up();
+  await expect.poll(textRows).toBe(1);
+  const [edit] = await edits();
+  expect(edit.op).toBe("legend_size");
+  expect(edit.after[1]).toBeNull();
+  await page.locator("#zoom-fit").click();
+  await page.locator('.mode-btn[data-mode="select"]').click();
+  await page.evaluate(() => window.__nfMetro.resetEdits());
+});
+
 test("a resized section edge meets another section's edge off its snap grid", async () => {
   await loadFreeMap(
     FREE_MAP.replace("graph LR", "%%metro grid: s2 | 0,1\ngraph LR"),
@@ -2393,7 +2589,6 @@ test("dialogs close with Escape and return focus to what opened them", async () 
     ["#btn-report", "#report-modal"],
     ["#btn-convert", "#convert-modal"],
     ["#btn-edit-help", "#help-modal"],
-    ["#btn-logo", "#logo-modal"],
     ["#btn-commands", "#command-modal"],
   ]) {
     await page.locator(opener).focus();
@@ -2411,6 +2606,55 @@ test("dialogs close with Escape and return focus to what opened them", async () 
   }
 });
 
+test("the logo dialog returns focus to the panel button that opened it", async () => {
+  await loadEditMap();
+  await page.locator("#btn-logo").click();
+  const opener = page.locator("#prop-logo-file");
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#logo-modal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#logo-modal")).toBeHidden();
+  await expect(opener).toBeFocused();
+  await page.evaluate(() => window.__nfMetro.setMode("select"));
+});
+
+test("the legend and logo panels write the legend and logo directives", async () => {
+  await page.evaluate((png) => {
+    window.__nfMetro.setMode("select");
+    window.__nfMetro.setValue(
+      `%%metro logo: data:image/png;base64,${png}\n%%metro line: a | A | #f00\n%%metro line: b | B | #0af\ngraph LR\n  n1[N1] -->|a,b| n2[N2]\n`,
+    );
+  }, TINY_PNG_BASE64);
+  await renderIdle();
+  const row = (label) =>
+    page.locator("#prop-body .prop-row", { hasText: label });
+
+  await page.locator("#btn-logo").click();
+  await expect(page.locator("#prop-kind")).toHaveText("legend");
+  await row("Logo side").locator("select").selectOption("top");
+  await expect.poll(getValue).toContain("%%metro legend_logo: top");
+  await row("Entries").locator("select").selectOption("horizontal");
+  await expect.poll(getValue).toContain("%%metro legend_layout: horizontal");
+  await row("Align").locator("select").selectOption("between");
+  await expect.poll(getValue).toContain("%%metro legend_align: between");
+
+  await page.getByLabel("Include logo").uncheck();
+  await expect.poll(getValue).toContain("%%metro logo_position: title");
+  await renderIdle();
+  await expect(row("Logo side")).toHaveCount(0);
+
+  await page.evaluate(() => window.__nfMetro.setMode("select"));
+  await page.locator("#btn-logo").click();
+  await expect(page.locator("#prop-kind")).toHaveText("logo");
+  await row("Place").locator("select").selectOption("br");
+  await expect.poll(getValue).toContain("%%metro logo_position: br");
+  await renderIdle();
+  await page.getByRole("button", { name: "Put back in the legend" }).click();
+  await expect.poll(getValue).not.toContain("logo_position");
+  await page.evaluate(() => window.__nfMetro.setMode("select"));
+});
+
 test("the welcome dialog closes with Escape and stays dismissed", async () => {
   await page.evaluate(() => {
     localStorage.removeItem("nf-metro-playground-welcome-v1");
@@ -2420,11 +2664,14 @@ test("the welcome dialog closes with Escape and stays dismissed", async () => {
   await expect(page.locator("#welcome-import")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator("#welcome-modal")).toBeHidden();
-  expect(
-    await page.evaluate(() =>
-      localStorage.getItem("nf-metro-playground-welcome-v1"),
-    ),
-  ).toBe("seen");
+  // A dialog's close event fires in a later task than it hides.
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        localStorage.getItem("nf-metro-playground-welcome-v1"),
+      ),
+    )
+    .toBe("seen");
 });
 
 test("the line picker works from the keyboard", async () => {

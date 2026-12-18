@@ -15,6 +15,8 @@ Group semantics mirror scripts/build_gallery.py, which owns them:
   guide_examples       -> id, source dir examples/
   nextflow_conversions -> entry["output"], source examples/<id>.mmd
   test_fixtures        -> id, source dir tests/fixtures/
+  fixture_roots        -> every other .mmd under them outside fixture_excludes,
+                          named by its repo path joined with "__"
 
 build_gallery.py silently skips an entry whose source is absent. This map emits it
 anyway, so render_pairs.sh reports it as UNRESOLVED: for a review gate a missing
@@ -46,6 +48,14 @@ def corpus_map(repo: Path) -> dict[str, Path]:
         out[entry["output"]] = Path("examples") / f"{entry['id']}.mmd"
     for stem in groups.get("test_fixtures", []) or []:
         out[stem] = Path("tests/fixtures") / f"{stem}.mmd"
+    claimed = set(out.values())
+    claimed.update(p.relative_to(repo) for p in (repo / "examples/guide").glob("*.mmd"))
+    excluded = [Path(d) for d in groups.get("fixture_excludes", []) or []]
+    for root in groups.get("fixture_roots", []) or []:
+        for path in sorted((repo / root).rglob("*.mmd")):
+            rel = path.relative_to(repo)
+            if rel not in claimed and not any(rel.is_relative_to(d) for d in excluded):
+                out["__".join(rel.with_suffix("").parts)] = rel
     return out
 
 
@@ -70,6 +80,11 @@ def self_test(repo: Path) -> int:
           any(k.startswith("pipeline_") for k in mapping))
     check("a nextflow conversion maps output name, not id",
           mapping.get("nf_variant_calling_tuned") == Path("examples/variant_calling.mmd"))
+    check("an unlisted fixture is named by its repo path",
+          mapping.get("examples__topologies__fan_in_merge")
+          == Path("examples/topologies/fan_in_merge.mmd"))
+    check("a gallery entry is not also an unlisted fixture",
+          "examples__rnaseq_sections" not in mapping)
     check("a pipelines entry follows its gallery source_dir",
           mapping.get("pipeline_seqinspector") == Path("examples/showcase/seqinspector.mmd"))
     missing = [f"{k} -> {v}" for k, v in mapping.items() if not (repo / v).exists()]

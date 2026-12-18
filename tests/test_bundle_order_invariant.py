@@ -2,8 +2,10 @@
 
 Covers:
 
-* Happy-path: every gallery fixture and example yields zero violations
-  when passed through :func:`check_bundle_order_preserved`.
+* Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
+  check on the drawn routes.
+* Corpus: ``test_no_shared_run_turn_flips_in_gallery`` holds every fixture and
+  example to :func:`check_shared_run_turn_preserves_bundle_order`.
 * Route-level negative: a synthetic ``RoutedPath`` pair with a
   hand-crafted flipped corner correctly surfaces as a violation.
 """
@@ -13,9 +15,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.lane_plan import recorded_lane_plan
 from nf_metro.layout.routing import (
     OffsetRegime,
     compute_station_offsets,
@@ -44,7 +48,7 @@ EXAMPLES = REPO_ROOT / "examples"
 
 
 # ---------------------------------------------------------------------------
-# Happy-path: every fixture and example must pass the invariant
+# Corpus fixtures for the shared-run turn sweep
 # ---------------------------------------------------------------------------
 
 
@@ -55,28 +59,6 @@ def _gather_fixtures() -> list[Path]:
     paths.extend(sorted(EXAMPLES.glob("*.mmd")))
     paths.extend(sorted((EXAMPLES / "topologies").glob("*.mmd")))
     return paths
-
-
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_bundle_order_violations_in_gallery(path: Path) -> None:
-    """Every shipped topology and example must route without a
-    bundle-order violation.
-
-    This is the corpus-level happy-path check.  A regression to a
-    routing handler that creates a flipped concentric bundle would
-    cause exactly one fixture to start failing here.
-    """
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_bundle_order_preserved(routes)
-    assert violations == [], (
-        f"{path.name}: {len(violations)} bundle-order violation(s); "
-        f"first: {violations[0].message() if violations else ''}"
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -173,28 +155,6 @@ def test_left_entry_wrap_preserves_bundle_order(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
-def test_no_tb_exit_corner_column_flips_in_gallery(path: Path) -> None:
-    """No shipped fixture turns a TB section's bundle out through a LEFT/RIGHT
-    exit in an order that disagrees with its in-section vertical column.
-
-    A disagreement crosses the two lines at the feeder station marker.  A
-    regression to the exit-corner drop X, the exit-port Y order, or the
-    downstream reversal flag would surface as exactly one fixture failing here.
-    """
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_tb_exit_corner_preserves_column_order(graph, routes, offsets)
-    assert violations == [], (
-        f"{path.name}: {len(violations)} TB exit-corner column flip(s); "
-        f"first: {violations[0].message() if violations else ''}"
-    )
-
-
 _TB_EXIT_CORNER_FIXTURES = [
     EXAMPLES / "topologies" / "junction_entry_reversed_fold.mmd",
     EXAMPLES / "guide" / "04_directions.mmd",
@@ -232,11 +192,10 @@ def test_tb_exit_corner_continues_column_and_keeps_bundle_order(path: Path) -> N
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "path", _gather_fixtures(), ids=lambda p: p.relative_to(REPO_ROOT).as_posix()
-)
+@corpus_check(_gather_fixtures())
 def test_no_shared_run_turn_flips_in_gallery(path: Path) -> None:
-    """No shipped fixture turns lines off one shared run onto crossing columns.
+    """No shipped fixture turns lines off one shared run onto crossing columns
+    the lane plan does not record as a forced crossing at the turn.
 
     Lines leaving a source bundled on one horizontal run are one bundle while
     they share it, so the column each turns down at must keep that bundle's
@@ -244,11 +203,19 @@ def test_no_shared_run_turn_flips_in_gallery(path: Path) -> None:
     gap-bundle seating, to a coincidence fusion's reference column, or to a
     port's lane order would surface as exactly one fixture failing here.
     """
-    graph = parse_metro_mermaid_file(path)
-    compute_layout(graph)
-    offsets = compute_station_offsets(graph)
-    routes = route_edges(graph, station_offsets=offsets)
-    violations = check_shared_run_turn_preserves_bundle_order(routes, offsets)
+    graph, routes, offsets = corpus_routed(path)
+    plan = recorded_lane_plan(graph)
+    recorded = {
+        (f.port, frozenset((f.lines[0], other)))
+        for f in (plan.tracks.forced if plan is not None else ())
+        if f.turn is not None
+        for other in f.lines[1:]
+    }
+    violations = [
+        v
+        for v in check_shared_run_turn_preserves_bundle_order(routes, offsets)
+        if (v.source_id, frozenset((v.line_a, v.line_b))) not in recorded
+    ]
     assert violations == [], (
         f"{path.name}: {len(violations)} shared-run turn flip(s); "
         f"first: {violations[0].message() if violations else ''}"

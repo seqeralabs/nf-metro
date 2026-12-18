@@ -1,11 +1,11 @@
-"""Intra-section routing: entry runway, shape dispatch, and in-section diagonals.
+"""Intra-section routing: entry runway, intra-section shapes, and in-section diagonals.
 
-``_route_intra_section`` is an ordered dispatch over the distinct shapes an
-edge inside (or leaving) a section can take -- a fold gutter, a perpendicular
-exit, two straight cases -- with the horizontal-diagonal-horizontal run as the
-fall-through.  ``_route_entry_runway`` is a sibling shape kept as its own
-ordered local handler in ``core.py`` because it claims an edge before the
-section's internal handlers run.
+``_INTRA_SECTION_SHAPES`` orders the distinct shapes an edge inside (or
+leaving) a section can take -- a fold gutter, a perpendicular exit, two straight
+cases -- and :func:`_route_diagonal`'s horizontal-diagonal-horizontal run is the
+fall-through.  ``core._LOCAL_EDGE_DISPATCH`` walks them after
+``_route_entry_runway``, which claims an edge before the section's internal
+shapes run.
 """
 
 from __future__ import annotations
@@ -39,11 +39,18 @@ from nf_metro.layout.pass_metrics import (
     min_straight_edge,
     station_radius_approx,
 )
+from nf_metro.layout.phases.off_track import _is_producer_fed_sink
 from nf_metro.layout.routing.bundle import (
     build_tapered_bundle,
 )
 from nf_metro.layout.routing.centrelines import (
     gather_member_edges,
+)
+from nf_metro.layout.routing.co_row import (
+    CoRowFeeder,
+    DiagonalWindow,
+    co_row_feeder,
+    run_and_lateral,
 )
 from nf_metro.layout.routing.common import (
     RoutedPath,
@@ -270,8 +277,9 @@ def _route_perp_exit(
 
     The line runs along the trunk to the exit X, then turns once and leaves
     vertically.  The corner sits past the trailing station so the line bends
-    after the marker rather than through it.  A single line is a plain 3-point
-    L; co-travelling lines fan the bend through the bundle builder.
+    after the marker rather than through it.  A lone line goes through the
+    bundle builder too: its riser seats on its planned lane, reflected at a
+    BOTTOM exit, which the port's centreline X is not.
     """
     tgt_port = ctx.graph.ports.get(tgt.id)
     src_section = ctx.graph.sections.get(src.section_id) if src.section_id else None
@@ -284,17 +292,6 @@ def _route_perp_exit(
         and src_section.direction in ("LR", "RL")
     ):
         return None
-    sibling_count = sum(
-        1 for e in ctx.graph.edges_from(edge.source) if e.target == edge.target
-    )
-    if sibling_count <= 1:
-        return RoutedPath(
-            edge=edge,
-            line_id=edge.line_id,
-            points=single_corner_centreline(
-                src_section.direction, (src.x, src.y), (tgt.x, tgt.y), flow_first=True
-            ),
-        )
     return _route_perp_exit_bundle(
         edge, src, tgt, tgt_port.side, ctx, src_section.direction
     )
@@ -433,22 +430,6 @@ _INTRA_SECTION_SHAPES = (
     _route_same_track_straight,
     _route_near_zero_gap_straight,
 )
-
-
-def _route_intra_section(
-    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
-) -> RoutedPath | None:
-    """Route an intra-section edge via the first shape that claims it.
-
-    Each shape in :data:`_INTRA_SECTION_SHAPES` returns a :class:`RoutedPath`
-    when it owns the edge or ``None`` to pass; :func:`_route_diagonal` is the
-    fall-through.
-    """
-    for shape in _INTRA_SECTION_SHAPES:
-        result = shape(edge, src, tgt, ctx)
-        if result is not None:
-            return result
-    return _route_diagonal(edge, src, tgt, ctx)
 
 
 def _is_side_branch_ascent(
@@ -635,10 +616,129 @@ def _loop_leg_is_fan_branch(graph: MetroGraph, helper_id: str, end: Station) -> 
     return abs(off_row) > COORD_TOLERANCE and seat.slots * off_row > 0
 
 
+def _loop_overhang(
+    graph: MetroGraph, helper_id: str, line_id: str, diagonal_run: float
+) -> float:
+    """How far a bypass loop's flat runs past its outermost helpers, each side.
+
+    A V-side flat of a curve radius plus half a station flat, so the helpers
+    sit centred on the loop's flat.  Where the loop rides its end's row through
+    the marker of a station serving *line_id* before reaching that end, the
+    leg's diagonal must turn a station flat short of that marker, which caps
+    the overhang on that side; the loop takes the smaller cap on both sides so
+    its flat stays centred over the stations it skips.
+    """
+    flat_half = active_curve_radius() + min_station_flat_length() / 2
+
+    def chain_end(step_from_target: bool) -> tuple[Station, Station | None]:
+        vid = helper_id
+        while True:
+            nxt = None
+            for e in graph.edges_from(vid) if step_from_target else graph.edges_to(vid):
+                far = e.target if step_from_target else e.source
+                if e.line_id == line_id:
+                    nxt = far
+                    break
+            if nxt is None:
+                return graph.stations[vid], None
+            far_st = graph.stations[nxt]
+            if not (far_st.is_hidden and is_bypass_v(nxt)):
+                return graph.stations[vid], far_st
+            vid = nxt
+
+    overhang = flat_half
+    for forward in (False, True):
+        helper, end = chain_end(forward)
+        if end is None or end.section_id is None or end.section_id != helper.section_id:
+            continue
+        sign = 1.0 if end.x > helper.x else -1.0
+        threaded = [
+            st.x
+            for sid in graph.sections[end.section_id].station_ids
+            if not (st := graph.stations[sid]).is_port
+            and not st.is_hidden
+            and abs(st.y - end.y) < COORD_TOLERANCE_FINE
+            and line_id in graph.station_lines(sid)
+            and 0 < sign * (st.x - helper.x)
+            and sign * (end.x - st.x) > COORD_TOLERANCE
+        ]
+        if threaded:
+            nearest = min(threaded, key=lambda x: abs(x - helper.x))
+            room = abs(nearest - helper.x) - flat_half - diagonal_run
+            overhang = min(overhang, room)
+    return max(overhang, min_straight_edge())
+
+
 def _route_diagonal(
     edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
 ) -> RoutedPath:
-    """Route with horizontal runs and a 45-degree diagonal transition."""
+    """Route with horizontal runs and a 45-degree diagonal transition.
+
+    Once the Stage 6.12 window plan has run, the diagonal takes the window it
+    sealed, and a diagonal it did not seal is an error.
+    """
+    key = (edge.source, edge.target, edge.line_id)
+    group = ctx.co_row_diagonal_groups.get(key)
+    windows = ctx.graph._diagonal_windows
+    if windows is not None:
+        sealed = windows.get(key)
+        if sealed is None:
+            raise RuntimeError(
+                f"diagonal {key} has no window from the Stage 6.12 window plan"
+            )
+        diag_start_x, diag_end_x = src.x + sealed[0], src.x + sealed[1]
+    elif group is not None:
+        diag_start_x, diag_end_x = group.window_for(key)
+    else:
+        window = _diagonal_window(edge, src, tgt, ctx)
+        diag_start_x, diag_end_x = window.start, window.end
+
+    return RoutedPath(
+        edge=edge,
+        line_id=edge.line_id,
+        points=diagonal_centreline(
+            _diagonal_direction(src, ctx),
+            (src.x, src.y),
+            (tgt.x, tgt.y),
+            diag_start_x,
+            diag_end_x,
+        ),
+    )
+
+
+def _diagonal_direction(src: Station, ctx: _RoutingCtx) -> str:
+    section = ctx.graph.sections.get(src.section_id or "")
+    return section.direction if section else "LR"
+
+
+def intra_co_row_feeder(
+    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
+) -> CoRowFeeder:
+    """*edge* as a co-row feeder of :func:`_route_diagonal`.
+
+    The route's offsets are deferred lateral shifts, so each lane is drawn at
+    its station's lateral plus that station's offset for the line.
+    """
+    direction = _diagonal_direction(src, ctx)
+    offsets = ctx.station_offsets or {}
+    src_lane = run_and_lateral(src, direction)[1]
+    tgt_lane = run_and_lateral(tgt, direction)[1]
+    return co_row_feeder(
+        edge,
+        src,
+        direction,
+        _diagonal_window(edge, src, tgt, ctx),
+        (
+            src_lane + offsets.get((edge.source, edge.line_id), 0.0),
+            tgt_lane + offsets.get((edge.target, edge.line_id), 0.0),
+        ),
+    )
+
+
+def _diagonal_window(
+    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
+) -> DiagonalWindow:
+    """The run-axis diagonal *edge* takes on its own, with its endpoint straights."""
     sx, sy = src.x, src.y
     tx, ty = tgt.x, tgt.y
     dx = tx - sx
@@ -674,10 +774,14 @@ def _route_diagonal(
     # stations (a symmetric fork's dead-end output, half-grid on the outer side),
     # the producer's label sits on the opposite (trunk) side instead, so the drop
     # runs clear without the clearance -- forcing it would collapse the diagonal
-    # into a banned right angle.
-    co_fanned = (
-        edge.source in ctx.graph.half_grid_station_ids
-        and edge.target in ctx.graph.half_grid_station_ids
+    # into a banned right angle.  An off-track output the half-grid producer
+    # feeds is that fanned branch's dead-end output too.
+    half_grid = ctx.graph.half_grid_station_ids
+    co_fanned = edge.source in half_grid and (
+        edge.target in half_grid
+        or (
+            tgt.off_track and _is_producer_fed_sink(ctx.graph, edge.target, edge.source)
+        )
     )
     drop_label_clearance = 0.0
     if (
@@ -708,7 +812,6 @@ def _route_diagonal(
     # Bypass-V edges: bias the diagonal toward V on both halves with
     # equal V-side flat reservations so V sits at the centre of the
     # straight segment of the bypass loop.
-    v_flat_half = active_curve_radius() + min_station_flat_length() / 2
     diagonal_run = ctx.diagonal_run
 
     # A request loop's leg whose far end stands off the loop's lane-anchor row
@@ -727,13 +830,13 @@ def _route_diagonal(
     if tgt_is_bypass_v:
         is_fork_flag = False
         is_join_flag = True
-        tgt_min = v_flat_half
+        tgt_min = _loop_overhang(ctx.graph, edge.target, edge.line_id, diagonal_run)
         if src_min + tgt_min + diagonal_run > abs(dx):
             tgt_min = min_straight_edge()
     elif src_is_bypass_v:
         is_fork_flag = True
         is_join_flag = False
-        src_min = v_flat_half
+        src_min = _loop_overhang(ctx.graph, edge.source, edge.line_id, diagonal_run)
         if src_min + tgt_min + diagonal_run > abs(dx):
             src_min = min_straight_edge()
 
@@ -787,12 +890,4 @@ def _route_diagonal(
         is_fork_flag,
         is_join_flag,
     )
-
-    direction = section.direction if section else "LR"
-    return RoutedPath(
-        edge=edge,
-        line_id=edge.line_id,
-        points=diagonal_centreline(
-            direction, (sx, sy), (tx, ty), diag_start_x, diag_end_x
-        ),
-    )
+    return DiagonalWindow(diag_start_x, diag_end_x, src_min, tgt_min)

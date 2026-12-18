@@ -527,3 +527,59 @@ def test_samerow_far_left_entry_avoids_canvas_bottom_dive():
             )
         checked += 1
     assert checked, "no same-row far-LEFT-entry feed exercised"
+
+
+_ROUTING_WITNESSES = Path(__file__).parent / "data" / "lane_plan_witnesses"
+
+
+def test_hand_off_stays_outside_the_exit_section():
+    """sec0's LEFT exit feeds sec3's entry to its right, so its runway end lies
+    inside sec0; the route crosses sec0 only along sec0's own l1 track, and the
+    map renders."""
+    from nf_metro.api import prepare_graph
+    from nf_metro.render.svg import build_render_plan, emit_render_plan
+    from nf_metro.themes import resolve_theme
+
+    path = _ROUTING_WITNESSES / "orphaned_half_pitch_station.mmd"
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    emit_render_plan(build_render_plan(graph, resolve_theme(graph)))
+
+    sec0 = graph.sections["sec0"]
+    track_ys = {
+        round(graph.stations[sid].y, 1)
+        for sid in sec0.station_ids
+        if not graph.stations[sid].is_port and "l1" in graph.station_lines(sid)
+    }
+    (route,) = [
+        r
+        for r in route_edges(graph)
+        if (r.edge.source, r.edge.target, r.line_id)
+        == ("sec0__exit_left", "sec3__entry_left", "l1")
+    ]
+    assert track_ys
+    for x, y in route.points[1:]:
+        inside = (
+            sec0.bbox_x < x < sec0.bbox_x + sec0.bbox_w
+            and sec0.bbox_y < y < sec0.bbox_y + sec0.bbox_h
+        )
+        assert not inside or round(y, 1) in track_ys, (x, y, track_ys)
+
+
+def test_co_fanned_off_track_output_takes_no_label_clearance():
+    """cov_out is an off-track output of the half-grid producer s_gc; its feed
+    leaves s_gc on the base straight, not the producer-label clearance the
+    on-track run to the exit takes."""
+    from nf_metro.api import prepare_graph
+
+    path = Path(__file__).parent.parent / "examples" / "topologies"
+    path = path / "out_of_section_retag_fan.mmd"
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    assert graph.stations["cov_out"].off_track
+    runs = {
+        r.edge.target: r.points[1][0] - r.points[0][0]
+        for r in route_edges(graph)
+        if r.edge.source == "s_gc"
+    }
+
+    assert runs["cov_out"] < runs["secA__exit_right"]
+    assert runs["cov_out"] == pytest.approx(10.0)
