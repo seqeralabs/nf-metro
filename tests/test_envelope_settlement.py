@@ -515,9 +515,9 @@ def test_a_group_caption_band_does_not_eat_a_settled_row_corridor() -> None:
     assert middle.bbox_y - (source.bbox_y + source.bbox_h) >= reservation.minimum_width
 
 
-def test_a_group_band_render_is_gated_by_the_geometry_it_draws() -> None:
-    """Strict renders certify the boxes the group bands grew, not the boxes
-    layout left, so a band that starves a corridor cannot pass unmeasured."""
+def test_a_group_band_is_drawn_in_the_box_layout_reserved() -> None:
+    """Layout sizes ``source`` for its caption bands, so the strict render
+    draws the box layout left and no corridor is starved by it."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         graph = prepare_graph(
@@ -529,7 +529,7 @@ def test_a_group_band_render_is_gated_by_the_geometry_it_draws() -> None:
         plan = build_observed_render_plan(graph, theme).route_plan
 
     assert drawn.sections["source"].bbox_h == pytest.approx(
-        graph.sections["source"].bbox_h + 14.35, abs=0.01
+        graph.sections["source"].bbox_h, abs=0.01
     )
     assert _capacity_deficits(plan) == {}
 

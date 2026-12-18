@@ -28,7 +28,11 @@ from nf_metro.layout.geometry import (
     sections_share_a_column,
     shift_section,
 )
-from nf_metro.layout.labels import label_text_width, rail_label_reaches
+from nf_metro.layout.labels import (
+    below_group_band_edge,
+    label_text_width,
+    rail_label_reaches,
+)
 from nf_metro.layout.pass_metrics import (
     active_curve_radius,
     active_metrics,
@@ -617,17 +621,33 @@ def recorded_label_edge(
 ) -> float | None:
     """The top (or bottom) edge *section*'s labels need, with their box margin,
     from the Stage 6.12 record (``graph.label_extents``); ``None`` before the
-    record or for a section with no label."""
+    record or for a section with no label.
+
+    The bottom edge also holds the section's below group bands
+    (:func:`below_group_band_edge`), measured against the recorded labels.  A
+    rail panel's bands are its lay's, so it takes none here.
+    """
     edges = [
         graph.stations[sid].y + (extent[1] if top else extent[3])
         for sid in section.station_ids
         if (extent := graph.label_extents.get(sid)) is not None
     ]
-    if not edges:
-        return None
     if top:
-        return min(edges) - LABEL_BBOX_MARGIN
-    return max(edges) + LABEL_BBOX_MARGIN
+        return min(edges) - LABEL_BBOX_MARGIN if edges else None
+    edges = [edge + LABEL_BBOX_MARGIN for edge in edges]
+    if graph.groups and graph.label_extents and section.id not in graph._rail_lay:
+        from nf_metro.layout.routing import compute_station_offsets
+
+        spans = {
+            sid: (graph.stations[sid].y + extent[1], graph.stations[sid].y + extent[3])
+            for sid, extent in graph.label_extents.items()
+        }
+        band = below_group_band_edge(
+            graph, section, spans, compute_station_offsets(graph)
+        )
+        if band is not None:
+            edges.append(band)
+    return max(edges) if edges else None
 
 
 def _predict_section_content_bottom(

@@ -581,7 +581,8 @@ in pipeline order.
   station spans (`rail_marker_span`), at the widest advance it can draw at
   (`rail_label_drawn_width`); the columns open head room for the label
   reaching furthest back before any takes its x, and the box grows right and
-  down to the labels with `LABEL_BBOX_MARGIN`. The grid stage (`auto_layout`)
+  down to the labels with `LABEL_BBOX_MARGIN`, and down to its below group
+  bands (`below_group_band_edge`). The grid stage (`auto_layout`)
   locks every rail section's direction to LR before inference
   (`RAIL_SECTION_DIRECTION`); the lay refuses any other direction.
 - **Precondition**: Parser has populated `graph.sections`, `graph.stations`,
@@ -2640,8 +2641,13 @@ for its side labels, Stage 6.12 records every label's box relative to its
 station and grows a box to it, carrying each port on a moved edge with that
 edge (`carry_ports_with_section_edges`, `phases/ports.py`), and Stages 6.13 and
 6.15a count the recorded labels as content. A rail panel is sized for its
-tilted labels by its lay. The render's label pass therefore draws into that
-room and moves no box edge and no port, so no route is re-observed for a label.
+tilted labels by its lay. A below group caption band takes its room the same
+way: `below_group_band_edge` (`labels.py`) measures it off the recorded labels
+and the markers as part of a box's recorded bottom edge (`recorded_label_edge`),
+and off the tilted label boxes in a rail panel's lay; `group_band_levels` is the
+one band rule the render draws by. The render's label pass therefore draws into
+that room and moves no box edge and no port, so no route is re-observed for a
+label, and the render grows no box for a group band.
 
 ### A caption's reserved band is the one on the side it took
 

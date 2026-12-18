@@ -972,7 +972,10 @@ def _trunk_symmetric_fan_ids(graph: MetroGraph, section: Section) -> set[str]:
 
 
 def _station_bundle_offset_span(
-    graph: MetroGraph, sid: str, offsets: Mapping[tuple[str, str], float]
+    graph: MetroGraph,
+    sid: str,
+    offsets: Mapping[tuple[str, str], float],
+    stations: Mapping[str, Station] | None = None,
 ) -> tuple[float, float]:
     """Min/max per-line Y offset ``sid``'s drawn bundle pill spans around
     its anchor lane, ``(0.0, 0.0)`` for a station with no lines.
@@ -987,9 +990,10 @@ def _station_bundle_offset_span(
     Shared by :func:`_station_marker_bbox` and the section-bbox padding
     targets in :mod:`...bbox`, so the room a padding constant reserves
     matches what the marker pill actually spans.  A rail station's pill spans
-    its rails (:func:`rail_marker_span`).
+    its rails (:func:`rail_marker_span`), read from *stations* (the graph's
+    by default).
     """
-    station = graph.stations.get(sid)
+    station = (graph.stations if stations is None else stations).get(sid)
     if station is not None and graph.station_is_rail(sid):
         rails = rail_marker_span(station)
         if rails is not None:

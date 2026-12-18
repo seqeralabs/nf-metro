@@ -20,7 +20,7 @@ __all__ = [
 ]
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
@@ -73,7 +73,7 @@ from nf_metro.text_metrics import (
 
 if TYPE_CHECKING:
     from nf_metro.layout.routing.common import RoutedPath
-    from nf_metro.parser.model import Section, Station
+    from nf_metro.parser.model import Section, Station, StationGroup
 
 
 def label_text_width(label: str, role: TextRole = TextRole.STATION_LABEL) -> float:
@@ -2103,6 +2103,122 @@ def rail_tilted_label_boxes(
         hug_rail_panel(placement, markers, exact=not source.off_track)
         boxes.append((sid, _label_bbox(placement)))
     return boxes
+
+
+class GroupBandLevel(NamedTuple):
+    """Where a station group's caption band sits across the flow.
+
+    ``rule_y`` is the bracket rule, ``text_y`` the caption's anchor and
+    ``far_y`` the caption's outer edge: the largest y for a below band, the
+    smallest for an above band.
+    """
+
+    rule_y: float
+    text_y: float
+    far_y: float
+
+
+def group_band_levels(
+    graph: MetroGraph,
+    marker_y: Callable[[Station], tuple[float, float]],
+    label_spans: Mapping[str, tuple[float, float]],
+    caption_font: float,
+    stations: Mapping[str, Station] | None = None,
+) -> list[tuple[StationGroup, list[Station], GroupBandLevel]]:
+    """Each station group with a drawn member, its members, and its band level.
+
+    A below band hangs under the deepest member marker or label, an above band
+    over the highest, and every band of one section and side reads off the
+    most extreme of them: the label clearance past a label, the wider marker
+    gap past a bare marker.  *marker_y* and *label_spans* give a member's
+    marker and label ``(top, bottom)`` y.  Members are read from *stations*
+    (the graph's by default); a band belongs to its first member's section.
+    """
+    from nf_metro.render.constants import (
+        GROUP_LABEL_GAP,
+        GROUP_LABEL_LABEL_CLEARANCE,
+        GROUP_LABEL_UNDERLINE_GAP,
+    )
+
+    source = graph.stations if stations is None else stations
+    raw = []
+    for group in graph.groups:
+        members = [
+            source[sid]
+            for sid in group.station_ids
+            if sid in source and not source[sid].is_port and not source[sid].is_hidden
+        ]
+        if not members:
+            continue
+        # Signed so that "further out" is larger on either side.
+        sign, edge = (-1.0, 0) if group.position == "above" else (1.0, 1)
+        marker = max(sign * marker_y(s)[edge] for s in members)
+        labels = [
+            sign * label_spans[s.id][edge] for s in members if s.id in label_spans
+        ]
+        ref = max([marker, *labels])
+        is_label = bool(labels) and max(labels) >= marker
+        raw.append((group, members, (members[0].section_id, sign), ref, is_label))
+    common: dict[tuple[str | None, float], tuple[float, bool]] = {}
+    for _group, _members, key, ref, is_label in raw:
+        if key not in common or ref > common[key][0]:
+            common[key] = (ref, is_label)
+    levels = []
+    for group, members, key, _ref, _is_label in raw:
+        ref, is_label = common[key]
+        sign = key[1]
+        rule = ref + (GROUP_LABEL_LABEL_CLEARANCE if is_label else GROUP_LABEL_GAP)
+        text = rule + GROUP_LABEL_UNDERLINE_GAP
+        levels.append(
+            (
+                group,
+                members,
+                GroupBandLevel(sign * rule, sign * text, sign * (text + caption_font)),
+            )
+        )
+    return levels
+
+
+def below_group_band_edge(
+    graph: MetroGraph,
+    section: Section,
+    label_spans: Mapping[str, tuple[float, float]],
+    offsets: Mapping[tuple[str, str], float],
+    stations: Mapping[str, Station] | None = None,
+) -> float | None:
+    """The bottom edge *section*'s below group bands need, with their padding,
+    or ``None`` for a section that owns no below band.
+
+    Read at layout metrics: a marker spans its drawn bundle
+    (:func:`_station_bundle_offset_span`), a rail station's its rails.
+    """
+    from nf_metro.render.constants import (
+        GROUP_LABEL_BAND_PADDING,
+        GROUP_LABEL_FONT_SCALE,
+    )
+    from nf_metro.render.svg import _pill_box
+
+    radius = station_radius_approx()
+
+    def marker_y(station: Station) -> tuple[float, float]:
+        low, high = _station_bundle_offset_span(graph, station.id, offsets, stations)
+        own = graph.sections.get(station.section_id or "")
+        vertical = own is not None and lanes_run_along_x(own.direction)
+        _x, y, _w, h = _pill_box(station, radius, low, high, vertical)
+        return y, y + h
+
+    edges = [
+        level.far_y
+        for group, members, level in group_band_levels(
+            graph,
+            marker_y,
+            label_spans,
+            label_font_size_approx() * GROUP_LABEL_FONT_SCALE,
+            stations,
+        )
+        if group.position != "above" and members[0].section_id == section.id
+    ]
+    return max(edges) + GROUP_LABEL_BAND_PADDING if edges else None
 
 
 def rail_label_reaches(graph: MetroGraph, section: Section) -> dict[str, float]:

@@ -57,6 +57,7 @@ from nf_metro.layout.labels import (
     LabelPlacement,
     _label_bbox,
     _label_ink_quad,
+    group_band_levels,
     place_labels,
 )
 from nf_metro.layout.pass_metrics import (
@@ -66,6 +67,7 @@ from nf_metro.layout.pass_metrics import (
 from nf_metro.layout.phase_state import call_guard
 from nf_metro.layout.phases._common import (
     _restoring_layout_geometry,
+    _station_bundle_offset_span,
     rail_marker_span,
 )
 from nf_metro.layout.phases.bbox import measure_row_gap_clearance
@@ -193,10 +195,7 @@ from nf_metro.render.constants import (
     FILES_ICON_OFFSET_RATIO,
     GROUP_LABEL_BAND_PADDING,
     GROUP_LABEL_FONT_SCALE,
-    GROUP_LABEL_GAP,
-    GROUP_LABEL_LABEL_CLEARANCE,
     GROUP_LABEL_TICK_LENGTH,
-    GROUP_LABEL_UNDERLINE_GAP,
     GROUP_LABEL_UNDERLINE_WIDTH,
     ICON_BANNER_TEXT_COLOR_MUTED,
     ICON_BBOX_MARGIN,
@@ -2214,12 +2213,10 @@ def _settle_render_geometry(
     settled pass, the only one describing geometry a viewer sees.  The label
     pass draws labels into the room layout reserved and moves no box edge.
 
-    A ``group`` caption band below a section grows that section's bottom edge,
-    and that edge is the blocker bounding the row corridor beneath it, so the
-    growth happens here rather than at draw time: settlement then widens the
-    boundary to keep the corridor it certified.  A separate draw-time assertion
-    (``_assert_group_band_room_drawn``) covers the box this reservation grows: it
-    rejects a band drawn past the room reserved for it.
+    A ``group`` caption band below a section takes its room in the section's
+    box at layout (:func:`~nf_metro.layout.labels.below_group_band_edge`); a
+    draw-time assertion (``_assert_group_band_room_drawn``) rejects a band
+    drawn past that room.
 
     Junction coordinates are a function of the ports they join, and layout
     leaves every junction on that derivation;
@@ -2333,15 +2330,11 @@ def _settle_render_geometry(
     ) -> tuple[list[LabelPlacement], RoutePlan]:
         """Label and publish *routes*, once they hold *decided_plan*'s decisions.
 
-        The published plan is *ledger* adopted onto the labelled geometry, so it
-        is built only after the label pass has grown the boxes it reads;
+        The published plan is *ledger* adopted onto the labelled geometry;
         *sized_for* is the ledger the settlement behind *routes* allocated
-        against, which the re-route delta is measured from.  The group bands
-        are reserved again after labelling, because *routes* can come from an
-        observation that replayed inputs from before the first reservation.
+        against, which the re-route delta is measured from.
         """
         labels = _place(station_offsets, routes)
-        _reserve_group_band_space(graph, theme, station_offsets, labels)
         _assert_curves(station_offsets, routes, realised_plan)
         _assert_settlement_decisions_frozen(
             decided_routes, decided_plan, routes, realised_plan
@@ -2366,7 +2359,6 @@ def _settle_render_geometry(
     _assert_curves(station_offsets, routes, route_plan)
 
     labels = _place(station_offsets, routes)
-    _reserve_group_band_space(graph, theme, station_offsets, labels)
 
     frozen_routes = routes
     frozen_plan = route_plan
@@ -2827,8 +2819,7 @@ def _build_render_plan_scaled(
 
     header_polylines = route_polylines
 
-    # Drawn against the settled coordinates; the box room a below band needs was
-    # reserved before settlement, which measured the grown edge.
+    # Drawn against the settled coordinates, in the box room layout reserved.
     group_bands = _resolve_group_bands(graph, theme, station_offsets, labels)
     _assert_group_band_room_drawn(graph, group_bands)
 
@@ -6217,7 +6208,8 @@ def _station_marker_extent(
     """Return ``(x_left, x_right, y_top, y_bottom)`` of a station's marker.
 
     Mirrors the pill geometry in ``_render_stations`` so group captions can
-    clear the actual rendered marker, including the per-line offset spread.
+    clear the actual rendered marker, including the per-line offset spread
+    (a rail station's pill spans its rails).
     """
     r = theme.station_radius
     is_vertical_flow = False
@@ -6226,12 +6218,7 @@ def _station_marker_extent(
         if sec and lanes_run_along_x(sec.direction):
             is_vertical_flow = True
 
-    line_offsets = [
-        station_offsets.get((station.id, lid), 0.0)
-        for lid in graph.station_lines(station.id)
-    ]
-    min_off = min(line_offsets) if line_offsets else 0.0
-    max_off = max(line_offsets) if line_offsets else 0.0
+    min_off, max_off = _station_bundle_offset_span(graph, station.id, station_offsets)
 
     x, y, w, h = _pill_box(station, r, min_off, max_off, is_vertical_flow)
     return (x, x + w, y, y + h)
@@ -6259,19 +6246,6 @@ class _GroupBand(NamedTuple):
     section_id: str | None
 
 
-class _RawGroup(NamedTuple):
-    """A group's resolved horizontal span and outer reference Y, before the
-    bracket gap and common-rule alignment are applied."""
-
-    label: str
-    x_left: float
-    x_right: float
-    section_id: str | None
-    position: str
-    ref: float
-    ref_is_label: bool
-
-
 def _group_bands(
     graph: MetroGraph,
     theme: Theme,
@@ -6282,127 +6256,41 @@ def _group_bands(
 
     For a ``below`` band the bracket rule hugs the bottom of the spanned
     run, its end-ticks point up towards the stations, and the caption sits
-    beneath the rule; an ``above`` band mirrors this. Groups whose members
-    are all missing/hidden are skipped.
-
-    ``label_extents`` maps a station id to its rendered label's ``(top, bottom)``
-    Y.  When given, a below band is dropped beneath the deepest member label
-    (and an above band lifted above the highest), so diagonal station labels
-    that hang past the markers do not collide with the band.
+    beneath the rule; an ``above`` band mirrors this.  The level is
+    :func:`~nf_metro.layout.labels.group_band_levels`'s, read against the
+    drawn markers and ``label_extents`` (a station id to its rendered label's
+    ``(top, bottom)`` y), the rule layout reserves the box room by.  Groups
+    whose members are all missing/hidden are skipped.
     """
-    caption_font = theme.label_font_size * GROUP_LABEL_FONT_SCALE
 
-    # First pass: resolve each group's horizontal span and the natural outer
-    # reference (deepest member label/marker for a below band, highest for an
-    # above band) before the bracket gap is applied.
-    raw: list[_RawGroup] = []
-    for group in graph.groups:
-        members = [
-            graph.stations[sid]
-            for sid in group.station_ids
-            if sid in graph.stations
-            and not graph.stations[sid].is_port
-            and not graph.stations[sid].is_hidden
-        ]
-        if not members:
-            continue
+    def marker_y(station: Station) -> tuple[float, float]:
+        _x0, _x1, top, bottom = _station_marker_extent(
+            station, graph, theme, station_offsets
+        )
+        return top, bottom
+
+    out: list[_GroupBand] = []
+    for group, members, level in group_band_levels(
+        graph,
+        marker_y,
+        label_extents or {},
+        theme.label_font_size * GROUP_LABEL_FONT_SCALE,
+    ):
         extents = [
             _station_marker_extent(s, graph, theme, station_offsets) for s in members
         ]
-
-        x_left = min(e[0] for e in extents)
-        x_right = max(e[1] for e in extents)
-        section_id = members[0].section_id
-
-        # Member label extremes, so the band clears the (possibly diagonal)
-        # station labels rather than just the markers.
-        member_label_tops = [
-            label_extents[s.id][0]
-            for s in members
-            if label_extents and s.id in label_extents
-        ]
-        member_label_bottoms = [
-            label_extents[s.id][1]
-            for s in members
-            if label_extents and s.id in label_extents
-        ]
-
-        if group.position == "above":
-            marker_top = min(e[2] for e in extents)
-            label_ref = min(member_label_tops) if member_label_tops else None
-            ref = min([marker_top, *member_label_tops])
-            ref_is_label = label_ref is not None and label_ref <= marker_top
-        else:
-            marker_bottom = max(e[3] for e in extents)
-            label_ref = max(member_label_bottoms) if member_label_bottoms else None
-            ref = max([marker_bottom, *member_label_bottoms])
-            ref_is_label = label_ref is not None and label_ref >= marker_bottom
-        raw.append(
-            _RawGroup(
-                label=group.label,
-                x_left=x_left,
-                x_right=x_right,
-                section_id=section_id,
-                position=group.position,
-                ref=ref,
-                ref_is_label=ref_is_label,
-            )
-        )
-
-    # Align all bands sharing a (section, side) to a common rule line, so a
-    # row of group captions reads off one level rather than stepping with each
-    # group's own member-label depth.  Below bands align to the deepest ref,
-    # above bands to the highest.  Track whether that common extreme is a
-    # station label (vs a bare marker): a label already carries its full
-    # footprint, so the band hugs it with a small clearance instead of the
-    # wider marker-row gap, which over-shoots for diagonal labels.
-    common_ref: dict[tuple[str | None, str], float] = {}
-    common_is_label: dict[tuple[str | None, str], bool] = {}
-    for rec in raw:
-        key = (rec.section_id, rec.position)
-        ref = rec.ref
-        more_extreme = (
-            key not in common_ref
-            or (rec.position == "above" and ref < common_ref[key])
-            or (rec.position != "above" and ref > common_ref[key])
-        )
-        if rec.position == "above":
-            common_ref[key] = min(common_ref.get(key, ref), ref)
-        else:
-            common_ref[key] = max(common_ref.get(key, ref), ref)
-        if more_extreme:
-            common_is_label[key] = rec.ref_is_label
-
-    out: list[_GroupBand] = []
-    for rec in raw:
-        key = (rec.section_id, rec.position)
-        ref = common_ref[key]
-        gap = (
-            GROUP_LABEL_LABEL_CLEARANCE if common_is_label.get(key) else GROUP_LABEL_GAP
-        )
-        if rec.position == "above":
-            rule_y = ref - gap
-            tick_dy = GROUP_LABEL_TICK_LENGTH  # ticks point down to stations
-            text_y = rule_y - GROUP_LABEL_UNDERLINE_GAP
-            baseline = "auto"
-            band_far_y = text_y - caption_font
-        else:
-            rule_y = ref + gap
-            tick_dy = -GROUP_LABEL_TICK_LENGTH  # ticks point up to stations
-            text_y = rule_y + GROUP_LABEL_UNDERLINE_GAP
-            baseline = "hanging"
-            band_far_y = text_y + caption_font
+        above = group.position == "above"
         out.append(
             _GroupBand(
-                rec.label,
-                rec.x_left,
-                rec.x_right,
-                rule_y,
-                tick_dy,
-                text_y,
-                baseline,
-                band_far_y,
-                rec.section_id,
+                group.label,
+                min(e[0] for e in extents),
+                max(e[1] for e in extents),
+                level.rule_y,
+                GROUP_LABEL_TICK_LENGTH if above else -GROUP_LABEL_TICK_LENGTH,
+                level.text_y,
+                "auto" if above else "hanging",
+                level.far_y,
+                members[0].section_id,
             )
         )
     return out
@@ -6444,59 +6332,9 @@ def _resolve_group_bands(
     return _group_bands(graph, theme, station_offsets, label_extents)
 
 
-def _reserve_group_band_space(
-    graph: MetroGraph,
-    theme: Theme,
-    station_offsets: dict[tuple[str, str], float],
-    labels: list[LabelPlacement],
-) -> None:
-    """Grow section boxes for their ``below`` group bands.
-
-    Settlement translates whole rows rigidly, so a band holds its offset inside
-    its own box and one reservation covers the drawn geometry.  It only grows a
-    box, so repeating it on geometry that already holds its bands is a no-op.
-    """
-    bands = _resolve_group_bands(graph, theme, station_offsets, labels)
-    if bands:
-        _reserve_section_space_for_groups(graph, bands)
-
-
-def _reserve_section_space_for_groups(
-    graph: MetroGraph,
-    bands: list[_GroupBand],
-) -> None:
-    """Grow section bboxes so each ``below`` group band sits inside its box.
-
-    Annotative bands are placed at render time from station coordinates, so
-    the layout engine has no chance to reserve room for them.  Without this
-    the caption and bracket overlap (or fall outside) the section's bottom
-    edge.
-    """
-    needed_bottom: dict[str, float] = {}
-    for band in bands:
-        if band.section_id is None or band.tick_dy >= 0:
-            continue  # above bands grow upward; handled via canvas bounds
-        needed_bottom[band.section_id] = max(
-            needed_bottom.get(band.section_id, band.band_far_y),
-            band.band_far_y,
-        )
-    for sid, far_y in needed_bottom.items():
-        sec = graph.sections.get(sid)
-        if sec is None or sec.is_implicit:
-            continue
-        target_bottom = far_y + GROUP_LABEL_BAND_PADDING
-        if target_bottom > sec.bbox_y + sec.bbox_h:
-            sec.bbox_h = target_bottom - sec.bbox_y
-
-
 def _assert_group_band_room_drawn(graph: MetroGraph, bands: list[_GroupBand]) -> None:
-    """Reject a ``below`` band drawn past the room ``_reserve_group_band_space``
-    grew for it.
-
-    The reservation is sized from the label placement in effect when it ran;
-    a section relabelled afterwards without re-reserving can grow a band this
-    box was never widened for.
-    """
+    """Reject a ``below`` band drawn past the room layout reserved for it
+    (:func:`~nf_metro.layout.labels.below_group_band_edge`)."""
     for band in bands:
         if band.section_id is None or band.tick_dy >= 0:
             continue

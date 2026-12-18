@@ -29,6 +29,8 @@ dedicated rail-mode router (see ``routing/rail.py``) can draw straight rails.
 
 from __future__ import annotations
 
+import math
+
 __all__ = [
     "RailLay",
     "compute_rail_layout",
@@ -783,19 +785,25 @@ def _fit_box_to_tilted_labels(
 ) -> None:
     """Widen the laid panel's box right and down to the boxes its tilted
     labels draw in (:func:`~nf_metro.layout.labels.rail_tilted_label_boxes`),
-    each with its box margin."""
-    from nf_metro.layout.labels import rail_tilted_label_boxes
+    each with its box margin, and down to its below group bands
+    (:func:`~nf_metro.layout.labels.below_group_band_edge`) hung off them."""
+    from nf_metro.layout.labels import below_group_band_edge, rail_tilted_label_boxes
     from nf_metro.layout.window_plan import grow_box_to_extent
 
-    boxes = [
-        box for _sid, box in rail_tilted_label_boxes(graph, section, placed, rails)
-    ]
+    boxes = dict(rail_tilted_label_boxes(graph, section, placed, rails))
     if not boxes:
         return
     grow_box_to_extent(
-        section, section.bbox_x, max(box[2] for box in boxes) + LABEL_BBOX_MARGIN
+        section,
+        section.bbox_x,
+        max(box[2] for box in boxes.values()) + LABEL_BBOX_MARGIN,
     )
-    low = max(box[3] for box in boxes) + LABEL_BBOX_MARGIN
+    spans = {sid: (box[1], box[3]) for sid, box in boxes.items()}
+    band = below_group_band_edge(graph, section, spans, {}, placed)
+    low = max(
+        max(box[3] for box in boxes.values()) + LABEL_BBOX_MARGIN,
+        -math.inf if band is None else band,
+    )
     if low > section.bbox_y + section.bbox_h:
         section.bbox_h = low - section.bbox_y
 
