@@ -1011,9 +1011,10 @@ function selectionCommands() {
   const sectionNames = new Map(sectionBlocks().map((b) => [b.id, b.name]));
   const stationLabels = new Map();
   for (const line of docLines()) {
-    const decl = splitStationDecl(line);
-    if (decl && !stationLabels.has(decl.id))
-      stationLabels.set(decl.id, decl.label.trim());
+    const id = standaloneDeclId(line);
+    const decl = id && splitStationDecl(line);
+    if (decl) stationLabels.set(id, decl.label.trim());
+    else if (id) stationLabels.delete(id);
   }
   return [
     ...Object.keys(geo.sections).map((id) =>
@@ -1630,25 +1631,39 @@ const STATION_DECL_RE = new RegExp(
 );
 // Delimiters two characters wide, as the parser reads them.
 const TWO_CHAR_OPENS = ["([", "[[", "(("];
-// A label never holds these: they end the node and start an edge.
-const EDGE_TOKEN = /-->|---|==>/;
+const CLOSERS = { "[": "]", "(": ")", "{": "}" };
+// Edge tokens end a node and start an edge, so a label never holds one.
+const EDGE_SYMBOLS = { "-->": "→", "==>": "⇒", "---": "—" };
+const EDGE_TOKEN = new RegExp(Object.keys(EDGE_SYMBOLS).join("|"), "g");
+
+function delimiterWidth(text) {
+  return TWO_CHAR_OPENS.includes(text.slice(0, 2)) ? 2 : 1;
+}
 
 // `id[label]` split around its label, or null for any other line (an edge
-// line included).
+// line, or one the parser would drop, included).
 function splitStationDecl(line) {
   const m = line.match(STATION_DECL_RE);
   if (!m) return null;
-  const width = TWO_CHAR_OPENS.includes(m[3].slice(0, 2)) ? 2 : 1;
+  const width = delimiterWidth(m[3]);
+  const open = m[3].slice(0, width);
+  const close = m[3].slice(-width);
   const label = m[3].slice(width, -width);
-  if (label.length === 0 || EDGE_TOKEN.test(label)) return null;
-  return {
-    head: m[1],
-    id: m[2],
-    open: m[3].slice(0, width),
-    label,
-    close: m[3].slice(-width),
-    tail: m[4],
-  };
+  const paired = [...open]
+    .reverse()
+    .map((c) => CLOSERS[c])
+    .join("");
+  if (close !== paired || !label || label.match(EDGE_TOKEN)) return null;
+  return { head: m[1], id: m[2], open, label, close, tail: m[4] };
+}
+
+// `open` + label + `close`, as braces when the label's own edge brackets
+// would read as part of the delimiters; the parser keeps no shape.
+function shapedLabel(open, label, close) {
+  const text = open + label + close;
+  return text.slice(delimiterWidth(text), -delimiterWidth(text)) === label
+    ? text
+    : `{${label}}`;
 }
 
 // The id a line declares on its own (`id` or `id[label]`), or null.
@@ -1658,30 +1673,33 @@ function standaloneDeclId(line) {
   return HAS_ARROW.test(line) ? null : (line.match(DECL_RE)?.[1] ?? null);
 }
 
-function findStationDecl(id) {
-  return docLines().findIndex((line) => standaloneDeclId(line) === id);
-}
-
-// The line that gives station `id` its label, as the parser reads them: the
-// last declaration that carries a shape. A station labelled inside an edge
-// line has no line of its own to edit, and a bare declaration labels nothing.
-function editableStationDecl(id) {
+// Every declaration of station `id`, in source order: a line of its own, or
+// an edge line that labels it. The parser takes the last as the label, a
+// bare one resetting it to the id. Comments declare nothing.
+function stationDecls(id) {
   const inline = new RegExp(
     "(?:^|[^A-Za-z0-9_])" + escapeRe(id) + "\\s*" + SHAPE,
   );
-  let site = -1;
+  const found = [];
   docLines().forEach((line, n) => {
-    const decl = splitStationDecl(line);
-    if (decl) {
-      if (decl.id === id) site = n;
-    } else if (HAS_ARROW.test(line) && inline.test(line)) site = -2;
+    if (/^\s*%%/.test(line)) return;
+    if (standaloneDeclId(line) === id) found.push({ n, inline: false });
+    else if (HAS_ARROW.test(line) && inline.test(line))
+      found.push({ n, inline: true });
   });
-  return site === -1 ? findStationDecl(id) : site;
+  return found;
+}
+
+// The line that labels station `id`, or null when that is an edge line,
+// which has no line of its own to edit.
+function editableStationDecl(id) {
+  const last = stationDecls(id).at(-1);
+  return last && !last.inline ? last.n : null;
 }
 
 function stationLabel(id) {
   const n = editableStationDecl(id);
-  if (n < 0) return id;
+  if (n == null) return id;
   const decl = splitStationDecl(editor.getLine(n));
   return decl ? decl.label.trim() : id;
 }
@@ -1695,9 +1713,8 @@ function existingIds() {
   });
   parseLineDefs().forEach((d) => ids.add(d.id));
   docLines().forEach((line) => {
-    if (HAS_ARROW.test(line)) return;
-    const m = line.match(DECL_RE);
-    if (m) ids.add(m[1]);
+    const id = standaloneDeclId(line);
+    if (id) ids.add(id);
   });
   return ids;
 }
@@ -1901,20 +1918,22 @@ const reassignEdgeLine = asOneEdit(function reassignEdgeLine(lineNo, newLine) {
   doRender();
 });
 
-// Edge tokens would turn a label into an edge, so they become their symbols.
-const EDGE_SYMBOLS = { "-->": "→", "==>": "⇒", "---": "—" };
-
 const renameStation = asOneEdit(function renameStation(id, text) {
   const n = editableStationDecl(id);
-  if (n < 0) return false;
-  const label = text.replace(/-->|==>|---/g, (token) => EDGE_SYMBOLS[token]);
+  if (n == null) return false;
+  const label = text.replace(EDGE_TOKEN, (token) => EDGE_SYMBOLS[token]);
   const line = editor.getLine(n);
   const shaped = splitStationDecl(line);
   replaceLine(
     n,
     shaped
-      ? shaped.head + shaped.open + label + shaped.close + shaped.tail
-      : line.replace(/^(\s*[A-Za-z0-9_]+)\s*$/, (_, id) => `${id}[${label}]`),
+      ? shaped.head +
+          shapedLabel(shaped.open, label, shaped.close) +
+          shaped.tail
+      : line.replace(
+          new RegExp(`^(\\s*${ID_PART})\\s*$`),
+          (_, head) => head + shapedLabel("[", label, "]"),
+        ),
   );
   doRender();
   return true;
@@ -2129,8 +2148,7 @@ function directionControl(id) {
 
 const deleteStation = asOneEdit(function deleteStation(id) {
   const remove = new Set();
-  const decl = findStationDecl(id);
-  if (decl >= 0) remove.add(decl);
+  stationDecls(id).forEach((d) => d.inline || remove.add(d.n));
   parseEdges().forEach((e) => {
     if (e.src === id || e.tgt === id) remove.add(e.lineNo);
   });
@@ -2152,9 +2170,8 @@ const deleteSection = asOneEdit(function deleteSection(id) {
   for (let n = b.start; n <= b.end; n++) remove.add(n);
   const inside = new Set();
   for (let n = b.start + 1; n < b.end; n++) {
-    if (HAS_ARROW.test(lines[n])) continue;
-    const m = lines[n].match(DECL_RE);
-    if (m) inside.add(m[1]);
+    const declared = standaloneDeclId(lines[n]);
+    if (declared) inside.add(declared);
   }
   parseEdges().forEach((e) => {
     if (e.lineNo > b.start && e.lineNo < b.end) {
@@ -2265,8 +2282,8 @@ function highlightSelection() {
 }
 
 function jumpToStation(id) {
-  const n = findStationDecl(id);
-  if (n < 0) return;
+  const n = stationDecls(id).at(-1)?.n;
+  if (n == null) return;
   editor.setCursor({ line: n, ch: editor.getLine(n).length });
   editor.scrollIntoView({ line: n, ch: 0 }, 60);
 }
@@ -2730,7 +2747,7 @@ function renderEdgeProps(body, sel) {
 
 function renderStationProps(body, id) {
   body.append(idRow("id: " + id));
-  if (editableStationDecl(id) >= 0) {
+  if (editableStationDecl(id) != null) {
     body.append(
       propRow(
         "Label",
@@ -2961,30 +2978,28 @@ function wireEditTools() {
   });
 }
 
-// The legend carries no line id, so its text is matched to a line by display
-// name, taking the n-th definition for the n-th legend entry of that name.
 function textSourceAt(x, y) {
   for (const hit of document.elementsFromPoint(x, y)) {
     const text = hit.closest("text");
     if (!text) continue;
+    const source = (value, commit, multiline = false) => ({
+      text,
+      value,
+      commit,
+      multiline,
+    });
     const station = text.getAttribute("data-station-id");
     if (station) {
-      if (editableStationDecl(station) < 0) continue;
-      return {
-        text,
-        value: stationLabel(station),
-        commit: (v) => renameStation(station, v),
-        multiline: true,
-      };
+      if (editableStationDecl(station) == null) continue;
+      return source(
+        stationLabel(station),
+        (v) => renameStation(station, v),
+        true,
+      );
     }
     const section = text.getAttribute("data-section-id");
     const block = section && findSectionBlock(section);
-    if (block)
-      return {
-        text,
-        value: block.name,
-        commit: (v) => renameSection(section, v),
-      };
+    if (block) return source(block.name, (v) => renameSection(section, v));
     if (text.classList.contains("nf-metro-legend-text")) {
       // Legend text carries no line id, so only a display name that one line
       // owns is editable here.
@@ -2992,14 +3007,10 @@ function textSourceAt(x, y) {
         (d) => d.name === text.textContent.trim(),
       );
       if (owners.length === 1)
-        return {
-          text,
-          value: owners[0].name,
-          commit: (v) => renameLine(owners[0].id, v),
-        };
+        return source(owners[0].name, (v) => renameLine(owners[0].id, v));
     }
     if (text.classList.contains("nf-metro-title"))
-      return { text, value: mapTitle(), commit: renameTitle };
+      return source(mapTitle(), renameTitle);
   }
   return null;
 }

@@ -1266,6 +1266,33 @@ test("on-map text edits survive awkward sources", async () => {
   expect(await getValue()).toContain("n1[First]");
   expect(await getValue()).toContain("n1[Renamed]");
 
+  // Brackets typed at the edges of a label stay in it; a bare redeclaration
+  // after the labelled one is what labels the station, so it is edited.
+  await loadFreeMap(FREE_MAP.replace("n1[N1]", "n1(N1)"));
+  await dbl(station("n1"));
+  await edit("[x]");
+  expect(await getValue()).toContain("n1{[x]}");
+  await loadFreeMap(FREE_MAP.replace("    n1[N1]\n", "    n1[N1]\n    n1\n"));
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveValue("n1");
+  await edit("X");
+  expect(await getValue()).toContain("n1[X]");
+
+  // A commented-out edge declares nothing, and a line the parser drops is
+  // not offered for editing.
+  await loadFreeMap(
+    FREE_MAP.replace(
+      "  end\n  subgraph s2",
+      "  end\n%% n1[Old] --> n9\n  subgraph s2",
+    ),
+  );
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveValue("N1");
+  await page.keyboard.press("Escape");
+  await loadFreeMap(FREE_MAP.replace("n1[N1]", "n1[N1)"));
+  await dbl(station("n1"));
+  await expect(page.locator(".inline-text-edit")).toHaveCount(0);
+
   // A label may start with a bracket or hold a double dash, and an arrow
   // typed into one is spelled as its symbol.
   await loadFreeMap(FREE_MAP.replace("n1[N1]", "n1[(opt) QC -- trim]"));
