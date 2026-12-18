@@ -2570,3 +2570,85 @@ test("a text box is placed, typed on the canvas, styled and deleted", async () =
   await page.getByRole("button", { name: "Delete text" }).click();
   await expect.poll(getValue).not.toContain("%%metro text:");
 });
+
+const TEXT_MAP =
+  "%%metro line: a | A | #f00\n" +
+  "%%metro text: t1 | 20,20,140 size=18 | Hello text\n" +
+  "graph LR\n" +
+  "  subgraph s1 [One]\n" +
+  "    n1[N1] -->|a| n2[N2]\n" +
+  "  end\n";
+
+async function loadTextMap(mode = "select", map = TEXT_MAP) {
+  await page.evaluate(
+    ([m, source]) => {
+      window.__nfMetro.setMode("select");
+      window.__nfMetro.resetEdits();
+      window.__nfMetro.setValue(source);
+      window.__nfMetro.setMode(m);
+    },
+    [mode, map],
+  );
+  await renderIdle();
+}
+
+test("double-clicking a text box opens its editor, in both modes", async () => {
+  for (const mode of ["select", "free-edit"]) {
+    await loadTextMap(mode);
+    const glyph = await page
+      .locator('#preview [data-text-id="t1"] text')
+      .first()
+      .boundingBox();
+    await page.mouse.dblclick(
+      glyph.x + glyph.width / 2,
+      glyph.y + glyph.height / 2,
+    );
+    await expect(page.locator(".nfm-inline-text")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".nfm-inline-text")).toHaveCount(0);
+  }
+});
+
+test("an unselected text box lets clicks through to a station under it", async () => {
+  const over = TEXT_MAP.replace("20,20,140", "0,0,2000")
+    .replace("size=18", "size=30")
+    .replace("Hello text", "Hi");
+  await loadTextMap("select", over);
+  const n1 = page.locator(
+    '#preview text.nf-metro-station-label[data-station-id="n1"]',
+  );
+  const box = await n1.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  expect(await page.evaluate(() => window.__nfMetro.getSelection()?.id)).toBe(
+    "n1",
+  );
+});
+
+test("text box controls: dark colour needs a colour, buttons keep Enter", async () => {
+  await loadTextMap();
+  await page.locator('#preview [data-text-id="t1"] text').first().click();
+  await expect(page.locator("#prop-kind")).toHaveText("text");
+  await expect(
+    page.locator('#prop-body input[type="color"]').nth(1),
+  ).toBeDisabled();
+  await page.locator("#prop-body .prop-bold").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".nfm-inline-text")).toHaveCount(0);
+});
+
+test("undoing a text change does not reach into a different map", async () => {
+  await loadTextMap("free-edit");
+  const glyph = await page
+    .locator('#preview [data-text-id="t1"] text')
+    .first()
+    .boundingBox();
+  await page.mouse.click(glyph.x + glyph.width / 2, glyph.y + glyph.height / 2);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(getValue).toContain("21,20");
+  const other = TEXT_MAP.replace("Hello text", "Another map");
+  await page.evaluate((m) => window.__nfMetro.setValue(m), other);
+  await renderIdle();
+  await page.evaluate(() => window.__nfMetro.undoEdit());
+  await renderIdle();
+  expect(await getValue()).toBe(other);
+});

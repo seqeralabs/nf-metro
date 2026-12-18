@@ -9,10 +9,13 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from enum import Enum
 from functools import cached_property
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from nf_metro.parser.model import LineSpread, MetroGraph
 from nf_metro.text_metrics import MetricsFace
+
+if TYPE_CHECKING:
+    from nf_metro.render.canvas_text import TextBlock
 
 
 @dataclass(frozen=True)
@@ -235,8 +238,7 @@ class RenderPlan:
     # One entry per route, in ``routes`` order; empty unless the map is
     # directional.
     directional_chevrons: tuple[tuple[ChevronVertices, ...], ...] = ()
-    # The map's ``%%metro text:`` boxes, laid out (``canvas_text.TextBlock``).
-    text_blocks: tuple[Any, ...] = ()
+    text_blocks: tuple[TextBlock, ...] = ()
 
     @cached_property
     def route_index(self) -> Mapping[str, int]:

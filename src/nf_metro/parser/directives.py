@@ -685,6 +685,9 @@ def _parse_group_directive(value: str, graph: MetroGraph) -> None:
 
 
 _TEXT_ALIGNS = ("left", "center", "right")
+# Far beyond any real map; keeps a typo from sizing a canvas out of memory.
+_TEXT_MAX_COORD = 100_000.0
+_TEXT_MAX_SIZE = 1_000.0
 _TEXT_WHERE = re.compile(
     r"(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?(?=\s|$)"
 )
@@ -697,7 +700,8 @@ def _parse_text_directive(value: str, graph: MetroGraph) -> None:
     ``\\n`` breaks the line. Options: ``size=<px>``, ``bold``, ``italic``,
     ``align=left|center|right`` and ``color=<colour>[,<dark colour>]``. A
     re-declared id replaces the earlier box. Negative coordinates clamp to 0:
-    the canvas grows right and down only.
+    the canvas grows right and down only. Coordinates and widths clamp to
+    ``_TEXT_MAX_COORD``; a ``size`` above ``_TEXT_MAX_SIZE`` is ignored.
     """
     parts = [part.strip() for part in value.split("|", 2)]
     expected = "'id | x,y[,width] [options] | text'"
@@ -706,12 +710,12 @@ def _parse_text_directive(value: str, graph: MetroGraph) -> None:
         _warn_malformed("text", value, expected)
         return
     text_id = parts[0]
-    width = float(where.group(3)) if where.group(3) else None
+    width = min(float(where.group(3)), _TEXT_MAX_COORD) if where.group(3) else None
     box = CanvasText(
         id=text_id,
         text=_normalize_multiline_text(parts[2]),
-        x=max(0.0, float(where.group(1))),
-        y=max(0.0, float(where.group(2))),
+        x=min(max(0.0, float(where.group(1))), _TEXT_MAX_COORD),
+        y=min(max(0.0, float(where.group(2))), _TEXT_MAX_COORD),
         width=width if width else None,
     )
     for option in _split_text_options(parts[1][where.end() :]):
@@ -719,7 +723,7 @@ def _parse_text_directive(value: str, graph: MetroGraph) -> None:
         key = key.lower()
         if key in ("bold", "italic") and not raw:
             setattr(box, key, True)
-        elif key == "size" and (size := _positive(raw)) is not None:
+        elif key == "size" and (size := _positive(raw, _TEXT_MAX_SIZE)) is not None:
             box.font_size = size
         elif key == "align" and raw.lower() in _TEXT_ALIGNS:
             box.align = raw.lower()  # type: ignore[assignment]
@@ -749,13 +753,13 @@ def _split_text_options(text: str) -> list[str]:
     return [*options, current] if current else options
 
 
-def _positive(raw: str) -> float | None:
-    """*raw* as a positive number, or ``None``."""
+def _positive(raw: str, maximum: float) -> float | None:
+    """*raw* as a number in ``(0, maximum]``, or ``None``."""
     try:
         number = float(raw)
     except ValueError:
         return None
-    return number if number > 0 else None
+    return number if 0 < number <= maximum else None
 
 
 def _parse_interchange_directive(value: str, graph: MetroGraph) -> None:

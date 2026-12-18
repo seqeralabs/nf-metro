@@ -71,6 +71,17 @@ def test_colour_values_may_contain_spaces(color, capsys):
     assert "ignoring option" not in capsys.readouterr().err
 
 
+def test_absurd_numbers_are_clamped_or_ignored(capsys):
+    graph = _graph(
+        "%%metro text: big | 9" + "9" * 400 + ",20," + "9" * 400 + " size=inf | x",
+        "%%metro text: huge | 10,10 size=1e6 | y",
+    )
+    big, huge = graph.texts
+    assert (big.x, big.y, big.width) == (100_000.0, 20.0, 100_000.0)
+    assert big.font_size is None and huge.font_size is None
+    assert render_svg(graph, DEFAULT_DARK_THEME)
+
+
 def test_redeclared_id_replaces_the_box():
     graph = parse_metro_mermaid(
         _MAP.format(texts="%%metro text: n | 1,2 | one\n%%metro text: n | 3,4 | two\n")

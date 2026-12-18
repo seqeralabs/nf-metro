@@ -80,17 +80,17 @@ def layout_texts(texts: Iterable[CanvasText], theme: Theme) -> tuple[TextBlock, 
         )
         blocks.append(
             TextBlock(
-                text.id,
-                text.x,
-                text.y,
-                width,
-                len(lines) * size * LINE_HEIGHT,
-                tuple(lines),
-                size,
-                text.bold,
-                text.italic,
-                text.align,
-                color,
+                id=text.id,
+                x=text.x,
+                y=text.y,
+                w=width,
+                h=len(lines) * size * LINE_HEIGHT,
+                lines=tuple(lines),
+                font_size=size,
+                bold=text.bold,
+                italic=text.italic,
+                align=text.align,
+                color=color,
             )
         )
     return tuple(blocks)

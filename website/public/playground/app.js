@@ -1655,6 +1655,8 @@ function existingIds() {
     if (HAS_ARROW.test(line)) return;
     const m = line.match(DECL_RE);
     if (m) ids.add(m[1]);
+    const text = parseTextLine(line);
+    if (text) ids.add(text.id);
   });
   return ids;
 }
@@ -2384,9 +2386,10 @@ function onPreviewClick(e) {
     applyTextDrop({ add: true, ...placedBox(p, p) });
     return;
   }
-  const text = e.target.closest('[data-h="text"], [data-h="text-resize"]');
+  const text = textTarget(e.target);
   if (text) {
-    selectText(text.dataset.id);
+    selectText(text.id);
+    if (e.detail >= 2 && text.kind === "text") openInlineText(text.id);
     return;
   }
   if (editMode === "free-edit") {
@@ -4255,12 +4258,9 @@ function onOverlayPointerDown(e) {
   }
   const handle = e.target.closest("[data-h]");
   if (editMode === "free-edit" && engineView) return;
-  if (handle && handle.dataset.h.startsWith("text")) {
-    startDrag(e, {
-      kind: handle.dataset.h,
-      id: handle.dataset.id,
-      edge: handle.dataset.edge,
-    });
+  const text = textTarget(e.target);
+  if (text) {
+    startDrag(e, text);
     return;
   }
   if (editMode === "free-edit") {
@@ -5867,8 +5867,11 @@ function parseTextLine(line) {
     const value = at < 0 ? "" : option.slice(at + 1);
     if ((key === "bold" || key === "italic") && !value) def[key] = true;
     else if (key === "size" && Number(value) > 0) def.size = Number(value);
-    else if (key === "align" && ["left", "center", "right"].includes(value))
-      def.align = value;
+    else if (
+      key === "align" &&
+      ["left", "center", "right"].includes(value.toLowerCase())
+    )
+      def.align = value.toLowerCase();
     else if (key === "color" && value) {
       [def.color, def.dark = null] = splitColorField(value);
     } else def.extra.push(option);
@@ -5893,7 +5896,7 @@ function formatTextLine(def) {
 }
 
 function textLineNo(id, lines = docLines()) {
-  return lines.findIndex((line) => parseTextLine(line)?.id === id);
+  return lines.findLastIndex((line) => parseTextLine(line)?.id === id);
 }
 
 function textDef(id) {
@@ -5963,7 +5966,11 @@ function lineOf(id) {
 // Undoes (`side` "before") or redoes ("after") a free-edit text entry.
 function replayTextChange(entry, side) {
   const change = JSON.parse(entry.slice(TEXT_UNDO.length));
-  writeTextLine(change.id, change[side]);
+  // The entry applies only to the line it recorded; a different map has
+  // replaced it since otherwise.
+  const expected = change[side === "before" ? "after" : "before"];
+  if (lineOf(change.id) === expected)
+    writeTextLine(change.id, change[side], "*text-replay");
   doRender();
   updateFreeEditStatus();
 }
@@ -5971,21 +5978,16 @@ function replayTextChange(entry, side) {
 function updateText(id, patch, { ongoing = false } = {}) {
   const def = textDef(id);
   if (!def) return;
+  const line = formatTextLine({ ...def, ...patch });
+  if (line === lineOf(id)) return;
   const session = beginTextChange(id);
-  writeTextLine(id, formatTextLine({ ...def, ...patch }), session.origin);
+  writeTextLine(id, line, session.origin);
   if (!ongoing) endTextChange();
   doRender();
 }
 
 function addText(x, y, w) {
-  const ids = existingIds();
-  docLines().forEach((line) => {
-    const def = parseTextLine(line);
-    if (def) ids.add(def.id);
-  });
-  let i = 1;
-  while (ids.has("text" + i)) i++;
-  const id = "text" + i;
+  const id = uniqueId("text");
   const session = beginTextChange(id);
   writeTextLine(
     id,
@@ -6006,6 +6008,22 @@ function deleteText(id) {
   endTextChange();
   selectText(null);
   doRender();
+}
+
+// The text box a pointer event landed on: its drawn glyphs, its outline once
+// selected, or one of its resize handles. Unselected outlines pass clicks
+// through to what lies beneath.
+function textTarget(target) {
+  if (editMode !== "select" && editMode !== "free-edit") return null;
+  const handle = target.closest('[data-h="text"], [data-h="text-resize"]');
+  if (handle)
+    return {
+      kind: handle.dataset.h,
+      id: handle.dataset.id,
+      edge: handle.dataset.edge,
+    };
+  const drawn = target.closest("[data-text-id]");
+  return drawn ? { kind: "text", id: drawn.dataset.textId } : null;
 }
 
 function selectText(id) {
@@ -6152,19 +6170,23 @@ function openInlineText(id) {
     push();
   });
   area.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
     if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
       e.preventDefault();
       e.stopPropagation();
       area.blur();
     }
   });
-  area.addEventListener("blur", () => {
-    push.flush();
-    endTextChange();
-    closeInlineText();
-  });
+  area.addEventListener("blur", closeInlineText);
   el("drop-target").append(area);
-  inlineText = { id, area };
+  inlineText = {
+    id,
+    area,
+    flush: () => {
+      push.flush();
+      endTextChange();
+    },
+  };
   drawOverlay();
   fit();
   area.focus();
@@ -6173,8 +6195,9 @@ function openInlineText(id) {
 
 function closeInlineText() {
   if (!inlineText) return;
-  const { id, area } = inlineText;
+  const { id, area, flush } = inlineText;
   inlineText = null;
+  flush();
   area.remove();
   previewSvg()
     ?.querySelector(`[data-text-id="${cssEsc(id)}"]`)
@@ -6192,6 +6215,7 @@ function onTextRender() {
 
 function hexOf(color) {
   if (!color) return null;
+  if (/^#[0-9a-f]{6}$/i.test(color)) return color.toLowerCase();
   const probe = document.createElement("span");
   probe.style.color = color;
   document.body.append(probe);
@@ -6210,6 +6234,10 @@ function textColorControl(id, def, side) {
     (drawn && rgbToHex(getComputedStyle(drawn).fill)) ||
     "#888888";
   input.title = side === "dark" ? "Colour in dark mode" : "Colour";
+  if (side === "dark" && !def.color) {
+    input.disabled = true;
+    input.title = "Set a colour first; dark mode follows it until you pick one";
+  }
   input.setAttribute("aria-label", input.title);
   const apply = throttle(() => {
     const now = textDef(id);
@@ -6336,6 +6364,7 @@ function renderTextProps(body, id) {
 
 function onTextKey(e) {
   if (!selectedText || isTypingTarget(e.target)) return;
+  if (e.target.closest("button, [role='button']")) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "Delete" || e.key === "Backspace") {
     e.preventDefault();
@@ -6367,10 +6396,6 @@ function wireCanvasText() {
   el("btn-add-text").addEventListener("click", () =>
     setPlacingText(!placingText),
   );
-  el("preview").addEventListener("dblclick", (e) => {
-    const hit = e.target.closest('[data-h="text"]');
-    if (hit) openInlineText(hit.dataset.id);
-  });
   el("preview").addEventListener("scroll", closeInlineText);
   document.addEventListener("keydown", onTextKey);
 }

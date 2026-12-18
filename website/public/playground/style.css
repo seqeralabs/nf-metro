@@ -1880,8 +1880,11 @@ html:has(#split) li.CodeMirror-hint-active {
   stroke: var(--accent);
   stroke-opacity: 0;
   stroke-dasharray: 5 4;
-  pointer-events: all;
+  pointer-events: none;
   cursor: move;
+}
+#preview .nfm-h-text.nfm-h-selected {
+  pointer-events: all;
 }
 #preview.mode-free-edit .nfm-h-text {
   stroke-opacity: 0.35;
