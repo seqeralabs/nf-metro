@@ -5826,6 +5826,24 @@ let textSessions = 0;
 let inlineText = null;
 let inlineTextPending = null;
 
+// Whitespace-separated options; a space inside parentheses or after a comma
+// stays within the option, as in the Python parser.
+function splitTextOptions(text) {
+  const options = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of text.replace(/,\s+/g, ",")) {
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    if (/\s/.test(ch) && depth <= 0) {
+      if (current) options.push(current);
+      current = "";
+    } else current += ch;
+  }
+  if (current) options.push(current);
+  return options;
+}
+
 function parseTextLine(line) {
   const m = line.match(TEXT_LINE_RE);
   if (!m) return null;
@@ -5843,7 +5861,7 @@ function parseTextLine(line) {
     extra: [],
     text: m[6].trim().replace(/\\n/g, "\n"),
   };
-  for (const option of m[5].trim().split(/\s+/).filter(Boolean)) {
+  for (const option of splitTextOptions(m[5])) {
     const at = option.indexOf("=");
     const key = (at < 0 ? option : option.slice(0, at)).toLowerCase();
     const value = at < 0 ? "" : option.slice(at + 1);

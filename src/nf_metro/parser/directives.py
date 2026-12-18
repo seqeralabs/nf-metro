@@ -714,7 +714,7 @@ def _parse_text_directive(value: str, graph: MetroGraph) -> None:
         y=max(0.0, float(where.group(2))),
         width=width if width else None,
     )
-    for option in parts[1][where.end() :].split():
+    for option in _split_text_options(parts[1][where.end() :]):
         key, _, raw = option.partition("=")
         key = key.lower()
         if key in ("bold", "italic") and not raw:
@@ -730,6 +730,23 @@ def _parse_text_directive(value: str, graph: MetroGraph) -> None:
         else:
             _warn_directive("text", f"{text_id!r}: ignoring option {option!r}")
     graph.texts = [t for t in graph.texts if t.id != text_id] + [box]
+
+
+def _split_text_options(text: str) -> list[str]:
+    """Split *text* on whitespace outside parentheses, so ``rgb(1, 2, 3)`` and
+    ``color=#f00, #0af`` each stay one option."""
+    options: list[str] = []
+    depth = 0
+    current = ""
+    for ch in re.sub(r",\s+", ",", text):
+        depth += (ch == "(") - (ch == ")")
+        if ch.isspace() and depth <= 0:
+            if current:
+                options.append(current)
+            current = ""
+        else:
+            current += ch
+    return [*options, current] if current else options
 
 
 def _positive(raw: str) -> float | None:

@@ -59,6 +59,18 @@ def test_directive_reads_position_width_options_and_text():
     assert box.text == "a | b\nc"
 
 
+@pytest.mark.parametrize(
+    "color",
+    ["rgb(200, 0, 0)", "#c00, #f88", "light-dark(#c00, #f88)"],
+)
+def test_colour_values_may_contain_spaces(color, capsys):
+    graph = _graph(f"%%metro text: n | 10,20 bold color={color} | note")
+    (box,) = graph.texts
+    assert box.bold
+    assert box.color and box.text == "note"
+    assert "ignoring option" not in capsys.readouterr().err
+
+
 def test_redeclared_id_replaces_the_box():
     graph = parse_metro_mermaid(
         _MAP.format(texts="%%metro text: n | 1,2 | one\n%%metro text: n | 3,4 | two\n")
