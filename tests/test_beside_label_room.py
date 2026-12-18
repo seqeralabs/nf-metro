@@ -18,7 +18,8 @@ from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout import labels
 from nf_metro.layout.bypass_requests import beside_label_side, skirted_stations
 from nf_metro.layout.labels import LabelPlacement, _LabelCtx, label_text_width
-from nf_metro.layout.phases import single_section
+from nf_metro.layout.phases import ports, single_section
+from nf_metro.layout.phases.guards import PhaseInvariantError
 from nf_metro.layout.phases.single_section import _reserve_beside_label_room
 from nf_metro.parser.model import MetroGraph, Section, Station
 from nf_metro.render import emit_render_plan, validate_render
@@ -116,3 +117,41 @@ def test_a_column_through_the_label_height_moves_clear_of_the_label(
     assert out * (b.x - a.x) > label_text_width(_LABEL)
     assert section.bbox_x <= min(a.x, b.x)
     assert max(a.x, b.x) <= section.bbox_x + section.bbox_w
+
+
+def test_a_trunk_shifted_under_its_drop_keeps_its_stations_and_label_room() -> None:
+    """Stage 3.4 moves ``sec2``'s trunk 142px right to sit under the exit X it
+    drops from; the box the stations land in covers each of them with the
+    label room on its recorded side."""
+    source = ROOT / "tests/data/canvas_placement/f8401369.mmd"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(source.read_text(), source_dir=str(source.parent))
+    section = graph.sections["sec2"]
+    low, high = section.bbox_x, section.bbox_x + section.bbox_w
+    for sid in section.station_ids:
+        station = graph.stations[sid]
+        if station.is_port or station.is_hidden:
+            continue
+        side = beside_label_side(graph, sid)
+        assert side is not None, sid
+        _reach, room = labels.beside_label_room(graph, section, station)
+        reach_lo, reach_hi = sorted((station.x, station.x + side * room))
+        assert low - 0.01 <= reach_lo and reach_hi <= high + 0.01, sid
+
+
+@pytest.mark.parametrize(("neighbour_x", "raises"), [(150.0, False), (120.0, True)])
+def test_a_trunk_shift_may_not_grow_into_a_neighbouring_column(
+    neighbour_x: float, raises: bool
+) -> None:
+    graph = MetroGraph()
+    for sid, col, x in (("grown", 0, 0.0), ("beside", 1, neighbour_x)):
+        section = Section(id=sid, name=sid, grid_col=col)
+        section.bbox_x, section.bbox_w, section.bbox_h = x, 100.0, 100.0
+        graph.sections[sid] = section
+    check = ports._require_clear_of_neighbour_columns
+    if raises:
+        with pytest.raises(PhaseInvariantError, match="neighbouring column"):
+            check(graph, graph.sections["grown"])
+    else:
+        check(graph, graph.sections["grown"])

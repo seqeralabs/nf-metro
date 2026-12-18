@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from nf_metro.layout.bypass_requests import feed_y
+from nf_metro.layout.bypass_requests import beside_label_side, feed_y
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
     ENTRY_SHIFT_TB,
@@ -25,6 +25,7 @@ from nf_metro.layout.ordering import split_output_spur_fan
 from nf_metro.layout.pass_metrics import (
     active_curve_radius,
     exit_corridor_icon_clearance,
+    min_inter_section_gap,
     min_station_flat_length,
 )
 from nf_metro.layout.phases._common import (
@@ -50,6 +51,7 @@ from nf_metro.layout.phases.junctions import (
     _resolve_source_xy,
 )
 from nf_metro.layout.route_topology import divergence_junction_sources
+from nf_metro.layout.section_placement import _rows_overlap
 from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide, Section, Station
 
 
@@ -1505,8 +1507,14 @@ def _shift_section_trunk(
     moves; the flow-side LEFT/RIGHT ports stay on the grid column edge so a source
     and target stacked in one column keep their shared right edge.  The box widens
     only if the shifted trunk would overrun ``exit_x`` plus a corner radius.
+    The pass that moves the stations contains them: the box also covers every
+    moved station with the label room Stage 1.1 reserved on its recorded side,
+    and a box that would grow into a neighbouring column raises.
     """
+    from nf_metro.layout.labels import beside_label_room
+
     bbox_right = section.bbox_x + section.bbox_w
+    lo, hi = section_bbox_span(section, "x")
     for sid in section.station_ids:
         port = graph.ports.get(sid)
         if port is not None and port.side in (PortSide.LEFT, PortSide.RIGHT):
@@ -1516,9 +1524,47 @@ def _shift_section_trunk(
             st.x += delta
         if port:
             port.x += delta
+        if st is None or st.is_port or st.is_hidden:
+            continue
+        reach_lo = reach_hi = st.x
+        side = beside_label_side(graph, sid)
+        if side is not None and st.label.strip():
+            _reach, room = beside_label_room(graph, section, st)
+            reach_lo, reach_hi = sorted((st.x, st.x + side * room))
+        lo, hi = min(lo, reach_lo), max(hi, reach_hi)
     overrun = (exit_x + active_curve_radius()) - bbox_right
     if overrun > 0:
         section.bbox_w += overrun
+    edges = section_bbox_span(section, "x")
+    if lo >= edges[0] - COORD_TOLERANCE and hi <= edges[1] + COORD_TOLERANCE:
+        return
+    before = {section.id: _box_edges(section)}
+    if lo < edges[0]:
+        _set_box_edge(section, 0, lo)
+    if hi > edges[1]:
+        _set_box_edge(section, 2, hi)
+    carry_ports_with_section_edges(graph, before)
+    _require_clear_of_neighbour_columns(graph, section)
+
+
+def _require_clear_of_neighbour_columns(graph: MetroGraph, section: Section) -> None:
+    """Raise if *section*'s box comes within the minimum column gap of a box
+    in another column that shares one of its grid rows."""
+    lo, hi = section_bbox_span(section, "x")
+    gap = min_inter_section_gap()
+    first, last = section.grid_col, section.grid_col + section.grid_col_span - 1
+    for other in graph.sections.values():
+        o_first, o_last = other.grid_col, other.grid_col + other.grid_col_span - 1
+        if (o_first <= last and first <= o_last) or not _rows_overlap(section, other):
+            continue
+        o_lo, o_hi = section_bbox_span(other, "x")
+        clearance = o_lo - hi if o_first > last else lo - o_hi
+        if clearance < gap - COORD_TOLERANCE:
+            raise PhaseInvariantError(
+                f"Stage 3.4: the trunk shift grows {section.id!r} to "
+                f"{clearance:.2f}px from {other.id!r} in the neighbouring "
+                f"column, short of the {gap:.0f}px column gap"
+            )
 
 
 def _drop_targets(graph: MetroGraph, port_id: str) -> Iterator[tuple[Section, Port]]:

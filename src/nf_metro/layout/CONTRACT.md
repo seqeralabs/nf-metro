@@ -833,6 +833,11 @@ in pipeline order.
   tops are not guaranteed flush (measured ~40px non-flush on
   `terminal_symmetric_fan` / `trunk_through_fan`; see Stage 4.7, which
   re-flushes and carries the same transient tag).
+  A drop target whose trunk moves under the exit X
+  (`_shift_section_trunk`) covers every station it moved, with the
+  Stage 1.1 label room on its recorded side, and its edge ports ride the
+  grown edges; a growth that leaves less than the minimum column gap to
+  a box in a neighbouring column raises.
 - **Invariants preserved**: Real station coords. Entry-port Ys.
 - **Validate guard after**: `_guard_ports_on_boundaries` (the row
   re-flush preserves port-on-edge by shifting ports with stations).
