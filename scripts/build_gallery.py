@@ -20,6 +20,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Literal
 
 import yaml
 
@@ -31,7 +32,9 @@ sys.path.insert(0, str(project_root / "tests"))
 from layout_metrics import compute_metrics  # noqa: E402
 
 from nf_metro.api import prepare_graph, resolve_theme  # noqa: E402
+from nf_metro.render.font_embed import apply_font_portability  # noqa: E402
 from nf_metro.render.svg import build_render_plan, emit_render_plan  # noqa: E402
+from nf_metro.text_metrics import metrics_face_for_portability  # noqa: E402
 
 DEBUG_RENDERS = "--debug" in sys.argv
 
@@ -107,6 +110,8 @@ PIPELINE_ENTRIES: list[tuple[str, str, str, str]] = [
 # The render-diff-only corpus. The section is required in gallery.yaml; the keys
 # below it are not.
 _RENDER_ONLY = _config["render_only"]
+
+_TEXT_TO_PATHS_STEMS = frozenset(_RENDER_ONLY.get("text_to_paths") or ())
 
 
 def _resolve_guard(qualified_name: str) -> type[BaseException]:
@@ -221,6 +226,7 @@ def render_mmd(
     debug: bool = DEBUG_RENDERS,
     self_color_scheme: bool = True,
     input_format: str | None = None,
+    font_portability: Literal["embed", "paths"] | None = None,
 ) -> str:
     """Parse, layout, and render a .mmd file to SVG; write it and return it.
 
@@ -246,11 +252,12 @@ def render_mmd(
         graph,
         theme,
         debug=debug,
+        metrics_face=metrics_face_for_portability(font_portability),
         inactive_line_ids=graph.default_inactive_line_ids(),
     )
-    svg_str = emit_render_plan(
-        plan,
-        self_color_scheme=self_color_scheme,
+    svg_str = apply_font_portability(
+        emit_render_plan(plan, self_color_scheme=self_color_scheme),
+        font_portability,
     )
     svg_path.write_text(svg_str)
     _record_metrics(graph, plan, svg_path.name, svg_str)
@@ -260,11 +267,18 @@ def render_mmd(
             "debug": debug,
             "self_color_scheme": self_color_scheme,
             "input_format": input_format,
+            "font_portability": font_portability,
         }
     return svg_str
 
 
-def _render_registered_stem(stem: str, mmd_path: Path, svg_path: Path) -> bool:
+def _render_registered_stem(
+    stem: str,
+    mmd_path: Path,
+    svg_path: Path,
+    *,
+    font_portability: Literal["embed", "paths"] | None = None,
+) -> bool:
     """Render one stem named in gallery.yaml, reporting what happened.
 
     Returns True when an SVG was written, which is what earns the stem a
@@ -274,7 +288,7 @@ def _render_registered_stem(stem: str, mmd_path: Path, svg_path: Path) -> bool:
     """
     expected_abort = EXPECTED_ABORTS.get(stem)
     try:
-        render_mmd(mmd_path, svg_path)
+        render_mmd(mmd_path, svg_path, font_portability=font_portability)
     except Exception as e:
         if expected_abort is not None and isinstance(e, expected_abort):
             print(
@@ -566,7 +580,10 @@ def render_test_fixtures() -> None:
         if _skip_render(mmd_path):
             _manifest[svg_path.name] = section
             continue
-        if _render_registered_stem(stem, mmd_path, svg_path):
+        portability = "paths" if stem in _TEXT_TO_PATHS_STEMS else None
+        if _render_registered_stem(
+            stem, mmd_path, svg_path, font_portability=portability
+        ):
             _manifest[svg_path.name] = section
     print()
 

@@ -204,7 +204,9 @@ def test_nested_render_only_fixture_flattens_its_output(
     monkeypatch.setattr(
         build_gallery,
         "render_mmd",
-        lambda source_path, output_path: observed.append((source_path, output_path)),
+        lambda source_path, output_path, **_: observed.append(
+            (source_path, output_path)
+        ),
     )
 
     build_gallery.render_test_fixtures()
