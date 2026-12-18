@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import warnings
 
 import drawsvg as draw
@@ -121,3 +122,21 @@ def test_combo_requires_two_lines_and_label():
         g2 = _parse("%%metro legend_combo: normal, tumor |\n")
     assert g1.legend_combos == []
     assert g2.legend_combos == []
+
+
+def _legend_text_ids(graph) -> dict[str, str | None]:
+    d = draw.Drawing(400, 400)
+    render_legend(d, graph, DEFAULT_DARK_THEME, 0.0, 0.0)
+    svg = d.as_svg()
+    entries = re.findall(r"<text([^>]*nf-metro-legend-text[^>]*)>([^<]*)</text>", svg)
+    return {
+        label: (re.search(r'data-line-id="([^"]*)"', attrs) or [None, None])[1]
+        for attrs, label in entries
+    }
+
+
+def test_legend_text_names_its_line_but_a_combo_row_does_not():
+    graph = _parse("%%metro legend_combo: normal, tumor | Both\n")
+    ids = _legend_text_ids(graph)
+    assert ids["Quality Control"] == "qc"
+    assert ids["Both"] is None

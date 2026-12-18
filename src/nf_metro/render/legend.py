@@ -166,6 +166,13 @@ class _LegendRow:
     label: str
     lines: tuple[MetroLine, ...]
 
+    @property
+    def named_line_id(self) -> str | None:
+        """The line whose display name is this row's label, if there is one."""
+        if len(self.lines) == 1 and self.label == self.lines[0].display_name:
+            return self.lines[0].id
+        return None
+
 
 def _combo_standalone_members(graph: MetroGraph, line_ids: tuple[str, ...]) -> set[str]:
     """Return combo members that also travel alone somewhere.
@@ -809,7 +816,11 @@ def render_legend(
             swatch_width,
             inactive_line_ids,
         )
-        d.append(_entry_text(row.label, layout, slot, theme, entry_y))
+        d.append(
+            _entry_text(
+                row.label, layout, slot, theme, entry_y, line_id=row.named_line_id
+            )
+        )
 
     if graph.marker_legend:
         _render_marker_key(d, graph, theme, layout, line_height)
@@ -820,9 +831,16 @@ def _swatch_left(layout: LegendLayout, slot: LegendSlot, swatch_width: float) ->
 
 
 def _entry_text(
-    label: str, layout: LegendLayout, slot: LegendSlot, theme: Theme, entry_y: float
+    label: str,
+    layout: LegendLayout,
+    slot: LegendSlot,
+    theme: Theme,
+    entry_y: float,
+    line_id: str | None = None,
 ) -> draw.Text:
-    """An entry's label: after its swatch, or ending before it when aligned right."""
+    """An entry's label: after its swatch, or ending before it when aligned right.
+
+    *line_id* marks the text as that line's display name."""
     text_offset = theme.legend_swatch_width + LEGEND_TEXT_GAP
     anchor = {"text_anchor": "end"} if layout.end else {}
     return draw.Text(
@@ -835,6 +853,7 @@ def _entry_text(
         dy=TEXT_VCENTER_DY,
         class_=_ns("nf-metro-legend-text"),
         **anchor,
+        **({"data-line-id": line_id} if line_id else {}),
     )
 
 

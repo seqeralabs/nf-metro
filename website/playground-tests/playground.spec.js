@@ -1260,10 +1260,13 @@ test("on-map text edits survive awkward sources", async () => {
   await edit("|");
   expect(await getValue()).toContain("%%metro line: a | A | #f00");
 
-  // Two lines sharing a display name are ambiguous in the legend: no editor.
+  // Legend text names its line, so a display name two lines share still
+  // edits the entry that was double-clicked.
   await loadFreeMap(FREE_MAP.replace("| B |", "| A |"));
   await dbl(legend, 1);
-  await expect(page.locator(".inline-text-edit")).toHaveCount(0);
+  await edit("Second");
+  expect(await getValue()).toContain("%%metro line: a | A | #f00");
+  expect(await getValue()).toContain("%%metro line: b | Second | #0af");
 
   // The last declaration that carries a shape is the one that labels the
   // station, so that is the line edited.

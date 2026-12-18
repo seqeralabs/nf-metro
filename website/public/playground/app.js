@@ -3000,15 +3000,10 @@ function textSourceAt(x, y) {
     const section = text.getAttribute("data-section-id");
     const block = section && findSectionBlock(section);
     if (block) return source(block.name, (v) => renameSection(section, v));
-    if (text.classList.contains("nf-metro-legend-text")) {
-      // Legend text carries no line id, so only a display name that one line
-      // owns is editable here.
-      const owners = parseLineDefs().filter(
-        (d) => d.name === text.textContent.trim(),
-      );
-      if (owners.length === 1)
-        return source(owners[0].name, (v) => renameLine(owners[0].id, v));
-    }
+    const line =
+      text.getAttribute("data-line-id") &&
+      lineDef(text.getAttribute("data-line-id"));
+    if (line) return source(line.name, (v) => renameLine(line.id, v));
     if (text.classList.contains("nf-metro-title"))
       return source(mapTitle(), renameTitle);
   }
