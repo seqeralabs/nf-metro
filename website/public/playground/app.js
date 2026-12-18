@@ -2918,15 +2918,27 @@ function textSourceAt(x, y) {
     if (!text) continue;
     const station = text.getAttribute("data-station-id");
     if (station)
-      return [text, stationLabel(station), (v) => renameStation(station, v)];
+      return [
+        text,
+        stationLabel(station),
+        (v) => renameStation(station, v),
+        true,
+      ];
     const section = text.getAttribute("data-section-id");
     const block = section && findSectionBlock(section);
-    if (block) return [text, block.name, (v) => renameSection(section, v)];
+    if (block)
+      return [text, block.name, (v) => renameSection(section, v), false];
     if (text.classList.contains("nf-metro-legend-text")) {
       const def = parseLineDefs().find(
         (d) => d.name === text.textContent.trim(),
       );
-      if (def) return [text, def.name, (v) => renameLine(def.id, v)];
+      if (def)
+        return [
+          text,
+          def.name,
+          (v) => renameLine(def.id, v.replaceAll("|", " ")),
+          false,
+        ];
     }
     if (text.classList.contains("nf-metro-title"))
       return [
@@ -2936,6 +2948,7 @@ function textSourceAt(x, y) {
           setDirective("title", v);
           doRender();
         },
+        false,
       ];
   }
   return null;
@@ -2947,15 +2960,16 @@ function onPreviewDblClick(e) {
   if (!found) return;
   e.preventDefault();
   window.getSelection()?.removeAllRanges();
-  const [text, value, commit] = found;
+  const [text, value, commit, multiline] = found;
   const box = text.getBoundingClientRect();
   const fontSize =
     parseFloat(text.getAttribute("font-size") || 13) *
     (text.getScreenCTM()?.a || 1);
-  // Labels spell a line break as a literal `\n`; the box shows real ones.
+  // Only station labels take line breaks, spelled as a literal `\n` in the
+  // source; every other text is one line.
   const input = document.createElement("textarea");
   input.className = "inline-text-edit";
-  input.value = value.replaceAll("\\n", "\n");
+  input.value = multiline ? value.replaceAll("\\n", "\n") : value;
   const fit = () => (input.rows = input.value.split("\n").length);
   fit();
   Object.assign(input.style, {
@@ -2978,13 +2992,14 @@ function onPreviewDblClick(e) {
     if (done) return;
     done = true;
     document.removeEventListener("pointerdown", outside, true);
-    const next = input.value.trim().replaceAll("\n", "\\n");
+    const next = input.value.trim().replaceAll("\n", multiline ? "\\n" : " ");
     input.remove();
     if (save && next && next !== value) commit(next);
   };
   input.addEventListener("input", fit);
   input.addEventListener("keydown", (k) => {
-    if (k.key === "Enter" && !k.shiftKey) {
+    if (k.isComposing) return;
+    if (k.key === "Enter" && (!k.shiftKey || !multiline)) {
       k.preventDefault();
       finish(true);
     } else if (k.key === "Escape") {

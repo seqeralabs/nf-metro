@@ -1187,6 +1187,36 @@ test("double-clicking drawn text in free edit renames it in the source", async (
   await page.locator('.mode-btn[data-mode="select"]').click();
 });
 
+test("only station labels take line breaks when edited on the map", async () => {
+  await loadFreeMap();
+  await page
+    .locator('#preview text.nf-metro-section-label[data-section-id="s1"]')
+    .dblclick();
+  await page.locator(".inline-text-edit").fill("Top");
+  await page.keyboard.press("Shift+Enter");
+  await expect(page.locator(".inline-text-edit")).toHaveCount(0);
+  expect(await getValue()).toContain("subgraph s1 [Top]");
+  expect(await getValue()).not.toContain("\\n");
+
+  await page.locator("#preview text.nf-metro-legend-text").first().dblclick();
+  await page.locator(".inline-text-edit").fill("A|B");
+  await page.keyboard.press("Enter");
+  expect(await getValue()).toContain("%%metro line: a | A B | #f00");
+});
+
+test("Enter that confirms an IME composition does not save the edit", async () => {
+  await loadFreeMap();
+  await page
+    .locator('#preview text.nf-metro-station-label[data-station-id="n1"]')
+    .dblclick();
+  const box = page.locator(".inline-text-edit");
+  await box.fill("Composing");
+  await box.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(box).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  expect(await getValue()).toContain("n1[N1]");
+});
+
 test("each free-edit op moves the drawn geometry without touching the source", async () => {
   await loadFreeMap();
   const source = await getValue();
