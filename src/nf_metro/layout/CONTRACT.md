@@ -1092,7 +1092,9 @@ in pipeline order.
   the port's Y, beyond a LEFT/RIGHT exit (`_divergence_junction_xy`).
   `_resolve_source_xy` reads that position before junctions are placed, except
   off a TOP exit, where entry alignment reads the port's own row instead
-  (`_top_exit_alignment_xy`). Merge junctions sit at
+  (`_top_exit_alignment_xy`): on the port's X for a vertical-flow section's
+  trailing TOP exit, and `JUNCTION_MARGIN` to the port's right for any other TOP
+  exit. Merge junctions sit at
   `max(pred.x) + JUNCTION_MARGIN, entry_port.y`. A fan-out junction on a
   LEFT/RIGHT exit stands `EDGE_TO_BUNDLE_CLEARANCE` from the wall instead
   wherever a branch descends the junction's own X - the column is then a
