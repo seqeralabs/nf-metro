@@ -34,8 +34,12 @@ STACKED_FORKS = (
     "tb_bottom_exit_junction_stacked_fork_two_lines.mmd",
     "bt_top_exit_junction_stacked_fork_two_lines.mmd",
 )
+FORK_THROUGH_FANNING_SECTION = (
+    "tb_bottom_exit_junction_fork_through_fanning_section.mmd"
+)
 FIXTURES = (
     *STACKED_FORKS,
+    FORK_THROUGH_FANNING_SECTION,
     "bottom_exit_junction_collinear_top_entry.mmd",
     "bottom_exit_junction_offset_target.mmd",
 )
@@ -103,6 +107,16 @@ def test_inter_section_legs_clear_other_sections(name: str) -> None:
         graph, margin=0.0, _precomputed=(offsets, routes)
     )
     assert not violations, [violation.message for violation in violations]
+
+
+def test_fork_through_a_fanning_section_renders() -> None:
+    """Two lines forked off a TB trailing exit both enter the section below,
+    which fans them, and one runs on past it: the straight drop leaves the
+    fork's own Y, where its lane offset lies on X, so the route frame stays
+    continuous through the junction."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert render_string((TOPOLOGIES / FORK_THROUGH_FANNING_SECTION).read_text())
 
 
 _TWO_BRANCHES_PAST_THE_STACK = """\
