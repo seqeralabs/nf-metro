@@ -59,7 +59,7 @@ them, so a long run can lose the back half of this file or drop it entirely once
 other skills are invoked. The ordering below puts the procedure and the tier
 contract first for that reason; do not move the rationale above them.
 
-## The twelve steps
+## The steps
 
 Each step's detail is in the reference named beside it. Do not skip a step
 because its detail is not inline.
