@@ -20,6 +20,13 @@ history.
 - Playground: double-click a station label, section name, legend entry or
   the title to rename it on the map. Enter saves and Escape cancels.
 - A legend entry's text for a single line carries `data-line-id`.
+- Free text on the map: `%%metro text: id | x,y[,width] [options] | text`
+  draws a text box at canvas coordinates, wrapped to its width, with
+  `size=`, `bold`, `italic`, `align=` and a `color=` light/dark pair. The
+  CLI draws it in every output format.
+- Playground: **Add text** places a text box by click or drag; type into it
+  on the canvas, drag it to move it, drag its handles to set the wrap width,
+  and style or delete it from the side panel. Works in Select and Free edit.
 - `%%metro legend_layout: horizontal` (`--legend-layout`) lays the legend
   entries, marker key included, out in rows that wrap at the map's width.
 - `%%metro legend_width:` and `legend_height:` (`--legend-width`,

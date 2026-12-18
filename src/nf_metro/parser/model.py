@@ -6,7 +6,14 @@ import warnings
 from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Literal,
+    TypedDict,
+    get_args,
+)
 
 from nf_metro.errors import NfMetroError, UnknownInactiveLineError
 from nf_metro.options import Placement
@@ -397,6 +404,35 @@ class StationGroup:
     position: Literal["above", "below"] = "below"
 
 
+TextAlign = Literal["left", "center", "right"]
+TEXT_ALIGNS: tuple[TextAlign, ...] = get_args(TextAlign)
+# Far beyond any real map; keeps a typo from sizing a canvas out of memory.
+TEXT_MAX_COORD = 20_000.0
+TEXT_MAX_SIZE = 500.0
+
+
+@dataclass
+class CanvasText:
+    """A free text box placed on the canvas by ``%%metro text:``.
+
+    Decorative: drawn at its own canvas coordinates and never moves the map.
+    With a ``width`` the text wraps to it; without one each line runs free.
+    Colours left unset follow the theme's title colour.
+    """
+
+    id: str
+    text: str
+    x: float
+    y: float
+    width: float | None = None
+    font_size: float | None = None
+    bold: bool = False
+    italic: bool = False
+    align: TextAlign = "left"
+    color: str | None = None
+    dark_color: str | None = None
+
+
 @dataclass
 class Interchange:
     """A cross-track interchange: one logical step several lines pass through
@@ -650,6 +686,7 @@ class MetroGraph:
         default_factory=BypassRequestState, compare=False, repr=False
     )
     groups: list[StationGroup] = field(default_factory=list)
+    texts: list[CanvasText] = field(default_factory=list)
     grid_overrides: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
     layout_provenance: LayoutProvenance = field(
         default_factory=LayoutProvenance, repr=False
