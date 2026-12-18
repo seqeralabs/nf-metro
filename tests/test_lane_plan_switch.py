@@ -875,16 +875,10 @@ _L_SHAPE_DROP = (
     "column past a section on the band, on the other side from the turned "
     "hop round that section the record states"
 )
-_STACK_DETOUR_SIDE = (
-    "the junction branch's around-stack detour takes the lane plan's "
-    "stack-detour side, the other side from the screen-below default the "
-    "approach record states"
-)
 # Per property, the maps it is known to fail on, with why.
 DRAWN_PROPERTY_FAILURES = {
     _every_approach_arrives_on_its_planned_side: {
         "examples/topologies/peeloff_straight_drop_near_wall.mmd": _L_SHAPE_DROP,
-        "examples/topologies/tb_bottom_exit_fork_diamond.mmd": _STACK_DETOUR_SIDE,
     },
 }
 

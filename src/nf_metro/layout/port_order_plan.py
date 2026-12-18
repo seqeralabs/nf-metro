@@ -55,6 +55,13 @@ the turn-round side throughout; a plan in which two linked U-turns share a
 screen side raises.
 A direct turn-round whose two sides are clear and equally long takes the side
 with free room.  Any other U-turn keeps the screen-below side.
+A junction branch diverting round the sections stacked in its trailing exit's
+column (:func:`~nf_metro.layout.trailing_exits.stack_detours`) is a bypass on
+the side of the exit's bundle its line stands outermost on, so it peels off the
+fork crossing none of the fork's other lines.  A line alone on the exit, or
+inside other lanes, or on an exit whose lanes are undecided, passes on the exit
+section's lane-fan side.  The exit's own record of the branch, which the track
+plan reads to lay the exit's lanes, states that lane-fan side.
 
 **Entry order**, as a sort key with the earlier field deciding:
 
@@ -136,6 +143,7 @@ from nf_metro.layout.routing.orientation import (
     get_point_coordinate,
     lateral_axis,
 )
+from nf_metro.layout.trailing_exits import stack_detour_side, stack_detours
 from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide, Section
 
 _Point = tuple[float, float]
@@ -188,6 +196,10 @@ class SideRule(Enum):
     """A fork's branch off an exit heading across the entry's travel, holding the
     outermost lanes of its turn there, passes on the side the exit faces; a
     branch inside other lanes passes on the other side, crossing none of them."""
+    STACK_DETOUR = "stack-detour"
+    """A junction branch diverting round its trailing exit column's stack
+    passes on the side of the exit's bundle its line stands outermost on, else
+    on the exit section's lane-fan side (module docstring, **Approach**)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -493,6 +505,7 @@ class PortOrderBuilder:
         self.direct_hops: dict[tuple[str, str], _CorridorHop] | None = None
         self.corridor_sides: dict[tuple[str, str], tuple[int, SideRule]] = {}
         self.turn_round_fallbacks: list[tuple[str, str]] = []
+        self.stack_detours = stack_detours(graph)
 
     def point(self, node_id: str) -> _Point:
         station = self.graph.stations[node_id]
@@ -640,7 +653,10 @@ class PortOrderBuilder:
         reach = _behind(cell, here, travel)
         below = _sign(_lateral((0.0, 1.0), _ORIGIN, travel) or 1.0)
         self.approaching.add(key)
-        if reach < -SAME_Y_TOLERANCE:
+        stack = self.detour_side(entry_id, source_id, travel)
+        if stack is not None:
+            side, rule, kind = stack, SideRule.STACK_DETOUR, ApproachKind.BYPASS
+        elif reach < -SAME_Y_TOLERANCE:
             side, rule = self.u_turn_side(entry_id, source_id, below)
             kind = ApproachKind.U_TURN
         elif self.section_between(entry_id, source_id, travel, here, reach):
@@ -652,6 +668,29 @@ class PortOrderBuilder:
         record = Approach(entry_id, source_id, kind, side, rule, reach)
         self.approaches[key] = record
         return record
+
+    def detour_side(
+        self, entry_id: str, source_id: str, travel: Direction
+    ) -> int | None:
+        """:attr:`SideRule.STACK_DETOUR`'s side in *travel*'s frame, or
+        ``None`` where the two ports end no stack-diverted junction branch.
+        Only the entry's record reads the exit's lanes: the exit's record is
+        an input to them."""
+        line = self.stack_detours.get((source_id, entry_id))
+        exit_id = source_id
+        if line is None:
+            line = self.stack_detours.get((entry_id, source_id))
+            exit_id = entry_id
+        if line is None:
+            return None
+        section = self.graph.sections[self.graph.ports[exit_id].section_id]
+        fan = stack_detour_side(self.graph, section) * right_normal_axis_sign(travel)
+        lines = self.exit_order(exit_id) if exit_id == source_id else None
+        if lines is None:
+            return fan
+        stands = {-1} if lines[0] == line else set()
+        stands |= {1} if lines[-1] == line else set()
+        return fan if fan in stands or not stands else stands.pop()
 
     def section_between(
         self,

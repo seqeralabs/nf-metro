@@ -58,6 +58,7 @@ from nf_metro.layout.pass_metrics import (
     merge_route_margin,
 )
 from nf_metro.layout.phases._common import _content_station_ys
+from nf_metro.layout.port_order_plan import SideRule, port_travel
 from nf_metro.layout.routing.bundle import build_tapered_bundle
 from nf_metro.layout.routing.centrelines import (
     _Member,
@@ -151,6 +152,7 @@ from nf_metro.layout.routing.normalize import (
     restacked_corner_offset,
     restacked_lead_start,
 )
+from nf_metro.layout.routing.offsets import _approach_record
 from nf_metro.layout.routing.offsets import _recorded_approach as _recorded_side
 from nf_metro.layout.routing.perp import (
     _perp_entry_crossing_x,
@@ -2577,13 +2579,20 @@ def _route_tb_bottom_exit(
 def _around_stack_channel_x(f: _InterFacts, src_sec: Section) -> float:
     """X of the channel just beside the feeder's stacked column.
 
-    The channel is seated a corner-and-step out from the column's edge on the
-    :func:`stack_detour_side` of *src_sec*, the feeder's section: the lane plan
-    orders a diverted junction branch's lanes by that same side, so the line
-    peels into the channel from the side of the bundle it stands on.
+    The channel is seated a corner-and-step out from the column's edge: for a
+    stack-diverted junction branch on the side its approach record states
+    (:attr:`~nf_metro.layout.port_order_plan.SideRule.STACK_DETOUR`), else on
+    the :func:`stack_detour_side` of *src_sec*, the feeder's section.
     """
     assert f.src_col is not None
-    side = stack_detour_side(f.graph, src_sec, f.ctx.positive_fan)
+    if f.ctx.stack_diverted_branches.get(f.edge.source) == f.edge:
+        record = _approach_record(f.graph, f.edge)
+        assert record is not None and record.rule is SideRule.STACK_DETOUR
+        side = record.side * right_normal_axis_sign(
+            port_travel(f.graph.ports[f.edge.target])
+        )
+    else:
+        side = stack_detour_side(f.graph, src_sec, f.ctx.positive_fan)
     step = f.ctx.curve_radius + f.ctx.offset_step
     if side < 0:
         return col_left_edge(f.graph, f.src_col, default=f.sx) - step

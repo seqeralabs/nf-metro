@@ -151,6 +151,8 @@ ALLOWED_IMPORTS = {
             ("itertools", "product"),
             ("typing", "Literal"),
             ("types", "MappingProxyType"),
+            ("nf_metro.layout.trailing_exits", "stack_detour_side"),
+            ("nf_metro.layout.trailing_exits", "stack_detours"),
         }
     ),
     lane_plan_module: frozenset(
@@ -206,7 +208,7 @@ ALLOWED_IMPORTS = {
             ("nf_metro.parser.model", "Station"),
             ("nf_metro.parser.model", "is_bypass_v"),
             ("typing", "NamedTuple"),
-            ("nf_metro.layout.trailing_exits", "stack_detours"),
+            ("nf_metro.layout.port_order_plan", "SideRule"),
         }
     ),
     fan_ordering_module: frozenset(

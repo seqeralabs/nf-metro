@@ -4,8 +4,9 @@ A trailing exit is the port a TB section's trunk leaves through its BOTTOM
 edge, or a BT section's through its TOP.  A divergence junction fed through one
 stands on the exit's column, and a branch carrying the line on down that column
 may have to divert round a section stacked in a row between.  Which branch
-diverts, and on which side, is decided here from structure and placement alone,
-so section placement, the lane plan and routing all read one decision.
+diverts is decided here from structure and placement alone, so section
+placement, the port-order plan and routing all read one decision; the side it
+diverts on is the port-order plan's approach record for the branch.
 """
 
 from __future__ import annotations
@@ -84,32 +85,26 @@ def stack_diverted_junction_branches(
 def stack_detour_side(
     graph: MetroGraph, section: Section, positive_fan: set[str] | None = None
 ) -> int:
-    """Screen-axis sign of the side a trailing-exit run detours round the stack
-    in *section*'s column: the side its lanes fan to (the lane sign of
-    ``_section_lane_frame``, positive-fan aware), as a row hop's U-bypass
-    passes on its lane-fan side."""
+    """Screen-axis sign of the side *section*'s lanes fan to (the lane sign of
+    ``_section_lane_frame``, positive-fan aware): the side a run down its
+    trailing exit's column takes round the stack there when nothing else
+    decides it, as a row hop's U-bypass passes on its lane-fan side."""
     # Not at module level: routing.common and routing.context import this module.
     from nf_metro.layout.routing.context import _section_lane_frame
 
     return int(_section_lane_frame(graph, section, positive_fan).secondary_sign)
 
 
-def stack_detours(graph: MetroGraph) -> dict[tuple[str, str, str], int]:
-    """``(exit, line, entry)`` of each junction branch diverting round its
-    column's stack (:func:`stack_diverted_junction_branches`), to the screen
-    side it detours on (:func:`stack_detour_side`)."""
+def stack_detours(graph: MetroGraph) -> dict[tuple[str, str], str]:
+    """``(exit, entry)`` of each junction branch diverting round its column's
+    stack (:func:`stack_diverted_junction_branches`), to the line it carries."""
     exit_ports = divergence_junction_exit_ports(graph)
-    detours: dict[tuple[str, str, str], int] = {}
-    for junction_id, edge in stack_diverted_junction_branches(
-        graph, exit_ports
-    ).items():
-        exit_id = exit_ports[junction_id]
-        section = trailing_exit_section(graph, graph.ports[exit_id])
-        assert section is not None
-        detours[(exit_id, edge.line_id, edge.target)] = stack_detour_side(
-            graph, section
-        )
-    return detours
+    return {
+        (exit_ports[junction_id], edge.target): edge.line_id
+        for junction_id, edge in stack_diverted_junction_branches(
+            graph, exit_ports
+        ).items()
+    }
 
 
 def _stack_diverted_branch(

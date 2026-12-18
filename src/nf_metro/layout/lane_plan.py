@@ -294,6 +294,7 @@ from nf_metro.layout.port_order_plan import (
     PortOrder,
     PortOrderBuilder,
     PortOrderPlan,
+    SideRule,
     approach_source,
     decide_ports,
     merge_orders,
@@ -307,7 +308,6 @@ from nf_metro.layout.routing.common import (
 )
 from nf_metro.layout.routing.context import _section_lane_frame
 from nf_metro.layout.routing.orientation import direction_vector
-from nf_metro.layout.trailing_exits import stack_detours
 from nf_metro.parser.model import (
     LineSpread,
     MetroGraph,
@@ -697,7 +697,6 @@ class _Tracks:
         }
         self.step = graph_offset_step(graph)
         self.builder = PortOrderBuilder(graph, self.exit_order, self.seam_order)
-        self.stack_detours = stack_detours(graph)
         self.lanes: dict[tuple[str, str], int] = {}
         self.seam_lanes: dict[str, dict[str, int]] = {}
         self.seam_sources: dict[tuple[str, str], str] = {}
@@ -1442,9 +1441,10 @@ class _Tracks:
         """Where *lid* heads for past *exit_id*, per consumer: an off-band
         consumer's cell lateral (a far-side approach reversing it), else the
         approach record read from the exit, or from a flow-side consumer entry
-        when it states a side across a parallel travel.  A stack detour
-        (:attr:`stack_detours`) takes its magnitude from that exit's approach
-        record and its sign from the side it detours on."""
+        when it states a side across a parallel travel.  A stack detour's
+        entry record reads this exit's order, so only the exit's record
+        (:attr:`~nf_metro.layout.port_order_plan.SideRule.STACK_DETOUR`)
+        places it."""
         graph, builder = self.graph, self.builder
         here = builder.cell_centre(exit_id)
         if here is None:
@@ -1463,11 +1463,9 @@ class _Tracks:
                     lateral = -lateral
                 out.append(_Reach(lateral, _ahead(cell, here, travel), node))
                 continue
-            lateral = -builder.approach(exit_id, node).lateral
-            detour_side = self.stack_detours.get((exit_id, lid, node))
-            if detour_side is not None:
-                lateral = abs(lateral) * detour_side * right_normal_axis_sign(travel)
-            elif entry:
+            record = builder.approach(exit_id, node)
+            lateral = -record.lateral
+            if entry and record.rule is not SideRule.STACK_DETOUR:
                 assert port is not None
                 own = builder.approach(node, exit_id)
                 parallel = _dot(port_travel(port), travel)

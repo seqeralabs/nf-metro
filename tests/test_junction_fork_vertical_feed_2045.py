@@ -21,8 +21,11 @@ from layout_validator import _segments_cross, check_edge_section_crossing
 
 from nf_metro.api import render_string
 from nf_metro.layout.geometry import section_lane_sign
+from nf_metro.layout.lane_plan import recorded_lane_plan
 from nf_metro.layout.phases.junctions import _resolve_source_xy
+from nf_metro.layout.port_order_plan import SideRule, port_travel
 from nf_metro.layout.route_topology import divergence_junction_exit_ports
+from nf_metro.layout.routing.common import right_normal_axis_sign
 from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.trailing_exits import stack_diverted_junction_branches
@@ -226,35 +229,49 @@ def test_branch_past_a_section_its_sibling_enters_diverts() -> None:
     assert any(x < trunk.bbox_x or x > trunk.bbox_x + trunk.bbox_w for x, _y in detour)
 
 
-TWO_LINE_STACKED_FORKS = tuple(name for name in STACKED_FORKS if "two_lines" in name)
+DIVERTED_FORKS = (
+    *STACKED_FORKS,
+    FORK_THROUGH_FANNING_SECTION,
+    "tb_bottom_exit_fork_diamond.mmd",
+)
 
 
-@pytest.mark.parametrize("name", TWO_LINE_STACKED_FORKS)
-def test_diverted_branch_leaves_on_its_detour_side(name: str) -> None:
-    """The branch diverting round the stack peels off the bundle on the side
-    its detour channel runs, so it never crosses the branch carrying straight
-    on down the column."""
-    graph, _offsets, _routes, polylines = _laid_out_text(
-        (TOPOLOGIES / name).read_text()
-    )
-    junction, _port = _fork(graph)
+@pytest.mark.parametrize("name", DIVERTED_FORKS)
+def test_diverted_branch_detours_on_the_side_it_stands_on(name: str) -> None:
+    """The branch diverting round the stack runs its channel on the side its
+    approach record states, and peels off the bundle on that side, so it
+    crosses no other line's branch at the fork."""
+    graph, _offsets, _routes, polylines = _laid_out(name)
+    junction, port = _fork(graph)
     diverted = _stack_diversions(graph)[junction.id]
+    plan = recorded_lane_plan(graph)
+    assert plan is not None
+    record = plan.port_orders.approaches[(diverted.target, port.id)]
+    side = record.side * right_normal_axis_sign(
+        port_travel(graph.ports[diverted.target])
+    )
     (detour,) = [points for route, points in polylines if route.edge == diverted]
-    (straight,) = [
+    channel_x = max((x for x, _y in detour), key=lambda x: abs(x - junction.x))
+    assert (channel_x - junction.x) * side > 0, (
+        f"{diverted.line_id}'s channel at x={channel_x} runs on the other side "
+        f"of the fork at x={junction.x} from its record's side {side:+d}"
+    )
+    siblings = [
         points
         for route, points in polylines
-        if route.edge.source == junction.id and route.edge != diverted
+        if route.edge.source == junction.id and route.line_id != diverted.line_id
     ]
-    channel_x = max((x for x, _y in detour), key=lambda x: abs(x - junction.x))
-    assert (detour[0][0] - straight[0][0]) * (channel_x - junction.x) > 0, (
-        f"{diverted.line_id} leaves the fork at x={detour[0][0]} on the far side "
-        f"of {straight[0][0]} from its channel at x={channel_x}"
-    )
-    assert not any(
-        _segments_cross(*a, *b) is not None
-        for a in zip(detour, detour[1:])
-        for b in zip(straight, straight[1:])
-    )
+    for sibling in siblings:
+        assert (detour[0][0] - sibling[0][0]) * side > 0, (
+            f"{diverted.line_id} leaves the fork at x={detour[0][0]} inside "
+            f"x={sibling[0][0]} from its channel's side {side:+d}"
+        )
+        assert not any(
+            _segments_cross(*a, *b) is not None
+            for a in zip(detour, detour[1:])
+            for b in zip(sibling, sibling[1:])
+        )
+    assert record.rule is SideRule.STACK_DETOUR
 
 
 @pytest.mark.parametrize(
