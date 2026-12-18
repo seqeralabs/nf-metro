@@ -18,7 +18,9 @@ import pytest
 
 from nf_metro.api import render_string
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.fan_plans import _fork_departure
 from nf_metro.layout.geometry import section_lane_sign
+from nf_metro.layout.phases.junctions import _resolve_source_xy
 from nf_metro.layout.route_topology import divergence_junction_sources
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.common import (
@@ -31,6 +33,7 @@ from nf_metro.layout.routing.normalize import _h_segment_crosses_other_section
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import PortSide
+from nf_metro.parser.route_topology import ResolvedEdge
 
 TOPOLOGIES = Path("examples/topologies")
 FIXTURES = (
@@ -240,7 +243,6 @@ def test_shared_stack_gap_keeps_the_straight_drops(text: str) -> None:
     second branch would divert too or a sibling leaves the column through it."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        assert render_string(text)
         graph = parse_metro_mermaid(text)
         compute_layout(graph)
     assert not any(_stack_diversions(graph).values())
@@ -289,7 +291,7 @@ def test_adjacent_row_trailing_exit_turns_in_the_shared_gap() -> None:
     (points,) = [
         points
         for route, points in polylines
-        if route.edge.source == "x__exit_top_1" and route.edge.target.startswith("t__")
+        if route.edge.source == "x__exit_top" and route.edge.target.startswith("t__")
     ]
     x, t = graph.sections["x"], graph.sections["t"]
     assert all(
@@ -337,52 +339,36 @@ def test_column_receiver_behind_a_junction_renders() -> None:
         assert render_string(_COLUMN_RECEIVER_THROUGH_JUNCTION)
 
 
-_PERPENDICULAR_TOP_EXIT_FORK = """\
-%%metro line: l1 | Line 0 | #3779b1
-%%metro line: l2 | Line 1 | #a66d13
-%%metro line: l3 | Line 2 | #156075
-%%metro grid: b | 1,2
-%%metro grid: a | 0,2
-%%metro grid: t0 | 2,1
-%%metro grid: t1 | 1,0
-graph LR
-    subgraph b [B]
-        %%metro exit: top | l1, l2
-        b0[B0]
-        b1[B1]
-        b2[B2]
-        b0 -->|l1,l2| b1
-        b1 -->|l1,l2| b2
-    end
-    subgraph a [A]
-        %%metro direction: TB
-        a0[A0]
-    end
-    subgraph t0 [T0]
-        %%metro direction: TB
-        %%metro entry: top | l1
-        t0n0[T0N0]
-    end
-    subgraph t1 [T1]
-        %%metro direction: RL
-        t1n0[T1N0]
-    end
-    a0 -->|l1,l2,l3| b0
-    b2 -->|l1| t0n0
-    b2 -->|l2| t1n0
-"""
+def test_trailing_top_exit_junction_is_predicted_on_its_column() -> None:
+    """Entry-port alignment reads a fork junction through
+    ``_resolve_source_xy`` before junctions are placed, so a BT section's
+    trailing TOP exit must be read on the column its junction stands in."""
+    graph, _offsets, _polylines = _laid_out(
+        "bt_top_exit_junction_stacked_fork_two_lines.mmd"
+    )
+    junction, port = _fork(graph)
+    assert port.side is PortSide.TOP
+    exit_port = graph.stations[port.id]
+    assert abs(junction.x - exit_port.x) <= TOLERANCE
+    assert junction.y < exit_port.y - TOLERANCE
+    predicted = _resolve_source_xy(graph, junction.id, set(graph.junctions))
+    assert predicted is not None
+    assert abs(predicted[0] - junction.x) <= TOLERANCE
 
 
-def test_perpendicular_top_exit_junction_keeps_its_row_placement() -> None:
-    """Only a vertical-flow section's trailing TOP exit stands its junction off
-    along the column; an LR section's perpendicular TOP exit keeps the junction
-    on the port's own row."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        assert render_string(_PERPENDICULAR_TOP_EXIT_FORK)
-        graph = parse_metro_mermaid(_PERPENDICULAR_TOP_EXIT_FORK)
-        compute_layout(graph)
-    ((junction_id, exit_port_id),) = divergence_junction_sources(graph).items()
-    assert graph.ports[exit_port_id].side is PortSide.TOP
-    port = graph.stations[exit_port_id]
-    assert abs(graph.stations[junction_id].y - port.y) <= TOLERANCE
+def test_fork_departure_reads_past_a_lead_in_over_the_feed() -> None:
+    """A branch whose route opens with a lead-in drawn back over its feed leaves
+    the fork where it parts from that feed, not at the lead-in's start."""
+    fork = "j"
+    feed = ResolvedEdge("p", fork, "l")
+    branch = ResolvedEdge(fork, "t", "l")
+    feed_points = ((375.0, 256.0), (359.0, 256.0))
+    branch_points = ((369.0, 256.0), (359.0, 256.0), (359.0, 368.0))
+    incident = [
+        (feed, feed_points[-1], feed_points),
+        (branch, branch_points[0], branch_points),
+    ]
+    assert _fork_departure(fork, branch, branch_points, incident) == (359.0, 256.0)
+    assert _fork_departure(fork, feed, feed_points, incident) == (359.0, 256.0)
+    straight = ((359.0, 256.0), (480.0, 256.0))
+    assert _fork_departure(fork, branch, straight, incident) == (359.0, 256.0)

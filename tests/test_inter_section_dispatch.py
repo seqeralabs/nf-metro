@@ -390,12 +390,8 @@ def test_a_bottom_exit_junctions_merge_trunk_routes_as_the_merge_trunk(
     )
     selected = _selected(
         edge=SimpleNamespace(source="j", target="m", line_id="L"),
-        ctx=SimpleNamespace(
-            junction_ids=set(),
-            fanout_junctions=set(),
+        ctx=_ctx(
             bottom_exit_junctions={"j"},
-            tb_sections=set(),
-            station_offsets={},
             merge=SimpleNamespace(trunk_source={"m": "j"}, branch_edges=set()),
         ),
     )
