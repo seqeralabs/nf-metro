@@ -1,9 +1,10 @@
 """A vertical-flow beside-pill label has its room from Stage 1.1 sizing.
 
-Where a request helper skirts a station, Stage 1.1 records the side the
-helper sits on and reserves room for the station's label on the other side,
-clear of every column whose lines run through the label's height.  The label
-pass then draws the label on that side and grows no box.
+Stage 1.1 fixes the side of every beside-pill label, away from a request
+helper that skirts its station, and reserves the label's room there; a skirted
+station's room is also clear of every column whose lines run through the
+label's height.  The label pass then draws the label on that side and grows no
+box.
 """
 
 from __future__ import annotations
@@ -15,8 +16,9 @@ import pytest
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout import labels
-from nf_metro.layout.bypass_requests import beside_label_side
+from nf_metro.layout.bypass_requests import beside_label_side, skirted_stations
 from nf_metro.layout.labels import LabelPlacement, _LabelCtx, label_text_width
+from nf_metro.layout.phases import single_section
 from nf_metro.layout.phases.single_section import _reserve_beside_label_room
 from nf_metro.parser.model import MetroGraph, Section, Station
 from nf_metro.render import emit_render_plan, validate_render
@@ -25,8 +27,8 @@ from nf_metro.render.validate import LABEL_STRIKE
 
 ROOT = Path(__file__).parents[1]
 
-# Each map has a label a request helper sends to the high-x side, where Stage
-# 1.1's left-side rule alone leaves no room for it.
+# Each map has a label a request helper sends to the high-x side, away from
+# the low-x side a label takes by default.
 RIGHT_SENT = (
     "tests/data/corridor_cohort_witnesses/unpatched_mates_resized.mmd",
     "tests/fixtures/regressions/approach_order_shared_line_feeders.mmd",
@@ -39,19 +41,21 @@ def test_a_recorded_side_label_grows_no_box_and_is_struck_by_nothing(
 ) -> None:
     source = ROOT / path
     graph = prepare_graph(source.read_text(), source_dir=str(source.parent))
-    recorded = {sid for sid in graph.stations if beside_label_side(graph, sid)}
-    assert any(beside_label_side(graph, sid) == -1.0 for sid in recorded)
+    skirted = {
+        sid
+        for section_id in graph.sections
+        for sid in skirted_stations(graph, section_id, graph.stations)
+    }
+    assert any(beside_label_side(graph, sid) == 1.0 for sid in skirted)
     grown: list[tuple[str, tuple[float, float], tuple[float, float]]] = []
     place = labels._place_tb_label
 
-    def spy(
-        ctx: _LabelCtx, station: Station, placements: list[LabelPlacement]
-    ) -> LabelPlacement:
+    def spy(ctx: _LabelCtx, station: Station) -> LabelPlacement:
         section = ctx.graph.sections[station.section_id or ""]
         before = (section.bbox_x, section.bbox_w)
-        placed = place(ctx, station, placements)
+        placed = place(ctx, station)
         after = (section.bbox_x, section.bbox_w)
-        if station.id in recorded and after != before:
+        if after != before:
             grown.append((station.id, before, after))
         return placed
 
@@ -71,9 +75,12 @@ def test_a_recorded_side_label_grows_no_box_and_is_struck_by_nothing(
 _LABEL = "a_label_wider_than_the_column_pitch"
 
 
-def _label_beside_a_column(column_y: float, out: float) -> tuple[MetroGraph, Section]:
-    """Station ``a`` at the origin, its label sent to the *out* side of X, and
-    an unlabelled column ``b`` 60 px out on that side at *column_y*."""
+def _label_beside_a_column(
+    column_y: float, out: float, monkeypatch: pytest.MonkeyPatch
+) -> tuple[MetroGraph, Section]:
+    """Station ``a`` at the origin, skirted by a request helper that sends its
+    label to the *out* side of X, and an unlabelled column ``b`` 60 px out on
+    that side at *column_y*."""
     graph = MetroGraph()
     section = Section(id="sec", name="Sec", direction="TB")
     section.bbox_x, section.bbox_y = -110.0, -50.0
@@ -84,13 +91,16 @@ def _label_beside_a_column(column_y: float, out: float) -> tuple[MetroGraph, Sec
         station.x, station.y = x, y
         graph.add_station(station)
         section.station_ids.append(sid)
-    graph._bypass_request_state.beside_label_sides["a"] = -out
+    graph._bypass_request_state.beside_label_sides["a"] = out
+    monkeypatch.setattr(single_section, "skirted_stations", lambda *_: {"a"})
     return graph, section
 
 
 @pytest.mark.parametrize("out", [1.0, -1.0], ids=["right", "left"])
-def test_a_column_clear_of_the_label_height_keeps_its_place(out: float) -> None:
-    graph, section = _label_beside_a_column(200.0, out)
+def test_a_column_clear_of_the_label_height_keeps_its_place(
+    out: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph, section = _label_beside_a_column(200.0, out, monkeypatch)
     _reserve_beside_label_room(graph, section, graph)
     a, b = graph.stations["a"], graph.stations["b"]
     assert out * (b.x - a.x) == pytest.approx(60.0)
@@ -98,9 +108,9 @@ def test_a_column_clear_of_the_label_height_keeps_its_place(out: float) -> None:
 
 @pytest.mark.parametrize("out", [1.0, -1.0], ids=["right", "left"])
 def test_a_column_through_the_label_height_moves_clear_of_the_label(
-    out: float,
+    out: float, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    graph, section = _label_beside_a_column(0.0, out)
+    graph, section = _label_beside_a_column(0.0, out, monkeypatch)
     _reserve_beside_label_room(graph, section, graph)
     a, b = graph.stations["a"], graph.stations["b"]
     assert out * (b.x - a.x) > label_text_width(_LABEL)

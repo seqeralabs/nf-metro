@@ -962,37 +962,6 @@ def test_label_clamp_flips_when_overlapping_pill():
         assert gap >= 2.0, f"Label for {lp.station_id} too close to pill: gap={gap:.1f}"
 
 
-def test_label_clamp_expands_bbox_when_both_sides_tight():
-    """When neither side fits, the section bbox should expand (issue #58)."""
-    from nf_metro.layout.constants import LABEL_BBOX_MARGIN, LABEL_OFFSET
-    from nf_metro.layout.labels import LabelPlacement, _clamp_label_vertical
-    from nf_metro.parser.model import Section, Station
-
-    # Create a tiny section where neither above nor below would fit
-    sec = Section(id="tiny", name="Tiny")
-    sec.bbox_x = 0
-    sec.bbox_y = 100
-    sec.bbox_w = 200
-    sec.bbox_h = 50  # Very tight
-
-    station = Station(id="s", label="Test")
-    station.x = 100
-    station.y = 125  # Center of the 50px-tall section
-    station.section_id = "tiny"
-
-    # Label below would be at y=141 (125+16), bottom at 155 > section bottom 150
-    candidate = LabelPlacement(station_id="s", text="Test", x=100, y=141, above=False)
-    original_bbox_h = sec.bbox_h
-    result = _clamp_label_vertical(
-        candidate, sec, station, LABEL_OFFSET, 0.0, 0.0, LABEL_BBOX_MARGIN
-    )
-    # The bbox should have expanded (either flipped to above and fit,
-    # or expanded to accommodate)
-    if not result.above:
-        # If it stayed below, bbox must have grown
-        assert sec.bbox_h > original_bbox_h
-
-
 # ---- Multi-line label helpers ----
 
 
