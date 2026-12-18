@@ -20,7 +20,7 @@
   "common.py::for edge in graph.edges_from(port_id):::#1",
   "common.py::for i in range(len(pts) - 1):::#1",
   "common.py::for port in junction_source_ports(graph, station.id):::#1",
-  "common.py::if (::#3",
+  "common.py::if (::#2",
   "common.py::if abs(denominator) <= COORD_TOLERANCE:::#1",
   "common.py::if abs(dx) <= COORD_TOLERANCE and abs(dy) <= COORD_TOLERANCE:::#1",
   "common.py::if abs(point[0] - ax) <= tol and abs(point[1] - ay) <= tol:::#1",
