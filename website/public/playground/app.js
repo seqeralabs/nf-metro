@@ -1009,19 +1009,12 @@ function selectionCommands() {
     run: () => selectFromKeyboard(kind, id),
   });
   const sectionNames = new Map(sectionBlocks().map((b) => [b.id, b.name]));
-  const stationLabels = new Map();
-  for (const line of docLines()) {
-    const id = standaloneDeclId(line);
-    const decl = id && splitStationDecl(line);
-    if (decl) stationLabels.set(id, decl.label.trim());
-    else if (id) stationLabels.delete(id);
-  }
   return [
     ...Object.keys(geo.sections).map((id) =>
       named("section", id, (sectionNames.get(id) || "").trim()),
     ),
     ...Object.keys(geo.stations).map((id) =>
-      named("station", id, stationLabels.get(id)),
+      named("station", id, stationLabel(id)),
     ),
   ];
 }
@@ -1566,6 +1559,7 @@ const EDGE_RE = new RegExp(
     ")",
 );
 const DECL_RE = new RegExp("^\\s*(" + ID_PART + ")\\s*" + SHAPE + "?\\s*$");
+const BARE_DECL_RE = new RegExp("^\\s*(" + ID_PART + ")\\s*$");
 const HAS_ARROW = /--+>|--+|==+>|-\.->/;
 
 function escapeRe(s) {
@@ -1669,7 +1663,7 @@ function shapedLabel(open, label, close) {
 function standaloneDeclId(line) {
   const decl = splitStationDecl(line);
   if (decl) return decl.id;
-  return HAS_ARROW.test(line) ? null : (line.match(DECL_RE)?.[1] ?? null);
+  return line.match(BARE_DECL_RE)?.[1] ?? null;
 }
 
 // Every declaration of station `id`, in source order: a line of its own, or
@@ -1677,13 +1671,14 @@ function standaloneDeclId(line) {
 // bare one resetting it to the id. Comments declare nothing.
 function stationDecls(id) {
   const inline = new RegExp(
-    "(?:^|[^A-Za-z0-9_])" + escapeRe(id) + "\\s*" + SHAPE,
+    "^\\s*(?:\\|[^|]*\\|\\s*)?" + escapeRe(id) + "\\s*" + SHAPE,
   );
+  const segments = (line) => line.split(new RegExp(ARROW));
   const found = [];
   docLines().forEach((line, n) => {
     if (/^\s*%%/.test(line)) return;
     if (standaloneDeclId(line) === id) found.push({ n, inline: false });
-    else if (HAS_ARROW.test(line) && inline.test(line))
+    else if (HAS_ARROW.test(line) && segments(line).some((p) => inline.test(p)))
       found.push({ n, inline: true });
   });
   return found;
@@ -2362,6 +2357,7 @@ const MODE_HELP = [
       "Click a station, line, edge or section to see and edit its properties.",
       "Drag a section onto another grid cell to move it; this writes a %%metro grid: line.",
       "Drag a selected section's right or bottom edge to make it span more cells.",
+      "Double-click a station label, section name, legend entry or the title to rename it on the map; Enter saves and Escape cancels.",
       "Cmd/Ctrl+Z undoes a source change; Escape clears the selection.",
     ],
   ],
@@ -2383,6 +2379,7 @@ const MODE_HELP = [
       "Moves snap to half a station step, onto straight lines and onto other sections' edges; hold Alt to move freely.",
       "Shift-click or Shift-drag to select several; arrow keys nudge the selection.",
       "Click a route for its bends and lane order.",
+      "Double-click drawn text to rename it in the source.",
       "Cmd/Ctrl+Z undoes a hand edit and Cmd/Ctrl+Shift+Z redoes it.",
       "Engine layout (or the E key) flips to the layout without your hand edits and back; the edits are kept.",
     ],
@@ -3037,6 +3034,7 @@ function openTextEditor({
 }) {
   const input = document.createElement("textarea");
   input.className = className;
+  input.rows = 1;
   input.value = value;
   Object.assign(input.style, style);
   host.append(input);
@@ -3084,6 +3082,7 @@ function onPreviewDblClick(e) {
     parseFloat(text.getAttribute("font-size") || 13) *
     (text.getScreenCTM()?.a || 1);
   const font = getComputedStyle(text);
+  const scale = Math.max(fontSize, 12) / fontSize;
   // Only station labels take line breaks, spelled as a literal `\n` in the
   // source; every other text is one line.
   openTextEditor({
@@ -3093,7 +3092,7 @@ function onPreviewDblClick(e) {
     style: {
       left: `${box.left}px`,
       top: `${box.top}px`,
-      width: `${Math.max(box.width + 24, 120)}px`,
+      width: `${Math.max(box.width * scale + 24, 120)}px`,
       fontSize: `${Math.max(fontSize, 12)}px`,
       fontFamily: font.fontFamily,
       fontWeight: font.fontWeight,
