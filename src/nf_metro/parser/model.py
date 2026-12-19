@@ -22,6 +22,7 @@ from nf_metro.parser.provenance import LayoutProvenance
 if TYPE_CHECKING:
     from nf_metro.edits.model import Edit
     from nf_metro.layout.bypass_requests import SectionSeats
+    from nf_metro.layout.corridor_plan import CorridorPlan
     from nf_metro.layout.fan_plans import FanPlanExecution, FanPlanQuery
     from nf_metro.layout.lane_plan import LanePlan
     from nf_metro.layout.pass_metrics import LayoutMetrics
@@ -679,6 +680,7 @@ class MetroGraph:
         default=None, compare=False, repr=False
     )
     _lane_plan: LanePlan | None = field(default=None, compare=False, repr=False)
+    _corridor_plan: CorridorPlan | None = field(default=None, compare=False, repr=False)
     bypass_requests: tuple[BypassRequest, ...] = field(
         default=(), compare=False, repr=False
     )

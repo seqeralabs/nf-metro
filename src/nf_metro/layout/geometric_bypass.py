@@ -27,6 +27,7 @@ import copy
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
+from nf_metro.layout.corridor_plan import CorridorPlanNotDecided
 from nf_metro.layout.geometry import BBoxXIndex, segment_intersects_bbox
 from nf_metro.layout.phases._common import _station_marker_bbox, marker_cross_exempt
 from nf_metro.parser.model import (
@@ -112,6 +113,8 @@ def _evaluate(graph: MetroGraph, *, with_quality: bool = True) -> _LayoutEval:
     offsets = compute_station_offsets(graph)
     try:
         routes = route_edges(graph, station_offsets=offsets)
+    except CorridorPlanNotDecided:
+        raise
     except Exception:  # noqa: BLE001 - routing failures surface in their own guards
         return _LayoutEval()
 

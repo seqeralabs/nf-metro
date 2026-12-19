@@ -20,6 +20,7 @@ from nf_metro.layout.constants import (
     X_SPACING,
     graph_offset_step,
 )
+from nf_metro.layout.corridor_plan import CorridorPlanNotDecided
 from nf_metro.layout.geometry import (
     AxisFrame,
     lanes_run_along_x,
@@ -1250,6 +1251,8 @@ def _line_crossed_file_icon_sinks(graph: MetroGraph) -> set[str]:
 
     try:
         routes = route_edges(graph, station_offsets=offsets)
+    except CorridorPlanNotDecided:
+        raise
     except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
         return set()
 

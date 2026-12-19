@@ -62,6 +62,9 @@ STATION_OFFSET_LAYOUT = "station-offset-layout"
 # Owned by the opt-in rail-mode layout (``layout/rail_mode.py``), a
 # self-contained path that runs instead of the numbered section pipeline.
 RAIL_LAYOUT = "rail-layout"
+# The corridor stage that closes each positioning pass after its last
+# placement stage (``layout/corridor_plan.py``).
+CORRIDOR_STAGE = "corridor"
 
 # Non-stage phases a writer_stage / reader_stage may name in place of a
 # CANONICAL_STAGE_ORDER id.
@@ -70,6 +73,7 @@ NON_STAGE_PHASES: tuple[str, ...] = (
     POST_LAYOUT,
     STATION_OFFSET_LAYOUT,
     RAIL_LAYOUT,
+    CORRIDOR_STAGE,
 )
 
 # Section-layout stage ids in execution order.  Mirrors the ``_snap(graph, ...)``
@@ -420,6 +424,19 @@ PHASE_FIELD_REGISTRY: dict[str, PhaseFieldSpec] = {
             "raises before the decision, and routing's record consumers through "
             "recorded_lane_plan; 'Lane plan record' in layout/CONTRACT.md "
             "states its lifetime"
+        ),
+    ),
+    "_corridor_plan": PhaseFieldSpec(
+        name="_corridor_plan",
+        writer_stage=CORRIDOR_STAGE,
+        reader_stages=(POST_LAYOUT,),
+        enforcement=FieldEnforcement.FALLBACK,
+        why=(
+            "the layout's corridor plan, cleared when each positioning pass "
+            "starts and decided once at the corridor stage that closes it; "
+            "dispatch and every inter-section handler read each connection's "
+            "path through corridor_path, which raises before the decision; "
+            "'Corridor plan' in layout/CONTRACT.md states its lifetime"
         ),
     ),
     "_rail_y": PhaseFieldSpec(

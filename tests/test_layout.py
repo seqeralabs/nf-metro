@@ -2020,7 +2020,6 @@ class TestPassCBisection:
             ("_guard_stations_in_sections", "after Stage 5.3"),
             ("_guard_no_station_overlap", "after Stage 6.12"),
             ("_guard_no_coincident_station_coords", "after Stage 6.4"),
-            ("_guard_no_line_crosses_non_consumer", "after Stage 6.12"),
         ],
     )
     def test_bisection_first_valid_threshold(self, guard_name, first_valid):
@@ -2043,6 +2042,40 @@ class TestPassCBisection:
             assert guards._bisection_should_run(guard_name, prev_phase) is False
         # Final-block phase is not in _PASS_C_BISECTION_ORDER; guard always runs.
         assert guards._bisection_should_run(guard_name, "after final") is True
+
+    def test_route_guards_run_only_after_the_corridor_stage(self, monkeypatch):
+        """A guard reading routes inspects decided corridor paths, which exist
+        only past the corridor stage that closes each positioning pass: it
+        runs at the closing ``after final`` boundary and at no Pass C
+        checkpoint, the bisection-safe ``_guard_no_line_crosses_non_consumer``
+        included."""
+        import dataclasses
+        import functools
+
+        from nf_metro.layout.phases import guards
+
+        ran: dict[str, list[str]] = {}
+
+        def spy(spec):
+            @functools.wraps(spec.fn)
+            def run(graph, phase, **kwargs):
+                ran.setdefault(spec.name, []).append(phase)
+                return spec.fn(graph, phase, **kwargs)
+
+            return dataclasses.replace(spec, fn=run)
+
+        monkeypatch.setattr(
+            guards,
+            "GUARD_REGISTRY",
+            tuple(
+                spy(spec) if "routes" in spec.needs else spec
+                for spec in guards.GUARD_REGISTRY
+            ),
+        )
+        compute_layout(parse_metro_mermaid(self._MMD), validate=True)
+
+        assert "_guard_no_line_crosses_non_consumer" in ran
+        assert {phase for phases in ran.values() for phase in phases} == {"after final"}
 
 
 def test_bundles_in_gap_dedupes_fanout_to_multiple_columns():

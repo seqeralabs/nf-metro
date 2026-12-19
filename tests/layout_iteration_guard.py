@@ -30,6 +30,12 @@ from the source on each run:
   its own module is a runner, to a fixed point.
   Nested functions count, so a ``_layout_pass`` closure over ``_compute_layout_scaled``
   is a runner.
+* **decision stages**: the functions named in ``DECISION_STAGES``, which
+  decide one of a layout's two records: ``seal_lane_plan`` (the lane plan, at
+  the close of 6.12) and ``decide_corridor_paths`` (the corridor plan, at the
+  corridor stage that closes each positioning pass).  They count as runners,
+  so a function deciding a record twice is a rerun and one deciding it on a
+  copy is a look-ahead.
 * **solver entry points**: every function in ``routing/corridor_cohorts.py``,
   nested ones included, whose name starts with ``solve``, ``_solve`` or ``seat``.
   A nested one is matched only inside its own module.
@@ -197,6 +203,7 @@ INACTIVE_PACKAGE = "inactive"
 # section and station placement.  Every layout module has exactly one role.
 ROUTING_MODULES = frozenset(
     {
+        "corridor_plan.py",
         "envelope_settlement.py",
         "fan_geometry.py",
         "fan_ordering.py",
@@ -284,6 +291,7 @@ MIN_SNAPSHOT_CHECKS_FOR_ROUTING_TABLE = 3
 POSTPASS_SKIP_PREFIXES = ("assert_", "validate_", "snapshot_", "planned_")
 MIN_SNAPS_FOR_TABLE = 3
 SOLVER_PREFIXES = ("solve", "_solve", "seat")
+DECISION_STAGES = frozenset({"seal_lane_plan", "decide_corridor_paths"})
 OFFSET_STATE_KWARGS = frozenset({"offsets", "station_offsets"})
 COPY_CALLS = frozenset({"deepcopy", "copy"})
 COPY_WRAPPERS = frozenset({"dict", "ChainMap"})
@@ -371,6 +379,7 @@ class Registry:
     runners: set[str] = field(default_factory=set)
     solver: set[str] = field(default_factory=set)
     solver_local: set[str] = field(default_factory=set)
+    decisions: set[str] = field(default_factory=set)
     routing_tables: set[str] = field(default_factory=set)
     table_postpasses: set[str] = field(default_factory=set)
     postpasses: set[str] = field(default_factory=set)
@@ -388,6 +397,7 @@ class Registry:
             | self.runners
             | self.solver
             | self.solver_local
+            | self.decisions
             | self.later_passes
         )
 
@@ -630,6 +640,7 @@ def build_registry(
     for func in funcs:
         if func.module == SOLVER and func.name.startswith(SOLVER_PREFIXES):
             (reg.solver_local if "." in func.qualname else reg.solver).add(func.name)
+    reg.decisions = {f.name for f in funcs if f.name in DECISION_STAGES}
 
     scope = [f for f in funcs if f.module == ENGINE]
     local_tables = {f.name for f in scope if f.name in reg.tables}
@@ -1133,7 +1144,13 @@ class _Scanner:
                 continue
             sites_by_name.setdefault(name, []).append(call)
         table_kinds = reg.table_phases
-        runner_kinds = reg.runners | reg.solver | reg.solver_local | reg.later_passes
+        runner_kinds = (
+            reg.runners
+            | reg.solver
+            | reg.solver_local
+            | reg.decisions
+            | reg.later_passes
+        )
         delegate_params = reg.delegates.get(func.site, set())
         paths = _paths(func)
         returned = _returned_calls(func)

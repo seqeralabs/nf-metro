@@ -62,6 +62,7 @@ from nf_metro.layout.port_order_plan import (
     port_travel,
 )
 from nf_metro.layout.route_topology import fanout_junction_ids
+from nf_metro.layout.routing import inter_section_handlers as handlers_module
 from nf_metro.layout.routing import offsets as offsets_module
 from nf_metro.layout.routing.common import (
     EXIT_SIDE_DIRECTION,
@@ -133,6 +134,9 @@ class _Run:
     """The planner behind the last record built."""
     error: Abort | None = None
     """Why the map did not lay out, when it did not."""
+    corridor_stages: list[tuple[bool, bool]] = field(default_factory=list)
+    """Per corridor stage: whether it found the paths undecided, and whether
+    it left the sealed lane record, object and digest alike, as it found it."""
 
 
 @contextmanager
@@ -169,8 +173,24 @@ def _recording_builds(run: _Run) -> Iterator[None]:
     def keep(planner: lane_plan_module._Tracks) -> None:
         run.planner = planner
 
+    real_decide = handlers_module.decide_corridor_paths
+
+    def sealed(graph: MetroGraph) -> tuple[int, str | None]:
+        plan = graph._lane_plan
+        if plan is None:
+            return id(None), None
+        payload = json.dumps(_record_payload(plan), separators=(",", ":"))
+        return id(plan), hashlib.sha256(payload.encode()).hexdigest()
+
+    def decide(graph: MetroGraph) -> None:
+        undecided = graph._corridor_plan is None
+        before = sealed(graph)
+        real_decide(graph)
+        run.corridor_stages.append((undecided, sealed(graph) == before))
+
     with pytest.MonkeyPatch.context() as mp, _keeping_planners(keep):
         mp.setattr(lane_plan_module, "build_lane_plan", spy)
+        mp.setattr(handlers_module, "decide_corridor_paths", decide)
         yield
 
 
@@ -1189,6 +1209,17 @@ def _the_record_matches_its_pinned_digest(path: Path) -> None:
     ``python tests/test_lane_plan.py``; the digests do not depend on the hash
     seed."""
     assert _map_digest(_laid_out(path)) == _pinned_digests().get(_rel(path), "absent")
+
+
+def _the_corridor_stage_leaves_the_record_unchanged(path: Path) -> None:
+    """Each corridor stage reads the sealed lane record and never writes it:
+    the record object and its digest are the ones it found, and it finds its
+    own pass's paths undecided."""
+    run = _laid_out(path)
+    if run.graph is None or run.graph._lane_plan is None:
+        return
+    assert run.corridor_stages
+    assert all(undecided and kept for undecided, kept in run.corridor_stages)
 
 
 def test_the_pinned_digests_name_every_curated_map() -> None:
@@ -2833,6 +2864,7 @@ def _every_loop_rides_its_source_lane(path: Path) -> None:
 RECORD_PROPERTIES: list[Callable[[Path], None]] = [
     _every_sealed_record_is_total,
     _the_record_matches_its_pinned_digest,
+    _the_corridor_stage_leaves_the_record_unchanged,
     _no_two_coexisting_lines_share_a_lane,
     _no_seam_changes_a_bundle_order,
     _a_straight_seam_keeps_its_lines_level,

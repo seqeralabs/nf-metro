@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import dataclasses
+import functools
 import hashlib
 import inspect
 import sys
@@ -23,6 +25,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import (
@@ -63,6 +66,7 @@ from nf_metro.layout.route_plan import (
 )
 from nf_metro.layout.routing import exit_turns as exit_turns_module
 from nf_metro.layout.routing import offsets as offsets_module
+from nf_metro.layout.routing import route_edges
 from nf_metro.layout.routing.common import right_normal_axis_sign
 from nf_metro.layout.routing.context import _section_lane_frame
 from nf_metro.layout.routing.convergences import ConvergenceInvariantError
@@ -575,23 +579,56 @@ def test_a_read_before_the_decision_raises() -> None:
     assert late and all(late)
 
 
-def test_guards_reading_lanes_wait_for_the_decision() -> None:
-    """Every checkpoint guard that reads offsets or routes is first due at or
-    after the lane plan's decision, so no checkpoint routes a record nobody
-    draws."""
+def test_guards_reading_lanes_wait_for_the_decision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every checkpoint guard that reads offsets is first due at or after the
+    lane plan's decision, and every guard that reads routes only at the
+    closing ``after final`` boundary, past the corridor stage, so no
+    checkpoint offsets lanes before their decision or routes a path before
+    its decision."""
     order = guards_module._PASS_C_BISECTION_ORDER
     decided = order.index(f"after Stage {LANE_PLAN_STAGE}")
     early = [
         spec.name
         for spec in guards_module.GUARD_REGISTRY
         if spec.bisection_safe
-        and spec.needs & {"offsets", "routes"}
+        and "offsets" in spec.needs
+        and "routes" not in spec.needs
         and (
             spec.first_valid_stage is None
             or order.index(spec.first_valid_stage) < decided
         )
     ]
     assert early == []
+
+    routed: list[tuple[str, str]] = []
+
+    def record(spec: Any) -> Any:
+        @functools.wraps(spec.fn)
+        def run(graph: MetroGraph, phase: str, **_inputs: object) -> None:
+            routed.append((spec.name, phase))
+
+        return dataclasses.replace(spec, fn=run)
+
+    route_specs = [s for s in guards_module.GUARD_REGISTRY if "routes" in s.needs]
+    assert any(spec.bisection_safe for spec in route_specs)
+    monkeypatch.setattr(
+        guards_module, "GUARD_REGISTRY", tuple(record(s) for s in route_specs)
+    )
+    path = _curated("rnaseq_sections")
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    offsets = offsets_module.compute_station_offsets(graph)
+    routes = route_edges(graph, station_offsets=offsets)
+    for phase in order:
+        guards_module.run_validate_guards(
+            graph, phase, include_final=False, offsets=offsets, routes=routes
+        )
+    assert routed == []
+    guards_module.run_validate_guards(
+        graph, "after final", include_final=True, offsets=offsets, routes=routes
+    )
+    assert {name for name, _phase in routed} == {s.name for s in route_specs}
 
 
 # ---- 6. convergence landing on a trunk corner

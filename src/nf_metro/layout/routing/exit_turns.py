@@ -9,6 +9,7 @@ from types import MappingProxyType
 from typing import TypeVar
 
 from nf_metro.layout.constants import COORD_TOLERANCE
+from nf_metro.layout.corridor_plan import CorridorShape, decided_shape
 from nf_metro.layout.geometry import lanes_run_along_y
 from nf_metro.layout.lane_plan import gap_counter_runners
 from nf_metro.layout.pass_metrics import min_straight_edge
@@ -78,15 +79,15 @@ from nf_metro.layout.routing.families import (
     RouteFamilyId,
 )
 from nf_metro.layout.routing.inter_section_handlers import (
+    LEFT_ENTRY_SHAPES,
+    PACKED_CELL_SAME_ROW_SHAPES,
     _around_section_below_geometry,
     _around_stack_geometry,
     _bottom_exit_junction_exit_port,
     _bottom_exit_junction_geometry,
     _build_inter_facts,
     _bypass_geometry,
-    _bypass_route_kind,
     _BypassGeometry,
-    _BypassRoute,
     _inter_section_rule_for_family,
     _InterFacts,
     _junction_exit_lane_x,
@@ -95,13 +96,9 @@ from nf_metro.layout.routing.inter_section_handlers import (
     _left_entry_band_hop_source_seam,
     _left_entry_gap_above_geometry,
     _left_entry_over_top_geometry,
-    _left_entry_route_kind,
     _left_entry_wrap_geometry,
-    _LeftEntryRoute,
     _merge_branch_lead_x,
-    _merge_entry_route_kind,
     _merge_trunk_enters_perpendicular,
-    _MergeEntryRoute,
     _perp_entry_l_geometry,
     _perp_exit_geometry,
     _perp_exit_over_geometry,
@@ -829,19 +826,19 @@ def _left_entry_wrap_turn_requirement(
             "unsupported-subshape:nonhorizontal-left-entry-wrap"
         )
     facts = _build_inter_facts(edge, src, tgt, ctx)
-    wrap_kind = _left_entry_route_kind(facts)
-    if wrap_kind is _LeftEntryRoute.WRAP:
+    wrap_kind = decided_shape(ctx.graph, edge, LEFT_ENTRY_SHAPES)
+    if wrap_kind is CorridorShape.WRAP:
         wrap_geometry = _left_entry_wrap_geometry(facts)
-    elif wrap_kind is _LeftEntryRoute.GAP_ABOVE:
+    elif wrap_kind is CorridorShape.GAP_ABOVE:
         assert facts.tgt_row is not None
         wrap_geometry = _left_entry_gap_above_geometry(
             ctx, edge, src, tgt, facts.i, facts.n, facts.tgt_row
         )
-    elif wrap_kind is _LeftEntryRoute.AROUND_BELOW:
+    elif wrap_kind in (CorridorShape.BELOW, CorridorShape.BELOW_PAST_STACK):
         wrap_geometry = _around_section_below_geometry(
             ctx, edge, src, tgt, facts.i, facts.n
         )
-    elif wrap_kind is _LeftEntryRoute.BAND_HOP:
+    elif wrap_kind is CorridorShape.BAND_HOP:
         wrap_geometry = _left_entry_band_hop_source_seam(facts)
     else:
         return _SourceTurnRequirement.declined(
@@ -1047,7 +1044,9 @@ def _source_turn_requirement(
         RouteFamilyId.BYPASS_CELLMATE_GAP_DROP,
         RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW,
     }:
-        return _bypass_turn_requirement(edge, source_run_direction, ctx, src, tgt)
+        return _bypass_turn_requirement(
+            edge, family_id, source_run_direction, ctx, src, tgt
+        )
     if family_id is RouteFamilyId.BYPASS_RIGHT_ENTRY_CROSS_ROW:
         return _right_entry_cross_row_turn_requirement(edge, ctx, src, tgt)
     if family_id is RouteFamilyId.BYPASS_LEFT_ENTRY:
@@ -1158,7 +1157,6 @@ def _source_turn_requirement(
         facts = _build_inter_facts(edge, src, tgt, ctx)
         entry_port = facts.merge_ep
         assert entry_port is not None
-        assert _merge_entry_route_kind(facts) is _MergeEntryRoute.L_SHAPE
         fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
         if fan is not None:
             fan_geometry = _l_shape_fan_source_turn(edge, src, entry_port, fan, ctx)
@@ -1186,7 +1184,9 @@ def _source_turn_requirement(
     if family_id is RouteFamilyId.RIGHT_ENTRY_WRAP:
         return _right_entry_wrap_turn_requirement(edge, ctx, src, tgt)
     if family_id is RouteFamilyId.BYPASS_FAMILY:
-        return _bypass_turn_requirement(edge, source_run_direction, ctx, src, tgt)
+        return _bypass_turn_requirement(
+            edge, family_id, source_run_direction, ctx, src, tgt
+        )
     if family_id is RouteFamilyId.RIGHT_ENTRY_PLOUGH_BYPASS:
         # The plough draws its hop through the U-shaped bypass builder itself,
         # so the shape it opens with is that family's, seated column and all.
@@ -1363,6 +1363,7 @@ def _merge_trunk_turn_requirement(
 
 def _bypass_turn_requirement(
     edge: Edge,
+    family_id: RouteFamilyId,
     source_run_direction: Direction,
     ctx: _RoutingCtx,
     src: Station,
@@ -1370,30 +1371,17 @@ def _bypass_turn_requirement(
 ) -> _SourceTurnRequirement:
     """The turn a multi-column hop opens with, by the shape its leaf draws.
 
-    The hop is a family of shapes rather than one: the leaves that already have
-    a planned family of their own state their turn through that family's record,
-    and the U-shaped bypass states its own.  The leaves whose shape is settled
-    by whether a candidate route can be built at all ask the same viability
-    question the emitter does, and state the turn of whichever shape answers it.
+    The cell-mate and packed-cell families each reach their entry through the
+    corridor their path holds, and state the turn of that corridor's shape;
+    the U-shaped bypass states its own.
     """
     facts = _build_inter_facts(edge, src, tgt, ctx)
-    kind = _bypass_route_kind(facts)
-    if kind is _BypassRoute.LEFT_ENTRY_FAMILY:
-        return _left_entry_wrap_turn_requirement(
-            edge, source_run_direction, ctx, src, tgt
-        )
-    if kind is _BypassRoute.RIGHT_ENTRY_CROSS_ROW:
-        return _right_entry_cross_row_turn_requirement(edge, ctx, src, tgt)
-    if kind is _BypassRoute.L_SHAPE:
-        return _standard_l_shape_turn_requirement(edge, src, tgt, ctx)
-    if kind is _BypassRoute.CELLMATE_GAP_DROP:
+    if family_id is RouteFamilyId.BYPASS_CELLMATE_GAP_DROP:
         column = cellmate_gap_drop_column(facts)
         if column is None:
             return _u_bypass_turn_requirement(facts)
         return _plain_l_shape_turn_requirement(edge, src, tgt, ctx, column)
-    if kind is _BypassRoute.LEFT_EXIT_AROUND_BELOW:
-        return _left_exit_around_below_turn_requirement(facts)
-    if kind is _BypassRoute.PACKED_CELL_SAME_ROW:
+    if family_id is RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW:
         return _packed_cell_same_row_turn_requirement(
             edge, source_run_direction, ctx, src, tgt, facts
         )
@@ -1421,20 +1409,23 @@ def _packed_cell_same_row_turn_requirement(
 ) -> _SourceTurnRequirement:
     """The turn a hop boxed in by a same-row packed cell-mate opens with.
 
-    Three shapes reach the entry past the cell-mate, in the order the emitter
-    tries them: a hand-over that leaves on a packed sibling's descent, the
-    row-top corridor, and the left-entry wrap family.
+    Three corridors reach the entry past the cell-mate: a hand-over that
+    leaves on a packed sibling's descent, the row-top corridor, and the
+    left-entry wrap family's; the turn is the one of the corridor the path
+    holds.
     """
     handoff = packed_cell_handoff_carrier(facts)
     if handoff is not None:
         carrier, descent = handoff
         return _u_bypass_source_turn(carrier, descent, ctx)
-    corridor = _left_entry_over_top_geometry(facts)
-    if corridor is None:
+    if (
+        decided_shape(ctx.graph, edge, PACKED_CELL_SAME_ROW_SHAPES)
+        is not CorridorShape.OVER_TOP
+    ):
         return _left_entry_wrap_turn_requirement(
             edge, source_run_direction, ctx, src, tgt
         )
-    return _SourceTurnRequirement.from_seam(corridor.seam)
+    return _SourceTurnRequirement.from_seam(_left_entry_over_top_geometry(facts).seam)
 
 
 def _u_bypass_turn_requirement(facts: _InterFacts) -> _SourceTurnRequirement:

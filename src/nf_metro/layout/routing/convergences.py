@@ -316,13 +316,15 @@ def _trunk_route(
 def _trial_route(edge: Edge, ctx: _RoutingCtx) -> RoutedPath:
     from nf_metro.layout.routing.inter_section_handlers import (
         _build_inter_facts,
-        _match_inter_section_rule,
+        _inter_section_rule_for_family,
         _route_l_shape,
+        classify_inter_section_family,
     )
 
     source, target = ctx.graph.edge_endpoints(edge)
     facts = _build_inter_facts(edge, source, target, ctx)
-    rule = _match_inter_section_rule(facts)
+    family = classify_inter_section_family(edge, source, target, ctx)
+    rule = None if family is None else _inter_section_rule_for_family(family)
     route = (
         rule.route(facts)
         if rule is not None

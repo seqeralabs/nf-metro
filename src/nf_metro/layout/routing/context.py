@@ -23,7 +23,11 @@ from nf_metro.layout.geometry import (
     section_lane_sign,
     station_lane_coord,
 )
-from nf_metro.layout.pass_metrics import bypass_clearance
+from nf_metro.layout.pass_metrics import (
+    active_curve_radius,
+    active_metrics,
+    bypass_clearance,
+)
 from nf_metro.layout.route_topology import (
     convergence_junction_entry_ports,
     divergence_junction_exit_ports,
@@ -421,6 +425,29 @@ def _classify_merge_edges(
         branch_edges=branch_edges,
         skip_edges=skip_edges,
         index_exclude=index_exclude,
+    )
+
+
+def build_active_routing_context(
+    graph: MetroGraph,
+    station_offsets: dict[tuple[str, str], float] | None,
+    *,
+    offset_step: float | None = None,
+    reserved_bands: ReservedCorridors | None = None,
+    prior_exit_turn_dispositions: Mapping[ExitTurnPlanId, str | None] | None = None,
+    validate_final_route_frames: bool = True,
+) -> _RoutingCtx:
+    """:func:`_build_routing_context` at the bound pass's diagonal run and
+    corner radius: the one context routing and the corridor stage both build."""
+    return _build_routing_context(
+        graph,
+        active_metrics().diagonal_run,
+        active_curve_radius(),
+        station_offsets,
+        offset_step=offset_step,
+        reserved_bands=reserved_bands,
+        prior_exit_turn_dispositions=prior_exit_turn_dispositions,
+        validate_final_route_frames=validate_final_route_frames,
     )
 
 

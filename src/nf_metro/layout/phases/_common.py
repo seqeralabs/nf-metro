@@ -20,6 +20,7 @@ from nf_metro.layout.constants import (
     PORT_BOUNDARY_CROSSING_TOL,
     SAME_COORD_TOLERANCE,
 )
+from nf_metro.layout.corridor_plan import CorridorPlanNotDecided
 from nf_metro.layout.geometry import (
     AxisFrame,
     lanes_run_along_x,
@@ -1275,6 +1276,8 @@ def _section_interior_crossings(
     if routes is None:
         try:
             routes = route_edges(graph, station_offsets=offsets)
+        except CorridorPlanNotDecided:
+            raise
         except Exception:  # noqa: BLE001 - routing failures surface elsewhere
             return []
 

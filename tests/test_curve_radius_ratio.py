@@ -183,20 +183,20 @@ def test_an_explicit_routing_radius_binds_the_clearance_helpers(
     """``route_edges(curve_radius=...)`` builds its context at the radius the
     clearance helpers read during the call."""
     from nf_metro.layout.pass_metrics import active_curve_radius
-    from nf_metro.layout.routing import core, route_edges
+    from nf_metro.layout.routing import context, route_edges
 
     graph = prepare_graph(
         (EXAMPLES / "rnaseq_london_tube.mmd").read_text(),
         source_dir=str(EXAMPLES),
     )
     seen: list[tuple[float, float]] = []
-    build = core._build_routing_context
+    build = context._build_routing_context
 
     def spy(graph, diagonal_run, curve_radius, *args, **kwargs):
         seen.append((curve_radius, active_curve_radius()))
         return build(graph, diagonal_run, curve_radius, *args, **kwargs)
 
-    monkeypatch.setattr(core, "_build_routing_context", spy)
+    monkeypatch.setattr(context, "_build_routing_context", spy)
     route_edges(graph, curve_radius=14.0)
     assert seen
     for ctx_radius, helper_radius in seen:
