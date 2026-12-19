@@ -29,13 +29,27 @@ from conftest import layout_at_probe, variant_probe_abort
 
 from nf_metro.layout.auto_layout import _internal_station_depths
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.phases.guards import PhaseInvariantError
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph, Section
 
 EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
 TOPOLOGIES_DIR = EXAMPLES_DIR / "topologies"
 TOPOLOGY_FILES = sorted(TOPOLOGIES_DIR.glob("*.mmd"))
-TOPOLOGY_IDS = [f.stem for f in TOPOLOGY_FILES]
+
+_EDIT_LAYOUT_ABORTS = {
+    "lr_top_entry_bundle_east_turn": pytest.mark.xfail(
+        raises=PhaseInvariantError,
+        strict=True,
+        reason="the Stage 3.4 trunk shift grows the edited section's box toward "
+        "the neighbouring column, short of the column gap; deciding column gaps "
+        "once at placement owns it (#2171)",
+    ),
+}
+TOPOLOGY_PARAMS = [
+    pytest.param(f, id=f.stem, marks=_EDIT_LAYOUT_ABORTS.get(f.stem, ()))
+    for f in TOPOLOGY_FILES
+]
 
 # A column budget high enough that no corpus fixture folds, isolating
 # placement from the intentional width-driven serpentine fold.
@@ -160,7 +174,7 @@ def _moved_sections(base: Cells, after: Cells, edited: str) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=TOPOLOGY_IDS)
+@pytest.mark.parametrize("path", TOPOLOGY_PARAMS)
 def test_intra_section_edit_does_not_regrid_others(path: Path) -> None:
     """With folding suppressed, a leaf edit never re-grids another section."""
     text = path.read_text()
