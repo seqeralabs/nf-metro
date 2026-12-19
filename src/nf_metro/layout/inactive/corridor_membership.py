@@ -623,6 +623,13 @@ def _own_track_u(r: _Runs) -> str:
     return "y#S x<T y#T"
 
 
+def _left_exit_drop(r: _Runs) -> str:
+    """A left exit into a left entry drops beside the leftmost of its two
+    ends' columns."""
+    s, t = (r.grid.cells[x.section] for x in (r.e.src, r.e.tgt))
+    return f"y#S x<{'S' if s.cols[0] < t.cols[0] else 'T'} y#T"
+
+
 _P = Callable[[_Runs], str] | str
 _FamilyKey = tuple[RouteFamilyId, str, str, PortSide | None, PortSide | None]
 
@@ -752,7 +759,7 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.LEFT_ENTRY_WRAP, _C.BAND_HOP.value, "", _R, _L): (
             "y#S x>S y>S x<S y<T x<T y#T"
         ),
-        (_F.LEFT_ENTRY_WRAP, _C.LEFT_EXIT_DROP.value, "", _L, _L): "y#S x<T y#T",
+        (_F.LEFT_ENTRY_WRAP, _C.LEFT_EXIT_DROP.value, "", _L, _L): _left_exit_drop,
         (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF.value, "", _R, _L): (
             "y#S x>S y>S x<T y#T"
         ),
