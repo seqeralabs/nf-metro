@@ -26,6 +26,7 @@ from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_ren
 
 from nf_metro.layout import engine as engine_module
 from nf_metro.layout.corridor_plan import (
+    CorridorLevel,
     CorridorPlan,
     CorridorPlanNotDecided,
     CorridorShape,
@@ -116,10 +117,14 @@ _DECIDER_ONLY: dict[str, frozenset[str]] = {
     "merge_entry_route": frozenset({"_takes_merge_entry_kind"}),
     "bottom_exit_junction_route": frozenset({"<module>"}),
     "_bypass_runs_on_own_track": frozenset({"_bypass_level"}),
-    "_bypass_level": frozenset({"<module>", "_merge_trunk_level", "_u_bypass_level"}),
+    "_bypass_level": frozenset(
+        {"<module>", "_u_level", "_merge_trunk_level", "_packed_cell_handoff_level"}
+    ),
     "_merge_branch_level": frozenset({"<module>"}),
     "_perp_entry_source_beyond_channel": frozenset({"_perp_entry_level"}),
-    "_perp_entry_level": frozenset({"<module>", "_perpendicular_entry_stair_level"}),
+    "_perp_entry_level": frozenset(
+        {"choose_level", "_perpendicular_entry_stair_level"}
+    ),
 }
 """Each corridor decision's classifier or predicate, with every function that
 may name it: the decider and its choosers (``<module>`` for the rule and
@@ -327,7 +332,7 @@ def _route_with(
     key: str,
     shape: CorridorShape | None | object = _DECIDED,
     fan_turns: dict[Direction, CorridorShape] | None = None,
-    level: CorridorShape | None | object = _DECIDED,
+    level: CorridorLevel | None | object = _DECIDED,
 ) -> _Drawn:
     """The route *key* draws when its path holds *shape* (and *fan_turns*,
     and *level*)."""
@@ -508,7 +513,7 @@ _LEVEL_CHOICES = [
     pytest.param(
         ROOT / "examples" / "showcase" / "seqinspector.mmd",
         "__junction_fastq_files__exit_right|multiqc__entry_left|fastq_files",
-        (CorridorShape.OWN_TRACK, _route_vertical_count(1)),
+        (CorridorLevel.OWN_TRACK, _route_vertical_count(1)),
         (None, _route_vertical_count(2)),
         id="bypass-own-track",
     ),
@@ -517,14 +522,14 @@ _LEVEL_CHOICES = [
         / "curve_invariant_repros"
         / "bt_bottom_entry_source_beyond_channel.mmd",
         "z2__exit_right|z3__entry_bottom|m0",
-        (CorridorShape.OWN_TRACK, _route_vertical_count(1)),
+        (CorridorLevel.OWN_TRACK, _route_vertical_count(1)),
         (None, _route_vertical_count(2)),
         id="perp-entry-own-track",
     ),
     pytest.param(
         ROOT / "examples" / "topologies" / "left_exit_fan_perp_entry_landing.mmd",
         "a__exit_left|b__entry_top|g",
-        (CorridorShape.STRAIGHT_DROP, _route_vertical_count(1)),
+        (CorridorLevel.STRAIGHT_DROP, _route_vertical_count(1)),
         (None, _route_vertical_count(2)),
         id="perp-entry-straight-drop",
     ),
@@ -535,8 +540,8 @@ _LEVEL_CHOICES = [
 def test_each_level_is_the_paths(
     path: Path,
     key: str,
-    decided: tuple[CorridorShape | None, Callable[[_Drawn], bool]],
-    other: tuple[CorridorShape | None, Callable[[_Drawn], bool]],
+    decided: tuple[CorridorLevel | None, Callable[[_Drawn], bool]],
+    other: tuple[CorridorLevel | None, Callable[[_Drawn], bool]],
 ) -> None:
     """The layout decides the level a hop leaves its source on; a path holding
     the other level makes the handler draw that one instead."""
@@ -550,24 +555,24 @@ def test_each_level_is_the_paths(
 
 def test_a_trunk_rises_to_its_channel_where_its_path_says() -> None:
     """A U-shaped trunk leaving below its channel takes its first channel as a
-    rise because its path holds :attr:`CorridorShape.RISE`, not because its
+    rise because its path holds :attr:`CorridorLevel.RISE`, not because its
     handler compares the trunk with the source."""
     path = FIXTURES / "regressions" / "cohort_pinned_member_past_fixed_lane.mmd"
     key = ("__junction_z1__exit_right", "__merge_z3__entry_left__m1", "m1")
     graph = _laid_out(path)
     plan = graph._corridor_plan
     assert plan is not None
-    assert plan.paths[key].level is CorridorShape.RISE
+    assert plan.paths[key].level is CorridorLevel.RISE
     with graph_radius_context(graph):
         ctx = build_active_routing_context(graph, compute_station_offsets(graph))
         edge = ctx.edge_by_key[key]
         facts = handlers._build_inter_facts(edge, *graph.edge_endpoints(edge), ctx)
         shape = facts.merge_trunk_shape
 
-        def first_channel(level: CorridorShape | None) -> Direction:
+        def first_channel(level: CorridorLevel | None) -> Direction:
             return handlers._bypass_geometry_at(facts, shape, level).gap1_vertical
 
-        assert first_channel(CorridorShape.RISE) is Direction.U
+        assert first_channel(CorridorLevel.RISE) is Direction.U
         assert first_channel(None) is Direction.D
 
 

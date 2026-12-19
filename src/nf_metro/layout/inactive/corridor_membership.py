@@ -27,7 +27,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, TypeAlias
 
-from nf_metro.layout.corridor_plan import CorridorShape
+from nf_metro.layout.corridor_plan import CorridorLevel, CorridorShape
 from nf_metro.layout.geometry import packed_section_visual_order
 from nf_metro.layout.routing.common import Direction
 from nf_metro.layout.routing.families import RouteFamilyId
@@ -98,10 +98,6 @@ class CorridorMembership:
     legs: Mapping[EdgeKey, tuple[Leg, ...]]
     members: Mapping[CorridorKey, tuple[CorridorEntry, ...]]
 
-    def lines(self, key: CorridorKey) -> frozenset[str]:
-        """The lines that run through corridor *key*."""
-        return frozenset(entry.edge[2] for entry in self.members.get(key, ()))
-
 
 def invert_legs(
     legs: Mapping[EdgeKey, tuple[Leg, ...]],
@@ -170,7 +166,6 @@ class Grid:
             )
             for sid, (cols, rows, occ) in cells.items()
         }
-        self.size = {"x": len(remap["col"]), "y": len(remap["row"])}
 
     def lateral(self, sid: str, axis: str) -> Span:
         """*sid*'s span on the lateral axis of a run of *axis*."""
@@ -277,7 +272,6 @@ class Grid:
 Position: TypeAlias = tuple[Any, ...]
 Run: TypeAlias = tuple[str, Position]
 
-_OTHER = {"x": "y", "y": "x"}
 _NORMAL_AXIS = {
     PortSide.LEFT: "y",
     PortSide.RIGHT: "y",
@@ -535,7 +529,13 @@ def legs_of_runs(
 # ---------------------------------------------------------------------------
 
 _Pattern = Callable[[_Runs], str]
-_ANY = "*"
+
+
+class _Any(Enum):
+    ANY = "*"
+
+
+_ANY = _Any.ANY
 
 _L, _R, _T, _B = PortSide.LEFT, PortSide.RIGHT, PortSide.TOP, PortSide.BOTTOM
 _U_RIGHT_TO_LEFT = "y#S x>S y=B x<T y#T"
@@ -556,7 +556,7 @@ def _perp_entry(r: _Runs) -> str:
     the port's own edge.  A riser already in the landing column (a straight
     drop, or ports sharing x) drops straight in with no jog."""
     lead = "x>S*" if r.e.src.side is PortSide.RIGHT else "x<S*"
-    if r.e.path.level is CorridorShape.STRAIGHT_DROP or r.e.sign_x == 0:
+    if r.e.path.level is CorridorLevel.STRAIGHT_DROP or r.e.sign_x == 0:
         return f"y#S {lead}"
     jog = "y<T" if r.e.tgt.side is PortSide.TOP else "y>T"
     return f"y#S {lead} {jog} x#T"
@@ -631,46 +631,53 @@ def _left_exit_drop(r: _Runs) -> str:
 
 
 _P = Callable[[_Runs], str] | str
-_FamilyKey = tuple[RouteFamilyId, str, str, PortSide | None, PortSide | None]
+_FamilyKey = tuple[
+    RouteFamilyId,
+    CorridorShape | _Any | None,
+    CorridorLevel | _Any | None,
+    PortSide | None,
+    PortSide | None,
+]
 
 _F = RouteFamilyId
 _C = CorridorShape
+_V = CorridorLevel
 _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
     {
         (_F.SAME_Y_STRAIGHT, _ANY, _ANY, None, None): _straight,
         (_F.STANDARD_L_SHAPE, _ANY, _ANY, _R, _L): "y#S x>S y#T",
         (_F.STANDARD_L_SHAPE, _ANY, _ANY, _L, _R): "y#S x<S y#T",
-        (_F.BYPASS_FAMILY, _ANY, "", _R, _L): _U_RIGHT_TO_LEFT,
-        (_F.BYPASS_FAMILY, _ANY, _C.RISE.value, _R, _L): _RISE_RIGHT_TO_LEFT,
-        (_F.BYPASS_FAMILY, _ANY, _C.OWN_TRACK.value, _R, _L): _own_track_u,
-        (_F.BYPASS_FAMILY, _ANY, "", _L, _R): "y#S x<S y=B x>T y#T",
-        (_F.MERGE_TRUNK, "", "", _R, _L): _U_RIGHT_TO_LEFT,
-        (_F.MERGE_TRUNK, "", _C.RISE.value, _R, _L): _RISE_RIGHT_TO_LEFT,
-        (_F.MERGE_BRANCH, _ANY, "", _R, None): "y#S x>Sv =y=B",
-        (_F.MERGE_BRANCH, _ANY, "", _L, None): "y#S x<Sv =y=B",
-        (_F.MERGE_BRANCH, _ANY, _C.RISE.value, _R, None): "y#S x>S^ =y=B",
-        (_F.MERGE_BRANCH, _ANY, _C.RISE.value, _L, None): "y#S x<S^ =y=B",
-        (_F.MERGE_ENTRY_CORRIDOR, _ANY, "", _R, _L): "y#S x>S y>S x<T y#T",
-        (_F.LEFT_ENTRY_WRAP, _C.WRAP.value, "", _R, _L): _WRAP_RIGHT_TO_LEFT,
-        (_F.LEFT_ENTRY_WRAP, _C.WRAP.value, "", _T, _L): "y<S x>S y~S x<T y#T",
-        (_F.BYPASS_LEFT_ENTRY, _C.WRAP.value, "", _R, _L): _WRAP_RIGHT_TO_LEFT,
-        (_F.BYPASS_LEFT_EXIT_AROUND_BELOW, _ANY, "", _L, _L): _far_side_left_wrap,
-        (_F.RIGHT_ENTRY_WRAP, "", "", _R, _R): "y#S x>S y<S x>T y#T",
-        (_F.RIGHT_ENTRY_WRAP, _C.STAGED_WRAP.value, "", _R, _R): "y#S x>S y>S x>T y#T",
-        (_F.RIGHT_ENTRY_WRAP, _C.DROP_IN.value, "", _R, _R): "y#S x>T y#T",
-        (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.GAP_ABOVE.value, "", _R, _R): (
+        (_F.BYPASS_FAMILY, _ANY, None, _R, _L): _U_RIGHT_TO_LEFT,
+        (_F.BYPASS_FAMILY, _ANY, _V.RISE, _R, _L): _RISE_RIGHT_TO_LEFT,
+        (_F.BYPASS_FAMILY, _ANY, _V.OWN_TRACK, _R, _L): _own_track_u,
+        (_F.BYPASS_FAMILY, _ANY, None, _L, _R): "y#S x<S y=B x>T y#T",
+        (_F.MERGE_TRUNK, None, None, _R, _L): _U_RIGHT_TO_LEFT,
+        (_F.MERGE_TRUNK, None, _V.RISE, _R, _L): _RISE_RIGHT_TO_LEFT,
+        (_F.MERGE_BRANCH, _ANY, None, _R, None): "y#S x>Sv =y=B",
+        (_F.MERGE_BRANCH, _ANY, None, _L, None): "y#S x<Sv =y=B",
+        (_F.MERGE_BRANCH, _ANY, _V.RISE, _R, None): "y#S x>S^ =y=B",
+        (_F.MERGE_BRANCH, _ANY, _V.RISE, _L, None): "y#S x<S^ =y=B",
+        (_F.MERGE_ENTRY_CORRIDOR, _ANY, None, _R, _L): "y#S x>S y>S x<T y#T",
+        (_F.LEFT_ENTRY_WRAP, _C.WRAP, None, _R, _L): _WRAP_RIGHT_TO_LEFT,
+        (_F.LEFT_ENTRY_WRAP, _C.WRAP, None, _T, _L): "y<S x>S y~S x<T y#T",
+        (_F.BYPASS_LEFT_ENTRY, _C.WRAP, None, _R, _L): _WRAP_RIGHT_TO_LEFT,
+        (_F.BYPASS_LEFT_EXIT_AROUND_BELOW, _ANY, None, _L, _L): _far_side_left_wrap,
+        (_F.RIGHT_ENTRY_WRAP, None, None, _R, _R): "y#S x>S y<S x>T y#T",
+        (_F.RIGHT_ENTRY_WRAP, _C.STAGED_WRAP, None, _R, _R): "y#S x>S y>S x>T y#T",
+        (_F.RIGHT_ENTRY_WRAP, _C.DROP_IN, None, _R, _R): "y#S x>T y#T",
+        (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.GAP_ABOVE, None, _R, _R): (
             _OVER_RIGHT_TO_RIGHT
         ),
-        (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.GAP_ABOVE.value, "", _L, _R): (
+        (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.GAP_ABOVE, None, _L, _R): (
             "y#S x<S y>S x>S y<T x>T y#T"
         ),
-        (_F.RIGHT_ENTRY_CROSS_ROW_WRAP, _C.DROP_IN.value, "", _R, _R): "y#S x>S y#T",
-        (_F.RIGHT_ENTRY_CROSS_ROW_WRAP, _C.LEFT_EXIT_STEP.value, "", _L, _R): (
+        (_F.RIGHT_ENTRY_CROSS_ROW_WRAP, _C.DROP_IN, None, _R, _R): "y#S x>S y#T",
+        (_F.RIGHT_ENTRY_CROSS_ROW_WRAP, _C.LEFT_EXIT_STEP, None, _L, _R): (
             "y#S x>T y#T"
         ),
-        (_F.TOP_ENTRY_L_SHAPE, _C.NO_RISER.value, "", _B, _T): _straight_or_jog,
+        (_F.TOP_ENTRY_L_SHAPE, _C.NO_RISER, None, _B, _T): _straight_or_jog,
         **{
-            (family, _C.NO_RISER.value, _ANY, side, None): _perp_entry
+            (family, _C.NO_RISER, _ANY, side, None): _perp_entry
             for family in (
                 _F.TOP_ENTRY_L_SHAPE,
                 _F.BOTTOM_ENTRY_L_SHAPE,
@@ -679,88 +686,80 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
             )
             for side in (_R, _L)
         },
-        (_F.TOP_ENTRY_L_SHAPE, _C.RISER_RIGHT.value, "", _R, _T): "y#S x>T y<T x#T",
-        (_F.BOTTOM_ENTRY_L_SHAPE, _C.NO_RISER.value, _C.OWN_TRACK.value, _R, _B): (
-            "y>S x#T"
-        ),
-        (_F.BOTTOM_ENTRY_L_SHAPE, _C.NO_RISER.value, "", _T, _B): _straight_or_jog,
-        (_F.BOTTOM_ENTRY_L_SHAPE, _C.NO_RISER.value, "", _B, _B): "x#S",
-        (_F.BOTTOM_ENTRY_L_SHAPE, _C.RISER_RIGHT.value, "", _R, _B): (
-            "y#S x>T y>T x#T"
-        ),
-        (_F.TB_BOTTOM_EXIT, _ANY, "", _B, _T): _straight_or_jog,
-        (_F.TB_BOTTOM_EXIT, _ANY, "", _B, _B): "x#S",
-        (_F.TB_BOTTOM_EXIT, _ANY, "", _T, _T): "x#S",
-        (_F.PERP_EXIT, _C.STRAIGHT_IN.value, "", _B, _T): _straight_or_jog,
-        (_F.TB_PERP_EXIT_OVER, _ANY, "", _T, _L): "x#S y<S x<T y#T",
-        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, "", _T, _L): _top_exit_to_left_entry,
-        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, "", _T, _B): "x#S y<S x>S y>T",
-        (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, "", _B, _T): _around_stack,
-        (_F.MERGE_ENTRY, _ANY, "", _R, _L): _packed_drop("x>S", "y#T"),
-        (_F.PERP_EXIT, _C.STRAIGHT_IN.value, "", _T, _T): "x#S y<S x#T",
-        (_F.PERP_EXIT, _C.STRAIGHT_IN.value, "", _B, _B): "x#S y>S x#T",
-        (_F.PERP_EXIT, _C.ALIGNED_DROP.value, "", None, None): "x#S",
-        (_F.TB_PERP_EXIT_OVER, _ANY, "", _B, _L): "x#S y>S x<T y#T",
-        (_F.NEAR_VERTICAL_JUNCTION, _ANY, "", _R, _R): "y#S x>S y#T",
-        (_F.NEAR_VERTICAL_JUNCTION, _ANY, "", _L, _L): "y#S x<S y#T",
-        (_F.LEFT_ENTRY_WRAP, _C.GAP_ABOVE.value, "", _R, _L): "y#S x>S y<T x<T y#T",
-        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.OVER_TOP.value, "", _R, _L): (
+        (_F.TOP_ENTRY_L_SHAPE, _C.RISER_RIGHT, None, _R, _T): "y#S x>T y<T x#T",
+        (_F.BOTTOM_ENTRY_L_SHAPE, _C.NO_RISER, _V.OWN_TRACK, _R, _B): ("y>S x#T"),
+        (_F.BOTTOM_ENTRY_L_SHAPE, _C.NO_RISER, None, _T, _B): _straight_or_jog,
+        (_F.BOTTOM_ENTRY_L_SHAPE, _C.NO_RISER, None, _B, _B): "x#S",
+        (_F.BOTTOM_ENTRY_L_SHAPE, _C.RISER_RIGHT, None, _R, _B): ("y#S x>T y>T x#T"),
+        (_F.TB_BOTTOM_EXIT, _ANY, None, _B, _T): _straight_or_jog,
+        (_F.TB_BOTTOM_EXIT, _ANY, None, _B, _B): "x#S",
+        (_F.TB_BOTTOM_EXIT, _ANY, None, _T, _T): "x#S",
+        (_F.PERP_EXIT, _C.STRAIGHT_IN, None, _B, _T): _straight_or_jog,
+        (_F.TB_PERP_EXIT_OVER, _ANY, None, _T, _L): "x#S y<S x<T y#T",
+        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, None, _T, _L): _top_exit_to_left_entry,
+        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, None, _T, _B): "x#S y<S x>S y>T",
+        (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, None, _B, _T): _around_stack,
+        (_F.MERGE_ENTRY, _ANY, None, _R, _L): _packed_drop("x>S", "y#T"),
+        (_F.PERP_EXIT, _C.STRAIGHT_IN, None, _T, _T): "x#S y<S x#T",
+        (_F.PERP_EXIT, _C.STRAIGHT_IN, None, _B, _B): "x#S y>S x#T",
+        (_F.PERP_EXIT, _C.ALIGNED_DROP, None, None, None): "x#S",
+        (_F.TB_PERP_EXIT_OVER, _ANY, None, _B, _L): "x#S y>S x<T y#T",
+        (_F.NEAR_VERTICAL_JUNCTION, _ANY, None, _R, _R): "y#S x>S y#T",
+        (_F.NEAR_VERTICAL_JUNCTION, _ANY, None, _L, _L): "y#S x<S y#T",
+        (_F.LEFT_ENTRY_WRAP, _C.GAP_ABOVE, None, _R, _L): "y#S x>S y<T x<T y#T",
+        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.OVER_TOP, None, _R, _L): (
             "y#S x>S y<S x<T y#T"
         ),
-        (_F.BYPASS_L_SHAPE, _ANY, "", _R, _L): _packed_drop("x>S", "y#T"),
-        (_F.SERPENTINE_LEFT, _ANY, "", _L, _L): "y#S x<S y#T",
-        (_F.PERP_EXIT, "", "", _B, None): "x#S y>S x~S y#T",
-        (_F.PERP_EXIT, "", "", _T, None): "x#S y<S x~S y#T",
-        (_F.PERP_EXIT, _C.ENTRY_SIDE_CROSSING.value, "", _T, _B): (
-            "x#S y<S x~S y>T x#T"
-        ),
-        (_F.PERP_EXIT, _C.ENTRY_SIDE_CROSSING.value, "", _B, _T): (
+        (_F.BYPASS_L_SHAPE, _ANY, None, _R, _L): _packed_drop("x>S", "y#T"),
+        (_F.SERPENTINE_LEFT, _ANY, None, _L, _L): "y#S x<S y#T",
+        (_F.PERP_EXIT, None, None, _B, None): "x#S y>S x~S y#T",
+        (_F.PERP_EXIT, None, None, _T, None): "x#S y<S x~S y#T",
+        (_F.PERP_EXIT, _C.ENTRY_SIDE_CROSSING, None, _T, _B): ("x#S y<S x~S y>T x#T"),
+        (_F.PERP_EXIT, _C.ENTRY_SIDE_CROSSING, None, _B, _T): ("x#S y>S x~S y<T x#T"),
+        (_F.TB_PERP_EXIT_OVER, _C.ENTRY_SIDE_CROSSING, None, _B, _T): (
             "x#S y>S x~S y<T x#T"
         ),
-        (_F.TB_PERP_EXIT_OVER, _C.ENTRY_SIDE_CROSSING.value, "", _B, _T): (
-            "x#S y>S x~S y<T x#T"
+        (_F.TB_PERP_EXIT_OVER, _ANY, None, _T, _R): "x#S y<S x>T y#T",
+        (_F.TB_PERP_EXIT_OVER, _ANY, None, _B, _R): "x#S y>S x>T y#T",
+        (_F.BOTTOM_EXIT_JUNCTION, _ANY, None, _B, _R): "x#S y#T",
+        (_F.BOTTOM_EXIT_JUNCTION, _ANY, None, _B, _L): "x#S y>S",
+        (_F.BOTTOM_EXIT_JUNCTION_RIGHT_LANDINGS, _ANY, None, _B, _R): (
+            "x#S y>S x>T y#T"
         ),
-        (_F.TB_PERP_EXIT_OVER, _ANY, "", _T, _R): "x#S y<S x>T y#T",
-        (_F.TB_PERP_EXIT_OVER, _ANY, "", _B, _R): "x#S y>S x>T y#T",
-        (_F.BOTTOM_EXIT_JUNCTION, _ANY, "", _B, _R): "x#S y#T",
-        (_F.BOTTOM_EXIT_JUNCTION, _ANY, "", _B, _L): "x#S y>S",
-        (_F.BOTTOM_EXIT_JUNCTION_RIGHT_LANDINGS, _ANY, "", _B, _R): ("x#S y>S x>T y#T"),
-        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, "", _B, _L): "x#S y>S x<T y#T",
-        (_F.PERP_EXIT_FAR_SIDE_WRAP, _ANY, "", _B, _L): "x#S y>S x<T y#T",
-        (_F.TB_BOTTOM_EXIT, _ANY, "", _T, _B): _straight_or_jog,
-        (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, "", _T, _B): _around_stack,
-        (_F.MERGE_TRUNK, "", "", _R, _R): "y#S x>S y>S x>T y#T",
-        (_F.MERGE_TRUNK, "", "", _L, _R): "y#S x<S y>S x>T y#T",
-        (_F.MERGE_TRUNK_AROUND_BELOW, _ANY, "", _R, _L): "y#S x>S y>S x<T y#T",
-        (_F.MERGE_ENTRY_AROUND_BELOW, _ANY, "", _R, _L): "y#S x>S y>T x<T y#T",
-        (_F.BYPASS_FAMILY, _ANY, "", _R, _R): "y#S x>S y=B x>T y#T",
+        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, None, _B, _L): "x#S y>S x<T y#T",
+        (_F.PERP_EXIT_FAR_SIDE_WRAP, _ANY, None, _B, _L): "x#S y>S x<T y#T",
+        (_F.TB_BOTTOM_EXIT, _ANY, None, _T, _B): _straight_or_jog,
+        (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, None, _T, _B): _around_stack,
+        (_F.MERGE_TRUNK, None, None, _R, _R): "y#S x>S y>S x>T y#T",
+        (_F.MERGE_TRUNK, None, None, _L, _R): "y#S x<S y>S x>T y#T",
+        (_F.MERGE_TRUNK_AROUND_BELOW, _ANY, None, _R, _L): "y#S x>S y>S x<T y#T",
+        (_F.MERGE_ENTRY_AROUND_BELOW, _ANY, None, _R, _L): "y#S x>S y>T x<T y#T",
+        (_F.BYPASS_FAMILY, _ANY, None, _R, _R): "y#S x>S y=B x>T y#T",
         **{
-            (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.AROUND_BELOW.value, "", side, _R): (
+            (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.AROUND_BELOW, None, side, _R): (
                 _around_below_right
             )
             for side in (_L, _R)
         },
-        (_F.MERGE_ENTRY, _ANY, "", _L, _R): "y#S x<S y#T",
-        (_F.BYPASS_CELLMATE_GAP_DROP, _C.U_BYPASS.value, "", _R, _L): (
+        (_F.MERGE_ENTRY, _ANY, None, _L, _R): "y#S x<S y#T",
+        (_F.BYPASS_CELLMATE_GAP_DROP, _C.U_BYPASS, None, _R, _L): (
             "y#S x>S y>S x<T y#T"
         ),
-        (_F.BYPASS_CELLMATE_GAP_DROP, _C.CELLMATE_GAP.value, "", _R, _L): (
-            "y#S x>S y#T"
-        ),
-        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.BELOW.value, "", _R, _L): (
+        (_F.BYPASS_CELLMATE_GAP_DROP, _C.CELLMATE_GAP, None, _R, _L): ("y#S x>S y#T"),
+        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.BELOW, None, _R, _L): (
             "y#S x>S y>S x<T y#T"
         ),
-        (_F.LEFT_EXIT_FAR_SIDE_WRAP, _ANY, "", _L, _L): _far_side_left_wrap,
-        (_F.LEFT_ENTRY_WRAP, _C.BELOW_PAST_STACK.value, "", _R, _L): (
+        (_F.LEFT_EXIT_FAR_SIDE_WRAP, _ANY, None, _L, _L): _far_side_left_wrap,
+        (_F.LEFT_ENTRY_WRAP, _C.BELOW_PAST_STACK, None, _R, _L): (
             "y#S x>S y>T x<T y#T"
         ),
-        (_F.RIGHT_ENTRY_PLOUGH_BYPASS, _ANY, "", _R, _R): _OVER_RIGHT_TO_RIGHT,
-        (_F.TOP_ENTRY_L_SHAPE, _C.SIDE_FAN_TRAVERSE.value, "", _R, _T): "y#S x#T",
-        (_F.LEFT_ENTRY_WRAP, _C.BAND_HOP.value, "", _R, _L): (
+        (_F.RIGHT_ENTRY_PLOUGH_BYPASS, _ANY, None, _R, _R): _OVER_RIGHT_TO_RIGHT,
+        (_F.TOP_ENTRY_L_SHAPE, _C.SIDE_FAN_TRAVERSE, None, _R, _T): "y#S x#T",
+        (_F.LEFT_ENTRY_WRAP, _C.BAND_HOP, None, _R, _L): (
             "y#S x>S y>S x<S y<T x<T y#T"
         ),
-        (_F.LEFT_ENTRY_WRAP, _C.LEFT_EXIT_DROP.value, "", _L, _L): _left_exit_drop,
-        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF.value, "", _R, _L): (
+        (_F.LEFT_ENTRY_WRAP, _C.LEFT_EXIT_DROP, None, _L, _L): _left_exit_drop,
+        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF, _ANY, _R, _L): (
             "y#S x>S y>S x<T y#T"
         ),
     }
@@ -769,9 +768,8 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
 
 def _template(e: EdgeInput) -> _P | None:
     """*e*'s run pattern: the most specific entry for its family, keyed by
-    shape and level (``*`` for any) and port sides (``None`` for any)."""
-    shape = e.path.shape.value if e.path.shape is not None else ""
-    level = e.path.level.value if e.path.level is not None else ""
+    shape and level (:data:`_ANY` for any) and port sides (``None`` for any)."""
+    shape, level = e.path.shape, e.path.level
     for sides in ((e.src.side, e.tgt.side), (e.src.side, None), (None, None)):
         for choice in ((shape, level), (shape, _ANY), (_ANY, level), (_ANY, _ANY)):
             found = _TEMPLATES.get((e.path.family, *choice, *sides))
@@ -806,11 +804,15 @@ def _grid_of(graph: MetroGraph) -> Grid:
         for sid, s in graph.sections.items()
         if s.grid_col >= 0 and s.grid_row >= 0
     }
-    packs = {
+    return Grid(cells, packs_of(graph))
+
+
+def packs_of(graph: MetroGraph) -> dict[tuple[int, int], tuple[str, ...]]:
+    """Each packed cell's members in the order they stand side by side."""
+    return {
         cell: packed_section_visual_order(graph.sections, members)
         for cell, members in graph.cell_packs.items()
     }
-    return Grid(cells, packs)
 
 
 def _end_port(graph: MetroGraph, node: str, merge_ep: str | None) -> str | None:

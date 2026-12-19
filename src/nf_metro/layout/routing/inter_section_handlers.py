@@ -35,11 +35,13 @@ from nf_metro.layout.constants import (
     SECTION_ROUTE_CLEARANCE,
 )
 from nf_metro.layout.corridor_plan import (
+    CorridorLevel,
     CorridorPath,
     CorridorPlan,
     CorridorShape,
     corridor_path,
     decided_level,
+    decided_rise_direction,
     decided_shape,
     require_decided,
     turns_at_fan_corner,
@@ -894,7 +896,7 @@ def _packed_cell_same_row_shape(f: _InterFacts) -> CorridorShape:
     """The first corridor that reaches a packed same-row LEFT entry: the
     hand-over on a packed sibling's descent, the row-top corridor, else the
     LEFT-entry family's."""
-    plan = _packed_cell_handoff_plan(f)
+    plan = _packed_cell_handoff_plan(f, _packed_cell_handoff_level(f))
     if plan is not None and _packed_cell_handoff_is_clear(f, plan):
         return CorridorShape.HANDOFF
     if _left_entry_over_top_is_clear(f):
@@ -1719,16 +1721,15 @@ def packed_cell_handoff_carrier(f: _InterFacts) -> tuple[Edge, _BypassGeometry] 
         is not CorridorShape.HANDOFF
     ):
         return None
-    plan = require_decided(_packed_cell_handoff_plan(f), f.edge)
+    plan = require_decided(
+        _packed_cell_handoff_plan(f, decided_level(f.graph, f.edge)), f.edge
+    )
     return plan.carrier, plan.descent
 
 
-def _packed_cell_handoff_plan(f: _InterFacts) -> _PackedCellHandoff | None:
-    """The carrier this hand-over shares, with the centreline it then draws.
-
-    ``None`` where no sibling carries it or the sibling's own hop is not a
-    plain multi-column one.
-    """
+def _packed_cell_handoff_carrier(f: _InterFacts) -> tuple[_InterFacts, Section] | None:
+    """The packed sibling whose plain multi-column U a hand-over shares: its
+    facts and its section.  ``None`` where no sibling carries one."""
     sibling = _packed_cell_target_sibling(f)
     if sibling is None:
         return None
@@ -1741,9 +1742,26 @@ def _packed_cell_handoff_plan(f: _InterFacts) -> _PackedCellHandoff | None:
         or sibling_facts.cellmate_blocks_source_row
     ):
         return None
-    sibling_descent = _bypass_geometry_at(
-        sibling_facts, None, _u_bypass_level(sibling_facts)
-    )
+    return sibling_facts, sibling_section
+
+
+def _packed_cell_handoff_level(f: _InterFacts) -> CorridorLevel | None:
+    """The level a hand-over leaves its source on: its carrier's U's."""
+    carrier = _packed_cell_handoff_carrier(f)
+    return None if carrier is None else _bypass_level(carrier[0])
+
+
+def _packed_cell_handoff_plan(
+    f: _InterFacts, level: CorridorLevel | None
+) -> _PackedCellHandoff | None:
+    """The carrier this hand-over shares leaving its source on *level*, with
+    the centreline it then draws.  ``None`` where no sibling carries it."""
+    carrier = _packed_cell_handoff_carrier(f)
+    if carrier is None:
+        return None
+    sibling_facts, sibling_section = carrier
+    sibling_edge = sibling_facts.edge
+    sibling_descent = _bypass_geometry_at(sibling_facts, None, level)
     sibling_route = _route_bypass(sibling_facts, sibling_descent)
     if sibling_route is None or len(sibling_route.points) < 6:
         return None
@@ -1785,7 +1803,9 @@ def _packed_cell_handoff_is_clear(f: _InterFacts, plan: _PackedCellHandoff) -> b
 
 def _route_packed_cell_same_line_handoff(f: _InterFacts) -> RoutedPath | None:
     """Share the nearer packed sibling's corridor, then pass below its box."""
-    plan = require_decided(_packed_cell_handoff_plan(f), f.edge)
+    plan = require_decided(
+        _packed_cell_handoff_plan(f, decided_level(f.graph, f.edge)), f.edge
+    )
     centerline = plan.centreline
     ctx = f.ctx
     route = route_along(
@@ -2048,15 +2068,13 @@ def _perpendicular_entry_stair_channel(
 
 def _perpendicular_entry_stair_level(
     f: _InterFacts, entry_port: Station, path: CorridorPath
-) -> CorridorShape | None:
+) -> CorridorLevel | None:
     """The level a merge's staircase into *entry_port* leaves its source on."""
     channel = _perpendicular_entry_stair_channel(f.ctx, entry_port)
     if channel is None:
         return None
     side, channel_y = channel
-    return _perp_entry_level(
-        f.edge, f.src, entry_port, f.n, f.ctx, side, path, channel_y
-    )
+    return _perp_entry_level(f, entry_port, side, path, channel_y)
 
 
 def _route_merge_entry_kind(
@@ -2711,7 +2729,7 @@ corridor, the choice the corridor stage settles for it (see
 :class:`~nf_metro.layout.corridor_plan.CorridorShape`)."""
 
 
-def _merge_trunk_level(f: _InterFacts, path: CorridorPath) -> CorridorShape | None:
+def _merge_trunk_level(f: _InterFacts, path: CorridorPath) -> CorridorLevel | None:
     shape = _merge_trunk_u_shape(f)
     if _merge_trunk_enters_perpendicular(f.ctx, f.edge):
         assert shape.entry_port is not None
@@ -2721,36 +2739,50 @@ def _merge_trunk_level(f: _InterFacts, path: CorridorPath) -> CorridorShape | No
 
 def _merge_entry_perpendicular_level(
     f: _InterFacts, path: CorridorPath
-) -> CorridorShape | None:
+) -> CorridorLevel | None:
     assert f.merge_ep is not None
     return _perpendicular_entry_stair_level(f, f.merge_ep, path)
 
 
-def _merge_branch_level(f: _InterFacts) -> CorridorShape | None:
+def _merge_branch_level(f: _InterFacts) -> CorridorLevel | None:
     """A merge feeder rises to the trunk's channel where the channel stands
     level with or above it, else descends."""
     trunk_by = f.ctx.merge.trunk_by.get(f.edge.target, f.src.y)
     if vertical_direction(trunk_by - f.src.y) is Direction.U:
-        return CorridorShape.RISE
+        return CorridorLevel.RISE
     return None
 
 
-_LevelChooser = Callable[[_InterFacts, CorridorPath], CorridorShape | None]
+_LevelChooser = Callable[[_InterFacts, CorridorPath], CorridorLevel | None]
+
+
+def _u_level(f: _InterFacts, _path: CorridorPath) -> CorridorLevel | None:
+    return _bypass_level(f)
+
+
+def _perp_entry_level_chooser(side: PortSide) -> _LevelChooser:
+    def choose_level(f: _InterFacts, path: CorridorPath) -> CorridorLevel | None:
+        return _perp_entry_level(f, f.tgt, side, path)
+
+    return choose_level
+
+
 _LEVEL_CHOOSERS: Mapping[RouteFamilyId, _LevelChooser] = MappingProxyType(
     {
-        RouteFamilyId.BYPASS_FAMILY: lambda f, _path: _bypass_level(f),
+        RouteFamilyId.BYPASS_FAMILY: _u_level,
         RouteFamilyId.BYPASS_CELLMATE_GAP_DROP: lambda f, path: (
             _bypass_level(f) if path.shape is CorridorShape.U_BYPASS else None
         ),
-        RouteFamilyId.RIGHT_ENTRY_PLOUGH_BYPASS: lambda f, _path: _bypass_level(f),
+        RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW: lambda f, path: (
+            _packed_cell_handoff_level(f)
+            if path.shape is CorridorShape.HANDOFF
+            else None
+        ),
+        RouteFamilyId.RIGHT_ENTRY_PLOUGH_BYPASS: _u_level,
         RouteFamilyId.MERGE_TRUNK: _merge_trunk_level,
         RouteFamilyId.MERGE_BRANCH: lambda f, _path: _merge_branch_level(f),
-        RouteFamilyId.TOP_ENTRY_L_SHAPE: lambda f, path: _perp_entry_level(
-            f.edge, f.src, f.tgt, f.n, f.ctx, PortSide.TOP, path
-        ),
-        RouteFamilyId.BOTTOM_ENTRY_L_SHAPE: lambda f, path: _perp_entry_level(
-            f.edge, f.src, f.tgt, f.n, f.ctx, PortSide.BOTTOM, path
-        ),
+        RouteFamilyId.TOP_ENTRY_L_SHAPE: _perp_entry_level_chooser(PortSide.TOP),
+        RouteFamilyId.BOTTOM_ENTRY_L_SHAPE: _perp_entry_level_chooser(PortSide.BOTTOM),
         RouteFamilyId.MERGE_ENTRY_PERPENDICULAR: _merge_entry_perpendicular_level,
     }
 )
@@ -3493,8 +3525,7 @@ def _route_merge_branch(
         base_radius=ctx.curve_radius,
         normalize_exempt=False,
     )
-    rises = decided_level(graph, edge) is CorridorShape.RISE
-    _declare_channel(route, ctx, lead_x, Direction.U if rises else Direction.D)
+    _declare_channel(route, ctx, lead_x, decided_rise_direction(graph, edge))
     return route
 
 
@@ -3524,7 +3555,7 @@ def _merge_branch_lead_x(
     mine = offsets.get((src.id, edge.line_id))
     if mine is None:
         return x
-    turn = -1.0 if decided_level(graph, edge) is CorridorShape.RISE else 1.0
+    turn = -1.0 if decided_rise_direction(graph, edge) is Direction.U else 1.0
     inner = {
         other.line_id
         for other in graph.edges_from(src.id)
@@ -3978,20 +4009,13 @@ def _bypass_trunk_base_y(
 
 def _bypass_runs_on_own_track(f: _InterFacts, shape: _MergeTrunkShape | None) -> bool:
     """Whether the U-shaped hop runs its trunk on the source's own track
-    rather than diving to the channel below the row.
+    rather than in the channel below the row.
 
-    A bottommost-row source climbing to a higher-row target keeps its run at
-    its own Y when the row level to the right is clear: the sections that
-    forced the bypass classification sit in higher rows, above this run, so
-    diving below the source row and climbing back up is a gratuitous dogleg.
-    A merge/fan junction target collects feeders onto a shared trunk below the
-    row, so this only applies to a route landing on a real section entry port.
-
-    A same-row hop whose source sits below the intervening sections that
-    forced the classification would find the computed channel hugging their
-    bottoms above the source; diving up to it at the exit and stepping up again
-    into the target is an avoidable kink, so where the source row threads clear
-    across the span it runs straight along it and turns up once at the target.
+    Across rows: a bottommost-row source climbing to a higher-row target whose
+    row level is clear (:func:`_is_row_level_bottom_row_climb`).  Within a row:
+    a source standing below its channel whose own level threads clear to a
+    section entry port; a junction target collects its feeders on a shared
+    trunk below the row instead.
     """
     edge, src = f.edge, f.src
     base_y, cross_row = _bypass_trunk_base_y(f, shape)
@@ -4023,10 +4047,20 @@ def _bypass_runs_on_own_track(f: _InterFacts, shape: _MergeTrunkShape | None) ->
     )
 
 
+class _BypassTrunk(NamedTuple):
+    """A U-shaped hop's trunk: its Y before the per-line ``nest_offset``,
+    whether the hop crosses rows, and the Y its source leg leaves on."""
+
+    base_y: float
+    nest_offset: float
+    cross_row: bool
+    src_leg_y: float
+
+
 def _bypass_trunk_y(
     f: _InterFacts, shape: _MergeTrunkShape | None, *, own_track: bool
-) -> tuple[float, float]:
-    """The bypass trunk's Y and the per-line nest offset added to it."""
+) -> _BypassTrunk:
+    """The trunk a U-shaped hop runs on, on its source's own track or off it."""
     edge, src, ctx = f.edge, f.src, f.ctx
     sy = src.y
     ekey = (edge.source, edge.target, edge.line_id)
@@ -4038,7 +4072,7 @@ def _bypass_trunk_y(
         nest_offset = g2_j * ctx.offset_step
     else:
         nest_offset = max(f.i, g2_j) * ctx.offset_step
-    base_y, _cross_row = _bypass_trunk_base_y(f, shape)
+    base_y, cross_row = _bypass_trunk_base_y(f, shape)
 
     src_off = _get_offset(ctx, edge.source, edge.line_id)
     if own_track:
@@ -4054,7 +4088,7 @@ def _bypass_trunk_y(
     # band (the deepest sibling's ``bypass_bottom_y``), so its trunk coincides
     # with its bypass siblings' by construction.  Only ever lowers a shallower
     # branch onto the shared band -- never lifts one above a section it must
-    # clear -- and the source-track cases keep precedence.  A feed into a merge
+    # clear -- nor moves a trunk level with or above its source.  A feed into a merge
     # junction is excluded: its convergence shares the merge's own ``trunk_by``
     # drop level, which a fan band would desync it from.
     if (
@@ -4086,35 +4120,27 @@ def _bypass_trunk_y(
         and (step > COORD_TOLERANCE or base_y > sy + COORD_TOLERANCE)
     ):
         base_y = src_leg_y + step_runway - nest_offset
-    return base_y, nest_offset
+    return _BypassTrunk(base_y, nest_offset, cross_row, src_leg_y)
 
 
 def _bypass_level(
     f: _InterFacts, shape: _MergeTrunkShape | None = None
-) -> CorridorShape | None:
+) -> CorridorLevel | None:
     """The level a U-shaped hop leaves its source on against its trunk: its
     own track, a rise to a trunk above it (a tall source beside a taller
     channel floor), else the descent."""
     if _bypass_runs_on_own_track(f, shape):
-        return CorridorShape.OWN_TRACK
-    base_y, _nest = _bypass_trunk_y(f, shape, own_track=False)
-    if vertical_direction(base_y - f.src.y) is Direction.U:
-        return CorridorShape.RISE
+        return CorridorLevel.OWN_TRACK
+    trunk = _bypass_trunk_y(f, shape, own_track=False)
+    if vertical_direction(trunk.base_y - f.src.y) is Direction.U:
+        return CorridorLevel.RISE
     return None
-
-
-def _u_bypass_level(f: _InterFacts) -> CorridorShape | None:
-    """*f*'s decided bypass level; while the corridor stage is still deciding
-    (a chooser reading another hop's U), the level it decides for it."""
-    if f.graph._corridor_plan is None:
-        return _bypass_level(f)
-    return decided_level(f.graph, f.edge)
 
 
 def _bypass_geometry_at(
     f: _InterFacts,
     shape: _MergeTrunkShape | None,
-    level: CorridorShape | None,
+    level: CorridorLevel | None,
 ) -> _BypassGeometry:
     """Resolve the U-shaped bypass centreline around intervening sections.
 
@@ -4137,7 +4163,6 @@ def _bypass_geometry_at(
     effective_entry_side = f.effective_entry_side
     effective_tx = shape.effective_tx if shape is not None else None
     effective_ty = shape.effective_ty if shape is not None else None
-    force_cross_row = shape is not None and shape.force_cross_row
     trunk_v_up_pull_away = (
         shape is not None
         and shape.entry_port is not None
@@ -4163,19 +4188,16 @@ def _bypass_geometry_at(
     g1_j, g1_n, g2_j, g2_n = ctx.bypass_gap_idx.get(ekey, (0, 1, 0, 1))
 
     fan = ctx.junction_fan_info.get(ekey)
-    on_leg = level is CorridorShape.OWN_TRACK
-    base_y, nest_offset = _bypass_trunk_y(f, shape, own_track=on_leg)
-    tgt_row = f.tgt_row
-    cross_row = force_cross_row or (
-        src_row is not None and tgt_row is not None and src_row != tgt_row
+    on_leg = level is CorridorLevel.OWN_TRACK
+    base_y, nest_offset, cross_row, src_leg_y = _bypass_trunk_y(
+        f, shape, own_track=on_leg
     )
-    src_off = _get_offset(ctx, edge.source, edge.line_id)
-    src_leg_y = sy + src_off
+    tgt_row = f.tgt_row
 
     # Gap1 goes from source Y to trunk Y; gap2 from trunk Y to target Y.
     # Normally gap1 goes down and gap2 goes up; a source below its trunk (the
     # bottom of a tall section bypassing a shorter neighbour) rises to it.
-    if level is CorridorShape.RISE:
+    if level is CorridorLevel.RISE:
         gap1_vertical = Direction.U
     elif on_leg:
         gap1_vertical = vertical_direction(base_y - sy)
@@ -4434,7 +4456,7 @@ def _bypass_geometry_at(
     n3x = 1.0 if gap2_vertical is Direction.U else -1.0
     sigma1 = off1 * n1x
     sigma2 = delta2 * n3x
-    src_y = sy + src_off - sigma1 * n0y
+    src_y = src_leg_y - sigma1 * n0y
     by_y = by - sigma1 * n2y
     tgt_y = ty + tgt_off - sigma2 * n4y
     centerline = [
@@ -4464,7 +4486,7 @@ def _bypass_geometry_at(
     # The member's own lead-in and descent, not the centreline's: the emitted
     # leg leaves the source at its station lateral and drops in the channel
     # ``gap1_x`` names, which is where its opening corner stands.
-    emitted_source_y = sy + src_off
+    emitted_source_y = src_leg_y
     return _BypassGeometry(
         tuple(centerline),
         sigma1,
@@ -6661,25 +6683,23 @@ def _perp_entry_fan_lead(
 
 
 def _perp_entry_level(
-    edge: Edge,
-    src: Station,
+    f: _InterFacts,
     tgt: Station,
-    n: int,
-    ctx: _RoutingCtx,
     side: PortSide,
     path: CorridorPath,
     channel_y: float | None = None,
-) -> CorridorShape | None:
+) -> CorridorLevel | None:
     """The level a perpendicular entry leaves its source on, where no wrap or
     side-fan traverse takes it.
 
     Where its lead-in already reaches the landing column, the channel leg
     between them is too short to turn through and it drops straight in
-    (:attr:`CorridorShape.STRAIGHT_DROP`).  Otherwise it runs on its source's
-    own level and turns once into the port (:attr:`CorridorShape.OWN_TRACK`)
+    (:attr:`CorridorLevel.STRAIGHT_DROP`).  Otherwise it runs on its source's
+    own level and turns once into the port (:attr:`CorridorLevel.OWN_TRACK`)
     where the source already stands past the channel
     (:func:`_perp_entry_source_beyond_channel`); a fan branch nests its
     staircase with its siblings', so it keeps it."""
+    edge, src, n, ctx = f.edge, f.src, f.n, f.ctx
     approach = path.shape
     if abs(tgt.x - src.x) <= COORD_TOLERANCE and src.id in ctx.graph.junctions:
         return None
@@ -6702,7 +6722,7 @@ def _perp_entry_level(
     )
     lx0 = frame.lx0 if fan_lead is None else fan_lead.lx0
     if abs(lx0 - frame.final_x) <= ctx.curve_radius:
-        return CorridorShape.STRAIGHT_DROP
+        return CorridorLevel.STRAIGHT_DROP
     if fan_lead is not None:
         return None
     if _perp_entry_source_beyond_channel(
@@ -6716,7 +6736,7 @@ def _perp_entry_level(
         ctx,
         is_top=frame.is_top,
     ):
-        return CorridorShape.OWN_TRACK
+        return CorridorLevel.OWN_TRACK
     return None
 
 
@@ -6800,6 +6820,7 @@ def _perp_entry_l_geometry(
         _perp_entry_channel_y(ctx, tgt_sec, side) if tgt_sec is not None else ty
     )
     approach = decided_shape(ctx.graph, edge, PERP_ENTRY_SHAPES)
+    level = decided_level(ctx.graph, edge)
     wrap_x = next(
         (
             rx
@@ -6822,12 +6843,8 @@ def _perp_entry_l_geometry(
     elif approach is CorridorShape.SIDE_FAN_TRAVERSE:
         points = ((sx, sy), (final_x, sy), (final_x, ty))
         transition_leg = 1
-    # Run the lead-in to the landing column and turn down once.  Turning down
-    # beside the column and jogging across at the port would step the line
-    # sideways right on the boundary, which the intra-section departure leaves
-    # at the landing column.  A source standing in that column has no lead-in
-    # to run either, and only the drop is left.
-    elif decided_level(ctx.graph, edge) is CorridorShape.STRAIGHT_DROP:
+    # A source standing in the landing column has no lead-in, only the drop.
+    elif level is CorridorLevel.STRAIGHT_DROP:
         lead_in = () if abs(final_x - sx) <= COORD_TOLERANCE else ((final_x, sy),)
         points = ((sx, sy), *lead_in, (final_x, ty))
         transition_leg = len(lead_in)
@@ -6872,7 +6889,7 @@ def _perp_entry_l_geometry(
             )
         if stand_off is not None:
             lx0 = sx + lead.sign * max(lead.sign * (lx0 - sx), stand_off)
-        if decided_level(ctx.graph, edge) is CorridorShape.OWN_TRACK:
+        if level is CorridorLevel.OWN_TRACK:
             points = ((sx, sy), (final_x, sy), (final_x, ty))
             transition_leg = 1
         else:

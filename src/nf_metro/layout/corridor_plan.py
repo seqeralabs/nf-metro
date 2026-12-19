@@ -77,9 +77,14 @@ class CorridorShape(str, Enum):
     # fan's shared corner column or beside its source.
     FAN_CORNER = "fan_corner"
     BESIDE_SOURCE = "beside_source"
-    # The source's level against the channel its family's shape reaches: a
-    # line leaving below that channel (a tall source beside shorter row-mates)
-    # runs on at its own level, or climbs to it.  Neither is the descent.
+
+
+class CorridorLevel(str, Enum):
+    """The level a family leaves its source on against the channel its shape
+    reaches, where that is not the descent to it."""
+
+    # A line leaving below its channel (a tall source beside shorter
+    # row-mates) runs on at its own level, or climbs to the channel.
     OWN_TRACK = "own_track"
     RISE = "rise"
     # A perpendicular entry whose lead-in already reaches its landing column
@@ -94,15 +99,13 @@ class CorridorPath:
     ``fan_turns`` is set for a branch of a junction fan only: per horizontal
     travel, :attr:`CorridorShape.FAN_CORNER` or
     :attr:`CorridorShape.BESIDE_SOURCE`.  ``level`` is set where the family
-    leaves its source on a level against a channel: ``None`` for the descent,
-    else :attr:`CorridorShape.OWN_TRACK`, :attr:`CorridorShape.RISE` or
-    :attr:`CorridorShape.STRAIGHT_DROP`.
+    leaves its source on a level against a channel: ``None`` for the descent.
     """
 
     family: RouteFamilyId
     shape: CorridorShape | None = None
     fan_turns: Mapping[Direction, CorridorShape] | None = None
-    level: CorridorShape | None = None
+    level: CorridorLevel | None = None
 
 
 @dataclass(frozen=True)
@@ -168,9 +171,18 @@ def decided_shape(
     return shape
 
 
-def decided_level(graph: MetroGraph, edge: Edge) -> CorridorShape | None:
+def decided_level(graph: MetroGraph, edge: Edge) -> CorridorLevel | None:
     """The level *edge*'s path leaves its source on against its channel."""
     return corridor_path(graph, edge).level
+
+
+def decided_rise_direction(graph: MetroGraph, edge: Edge) -> Direction:
+    """The vertical travel *edge*'s path reaches its channel by: up for a
+    rise, else down."""
+    from nf_metro.layout.routing.common import Direction
+
+    rises = corridor_path(graph, edge).level is CorridorLevel.RISE
+    return Direction.U if rises else Direction.D
 
 
 def turns_at_fan_corner(graph: MetroGraph, edge: Edge, travel: Direction) -> bool:

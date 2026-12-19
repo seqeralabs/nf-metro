@@ -9,7 +9,11 @@ from types import MappingProxyType
 from typing import TypeVar
 
 from nf_metro.layout.constants import COORD_TOLERANCE
-from nf_metro.layout.corridor_plan import CorridorShape, decided_level, decided_shape
+from nf_metro.layout.corridor_plan import (
+    CorridorShape,
+    decided_rise_direction,
+    decided_shape,
+)
 from nf_metro.layout.geometry import lanes_run_along_y
 from nf_metro.layout.lane_plan import gap_counter_runners
 from nf_metro.layout.pass_metrics import min_straight_edge
@@ -1143,10 +1147,9 @@ def _source_turn_requirement(
         axis = _merge_branch_lead_x(src, ctx, facts.src_col, edge) + (
             ctx.station_offsets or {}
         ).get((edge.target, edge.line_id), 0.0)
-        rises = decided_level(ctx.graph, edge) is CorridorShape.RISE
         return _SourceTurnRequirement(
             horizontal_direction(axis - src.x),
-            Direction.U if rises else Direction.D,
+            decided_rise_direction(ctx.graph, edge),
             src.x,
             ctx.curve_radius,
             axis,

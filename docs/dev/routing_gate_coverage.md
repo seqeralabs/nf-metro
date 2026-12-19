@@ -595,102 +595,102 @@ Gates with an un-exercised arm:
 
 | Line | Gate | Un-exercised arm(s) | Triage |
 | ---: | --- | --- | --- |
-| 510 | `if not replacements:` | `->L511` |  |
-| 739 | `if key not in ctx.station_offsets and port_key not in ctx.station_offsets:` | `->L740` |  |
-| 752 | `if len({coordinate for _line, _offset, coordinate in values}) != len(values):` | `->L753` | **needs-review** -- Two lines on one lateral coordinate at an exit: the shared-lane case the lane plan creates for loop riders and for request loops sharing one source run's lane. No fixture takes it: f8403750 does only without chained bypass helpers per edge (#2234), which give its exit's sources distinct lateral coordinates, and that map raises in the lane plan on its loop riders before routing. The only ok-rendering generated maps are 8k `wf2/w2_00747.mmd` and `realistic/f8404791.mmd`; w2_00747's render is visibly broken (lines run through sections, odd Q4X2 to Q4X3 diagonal), so it is reachable only by a defective render until a clean map is found. |
-| 934 | `if source_run_direction not in run_axis:` | `->L935` |  |
-| 939 | `if abs(delta) <= COORD_TOLERANCE:` | `->L940` |  |
-| 943 | `if horizontal:` | `->L946` |  |
-| 947 | `if actual_run is not source_run_direction:` | `->L948` |  |
-| 977 | `if route is None:` | `->L978` |  |
-| 980 | `if len(points) < 3:` | `->L981` |  |
-| 985 | `if run_direction is None or turn_direction is None:` | `->L986` |  |
-| 1033 | `if off_column_decline is not None and source_run_direction not in {` | `->L1037` |  |
-| 1038 | `if family_id is RouteFamilyId.MERGE_ENTRY_STRAIGHT:` | `->L1039` |  |
-| 1218 | `if abs(turn_delta) <= COORD_TOLERANCE:` | `->L1219` |  |
-| 1246 | `if abs(turn_delta) <= COORD_TOLERANCE:` | `->L1247` | **defensive** -- _plain_l_shape_turn_requirement's flat-hop guard, which both its callers exclude: _standard_l_shape_turn_requirement returns its own missing-source-turn for a flat delta before delegating, and the cell-mate gap drop only classifies when the target section sits one grid row below the source (_bypass_route_kind requires tgt_row == src_row + 1), which puts the two ports on different rows. The duplicated guard therefore never fires. |
-| 1378 | `if column is None:` | `->L1379` |  |
-| 1584 | `if not mismatched:` | `->L1586` | **needs-review** -- The `mismatched` branch of _source_lane_ownership (source lane differs from the planned exit lane). No fixture takes it: f8403750 does only without chained bypass helpers per edge (#2234). The helper id order (#2238) is not the cause. 8 ok-rendering generated maps take it, none drawn cleanly, so none is a witness: the 4 without a guard downgrade all cross avoidably; the smallest, 8k `wf2/w2_01015.mmd`, has L1 dive across L2 and L3 into Zone 1, L3 cross its own bypass, and L1 and L3 swap lanes at Zone 1's exit. The gates inside the branch (len(candidates), the DemandAxis.Y split, transition is None) are open for the same reason. |
-| 1586 | `if len(candidates) != 1:` | `->L1587`, `->L1588` |  |
-| 1595 | `if direction_axis(run_direction) is DemandAxis.Y:` | `->L1596`, `->L1616` |  |
-| 1627 | `if transition is None:` | `->L1628`, `->L1629` |  |
-| 1701 | `target_crossing is None` | `->L1704` |  |
-| 1702 | `or abs(source_crossing - target_crossing) > COORD_TOLERANCE` | `->L1704` |  |
-| 1726 | `target_crossing is None` | `->L1729` |  |
-| 1727 | `or abs(geometry.cross_lo - target_crossing) > COORD_TOLERANCE` | `->L1729` | **needs-review** -- The perpendicular-exit seam continuation declines when the entry crossing differs from the plan ('unresolved-perpendicular-entry-seam'). Reachable, but no fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/data/gate_witnesses/f8401189.mmd` in an order that misses it (counter-numbered ids take it), and the map aborts at the same exit-turn snapshot assertion either way. 8 generated maps reach it, all abort (CurveInvariantError x6, ExitTurnInvariantError, LayoutInvariantError); `realistic/f8400505.mmd` is the smallest. Open until an ok-rendering map takes it. |
-| 1799 | `if direction_axis(run_direction) is DemandAxis.Y:` | `->L1800` |  |
-| 1825 | `if transition is None:` | `->L1827` |  |
-| 1858 | `if len(entry_group_ids) != 1:` | `->L1859` |  |
-| 1865 | `if family_id is None:` | `->L1866` |  |
-| 1894 | `requirement.run_direction is not None` | `->L1907` |  |
-| 1895 | `and requirement.turn_direction is not None` | `->L1907` |  |
-| 1896 | `and requirement.launch_coordinate is not None` | `->L1907` |  |
-| 1897 | `and requirement.minimum_runway is not None` | `->L1907` |  |
-| 1916 | `and requirement.turn_direction is not None` | `->L1923` |  |
-| 1917 | `and requirement.run_direction is not source_run_direction` | `->L1919` |  |
-| 1928 | `and family_id is not RouteFamilyId.MERGE_ENTRY` | `->L1931` |  |
-| 1956 | `if any(len(runs) > 1 for runs in straight_runs_by_lane.values()):` | `->L1957` | **defensive** -- The opposed-source-run recogniser: a lane whose turn-less members disagree on the direction they leave the shared source. Every member of one exit group leaves through one exit port, whose side fixes the outward ray, and a collinear target on the other side of that port is a backward hop the engine rejects before routing. The arm names a classification that contradicts itself and declines the plan; no exit group produces it. |
-| 2135 | `if membership is not None and membership.axis is not None:` | `->L2136` |  |
-| 2152 | `if not len(rank_lines) == len(cohort_ranks) == len(cohort_lines):` | `->L2153` |  |
-| 2231 | `if not _lane_arms_read_as_one_stroke(` | `->L2234` | **defensive** -- The reject protects a planner seed set where an unpinned cohort lands within one curve radius of a same-rank axis already claimed by a pinned cohort. Production topology planning pins or separates those cohorts before this check. test_free_lane_arm_overlapping_a_pinned_corner_uses_legacy constructs the incomplete seed set directly and covers the fallback reason. |
-| 2348 | `if reason is not None:` | `->L2349` | **needs-review** -- _plan_lane_ownership returns the fail-closed reason from _source_lane_ownership (ambiguous-source-lane-boundary or source-lane-transition-has-no-runway). No fixture takes it: f8403750 does only without chained bypass helpers per edge (#2234). One generated map in 11.7k jobs reaches it, 8k `wf2/w2_00383.mmd`, which aborts with CurveInvariantError. No ok-rendering witness found; reachable only through a defective render so far. |
-| 2371 | `if not _lane_transition_order_is_preserved(transitions):` | `->L2372` |  |
-| 2437 | `if not outbound_edges or missing_connectors:` | `->L2438` |  |
-| 2509 | `if final_classification.legacy_reason is not None:` | `->L2510` |  |
-| 2511 | `elif tuple(seed.family_id for seed in final_classification.seeds) != tuple(` | `->L2514` |  |
-| 2786 | `if incumbent.id == plan.id:` | `->L2788` |  |
-| 2812 | `if prior is None:` | `->L2813` |  |
-| 2855 | `if owners and plan.id not in owners:` | `->L2856` |  |
-| 2856 | `for owner in owners:` | `->L2857`, `->L2858` |  |
-| 2876 | `and axis.fixed_anchor_offset is not None` | `->L2865` |  |
-| 2877 | `and abs(proposed - axis.fixed_anchor_offset) > COORD_TOLERANCE` | `->L2879` |  |
-| 3095 | `if abs(first_offset - second_offset) > COORD_TOLERANCE:` | `->L3097` |  |
-| 3097 | `for owner in (first_owner, second_owner):` | `->L3094`, `->L3098` |  |
-| 3098 | `if owner is not None:` | `->L3097`, `->L3099` |  |
-| 3105 | `if not additions:` | `->L3107` |  |
-| 3204 | `if route is None:` | `->L3205` |  |
-| 3225 | `if route is None:` | `->L3226` |  |
-| 3240 | `if geometry.bundle_offsets is None:` | `->L3241` |  |
-| 3333 | `if scaffold is None:` | `->L3334` |  |
-| 3341 | `if scaffold is None:` | `->L3342` | **defensive** -- The second None check protects the manual or incomplete graph fallback after rebuilding a missing retained scaffold. Parsed render-path graphs publish one canonical scaffold during fan planning, so the fixture corpus never reaches a rebuild that can return None. Direct planner tests retain the fallback for graph construction without topology. |
-| 3374 | `if overridden_dispositions:` | `->L3375` |  |
-| 3376 | `for plan_id in overridden_dispositions:` | `->L3377`, `->L3388` |  |
-| 3420 | `if transition_key in transition_by_edge:` | `->L3421` |  |
-| 3444 | `if len(points) >= 3:` | `->L3451` |  |
-| 3447 | `segment_direction(before, start) is run_direction` | `->L3451` |  |
-| 3448 | `and segment_direction(start, end) is turn_direction` | `->L3451` |  |
-| 3492 | `assignment is None` | `->L3497` |  |
-| 3493 | `or membership.axis is None` | `->L3497` |  |
-| 3494 | `or assignment.run_direction is None` | `->L3497` |  |
-| 3495 | `or assignment.turn_direction is None` | `->L3497` |  |
-| 3554 | `if ctx.exit_turns is None:` | `->L3555` |  |
-| 3565 | `if family_id is not assignment.planned_family_id:` | `->L3566` |  |
-| 3578 | `if (` | `->L3587` |  |
-| 3596 | `run is None` | `->L3601` |  |
-| 3597 | `or turn is None` | `->L3601` |  |
-| 3598 | `or assignment.launch_coordinate is None` | `->L3601` |  |
-| 3599 | `or assignment.minimum_runway is None` | `->L3601` |  |
-| 3605 | `if segment_rank is None:` | `->L3606` |  |
-| 3626 | `if planned_corner_offsets is None:` | `->L3627` |  |
-| 3693 | `if source_turn_changed and settled is None:` | `->L3694` |  |
-| 3721 | `if rank is None:` | `->L3722` |  |
-| 3782 | `if current.keys() != snapshot.geometry.keys():` | `->L3783` |  |
-| 3828 | `or exit_turn_plan.system_id in skip_system_ids` | `->L3830` |  |
-| 3834 | `station_id not in graph.stations` | `->L3837` |  |
-| 3835 | `or lane.line_id not in graph.station_lines(station_id)` | `->L3837` |  |
-| 3855 | `if len(transition_routes) != 1:` | `->L3856` |  |
-| 3894 | `or route.offset_regime is not OffsetRegime.BAKED` | `->L3898` |  |
-| 3895 | `or route.points != expected_route.points` | `->L3898` |  |
-| 3896 | `or route.curve_radii != expected_route.curve_radii` | `->L3898` |  |
-| 3914 | `if not _fixed_axis_matches_plan(` | `->L3919` |  |
-| 3925 | `if any(` | `->L3934` |  |
-| 3942 | `if len(member_routes) != 1:` | `->L3943` |  |
-| 3950 | `if route.exit_turn_family_id != assignment.planned_family_id.value:` | `->L3951` |  |
-| 3958 | `if route.exit_turn_axis_id is not None:` | `->L3959` |  |
-| 3967 | `if (` | `->L3981` |  |
-| 3989 | `route.exit_turn_axis_id != str(assignment.axis_id)` | `->L3992` |  |
-| 3990 | `or route.exit_turn_segment_rank is None` | `->L3992` |  |
-| 4003 | `if (` | `->L4025` |  |
+| 514 | `if not replacements:` | `->L515` |  |
+| 743 | `if key not in ctx.station_offsets and port_key not in ctx.station_offsets:` | `->L744` |  |
+| 756 | `if len({coordinate for _line, _offset, coordinate in values}) != len(values):` | `->L757` | **needs-review** -- Two lines on one lateral coordinate at an exit: the shared-lane case the lane plan creates for loop riders and for request loops sharing one source run's lane. No fixture takes it: f8403750 does only without chained bypass helpers per edge (#2234), which give its exit's sources distinct lateral coordinates, and that map raises in the lane plan on its loop riders before routing. The only ok-rendering generated maps are 8k `wf2/w2_00747.mmd` and `realistic/f8404791.mmd`; w2_00747's render is visibly broken (lines run through sections, odd Q4X2 to Q4X3 diagonal), so it is reachable only by a defective render until a clean map is found. |
+| 938 | `if source_run_direction not in run_axis:` | `->L939` |  |
+| 943 | `if abs(delta) <= COORD_TOLERANCE:` | `->L944` |  |
+| 947 | `if horizontal:` | `->L950` |  |
+| 951 | `if actual_run is not source_run_direction:` | `->L952` |  |
+| 981 | `if route is None:` | `->L982` |  |
+| 984 | `if len(points) < 3:` | `->L985` |  |
+| 989 | `if run_direction is None or turn_direction is None:` | `->L990` |  |
+| 1037 | `if off_column_decline is not None and source_run_direction not in {` | `->L1041` |  |
+| 1042 | `if family_id is RouteFamilyId.MERGE_ENTRY_STRAIGHT:` | `->L1043` |  |
+| 1221 | `if abs(turn_delta) <= COORD_TOLERANCE:` | `->L1222` |  |
+| 1249 | `if abs(turn_delta) <= COORD_TOLERANCE:` | `->L1250` | **defensive** -- _plain_l_shape_turn_requirement's flat-hop guard, which both its callers exclude: _standard_l_shape_turn_requirement returns its own missing-source-turn for a flat delta before delegating, and the cell-mate gap drop only classifies when the target section sits one grid row below the source (_bypass_route_kind requires tgt_row == src_row + 1), which puts the two ports on different rows. The duplicated guard therefore never fires. |
+| 1381 | `if column is None:` | `->L1382` |  |
+| 1587 | `if not mismatched:` | `->L1589` | **needs-review** -- The `mismatched` branch of _source_lane_ownership (source lane differs from the planned exit lane). No fixture takes it: f8403750 does only without chained bypass helpers per edge (#2234). The helper id order (#2238) is not the cause. 8 ok-rendering generated maps take it, none drawn cleanly, so none is a witness: the 4 without a guard downgrade all cross avoidably; the smallest, 8k `wf2/w2_01015.mmd`, has L1 dive across L2 and L3 into Zone 1, L3 cross its own bypass, and L1 and L3 swap lanes at Zone 1's exit. The gates inside the branch (len(candidates), the DemandAxis.Y split, transition is None) are open for the same reason. |
+| 1589 | `if len(candidates) != 1:` | `->L1590`, `->L1591` |  |
+| 1598 | `if direction_axis(run_direction) is DemandAxis.Y:` | `->L1599`, `->L1619` |  |
+| 1630 | `if transition is None:` | `->L1631`, `->L1632` |  |
+| 1704 | `target_crossing is None` | `->L1707` |  |
+| 1705 | `or abs(source_crossing - target_crossing) > COORD_TOLERANCE` | `->L1707` |  |
+| 1729 | `target_crossing is None` | `->L1732` |  |
+| 1730 | `or abs(geometry.cross_lo - target_crossing) > COORD_TOLERANCE` | `->L1732` | **needs-review** -- The perpendicular-exit seam continuation declines when the entry crossing differs from the plan ('unresolved-perpendicular-entry-seam'). Reachable, but no fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/data/gate_witnesses/f8401189.mmd` in an order that misses it (counter-numbered ids take it), and the map aborts at the same exit-turn snapshot assertion either way. 8 generated maps reach it, all abort (CurveInvariantError x6, ExitTurnInvariantError, LayoutInvariantError); `realistic/f8400505.mmd` is the smallest. Open until an ok-rendering map takes it. |
+| 1802 | `if direction_axis(run_direction) is DemandAxis.Y:` | `->L1803` |  |
+| 1828 | `if transition is None:` | `->L1830` |  |
+| 1861 | `if len(entry_group_ids) != 1:` | `->L1862` |  |
+| 1868 | `if family_id is None:` | `->L1869` |  |
+| 1897 | `requirement.run_direction is not None` | `->L1910` |  |
+| 1898 | `and requirement.turn_direction is not None` | `->L1910` |  |
+| 1899 | `and requirement.launch_coordinate is not None` | `->L1910` |  |
+| 1900 | `and requirement.minimum_runway is not None` | `->L1910` |  |
+| 1919 | `and requirement.turn_direction is not None` | `->L1926` |  |
+| 1920 | `and requirement.run_direction is not source_run_direction` | `->L1922` |  |
+| 1931 | `and family_id is not RouteFamilyId.MERGE_ENTRY` | `->L1934` |  |
+| 1959 | `if any(len(runs) > 1 for runs in straight_runs_by_lane.values()):` | `->L1960` | **defensive** -- The opposed-source-run recogniser: a lane whose turn-less members disagree on the direction they leave the shared source. Every member of one exit group leaves through one exit port, whose side fixes the outward ray, and a collinear target on the other side of that port is a backward hop the engine rejects before routing. The arm names a classification that contradicts itself and declines the plan; no exit group produces it. |
+| 2138 | `if membership is not None and membership.axis is not None:` | `->L2139` |  |
+| 2155 | `if not len(rank_lines) == len(cohort_ranks) == len(cohort_lines):` | `->L2156` |  |
+| 2234 | `if not _lane_arms_read_as_one_stroke(` | `->L2237` | **defensive** -- The reject protects a planner seed set where an unpinned cohort lands within one curve radius of a same-rank axis already claimed by a pinned cohort. Production topology planning pins or separates those cohorts before this check. test_free_lane_arm_overlapping_a_pinned_corner_uses_legacy constructs the incomplete seed set directly and covers the fallback reason. |
+| 2351 | `if reason is not None:` | `->L2352` | **needs-review** -- _plan_lane_ownership returns the fail-closed reason from _source_lane_ownership (ambiguous-source-lane-boundary or source-lane-transition-has-no-runway). No fixture takes it: f8403750 does only without chained bypass helpers per edge (#2234). One generated map in 11.7k jobs reaches it, 8k `wf2/w2_00383.mmd`, which aborts with CurveInvariantError. No ok-rendering witness found; reachable only through a defective render so far. |
+| 2374 | `if not _lane_transition_order_is_preserved(transitions):` | `->L2375` |  |
+| 2440 | `if not outbound_edges or missing_connectors:` | `->L2441` |  |
+| 2512 | `if final_classification.legacy_reason is not None:` | `->L2513` |  |
+| 2514 | `elif tuple(seed.family_id for seed in final_classification.seeds) != tuple(` | `->L2517` |  |
+| 2789 | `if incumbent.id == plan.id:` | `->L2791` |  |
+| 2815 | `if prior is None:` | `->L2816` |  |
+| 2858 | `if owners and plan.id not in owners:` | `->L2859` |  |
+| 2859 | `for owner in owners:` | `->L2860`, `->L2861` |  |
+| 2879 | `and axis.fixed_anchor_offset is not None` | `->L2868` |  |
+| 2880 | `and abs(proposed - axis.fixed_anchor_offset) > COORD_TOLERANCE` | `->L2882` |  |
+| 3098 | `if abs(first_offset - second_offset) > COORD_TOLERANCE:` | `->L3100` |  |
+| 3100 | `for owner in (first_owner, second_owner):` | `->L3097`, `->L3101` |  |
+| 3101 | `if owner is not None:` | `->L3100`, `->L3102` |  |
+| 3108 | `if not additions:` | `->L3110` |  |
+| 3207 | `if route is None:` | `->L3208` |  |
+| 3228 | `if route is None:` | `->L3229` |  |
+| 3243 | `if geometry.bundle_offsets is None:` | `->L3244` |  |
+| 3336 | `if scaffold is None:` | `->L3337` |  |
+| 3344 | `if scaffold is None:` | `->L3345` | **defensive** -- The second None check protects the manual or incomplete graph fallback after rebuilding a missing retained scaffold. Parsed render-path graphs publish one canonical scaffold during fan planning, so the fixture corpus never reaches a rebuild that can return None. Direct planner tests retain the fallback for graph construction without topology. |
+| 3377 | `if overridden_dispositions:` | `->L3378` |  |
+| 3379 | `for plan_id in overridden_dispositions:` | `->L3380`, `->L3391` |  |
+| 3423 | `if transition_key in transition_by_edge:` | `->L3424` |  |
+| 3447 | `if len(points) >= 3:` | `->L3454` |  |
+| 3450 | `segment_direction(before, start) is run_direction` | `->L3454` |  |
+| 3451 | `and segment_direction(start, end) is turn_direction` | `->L3454` |  |
+| 3495 | `assignment is None` | `->L3500` |  |
+| 3496 | `or membership.axis is None` | `->L3500` |  |
+| 3497 | `or assignment.run_direction is None` | `->L3500` |  |
+| 3498 | `or assignment.turn_direction is None` | `->L3500` |  |
+| 3557 | `if ctx.exit_turns is None:` | `->L3558` |  |
+| 3568 | `if family_id is not assignment.planned_family_id:` | `->L3569` |  |
+| 3581 | `if (` | `->L3590` |  |
+| 3599 | `run is None` | `->L3604` |  |
+| 3600 | `or turn is None` | `->L3604` |  |
+| 3601 | `or assignment.launch_coordinate is None` | `->L3604` |  |
+| 3602 | `or assignment.minimum_runway is None` | `->L3604` |  |
+| 3608 | `if segment_rank is None:` | `->L3609` |  |
+| 3629 | `if planned_corner_offsets is None:` | `->L3630` |  |
+| 3696 | `if source_turn_changed and settled is None:` | `->L3697` |  |
+| 3724 | `if rank is None:` | `->L3725` |  |
+| 3785 | `if current.keys() != snapshot.geometry.keys():` | `->L3786` |  |
+| 3831 | `or exit_turn_plan.system_id in skip_system_ids` | `->L3833` |  |
+| 3837 | `station_id not in graph.stations` | `->L3840` |  |
+| 3838 | `or lane.line_id not in graph.station_lines(station_id)` | `->L3840` |  |
+| 3858 | `if len(transition_routes) != 1:` | `->L3859` |  |
+| 3897 | `or route.offset_regime is not OffsetRegime.BAKED` | `->L3901` |  |
+| 3898 | `or route.points != expected_route.points` | `->L3901` |  |
+| 3899 | `or route.curve_radii != expected_route.curve_radii` | `->L3901` |  |
+| 3917 | `if not _fixed_axis_matches_plan(` | `->L3922` |  |
+| 3928 | `if any(` | `->L3937` |  |
+| 3945 | `if len(member_routes) != 1:` | `->L3946` |  |
+| 3953 | `if route.exit_turn_family_id != assignment.planned_family_id.value:` | `->L3954` |  |
+| 3961 | `if route.exit_turn_axis_id is not None:` | `->L3962` |  |
+| 3970 | `if (` | `->L3984` |  |
+| 3992 | `route.exit_turn_axis_id != str(assignment.axis_id)` | `->L3995` |  |
+| 3993 | `or route.exit_turn_segment_rank is None` | `->L3995` |  |
+| 4006 | `if (` | `->L4028` |  |
 
 ## `inter_section_handlers.py`
 
@@ -700,145 +700,145 @@ Gates with an un-exercised arm:
 
 | Line | Gate | Un-exercised arm(s) | Triage |
 | ---: | --- | --- | --- |
-| 815 | `and f.src_row is not None` | `->L842` | **defensive** -- LEFT-entry inter-row L-shape guard. Every LEFT-entry inter-section edge reaching this condition has a resolved source grid row (f.src_col/f.tgt_col are asserted non-None just above and the row resolves alongside), so the `f.src_row is None` short-circuit out of the L-shape branch is never taken. |
-| 816 | `and f.tgt_row is not None` | `->L842` | **defensive** -- Companion guard to f.src_row in the same LEFT-entry inter-row L-shape condition: the target grid row is likewise always resolved here, so the `f.tgt_row is None` short-circuit out of the branch is never taken. |
-| 931 | `if src_sec is None:` | `->L932` |  |
-| 935 | `if edges is None:` | `->L936` |  |
-| 985 | `if _v_segment_crosses_other_section(graph, corner_x, src.y, ey, exclude):` | `->L986` | **needs-review** -- Drop-in viability test in _right_entry_drop_in_is_clear (#889). The cross-row RIGHT-entry rule fires only when the earlier bypass / plough rules ceded the edge, i.e. no section sits between source and port, so the outward-side descent usually runs clear; the not-clear arm needs a descent blocked by a wide same-column sibling, which no gate-corpus map builds. The generated map f8403881 (8k sample, aborts later) takes it. needs-review because the arm is reachable, not because it is unreachable. |
-| 1109 | `if _v_segment_crosses_other_section(graph, dx, src.y, tgt.y, exclude):` | `->L1110` |  |
-| 1150 | `if route is not None:` | `->L1152` |  |
-| 1354 | `if route is not None:` | `->L1368` |  |
-| 1523 | `if lowest is not None and y > (cap := section_header_safe_cap(lowest)):` | `->L1524` | **needs-review** -- In _row_under_run_y: the arm caps a same-row under-run at the highest header badge among the lower-row sections in the columns after the source. tests/data/gate_witnesses/f8402075.mmd and tests/data/canvas_placement/f8403977.mmd run under their row with no lower-row section in those columns; a map whose next row starts within BYPASS_CLEARANCE plus the badge clearance under the run takes it, and no swept map has one. |
-| 1612 | `if _corridor_is_viable(ctx, src, tgt):` | `->L1613` | **needs-review** -- Reachable only via a defective render (inter-row corridor grazes the source section); see #722. |
-| 1633 | `if shape is CorridorShape.CORRIDOR:` | `->L1634` |  |
-| 1660 | `if target_port is None:` | `->L1661` |  |
-| 1679 | `if sibling_port is None or not sibling_port.is_entry:` | `->L1680` |  |
-| 1748 | `if sibling_route is None or len(sibling_route.points) < 6:` | `->L1749` |  |
-| 1931 | `if abs(ep.y - f.sy) < ctx.curve_radius:` | `->L1932` | **defensive** -- Merge entry-port Y tracks the source/junction Y, so a sub-curve_radius exit->entry gap never arises (the same-Y rule already handles dy<tol); corpus instrumentation across the fixtures (#762) confirms the arm is never taken. Defensive. |
-| 1968 | `if port is None or port.side not in (PortSide.LEFT, PortSide.RIGHT):` | `->L1969` | **defensive** -- _merge_landing_room is read only by the LEFT-entry crossing test in _merge_entry_route_kind and by the L_SHAPE merge-entry leaf, and _merge_entry_route_kind sends a TOP or BOTTOM entry to PERPENDICULAR_ENTRY before either, so the entry port is always a side port. |
-| 1990 | `if markers and max(markers) < ep.y:` | `->L1974` | **needs-review** -- The decline arm skips an earlier-row box over a merge landing run that has a marker or side port at or below the run, so the run would cross it rather than pass beneath it; _merge_entry_route_kind then routes the feeder by CORRIDOR or AROUND_BELOW. Reachable, but the only swept landing run short of clearance under an earlier-row box is genomeassembly_staggered's, which passes beneath scaffolding. |
-| 2022 | `if channel is None:` | `->L2023` |  |
-| 2036 | `if tgt_sec is None:` | `->L2037` | **defensive** -- Defensive guard in _fan_shares_inter_row_channel: the edge is a fan branch into an entry port, which always resolves to a section, so the None arm is unreachable in practice. |
-| 2054 | `if channel is None:` | `->L2055` |  |
-| 2497 | `if len(_INTER_SECTION_RULE_BY_FAMILY) != len(_INDEXED_INTER_SECTION_RULES):` | `->L2498`, `->L2501` |  |
-| 2503 | `if _INTER_SECTION_RULES is _INDEXED_INTER_SECTION_RULES:` | `->L2505` |  |
-| 2525 | `if not is_inter_section_edge(edge, src, tgt, ctx):` | `->L2526` |  |
-| 2536 | `if family_id is not RouteFamilyId.STANDARD_L_SHAPE:` | `->L2537` |  |
-| 2550 | `route is None` | `->L2551` |  |
-| 2551 | `and membership is not None` | `->L2552`, `->L2561` |  |
-| 2552 | `and membership.assignment is not None` | `->L2553`, `->L2561` |  |
-| 2553 | `and membership.plan.disposition is ExitTurnDisposition.PLANNED` | `->L2555`, `->L2561` |  |
-| 2561 | `if route is not None:` | `->L2566` |  |
-| 2878 | `if planned_transition is not None:` | `->L2879` |  |
-| 3016 | `if landing is not None:` | `->L3018` |  |
-| 3029 | `if direction is None:` | `->L3030` |  |
-| 3147 | `if query is None:` | `->L3148` | **defensive** -- Production routing runs after layout publishes FanPlanExecution. The None arm preserves the ordinary dispatcher for direct or incomplete routing contexts. |
-| 3170 | `if ctx.station_offsets:` | `->L3172` | **defensive** -- _run_pass_c_guards always populates ctx.station_offsets before route_edges, and RAILS mode returns earlier; the empty-offsets arm never fires. Reclassified candidate-dead -> defensive (#762): corpus instrumentation across 128 fixtures confirms the un-exercised arm is never taken. |
-| 3278 | `if query is None:` | `->L3279` |  |
-| 3282 | `if binding is None:` | `->L3283` |  |
-| 3287 | `plan.disposition is not FanPlanDisposition.PLANNED` | `->L3293` |  |
-| 3288 | `or emission.emitter is not FanRouteEmitter.BOTTOM_EXIT_RIGHT_LANDINGS` | `->L3293` |  |
-| 3289 | `or plan.fork_station_id != edge.source` | `->L3293` | **defensive** -- FanPlan membership validation requires every emission source to equal fork_station_id. This operand catches a frozen-plan/source mismatch before materialisation. |
-| 3290 | `or target_port is None` | `->L3293` | **defensive** -- The planner creates this emitter only for a resolved landing port. A missing target port therefore indicates graph or plan drift after publication. |
-| 3291 | `or target_port.side is not PortSide.RIGHT` | `->L3293` | **defensive** -- BOTTOM_EXIT_RIGHT_LANDINGS is selected only when every target is a RIGHT entry. The non-RIGHT arm is a defensive check that the frozen target still satisfies that contract. |
-| 3302 | `if port is None or port.side is not PortSide.RIGHT or section is None:` | `->L3303` | **defensive** -- The planned emitter is created only from existing RIGHT landing ports with owning sections. This guard rejects stale or corrupted port references during materialisation. |
-| 3306 | `if section not in landing_sections:` | `->L3297` | **defensive** -- The planner admits this emitter only when branches land in distinct sections, so the duplicate-section arm cannot occur for a valid frozen emission. It remains a materialisation-time drift check. |
-| 3308 | `if len(landing_sections) != len(plan.branches):` | `->L3309` | **defensive** -- The planner emits this route family only when every branch lands in one distinct RIGHT-entry section. A count mismatch can arise only if the frozen emission and plan have drifted apart. |
-| 3311 | `if plan.entry_runway is None:` | `->L3312` | **defensive** -- Every PLANNED FanPlan is validated with both runways before publication. The None arm is a runtime drift check for an incomplete plan object. |
-| 3315 | `if not source_lines or edge.line_id not in source_lines:` | `->L3316` | **defensive** -- The planned emitter requires a non-empty offset_line_order whose line set exactly matches its emissions. The missing-line arm protects routing from a malformed frozen plan. |
-| 3342 | `if route is None:` | `->L3343` |  |
-| 3382 | `if ep_col is None or ep_row is None:` | `->L3383` |  |
-| 3547 | `if trunk_source is None:` | `->L3548` |  |
-| 3558 | `if trunk_edge is None:` | `->L3559` | **defensive** -- The trunk source is chosen from the merge's own incoming edges, so an edge from it into the merge exists on at least one line and the search over the merge's lines always finds it. |
-| 3565 | `if shape.around_below:` | `->L3566` |  |
-| 3606 | `if _would_route_around_section_below(other, ctx):` | `->L3607` | **defensive** -- Competing-sibling detection in _has_around_section_sibling, routed through the dispatch table (#813). A non-bypass sibling feeding the same merge junction sits in an adjacent column or a gap with no same-row intervening section, so it dispatches to an L-shape, not the around-below loop; corpus instrumentation across the fixtures confirms the arm is never taken. Defensive. |
-| 3771 | `if trunk_shape.around_below:` | `->L3772` |  |
-| 3780 | `if flank_xs:` | `->L3759` |  |
-| 3905 | `if src_row is None or tgt_row is None or src_col is None or tgt_col is None:` | `->L3906` | **defensive** -- _is_row_level_bottom_row_climb's null guard; neither swept caller can pass a None coordinate. _bypass_geometry asserts src_col/tgt_col non-None and only calls it under cross_row, and cross_row is True only when both rows are set: merge_trunk_force_cross_row returns False unless src_row is not None and tgt_row == src_row, and the other disjunct requires both rows non-None. _fan_bypass_band passes non-None src_col/src_row and a checked tgt_col, and any placed target entry-port section resolves a non-negative grid_row. No fixture in the render corpus reaches the None arm. |
-| 4101 | `if vertical_direction(base_y - f.src.y) is Direction.U:` | `->L4102` |  |
-| 4178 | `if level is CorridorShape.RISE:` | `->L4179` |  |
-| 4288 | `if trunk_v_up_pull_away:` | `->L4297` | **needs-review** -- Reachable only via a defective render (merge-junction tangle); see #721. |
-| 4327 | `this_xmin - gap_left >= SECTION_ROUTE_CLEARANCE` | `->L4328`, `->L4346` |  |
-| 4328 | `and gap_right - around_xmax >= SECTION_ROUTE_CLEARANCE` | `->L4330`, `->L4346` |  |
-| 4377 | `if src_sec is not None and src_sec.bbox_w > 0:` | `->L4427` | **defensive** -- A bypass source section always resolves and has bbox_w>0 (the parser never emits an empty section); the None/zero-width arm never fires. |
-| 4559 | `if facts.src_col is None or facts.tgt_col is None:` | `->L4560` |  |
-| 4564 | `if shape.around_below:` | `->L4565` |  |
-| 4651 | `if seam.launch_coordinate is None or turn not in (Direction.U, Direction.D):` | `->L4653` |  |
-| 4704 | `if ctx.exit_turns is None:` | `->L4705` |  |
-| 4708 | `membership is None` | `->L4711` |  |
-| 4713 | `if abs(start[0] - end[0]) > COORD_TOLERANCE:` | `->L4714` |  |
-| 4773 | `membership is None` | `->L4776` |  |
-| 4781 | `if abs(start[0] - end[0]) > COORD_TOLERANCE:` | `->L4782` | **defensive** -- _seat_bypass_descent reads the segment at BYPASS_DESCENT_RANK, which the U-bypass builder emits as the descent between the two gap corners and is vertical by construction. The non-vertical bail guards a route whose point order does not match the shape the caller just built. |
-| 4820 | `if route is not None:` | `->L4822` |  |
-| 4848 | `if route is None:` | `->L4849` | **defensive** -- Defensive in _declare_trunk: _route_inter_section only reaches the declaration after a matched rule (or the L-shape fall-through) produced a route, so the None guard never fires on the corpus; it mirrors _declare_channel's same guard for a handler that returns None. |
-| 4876 | `if route is None:` | `->L4877` | **defensive** -- _declare_channel deliberately accepts RoutedPath \| None so declining builders can be ignored. Production callers currently pass concrete routes; the None no-op remains a defensive helper contract. |
-| 4923 | `if route is None:` | `->L4924` | **defensive** -- _declare_placed_channels accepts RoutedPath \| None to match _declare_trunk and _declare_channel, but all three call sites have already established the route (an assert on the left-entry corridor, a RuntimeError when a planned fan emitter omits a member, and a locally built U-bypass), so the None no-op is a helper contract nothing exercises. |
-| 5157 | `while cur is not None and cur not in seen:` | `->L5169` |  |
-| 5162 | `if cur in graph.junctions:` | `->L5168` |  |
-| 5285 | `if (` | `->L5291` |  |
-| 5643 | `if crossing is None:` | `->L5644` | **defensive** -- The edge being landed is itself a bundled feeder of the port for its own line, so _perp_entry_landing_x always finds a crossing; None is reserved for a port no bundled feeder reaches. Not reached by the corpus, the test fixtures, or 8000 generated maps. |
-| 5648 | `if len(set(laterals.values())) != len(laterals):` | `->L5649` | **defensive** -- Lines sharing one up-and-over bundle hold distinct offsets at the exit port and land on distinct crossing channels, so neither the landing nor the riser laterals tie. Not reached by the corpus, the test fixtures, or 8000 generated maps. |
-| 5650 | `if sorted(line_ids, key=landing.__getitem__) != sorted(` | `->L5653` | **needs-review** -- A bundle whose crossing order disagrees with its riser order keeps its riser laterals instead of crossing its own lines. Reached by `tests/fixtures/regressions/perp_entry_column_straight_drop.mmd`; a generated-map sweep reaches it (7 of 8000 maps). The sweep's roots exclude tests/fixtures/regressions/ and maps written inline in tests, so no swept fixture evaluates it. |
-| 5666 | `if geometry is None:` | `->L5667` |  |
-| 5772 | `if abs(tgt.x - src.x) <= ctx.curve_radius:` | `->L5773` | **needs-review** -- _top_entry_side_fan_traverse_is_clear declines the branch that is itself the aligned drop. Reachable, but no fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/data/gate_witnesses/f8401189.mmd` in an order that misses it (counter-numbered ids take it), and the map aborts at the same exit-turn snapshot assertion either way. 27 generated maps reach it, all abort; `rough/f8500031.mmd` is one. Open until an ok-rendering map takes it. |
-| 5878 | `if src_sec is None or tgt_sec is None:` | `->L5879` | **defensive** -- _flanked_cross_row_riser_seat_x's type-narrowing guard before it reads both sections' grid columns. The corpus reaches this seat only for exit-port sources whose section resolves, and every perpendicular-entry target owns a section, so no swept fixture hits the None arm; it stays as a defensive narrow. |
-| 6048 | `if abs(tgt.x - src.x) > COORD_TOLERANCE or src.id not in ctx.graph.junctions:` | `->L6049` |  |
-| 6087 | `if feeder is not None:` | `->L6092` |  |
-| 6245 | `if direction is None:` | `->L6246` |  |
-| 6325 | `if not section_ids:` | `->L6326` |  |
-| 6363 | `if abs(dx) > ctx.curve_radius:` | `->L6365` | **needs-review** -- The drop route takes its horizontal lead-in direction from dx when the source has no exit side. Reachable, but no fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/data/gate_witnesses/f8401189.mmd` in an order that misses it (counter-numbered ids take it), and the map aborts at the same exit-turn snapshot assertion either way. 28 generated maps reach it, all abort (CurveInvariantError x19 and others); `rough/f8500031.mmd` is one. Open until an ok-rendering map takes it. |
-| 6365 | `if src.id in ctx.graph.junctions:` | `->L6366`, `->L6372` | **needs-review** -- Reachable only via a defective render (LR->TB TOP-entry routing); see #720. |
-| 6366 | `for je in ctx.graph.edges_to(src.id):` | `->L6367`, `->L6372` |  |
-| 6368 | `if js.is_port:` | `->L6366`, `->L6369` |  |
-| 6369 | `if abs(js.x - src.x) <= COORD_TOLERANCE:` | `->L6370`, `->L6371` |  |
-| 6407 | `if not straight_drop:` | `->L6414` | **needs-review** -- Reachable. Its only known map, `tests/data/gate_witnesses/f8401189.mmd`, aborts before the arm under the lane plan: the #2192 source-row seat (`ordering.py`) trips the exit-turn plan (port-peeloff reconciliation changed planned exit-turn geometry). Open on #2094 until the source-row seat and the lane plan agree on that map, or a rendering witness is found. |
-| 6489 | `and src_sec is not None` | `->L6517` | **defensive** -- Inter-row exit mid-Y clearance bump (the n>1 multi-line branch). When more than one line shares the exit the source section always resolves, so the `src_sec is None` short-circuit past the clearance bump is never taken. |
-| 6490 | `and tgt_sec is not None` | `->L6517` | **defensive** -- Companion to src_sec in the same n>1 mid-Y clearance branch: the target section always resolves there, so the `tgt_sec is None` short-circuit past the bump is never taken. |
-| 6638 | `if not frame.straight_drop:` | `->L6660` |  |
-| 7143 | `if src_section and src_section.bbox_w > 0:` | `->L7144` |  |
-| 7256 | `if src_col is None:` | `->L7257` |  |
-| 7384 | `if src_sec is None or tgt_sec is None:` | `->L7385` | **defensive** -- _bypass_split_face reads the section of every branch of a bypass group or junction fan; a fan junction and the port or junction it feeds always resolve to a section, so the unresolved-section return never fires on the corpus. |
-| 7729 | `if src_sec is not None:` | `->L7760` | **defensive** -- Defensive guard in the fanned entry-wrap source-clearance lift: a fan-out junction always resolves to its source section, so the None arm is unreachable in practice. |
-| 7766 | `if tgt_col is not None:` | `->L7774` | **defensive** -- tgt_col from _resolve_section_col on a valid LEFT entry port is always non-None (sections get grid_col>=0 after auto-layout). |
-| 7768 | `if shared_vx is not None:` | `->L7774` | **defensive** -- _fan_left_entry_descent_x returns None only when col_left<=0; col_left_edge for the target's own column is always >0. |
-| 7900 | `if entry_side is PortSide.LEFT:` | `->L7903` |  |
-| 7968 | `if entry_port is None:` | `->L7969` | **defensive** -- _route_around_section_below is always called with a non-None entry_port (both dispatch sites pass a checked station). |
-| 7979 | `if trunk_src is None or trunk_src == edge.source:` | `->L7981` | **needs-review** -- Reachable only via a defective render (merge-junction tangle); see #721. |
-| 8031 | `if not _sections_in_col(ctx.graph, tgt_col):` | `->L8032` | **defensive** -- In _fan_left_entry_descent_x: the column has no measurable left edge only when it holds no section, and the target's own column always holds its section. |
-| 8067 | `if entry_port is None:` | `->L8068` | **defensive** -- Every caller of _corridor_is_viable passes a non-None entry_port. |
-| 8074 | `if src_row is None or ep_row is None or src_col is None or ep_col is None:` | `->L8075` | **defensive** -- _resolve_section_colrow returns (None,None) only for a station with no section; valid entry ports always have a section with non-negative grid coords. |
-| 8138 | `if fan is not None and corridor is not None and corridor.band_y is not None:` | `->L8142` | **needs-review** -- Corridor-feeder shared inter-row band gate: the corpus's corridor feeders belong to fans whose corridor carries a band_y, so the short-circuit past it (no corridor or bypass-only) is unexercised; it falls to the elif fan-is-not-None global-band branch. |
-| 8142 | `elif fan is not None:` | `->L8146`, `->L8151` | **needs-review** -- Corridor-feeder fallback for a fan whose junction earned no corridor (its in-column gap below does not fit the bundle); the corpus's fans all earn a corridor, so this global-band branch is unexercised. |
-| 8151 | `elif gap_bottom > gap_top:` | `->L8152`, `->L8156` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
-| 8161 | `if fan is None and gap_bottom > gap_top:` | `->L8162` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
-| 8175 | `if fan is not None and ep_col is not None:` | `->L8177` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
-| 8177 | `if vx is None:` | `->L8178` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
-| 8318 | `if ep_section and ep_section.bbox_w > 0:` | `->L8321` | **defensive** -- entry_port.section_id is always set and the section has bbox_w>0 after layout; the else arm never fires. |
-| 8627 | `for claim in ctx.convergences.prior_channel_claims_for_edge(edge):` | `->L8628` |  |
-| 8628 | `if claim.line_id != edge.line_id or claim.owner_source == edge.source:` | `->L8629`, `->L8630` |  |
-| 8630 | `if not (corner_x - COORD_TOLERANCE <= claim.x <= gap_right + COORD_TOLERANCE):` | `->L8631`, `->L8632` |  |
-| 8632 | `if min(hi, claim.y_hi) - max(lo, claim.y_lo) > COORD_TOLERANCE:` | `->L8627`, `->L8633` |  |
-| 8706 | `if _leadout_self_meets_sibling_descent(ctx, edge, corner_x, f.sy, hy, gap_right):` | `->L8707` |  |
-| 8889 | `if not fits(f):` | `->L8890` | **needs-review** -- In _takes_gap_above: the fail-closed raise for a connector recorded round above whose wrap cannot traverse the band above its target row. Reachable: the 6.12 side owner's clear-corridor test checks the legs against section boxes but has no term for the leaf's band test, so a ranked hop held above (by its bundle, a single clear side, or the neither-clear turn-round side) can reach a leaf whose band is negative. 8k map w2_01944 does: (z4__entry_right, z2__exit_right) is held above by its sibling z3__exit_right, its source z2 spans rows 0-1, gap_above_row(g, 1) is the negative band (298, 220), and routing raises rather than drawing over the record. No swept fixture reaches it. |
-| 8895 | `if side == "below":` | `->L8896` | **needs-review** -- In _takes_gap_above: a connector the approach record sends round below reaching a gap-above predicate. tests/data/canvas_placement/f8401267.mmd and tests/fixtures/regressions/outward_loop_bottom_right_entry.mmd reach it (a RIGHT entry's bypass U-turn recorded below), but the sweep's corpus roots include neither. |
-| 8923 | `if not _gap_above_holds_run(graph, tgt_row):` | `->L8924` | **needs-review** -- In _right_entry_gap_above_fits: the canvas headroom above the topmost row always holds the run, and below another row the band is the inter-row gap, which the row-gap enforcer widens to fit an inter-row bundle; no fixture leaves it too narrow. Not proven unreachable. |
-| 9030 | `or section is None` | `->L9035` |  |
-| 9031 | `or section.bbox_w <= 0` | `->L9035` |  |
-| 9032 | `or src.x > _section_left_edge(graph, src) + COORD_TOLERANCE` | `->L9035` |  |
-| 9033 | `or corner_x < _section_right_edge(graph, src)` | `->L9035` |  |
-| 9044 | `if (` | `->L9049` |  |
-| 9108 | `if not _gap_above_holds_run(graph, f.tgt_row):` | `->L9109` | **needs-review** -- In _left_entry_gap_above_fits, mirror of the right-entry gate: the canvas headroom above the topmost row always holds the run, and below another row the band is the inter-row gap, which the row-gap enforcer widens to fit; no fixture leaves it too narrow. Not proven unreachable. |
-| 9117 | `if f.v_segment_crosses_other_section(vx, gy, tgt.y):` | `->L9118` |  |
-| 9208 | `if source is None or source.bbox_w <= 0:` | `->L9209` |  |
-| 9221 | `if cellmate_left is None or other.bbox_x < cellmate_left:` | `->L9215` |  |
-| 9261 | `if band0_bottom <= band0_top or not _inter_row_band_fits(band0_top, band0_bottom):` | `->L9262` |  |
-| 9263 | `if band1_bottom <= band1_top or not _inter_row_band_fits(band1_top, band1_bottom):` | `->L9264` | **needs-review** -- Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found. |
-| 9265 | `if band1_top <= band0_bottom + COORD_TOLERANCE:` | `->L9266` |  |
-| 9281 | `if f.v_segment_crosses_other_section(corner_x, band0_y, band1_y, exclude):` | `->L9282` |  |
-| 9338 | `if geom is None:` | `->L9339` | **needs-review** -- Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found. |
-| 9341 | `if f.v_segment_crosses_other_section(geom.lead_x, src.y, geom.band0_y):` | `->L9342` |  |
-| 9343 | `if f.h_segment_crosses_other_section(geom.lead_x, geom.corner_x, geom.band0_y):` | `->L9344` |  |
-| 9345 | `if f.h_segment_crosses_other_section(geom.corner_x, geom.vx, geom.band1_y):` | `->L9346` |  |
+| 817 | `and f.src_row is not None` | `->L844` | **defensive** -- LEFT-entry inter-row L-shape guard. Every LEFT-entry inter-section edge reaching this condition has a resolved source grid row (f.src_col/f.tgt_col are asserted non-None just above and the row resolves alongside), so the `f.src_row is None` short-circuit out of the L-shape branch is never taken. |
+| 818 | `and f.tgt_row is not None` | `->L844` | **defensive** -- Companion guard to f.src_row in the same LEFT-entry inter-row L-shape condition: the target grid row is likewise always resolved here, so the `f.tgt_row is None` short-circuit out of the branch is never taken. |
+| 933 | `if src_sec is None:` | `->L934` |  |
+| 937 | `if edges is None:` | `->L938` |  |
+| 987 | `if _v_segment_crosses_other_section(graph, corner_x, src.y, ey, exclude):` | `->L988` | **needs-review** -- Drop-in viability test in _right_entry_drop_in_is_clear (#889). The cross-row RIGHT-entry rule fires only when the earlier bypass / plough rules ceded the edge, i.e. no section sits between source and port, so the outward-side descent usually runs clear; the not-clear arm needs a descent blocked by a wide same-column sibling, which no gate-corpus map builds. The generated map f8403881 (8k sample, aborts later) takes it. needs-review because the arm is reachable, not because it is unreachable. |
+| 1111 | `if _v_segment_crosses_other_section(graph, dx, src.y, tgt.y, exclude):` | `->L1112` |  |
+| 1152 | `if route is not None:` | `->L1154` |  |
+| 1356 | `if route is not None:` | `->L1370` |  |
+| 1525 | `if lowest is not None and y > (cap := section_header_safe_cap(lowest)):` | `->L1526` | **needs-review** -- In _row_under_run_y: the arm caps a same-row under-run at the highest header badge among the lower-row sections in the columns after the source. tests/data/gate_witnesses/f8402075.mmd and tests/data/canvas_placement/f8403977.mmd run under their row with no lower-row section in those columns; a map whose next row starts within BYPASS_CLEARANCE plus the badge clearance under the run takes it, and no swept map has one. |
+| 1614 | `if _corridor_is_viable(ctx, src, tgt):` | `->L1615` | **needs-review** -- Reachable only via a defective render (inter-row corridor grazes the source section); see #722. |
+| 1635 | `if shape is CorridorShape.CORRIDOR:` | `->L1636` |  |
+| 1662 | `if target_port is None:` | `->L1663` |  |
+| 1681 | `if sibling_port is None or not sibling_port.is_entry:` | `->L1682` |  |
+| 1766 | `if sibling_route is None or len(sibling_route.points) < 6:` | `->L1767` |  |
+| 1951 | `if abs(ep.y - f.sy) < ctx.curve_radius:` | `->L1952` | **defensive** -- Merge entry-port Y tracks the source/junction Y, so a sub-curve_radius exit->entry gap never arises (the same-Y rule already handles dy<tol); corpus instrumentation across the fixtures (#762) confirms the arm is never taken. Defensive. |
+| 1988 | `if port is None or port.side not in (PortSide.LEFT, PortSide.RIGHT):` | `->L1989` | **defensive** -- _merge_landing_room is read only by the LEFT-entry crossing test in _merge_entry_route_kind and by the L_SHAPE merge-entry leaf, and _merge_entry_route_kind sends a TOP or BOTTOM entry to PERPENDICULAR_ENTRY before either, so the entry port is always a side port. |
+| 2010 | `if markers and max(markers) < ep.y:` | `->L1994` | **needs-review** -- The decline arm skips an earlier-row box over a merge landing run that has a marker or side port at or below the run, so the run would cross it rather than pass beneath it; _merge_entry_route_kind then routes the feeder by CORRIDOR or AROUND_BELOW. Reachable, but the only swept landing run short of clearance under an earlier-row box is genomeassembly_staggered's, which passes beneath scaffolding. |
+| 2042 | `if channel is None:` | `->L2043` |  |
+| 2056 | `if tgt_sec is None:` | `->L2057` | **defensive** -- Defensive guard in _fan_shares_inter_row_channel: the edge is a fan branch into an entry port, which always resolves to a section, so the None arm is unreachable in practice. |
+| 2074 | `if channel is None:` | `->L2075` |  |
+| 2515 | `if len(_INTER_SECTION_RULE_BY_FAMILY) != len(_INDEXED_INTER_SECTION_RULES):` | `->L2516`, `->L2519` |  |
+| 2521 | `if _INTER_SECTION_RULES is _INDEXED_INTER_SECTION_RULES:` | `->L2523` |  |
+| 2543 | `if not is_inter_section_edge(edge, src, tgt, ctx):` | `->L2544` |  |
+| 2554 | `if family_id is not RouteFamilyId.STANDARD_L_SHAPE:` | `->L2555` |  |
+| 2568 | `route is None` | `->L2569` |  |
+| 2569 | `and membership is not None` | `->L2570`, `->L2579` |  |
+| 2570 | `and membership.assignment is not None` | `->L2571`, `->L2579` |  |
+| 2571 | `and membership.plan.disposition is ExitTurnDisposition.PLANNED` | `->L2573`, `->L2579` |  |
+| 2579 | `if route is not None:` | `->L2584` |  |
+| 2910 | `if planned_transition is not None:` | `->L2911` |  |
+| 3048 | `if landing is not None:` | `->L3050` |  |
+| 3061 | `if direction is None:` | `->L3062` |  |
+| 3179 | `if query is None:` | `->L3180` | **defensive** -- Production routing runs after layout publishes FanPlanExecution. The None arm preserves the ordinary dispatcher for direct or incomplete routing contexts. |
+| 3202 | `if ctx.station_offsets:` | `->L3204` | **defensive** -- _run_pass_c_guards always populates ctx.station_offsets before route_edges, and RAILS mode returns earlier; the empty-offsets arm never fires. Reclassified candidate-dead -> defensive (#762): corpus instrumentation across 128 fixtures confirms the un-exercised arm is never taken. |
+| 3310 | `if query is None:` | `->L3311` |  |
+| 3314 | `if binding is None:` | `->L3315` |  |
+| 3319 | `plan.disposition is not FanPlanDisposition.PLANNED` | `->L3325` |  |
+| 3320 | `or emission.emitter is not FanRouteEmitter.BOTTOM_EXIT_RIGHT_LANDINGS` | `->L3325` |  |
+| 3321 | `or plan.fork_station_id != edge.source` | `->L3325` | **defensive** -- FanPlan membership validation requires every emission source to equal fork_station_id. This operand catches a frozen-plan/source mismatch before materialisation. |
+| 3322 | `or target_port is None` | `->L3325` | **defensive** -- The planner creates this emitter only for a resolved landing port. A missing target port therefore indicates graph or plan drift after publication. |
+| 3323 | `or target_port.side is not PortSide.RIGHT` | `->L3325` | **defensive** -- BOTTOM_EXIT_RIGHT_LANDINGS is selected only when every target is a RIGHT entry. The non-RIGHT arm is a defensive check that the frozen target still satisfies that contract. |
+| 3334 | `if port is None or port.side is not PortSide.RIGHT or section is None:` | `->L3335` | **defensive** -- The planned emitter is created only from existing RIGHT landing ports with owning sections. This guard rejects stale or corrupted port references during materialisation. |
+| 3338 | `if section not in landing_sections:` | `->L3329` | **defensive** -- The planner admits this emitter only when branches land in distinct sections, so the duplicate-section arm cannot occur for a valid frozen emission. It remains a materialisation-time drift check. |
+| 3340 | `if len(landing_sections) != len(plan.branches):` | `->L3341` | **defensive** -- The planner emits this route family only when every branch lands in one distinct RIGHT-entry section. A count mismatch can arise only if the frozen emission and plan have drifted apart. |
+| 3343 | `if plan.entry_runway is None:` | `->L3344` | **defensive** -- Every PLANNED FanPlan is validated with both runways before publication. The None arm is a runtime drift check for an incomplete plan object. |
+| 3347 | `if not source_lines or edge.line_id not in source_lines:` | `->L3348` | **defensive** -- The planned emitter requires a non-empty offset_line_order whose line set exactly matches its emissions. The missing-line arm protects routing from a malformed frozen plan. |
+| 3374 | `if route is None:` | `->L3375` |  |
+| 3414 | `if ep_col is None or ep_row is None:` | `->L3415` |  |
+| 3578 | `if trunk_source is None:` | `->L3579` |  |
+| 3589 | `if trunk_edge is None:` | `->L3590` | **defensive** -- The trunk source is chosen from the merge's own incoming edges, so an edge from it into the merge exists on at least one line and the search over the merge's lines always finds it. |
+| 3596 | `if shape.around_below:` | `->L3597` |  |
+| 3637 | `if _would_route_around_section_below(other, ctx):` | `->L3638` | **defensive** -- Competing-sibling detection in _has_around_section_sibling, routed through the dispatch table (#813). A non-bypass sibling feeding the same merge junction sits in an adjacent column or a gap with no same-row intervening section, so it dispatches to an L-shape, not the around-below loop; corpus instrumentation across the fixtures confirms the arm is never taken. Defensive. |
+| 3802 | `if trunk_shape.around_below:` | `->L3803` |  |
+| 3811 | `if flank_xs:` | `->L3790` |  |
+| 3936 | `if src_row is None or tgt_row is None or src_col is None or tgt_col is None:` | `->L3937` | **defensive** -- _is_row_level_bottom_row_climb's null guard; neither swept caller can pass a None coordinate. _bypass_geometry asserts src_col/tgt_col non-None and only calls it under cross_row, and cross_row is True only when both rows are set: merge_trunk_force_cross_row returns False unless src_row is not None and tgt_row == src_row, and the other disjunct requires both rows non-None. _fan_bypass_band passes non-None src_col/src_row and a checked tgt_col, and any placed target entry-port section resolves a non-negative grid_row. No fixture in the render corpus reaches the None arm. |
+| 4135 | `if vertical_direction(trunk.base_y - f.src.y) is Direction.U:` | `->L4136` |  |
+| 4200 | `if level is CorridorLevel.RISE:` | `->L4201` |  |
+| 4310 | `if trunk_v_up_pull_away:` | `->L4319` | **needs-review** -- Reachable only via a defective render (merge-junction tangle); see #721. |
+| 4349 | `this_xmin - gap_left >= SECTION_ROUTE_CLEARANCE` | `->L4350`, `->L4368` |  |
+| 4350 | `and gap_right - around_xmax >= SECTION_ROUTE_CLEARANCE` | `->L4352`, `->L4368` |  |
+| 4399 | `if src_sec is not None and src_sec.bbox_w > 0:` | `->L4449` | **defensive** -- A bypass source section always resolves and has bbox_w>0 (the parser never emits an empty section); the None/zero-width arm never fires. |
+| 4581 | `if facts.src_col is None or facts.tgt_col is None:` | `->L4582` |  |
+| 4586 | `if shape.around_below:` | `->L4587` |  |
+| 4673 | `if seam.launch_coordinate is None or turn not in (Direction.U, Direction.D):` | `->L4675` |  |
+| 4726 | `if ctx.exit_turns is None:` | `->L4727` |  |
+| 4730 | `membership is None` | `->L4733` |  |
+| 4735 | `if abs(start[0] - end[0]) > COORD_TOLERANCE:` | `->L4736` |  |
+| 4795 | `membership is None` | `->L4798` |  |
+| 4803 | `if abs(start[0] - end[0]) > COORD_TOLERANCE:` | `->L4804` | **defensive** -- _seat_bypass_descent reads the segment at BYPASS_DESCENT_RANK, which the U-bypass builder emits as the descent between the two gap corners and is vertical by construction. The non-vertical bail guards a route whose point order does not match the shape the caller just built. |
+| 4842 | `if route is not None:` | `->L4844` |  |
+| 4870 | `if route is None:` | `->L4871` | **defensive** -- Defensive in _declare_trunk: _route_inter_section only reaches the declaration after a matched rule (or the L-shape fall-through) produced a route, so the None guard never fires on the corpus; it mirrors _declare_channel's same guard for a handler that returns None. |
+| 4898 | `if route is None:` | `->L4899` | **defensive** -- _declare_channel deliberately accepts RoutedPath \| None so declining builders can be ignored. Production callers currently pass concrete routes; the None no-op remains a defensive helper contract. |
+| 4945 | `if route is None:` | `->L4946` | **defensive** -- _declare_placed_channels accepts RoutedPath \| None to match _declare_trunk and _declare_channel, but all three call sites have already established the route (an assert on the left-entry corridor, a RuntimeError when a planned fan emitter omits a member, and a locally built U-bypass), so the None no-op is a helper contract nothing exercises. |
+| 5179 | `while cur is not None and cur not in seen:` | `->L5191` |  |
+| 5184 | `if cur in graph.junctions:` | `->L5190` |  |
+| 5307 | `if (` | `->L5313` |  |
+| 5665 | `if crossing is None:` | `->L5666` | **defensive** -- The edge being landed is itself a bundled feeder of the port for its own line, so _perp_entry_landing_x always finds a crossing; None is reserved for a port no bundled feeder reaches. Not reached by the corpus, the test fixtures, or 8000 generated maps. |
+| 5670 | `if len(set(laterals.values())) != len(laterals):` | `->L5671` | **defensive** -- Lines sharing one up-and-over bundle hold distinct offsets at the exit port and land on distinct crossing channels, so neither the landing nor the riser laterals tie. Not reached by the corpus, the test fixtures, or 8000 generated maps. |
+| 5672 | `if sorted(line_ids, key=landing.__getitem__) != sorted(` | `->L5675` | **needs-review** -- A bundle whose crossing order disagrees with its riser order keeps its riser laterals instead of crossing its own lines. Reached by `tests/fixtures/regressions/perp_entry_column_straight_drop.mmd`; a generated-map sweep reaches it (7 of 8000 maps). The sweep's roots exclude tests/fixtures/regressions/ and maps written inline in tests, so no swept fixture evaluates it. |
+| 5688 | `if geometry is None:` | `->L5689` |  |
+| 5794 | `if abs(tgt.x - src.x) <= ctx.curve_radius:` | `->L5795` | **needs-review** -- _top_entry_side_fan_traverse_is_clear declines the branch that is itself the aligned drop. Reachable, but no fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/data/gate_witnesses/f8401189.mmd` in an order that misses it (counter-numbered ids take it), and the map aborts at the same exit-turn snapshot assertion either way. 27 generated maps reach it, all abort; `rough/f8500031.mmd` is one. Open until an ok-rendering map takes it. |
+| 5900 | `if src_sec is None or tgt_sec is None:` | `->L5901` | **defensive** -- _flanked_cross_row_riser_seat_x's type-narrowing guard before it reads both sections' grid columns. The corpus reaches this seat only for exit-port sources whose section resolves, and every perpendicular-entry target owns a section, so no swept fixture hits the None arm; it stays as a defensive narrow. |
+| 6070 | `if abs(tgt.x - src.x) > COORD_TOLERANCE or src.id not in ctx.graph.junctions:` | `->L6071` |  |
+| 6109 | `if feeder is not None:` | `->L6114` |  |
+| 6267 | `if direction is None:` | `->L6268` |  |
+| 6347 | `if not section_ids:` | `->L6348` |  |
+| 6385 | `if abs(dx) > ctx.curve_radius:` | `->L6387` | **needs-review** -- The drop route takes its horizontal lead-in direction from dx when the source has no exit side. Reachable, but no fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/data/gate_witnesses/f8401189.mmd` in an order that misses it (counter-numbered ids take it), and the map aborts at the same exit-turn snapshot assertion either way. 28 generated maps reach it, all abort (CurveInvariantError x19 and others); `rough/f8500031.mmd` is one. Open until an ok-rendering map takes it. |
+| 6387 | `if src.id in ctx.graph.junctions:` | `->L6388`, `->L6394` | **needs-review** -- Reachable only via a defective render (LR->TB TOP-entry routing); see #720. |
+| 6388 | `for je in ctx.graph.edges_to(src.id):` | `->L6389`, `->L6394` |  |
+| 6390 | `if js.is_port:` | `->L6388`, `->L6391` |  |
+| 6391 | `if abs(js.x - src.x) <= COORD_TOLERANCE:` | `->L6392`, `->L6393` |  |
+| 6429 | `if not straight_drop:` | `->L6436` | **needs-review** -- Reachable. Its only known map, `tests/data/gate_witnesses/f8401189.mmd`, aborts before the arm under the lane plan: the #2192 source-row seat (`ordering.py`) trips the exit-turn plan (port-peeloff reconciliation changed planned exit-turn geometry). Open on #2094 until the source-row seat and the lane plan agree on that map, or a rendering witness is found. |
+| 6511 | `and src_sec is not None` | `->L6539` | **defensive** -- Inter-row exit mid-Y clearance bump (the n>1 multi-line branch). When more than one line shares the exit the source section always resolves, so the `src_sec is None` short-circuit past the clearance bump is never taken. |
+| 6512 | `and tgt_sec is not None` | `->L6539` | **defensive** -- Companion to src_sec in the same n>1 mid-Y clearance branch: the target section always resolves there, so the `tgt_sec is None` short-circuit past the bump is never taken. |
+| 6660 | `if not frame.straight_drop:` | `->L6682` |  |
+| 7160 | `if src_section and src_section.bbox_w > 0:` | `->L7161` |  |
+| 7273 | `if src_col is None:` | `->L7274` |  |
+| 7401 | `if src_sec is None or tgt_sec is None:` | `->L7402` | **defensive** -- _bypass_split_face reads the section of every branch of a bypass group or junction fan; a fan junction and the port or junction it feeds always resolve to a section, so the unresolved-section return never fires on the corpus. |
+| 7746 | `if src_sec is not None:` | `->L7777` | **defensive** -- Defensive guard in the fanned entry-wrap source-clearance lift: a fan-out junction always resolves to its source section, so the None arm is unreachable in practice. |
+| 7783 | `if tgt_col is not None:` | `->L7791` | **defensive** -- tgt_col from _resolve_section_col on a valid LEFT entry port is always non-None (sections get grid_col>=0 after auto-layout). |
+| 7785 | `if shared_vx is not None:` | `->L7791` | **defensive** -- _fan_left_entry_descent_x returns None only when col_left<=0; col_left_edge for the target's own column is always >0. |
+| 7917 | `if entry_side is PortSide.LEFT:` | `->L7920` |  |
+| 7985 | `if entry_port is None:` | `->L7986` | **defensive** -- _route_around_section_below is always called with a non-None entry_port (both dispatch sites pass a checked station). |
+| 7996 | `if trunk_src is None or trunk_src == edge.source:` | `->L7998` | **needs-review** -- Reachable only via a defective render (merge-junction tangle); see #721. |
+| 8048 | `if not _sections_in_col(ctx.graph, tgt_col):` | `->L8049` | **defensive** -- In _fan_left_entry_descent_x: the column has no measurable left edge only when it holds no section, and the target's own column always holds its section. |
+| 8084 | `if entry_port is None:` | `->L8085` | **defensive** -- Every caller of _corridor_is_viable passes a non-None entry_port. |
+| 8091 | `if src_row is None or ep_row is None or src_col is None or ep_col is None:` | `->L8092` | **defensive** -- _resolve_section_colrow returns (None,None) only for a station with no section; valid entry ports always have a section with non-negative grid coords. |
+| 8155 | `if fan is not None and corridor is not None and corridor.band_y is not None:` | `->L8159` | **needs-review** -- Corridor-feeder shared inter-row band gate: the corpus's corridor feeders belong to fans whose corridor carries a band_y, so the short-circuit past it (no corridor or bypass-only) is unexercised; it falls to the elif fan-is-not-None global-band branch. |
+| 8159 | `elif fan is not None:` | `->L8163`, `->L8168` | **needs-review** -- Corridor-feeder fallback for a fan whose junction earned no corridor (its in-column gap below does not fit the bundle); the corpus's fans all earn a corridor, so this global-band branch is unexercised. |
+| 8168 | `elif gap_bottom > gap_top:` | `->L8169`, `->L8173` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
+| 8178 | `if fan is None and gap_bottom > gap_top:` | `->L8179` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
+| 8192 | `if fan is not None and ep_col is not None:` | `->L8194` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
+| 8194 | `if vx is None:` | `->L8195` | **needs-review** -- Reachable only via a defective render (inter-row corridor on a <78px gap); see #722. |
+| 8335 | `if ep_section and ep_section.bbox_w > 0:` | `->L8338` | **defensive** -- entry_port.section_id is always set and the section has bbox_w>0 after layout; the else arm never fires. |
+| 8644 | `for claim in ctx.convergences.prior_channel_claims_for_edge(edge):` | `->L8645` |  |
+| 8645 | `if claim.line_id != edge.line_id or claim.owner_source == edge.source:` | `->L8646`, `->L8647` |  |
+| 8647 | `if not (corner_x - COORD_TOLERANCE <= claim.x <= gap_right + COORD_TOLERANCE):` | `->L8648`, `->L8649` |  |
+| 8649 | `if min(hi, claim.y_hi) - max(lo, claim.y_lo) > COORD_TOLERANCE:` | `->L8644`, `->L8650` |  |
+| 8723 | `if _leadout_self_meets_sibling_descent(ctx, edge, corner_x, f.sy, hy, gap_right):` | `->L8724` |  |
+| 8906 | `if not fits(f):` | `->L8907` | **needs-review** -- In _takes_gap_above: the fail-closed raise for a connector recorded round above whose wrap cannot traverse the band above its target row. Reachable: the 6.12 side owner's clear-corridor test checks the legs against section boxes but has no term for the leaf's band test, so a ranked hop held above (by its bundle, a single clear side, or the neither-clear turn-round side) can reach a leaf whose band is negative. 8k map w2_01944 does: (z4__entry_right, z2__exit_right) is held above by its sibling z3__exit_right, its source z2 spans rows 0-1, gap_above_row(g, 1) is the negative band (298, 220), and routing raises rather than drawing over the record. No swept fixture reaches it. |
+| 8912 | `if side == "below":` | `->L8913` | **needs-review** -- In _takes_gap_above: a connector the approach record sends round below reaching a gap-above predicate. tests/data/canvas_placement/f8401267.mmd and tests/fixtures/regressions/outward_loop_bottom_right_entry.mmd reach it (a RIGHT entry's bypass U-turn recorded below), but the sweep's corpus roots include neither. |
+| 8940 | `if not _gap_above_holds_run(graph, tgt_row):` | `->L8941` | **needs-review** -- In _right_entry_gap_above_fits: the canvas headroom above the topmost row always holds the run, and below another row the band is the inter-row gap, which the row-gap enforcer widens to fit an inter-row bundle; no fixture leaves it too narrow. Not proven unreachable. |
+| 9047 | `or section is None` | `->L9052` |  |
+| 9048 | `or section.bbox_w <= 0` | `->L9052` |  |
+| 9049 | `or src.x > _section_left_edge(graph, src) + COORD_TOLERANCE` | `->L9052` |  |
+| 9050 | `or corner_x < _section_right_edge(graph, src)` | `->L9052` |  |
+| 9061 | `if (` | `->L9066` |  |
+| 9125 | `if not _gap_above_holds_run(graph, f.tgt_row):` | `->L9126` | **needs-review** -- In _left_entry_gap_above_fits, mirror of the right-entry gate: the canvas headroom above the topmost row always holds the run, and below another row the band is the inter-row gap, which the row-gap enforcer widens to fit; no fixture leaves it too narrow. Not proven unreachable. |
+| 9134 | `if f.v_segment_crosses_other_section(vx, gy, tgt.y):` | `->L9135` |  |
+| 9225 | `if source is None or source.bbox_w <= 0:` | `->L9226` |  |
+| 9238 | `if cellmate_left is None or other.bbox_x < cellmate_left:` | `->L9232` |  |
+| 9278 | `if band0_bottom <= band0_top or not _inter_row_band_fits(band0_top, band0_bottom):` | `->L9279` |  |
+| 9280 | `if band1_bottom <= band1_top or not _inter_row_band_fits(band1_top, band1_bottom):` | `->L9281` | **needs-review** -- Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found. |
+| 9282 | `if band1_top <= band0_bottom + COORD_TOLERANCE:` | `->L9283` |  |
+| 9298 | `if f.v_segment_crosses_other_section(corner_x, band0_y, band1_y, exclude):` | `->L9299` |  |
+| 9355 | `if geom is None:` | `->L9356` | **needs-review** -- Band-hop (cell-mate) path of a LEFT-entry feed. Its only known map, `tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd`, aborts in validate_member_geometry_emission with or without chained bypass helpers per edge, and those helpers (#2234: `__bypass_plastid_*_psite__entry_left_b0/_b1`) route its feed without computing band-hop geometry, so no fixture takes the arm. Zero of 11.7k generated and fuzz jobs reach it (none found). Reachable by construction, open until a witness is found. |
+| 9358 | `if f.v_segment_crosses_other_section(geom.lead_x, src.y, geom.band0_y):` | `->L9359` |  |
+| 9360 | `if f.h_segment_crosses_other_section(geom.lead_x, geom.corner_x, geom.band0_y):` | `->L9361` |  |
+| 9362 | `if f.h_segment_crosses_other_section(geom.corner_x, geom.vx, geom.band1_y):` | `->L9363` |  |
 
 ## `intra_handlers.py`
 
