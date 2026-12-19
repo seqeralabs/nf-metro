@@ -6324,7 +6324,7 @@ def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
             _trunk_segment_ranks(route, plan.trunk_axis)
             + (() if opening_rank is None else (opening_rank,))
         )
-        if ctx.validate_final_route_frames and not clearance_pending:
+        if not clearance_pending:
             _assert_landing_geometry(route, plan, landing)
         return
     elif plan.primary_trunk_reason is ConvergenceTrunkReason.LONGEST_BYPASS:
@@ -6346,7 +6346,7 @@ def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
         for actual, expected in zip(endpoint, landing.join_point, strict=True)
     ):
         raise ConvergenceInvariantError(convergence_failure(membership, endpoint))
-    if ctx.validate_final_route_frames and not clearance_pending:
+    if not clearance_pending:
         _assert_landing_geometry(route, plan, landing)
 
 

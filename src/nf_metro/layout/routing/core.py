@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
+from nf_metro.layout.corridor_plan import CorridorPlanNotDecided
 from nf_metro.layout.pass_metrics import (
     curve_radius_context,
     graph_radius_context,
@@ -277,7 +278,6 @@ def _route_edges(
     reservations: RoutePlan | None = None,
     reservation_translations: tuple[ReservationCoordinateTranslation, ...] = (),
     reserved_bands: ReservedCorridors | None = None,
-    validate_final_route_frames: bool = True,
     allow_convergence_clearance_requirements: bool = False,
 ) -> tuple[list[RoutedPath], RoutePlan | None]:
     """Route all edges, returning the paths and, when *observe_plan*, their plan.
@@ -300,7 +300,6 @@ def _route_edges(
             reservations=reservations,
             reservation_translations=reservation_translations,
             reserved_bands=reserved_bands,
-            validate_final_route_frames=validate_final_route_frames,
             allow_convergence_clearance_requirements=(
                 allow_convergence_clearance_requirements
             ),
@@ -316,7 +315,6 @@ def _route_edges_in_context(  # noqa: C901
     reservations: RoutePlan | None,
     reservation_translations: tuple[ReservationCoordinateTranslation, ...],
     reserved_bands: ReservedCorridors | None,
-    validate_final_route_frames: bool,
     allow_convergence_clearance_requirements: bool,
 ) -> tuple[list[RoutedPath], RoutePlan | None]:
     observer: RoutePlanObserver | None
@@ -396,7 +394,6 @@ def _route_edges_in_context(  # noqa: C901
         graph,
         station_offsets,
         offset_step=offset_step,
-        validate_final_route_frames=validate_final_route_frames,
         reserved_bands=(
             reserved_bands
             if reserved_bands is not None or reservations is None
@@ -729,7 +726,7 @@ def _route_edges_in_context(  # noqa: C901
     validate_fan_route_emissions(
         graph,
         routes,
-        ctx.station_offsets if validate_final_route_frames else None,
+        ctx.station_offsets,
         planned_system_ids=frozenset(
             system.system_id
             for system in system_execution.systems
@@ -742,8 +739,7 @@ def _route_edges_in_context(  # noqa: C901
     )
     from nf_metro.layout.routing.convergences import validate_convergence_plans
 
-    if validate_final_route_frames:
-        validate_convergence_plans(routes, convergence_execution)
+    validate_convergence_plans(routes, convergence_execution)
     validate_member_geometry_emission(routes, member_geometry)
 
     if observer is not None:
@@ -819,6 +815,24 @@ def route_edges_centred(
     """The drawn routes: :func:`route_edges`, whose markers already sit on their
     centred flats (the Stage 6.12 window plan decides each station's x)."""
     return route_edges(graph, curve_radius, station_offsets, offset_step=offset_step)
+
+
+def try_route_edges(
+    graph: MetroGraph,
+    station_offsets: dict[tuple[str, str], float] | None,
+) -> list[RoutedPath] | None:
+    """:func:`route_edges` for a probe that tolerates a routing failure:
+    ``None`` when routing fails, with the failure surfacing in its own guard.
+
+    A :class:`CorridorPlanNotDecided` read is a stage-order defect rather than
+    a routing failure, so it propagates.
+    """
+    try:
+        return route_edges(graph, station_offsets=station_offsets)
+    except CorridorPlanNotDecided:
+        raise
+    except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+        return None
 
 
 def observe_route_edges_centred(

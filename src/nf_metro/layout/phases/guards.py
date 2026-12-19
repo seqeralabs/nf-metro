@@ -2375,11 +2375,8 @@ def _guard_no_line_crosses_non_consumer(
     if offsets is None:
         offsets = routing.compute_station_offsets(graph)
     if routes is None:
-        try:
-            routes = routing.route_edges(graph, station_offsets=offsets)
-        except CorridorPlanNotDecided:
-            raise
-        except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+        routes = routing.try_route_edges(graph, offsets)
+        if routes is None:
             return
 
     boxes: list[tuple[str, tuple[float, float, float, float]]] = []
@@ -2447,11 +2444,8 @@ def _guard_no_line_crosses_file_icon(
     if offsets is None:
         offsets = routing.compute_station_offsets(graph)
     if routes is None:
-        try:
-            routes = routing.route_edges(graph, station_offsets=offsets)
-        except CorridorPlanNotDecided:
-            raise
-        except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+        routes = routing.try_route_edges(graph, offsets)
+        if routes is None:
             return
 
     icon_boxes = _icon_obstacles_by_station(graph, resolve_theme(graph), offsets)
@@ -2561,11 +2555,8 @@ def iter_opposing_line_overlaps(
     if offsets is None:
         offsets = routing.compute_station_offsets(graph)
     if routes is None:
-        try:
-            routes = routing.route_edges(graph, station_offsets=offsets)
-        except CorridorPlanNotDecided:
-            raise
-        except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+        routes = routing.try_route_edges(graph, offsets)
+        if routes is None:
             return
 
     by_line: dict[str, list[_AxisLeg]] = defaultdict(list)
@@ -2667,11 +2658,8 @@ def iter_line_label_strikes(
 
     with _restoring_layout_geometry(graph):
         if routes is None:
-            try:
-                routes = routing.route_edges_centred(graph, station_offsets=offsets)
-            except CorridorPlanNotDecided:
-                raise
-            except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+            routes = routing.try_route_edges(graph, offsets)
+            if routes is None:
                 return
         placements = place_labels(
             graph,
@@ -2822,11 +2810,8 @@ def _guard_no_wrapped_label_trunk_strike(
 
     with _restoring_layout_geometry(graph):
         if routes is None:
-            try:
-                routes = routing.route_edges_centred(graph, station_offsets=offsets)
-            except CorridorPlanNotDecided:
-                raise
-            except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+            routes = routing.try_route_edges(graph, offsets)
+            if routes is None:
                 return
         placements = place_labels(
             graph,
@@ -2874,11 +2859,8 @@ def _guard_off_track_output_clears_non_producer(
     if offsets is None:
         offsets = routing.compute_station_offsets(graph)
     if routes is None:
-        try:
-            routes = routing.route_edges(graph, station_offsets=offsets)
-        except CorridorPlanNotDecided:
-            raise
-        except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+        routes = routing.try_route_edges(graph, offsets)
+        if routes is None:
             return
 
     junction_ids = graph.junction_ids
@@ -4361,11 +4343,8 @@ def _raise_on_first_violation(
     if offsets is None:
         offsets = routing.compute_station_offsets(graph)
     if routes is None:
-        try:
-            routes = routing.route_edges(graph, station_offsets=offsets)
-        except CorridorPlanNotDecided:
-            raise
-        except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+        routes = routing.try_route_edges(graph, offsets)
+        if routes is None:
             return
 
     violations = check(graph, routes, offsets)
@@ -4594,11 +4573,8 @@ def _guard_fanout_tail_join(
     if routes is None:
         if offsets is None:
             offsets = routing.compute_station_offsets(graph)
-        try:
-            routes = routing.route_edges(graph, station_offsets=offsets)
-        except CorridorPlanNotDecided:
-            raise
-        except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+        routes = routing.try_route_edges(graph, offsets)
+        if routes is None:
             return
 
     gaps = routing_invariants.check_fanout_tail_join(routes, graph)
@@ -4627,11 +4603,8 @@ def _guard_perp_entry_boundary_consistent(
     if routes is None:
         if offsets is None:
             offsets = routing.compute_station_offsets(graph)
-        try:
-            routes = routing.route_edges(graph, station_offsets=offsets)
-        except CorridorPlanNotDecided:
-            raise
-        except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+        routes = routing.try_route_edges(graph, offsets)
+        if routes is None:
             return
 
     violations = routing_invariants.check_perp_entry_boundary_consistent(graph, routes)
@@ -4660,11 +4633,8 @@ def _guard_perp_exit_over_leadin_no_overdip(
     if routes is None:
         if offsets is None:
             offsets = routing.compute_station_offsets(graph)
-        try:
-            routes = routing.route_edges(graph, station_offsets=offsets)
-        except CorridorPlanNotDecided:
-            raise
-        except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+        routes = routing.try_route_edges(graph, offsets)
+        if routes is None:
             return
 
     violations = (
@@ -4696,11 +4666,8 @@ def _guard_right_entry_drop_in_when_clear(
     if routes is None:
         if offsets is None:
             offsets = routing.compute_station_offsets(graph)
-        try:
-            routes = routing.route_edges(graph, station_offsets=offsets)
-        except CorridorPlanNotDecided:
-            raise
-        except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+        routes = routing.try_route_edges(graph, offsets)
+        if routes is None:
             return
 
     violations = routing_invariants.check_right_entry_drop_in_when_clear(graph, routes)
@@ -4728,11 +4695,8 @@ def _guard_right_entry_corridor_descent_no_jog(
     if routes is None:
         if offsets is None:
             offsets = routing.compute_station_offsets(graph)
-        try:
-            routes = routing.route_edges(graph, station_offsets=offsets)
-        except CorridorPlanNotDecided:
-            raise
-        except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+        routes = routing.try_route_edges(graph, offsets)
+        if routes is None:
             return
 
     violations = routing_invariants.check_right_entry_corridor_descent_no_jog(
@@ -5007,11 +4971,10 @@ checkpoint in ``_compute_section_layout``.
 
 _LANE_PLAN_CHECKPOINT = f"after Stage {LANE_PLAN_STAGE}"
 """The first Pass C checkpoint at which the layout's lane plan is decided:
-every guard reading lanes is due from here on.  Routes read the corridor
-plan too, decided after every Pass C checkpoint, so a guard reading routes is
-due only at the closing ``after final`` boundary."""
+every guard reading lanes is due from here on."""
 
-_LANE_PLAN_INPUTS = frozenset({"offsets", "routes"})
+_COMPUTED_GUARD_INPUTS = frozenset({"offsets", "routes"})
+"""The ``needs`` the runner computes once per checkpoint, on demand."""
 
 
 def _bisection_should_run(guard_name: str, phase: str) -> bool:
@@ -6128,12 +6091,11 @@ def _ensure_pass_c_inputs(
 ) -> tuple[dict[tuple[str, str], float], list[RoutedPath] | None]:
     """Compute the shared ``offsets`` / ``routes`` a guard run inspects, once.
 
-    Routes exist only at the closing ``after final`` checkpoint
-    (*validate_final_geometry*), which follows the corridor stage; a Pass C
-    checkpoint precedes it and computes offsets only.  ``route_edges`` is
-    placement-pure: routing here to inspect the routes leaves
-    ``graph.stations`` untouched.  A routing failure leaves ``routes`` as
-    ``None`` (it surfaces elsewhere); guards that need routes are then skipped.
+    Routes are computed only at the closing ``after final`` checkpoint
+    (*validate_final_geometry*).  ``route_edges`` is placement-pure: routing
+    here to inspect the routes leaves ``graph.stations`` untouched.  A routing
+    failure leaves ``routes`` as ``None`` (it surfaces elsewhere); guards that
+    need routes are then skipped.
 
     The final layout checkpoint precedes render-time envelope settlement. If its
     observation requests settlement, route-dependent guards defer to the
@@ -6184,18 +6146,17 @@ def run_validate_guards(
     followed by the final-only specs, reproducing the historical call order.
     Offsets read the layout's lane plan, so they are computed only when a spec
     due at *phase* needs them, and every such spec's ``first_valid_stage``
-    falls at or after the plan's decision.  Routes read the corridor plan too,
-    so a spec needing them is due only at ``after final``, and is skipped when
-    routing failed.  Returns the shared ``(offsets, routes)``.
+    falls at or after the plan's decision.  A spec needing routes is skipped
+    when routing failed.  Returns the shared ``(offsets, routes)``.
     """
     due = [
         spec
         for spec in GUARD_REGISTRY
         if (spec.bisection_safe or include_final)
         and (not spec.bisection_safe or _bisection_should_run(spec.name, phase))
-        and (include_final or "routes" not in spec.needs)
+        and (include_final or "routes" not in spec.needs)  # see GuardSpec
     ]
-    if any(spec.needs & _LANE_PLAN_INPUTS for spec in due):
+    if any(spec.needs & _COMPUTED_GUARD_INPUTS for spec in due):
         offsets, routes = _ensure_pass_c_inputs(
             graph,
             offsets,

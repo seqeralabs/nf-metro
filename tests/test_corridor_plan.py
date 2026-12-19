@@ -6,8 +6,6 @@ connection's corridor path.  These tests pin that nothing reads a path before
 its stage, that each pass decides once from its finished placement, that the
 render routes the placement the paths were decided from, and that dispatch
 and every handler take the corridor the path holds rather than choosing again.
-``test_lane_plan._the_corridor_stage_leaves_the_record_unchanged`` checks
-that the stage leaves the lane record it reads as it found it.
 """
 
 from __future__ import annotations
@@ -17,11 +15,13 @@ import warnings
 from collections.abc import Callable, Sequence
 from copy import deepcopy
 from dataclasses import replace
+from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import NamedTuple
 
 import pytest
+from conftest import vertical_legs
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
 from nf_metro.layout import engine as engine_module
@@ -47,7 +47,6 @@ from nf_metro.parser.model import MetroGraph
 ROOT = Path(__file__).resolve().parent.parent
 TOPOLOGIES = ROOT / "examples" / "topologies"
 FIXTURES = ROOT / "tests" / "fixtures"
-Points = Sequence[tuple[float, float]]
 
 
 def _lay_out(path: Path) -> MetroGraph:
@@ -56,6 +55,16 @@ def _lay_out(path: Path) -> MetroGraph:
         graph = parse_metro_mermaid(path.read_text())
         engine_module.compute_layout(graph)
     return graph
+
+
+@cache
+def _laid_out_once(path: Path) -> MetroGraph:
+    return _lay_out(path)
+
+
+def _laid_out(path: Path) -> MetroGraph:
+    """A copy of *path*'s layout, which each test may rebind the plan of."""
+    return deepcopy(_laid_out_once(path))
 
 
 def _unlaid(path: Path = ROOT / "examples" / "rnaseq_sections.mmd") -> MetroGraph:
@@ -78,10 +87,8 @@ _DECIDER_ONLY: dict[str, frozenset[str]] = {
     "_right_entry_wrap_shape": frozenset({"<module>"}),
     "_perp_exit_drops_aligned": frozenset({"<module>"}),
     "_perp_exit_over_shape": frozenset({"<module>"}),
-    "_perp_entry_riser_shape": frozenset({"<module>", "_merge_entry_riser_shape"}),
-    "_below_shape": frozenset(
-        {"_left_entry_shape", "_merge_entry_below_shape", "_merge_trunk_below_shape"}
-    ),
+    "_perp_entry_riser_shape": frozenset({"choose_riser", "_merge_entry_riser_shape"}),
+    "_below_shape": frozenset({"_left_entry_shape", "_merge_below_shape"}),
     "_merge_trunk_lacks_left_channel": frozenset({"<module>"}),
     "_left_exit_right_entry_step_is_clear": frozenset({"_right_entry_cross_row_shape"}),
     "_right_entry_drop_in_is_clear": frozenset(
@@ -184,14 +191,14 @@ def test_a_routing_probe_does_not_swallow_an_undecided_read(
 ) -> None:
     """A probe that tolerates a routing failure raises a read before the
     corridor stage: that read is a stage-order defect, not a failure."""
-    graph = _lay_out(ROOT / "examples" / "rnaseq_sections.mmd")
+    graph = _laid_out(ROOT / "examples" / "rnaseq_sections.mmd")
     start_corridor_plan(graph)
     with pytest.raises(CorridorPlanNotDecided):
         probe(graph)
 
 
 def test_a_new_pass_forgets_the_previous_passs_paths() -> None:
-    graph = _lay_out(ROOT / "examples" / "rnaseq_sections.mmd")
+    graph = _laid_out(ROOT / "examples" / "rnaseq_sections.mmd")
     plan = graph._corridor_plan
     assert plan is not None
     trial = deepcopy(graph)
@@ -244,7 +251,7 @@ _PINNED = [
 def test_the_decider_reads_no_path(path: Path) -> None:
     """Deciding again from the finished layout with no plan in place decides
     the same paths: the decider never reads one."""
-    graph = _lay_out(path)
+    graph = _laid_out(path)
     plan = graph._corridor_plan
     assert plan is not None and plan.paths
     graph._corridor_plan = None
@@ -289,15 +296,7 @@ def test_the_render_draws_and_redecides_every_path(path: Path) -> None:
 # ---- every corridor choice is the path's
 
 
-def _vertical_legs(points: Points) -> list[tuple[float, float, float]]:
-    return [
-        (a[0], min(a[1], b[1]), max(a[1], b[1]))
-        for a, b in zip(points, points[1:])
-        if abs(a[0] - b[0]) < 0.5 and abs(a[1] - b[1]) > 0.5
-    ]
-
-
-def _horizontal_ys(points: Points) -> list[float]:
+def _horizontal_ys(points: Sequence[tuple[float, float]]) -> list[float]:
     return [
         a[1]
         for a, b in zip(points, points[1:])
@@ -306,7 +305,7 @@ def _horizontal_ys(points: Points) -> list[float]:
 
 
 class _Drawn(NamedTuple):
-    points: Points
+    points: Sequence[tuple[float, float]]
     graph: MetroGraph
     box: tuple[float, float, float, float]
     """The target section's box: left, top, right, bottom."""
@@ -319,7 +318,7 @@ def _route_with(
     fan_turns: dict[Direction, CorridorShape] | None = None,
 ) -> _Drawn:
     """The route *key* draws when its path holds *shape* (and *fan_turns*)."""
-    graph = _lay_out(path)
+    graph = _laid_out(path)
     source, target, line_id = key.split("|")
     plan = graph._corridor_plan
     assert plan is not None
@@ -359,11 +358,11 @@ def _runs_below(d: _Drawn) -> bool:
 
 
 def _one_vertical(d: _Drawn) -> bool:
-    return len(_vertical_legs(d.points)) == 1
+    return len(vertical_legs(d.points)) == 1
 
 
 def _two_verticals(d: _Drawn) -> bool:
-    return len(_vertical_legs(d.points)) == 2
+    return len(vertical_legs(d.points)) == 2
 
 
 def _enters_from_below(d: _Drawn) -> bool:
@@ -375,15 +374,15 @@ def _drops_in_from_above(d: _Drawn) -> bool:
 
 
 def _rises_right_of(d: _Drawn) -> bool:
-    return any(x > d.box[2] for x, _lo, _hi in _vertical_legs(d.points))
+    return any(x > d.box[2] for x, _lo, _hi in vertical_legs(d.points))
 
 
 def _rises_left_of(d: _Drawn) -> bool:
-    return any(x < d.box[0] for x, _lo, _hi in _vertical_legs(d.points))
+    return any(x < d.box[0] for x, _lo, _hi in vertical_legs(d.points))
 
 
 def _descent_clears_boxes(d: _Drawn) -> bool:
-    x, lo, hi = _vertical_legs(d.points)[0]
+    x, lo, hi = vertical_legs(d.points)[0]
     return not _v_segment_crosses_other_section(d.graph, x, lo, hi, set())
 
 
@@ -476,7 +475,7 @@ def test_each_corridor_choice_is_the_paths(
     """The layout decides *decided*'s corridor; a path holding the other one
     makes the handler draw that one instead, because the handler takes its
     corridor from the path rather than choosing it."""
-    graph = _lay_out(path)
+    graph = _laid_out(path)
     plan = graph._corridor_plan
     assert plan is not None
     assert plan.paths[tuple(key.split("|"))].shape is decided[0]
@@ -494,7 +493,7 @@ def test_a_fan_branch_turns_where_its_path_says() -> None:
     """A junction fan branch the layout turns through its fan's shared corner
     column turns beside its source when its path says so instead."""
     path, key = _FAN_BRANCH
-    graph = _lay_out(path)
+    graph = _laid_out(path)
     plan = graph._corridor_plan
     assert plan is not None
     decided = plan.paths[tuple(key.split("|"))]
@@ -506,13 +505,13 @@ def test_a_fan_branch_turns_where_its_path_says() -> None:
         drawn = _route_with(
             path, key, decided.shape, {**decided.fan_turns, Direction.R: turn}
         )
-        return _vertical_legs(drawn.points)[0][0] - source_x
+        return vertical_legs(drawn.points)[0][0] - source_x
 
     assert riser_x(CorridorShape.FAN_CORNER) > riser_x(CorridorShape.BESIDE_SOURCE) > 0
 
 
 def test_dispatch_reads_the_paths_family() -> None:
-    graph = _lay_out(ROOT / "examples" / "rnaseq_sections.mmd")
+    graph = _laid_out(ROOT / "examples" / "rnaseq_sections.mmd")
     plan = graph._corridor_plan
     assert plan is not None
     with graph_radius_context(graph):

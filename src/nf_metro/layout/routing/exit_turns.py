@@ -79,6 +79,7 @@ from nf_metro.layout.routing.families import (
     RouteFamilyId,
 )
 from nf_metro.layout.routing.inter_section_handlers import (
+    BELOW_SHAPES,
     LEFT_ENTRY_SHAPES,
     PACKED_CELL_SAME_ROW_SHAPES,
     _around_section_below_geometry,
@@ -834,7 +835,7 @@ def _left_entry_wrap_turn_requirement(
         wrap_geometry = _left_entry_gap_above_geometry(
             ctx, edge, src, tgt, facts.i, facts.n, facts.tgt_row
         )
-    elif wrap_kind in (CorridorShape.BELOW, CorridorShape.BELOW_PAST_STACK):
+    elif wrap_kind in BELOW_SHAPES:
         wrap_geometry = _around_section_below_geometry(
             ctx, edge, src, tgt, facts.i, facts.n
         )
@@ -1371,9 +1372,8 @@ def _bypass_turn_requirement(
 ) -> _SourceTurnRequirement:
     """The turn a multi-column hop opens with, by the shape its leaf draws.
 
-    The cell-mate and packed-cell families each reach their entry through the
-    corridor their path holds, and state the turn of that corridor's shape;
-    the U-shaped bypass states its own.
+    Cell-mate and packed-cell families turn per their decided corridor; any
+    other bypass family uses the U-shaped bypass's turn.
     """
     facts = _build_inter_facts(edge, src, tgt, ctx)
     if family_id is RouteFamilyId.BYPASS_CELLMATE_GAP_DROP:
@@ -1411,8 +1411,7 @@ def _packed_cell_same_row_turn_requirement(
 
     Three corridors reach the entry past the cell-mate: a hand-over that
     leaves on a packed sibling's descent, the row-top corridor, and the
-    left-entry wrap family's; the turn is the one of the corridor the path
-    holds.
+    left-entry wrap family's.
     """
     handoff = packed_cell_handoff_carrier(facts)
     if handoff is not None:

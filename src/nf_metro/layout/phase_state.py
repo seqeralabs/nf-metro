@@ -541,8 +541,10 @@ class GuardSpec:
     ``bisection_safe`` guards run at every Pass C checkpoint (gated by
     ``first_valid_stage``, the earliest checkpoint at which their invariant
     holds) as well as at the closing ``after final`` boundary; the rest run
-    only at ``after final``.  ``tier`` is the cost-tier classification
-    (``docs/dev/guard_tiers.md``).
+    only at ``after final``.  A guard needing ``routes`` runs only at
+    ``after final`` whatever its ``bisection_safe``: routes read the corridor
+    plan, which every pass decides after its last Pass C checkpoint.  ``tier``
+    is the cost-tier classification (``docs/dev/guard_tiers.md``).
 
     ``issue_pin`` is the tuple of ``#NNN`` issues a guard was born from; it
     keeps the regression trail as data so consolidating or renaming a guard

@@ -40,6 +40,7 @@ from nf_metro.layout.corridor_plan import (
     CorridorShape,
     corridor_path,
     decided_shape,
+    require_decided,
     turns_at_fan_corner,
 )
 from nf_metro.layout.geometry import (
@@ -801,9 +802,8 @@ def _bypass_route_kind(f: _InterFacts) -> _BypassRoute:
     the U-shaped bypass.
 
     ``CELLMATE_GAP_DROP`` and ``PACKED_CELL_SAME_ROW`` name the two arrangements
-    whose corridor is a choice of its own (:func:`_cellmate_gap_shape`,
-    :func:`_packed_cell_same_row_shape`), settled at the corridor stage beside
-    this family.
+    whose corridor is a choice of its own: they choose it separately
+    (:func:`_cellmate_gap_shape`, :func:`_packed_cell_same_row_shape`).
 
     ``held_back_by_boxed_fanout`` qualifies on the source row because the
     band-hop it defers to leads out along that row: the band-hop has nothing
@@ -1429,6 +1429,9 @@ _RIGHT_ENTRY_CROSS_ROW_SHAPES = frozenset(
         CorridorShape.AROUND_BELOW,
     }
 )
+_RIGHT_ENTRY_CROSS_ROW_LEAD_OUT_SHAPES = _RIGHT_ENTRY_CROSS_ROW_SHAPES - {
+    CorridorShape.LEFT_EXIT_STEP
+}
 
 
 def _right_entry_cross_row_fan(
@@ -1460,15 +1463,31 @@ def _right_entry_cross_row_channel_y(f: _InterFacts) -> float | None:
     """The first horizontal channel a cross-row RIGHT-entry wrap that leads
     out of its source runs in: ``None`` for the drop-in (it turns toward the
     entry), else the band above the target row or the around-below channel."""
-    shape = decided_shape(
-        f.graph, f.edge, _RIGHT_ENTRY_CROSS_ROW_SHAPES - {CorridorShape.LEFT_EXIT_STEP}
-    )
+    shape = decided_shape(f.graph, f.edge, _RIGHT_ENTRY_CROSS_ROW_LEAD_OUT_SHAPES)
     if shape is CorridorShape.DROP_IN:
         return None
     if shape is CorridorShape.GAP_ABOVE:
         assert f.tgt_row is not None
         return _gap_above_channel_y(f.ctx, f.tgt_row)
     return _right_entry_below_channel_y(f)
+
+
+def _right_entry_wrap_shape(f: _InterFacts) -> CorridorShape | None:
+    """The corridor a cross-row RIGHT entry wrap descends: a same-column
+    source stacked directly above drops straight down the corridor when it is
+    clear, leading to it at the top corner, rather than down the wrap's
+    inter-row staging channel; an adjacent-column source keeps the wrap so its
+    band traverse runs through the inter-row channel between the boxes.
+    ``None`` for a source that is no resolved cross-row one, which loops round
+    the target instead."""
+    if not (f.cross_row and f.src_col is not None and f.tgt_col is not None):
+        return None
+    _fan, pos_n, _delta, _corner_x = _right_entry_cross_row_fan(f)
+    if f.src_col == f.tgt_col and _right_entry_corridor_drop_in_is_clear(
+        f.graph, f.src, f.tgt, _right_entry_descent_x(f.ctx, f.tx, pos_n)
+    ):
+        return CorridorShape.DROP_IN
+    return CorridorShape.STAGED_WRAP
 
 
 def _row_under_run_y(
@@ -1526,17 +1545,16 @@ def _right_entry_below_channel_y(f: _InterFacts) -> float:
     )
 
 
-LEFT_ENTRY_SHAPES = frozenset(
-    {
-        CorridorShape.LEFT_EXIT_DROP,
-        CorridorShape.CORRIDOR,
-        CorridorShape.GAP_ABOVE,
-        CorridorShape.BAND_HOP,
-        CorridorShape.BELOW,
-        CorridorShape.BELOW_PAST_STACK,
-        CorridorShape.WRAP,
-    }
-)
+BELOW_SHAPES = frozenset({CorridorShape.BELOW, CorridorShape.BELOW_PAST_STACK})
+"""The corridors a loop below the target row takes."""
+
+LEFT_ENTRY_SHAPES = BELOW_SHAPES | {
+    CorridorShape.LEFT_EXIT_DROP,
+    CorridorShape.CORRIDOR,
+    CorridorShape.GAP_ABOVE,
+    CorridorShape.BAND_HOP,
+    CorridorShape.WRAP,
+}
 """The corridors :func:`_route_left_entry_family` reaches a LEFT entry by."""
 
 PACKED_CELL_SAME_ROW_SHAPES = LEFT_ENTRY_SHAPES | {
@@ -1618,7 +1636,7 @@ def _route_left_entry_family(f: _InterFacts) -> RoutedPath | None:
         return _route_left_entry_via_gap_above(edge, src, tgt, f.i, f.n, ctx, f.tgt_row)
     if shape is CorridorShape.BAND_HOP:
         return _route_left_entry_via_band_hop(f)
-    if shape in _BELOW_SHAPES:
+    if shape in BELOW_SHAPES:
         return _route_around_section_below(edge, src, tgt, tgt, f.i, f.n, ctx)
     return _route_left_entry_wrap(f)
 
@@ -1700,8 +1718,7 @@ def packed_cell_handoff_carrier(f: _InterFacts) -> tuple[Edge, _BypassGeometry] 
         is not CorridorShape.HANDOFF
     ):
         return None
-    plan = _packed_cell_handoff_plan(f)
-    assert plan is not None
+    plan = require_decided(_packed_cell_handoff_plan(f), f.edge)
     return plan.carrier, plan.descent
 
 
@@ -1765,8 +1782,7 @@ def _packed_cell_handoff_is_clear(f: _InterFacts, plan: _PackedCellHandoff) -> b
 
 def _route_packed_cell_same_line_handoff(f: _InterFacts) -> RoutedPath | None:
     """Share the nearer packed sibling's corridor, then pass below its box."""
-    plan = _packed_cell_handoff_plan(f)
-    assert plan is not None
+    plan = require_decided(_packed_cell_handoff_plan(f), f.edge)
     centerline = plan.centreline
     ctx = f.ctx
     route = route_along(
@@ -2484,10 +2500,7 @@ def _route_inter_section(
     Returns ``None`` when the edge is not inter-section (both endpoints must be
     a port or junction) or when the frozen family declines its member.
     """
-    is_inter = (src.is_port or edge.source in ctx.junction_ids) and (
-        tgt.is_port or edge.target in ctx.junction_ids
-    )
-    if not is_inter:
+    if not is_inter_section_edge(edge, src, tgt, ctx):
         return None
 
     f = _build_inter_facts(edge, src, tgt, ctx)
@@ -2615,35 +2628,32 @@ def _merge_entry_riser_shape(f: _InterFacts) -> CorridorShape:
     return _perp_entry_riser_shape(f.edge, f.src, ep, f.ctx, f.graph.ports[ep.id].side)
 
 
-def _merge_entry_below_shape(f: _InterFacts) -> CorridorShape:
+def _merge_below_shape(f: _InterFacts, *, trunk: bool) -> CorridorShape:
     ep = f.merge_ep
     assert ep is not None
-    return _below_shape(f.ctx, f.edge, f.src, ep, f.i, f.n)
-
-
-def _merge_trunk_below_shape(f: _InterFacts) -> CorridorShape:
-    ep = f.merge_ep
-    assert ep is not None
-    channel_y = f.ctx.merge.trunk_by.get(f.edge.target)
+    channel_y = f.ctx.merge.trunk_by.get(f.edge.target) if trunk else None
     return _below_shape(f.ctx, f.edge, f.src, ep, f.i, f.n, channel_y)
+
+
+def _perp_entry_riser_chooser(side: PortSide) -> _Chooser:
+    def choose_riser(f: _InterFacts) -> CorridorShape:
+        return _perp_entry_riser_shape(f.edge, f.src, f.tgt, f.ctx, side)
+
+    return choose_riser
 
 
 _Chooser = Callable[[_InterFacts], CorridorShape | None]
 _CORRIDOR_CHOOSERS: Mapping[RouteFamilyId, _Chooser] = MappingProxyType(
     {
-        RouteFamilyId.BYPASS_RIGHT_ENTRY_CROSS_ROW: (
-            lambda f: _right_entry_cross_row_shape(f)
-        ),
+        RouteFamilyId.BYPASS_RIGHT_ENTRY_CROSS_ROW: _right_entry_cross_row_shape,
         RouteFamilyId.RIGHT_ENTRY_CROSS_ROW_WRAP: (
             lambda f: _right_entry_cross_row_shape(f.entry_facts)
         ),
-        RouteFamilyId.LEFT_ENTRY_WRAP: lambda f: _left_entry_shape(f),
-        RouteFamilyId.BYPASS_LEFT_ENTRY: lambda f: _left_entry_shape(f),
-        RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW: (
-            lambda f: _packed_cell_same_row_shape(f)
-        ),
-        RouteFamilyId.BYPASS_CELLMATE_GAP_DROP: lambda f: _cellmate_gap_shape(f),
-        RouteFamilyId.RIGHT_ENTRY_WRAP: lambda f: _right_entry_wrap_shape(f),
+        RouteFamilyId.LEFT_ENTRY_WRAP: _left_entry_shape,
+        RouteFamilyId.BYPASS_LEFT_ENTRY: _left_entry_shape,
+        RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW: _packed_cell_same_row_shape,
+        RouteFamilyId.BYPASS_CELLMATE_GAP_DROP: _cellmate_gap_shape,
+        RouteFamilyId.RIGHT_ENTRY_WRAP: _right_entry_wrap_shape,
         RouteFamilyId.PERP_EXIT: lambda f: (
             CorridorShape.ALIGNED_DROP
             if _perp_exit_drops_aligned(f)
@@ -2652,20 +2662,20 @@ _CORRIDOR_CHOOSERS: Mapping[RouteFamilyId, _Chooser] = MappingProxyType(
         RouteFamilyId.TB_PERP_EXIT_OVER: lambda f: _perp_exit_over_shape(
             f.edge, f.src, f.tgt, f.ctx
         ),
-        RouteFamilyId.TOP_ENTRY_L_SHAPE: lambda f: _perp_entry_riser_shape(
-            f.edge, f.src, f.tgt, f.ctx, PortSide.TOP
-        ),
-        RouteFamilyId.BOTTOM_ENTRY_L_SHAPE: lambda f: _perp_entry_riser_shape(
-            f.edge, f.src, f.tgt, f.ctx, PortSide.BOTTOM
-        ),
+        RouteFamilyId.TOP_ENTRY_L_SHAPE: _perp_entry_riser_chooser(PortSide.TOP),
+        RouteFamilyId.BOTTOM_ENTRY_L_SHAPE: _perp_entry_riser_chooser(PortSide.BOTTOM),
         RouteFamilyId.MERGE_ENTRY_PERPENDICULAR: _merge_entry_riser_shape,
         RouteFamilyId.MERGE_TRUNK: lambda f: (
             _merge_entry_riser_shape(f)
             if _merge_trunk_enters_perpendicular(f.ctx, f.edge)
             else None
         ),
-        RouteFamilyId.MERGE_ENTRY_AROUND_BELOW: _merge_entry_below_shape,
-        RouteFamilyId.MERGE_TRUNK_AROUND_BELOW: _merge_trunk_below_shape,
+        RouteFamilyId.MERGE_ENTRY_AROUND_BELOW: (
+            lambda f: _merge_below_shape(f, trunk=False)
+        ),
+        RouteFamilyId.MERGE_TRUNK_AROUND_BELOW: (
+            lambda f: _merge_below_shape(f, trunk=True)
+        ),
     }
 )
 """Per family whose handler reaches its entry through more than one
@@ -3506,13 +3516,10 @@ def _has_around_section_sibling(
     around-section sibling can pull their V_up away from the target edge
     (see ``trunk_v_up_pull_away`` in :func:`_route_bypass`).
 
-    A sibling competes only when it ACTUALLY dispatches to
-    :func:`_route_around_section_below`, which
-    :func:`_would_route_around_section_below` answers via the dispatch table.
-    Siblings whose span pushes them into the bypass dispatch end up as
-    merge-branches or trunk routes, not around-section, so they do NOT compete
-    for the same channel and pulling the trunk away on their behalf produces
-    the visible unbundling that #388 introduced on 03b_fan_in_merge.
+    A sibling competes only when its corridor path routes it round the section
+    below (:func:`_would_route_around_section_below`).  Merge-branch and trunk
+    siblings do not share the channel, so pulling the trunk away for them
+    would unbundle it.
     """
     if ep_port is None or ep_port.side != PortSide.LEFT:
         return False
@@ -5200,6 +5207,10 @@ _PERP_EXIT_OVER_SHAPES = frozenset(
 )
 
 
+def _is_perp_entry_port(port: Port) -> bool:
+    return port.is_entry and port.side in (PortSide.TOP, PortSide.BOTTOM)
+
+
 def _perp_exit_over_shape(
     edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
 ) -> CorridorShape | None:
@@ -5207,11 +5218,7 @@ def _perp_exit_over_shape(
     crosses to the entry-side corridor, where its own corridor lies beyond the
     target's far edge from the port; ``None`` for a side entry."""
     tgt_port = ctx.graph.ports.get(edge.target)
-    if not (
-        tgt_port is not None
-        and tgt_port.is_entry
-        and tgt_port.side in (PortSide.TOP, PortSide.BOTTOM)
-    ):
+    if tgt_port is None or not _is_perp_entry_port(tgt_port):
         return None
     _line_ids, _src_offs, cy_base = _perp_exit_over_corridor(edge, src, ctx)
     if (cy_base > tgt.y) if tgt_port.side == PortSide.TOP else (cy_base < tgt.y):
@@ -5247,11 +5254,7 @@ def _perp_exit_over_geometry(
             graph, src_col, tgt_col, row, reserved=ctx.reserved_bands.columns
         )
 
-    perp_entry = (
-        tgt_port is not None
-        and tgt_port.is_entry
-        and tgt_port.side in (PortSide.TOP, PortSide.BOTTOM)
-    )
+    perp_entry = tgt_port is not None and _is_perp_entry_port(tgt_port)
     if not perp_entry:
         # Side entry: descend in the inter-column gap to the consumer's row and
         # turn straight in, holding each line on the target section's per-line Y
@@ -7946,9 +7949,6 @@ def _around_below_descent(
     return pos_n, delta, corner_x, by, ep_col
 
 
-_BELOW_SHAPES = frozenset({CorridorShape.BELOW, CorridorShape.BELOW_PAST_STACK})
-
-
 def _below_shape(
     ctx: _RoutingCtx,
     edge: Edge,
@@ -8028,7 +8028,7 @@ def _around_section_below_geometry(
     # curve_radius), so a line the descent shares with such a wrap reads as a
     # distinct corridor, not two near-parallel tracks.
     exclude = {src.section_id} if src.section_id else set[str]()
-    if decided_shape(ctx.graph, edge, _BELOW_SHAPES) is CorridorShape.BELOW_PAST_STACK:
+    if decided_shape(ctx.graph, edge, BELOW_SHAPES) is CorridorShape.BELOW_PAST_STACK:
         clearance = (
             SECTION_ROUTE_CLEARANCE + ctx.curve_radius + EDGE_TO_BUNDLE_CLEARANCE
         )
@@ -8411,26 +8411,6 @@ def _right_entry_wrap_geometry(f: _InterFacts) -> _RightEntryWrapGeometry:
 
 
 _RIGHT_ENTRY_WRAP_SHAPES = frozenset({CorridorShape.DROP_IN, CorridorShape.STAGED_WRAP})
-
-
-def _right_entry_wrap_shape(f: _InterFacts) -> CorridorShape | None:
-    """The corridor a cross-row RIGHT entry wrap descends: a same-column
-    source stacked directly above drops straight down the corridor when it is
-    clear, leading to it at the top corner, rather than down the wrap's
-    inter-row staging channel; an adjacent-column source keeps the wrap so its
-    band traverse runs through the inter-row channel between the boxes.
-    ``None`` for a source that is no resolved cross-row one, which loops round
-    the target instead."""
-    if not (f.cross_row and f.src_col is not None and f.tgt_col is not None):
-        return None
-    _fan, pos_n, _delta, _corner_x = _wrap_fan_geometry(
-        f.ctx, f.edge, f.src, f.i, f.n, vertical_direction(f.dy)
-    )
-    if f.src_col == f.tgt_col and _right_entry_corridor_drop_in_is_clear(
-        f.graph, f.src, f.tgt, _right_entry_descent_x(f.ctx, f.tx, pos_n)
-    ):
-        return CorridorShape.DROP_IN
-    return CorridorShape.STAGED_WRAP
 
 
 def loops_round_right_entry(f: _InterFacts) -> bool:

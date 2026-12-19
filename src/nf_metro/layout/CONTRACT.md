@@ -1869,17 +1869,18 @@ through the record's draw accessors (`planned_offsets` in
   every handler and planner that reaches one of the choices reads the recorded
   shape, and one reading a path that names no option of its choice fails
   closed.  `corridor_path` raises `CorridorPlanNotDecided` before the
-  decision, and every broad `except` around a routing call re-raises it.
+  decision, and `try_route_edges` (the routing call of every probe that
+  tolerates a routing failure) re-raises it.
   Whole-graph rail layouts hold no plan.
-- **Residuals**: the seat of a perpendicular entry's staircase (the collapsed
-  drop where the lead-in reaches the landing column, and the single turn of a
-  source standing past its channel) reads the reserved bands and the planned
-  turn axis, so it stays with the handler; so does `_fan_has_corridor_sibling`,
-  which asks a sibling's corridor for a seat anchor.
+- **Not decided here**: the seat of a perpendicular entry's staircase (the
+  collapsed drop where the lead-in reaches the landing column, and the single
+  turn of a source standing past its channel), which reads the reserved bands
+  and the planned turn axis; and the seat anchor `_fan_has_corridor_sibling`
+  takes, a viability probe of a sibling's corridor rather than its choice.
 - **Readers**: every routing call after the stage within the pass (the
   closing `after final` validation and the placement-time probes run on a
   finished pass) and the render, which routes the settled, translated copy of
-  that layout and so keeps its decided corridors.
+  that layout with its decided corridors.
 - **Related tests**: `tests/test_corridor_plan.py`, and
   `_the_corridor_stage_leaves_the_record_unchanged` in
   `tests/test_lane_plan.py`.
@@ -1933,8 +1934,8 @@ through the record's draw accessors (`planned_offsets` in
   one production seed with immutable declared channels before final route-system disposition and
   global convergence settlement.
 - **Helpers**: `classify_inter_section_family` reads each member's
-  `RouteFamilyId` from the corridor plan. `build_member_geometry_execution` visits members
-  in scaffold order, calls only that family, materializes the candidate gap
+  `RouteFamilyId` from the corridor plan. `build_member_geometry_execution`
+  visits members in scaffold order, calls only that family, materializes the candidate gap
   slots once, and freezes `RouteMemberGeometryPlan` records. The convergence-owned
   legs of the same systems are emitted as immutable context and carried through
   those channel passes: a pass seats a channel on the rank it earns among every
@@ -1963,9 +1964,9 @@ through the record's draw accessors (`planned_offsets` in
   mutable routes used to build the templates have been removed from the routing
   context.
 - **Invariants preserved**: The canonical family is decided once, at the
-  corridor stage. Planned
-  production copies the seed and does not call its handler again. Declared gap
-  channels remain exact; other seed geometry may enter named global passes.
+  corridor stage. Planned production copies the seed and does not call its
+  handler again. Declared gap channels remain exact; other seed geometry may
+  enter named global passes.
   Convergence planning may construct candidates for members it owns. Final
   global settlement consumes non-convergence channels only from these frozen
   records. If one eligible member cannot produce a complete template, the

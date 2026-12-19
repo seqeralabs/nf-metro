@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from conftest import recording_guard_spec
 from layout_validator import Severity, check_station_as_elbow
 
 from nf_metro.layout.constants import SECTION_Y_PADDING
@@ -2044,38 +2045,26 @@ class TestPassCBisection:
         assert guards._bisection_should_run(guard_name, "after final") is True
 
     def test_route_guards_run_only_after_the_corridor_stage(self, monkeypatch):
-        """A guard reading routes inspects decided corridor paths, which exist
-        only past the corridor stage that closes each positioning pass: it
-        runs at the closing ``after final`` boundary and at no Pass C
-        checkpoint, the bisection-safe ``_guard_no_line_crosses_non_consumer``
-        included."""
-        import dataclasses
-        import functools
-
+        """A guard reading routes runs at the closing ``after final`` boundary
+        and at no Pass C checkpoint, the bisection-safe
+        ``_guard_no_line_crosses_non_consumer`` included."""
         from nf_metro.layout.phases import guards
 
-        ran: dict[str, list[str]] = {}
-
-        def spy(spec):
-            @functools.wraps(spec.fn)
-            def run(graph, phase, **kwargs):
-                ran.setdefault(spec.name, []).append(phase)
-                return spec.fn(graph, phase, **kwargs)
-
-            return dataclasses.replace(spec, fn=run)
-
+        ran: list[tuple[str, str]] = []
         monkeypatch.setattr(
             guards,
             "GUARD_REGISTRY",
             tuple(
-                spy(spec) if "routes" in spec.needs else spec
+                recording_guard_spec(spec, ran, call_through=True)
+                if "routes" in spec.needs
+                else spec
                 for spec in guards.GUARD_REGISTRY
             ),
         )
         compute_layout(parse_metro_mermaid(self._MMD), validate=True)
 
-        assert "_guard_no_line_crosses_non_consumer" in ran
-        assert {phase for phases in ran.values() for phase in phases} == {"after final"}
+        assert "_guard_no_line_crosses_non_consumer" in {name for name, _ in ran}
+        assert {phase for _name, phase in ran} == {"after final"}
 
 
 def test_bundles_in_gap_dedupes_fanout_to_multiple_columns():

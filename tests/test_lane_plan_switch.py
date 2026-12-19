@@ -14,8 +14,6 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import dataclasses
-import functools
 import hashlib
 import inspect
 import sys
@@ -25,13 +23,13 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import pytest
 from conftest import (
     CURVE_ABORT_FIXTURES,
     ROUTE_EMISSION_ABORT_FIXTURES,
     lane_reach_param,
+    recording_guard_spec,
 )
 from corpus_sweep import corpus_check, per_map_cache
 from test_lane_plan import (
@@ -603,18 +601,12 @@ def test_guards_reading_lanes_wait_for_the_decision(
     assert early == []
 
     routed: list[tuple[str, str]] = []
-
-    def record(spec: Any) -> Any:
-        @functools.wraps(spec.fn)
-        def run(graph: MetroGraph, phase: str, **_inputs: object) -> None:
-            routed.append((spec.name, phase))
-
-        return dataclasses.replace(spec, fn=run)
-
     route_specs = [s for s in guards_module.GUARD_REGISTRY if "routes" in s.needs]
     assert any(spec.bisection_safe for spec in route_specs)
     monkeypatch.setattr(
-        guards_module, "GUARD_REGISTRY", tuple(record(s) for s in route_specs)
+        guards_module,
+        "GUARD_REGISTRY",
+        tuple(recording_guard_spec(s, routed, call_through=False) for s in route_specs),
     )
     path = _curated("rnaseq_sections")
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))

@@ -24,41 +24,38 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Self, TypeVar
 
 if TYPE_CHECKING:
     from nf_metro.layout.routing.common import Direction
     from nf_metro.layout.routing.families import RouteFamilyId
+    from nf_metro.layout.routing.reserved_bands import EdgeKey
     from nf_metro.parser.model import Edge, MetroGraph
 
-EdgeKey = tuple[str, str, str]
+
+_T = TypeVar("_T")
 
 
 class CorridorShape(str, Enum):
-    """The corridor a family's handler takes where it has more than one.
-
-    Each choice names its options explicitly, so a handler reading a path that
-    holds no option of its choice fails rather than taking a default.
-    """
+    """The corridor a family's handler takes where it has more than one."""
 
     # A RIGHT entry reached from a row above.
     LEFT_EXIT_STEP = "left_exit_step"
     DROP_IN = "drop_in"
     GAP_ABOVE = "gap_above"
     AROUND_BELOW = "around_below"
-    # A LEFT entry reached from its right (with GAP_ABOVE, BELOW and
-    # BELOW_PAST_STACK).
+    # A LEFT entry reached from its right.
     LEFT_EXIT_DROP = "left_exit_drop"
     WRAP = "wrap"
     CORRIDOR = "corridor"
     BAND_HOP = "band_hop"
-    # A packed same-row bypass, before the LEFT-entry shapes.
+    # A packed same-row bypass.
     HANDOFF = "handoff"
     OVER_TOP = "over_top"
     # A bypass boxed in by a cell-mate.
     CELLMATE_GAP = "cellmate_gap"
     U_BYPASS = "u_bypass"
-    # A cross-row RIGHT entry wrap (with DROP_IN).
+    # A cross-row RIGHT entry wrap.
     STAGED_WRAP = "staged_wrap"
     # A perpendicular exit: dropping straight into a column-aligned trunk, or
     # going up and over into a perpendicular entry.
@@ -111,12 +108,8 @@ class CorridorPlan:
 
 
 class CorridorPlanNotDecided(RuntimeError):
-    """A corridor path is read before its layout decides it.
-
-    Every broad ``except Exception`` that guards a routing call re-raises it:
-    a read before the decision is a defect in the stage order, never a
-    routing failure to tolerate.
-    """
+    """A corridor path is read before its layout decides it: a defect in the
+    stage order, never a routing failure to tolerate."""
 
 
 def start_corridor_plan(graph: MetroGraph) -> None:
@@ -137,6 +130,17 @@ def corridor_path(graph: MetroGraph, edge: Edge) -> CorridorPath:
             f"({edge.line_id}) is read before its layout decides it"
         )
     return plan.paths[(edge.source, edge.target, edge.line_id)]
+
+
+def require_decided(value: _T | None, edge: Edge) -> _T:
+    """*value*, the outcome of the corridor *edge*'s path decided, which a
+    decided path never leaves unresolved."""
+    if value is None:
+        raise CorridorPlanNotDecided(
+            f"{edge.source} -> {edge.target} ({edge.line_id}) is decided to take "
+            "a corridor that resolves to no route"
+        )
+    return value
 
 
 def decided_shape(
