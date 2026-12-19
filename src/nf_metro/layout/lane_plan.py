@@ -267,10 +267,10 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
-from heapq import heapify, heappop, heappush
 from itertools import combinations
 from types import MappingProxyType
 from typing import NamedTuple, Self, TypeVar
@@ -296,8 +296,10 @@ from nf_metro.layout.port_order_plan import (
     PortOrderPlan,
     SideRule,
     approach_source,
+    chain_successors,
     decide_ports,
-    merge_orders,
+    merge_relations,
+    merge_with_plan,
     port_travel,
 )
 from nf_metro.layout.routing.common import (
@@ -1000,7 +1002,7 @@ class _Tracks:
             and set(order.lines) == set(lines)
             else sorted(lines)
         )
-        merged = merge_orders(base, chains, lines)
+        merged = merge_with_plan(base, chains, lines)
         n = len(merged)
         return {lid: i if draw > 0 else n - 1 - i for i, lid in enumerate(merged)}
 
@@ -2077,51 +2079,29 @@ class _Tracks:
     ) -> list[str]:
         """Merge *chains* into one order, priority deciding between free lines."""
         priority = self.builder.priority
-        succ: dict[str, set[str]] = {lid: set() for lid in lines}
-        indeg = dict.fromkeys(lines, 0)
-        for chain in chains:
-            kept = [lid for lid in chain if lid in succ]
-            for a, b in zip(kept, kept[1:]):
-                if b not in succ[a]:
-                    succ[a].add(b)
-                    indeg[b] += 1
-        return self._kahn(
+        return self._merge_relations(
             lines,
-            succ,
-            indeg,
+            chain_successors(lines, chains),
             lambda lid: (priority.get(lid, 0), lid),
             section_id,
             None,
         )
 
-    def _kahn(
+    def _merge_relations(
         self,
         lines: Sequence[str],
         succ: Mapping[str, set[str]],
-        indeg: dict[str, int],
         key: Callable[[str], tuple[int, str]],
         section_id: str,
         run: str | None,
     ) -> list[str]:
-        heap = [key(lid) for lid in lines if indeg[lid] == 0]
-        heapify(heap)
-        out: list[str] = []
-        left = set(lines)
-        while left:
-            if not heap:
-                stuck = min(left, key=key)
-                self.forced.append(ForcedCrossing(section_id, run, tuple(sorted(left))))
-                heap = [key(stuck)]
-            _, lid = heappop(heap)
-            if lid not in left:
-                continue
-            left.discard(lid)
-            out.append(lid)
-            for m in succ[lid]:
-                indeg[m] -= 1
-                if indeg[m] == 0 and m in left:
-                    heappush(heap, key(m))
-        return out
+        """:func:`merge_relations`, each cycle it breaks a forced crossing of
+        *run* in *section_id*."""
+
+        def forced(left: AbstractSet[str]) -> None:
+            self.forced.append(ForcedCrossing(section_id, run, tuple(sorted(left))))
+
+        return merge_relations(lines, succ, key, on_cycle=forced)
 
     # ---- one run
 
@@ -2275,14 +2255,15 @@ class _Tracks:
                     chains.append(chain)
         if not chains:
             return order
-        merged = _merge_chains(order, chains)
-        if merged is None:
+
+        def cycle(_left: AbstractSet[str]) -> None:
             raise RuntimeError(
                 f"run of {led[0]!r} in {sec.id!r} takes orders {chains} from its "
                 "entries and the loops beside it into a perpendicular exit, "
                 "which cycle"
             )
-        return merged
+
+        return _merge_chains(order, chains, cycle)
 
     def _loop_led_chains(
         self, sec: _Section, members: Sequence[str]
@@ -2581,15 +2562,11 @@ class _Tracks:
         """*order* with every bundle-mate pair in its bundle's order."""
         position = {lid: i for i, lid in enumerate(order)}
         succ: dict[str, set[str]] = {lid: set() for lid in run.present}
-        indeg = dict.fromkeys(run.present, 0)
         for a, b in mates:
-            if b not in succ[a]:
-                succ[a].add(b)
-                indeg[b] += 1
-        return self._kahn(
+            succ[a].add(b)
+        return self._merge_relations(
             run.present,
             succ,
-            indeg,
             lambda lid: (position[lid], lid),
             run.sec.id,
             run.key,
@@ -3547,35 +3524,20 @@ def _opposed(bundles: Sequence[Sequence[str]]) -> tuple[str, ...]:
 
 
 def _merge_chains(
-    order: Sequence[str], chains: Sequence[Sequence[str]]
-) -> list[str] | None:
+    order: Sequence[str],
+    chains: Sequence[Sequence[str]],
+    on_cycle: Callable[[AbstractSet[str]], None],
+) -> list[str]:
     """*order* with the lines of *chains* reordered, in the places they hold,
     to the one order every chain agrees with, ties kept in *order*'s order;
-    ``None`` where the chains cycle."""
+    *on_cycle* is told where the chains cycle."""
     rank = {lid: i for i, lid in enumerate(order)}
     lines = sorted(
         {lid for chain in chains for lid in chain if lid in rank}, key=rank.__getitem__
     )
-    succ: dict[str, set[str]] = {lid: set() for lid in lines}
-    indeg = dict.fromkeys(lines, 0)
-    for chain in chains:
-        kept = [lid for lid in chain if lid in rank]
-        for a, b in zip(kept, kept[1:]):
-            if b not in succ[a]:
-                succ[a].add(b)
-                indeg[b] += 1
-    heap = [(rank[lid], lid) for lid in lines if indeg[lid] == 0]
-    heapify(heap)
-    seq: list[str] = []
-    while heap:
-        _, lid = heappop(heap)
-        seq.append(lid)
-        for m in succ[lid]:
-            indeg[m] -= 1
-            if indeg[m] == 0:
-                heappush(heap, (rank[m], m))
-    if len(seq) != len(lines):
-        return None
+    seq = merge_relations(
+        lines, chain_successors(lines, chains), rank.__getitem__, on_cycle=on_cycle
+    )
     out = list(order)
     for i, lid in zip(sorted(rank[lid] for lid in lines), seq):
         out[i] = lid

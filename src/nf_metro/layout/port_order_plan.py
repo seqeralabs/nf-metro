@@ -102,13 +102,15 @@ never takes a value a later phase wrote.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import partial
+from heapq import heapify, heappop, heappush
 from itertools import combinations, product
 from types import MappingProxyType
-from typing import Literal
+from typing import Any, Literal, TypeVar
 
 from nf_metro.layout.constants import (
     COORD_TOLERANCE,
@@ -451,29 +453,88 @@ def _section_extent(section: Section, rows: bool) -> tuple[float, float]:
     return (section.grid_col, section.grid_col + section.grid_col_span)
 
 
-def merge_orders(
-    planned: list[str], chains: Sequence[Sequence[str]], lines: Sequence[str]
-) -> list[str]:
-    """Merge *chains* into one order, *planned* deciding between free lines."""
-    pos = {lid: i for i, lid in enumerate(planned)}
-    succ: dict[str, set[str]] = {lid: set() for lid in lines}
-    indeg = dict.fromkeys(lines, 0)
+_Item = TypeVar("_Item", bound=Hashable)
+
+
+def chain_successors(
+    items: Sequence[_Item], chains: Iterable[Sequence[_Item]]
+) -> dict[_Item, set[_Item]]:
+    """Each of *items*' successors along *chains*, members not in *items*
+    skipped."""
+    succ: dict[_Item, set[_Item]] = {item: set() for item in items}
     for chain in chains:
-        for a, b in zip(chain, chain[1:]):
-            if b not in succ[a]:
-                succ[a].add(b)
-                indeg[b] += 1
-    out: list[str] = []
-    left = set(lines)
+        kept = [item for item in chain if item in succ]
+        for a, b in zip(kept, kept[1:]):
+            succ[a].add(b)
+    return succ
+
+
+def merge_with_plan(
+    planned: Sequence[_Item],
+    chains: Iterable[Sequence[_Item]],
+    items: Sequence[_Item],
+) -> list[_Item]:
+    """*items* in one order every chain agrees with, *planned* deciding
+    between free items."""
+    position = {item: i for i, item in enumerate(planned)}
+    return merge_relations(items, chain_successors(items, chains), position.__getitem__)
+
+
+def merge_relations(
+    items: Sequence[_Item],
+    succ: Mapping[_Item, AbstractSet[_Item]],
+    key: Callable[[_Item], Any],
+    *,
+    weight: Mapping[tuple[_Item, _Item], float] | None = None,
+    on_cycle: Callable[[AbstractSet[_Item]], None] | None = None,
+) -> list[_Item]:
+    """*items* in one order keeping every ``a`` before each of ``succ[a]``,
+    the least *key* first among those free to go.
+
+    Where the relations cycle, the merge is stuck: *on_cycle* is told the
+    items left, and the least *key* of them goes next, or with *weight* (one
+    entry per relation) the one whose relations from them weigh least.
+    *key* is distinct per item.
+    """
+    indeg = dict.fromkeys(items, 0)
+    for item in items:
+        for nxt in succ[item]:
+            indeg[nxt] += 1
+    heap: list[tuple[Any, _Item]] = [
+        (key(item), item) for item in items if indeg[item] == 0
+    ]
+    heapify(heap)
+    out: list[_Item] = []
+    left = set(items)
     while left:
-        ready = [lid for lid in left if indeg[lid] == 0] or [
-            min(left, key=pos.__getitem__)
-        ]
-        lid = min(ready, key=pos.__getitem__)
-        left.discard(lid)
-        out.append(lid)
-        for nxt in succ[lid]:
+        if not heap:
+            if on_cycle is not None:
+                on_cycle(left)
+            stuck = (
+                min(left, key=key)
+                if weight is None
+                else min(
+                    left,
+                    key=lambda item: (
+                        sum(
+                            weight[(other, item)]
+                            for other in left
+                            if item in succ[other]
+                        ),
+                        key(item),
+                    ),
+                )
+            )
+            heap = [(key(stuck), stuck)]
+        _, item = heappop(heap)
+        if item not in left:
+            continue
+        left.discard(item)
+        out.append(item)
+        for nxt in succ[item]:
             indeg[nxt] -= 1
+            if indeg[nxt] == 0 and nxt in left:
+                heappush(heap, (key(nxt), nxt))
     return out
 
 
@@ -1516,7 +1577,7 @@ class PortOrderBuilder:
         bundled = {lid for chain in chains for lid in chain}
         if not chains:
             return ordered, bundled
-        return merge_orders(ordered, chains, lines), bundled
+        return merge_with_plan(ordered, chains, lines), bundled
 
 
 def _tolerance_ranks(values: Mapping[str, float]) -> dict[str, int]:

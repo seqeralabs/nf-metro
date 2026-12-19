@@ -1,0 +1,474 @@
+"""Witnesses and mutants of the corridor order record, and its turns.
+
+A map witness is a curated map whose record states the census rows and
+whose record a mutant of one rule element (``corridor_order_mutants``) makes
+state other rows.  Each witness's record inputs, read at its corridor
+stage, are turned through the quarter turns and mirrors of the lane plan's
+rotation tests: under a turn the record turns with them, and under a mirror
+every chain's relation reverses.  The corridor stage itself is not rebuilt
+on a turned placement: its run templates are stated in the grid's own axes.
+Rule elements no clean curated map decides alone are witnessed on data.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+from corpus_sweep import CORRIDOR_REDECISIONS
+from corridor_order_mutants import MUTANTS
+from test_corridor_order import ROOT, _ratchet, _rel, record_rows
+from test_lane_plan import LANE_TURN_EXCEPTIONS, ORDER_TURN_EXCEPTIONS, TURNS, _Turn
+
+import nf_metro.layout.inactive.corridor_order as order_module
+from nf_metro.layout.inactive.corridor_membership import (
+    CorridorKey,
+    End,
+    Leg,
+    Position,
+    RunLegs,
+)
+from nf_metro.layout.inactive.corridor_order import (
+    CorridorOrders,
+    Entry,
+    LegEnd,
+    OrderInputs,
+    Vote,
+    VoteKind,
+    _Rule,
+    corridor_entries,
+    orders_of,
+    turn_together_of,
+)
+from nf_metro.layout.inactive.corridor_order import End as OrderEnd
+from nf_metro.layout.routing.common import Direction
+
+EXAMPLES = ROOT / "examples"
+TOPOLOGIES = EXAMPLES / "topologies"
+FIXTURES = ROOT / "tests" / "fixtures"
+
+WITNESSES = {
+    "V1": [
+        EXAMPLES / "guide" / "03_fan_out.mmd",
+        TOPOLOGIES / "bottom_entry_fan_side_targets.mmd",
+        TOPOLOGIES / "right_entry_over_top_tall_upstream.mmd",
+        TOPOLOGIES / "bt_perp_left_entry_right_exit.mmd",
+        EXAMPLES / "guide" / "03b_fan_in_merge.mmd",
+        EXAMPLES / "longread_variant_calling.mmd",
+        TOPOLOGIES / "orbit_perp_exit_back_row_entry.mmd",
+        TOPOLOGIES / "bt_entry_bundle_bypass.mmd",
+    ],
+    "V1s": [
+        FIXTURES
+        / "curve_invariant_repros"
+        / "bt_bottom_entry_source_beyond_channel.mmd"
+    ],
+    "V3": [TOPOLOGIES / "stacked_right_ports_coincident.mmd"],
+    "V3c": [TOPOLOGIES / "dogleg_exempt_distinct.mmd"],
+    "V3m": [FIXTURES / "opposing_entry_partial_port_line.mmd"],
+    "T1": [FIXTURES / "regressions" / "cohort_reverse_frame_seating.mmd"],
+    "T2": [TOPOLOGIES / "convergence_fold_diamond.mmd"],
+    "T4": [TOPOLOGIES / "corridor_narrow_gap_fallback.mmd"],
+    "chain-carry": [FIXTURES / "regressions" / "entry_trunk_row_bow.mmd"],
+    "block-side": [TOPOLOGIES / "merge_offrow_continuation.mmd"],
+    "items-overlap": [
+        FIXTURES / "regressions" / "cohort_pinned_lane_forced_crossing.mmd"
+    ],
+    "position-coordinate": [
+        FIXTURES / "regressions" / "entry_slot_overlay_from_exit_forward.mmd"
+    ],
+    "chain-weight": [
+        FIXTURES / "curve_invariant_repros" / "rl_return_row_convergence.mmd"
+    ],
+}
+"""Per mutant, maps whose record it changes: the gate's per-orientation map
+witnesses for V1 (LR, TB, BT flows and band orders)."""
+
+MAP_WITNESSES = sorted({p for paths in WITNESSES.values() for p in paths})
+
+
+def _inputs(path: Path) -> OrderInputs:
+    rows = record_rows(path)
+    assert rows is not None
+    inputs = CORRIDOR_REDECISIONS[path].order_inputs
+    assert inputs is not None
+    return inputs
+
+
+@pytest.mark.parametrize(
+    ("name", "path"),
+    [(name, p) for name, paths in WITNESSES.items() for p in paths],
+    ids=lambda v: v if isinstance(v, str) else v.stem,
+)
+def test_a_mutant_changes_its_witness_record(name: str, path: Path) -> None:
+    """The witness's record states the census rows, and the mutant's does
+    not."""
+    inputs = _inputs(path)
+    want = _ratchet().get(_rel(path), frozenset())
+    assert record_rows(path) == want
+    with MUTANTS[name]():
+        mutant = orders_of(inputs)
+    assert record_rows(path, mutant) != want
+
+
+def test_the_straight_on_key_change_carries_a_chain() -> None:
+    """The chain-carry witness links two corridors where its lines change
+    key straight on, at no turn."""
+    entries = corridor_entries(
+        _inputs(FIXTURES / "regressions" / "entry_trunk_row_bow.mmd")
+    )
+    rule = _Rule(entries, {}, lambda _edge: 0, lambda *_args: 0)
+    cos = rule.cooccurrences()
+    chains = rule.chains(cos, rule.items())
+    by_end = {(e.edge, e.leg, at): e for e in entries for at in (True, False)}
+    straight = [
+        corner
+        for _k1, _k2, corner in chains.links
+        if (end := by_end.get((corner.edge, corner.leg, corner.at_start)))
+        and (end.start if corner.at_start else end.end).side == 0
+    ]
+    assert straight
+
+
+# ---- turns of the record's inputs
+
+
+class _Unturnable(Exception):
+    pass
+
+
+def _sizes(inputs: OrderInputs) -> dict[str, int]:
+    """Bands per grid axis (``X`` columns, ``Y`` rows), past every
+    position the inputs name."""
+    size = {"X": 0, "Y": 0}
+
+    def note(pos: Position, axis: str) -> None:
+        if pos[0] == "band":
+            size[axis] = max(size[axis], int(pos[1]) + 1)
+        elif pos[0] == "gap":
+            size[axis] = max(size[axis], int(pos[1]))
+        elif pos[0] == "bandset":
+            size[axis] = max(size[axis], int(pos[2]) + 1)
+        else:
+            raise _Unturnable(pos[0])
+
+    for _e, runs in inputs.runs:
+        for run in runs:
+            lateral, along = ("X", "Y") if run.axis == "x" else ("Y", "X")
+            note(run.lateral, lateral)
+            note(run.start, along)
+            note(run.end, along)
+            for leg in run.legs:
+                size[along] = max(size[along], *(b + 1 for b in leg.span))
+    return size
+
+
+class _GridTurn:
+    """A turn carried onto grid positions, keys, runs and record inputs."""
+
+    def __init__(self, turn: _Turn, size: dict[str, int]) -> None:
+        self.turn = turn
+        self.size = size
+        self.image: dict[str, tuple[str, int]] = {}
+        for axis, unit in (("X", (1.0, 0.0)), ("Y", (0.0, 1.0))):
+            x, y = turn.vec(*unit)
+            self.image[axis] = ("X", round(x)) if round(x) else ("Y", round(y))
+
+    def index(self, axis: str, i: int, gap: bool) -> int:
+        if self.image[axis][1] > 0:
+            return i
+        n = self.size[axis]
+        return n - i if gap else n - 1 - i
+
+    def position(self, pos: Position, axis: str) -> Position:
+        if pos[0] == "gap":
+            return ("gap", self.index(axis, int(pos[1]), True))
+        if pos[0] == "band":
+            return ("band", self.index(axis, int(pos[1]), False))
+        i, j = (self.index(axis, int(b), False) for b in pos[1:])
+        return ("bandset", min(i, j), max(i, j))
+
+    def run_axis(self, axis: str) -> str:
+        lateral = "X" if axis == "x" else "Y"
+        return "x" if self.image[lateral][0] == "X" else "y"
+
+    def key(self, key: CorridorKey) -> CorridorKey:
+        lateral = "X" if key.axis == "x" else "Y"
+        low, high = (
+            (key.low, key.high) if self.image[lateral][1] > 0 else (key.high, key.low)
+        )
+        travel = self.turn.travel(key.travel)
+        assert travel is not None
+        return CorridorKey(self.run_axis(key.axis), low, high, travel)
+
+    def run(self, run: RunLegs) -> RunLegs:
+        lateral, along = ("X", "Y") if run.axis == "x" else ("Y", "X")
+        legs = tuple(
+            Leg(
+                leg.kind,
+                (
+                    self.index(along, leg.span[0], False),
+                    self.index(along, leg.span[1], False),
+                ),
+                None if leg.key is None else self.key(leg.key),
+                leg.beside,
+            )
+            for leg in run.legs
+        )
+        return RunLegs(
+            self.run_axis(run.axis),
+            self.position(run.lateral, lateral),
+            self.position(run.start, along),
+            self.position(run.end, along),
+            run.sign * self.image[along][1],
+            legs,
+            run.stop,
+        )
+
+    def inputs(self, inputs: OrderInputs) -> OrderInputs:
+        flip = -1 if self.turn.reflect else 1
+        return replace(
+            inputs,
+            runs=tuple(
+                (
+                    replace(
+                        e,
+                        src=End(e.src.section, self.turn.side(e.src.side)),
+                        tgt=End(e.tgt.section, self.turn.side(e.tgt.side)),
+                    ),
+                    tuple(self.run(run) for run in runs),
+                )
+                for e, runs in inputs.runs
+            ),
+            coordinates={
+                node: self.turn.vec(*xy) for node, xy in inputs.coordinates.items()
+            },
+            node_orders={
+                node: {lid: flip * place for lid, place in order.items()}
+                for node, order in inputs.node_orders.items()
+            },
+        )
+
+
+def _decisions(inputs: OrderInputs) -> dict[tuple[Any, ...], int]:
+    """Each co-occurrence's chain relation, by its two entries."""
+    entries = corridor_entries(inputs)
+    rule = _Rule(
+        entries,
+        inputs.priority,
+        inputs.source_rank.__getitem__,
+        turn_together_of(inputs.node_orders),
+    )
+    cos = rule.cooccurrences()
+    chains = rule.chains(cos, rule.items())
+    decision, _margin = rule.decide(chains.root, rule.votes(cos, chains.linked))
+
+    def name(e: Entry) -> tuple[Any, ...]:
+        return (e.edge, e.ordinal)
+
+    return {
+        (name(entries[x]), name(entries[y])): decision[chains.root[k]]
+        for k, (x, y) in enumerate(cos)
+    }
+
+
+_REVERSED = {
+    Direction.U: Direction.D,
+    Direction.D: Direction.U,
+    Direction.L: Direction.R,
+    Direction.R: Direction.L,
+}
+
+
+def _turned_record(orders: CorridorOrders, grid: _GridTurn) -> dict[str, Any]:
+    """*orders* turned: a strip whose lateral axis the turn reverses has its
+    other block on its low side."""
+
+    def strip(s: tuple[str, Any, Any]) -> tuple[str, Any, Any]:
+        key = grid.key(CorridorKey(s[0], s[1], s[2], Direction.R))
+        return (key.axis, key.low, key.high)
+
+    def low(s: tuple[str, Any, Any], travel: Direction) -> Direction | None:
+        if grid.image["X" if s[0] == "x" else "Y"][1] < 0:
+            travel = _REVERSED[travel]
+        return grid.turn.travel(travel)
+
+    return {
+        "orders": {
+            grid.key(key): [(item.line, item.entries[0].edge) for item in items]
+            for key, items in orders.orders.items()
+        },
+        "low": {strip(s): low(s, travel) for s, travel in orders.low_travel.items()},
+        "crossings": Counter(
+            (grid.key(c.key), c.lines, c.corner) for c in orders.crossings
+        ),
+    }
+
+
+def _record(orders: CorridorOrders) -> dict[str, Any]:
+    return {
+        "orders": {
+            key: [(item.line, item.entries[0].edge) for item in items]
+            for key, items in orders.orders.items()
+        },
+        "low": dict(orders.low_travel),
+        "crossings": Counter((c.key, c.lines, c.corner) for c in orders.crossings),
+    }
+
+
+@pytest.mark.parametrize("turn", TURNS, ids=lambda t: t.name)
+@pytest.mark.parametrize("path", MAP_WITNESSES, ids=lambda p: p.stem)
+def test_a_turned_witness_turns_its_record(path: Path, turn: _Turn) -> None:
+    """Turned positions, sides, travels and node coordinates turn every
+    chain's relation with them (reversing it under a mirror), and under a
+    quarter turn the whole record."""
+    if (path.stem, turn.name) in ORDER_TURN_EXCEPTIONS | LANE_TURN_EXCEPTIONS:
+        pytest.skip("the turned lane plan is not the turned record")
+    inputs = _inputs(path)
+    grid = _GridTurn(turn, _sizes(inputs))
+    image = grid.inputs(inputs)
+    flip = -1 if turn.reflect else 1
+    assert _decisions(image) == {k: flip * d for k, d in _decisions(inputs).items()}
+    if not turn.reflect:
+        assert _record(orders_of(image)) == _turned_record(orders_of(inputs), grid)
+
+
+# ---- data witnesses: the tiers, items, cycle break and position model
+
+
+def _vote(k: int, rel: int, join: bool, rank: int) -> Vote:
+    return Vote(k, rel, join, rank, LegEnd(("s", "t", "a"), 0, True), VoteKind.V3)
+
+
+@pytest.mark.parametrize(
+    ("votes", "decision", "mutant"),
+    [
+        pytest.param([_vote(0, 1, False, 0)] * 2 + [_vote(0, -1, True, 0)], 1, "T1"),
+        pytest.param([_vote(0, 1, False, 0), _vote(0, -1, True, 1)], -1, "T2"),
+        pytest.param([_vote(0, 1, False, 1), _vote(0, -1, False, 0)], -1, "T3"),
+    ],
+)
+def test_a_tier_decides_a_tie_of_the_tiers_before_it(
+    votes: list[Any], decision: int, mutant: str
+) -> None:
+    keyed = {i: vote for i, vote in enumerate(votes)}
+    assert _Rule.decide([0], keyed)[0] == {0: decision}
+    with MUTANTS[mutant]():
+        assert _Rule.decide([0], keyed)[0] != {0: decision}
+
+
+_KEY = CorridorKey("y", ("upper",), ("lower",), Direction.R)
+
+
+def _entry(line: str, start: int, end: int, edge: int = 0) -> Entry:
+    def at(rank: int) -> OrderEnd:
+        return OrderEnd((rank, None, None), 0)
+
+    return Entry(
+        (f"s{edge}{line}", f"t{edge}{line}", line),
+        0,
+        0,
+        _KEY,
+        (start, end),
+        at(2 * start),
+        at(2 * end + 2),
+        at(2 * start),
+        at(2 * end + 2),
+    )
+
+
+def test_a_line_holds_one_lane_where_its_entries_overlap() -> None:
+    overlapping = [_entry("a", 0, 2), _entry("a", 1, 3, edge=1)]
+    disjoint = [_entry("a", 0, 0), _entry("a", 2, 2, edge=1)]
+    rule = _Rule(overlapping + disjoint, {}, lambda _e: 0, lambda *_a: 0)
+    assert rule.items() == [(_KEY, "a", 0)] * 2 + [(_KEY, "a", 0)] * 2
+    assert _Rule(disjoint, {}, lambda _e: 0, lambda *_a: 0).items() == [
+        (_KEY, "a", 0),
+        (_KEY, "a", 1),
+    ]
+    with MUTANTS["items-disjoint"]():
+        assert _Rule(disjoint, {}, lambda _e: 0, lambda *_a: 0).items() == [
+            (_KEY, "a", 0),
+            (_KEY, "a", 0),
+        ]
+
+
+def test_a_cycle_breaks_at_its_lightest_relation() -> None:
+    """Relations b before a (1), c before b (3) and a before c (2) cycle:
+    the merge places first the item whose relations from those left weigh
+    least, and records the break as a crossing at no corner."""
+    entries = [_entry(line, 0, 3) for line in "abc"]
+    weights = {("a", "b"): 1, ("a", "c"): -2, ("b", "c"): 3}
+
+    def votes(self: _Rule, cos: Any, linked: Any) -> dict[Any, Any]:
+        return {
+            k: _vote(k, weights[(self.entries[x].line, self.entries[y].line)], False, 0)
+            for k, (x, y) in enumerate(cos)
+        }
+
+    priority = {"c": 0, "b": 1, "a": 2}
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_Rule, "votes", votes)
+        found = order_module.decide_orders(entries, priority, lambda _e: 0, None)  # type: ignore[arg-type]
+        with MUTANTS["cycle-weight"]():
+            unweighted = order_module.decide_orders(
+                entries,
+                priority,
+                lambda _e: 0,
+                None,  # type: ignore[arg-type]
+            )
+    assert [item.line for item in found.orders[_KEY]] == ["a", "c", "b"]
+    assert [item.line for item in unweighted.orders[_KEY]] != ["a", "c", "b"]
+    assert [c for c in found.crossings if c.corner is None] == [
+        order_module.CorridorCrossing(_KEY, ("a", "b", "c"), None)
+    ]
+
+
+def test_a_chain_weighs_once_however_often_its_pair_cooccurs() -> None:
+    """Relations b before a (2), a before c (3) and c before b (4) cycle,
+    with b's two overlapping entries one item, so b co-occurs twice with
+    each other line.  Weighed once per chain, a's incoming relations weigh
+    least and a goes first; weighed per co-occurrence, b's relations double
+    and c goes first."""
+    entries = [
+        _entry("a", 0, 3),
+        _entry("b", 0, 3),
+        _entry("b", 0, 3, edge=1),
+        _entry("c", 0, 3),
+    ]
+    weights = {("a", "b"): 2, ("a", "c"): -3, ("b", "c"): 4}
+
+    def votes(self: _Rule, cos: Any, linked: Any) -> dict[Any, Any]:
+        out: dict[Any, Any] = {}
+        for k, (x, y) in enumerate(cos):
+            pair = (self.entries[x].line, self.entries[y].line)
+            out.setdefault(pair, _vote(k, weights[pair], False, 0))
+        return out
+
+    def order() -> list[str]:
+        found = order_module.decide_orders(entries, {}, lambda _e: 0, None)  # type: ignore[arg-type]
+        return [item.line for item in found.orders[_KEY]]
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_Rule, "votes", votes)
+        once = order()
+        with MUTANTS["chain-weight"]():
+            per_cooccurrence = order()
+    assert once == ["a", "c", "b"]
+    assert per_cooccurrence == ["c", "b", "a"]
+
+
+def test_the_position_model_orders_bands_and_gaps() -> None:
+    compare = order_module.compare
+    assert compare((1, 5.0, None), (2, None, None)) == -1
+    assert compare((2, None, None), (3, 0.0, None)) == -1
+    assert compare((3, 4.0, None), (3, 4.0, None)) == 0
+    assert compare((3, 4.0, None), (3, 5.0, None)) == -1
+    assert compare((4, None, None), (4, None, None)) == 0
+    assert compare((3, None, 1), (3, None, 2)) == -1
+    assert compare((3, 4.0, None), (3, None, 1)) is None
+    with MUTANTS["position-undecidable"]():
+        assert order_module.compare((3, 4.0, None), (3, None, 1)) is not None

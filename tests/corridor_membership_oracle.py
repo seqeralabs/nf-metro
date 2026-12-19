@@ -550,13 +550,31 @@ def _point_position(
     )
 
 
-def edge_legs(
+@dataclass(frozen=True)
+class DrawnRun:
+    """One drawn axis-aligned run of a route (``axis`` ``"x"`` for a
+    vertical run) or a diagonal (``axis`` ``"d"``, ``a0``/``a1`` unused),
+    with the legs it passes.  ``lateral`` is its grid position across, ``p0``
+    and ``p1`` the along positions of its start and end; ``None`` where the
+    grid cannot place them."""
+
+    axis: str
+    c: float
+    a0: float
+    a1: float
+    lateral: Position | None
+    p0: Position | None
+    p1: Position | None
+    legs: tuple[DrawnLeg, ...]
+
+
+def edge_runs(
     grid: Grid,
     poly: Sequence[tuple[float, float]],
     src: tuple[str, str] | None,
     tgt: tuple[str, str] | None,
-) -> list[DrawnLeg]:
-    """The drawn legs of one route polyline whose ends are at ports *src* and
+) -> list[DrawnRun]:
+    """The drawn runs of one route polyline whose ends are at ports *src* and
     *tgt* (``None`` for an end standing where it is drawn)."""
     rs = _runs_of(poly)
     hull = _hull(grid, (src, tgt))
@@ -598,28 +616,39 @@ def edge_legs(
             return _point_position(grid, axis, poly[0] if at_start else poly[-1], hull)
         return _port_along(grid, end, axis)
 
-    legs: list[DrawnLeg] = []
+    out: list[DrawnRun] = []
     for i, r in enumerate(rs):
         if r[0] == "d":
-            legs.append(DrawnLeg("diagonal"))
+            out.append(
+                DrawnRun("d", 0.0, 0.0, 0.0, None, None, None, (DrawnLeg("diagonal"),))
+            )
             continue
         axis, c, a0, a1 = r
         run = (axis, c, min(a0, a1), max(a0, a1))
         pos = lat[i]
         assert pos is not None
         if pos[0] in ("inside", "ambiguous"):
-            legs.append(DrawnLeg(pos[0], run=run))
+            out.append(
+                DrawnRun(axis, c, a0, a1, pos, None, None, (DrawnLeg(pos[0], run=run),))
+            )
             continue
         p0, p1 = along(i, True), along(i, False)
         placed = ("gap", "band", "pgap", "bandset")
         if p0[0] not in placed or p1[0] not in placed:
-            legs.append(DrawnLeg("unresolved", run=run))
+            out.append(
+                DrawnRun(
+                    axis, c, a0, a1, pos, p0, p1, (DrawnLeg("unresolved", run=run),)
+                )
+            )
             continue
         bands = _bands_between(p0, p1)
         if not bands:
-            legs.append(DrawnLeg("crossing", run=run))
+            out.append(
+                DrawnRun(axis, c, a0, a1, pos, p0, p1, (DrawnLeg("crossing", run=run),))
+            )
             continue
         travel = 1 if a1 > a0 else -1
+        legs: list[DrawnLeg] = []
         for band in bands:
             f = grid.facing(axis, pos, band, c)
             leg = (
@@ -640,7 +669,19 @@ def edge_legs(
                 )
             else:
                 legs.append(leg)
-    return legs
+        out.append(DrawnRun(axis, c, a0, a1, pos, p0, p1, tuple(legs)))
+    return out
+
+
+def edge_legs(
+    grid: Grid,
+    poly: Sequence[tuple[float, float]],
+    src: tuple[str, str] | None,
+    tgt: tuple[str, str] | None,
+) -> list[DrawnLeg]:
+    """The drawn legs of one route polyline whose ends are at ports *src* and
+    *tgt* (``None`` for an end standing where it is drawn)."""
+    return [leg for run in edge_runs(grid, poly, src, tgt) for leg in run.legs]
 
 
 def drawn_legs(dm: DrawnMap) -> dict[tuple[str, str, str], list[DrawnLeg]]:
