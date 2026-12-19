@@ -207,6 +207,8 @@ The remaining geometric details follow: loop-side X recenter, the window plan, b
   When every station shares one residue, shift back to integer multiples.
   The stage closes by refitting the tops of the consumers Stage 4.8a dropped.
 
+The corridor stage closes each positioning pass: `decide_corridor_paths` runs at the end of every `_layout_once` and writes the `CorridorPlan` (each inter-section connection's family and corridor) that dispatch and the handlers read.
+
 Stage 6 is where most of the historical organic-suffix sprawl lived, under the old names 13d, 13d2, 13h.1 and 13k2.
 The flat Stage.N scheme makes the sequence walkable, and the per-sub-stage CONTRACT.md entries explain why each one is necessary.
 

@@ -3514,7 +3514,7 @@ def _has_around_section_sibling(
     When a merge trunk's bypass also lands in the same inter-column gap,
     the two bundles overlap visually.  Trunks that detect a competing
     around-section sibling can pull their V_up away from the target edge
-    (see ``trunk_v_up_pull_away`` in :func:`_route_bypass`).
+    (see ``trunk_v_up_pull_away`` in :func:`_bypass_geometry`).
 
     A sibling competes only when its corridor path routes it round the section
     below (:func:`_would_route_around_section_below`).  Merge-branch and trunk

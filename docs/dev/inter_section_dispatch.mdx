@@ -10,7 +10,7 @@ import { Aside } from "@astrojs/starlight/components";
 
 Inter-section edges, running port or junction to port or junction, are routed by `_route_inter_section` in [`routing/inter_section_handlers.py`](https://github.com/seqeralabs/nf-metro/blob/main/src/nf_metro/layout/routing/inter_section_handlers.py).
 It chooses the route's shape from a **declarative table**, `_INTER_SECTION_RULES`, rather than from a hand-written if-ladder.
-Before emission, every inter-section member is classified from one `_InterFacts` snapshot.
+Before emission, every inter-section member is classified from one `_InterFacts` snapshot, taken by `decide_corridor_paths` at the end of each `_layout_once`, which writes the `CorridorPlan` that dispatch reads.
 The route system freezes that family ID, calls the family once to build an immutable `RouteMemberGeometryPlan`, then emits a fresh copy of that exact template.
 Production never takes a second pass through this table.
 
@@ -84,6 +84,7 @@ A fan-out junction fed by a LEFT exit counts as a LEFT exit for rules 19, 28 and
 Rules 10-12 never claim a merge's trunk edge: the convergence plan plans that edge as the merge trunk, so rules 13-14 route it.
 The promoted bottom-exit, bypass, and merge-entry leaves each have a stable family ID.
 Classification, source-turn planning, and production emission therefore all name the same geometry.
+The corridor stage (`decide_corridor_paths`) runs this table once per pass and records each member's family and corridor in the `CorridorPlan`; dispatch and the handlers read that record and never choose again.
 
 The table first runs in classification mode, then its selected families build non-convergence member templates in canonical order.
 Their gap slots are materialized together, and their occupied vertical channels are frozen before convergence planning.

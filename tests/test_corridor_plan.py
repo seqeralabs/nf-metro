@@ -112,6 +112,9 @@ _DECIDER_ONLY: dict[str, frozenset[str]] = {
     "_top_entry_side_fan_traverse_is_clear": frozenset({"_perp_entry_riser_shape"}),
     "_entry_wrap_riser_shape": frozenset({"_perp_entry_riser_shape"}),
     "_descent_rightward_clearable_pierce": frozenset({"_below_shape"}),
+    "bypass_route": frozenset({"<module>", "_takes_left_entry_corridor"}),
+    "merge_entry_route": frozenset({"_takes_merge_entry_kind"}),
+    "bottom_exit_junction_route": frozenset({"<module>"}),
 }
 """Each corridor decision's classifier or predicate, with every function that
 may name it: the decider and its choosers (``<module>`` for the rule and
