@@ -2003,7 +2003,7 @@
     "note": "The perpendicular-exit seam continuation declines when the entry crossing differs from the plan ('unresolved-perpendicular-entry-seam'). Reachable, but no fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/data/gate_witnesses/f8401189.mmd` in an order that misses it (counter-numbered ids take it), and the map aborts at the same exit-turn snapshot assertion either way. 8 generated maps reach it, all abort (CurveInvariantError x6, ExitTurnInvariantError, LayoutInvariantError); `realistic/f8400505.mmd` is the smallest. Open until an ok-rendering map takes it.",
     "status": "needs-review"
   },
-  "inter_section_handlers.py::elif abs(dx) > ctx.curve_radius:::#1": {
+  "inter_section_handlers.py::if abs(dx) > ctx.curve_radius:::#1": {
     "note": "The drop route takes its horizontal lead-in direction from dx when the source has no exit side. Reachable, but no fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/data/gate_witnesses/f8401189.mmd` in an order that misses it (counter-numbered ids take it), and the map aborts at the same exit-turn snapshot assertion either way. 28 generated maps reach it, all abort (CurveInvariantError x19 and others); `rough/f8500031.mmd` is one. Open until an ok-rendering map takes it.",
     "status": "needs-review"
   },
