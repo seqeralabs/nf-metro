@@ -41,9 +41,9 @@ _EDIT_LAYOUT_ABORTS = {
     "lr_top_entry_bundle_east_turn": pytest.mark.xfail(
         raises=PhaseInvariantError,
         strict=True,
-        reason="the Stage 3.4 trunk shift grows the edited section's box toward "
-        "the neighbouring column, short of the column gap; deciding column gaps "
-        "once at placement owns it (#2171)",
+        reason="a leaf in intake makes the Stage 3.4 trunk shift grow align's box "
+        "to 18px from report in the next column, short of the 40px column gap; "
+        "deciding column gaps once at placement owns it (#2171)",
     ),
 }
 TOPOLOGY_PARAMS = [
