@@ -1850,14 +1850,22 @@ through the record's draw accessors (`planned_offsets` in
   or up-and-over crossing, the perpendicular entry's riser side or side-fan
   traverse, the loop below a target row), plus, for a junction fan branch,
   whether each horizontal travel turns through the fan's shared corner column.
+  Where the family leaves its source on a level measured against a channel,
+  the path also holds that level (`CorridorLevel`): a U-shaped hop or merge
+  trunk running on its source's own track (`OWN_TRACK`), a U-shaped hop, merge
+  trunk or merge branch rising to its channel (`RISE`), a perpendicular entry
+  dropping straight in its landing column (`STRAIGHT_DROP`).  A level is a
+  separate type from a shape, so a path's level cannot hold a shape.
   The layout's two decision stages are the lane plan's at 6.12 and this one.
 - **Helpers**: `decide_corridor_paths`
   (`routing/inter_section_handlers.py`), called once at the end of
   `_layout_once`, builds the routing context routing builds
   (`build_active_routing_context`, no reservations, no exit-turn or
   convergence state) from the placement and the decided lane plan, classifies
-  each connection and runs its family's chooser (`_CORRIDOR_CHOOSERS`).
-  `CorridorPlan`, `corridor_path`, `decided_shape` and `turns_at_fan_corner`
+  each connection and runs its family's chooser (`_CORRIDOR_CHOOSERS`), then
+  its family's level chooser (`_LEVEL_CHOOSERS`), which reads the chosen shape.
+  `CorridorPlan`, `corridor_path`, `decided_shape`, `decided_level`,
+  `decided_rise_direction` and `turns_at_fan_corner`
   live in `layout/corridor_plan.py`; `start_corridor_plan` clears the previous
   pass's plan at the top of `_layout_once`.
 - **Precondition**: Placement is complete: no station, port, junction or box
@@ -1868,7 +1876,10 @@ through the record's draw accessors (`planned_offsets` in
   of the graph.  `classify_inter_section_family` returns the recorded family;
   every handler and planner that reaches one of the choices reads the recorded
   shape, and one reading a path that names no option of its choice fails
-  closed.  `corridor_path` raises `CorridorPlanNotDecided` before the
+  closed.  Every handler that draws a level reads it with `decided_level`, and
+  the exit-turn plan reads a merge branch's first vertical travel with
+  `decided_rise_direction`; none measures the channel again to choose one.  A
+  packed-cell hand-over holds no level of its own: it reads its carrier's.  `corridor_path` raises `CorridorPlanNotDecided` before the
   decision, and `try_route_edges` (the routing call of every probe that
   tolerates a routing failure) re-raises it.
   Whole-graph rail layouts hold no plan.
