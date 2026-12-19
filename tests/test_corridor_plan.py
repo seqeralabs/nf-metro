@@ -521,6 +521,13 @@ _LEVEL_CHOICES = [
         (None, _route_vertical_count(2)),
         id="perp-entry-own-track",
     ),
+    pytest.param(
+        ROOT / "examples" / "topologies" / "left_exit_fan_perp_entry_landing.mmd",
+        "a__exit_left|b__entry_top|g",
+        (CorridorShape.STRAIGHT_DROP, _route_vertical_count(1)),
+        (None, _route_vertical_count(2)),
+        id="perp-entry-straight-drop",
+    ),
 ]
 
 

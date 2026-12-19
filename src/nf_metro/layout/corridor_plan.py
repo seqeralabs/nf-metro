@@ -82,6 +82,9 @@ class CorridorShape(str, Enum):
     # runs on at its own level, or climbs to it.  Neither is the descent.
     OWN_TRACK = "own_track"
     RISE = "rise"
+    # A perpendicular entry whose lead-in already reaches its landing column
+    # drops straight in, with no channel leg.
+    STRAIGHT_DROP = "straight_drop"
 
 
 @dataclass(frozen=True)
@@ -92,7 +95,8 @@ class CorridorPath:
     travel, :attr:`CorridorShape.FAN_CORNER` or
     :attr:`CorridorShape.BESIDE_SOURCE`.  ``level`` is set where the family
     leaves its source on a level against a channel: ``None`` for the descent,
-    else :attr:`CorridorShape.OWN_TRACK` or :attr:`CorridorShape.RISE`.
+    else :attr:`CorridorShape.OWN_TRACK`, :attr:`CorridorShape.RISE` or
+    :attr:`CorridorShape.STRAIGHT_DROP`.
     """
 
     family: RouteFamilyId
