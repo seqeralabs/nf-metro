@@ -43,7 +43,7 @@ from __future__ import annotations
 import heapq
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import corridor_membership_oracle as oracle
@@ -133,6 +133,47 @@ def _rank(pos: oracle.Position, band: int) -> tuple[int, int | None]:
     return 2 * band + 1, None
 
 
+def _jogless(
+    runs: Sequence[Any],
+) -> list[tuple[Any, int, int]]:
+    """*runs* with each sideways jog that stays inside one gap folded into
+    the runs it joins, as ``(run, first, last)`` drawn run indices: the
+    position model places a run by grid position, so two runs of one axis,
+    travel and grid position either side of such a jog are one run."""
+    out: list[tuple[Any, int, int]] = []
+    i = 0
+    while i < len(runs):
+        run, first, last = runs[i], i, i
+        while last + 2 < len(runs):
+            jog, after = runs[last + 1], runs[last + 2]
+            if not (
+                jog.axis not in ("d", run.axis)
+                and jog.p0 == jog.p1
+                and jog.p0 is not None
+                and jog.p0[0] == "gap"
+                and all(leg.kind != "corridor" for leg in jog.legs)
+                and after.axis == run.axis
+                and after.lateral == run.lateral
+                and (after.a1 - after.a0) * (run.a1 - run.a0) > 0
+            ):
+                break
+            legs = list(run.legs)
+            for leg in after.legs:
+                if (
+                    legs
+                    and legs[-1].kind == leg.kind == "corridor"
+                    and legs[-1].key == leg.key
+                ):
+                    legs[-1] = replace(legs[-1], span=(legs[-1].span[0], leg.span[1]))
+                else:
+                    legs.append(leg)
+            run = replace(run, a1=after.a1, p1=after.p1, legs=tuple(legs))
+            last += 2
+        out.append((run, first, last))
+        i = last + 1
+    return out
+
+
 def _node_xy(graph: Any, node: str) -> tuple[float, float] | None:
     st = graph.stations.get(node)
     return None if st is None else (st.x, st.y)
@@ -149,10 +190,10 @@ def drawn_entries(graph: Any, plan: Any, edges: set[EdgeKey]) -> list[Entry]:
         src = oracle._port_of(dm, grid, edge[0], poly[0])
         tgt = oracle._port_of(dm, grid, edge[1], poly[-1])
         raw = oracle._runs_of(poly)
-        runs = oracle.edge_runs(grid, poly, src, tgt)
+        runs = _jogless(oracle.edge_runs(grid, poly, src, tgt))
         n = len(runs)
         ordinal = 0
-        for i, run in enumerate(runs):
+        for i, (run, first, last) in enumerate(runs):
             if run.axis == "d" or run.p0 is None or run.p1 is None:
                 continue
             keyed = [leg for leg in run.legs if leg.kind == "corridor"]
@@ -161,8 +202,8 @@ def drawn_entries(graph: Any, plan: Any, edges: set[EdgeKey]) -> list[Entry]:
             lat_axis = 0 if run.axis == "x" else 1
             along_axis = 1 - lat_axis
 
-            def side(nb: int, at_start: bool, run: Any = run) -> int:
-                if not 0 <= nb < n:
+            def side(nb: int, at_start: bool, c: float, run: Any = run) -> int:
+                if not 0 <= nb < len(raw):
                     return 0
                 r = raw[nb]
                 if r[0] == "d":
@@ -170,12 +211,19 @@ def drawn_entries(graph: Any, plan: Any, edges: set[EdgeKey]) -> list[Entry]:
                     v = pt[0 if run.axis == "x" else 1]
                 else:
                     v = r[2] if at_start else r[3]
-                d = v - run.c
+                d = v - c
                 return 0 if abs(d) <= oracle.TOL else (1 if d > 0 else -1)
 
-            def end(at_start: bool, band: int, run: Any = run, i: int = i) -> End:
+            def end(
+                at_start: bool,
+                band: int,
+                run: Any = run,
+                i: int = i,
+                first: int = first,
+                last: int = last,
+            ) -> End:
                 pos = run.p0 if at_start else run.p1
-                nb = i - 1 if at_start else i + 1
+                nb = first - 1 if at_start else last + 1
                 node = None
                 if at_start and i <= 1:
                     node = edge[0]
@@ -186,8 +234,9 @@ def drawn_entries(graph: Any, plan: Any, edges: set[EdgeKey]) -> list[Entry]:
                 if rank % 2 and sub is None and node is not None:
                     xy = _node_xy(plan.graph, node)
                     coord = None if xy is None else xy[along_axis]
-                s = side(nb, at_start)
-                lat = (run.a0 if at_start else run.a1) if s else run.c
+                c = raw[first if at_start else last][1]
+                s = side(nb, at_start, c)
+                lat = (run.a0 if at_start else run.a1) if s else c
                 return End((rank, coord, sub), s, node, lat)
 
             first_band = run.legs[0].span[0]
@@ -621,7 +670,7 @@ def evaluate(
 
     def crossings(relf: Callable[[int], int]) -> int:
         n = sum(1 for k, rel, *_ in votes.values() if relf(k) and relf(k) != rel)
-        for k1, k2 in links:
+        for k1, k2 in {(min(link), max(link)) for link in links}:
             r1, r2 = relf(k1), relf(k2)
             if r1 and r2 and r1 != r2:
                 n += 1

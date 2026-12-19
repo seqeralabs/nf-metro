@@ -21,7 +21,7 @@ into per-corridor entries.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
@@ -476,17 +476,34 @@ def _end_position(grid: Grid, end: End, axis: str) -> Position:
     return ("band", span[0]) if span[0] == span[1] else ("bandset", span[0], span[1])
 
 
-def legs_of_runs(
+@dataclass(frozen=True)
+class RunLegs:
+    """One run of a connection's run sequence: its axis and lateral position,
+    the along positions it starts and ends at, the screen sign it travels
+    (+1 toward higher coordinates) and the legs it passes, in travel order;
+    *stop* where it is the last and stops off its target's port, at the strip
+    its merge junction stands in."""
+
+    axis: str
+    lateral: Position
+    start: Position
+    end: Position
+    sign: int
+    legs: tuple[Leg, ...]
+    stop: bool = False
+
+
+def run_legs(
     grid: Grid,
     e: EdgeInput,
     runs: list[Run],
     travels: list[int | None],
     end: Position | None = None,
-) -> tuple[Leg, ...]:
-    """The legs a run sequence passes, merged where neighbouring bands share
-    one facing pair; the last run stops at *end* where given, else at the
-    target's port."""
-    legs: list[Leg] = []
+) -> tuple[RunLegs, ...]:
+    """Each run's legs, merged where neighbouring bands share one facing
+    pair; the last run stops at *end* where given, else at the target's
+    port."""
+    out: list[RunLegs] = []
     for i, (axis, pos) in enumerate(runs):
         p0 = runs[i - 1][1] if i > 0 else _end_position(grid, e.src, axis)
         if i + 1 < len(runs):
@@ -502,6 +519,7 @@ def legs_of_runs(
             travel = Direction.D if sign > 0 else Direction.U
         else:
             travel = Direction.R if sign > 0 else Direction.L
+        legs: list[Leg] = []
         for band in bands:
             f = grid.facing(axis, pos, band)
             if isinstance(f, str):
@@ -512,16 +530,89 @@ def legs_of_runs(
                     (band, band),
                     key=CorridorKey(axis, f[0], f[1], travel),
                 )
-            prev = legs[-1] if legs else None
-            if prev is not None and (prev.kind, prev.key, prev.beside) == (
-                leg.kind,
-                leg.key,
-                leg.beside,
-            ):
-                legs[-1] = Leg(prev.kind, (prev.span[0], band), prev.key, prev.beside)
-            else:
-                legs.append(leg)
-    return tuple(legs)
+            legs.append(leg)
+        out.append(
+            RunLegs(
+                axis,
+                pos,
+                p0,
+                p1,
+                _screen_sign(e, i, len(runs), axis, step, travels[i]),
+                _merged(legs)[0],
+                end is not None and i + 1 == len(runs),
+            )
+        )
+    return tuple(out)
+
+
+def port_run(side: PortSide) -> tuple[str, int]:
+    """The axis of a run that leaves or reaches a port on *side* straight
+    on, and the screen sign of leaving it."""
+    outward = 1 if side in (PortSide.RIGHT, PortSide.BOTTOM) else -1
+    return _NORMAL_AXIS[side], outward
+
+
+def _screen_sign(
+    e: EdgeInput, i: int, n: int, axis: str, step: float, travel: int | None
+) -> int:
+    """The screen sign run *i* of *n* travels: its template's travel where
+    stated, else its step, else, for a run that stays in one grid position,
+    that of leaving or reaching its port straight on."""
+    if travel:
+        return travel
+    if step:
+        return 1 if step > 0 else -1
+    if i == 0 and port_run(e.src.side)[0] == axis:
+        return port_run(e.src.side)[1]
+    if i == n - 1 and port_run(e.tgt.side)[0] == axis:
+        return -port_run(e.tgt.side)[1]
+    return e.sign_y if axis == "x" else e.sign_x
+
+
+def _merged(legs: Iterable[Leg]) -> tuple[tuple[Leg, ...], tuple[int, ...]]:
+    """*legs* with neighbours of one kind, key and box merged, and the index
+    each lands at."""
+    out: list[Leg] = []
+    index: list[int] = []
+    for leg in legs:
+        prev = out[-1] if out else None
+        if prev is not None and (prev.kind, prev.key, prev.beside) == (
+            leg.kind,
+            leg.key,
+            leg.beside,
+        ):
+            out[-1] = Leg(prev.kind, (prev.span[0], leg.span[1]), prev.key, prev.beside)
+        else:
+            out.append(leg)
+        index.append(len(out) - 1)
+    return tuple(out), tuple(index)
+
+
+def flat_legs(
+    runs: Sequence[RunLegs],
+) -> tuple[tuple[Leg, ...], tuple[tuple[int, ...], ...]]:
+    """The legs of a run sequence as one connection states them, and per run
+    the index of each of its legs among them."""
+    legs, index = _merged(leg for run in runs for leg in run.legs)
+    out: list[tuple[int, ...]] = []
+    at = 0
+    for run in runs:
+        out.append(index[at : at + len(run.legs)])
+        at += len(run.legs)
+    return legs, tuple(out)
+
+
+def legs_of_runs(
+    grid: Grid,
+    e: EdgeInput,
+    runs: list[Run],
+    travels: list[int | None],
+    end: Position | None = None,
+) -> tuple[Leg, ...]:
+    """The legs a run sequence passes, merged where neighbouring bands share
+    one facing pair; the last run stops at *end* where given, else at the
+    target's port."""
+    return flat_legs(run_legs(grid, e, runs, travels, end))[0]
 
 
 # ---------------------------------------------------------------------------
@@ -785,15 +876,22 @@ def _template(e: EdgeInput) -> _P | None:
     return None
 
 
-def edge_legs(grid: Grid, e: EdgeInput) -> tuple[Leg, ...] | None:
-    """*e*'s legs in travel order, or ``None`` where its family has no
+def edge_runs(grid: Grid, e: EdgeInput) -> tuple[RunLegs, ...] | None:
+    """*e*'s runs in travel order, or ``None`` where its family has no
     template."""
     pattern = _template(e)
     if pattern is None:
         return None
     runs = _Runs(grid, e)
     text = pattern if isinstance(pattern, str) else pattern(runs)
-    return legs_of_runs(grid, e, runs.pattern(text), runs.travels(text), runs.end(text))
+    return run_legs(grid, e, runs.pattern(text), runs.travels(text), runs.end(text))
+
+
+def edge_legs(grid: Grid, e: EdgeInput) -> tuple[Leg, ...] | None:
+    """*e*'s legs in travel order, or ``None`` where its family has no
+    template."""
+    runs = edge_runs(grid, e)
+    return None if runs is None else flat_legs(runs)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -849,24 +947,17 @@ def _sign(delta: float, zero: bool) -> int:
     return 0 if zero else (1 if delta > 0 else -1)
 
 
-def corridor_membership(
-    ctx: _RoutingCtx, paths: Mapping[EdgeKey, CorridorPath]
-) -> CorridorMembership:
-    """The corridor membership of the decided *paths*, in the corridor
-    stage's routing context *ctx*.
-
-    Reads the decided paths, grid cells, packs, port sides and the sign of
-    each connection's own port difference, never a box extent.  A connection
-    whose family has no run template states no legs.
-    """
+def edge_inputs(
+    ctx: _RoutingCtx, paths: Mapping[EdgeKey, CorridorPath], grid: Grid
+) -> Iterator[EdgeInput]:
+    """The stated inputs of every connection with a decided path whose two
+    ends are ports (or hang off them) of sections on *grid*."""
     graph = ctx.graph
-    grid = _grid_of(graph)
     trunks = {
         key[1]: key[0]
         for key, path in paths.items()
         if path.family is RouteFamilyId.MERGE_TRUNK
     }
-    legs: dict[EdgeKey, tuple[Leg, ...]] = {}
     for edge in graph.edges:
         key = (edge.source, edge.target, edge.line_id)
         path = paths.get(key)
@@ -881,7 +972,7 @@ def corridor_membership(
         a, b = (graph.ports[p] for p in (ends[0], ends[1]))
         if a.section_id not in grid.cells or b.section_id not in grid.cells:
             continue
-        e = EdgeInput(
+        yield EdgeInput(
             key,
             path,
             End(a.section_id, a.side),
@@ -891,7 +982,27 @@ def corridor_membership(
             _recorded_approach(graph, edge),
             _trunk_section(graph, trunks.get(edge.target)),
         )
+
+
+def grid_of(graph: MetroGraph) -> Grid:
+    """The grid of *graph*'s placed sections."""
+    return _grid_of(graph)
+
+
+def corridor_membership(
+    ctx: _RoutingCtx, paths: Mapping[EdgeKey, CorridorPath]
+) -> CorridorMembership:
+    """The corridor membership of the decided *paths*, in the corridor
+    stage's routing context *ctx*.
+
+    Reads the decided paths, grid cells, packs, port sides and the sign of
+    each connection's own port difference, never a box extent.  A connection
+    whose family has no run template states no legs.
+    """
+    grid = _grid_of(ctx.graph)
+    legs: dict[EdgeKey, tuple[Leg, ...]] = {}
+    for e in edge_inputs(ctx, paths, grid):
         sequence = edge_legs(grid, e)
         if sequence is not None:
-            legs[key] = sequence
+            legs[e.edge] = sequence
     return invert_legs(legs)

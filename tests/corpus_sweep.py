@@ -40,6 +40,7 @@ from nf_metro.layout.inactive.corridor_membership import (
     CorridorMembership,
     corridor_membership,
 )
+from nf_metro.layout.inactive.corridor_order import CorridorOrders, corridor_orders
 from nf_metro.layout.route_plan import RouteObservation
 from nf_metro.layout.routing import (
     RoutedPath,
@@ -431,6 +432,9 @@ class CorridorRedecisions:
     membership: CorridorMembership | None = None
     """The corridor membership of the last corridor stage's paths, built in
     that stage's routing context."""
+    orders: CorridorOrders | None = None
+    """The corridor orders of the last corridor stage's paths, built in
+    that stage's routing context."""
     stage: tuple[Any, Any] | None = None
     """The last corridor stage's routing context and the paths it decided."""
 
@@ -449,6 +453,7 @@ def _redeciding_corridor_paths(found: CorridorRedecisions) -> Iterator[None]:
     def decide(ctx: Any) -> Any:
         paths = _decide_paths(ctx)
         found.membership = corridor_membership(ctx, paths)
+        found.orders = corridor_orders(ctx, paths)
         found.stage = (ctx, paths)
         return paths
 
