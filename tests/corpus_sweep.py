@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import copy
 import functools
-import hashlib
 import importlib
 import inspect
 import warnings
@@ -432,14 +431,8 @@ class CorridorRedecisions:
     membership: CorridorMembership | None = None
     """The corridor membership of the last corridor stage's paths, built in
     that stage's routing context."""
-    membership_wrote: list[bool] = field(default_factory=list)
-    """Per corridor stage: whether building its membership changed the
-    graph or the decided paths."""
-
-
-def _state_digest(graph: MetroGraph, paths: object) -> str:
-    state = repr((sorted(vars(graph).items()), paths))
-    return hashlib.sha256(state.encode()).hexdigest()
+    stage: tuple[Any, Any] | None = None
+    """The last corridor stage's routing context and the paths it decided."""
 
 
 CORRIDOR_REDECISIONS: dict[Path, CorridorRedecisions] = register_cache({})
@@ -455,9 +448,8 @@ def _redeciding_corridor_paths(found: CorridorRedecisions) -> Iterator[None]:
 
     def decide(ctx: Any) -> Any:
         paths = _decide_paths(ctx)
-        before = _state_digest(ctx.graph, paths)
         found.membership = corridor_membership(ctx, paths)
-        found.membership_wrote.append(_state_digest(ctx.graph, paths) != before)
+        found.stage = (ctx, paths)
         return paths
 
     def build(graph: MetroGraph, *args: Any, **kwargs: Any) -> Any:

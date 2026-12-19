@@ -25,7 +25,6 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
@@ -35,7 +34,6 @@ import corridor_membership_oracle as oracle
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
-from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.inactive import corridor_membership as membership_module
 from nf_metro.layout.inactive.corridor_membership import (
     CorridorKey,
@@ -43,9 +41,8 @@ from nf_metro.layout.inactive.corridor_membership import (
     Leg,
     corridor_membership,
 )
-from nf_metro.layout.routing import inter_section_handlers
 from nf_metro.layout.routing.common import Direction
-from nf_metro.render.svg import ObservedRenderPlan, build_observed_render_plan
+from nf_metro.render.svg import ObservedRenderPlan
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
@@ -77,6 +74,7 @@ UNRESOLVED = {
 CHECKS = ("C1", "C2", "C3", "C4", "C5", "C6")
 
 EdgeKey = tuple[str, str, str]
+Patch = Callable[[pytest.MonkeyPatch], None]
 Key = tuple[Any, ...]
 """A corridor key as the oracle names it: ``(axis, low, high, travel)``."""
 
@@ -185,7 +183,9 @@ def census(
     grid = oracle.Grid(dm)
     drawn = oracle.drawn_legs(dm)
     rows: dict[str, set[str]] = {check: set() for check in CHECKS}
-    edges = [edge for edge in drawn if edge in set(decided)]
+    decided_edges = set(decided)
+    edges = [edge for edge in drawn if edge in decided_edges]
+    edge_set = set(edges)
 
     drawn_at: dict[tuple[Key, int], list[float]] = defaultdict(list)
     by_band: dict[tuple[str, int, int], list[tuple[float, float, float, Key]]]
@@ -238,7 +238,7 @@ def census(
     recorded_entries: dict[EdgeKey, list[tuple[Key, tuple[int, int]]]] = {}
     for key, entries in membership.members.items():
         for entry in entries:
-            if entry.edge not in edges:
+            if entry.edge not in edge_set:
                 continue
             legs = membership.legs[entry.edge]
             ordinal = sum(1 for leg in legs[: entry.leg] if leg.key is not None)
@@ -271,15 +271,22 @@ def _rel(path: Path) -> str:
 
 
 @cache
-def _ratchet() -> dict[str, dict[str, frozenset[str]]]:
-    """Per map and check, the rows the census may count: ``<map> <check>
-    <row>  # <reason>`` lines."""
-    out: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+def _ratchet_lines() -> tuple[tuple[str, str, str, str], ...]:
+    """The ratchet's ``<map> <check> <row>  # <reason>`` lines."""
+    out = []
     for line in RATCHET.read_text().splitlines():
-        body = line.split("#", 1)[0].strip()
-        if not body:
-            continue
-        rel, check, row = re.split(r"\s+", body, maxsplit=2)
+        body, _, reason = line.partition("#")
+        if body.strip():
+            rel, check, row = re.split(r"\s+", body.strip(), maxsplit=2)
+            out.append((rel, check, row, reason))
+    return tuple(out)
+
+
+@cache
+def _ratchet() -> dict[str, dict[str, frozenset[str]]]:
+    """Per map and check, the rows the census may count."""
+    out: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for rel, check, row, _reason in _ratchet_lines():
         out[rel][check].add(row)
     return {
         rel: {check: frozenset(rows) for check, rows in checks.items()}
@@ -287,12 +294,21 @@ def _ratchet() -> dict[str, dict[str, frozenset[str]]]:
     }
 
 
-def _map_census(path: Path) -> Census | None:
+def _map_census(path: Path, *patches: Patch) -> Census | None:
+    """The census of the map's corridor membership against its render; under
+    *patches*, of the membership its last corridor stage builds with them."""
     observed = corpus_observed_render(path)
     found = CORRIDOR_REDECISIONS[path]
-    if observed is None or found.plan is None or found.membership is None:
+    if observed is None or found.plan is None or found.stage is None:
         return None
-    return census(found.membership, list(found.plan.paths), observed)
+    membership = found.membership
+    if patches:
+        with pytest.MonkeyPatch.context() as mp:
+            for patch in patches:
+                patch(mp)
+            membership = membership_module.corridor_membership(*found.stage)
+    assert membership is not None
+    return census(membership, list(found.plan.paths), observed)
 
 
 @corpus_check(
@@ -322,13 +338,20 @@ def test_the_record_names_every_drawn_corridor(path: Path) -> None:
 
 @corpus_check(CURATED)
 def test_building_the_record_writes_nothing(path: Path) -> None:
-    """Each corridor stage's membership leaves the graph and the decided
-    paths as it found them."""
+    """Building the membership leaves the graph and the decided paths as it
+    found them."""
     corpus_observed_render(path)
-    wrote = CORRIDOR_REDECISIONS[path].membership_wrote
-    if not wrote:
+    stage = CORRIDOR_REDECISIONS[path].stage
+    if stage is None:
         pytest.skip("no corridor stage ran")
-    assert not any(wrote)
+    ctx, paths = stage
+
+    def state() -> str:
+        return repr((sorted(vars(ctx.graph).items()), paths))
+
+    before = state()
+    corridor_membership(ctx, paths)
+    assert state() == before
 
 
 @corpus_check(CURATED)
@@ -357,59 +380,24 @@ def test_every_ratchet_row_cites_a_known_abort() -> None:
     the census cannot match, citing its entry."""
     from test_validate_flag_idempotent import VALIDATE_ABORTS
 
-    for line in RATCHET.read_text().splitlines():
-        body, _, reason = line.partition("#")
-        if not body.strip():
-            continue
-        rel = body.split()[0]
+    for rel, check, row, reason in _ratchet_lines():
         stem = Path(rel).relative_to("tests/fixtures").with_suffix("")
-        assert str(stem) in VALIDATE_ABORTS, line
-        assert f"VALIDATE_ABORTS[{str(stem)!r}]" in reason, line
+        assert str(stem) in VALIDATE_ABORTS, (rel, check, row)
+        assert f"VALIDATE_ABORTS[{str(stem)!r}]" in reason, (rel, check, row)
 
 
-# ---- witnesses and mutants: one layout each, under the patches given
+# ---- witnesses and mutants
 
 
-Patch = Callable[[pytest.MonkeyPatch], None]
-
-
-@contextmanager
-def _recording(found: dict[str, Any]) -> Iterator[None]:
-    real = inter_section_handlers.corridor_paths
-
-    def decide(ctx: Any) -> Any:
-        paths = real(ctx)
-        found["paths"] = paths
-        found["membership"] = corridor_membership(ctx, paths)
-        return paths
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(inter_section_handlers, "corridor_paths", decide)
-        yield
-
-
-def _census_under(path: Path, *patches: Patch) -> Census:
-    found: dict[str, Any] = {}
-    with pytest.MonkeyPatch.context() as mp, _recording(found):
-        for patch in patches:
-            patch(mp)
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        observed = build_observed_render_plan(graph, resolve_theme(graph))
-    return census(found["membership"], list(found["paths"]), observed)
-
-
-@cache
-def _witness(path: Path) -> tuple[CorridorMembership, Census]:
-    found: dict[str, Any] = {}
-    with _recording(found):
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-        observed = build_observed_render_plan(graph, resolve_theme(graph))
-    membership = found["membership"]
-    return membership, census(membership, list(found["paths"]), observed)
+def _clean(path: Path) -> bool:
+    result = _map_census(path)
+    return result is not None and result.failing() == {}
 
 
 def _legs(path: Path, edge: str) -> list[tuple[Key, tuple[int, int]]]:
-    membership, _ = _witness(path)
+    corpus_observed_render(path)
+    membership = CORRIDOR_REDECISIONS[path].membership
+    assert membership is not None
     return _recorded(membership.legs[tuple(edge.split("|"))])  # type: ignore[index]
 
 
@@ -467,11 +455,11 @@ def test_a_witness_records_its_drawn_gaps_and_bands(
     """Per flow direction, one connection's gap and band legs are stated,
     and its whole map's census is clean."""
     assert _legs(path, edge) == legs
-    assert _witness(path)[1].failing() == {}
+    assert _clean(path)
 
 
 def test_the_published_riboseq_map_is_recorded_as_drawn() -> None:
-    assert _witness(EXAMPLES / "riboseq_metro.mmd")[1].failing() == {}
+    assert _clean(EXAMPLES / "riboseq_metro.mmd")
 
 
 # ---- mutants of the record: each makes a clean witness's census fail
@@ -532,11 +520,7 @@ def _box_extent_grid(graph: Any) -> Any:
         sid: (span(s, "x", cols), span(s, "y", rows), s.draws_box)
         for sid, s in sections.items()
     }
-    packs = {
-        cell: membership_module.packed_section_visual_order(graph.sections, members)
-        for cell, members in graph.cell_packs.items()
-    }
-    return membership_module.Grid(cells, packs)
+    return membership_module.Grid(cells, membership_module.packs_of(graph))
 
 
 def _unplaced_grid(graph: Any) -> Any:
@@ -625,5 +609,6 @@ MUTANTS = [
 
 @pytest.mark.parametrize(("path", "patch"), MUTANTS)
 def test_a_mutant_record_fails_the_census(path: Path, patch: Patch) -> None:
-    assert _witness(path)[1].failing() == {}
-    assert _census_under(path, patch).failing() != {}
+    assert _clean(path)
+    mutant = _map_census(path, patch)
+    assert mutant is not None and mutant.failing() != {}
