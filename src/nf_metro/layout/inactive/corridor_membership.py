@@ -759,7 +759,7 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
             "y#S x>S y>S x<S y<T x<T y#T"
         ),
         (_F.LEFT_ENTRY_WRAP, _C.LEFT_EXIT_DROP, None, _L, _L): _left_exit_drop,
-        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF, _ANY, _R, _L): (
+        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF, None, _R, _L): (
             "y#S x>S y>S x<T y#T"
         ),
     }
@@ -769,12 +769,19 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
 def _template(e: EdgeInput) -> _P | None:
     """*e*'s run pattern: the most specific entry for its family, keyed by
     shape and level (:data:`_ANY` for any) and port sides (``None`` for any)."""
-    shape, level = e.path.shape, e.path.level
-    for sides in ((e.src.side, e.tgt.side), (e.src.side, None), (None, None)):
-        for choice in ((shape, level), (shape, _ANY), (_ANY, level), (_ANY, _ANY)):
-            found = _TEMPLATES.get((e.path.family, *choice, *sides))
-            if found is not None:
-                return found
+    family = e.path.family
+    shapes: tuple[CorridorShape | _Any | None, ...] = (e.path.shape, _ANY)
+    levels: tuple[CorridorLevel | _Any | None, ...] = (e.path.level, _ANY)
+    for src_side, tgt_side in (
+        (e.src.side, e.tgt.side),
+        (e.src.side, None),
+        (None, None),
+    ):
+        for shape in shapes:
+            for level in levels:
+                found = _TEMPLATES.get((family, shape, level, src_side, tgt_side))
+                if found is not None:
+                    return found
     return None
 
 

@@ -118,7 +118,7 @@ _DECIDER_ONLY: dict[str, frozenset[str]] = {
     "bottom_exit_junction_route": frozenset({"<module>"}),
     "_bypass_runs_on_own_track": frozenset({"_bypass_level"}),
     "_bypass_level": frozenset(
-        {"<module>", "_u_level", "_merge_trunk_level", "_packed_cell_handoff_level"}
+        {"<module>", "_u_level", "_merge_trunk_level", "_packed_cell_same_row_shape"}
     ),
     "_merge_branch_level": frozenset({"<module>"}),
     "_perp_entry_source_beyond_channel": frozenset({"_perp_entry_level"}),

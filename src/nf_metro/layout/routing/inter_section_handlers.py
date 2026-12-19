@@ -896,7 +896,12 @@ def _packed_cell_same_row_shape(f: _InterFacts) -> CorridorShape:
     """The first corridor that reaches a packed same-row LEFT entry: the
     hand-over on a packed sibling's descent, the row-top corridor, else the
     LEFT-entry family's."""
-    plan = _packed_cell_handoff_plan(f, _packed_cell_handoff_level(f))
+    carrier = _packed_cell_handoff_carrier(f)
+    plan = (
+        None
+        if carrier is None
+        else _packed_cell_handoff_plan(f, carrier, _bypass_level(carrier[0]))
+    )
     if plan is not None and _packed_cell_handoff_is_clear(f, plan):
         return CorridorShape.HANDOFF
     if _left_entry_over_top_is_clear(f):
@@ -1721,9 +1726,7 @@ def packed_cell_handoff_carrier(f: _InterFacts) -> tuple[Edge, _BypassGeometry] 
         is not CorridorShape.HANDOFF
     ):
         return None
-    plan = require_decided(
-        _packed_cell_handoff_plan(f, decided_level(f.graph, f.edge)), f.edge
-    )
+    plan = _decided_packed_cell_handoff(f)
     return plan.carrier, plan.descent
 
 
@@ -1745,20 +1748,19 @@ def _packed_cell_handoff_carrier(f: _InterFacts) -> tuple[_InterFacts, Section] 
     return sibling_facts, sibling_section
 
 
-def _packed_cell_handoff_level(f: _InterFacts) -> CorridorLevel | None:
-    """The level a hand-over leaves its source on: its carrier's U's."""
-    carrier = _packed_cell_handoff_carrier(f)
-    return None if carrier is None else _bypass_level(carrier[0])
+def _decided_packed_cell_handoff(f: _InterFacts) -> _PackedCellHandoff:
+    """The hand-over *f*'s path decided, on its carrier's decided level."""
+    carrier = require_decided(_packed_cell_handoff_carrier(f), f.edge)
+    level = decided_level(f.graph, carrier[0].edge)
+    return require_decided(_packed_cell_handoff_plan(f, carrier, level), f.edge)
 
 
 def _packed_cell_handoff_plan(
-    f: _InterFacts, level: CorridorLevel | None
+    f: _InterFacts, carrier: tuple[_InterFacts, Section], level: CorridorLevel | None
 ) -> _PackedCellHandoff | None:
-    """The carrier this hand-over shares leaving its source on *level*, with
-    the centreline it then draws.  ``None`` where no sibling carries it."""
-    carrier = _packed_cell_handoff_carrier(f)
-    if carrier is None:
-        return None
+    """The hand-over of *f* onto *carrier*'s U leaving its source on *level*,
+    with the centreline it then draws.  ``None`` where that U draws no
+    descent to share."""
     sibling_facts, sibling_section = carrier
     sibling_edge = sibling_facts.edge
     sibling_descent = _bypass_geometry_at(sibling_facts, None, level)
@@ -1803,9 +1805,7 @@ def _packed_cell_handoff_is_clear(f: _InterFacts, plan: _PackedCellHandoff) -> b
 
 def _route_packed_cell_same_line_handoff(f: _InterFacts) -> RoutedPath | None:
     """Share the nearer packed sibling's corridor, then pass below its box."""
-    plan = require_decided(
-        _packed_cell_handoff_plan(f, decided_level(f.graph, f.edge)), f.edge
-    )
+    plan = _decided_packed_cell_handoff(f)
     centerline = plan.centreline
     ctx = f.ctx
     route = route_along(
@@ -2772,11 +2772,6 @@ _LEVEL_CHOOSERS: Mapping[RouteFamilyId, _LevelChooser] = MappingProxyType(
         RouteFamilyId.BYPASS_FAMILY: _u_level,
         RouteFamilyId.BYPASS_CELLMATE_GAP_DROP: lambda f, path: (
             _bypass_level(f) if path.shape is CorridorShape.U_BYPASS else None
-        ),
-        RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW: lambda f, path: (
-            _packed_cell_handoff_level(f)
-            if path.shape is CorridorShape.HANDOFF
-            else None
         ),
         RouteFamilyId.RIGHT_ENTRY_PLOUGH_BYPASS: _u_level,
         RouteFamilyId.MERGE_TRUNK: _merge_trunk_level,
