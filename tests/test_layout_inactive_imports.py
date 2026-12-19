@@ -39,9 +39,11 @@ def _imported_names(path: Path) -> set[str]:
 
 
 def test_inactive_modules_exist() -> None:
-    assert {f"{INACTIVE}.candidate_executor", f"{INACTIVE}.corridor_membership"} <= set(
-        _inactive_module_names()
-    )
+    assert {
+        f"{INACTIVE}.candidate_executor",
+        f"{INACTIVE}.corridor_membership",
+        f"{INACTIVE}.corridor_order",
+    } <= set(_inactive_module_names())
 
 
 @pytest.mark.parametrize("name", _inactive_module_names())

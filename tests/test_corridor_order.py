@@ -11,6 +11,7 @@ the corridor stage's stated inputs, states the same rows.
 
 from __future__ import annotations
 
+import ast
 import re
 from collections import defaultdict
 from functools import cache
@@ -20,7 +21,11 @@ import corridor_order_reference as reference
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
-from nf_metro.layout.inactive.corridor_order import screen_ranks, travel_right
+from nf_metro.layout.inactive.corridor_order import (
+    CorridorOrders,
+    screen_ranks,
+    travel_right,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
@@ -104,21 +109,23 @@ def reference_rows(path: Path) -> frozenset[str] | None:
     return _rows(entries, result.pairs, result.drawn_crossings, result.rule_crossings)
 
 
-def record_rows(path: Path) -> frozenset[str] | None:
-    """The census rows the corridor order record states for the map at
-    *path*: its relation of each drawn co-occurrence, against the drawn one,
-    and its own crossings."""
+def record_rows(
+    path: Path, orders: CorridorOrders | None = None
+) -> frozenset[str] | None:
+    """The census rows the corridor order record (or *orders* in its place)
+    states for the map at *path*: its relation of each drawn co-occurrence,
+    against the drawn one, and its own crossings."""
     census = _census(path)
     if census is None:
         return None
     entries, result = census
     found = CORRIDOR_REDECISIONS[path]
-    assert found.membership is not None and found.orders is not None
+    orders = orders or found.orders
+    assert found.membership is not None and orders is not None
     ordinal: dict[tuple[reference.EdgeKey, int], int] = {}
     for edge, legs in found.membership.legs.items():
         keyed = [i for i, leg in enumerate(legs) if leg.key is not None]
         ordinal.update({(edge, leg): n for n, leg in enumerate(keyed)})
-    orders = found.orders
     place = {
         (entry.edge, ordinal[(entry.edge, entry.leg)]): (key, n)
         for key, items in orders.orders.items()
@@ -160,3 +167,27 @@ def test_the_record_states_the_ratchet(path: Path) -> None:
     if rows is None:
         pytest.skip("no corridor plan rendered")
     assert sorted(rows) == sorted(_ratchet().get(_rel(path), frozenset()))
+
+
+def test_the_record_reads_no_drawn_geometry() -> None:
+    """The record reads stated inputs only: no box extent, gap leg, route or
+    polyline is named in it."""
+    source = ROOT / "src" / "nf_metro" / "layout" / "inactive" / "corridor_order.py"
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source.read_text())):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, ast.alias):
+            names.add(node.name)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+    banned = {
+        name
+        for name in names
+        if name.startswith(("bbox_", "route"))
+        or "polyline" in name.lower()
+        or name in {"gap_legs", "GapLeg", "routes", "points", "waypoints"}
+    }
+    assert not banned

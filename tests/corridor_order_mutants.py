@@ -1,0 +1,152 @@
+"""Mutants of the corridor order record, one per rule element.
+
+Each is a context that changes one element of
+:mod:`nf_metro.layout.inactive.corridor_order`: a vote kind's sign, a tier,
+the chain links, the block side, the items, the position model or the
+merge's weights.  ``test_corridor_order_witnesses`` shows each one makes a
+clean witness map's record state other rows than the census.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from typing import Any
+
+import pytest
+
+import nf_metro.layout.inactive.corridor_order as order_module
+from nf_metro.layout.inactive.corridor_order import _Rule
+
+Mutant = Callable[[], AbstractContextManager[None]]
+
+
+def _patched(target: Any, name: str, value: Any) -> Mutant:
+    @contextmanager
+    def patch() -> Iterator[None]:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(target, name, value)
+            yield
+
+    return patch
+
+
+def flipped_votes(kind: str) -> Mutant:
+    """Every vote of *kind* cast for the other relation."""
+    real = _Rule.votes
+
+    def votes(self: _Rule, cos: Any, linked: Any) -> dict[Any, Any]:
+        return {
+            k: (v[0], -v[1], *v[2:]) if v[5] == kind else v
+            for k, v in real(self, cos, linked).items()
+        }
+
+    return _patched(_Rule, "votes", votes)
+
+
+def without_tier(index: int) -> Mutant:
+    """The tier ladder without tier *index* (0 for T1)."""
+    tiers = tuple(t for i, t in enumerate(order_module.TIERS) if i != index)
+    return _patched(order_module, "TIERS", tiers)
+
+
+def _reversed_priority() -> Mutant:
+    """T4 by reversed declaration order."""
+    real = order_module.decide_orders
+
+    def decide(entries: Any, priority: Any, rank_of: Any, turn: Any) -> Any:
+        flipped = {lid: -place for lid, place in priority.items()}
+        return real(entries, flipped, rank_of, turn)
+
+    return _patched(order_module, "decide_orders", decide)
+
+
+def _unlinked() -> Mutant:
+    """Chains that never carry a relation into the next corridor."""
+    real = _Rule.chains
+
+    def chains(self: _Rule, cos: Any, item: Any) -> Any:
+        index, self.index = self.index, {}
+        try:
+            return real(self, cos, item)
+        finally:
+            self.index = index
+
+    return _patched(_Rule, "chains", chains)
+
+
+def _other_block_low() -> Mutant:
+    """Each two-way strip's other travel block on its low side."""
+    real = _Rule._low_block
+
+    def low_block(self: _Rule, pair: Sequence[Any], orders: Any, rels: Any) -> Any:
+        low = real(self, pair, orders, rels)
+        return next(key for key in pair if key != low)
+
+    return _patched(_Rule, "_low_block", low_block)
+
+
+def _visit_items(merge: bool) -> Mutant:
+    """Every entry its own item (*merge* false), or all of a line's entries
+    in one key one item (*merge* true)."""
+    real = _Rule.items
+
+    def items(self: _Rule) -> list[Any]:
+        found = real(self)
+        if merge:
+            return [(key, line, 0) for key, line, _visit in found]
+        return [(key, line, i) for i, (key, line, _visit) in enumerate(found)]
+
+    return _patched(_Rule, "items", items)
+
+
+def _level_when_undecidable() -> Mutant:
+    real = order_module.compare
+
+    def compare(p: Any, q: Any) -> int | None:
+        found = real(p, q)
+        return 0 if found is None else found
+
+    return _patched(order_module, "compare", compare)
+
+
+def _coordinates_reversed() -> Mutant:
+    real = order_module.compare
+
+    def compare(p: Any, q: Any) -> int | None:
+        found = real(p, q)
+        if found and p[0] == q[0] and p[1] is not None and q[1] is not None:
+            return -found
+        return found
+
+    return _patched(order_module, "compare", compare)
+
+
+def _unweighted() -> Mutant:
+    real = order_module.merge_relations
+
+    def merge(items: Any, succ: Any, key: Any, **kwargs: Any) -> Any:
+        kwargs.pop("weight", None)
+        return real(items, succ, key, **kwargs)
+
+    return _patched(order_module, "merge_relations", merge)
+
+
+MUTANTS: dict[str, Mutant] = {
+    "V1": flipped_votes("V1"),
+    "V1s": flipped_votes("V1s"),
+    "V3": flipped_votes("V3"),
+    "V3c": flipped_votes("V3c"),
+    "V3m": flipped_votes("V3m"),
+    "T1": without_tier(0),
+    "T2": without_tier(1),
+    "T3": without_tier(2),
+    "T4": _reversed_priority(),
+    "chain-carry": _unlinked(),
+    "block-side": _other_block_low(),
+    "items-overlap": _visit_items(merge=False),
+    "items-disjoint": _visit_items(merge=True),
+    "position-undecidable": _level_when_undecidable(),
+    "position-coordinate": _coordinates_reversed(),
+    "cycle-weight": _unweighted(),
+}

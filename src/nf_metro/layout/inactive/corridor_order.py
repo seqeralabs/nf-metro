@@ -206,15 +206,6 @@ def compare(p: Pos, q: Pos) -> int | None:
     return None
 
 
-def node_coordinate(graph: MetroGraph, node: str, axis: str) -> float | None:
-    """*node*'s placed coordinate along a run of *axis*: the one read of a
-    node's placement."""
-    station = graph.stations.get(node)
-    if station is None:
-        return None
-    return station.y if axis == "x" else station.x
-
-
 def _rank(pos: Position, band: int, coord: float | None) -> Pos:
     if pos[0] == "split":
         _, first, rest, lo, hi = pos
@@ -286,7 +277,10 @@ def fold_jogs(runs: Sequence[RunLegs]) -> list[RunLegs]:
 
 
 def _run_entries(
-    graph: MetroGraph, e: EdgeInput, runs: Sequence[RunLegs], join: int
+    coordinates: Mapping[str, tuple[float, float]],
+    e: EdgeInput,
+    runs: Sequence[RunLegs],
+    join: int,
 ) -> Iterator[Entry]:
     edge = e.edge
     legs, index = flat_legs(runs)
@@ -315,7 +309,8 @@ def _run_entries(
                 else:
                     side = 0 if run.axis == tgt_axis else -reach
                 pos = run.end
-            coord = None if node is None else node_coordinate(graph, node, run.axis)
+            xy = None if node is None else coordinates.get(node)
+            coord = None if xy is None else xy[1 if run.axis == "x" else 0]
             return End(_rank(pos, band, coord), side, node)
 
         run_start = end(True, run.legs[0].span[0])
@@ -350,24 +345,70 @@ def _run_entries(
             ordinal += 1
 
 
-def corridor_entries(
+@dataclass(frozen=True)
+class OrderInputs:
+    """Everything the record reads, taken at the corridor stage."""
+
+    runs: tuple[tuple[EdgeInput, tuple[RunLegs, ...]], ...]
+    """Each connection with a run template, and its runs."""
+    coordinates: Mapping[str, tuple[float, float]]
+    """The placed x, y of each route end node."""
+    node_orders: Mapping[str, Mapping[str, int]]
+    """Per route end node at (or hanging off) a planned port, each line's
+    place there travel-left to travel-right."""
+    priority: Mapping[str, int]
+    """Each line's declaration order."""
+    source_rank: Mapping[EdgeKey, int]
+    """Each connection's source section's column in the section DAG."""
+
+
+def order_inputs(
     ctx: _RoutingCtx, paths: Mapping[EdgeKey, CorridorPath]
-) -> list[Entry]:
-    """Every corridor leg of the decided *paths*, with its ends."""
-    grid = grid_of(ctx.graph)
-    inputs = [
-        (e, fold_jogs(stated))
+) -> OrderInputs:
+    """The record's inputs for the decided *paths*, read in the corridor
+    stage's routing context *ctx*: the one read of node placement."""
+    graph = ctx.graph
+    grid = grid_of(graph)
+    runs = tuple(
+        (e, stated)
         for e in edge_inputs(ctx, paths, grid)
         if (stated := edge_runs(grid, e)) is not None
-    ]
+    )
+    nodes = {node for e, _ in runs for node in e.edge[:2]}
+    plan = lane_plan_of(graph)
+    ranks = section_ranks(graph)
+    orders = {node: order for node in nodes if (order := node_order(plan, node))}
+    return OrderInputs(
+        runs,
+        MappingProxyType(
+            {
+                node: (graph.stations[node].x, graph.stations[node].y)
+                for node in nodes
+                if node in graph.stations
+            }
+        ),
+        MappingProxyType(orders),
+        MappingProxyType({lid: i for i, lid in enumerate(graph.lines)}),
+        MappingProxyType(
+            {
+                e.edge: ranks.get(source_section(graph, e.edge[0]) or "", len(ranks))
+                for e, _ in runs
+            }
+        ),
+    )
+
+
+def corridor_entries(inputs: OrderInputs) -> list[Entry]:
+    """Every corridor leg of *inputs*' runs, with its ends."""
+    folded = [(e, fold_jogs(runs)) for e, runs in inputs.runs]
     into: dict[tuple[str, str], list[list[RunLegs]]] = defaultdict(list)
-    for e, runs in inputs:
+    for e, runs in folded:
         into[(e.edge[1], e.edge[2])].append(runs)
     out: list[Entry] = []
-    for e, runs in inputs:
+    for e, runs in folded:
         siblings = [r for r in into[(e.edge[1], e.edge[2])] if r is not runs]
         join = join_side(runs[-1], siblings) if runs and runs[-1].stop else 0
-        out.extend(_run_entries(ctx.graph, e, runs, join))
+        out.extend(_run_entries(inputs.coordinates, e, runs, join))
     return out
 
 
@@ -414,11 +455,35 @@ def node_order(plan: LanePlan, node: str) -> dict[str, int] | None:
 Item: TypeAlias = tuple[CorridorKey, str, int]
 """A key and one line's visit of it."""
 
-Vote: TypeAlias = tuple[int, int, bool, int, LegEnd]
+Vote: TypeAlias = tuple[int, int, bool, int, LegEnd, str]
 """Co-occurrence, relation (+1: its first entry on its travel-right of the
-second), at a join end, the casting line's source rank, the end."""
+second), at a join end, the casting line's source rank, the end, and the
+vote's kind (``V1``, ``V1s``, ``V3``, ``V3c``, ``V3m``)."""
 
 TurnTogether = Callable[[Entry, End, Entry, End], int]
+
+
+def _all_votes(votes: Sequence[Vote]) -> int:
+    return sum(v[1] for v in votes)
+
+
+def _join_votes(votes: Sequence[Vote]) -> int:
+    return sum(v[1] for v in votes if v[2])
+
+
+def _first_section_votes(votes: Sequence[Vote]) -> int:
+    first = min((v[3] for v in votes), default=0)
+    return sum(v[1] for v in votes if v[3] == first)
+
+
+TIERS: tuple[Callable[[Sequence[Vote]], int], ...] = (
+    _all_votes,
+    _join_votes,
+    _first_section_votes,
+)
+"""T1 to T3: the first that is not zero decides a chain's relation by its
+sign.  A chain all three leave at zero is T4: the merge orders its items by
+line declaration order."""
 
 
 @dataclass
@@ -559,7 +624,14 @@ class _Rule:
                     vk = (a.line, ea.pos, a.strip, at_start, b.line, ea.side == 0)
                     votes.setdefault(
                         vk,
-                        (k, rel, at_start, self.rank_of(a.edge), a.end_ref(at_start)),
+                        (
+                            k,
+                            rel,
+                            at_start,
+                            self.rank_of(a.edge),
+                            a.end_ref(at_start),
+                            "V1s" if ea.side == 0 else "V1",
+                        ),
                     )
         return votes
 
@@ -602,6 +674,7 @@ class _Rule:
                     at_start,
                     self.rank_of(xe.edge),
                     xe.end_ref(at_start),
+                    "V3" if inside else "V3c" if within else "V3m",
                 ),
             )
 
@@ -619,17 +692,9 @@ class _Rule:
             vs = by_chain.get(chain, [])
             total = sum(v[1] for v in vs)
             margin[chain] = abs(total) if total else 0.5
-            first_rank = min((v[3] for v in vs), default=0)
-            for tier in (
-                total,
-                sum(v[1] for v in vs if v[2]),
-                sum(v[1] for v in vs if v[3] == first_rank),
-            ):
-                if tier:
-                    decision[chain] = 1 if tier > 0 else -1
-                    break
-            else:
-                decision[chain] = 0
+            decision[chain] = next(
+                (1 if t > 0 else -1 for tier in TIERS if (t := tier(vs))), 0
+            )
         return decision, margin
 
     def item_key(self, it: Item) -> tuple[Any, ...]:
@@ -725,7 +790,7 @@ def _crossings(
         a, b = entries[cos[k][0]], entries[cos[k][1]]
         return CorridorCrossing(a.key, (a.line, b.line), corner)
 
-    for k, rel, _join, _rank, corner in votes.values():
+    for k, rel, _join, _rank, corner, _kind in votes.values():
         if relation(k) and relation(k) != rel:
             out.append(crossing(k, corner))
     seen: set[tuple[int, int]] = set()
@@ -845,29 +910,36 @@ def decide_orders(
     )
 
 
-def corridor_orders(
-    ctx: _RoutingCtx, paths: Mapping[EdgeKey, CorridorPath]
-) -> CorridorOrders:
-    """The corridor orders of the decided *paths*, in the corridor stage's
-    routing context *ctx*."""
-    graph = ctx.graph
-    plan = lane_plan_of(graph)
-    ranks = section_ranks(graph)
-
-    def rank_of(edge: EdgeKey) -> int:
-        return ranks.get(source_section(graph, edge[0]) or "", len(ranks))
+def turn_together_of(
+    node_orders: Mapping[str, Mapping[str, int]],
+) -> TurnTogether:
+    """The relation of two lines turning together at one node: their order
+    there."""
 
     def turn_together(a: Entry, ea: End, b: Entry, eb: End) -> int:
         assert ea.node is not None
-        order = node_order(plan, ea.node)
+        order = node_orders.get(ea.node)
         if order is None or a.line not in order or b.line not in order:
             return 0
         d = order[a.line] - order[b.line]
         return (d > 0) - (d < 0)
 
+    return turn_together
+
+
+def orders_of(inputs: OrderInputs) -> CorridorOrders:
+    """The corridor orders *inputs* state."""
     return decide_orders(
-        corridor_entries(ctx, paths),
-        {lid: i for i, lid in enumerate(graph.lines)},
-        rank_of,
-        turn_together,
+        corridor_entries(inputs),
+        inputs.priority,
+        inputs.source_rank.__getitem__,
+        turn_together_of(inputs.node_orders),
     )
+
+
+def corridor_orders(
+    ctx: _RoutingCtx, paths: Mapping[EdgeKey, CorridorPath]
+) -> CorridorOrders:
+    """The corridor orders of the decided *paths*, in the corridor stage's
+    routing context *ctx*."""
+    return orders_of(order_inputs(ctx, paths))

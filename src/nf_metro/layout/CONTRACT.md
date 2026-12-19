@@ -1895,6 +1895,14 @@ through the record's draw accessors (`planned_offsets` in
 - **Related tests**: `tests/test_corridor_plan.py`, and
   `_the_corridor_stage_leaves_the_record_unchanged` in
   `tests/test_lane_plan.py`.
+- **Inactive records**: `layout/inactive/corridor_membership.py` states each
+  decided path's corridor keys and legs, and `layout/inactive/corridor_order.py`
+  each key's order (`corridor_orders`), each two-way strip's low side
+  (`gap_sides`, held as `low_travel`) and the crossings they force
+  (`corridor_crossings`), from the stage's stated inputs only: no box extent,
+  gap leg, route or polyline.  Nothing reads them; the stage writes them as
+  its record when #2094 7go-2a activates them (first reader: gap seats).
+  Tests build them in the corridor-stage hook of `tests/corpus_sweep.py`.
 
 ## Post-layout routing boundary: exit-turn planning
 
