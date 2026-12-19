@@ -73,21 +73,30 @@ def _probe_label_placements(graph: MetroGraph, *, icon_aware: bool = False) -> _
     labels overlap their neighbours in a way the search should react to.
 
     Routes are taken as the render's first pass takes them: a convergence pair
-    short of clearance records its requirement instead of raising.
+    short of clearance records its requirement instead of raising. A routing
+    abort on a fold-compressed grid raises the render's
+    :class:`FoldThresholdError`, as the render itself would.
     """
     from nf_metro.layout.labels import place_labels
     from nf_metro.layout.routing import (
         compute_station_offsets,
         observe_route_edges_centred,
     )
+    from nf_metro.render.svg import _FOLD_REFRAMED_ABORTS, _fold_threshold_error
 
     with _restoring_layout_geometry(graph):
         offsets = compute_station_offsets(graph)
-        routes = observe_route_edges_centred(
-            graph,
-            station_offsets=offsets,
-            allow_convergence_clearance_requirements=True,
-        ).routes
+        try:
+            routes = observe_route_edges_centred(
+                graph,
+                station_offsets=offsets,
+                allow_convergence_clearance_requirements=True,
+            ).routes
+        except _FOLD_REFRAMED_ABORTS as exc:
+            reframed = _fold_threshold_error(graph)
+            if reframed is not None:
+                raise reframed from exc
+            raise
         placements = place_labels(
             graph,
             station_offsets=offsets,

@@ -978,15 +978,7 @@ def _build_render_plan_result(
                 bare=bare,
                 inactive_line_ids=inactive_line_ids,
             )
-        except (
-            ConvergenceInvariantError,
-            CorridorCohortCompilationError,
-            CurveInvariantError,
-            ExitTurnInvariantError,
-            FanRouteInvariantError,
-            LayoutInvariantError,
-            SectionHeaderClashError,
-        ) as exc:
+        except _FOLD_REFRAMED_ABORTS as exc:
             reframed = _fold_threshold_error(graph)
             if reframed is not None:
                 raise reframed from exc
@@ -1057,6 +1049,17 @@ def build_observed_render_plan(
         metrics_face=metrics_face,
     )
     return ObservedRenderPlan(plan, route_plan)
+
+
+_FOLD_REFRAMED_ABORTS = (
+    ConvergenceInvariantError,
+    CorridorCohortCompilationError,
+    CurveInvariantError,
+    ExitTurnInvariantError,
+    FanRouteInvariantError,
+    LayoutInvariantError,
+    SectionHeaderClashError,
+)
 
 
 def _fold_threshold_error(graph: MetroGraph) -> FoldThresholdError | None:
