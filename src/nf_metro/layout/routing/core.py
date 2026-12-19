@@ -45,9 +45,7 @@ from nf_metro.layout.routing.landing_deal import planned_landing_orders
 from nf_metro.layout.routing.normalize import (
     _align_merge_fed_confluence_to_band,
     _bundle_divergent_distinct_traverses,
-    _clear_merge_trunk_opposite_arm,
     _coincide_fanout_opening_descents,
-    _coincide_merge_fanout_pivots,
     _coincide_same_line_fanout_traverses,
     _coincide_same_line_tracks,
     _hold_runs_in_corridor_clearance,
@@ -55,7 +53,6 @@ from nf_metro.layout.routing.normalize import (
     _materialize_trunk_slots,
     _nest_bypass_above_over_top_wrap,
     _reconcile_port_peeloff_risers,
-    _separate_declared_opposing_gap_bundles,
     _separate_fused_cotravelling_runs,
     _separate_opposing_inter_row_trunks,
     _settle_same_destination_approach_bundles,
@@ -619,16 +616,6 @@ def _route_edges_in_context(  # noqa: C901
     )
     _reconcile_port_peeloff_risers(routes, ctx, landing_orders)
     assert_exit_turn_snapshot(routes, planned_segments, "port-peeloff reconciliation")
-    # Peel-off reconciliation can transpose riser order, so symmetric
-    # divergences must be joined against those final columns.
-    _separate_declared_opposing_gap_bundles(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "opposing-gap separation")
-    # A merge fan-out's branches leave one fork and turn off its lead-out
-    # through a first corner each; fuse those corners onto one shared pivot
-    # column so the fork opens as one stroke, before the same-line coincidence
-    # pass reads the settled channels.
-    _coincide_merge_fanout_pivots(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "merge-fanout pivoting")
     # Coincidence runs after the trunk/gap channels are finalised: it snaps
     # same-line tracks onto a reference read from that final geometry (the
     # port-side track, the source-side track, the merge trunk's descent, and
@@ -660,13 +647,6 @@ def _route_edges_in_context(  # noqa: C901
     assert_exit_turn_snapshot(routes, planned_segments, "bypass nesting")
     _clear_bypass_v_label_strikes(routes, ctx)
     assert_exit_turn_snapshot(routes, planned_segments, "bypass label clearance")
-    # A merge fan-out's down-trunk and an opposite up-arm to a second merge can
-    # settle onto one column over a shared Y span, folding the line back over
-    # itself.  Slide the down-trunk's descent column a curve radius past the
-    # up-arm through the concentric channel machinery so the two clear.  Reads
-    # the settled columns, so it runs after the channel-settling passes.
-    _clear_merge_trunk_opposite_arm(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "merge-arm clearance")
     # A reserved corridor band says how much room a corridor is left, not which
     # lane in it the corridor takes, so runs held in one band settle without
     # seeing each other and two distinct lines can close to less than the
