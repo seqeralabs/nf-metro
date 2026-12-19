@@ -3,6 +3,7 @@
 Public API:
 - route_edges: Main edge routing coordinator (placement-pure)
 - route_edges_centred: the drawn routes (route_edges; markers are centred at placement)
+- try_route_edges: route_edges for a probe that tolerates a routing failure
 - observe_route_edges: route_edges + its context-local semantic observation
 - observe_route_edges_centred: route_edges_centred + that same observation
 - RoutedPath: Routed path dataclass
@@ -23,6 +24,7 @@ from nf_metro.layout.routing.core import (
     observe_route_edges_centred,
     route_edges,
     route_edges_centred,
+    try_route_edges,
 )
 from nf_metro.layout.routing.offsets import compute_station_offsets
 
@@ -34,6 +36,7 @@ __all__ = [
     "compute_station_offsets",
     "route_edges",
     "route_edges_centred",
+    "try_route_edges",
     "observe_route_edges",
     "observe_route_edges_centred",
 ]

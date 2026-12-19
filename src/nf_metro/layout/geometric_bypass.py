@@ -105,14 +105,13 @@ def _evaluate(graph: MetroGraph, *, with_quality: bool = True) -> _LayoutEval:
     them.
     """
     from nf_metro.layout.phases.guards import iter_opposing_line_overlaps
-    from nf_metro.layout.routing import compute_station_offsets, route_edges
+    from nf_metro.layout.routing import compute_station_offsets, try_route_edges
     from nf_metro.layout.routing.common import apply_route_offsets
     from nf_metro.layout.routing.invariants import assert_render_curve_invariants
 
     offsets = compute_station_offsets(graph)
-    try:
-        routes = route_edges(graph, station_offsets=offsets)
-    except Exception:  # noqa: BLE001 - routing failures surface in their own guards
+    routes = try_route_edges(graph, offsets)
+    if routes is None:
         return _LayoutEval()
 
     boxes: list[tuple[str, tuple[float, float, float, float]]] = []

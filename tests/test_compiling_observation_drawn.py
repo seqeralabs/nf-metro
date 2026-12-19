@@ -309,7 +309,7 @@ def _observe_last_settle(
     bands_read: ReservedCorridors | None = None
     settled: svg._SettledRenderGeometry | None = None
     real_observe = svg.observe_route_edges_centred
-    real_context = routing_core._build_routing_context
+    real_context = routing_core.build_active_routing_context
     real_settle = svg._settle_render_geometry
 
     def context(*args, **kwargs):
@@ -339,7 +339,7 @@ def _observe_last_settle(
         settled = real_settle(*args, **kwargs)
         return settled
 
-    monkeypatch.setattr(routing_core, "_build_routing_context", context)
+    monkeypatch.setattr(routing_core, "build_active_routing_context", context)
     monkeypatch.setattr(svg, "observe_route_edges_centred", observe)
     monkeypatch.setattr(svg, "_settle_render_geometry", settle)
     _render(text, source_dir)

@@ -159,21 +159,23 @@ domain grouping, not an axis swap, and likewise stays.
 | after Stage 2.1 | finite coords, stations-in-sections, bboxes-positive |
 | after Stage 3.1 | ports-on-boundaries |
 | after exit-port align + row re-flush (Stage 3.4) | ports-on-boundaries |
-| after each Pass C sub-stage (bisection), including `after Stage 6.12c` once the box sizers that read the lane plan (the X-axis perp-port inset at 6.12a, the column-edge levelling at 6.12b, the TB bottom stretch at 6.12c) have run | finite coords, bboxes-positive, ports-on-boundaries, station-x-column-drift, plus three phase-gated guards (see below) |
-| after final | bisection set (all unconditional) + off-track-above-anchor, row-trunk-cy-consistent, inter-section-routes-in-row-band |
+| after each Pass C sub-stage (bisection), including `after Stage 6.12c` once the box sizers that read the lane plan (the X-axis perp-port inset at 6.12a, the column-edge levelling at 6.12b, the TB bottom stretch at 6.12c) have run | finite coords, bboxes-positive, ports-on-boundaries, station-x-column-drift, plus two phase-gated guards (see below) |
+| after final, past the corridor stage that closes the pass | bisection set (all unconditional) + off-track-above-anchor, row-trunk-cy-consistent, inter-section-routes-in-row-band |
 
 Bisection checkpoints fire after every Pass C sub-stage (see the
 `# Stage 5.2:` through `# Stage 6.15:` comments in
-`_compute_section_layout`). Three guards
+`_compute_section_layout`). Two guards
 hold continuously only from a specific checkpoint onward, and the
 bisection runner skips them earlier; see `_BISECTION_FIRST_VALID` in
-`engine.py` for the threshold table:
+`engine.py` for the threshold table.  A guard that reads routes
+(`_guard_no_line_crosses_non_consumer` among the bisection set) runs only at
+`after final`: routes read the corridor plan, decided after every Pass C
+checkpoint (see "Corridor plan").
 
 | Guard | First valid checkpoint | Transient because |
 |---|---|---|
 | `_guard_stations_in_sections` | after Stage 5.3 | Stage 5.2's off-track lift moves stations above the section bbox; Stage 5.3 grows the bbox to enclose them. |
 | `_guard_no_station_overlap` | after Stage 6.12 | It reads station offsets, which read the lane plan decided at the close of Stage 6.12. Pre-snap fan placement can also sit a fraction of a pitch off the row grid until Stage 6.4's snap pulls every station onto the grid on distinct same-column slots. |
-| `_guard_no_line_crosses_non_consumer` | after Stage 6.12 | A sparse loop-side station sits on the trunk Y until Stage 6.12 shifts it to a half-grid offset; before that, sibling line bundles pass through its marker bbox. |
 
 Three further guards are excluded from the bisection set entirely
 (meaningful only at the final boundary); the `_run_pass_c_guards`
@@ -182,18 +184,9 @@ docstring in `engine.py` is the authoritative list.
 Guard bodies live in `phases/guards.py` and are imported into `engine.py`;
 the bisection runner is `_run_pass_c_guards`.
 
-The routes a bisection checkpoint inspects come from
-`route_edges_for_placement_guards` (`routing/core.py`), which routes with
-`validate_final_route_frames=False`; the final checkpoint uses `route_edges`,
-with frames armed. The difference is a precondition, not a weaker invariant.
-Fan and convergence endpoint frames are not final until Stage 6.15, so a
-frame assertion at an earlier checkpoint evaluates a check whose inputs the
-pipeline has not finished writing. Forcing frames on at every checkpoint
-raises 32 violations across 3 fixtures at mid-Pass-C placements, every one of
-which clears by the final placement, and the final route validates clean with
-frames armed on every fixture. That count is a function of how many systems
-make ownership claims, so a tree that plans more systems shows more mid-pass
-disagreement without its geometry being worse; it is not a quality metric.
+The routes the `after final` checkpoint inspects come from
+`observe_route_edges`, with fan and convergence endpoint frames armed; a Pass C
+checkpoint computes no route.
 
 ## Anchor invariant
 
@@ -358,6 +351,8 @@ runtime check either:
   rail mode writes every entry. Read by Stage 3.1's rail port seating, the
   lane plan at the 6.12 seal (a rail section's lanes are its rails), the rail
   router, label placement and the rail guards; empty when rail mode is off.
+- `graph._corridor_plan` - the layout's corridor plan, decided at the corridor
+  stage that closes each positioning pass (see "Corridor plan").
 - `graph._rail_lay` - each per-section rail panel's stations, rails, rail
   spans and box size relative to its box, as the rail owner laid them at
   Stage 1.1, joined by its boundary ports at Stage 3.1; cleared when each
@@ -1786,8 +1781,9 @@ through the record's draw accessors (`planned_offsets` in
   packs as they stand at the close of Stage 6.12, after which no stage moves
   a station within its section, and the fan plans (`graph.fan_plans`) installed at the top of `_layout_once`.  No stage before it reads a lane: the box sizers
   that need lanes (Stages 6.12a to 6.12c) run after it, and validation's
-  checkpoint guards that read offsets or routes are first due at
-  `after Stage 6.12` (their `first_valid_stage`).
+  checkpoint guards that read offsets are first due at `after Stage 6.12`
+  (their `first_valid_stage`); those that read routes wait for the corridor
+  stage.
 - **Postcondition**: `graph._lane_plan` holds a `LanePlan` until the next
   layout starts: every port has a `PortOrder` (its lines travel-left to
   travel-right, or undecided with the missing input named), every same-band
@@ -1843,6 +1839,52 @@ through the record's draw accessors (`planned_offsets` in
 - **Related tests**: `tests/test_lane_plan.py`,
   `tests/test_lane_plan_switch.py`, `tests/test_port_order_plan.py`.
 
+### Corridor plan (decided at the corridor stage)
+
+- **Purpose**: Decide, once per positioning pass, every inter-section
+  connection's corridor path: its dispatch family (`_INTER_SECTION_RULES`)
+  and, where the family's handler reaches its entry through more than one
+  corridor, which one (`CorridorShape`: the RIGHT entry from a row above, the
+  LEFT entry from its right, the packed same-row bypass, the cell-mate gap
+  drop, the cross-row RIGHT entry wrap, the perpendicular exit's aligned drop
+  or up-and-over crossing, the perpendicular entry's riser side or side-fan
+  traverse, the loop below a target row), plus, for a junction fan branch,
+  whether each horizontal travel turns through the fan's shared corner column.
+  The layout's two decision stages are the lane plan's at 6.12 and this one.
+- **Helpers**: `decide_corridor_paths`
+  (`routing/inter_section_handlers.py`), called once at the end of
+  `_layout_once`, builds the routing context routing builds
+  (`build_active_routing_context`, no reservations, no exit-turn or
+  convergence state) from the placement and the decided lane plan, classifies
+  each connection and runs its family's chooser (`_CORRIDOR_CHOOSERS`).
+  `CorridorPlan`, `corridor_path`, `decided_shape` and `turns_at_fan_corner`
+  live in `layout/corridor_plan.py`; `start_corridor_plan` clears the previous
+  pass's plan at the top of `_layout_once`.
+- **Precondition**: Placement is complete: no station, port, junction or box
+  moves after it within the pass.  The lane plan and the fan plans are decided
+  and are read, never written.  Nothing has routed in this pass.
+- **Postcondition**: `graph._corridor_plan` holds a `CorridorPlan` until the
+  next pass starts; it is read-only and shared, never copied, by a deep copy
+  of the graph.  `classify_inter_section_family` returns the recorded family;
+  every handler and planner that reaches one of the choices reads the recorded
+  shape, and one reading a path that names no option of its choice fails
+  closed.  `corridor_path` raises `CorridorPlanNotDecided` before the
+  decision, and `try_route_edges` (the routing call of every probe that
+  tolerates a routing failure) re-raises it.
+  Whole-graph rail layouts hold no plan.
+- **Not decided here**: the seat of a perpendicular entry's staircase (the
+  collapsed drop where the lead-in reaches the landing column, and the single
+  turn of a source standing past its channel), which reads the reserved bands
+  and the planned turn axis; and the seat anchor `_fan_has_corridor_sibling`
+  takes, a viability probe of a sibling's corridor rather than its choice.
+- **Readers**: every routing call after the stage within the pass (the
+  closing `after final` validation and the placement-time probes run on a
+  finished pass) and the render, which routes the settled, translated copy of
+  that layout with its decided corridors.
+- **Related tests**: `tests/test_corridor_plan.py`, and
+  `_the_corridor_stage_leaves_the_record_unchanged` in
+  `tests/test_lane_plan.py`.
+
 ## Post-layout routing boundary: exit-turn planning
 
 - **Purpose**: Decide source-lane order and turn axes for every complete
@@ -1891,9 +1933,9 @@ through the record's draw accessors (`planned_offsets` in
 - **Purpose**: Give every preliminarily planned non-convergence emission member
   one production seed with immutable declared channels before final route-system disposition and
   global convergence settlement.
-- **Helpers**: `classify_inter_section_family` freezes one stable
-  `RouteFamilyId` per member. `build_member_geometry_execution` visits members
-  in scaffold order, calls only that family, materializes the candidate gap
+- **Helpers**: `classify_inter_section_family` reads each member's
+  `RouteFamilyId` from the corridor plan. `build_member_geometry_execution`
+  visits members in scaffold order, calls only that family, materializes the candidate gap
   slots once, and freezes `RouteMemberGeometryPlan` records. The convergence-owned
   legs of the same systems are emitted as immutable context and carried through
   those channel passes: a pass seats a channel on the rank it earns among every
@@ -1921,9 +1963,10 @@ through the record's draw accessors (`planned_offsets` in
   segment rank, exact coordinates, grid gap, row, and direction. Temporary
   mutable routes used to build the templates have been removed from the routing
   context.
-- **Invariants preserved**: The canonical family is classified once. Planned
-  production copies the seed and does not call its handler again. Declared gap
-  channels remain exact; other seed geometry may enter named global passes.
+- **Invariants preserved**: The canonical family is decided once, at the
+  corridor stage. Planned production copies the seed and does not call its
+  handler again. Declared gap channels remain exact; other seed geometry may
+  enter named global passes.
   Convergence planning may construct candidates for members it owns. Final
   global settlement consumes non-convergence channels only from these frozen
   records. If one eligible member cannot produce a complete template, the

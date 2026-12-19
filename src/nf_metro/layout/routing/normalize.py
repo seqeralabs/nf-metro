@@ -2027,9 +2027,7 @@ def _snap_group(group: _Coincidence, ctx: _RoutingCtx) -> None:
     planned = [channel for channel in group.channels if _planner_owns_channel(channel)]
     ref_x = planned[0].x if planned else group.ref_x
     if any(abs(channel.x - ref_x) > COORD_TOLERANCE for channel in planned[1:]):
-        if ctx.validate_final_route_frames:
-            raise ValueError("one coincidence group contains conflicting planned axes")
-        return
+        raise ValueError("one coincidence group contains conflicting planned axes")
     for ch in group.channels:
         if _planner_owns_channel(ch):
             continue

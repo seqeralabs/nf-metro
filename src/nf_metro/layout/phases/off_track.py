@@ -1213,7 +1213,7 @@ def _line_crossed_file_icon_sinks(graph: MetroGraph) -> set[str]:
     from nf_metro.layout.routing import (
         apply_route_offsets,
         compute_station_offsets,
-        route_edges,
+        try_route_edges,
     )
     from nf_metro.render.svg import _icon_obstacles_by_station
     from nf_metro.themes import resolve_theme
@@ -1248,9 +1248,8 @@ def _line_crossed_file_icon_sinks(graph: MetroGraph) -> set[str]:
         if ports:
             exit_corridor_ports[sid] = ports
 
-    try:
-        routes = route_edges(graph, station_offsets=offsets)
-    except Exception:  # noqa: BLE001 - routing failure surfaces elsewhere
+    routes = try_route_edges(graph, offsets)
+    if routes is None:
         return set()
 
     crossed: set[str] = set()

@@ -21,6 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from conftest import vertical_legs
 from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.constants import COORD_TOLERANCE, CURVE_RADIUS
@@ -41,22 +42,13 @@ def _route(path: Path):
     return graph, routes
 
 
-def _vertical_segments(route) -> list[tuple[float, float, float]]:
-    """``(x, y_lo, y_hi)`` of each vertical leg of *route*."""
-    segs = []
-    for a, b in zip(route.points, route.points[1:]):
-        if abs(a[0] - b[0]) < COORD_TOLERANCE and abs(a[1] - b[1]) > COORD_TOLERANCE:
-            segs.append((a[0], min(a[1], b[1]), max(a[1], b[1])))
-    return segs
-
-
 def _descent_x_in_band(
     routes, source: str, target_prefix: str, x_lo: float, x_hi: float
 ) -> float:
     """X of the ``source -> target`` route's vertical leg inside ``[x_lo, x_hi]``."""
     for r in routes:
         if r.edge.source == source and r.edge.target.startswith(target_prefix):
-            xs = [x for x, _lo, _hi in _vertical_segments(r) if x_lo <= x <= x_hi]
+            xs = [x for x, _lo, _hi in vertical_legs(r.points) if x_lo <= x <= x_hi]
             assert xs, f"{source}->{target_prefix} has no vertical leg in the gap"
             return min(xs)
     raise AssertionError(f"no route {source}->{target_prefix}")
@@ -106,8 +98,8 @@ def _merged_same_line_descents(routes) -> list[str]:
                 continue
             if (ra.edge.source, ra.edge.target) == (rb.edge.source, rb.edge.target):
                 continue
-            for xa, la, ha in _vertical_segments(ra):
-                for xb, lb, hb in _vertical_segments(rb):
+            for xa, la, ha in vertical_legs(ra.points):
+                for xb, lb, hb in vertical_legs(rb.points):
                     dx = abs(xa - xb)
                     overlap = min(ha, hb) - max(la, lb)
                     if (

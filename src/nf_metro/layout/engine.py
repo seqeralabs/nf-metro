@@ -35,6 +35,7 @@ from nf_metro.layout.constants import (
     Y_SPACING,
     graph_offset_step,
 )
+from nf_metro.layout.corridor_plan import CorridorPlanNotDecided
 from nf_metro.layout.geometry import lanes_run_along_x
 from nf_metro.layout.pass_metrics import (
     LayoutMetrics,
@@ -1058,6 +1059,8 @@ def _settle_row_pitch_against_reflow(
             # An offer is laid unvalidated: it is a question, not a decision.
             # An offer whose layout raises is declined and ends the search.
             _relay(trial, offer, validate_layout=False)
+        except CorridorPlanNotDecided:
+            raise
         except Exception:
             break
         next_reflowed, residual = _reflowed_and_residual_overlaps(trial)
@@ -1306,12 +1309,18 @@ def _layout_once(
 
     Clears ``_cross_column_perp_bridge_ports`` before the pass and prunes it
     against the pass's final boxes after, so it holds only this pass's bridges.
+    The pass closes with its second decision stage, the corridor stage: every
+    inter-section connection's corridor path is decided from the finished
+    placement, and only then does anything route.
     """
     from nf_metro.layout.bypass_requests import withdraw_bypass_requests
+    from nf_metro.layout.corridor_plan import start_corridor_plan
     from nf_metro.layout.lane_plan import decide_lane_plan, seal_lane_plan, start_layout
+    from nf_metro.layout.routing.inter_section_handlers import decide_corridor_paths
 
     graph._cross_column_perp_bridge_ports.clear()
     start_layout(graph)
+    start_corridor_plan(graph)
     graph._diagonal_windows = None
     graph._co_row_groups = None
     graph.label_extents = {}
@@ -1326,6 +1335,7 @@ def _layout_once(
             y_offset=y_offset,
         )
         seal_lane_plan(graph, decide_lane_plan(graph))
+        decide_corridor_paths(graph)
         return
 
     _compute_section_layout(
@@ -1341,6 +1351,7 @@ def _layout_once(
         validate=validate,
     )
     prune_settled_cross_column_perp_bridges(graph)
+    decide_corridor_paths(graph)
 
 
 def _install_fan_plans(graph: MetroGraph, x_spacing: float, y_spacing: float) -> None:
