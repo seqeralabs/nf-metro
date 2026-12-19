@@ -617,12 +617,23 @@ def evaluate(
         d = (a.c - b.c) * _tr(a.key)
         return (d > 0) - (d < 0)
 
+    splits = lane_splits(entries, cos, roots, links)
+
     def crossings(relf: Callable[[int], int]) -> int:
         n = sum(1 for k, rel, *_ in votes.values() if relf(k) and relf(k) != rel)
         for k1, k2 in links:
             r1, r2 = relf(k1), relf(k2)
             if r1 and r2 and r1 != r2:
                 n += 1
+        for parts in splits:
+            signs = [{relf(k) for k in part} - {0} for part in parts]
+            n += any(
+                {1, -1} <= signs[i] | signs[j]
+                and not (signs[i] & signs[j])
+                and _share_end(entries, cos, parts[i], parts[j])
+                for i in range(len(parts))
+                for j in range(i + 1, len(parts))
+            )
         return n
 
     return Result(
@@ -637,6 +648,50 @@ def evaluate(
         ],
         links=[(cos[k1], cos[k2]) for k1, k2 in links],
     )
+
+
+def lane_splits(
+    entries: Sequence[Entry],
+    cos: Sequence[tuple[int, int]],
+    roots: Sequence[int],
+    links: Sequence[tuple[int, int]],
+) -> list[list[list[int]]]:
+    """Per chain of two or more link-joined parts, its parts: the
+    co-occurrences one pair of drawn lanes holds along the links.  Parts of
+    one chain whose relations differ are one line drawn on lanes either side
+    of the other line."""
+    parent = list(range(len(cos)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for k1, k2 in links:
+        parent[find(k1)] = find(k2)
+    chains: dict[int, dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
+    for k in range(len(cos)):
+        chains[roots[k]][find(k)].append(k)
+    return [list(parts.values()) for parts in chains.values() if len(parts) > 1]
+
+
+def _share_end(
+    entries: Sequence[Entry],
+    cos: Sequence[tuple[int, int]],
+    p: Sequence[int],
+    q: Sequence[int],
+) -> bool:
+    """Whether the lanes of two parts of one chain part at, or join at, one
+    node: on one side of the pair, distinct connections of the line leaving
+    one node or reaching one node.  Only then does the other line lie across
+    the split."""
+    for side in (0, 1):
+        ep = {entries[cos[k][side]].edge for k in p}
+        eq = {entries[cos[k][side]].edge for k in q}
+        if any(e != f and (e[0] == f[0] or e[1] == f[1]) for e in ep for f in eq):
+            return True
+    return False
 
 
 def _sort_pos(e: Entry) -> tuple[Any, ...]:
