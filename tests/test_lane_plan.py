@@ -1936,9 +1936,14 @@ def test_rotation_fixtures_cover_every_rule() -> None:
     builder_cls = port_order_plan_module.PortOrderBuilder
     real = {
         name: getattr(builder_cls, name)
-        for name in ("joining_side", "cell_lateral", "own_band", "_round_own_side")
+        for name in (
+            "joining_side",
+            "cell_lateral",
+            "own_band",
+            "_round_own_side",
+            "_keep_feeding_bundles",
+        )
     }
-    real_merge = port_order_plan_module.merge_orders
 
     def joining_side(self, ref, lateral, here, travel, kind):  # type: ignore[no-untyped-def]
         value = real["joining_side"](self, ref, lateral, here, travel, kind)
@@ -1965,9 +1970,9 @@ def test_rotation_fixtures_cover_every_rule() -> None:
         if before != laterals:
             fired.add("round own side")
 
-    def merge(planned, chains, lines):  # type: ignore[no-untyped-def]
-        value = real_merge(planned, chains, lines)
-        if value != list(planned):
+    def keep_feeding_bundles(self, lines, sources, ordered):  # type: ignore[no-untyped-def]
+        value = real["_keep_feeding_bundles"](self, lines, sources, ordered)
+        if value[0] != list(ordered):
             fired.add("bundle merge")
         return value
 
@@ -1976,7 +1981,7 @@ def test_rotation_fixtures_cover_every_rule() -> None:
         mp.setattr(builder_cls, "cell_lateral", cell_lateral)
         mp.setattr(builder_cls, "own_band", own_band)
         mp.setattr(builder_cls, "_round_own_side", round_own_side)
-        mp.setattr(port_order_plan_module, "merge_orders", merge)
+        mp.setattr(builder_cls, "_keep_feeding_bundles", keep_feeding_bundles)
         for path in ROTATION_FIXTURES:
             graph = _rotation_case(path).graph
             plan, planner = _planned(graph)
