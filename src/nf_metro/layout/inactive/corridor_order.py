@@ -695,6 +695,23 @@ class _Rule:
             )
         return decision, margin
 
+    @staticmethod
+    def relations(
+        cos: Sequence[tuple[int, int]],
+        item: Sequence[Item],
+        roots: Sequence[int],
+        decision: Mapping[int, int],
+        margin: Mapping[int, float],
+    ) -> dict[tuple[Item, Item], float]:
+        """Each decided item pair's relation, weighted by its chain's margin
+        once however often the pair co-occurs."""
+        rels: dict[tuple[Item, Item], float] = {}
+        for k, (x, y) in enumerate(cos):
+            d = decision[roots[k]]
+            if d:
+                rels.setdefault((item[x], item[y]), d * margin[roots[k]])
+        return rels
+
     def item_key(self, it: Item) -> tuple[Any, ...]:
         return (self.priority.get(it[1], 0), it[1], it[2])
 
@@ -883,8 +900,9 @@ def decide_orders(
       the join-end votes only (T2), then the votes of the line whose source
       section ranks first in the section DAG (T3); a tie left after that orders
       its items by line declaration order (T4);
-    - per key one weighted topological merge of its items; where it is stuck,
-      the item whose relations from those left weigh least goes next, a cycle
+    - per key one weighted topological merge of its items, each item pair's
+      relation weighing its chain's margin once; where it is stuck, the item
+      whose relations from those left weigh least goes next, a cycle
       crossing.  The strip's two travel blocks lie by their weighted relations;
       on a tie the block holding the first line lies on its own travel-left.
 
@@ -899,11 +917,7 @@ def decide_orders(
     chains = rule.chains(cos, item)
     votes = rule.votes(cos, chains.linked)
     decision, margin = rule.decide(chains.root, votes)
-    rels: dict[tuple[Item, Item], float] = defaultdict(float)
-    for k, (x, y) in enumerate(cos):
-        d = decision[chains.root[k]]
-        if d:
-            rels[(item[x], item[y])] += d * margin[chains.root[k]]
+    rels = rule.relations(cos, item, chains.root, decision, margin)
     cycles: list[CorridorCrossing] = []
     key_items: dict[CorridorKey, set[Item]] = defaultdict(set)
     for it in item:

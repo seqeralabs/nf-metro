@@ -61,20 +61,14 @@ examples/topologies/top_entry_bundle_offset_seam.mmd order ('y', (), ('mid',)) b
 tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd crossings 3 -> 2
 tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd order ('x', ('alignment',), ('novel_transcripts',)) riboseq:+1 rnaseq:+1
 tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd order ('y', ('preprocessing', 'alignment', 'novel_transcripts'), ('orf_calling', 'psite_id', 'te', 'reporting')) annotation:-1 rnaseq:-1
-tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd crossings 19 -> 15
+tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd crossings 19 -> 13
 tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('x', ('preprocessing',), ('small_variants',)) bam:+1 other:+1
 tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('x', ('reports',), ('tr_calling',)) other:-1 svvcf:-1
 tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('x', ('structural_variants',), ('jointcalling',)) bam:-1 svvcf:+1
 tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('x', ('structural_variants',), ('jointcalling',)) snvvcf:-1 svvcf:+1
 tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('y', ('phasing',), ('tr_calling',)) bam:+1 other:+1
-tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('y', ('phasing',), ('tr_calling',)) bam:+1 svvcf:-1
-tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('y', ('phasing',), ('tr_calling',)) other:+1 svvcf:-1
-tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('y', ('phasing',), ('tr_calling',)) snvvcf:+1 svvcf:-1
 tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('y', ('small_variants',), ()) bam:+1 other:+1
 tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('y', ('small_variants',), ()) other:-1 svvcf:-1
-tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('y', ('structural_variants',), ('cnv_calling',)) bam:+1 svvcf:-1
-tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('y', ('structural_variants',), ('cnv_calling',)) other:+1 svvcf:-1
-tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd order ('y', ('structural_variants',), ('cnv_calling',)) snvvcf:+1 svvcf:-1
 tests/fixtures/curve_invariant_repros/trunk_lane_taken_by_turning_line.mmd crossings 2 -> 2
 tests/fixtures/curve_invariant_repros/trunk_lane_taken_by_turning_line.mmd order ('x', ('sec2',), ('sec3',)) l0:-1 l4:+1
 tests/fixtures/genomeassembly_organellar.mmd crossings 3 -> 3

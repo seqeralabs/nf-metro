@@ -80,6 +80,9 @@ WITNESSES = {
     "position-coordinate": [
         FIXTURES / "regressions" / "entry_slot_overlay_from_exit_forward.mmd"
     ],
+    "chain-weight": [
+        FIXTURES / "curve_invariant_repros" / "rl_return_row_convergence.mmd"
+    ],
 }
 """Per mutant, maps whose record it changes: the gate's per-orientation map
 witnesses for V1 (LR, TB, BT flows and band orders)."""
@@ -422,6 +425,40 @@ def test_a_cycle_breaks_at_its_lightest_relation() -> None:
     assert [c for c in found.crossings if c.corner is None] == [
         order_module.CorridorCrossing(_KEY, ("a", "b", "c"), None)
     ]
+
+
+def test_a_chain_weighs_once_however_often_its_pair_cooccurs() -> None:
+    """Relations b before a (2), a before c (3) and c before b (4) cycle,
+    with b's two overlapping entries one item, so b co-occurs twice with
+    each other line.  Weighed once per chain, a's incoming relations weigh
+    least and a goes first; weighed per co-occurrence, b's relations double
+    and c goes first."""
+    entries = [
+        _entry("a", 0, 3),
+        _entry("b", 0, 3),
+        _entry("b", 0, 3, edge=1),
+        _entry("c", 0, 3),
+    ]
+    weights = {("a", "b"): 2, ("a", "c"): -3, ("b", "c"): 4}
+
+    def votes(self: _Rule, cos: Any, linked: Any) -> dict[Any, Any]:
+        out: dict[Any, Any] = {}
+        for k, (x, y) in enumerate(cos):
+            pair = (self.entries[x].line, self.entries[y].line)
+            out.setdefault(pair, _vote(k, weights[pair], False, 0))
+        return out
+
+    def order() -> list[str]:
+        found = order_module.decide_orders(entries, {}, lambda _e: 0, None)  # type: ignore[arg-type]
+        return [item.line for item in found.orders[_KEY]]
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_Rule, "votes", votes)
+        once = order()
+        with MUTANTS["chain-weight"]():
+            per_cooccurrence = order()
+    assert once == ["a", "c", "b"]
+    assert per_cooccurrence == ["c", "b", "a"]
 
 
 def test_the_position_model_orders_bands_and_gaps() -> None:

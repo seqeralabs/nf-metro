@@ -30,9 +30,9 @@ Per strip (one lateral axis between two facing boundaries, both travels):
   ranks first in the section DAG (T3); a tie left after that orders its
   items by line declaration order (T4);
 - per key one weighted topological merge of the items travel-left to
-  travel-right; the two travel blocks of a strip lie by their weighted
-  relations, on a tie with the block holding the first line on its own
-  travel-left.
+  travel-right, each item pair's relation weighing its chain's margin once;
+  the two travel blocks of a strip lie by their weighted relations, on a tie
+  with the block holding the first line on its own travel-left.
 
 Crossings are counted with one evaluator for any order: each violated vote,
 and each relation change across a chain link.
@@ -642,14 +642,15 @@ def evaluate(
     roots, links, linked = rule.chains(cos, item)
     votes = rule.votes(cos, linked)
     decision, margin, hows = rule.decide(roots, votes)
-    rels: dict[Strip, dict[tuple[Item, Item], float]] = defaultdict(
-        lambda: defaultdict(float)
-    )
+    rels: dict[Strip, dict[tuple[Item, Item], float]] = defaultdict(dict)
+    weighed: set[tuple[int, Item, Item]] = set()
     for k, (x, y) in enumerate(cos):
         d = decision[roots[k]]
-        if d:
-            a, b = entries[x], entries[y]
-            rels[a.strip][((a.key, item[x]), (b.key, item[y]))] += d * margin[roots[k]]
+        a, b = entries[x], entries[y]
+        pair = ((a.key, item[x]), (b.key, item[y]))
+        if d and (roots[k], *pair) not in weighed:
+            weighed.add((roots[k], *pair))
+            rels[a.strip][pair] = d * margin[roots[k]]
     screen, cycles = rule.screen(item, rels)
 
     def rel_rule(k: int) -> int:

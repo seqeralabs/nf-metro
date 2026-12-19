@@ -3,8 +3,9 @@
 Each is a context that changes one element of
 :mod:`nf_metro.layout.inactive.corridor_order`: a vote kind's sign, a tier,
 the chain links, the block side, the items, the position model or the
-merge's weights.  ``test_corridor_order_witnesses`` shows each one makes a
-clean witness map's record state other rows than the census.
+merge's weights and their count per chain.  ``test_corridor_order_witnesses``
+shows each one makes a clean witness map's record state other rows than the
+census.
 """
 
 from __future__ import annotations
@@ -132,6 +133,22 @@ def _unweighted() -> Mutant:
     return _patched(order_module, "merge_relations", merge)
 
 
+def _per_cooccurrence_weight() -> Mutant:
+    """Each item pair weighted by its chain's margin once per co-occurrence."""
+
+    def relations(
+        cos: Any, item: Any, roots: Any, decision: Any, margin: Any
+    ) -> dict[Any, float]:
+        rels: dict[Any, float] = {}
+        for k, (x, y) in enumerate(cos):
+            if decision[roots[k]]:
+                pair = (item[x], item[y])
+                rels[pair] = rels.get(pair, 0.0) + decision[roots[k]] * margin[roots[k]]
+        return rels
+
+    return _patched(_Rule, "relations", staticmethod(relations))
+
+
 MUTANTS: dict[str, Mutant] = {
     **{kind.value: flipped_votes(kind) for kind in VoteKind},
     "T1": without_tier(0),
@@ -145,4 +162,5 @@ MUTANTS: dict[str, Mutant] = {
     "position-undecidable": _level_when_undecidable(),
     "position-coordinate": _coordinates_reversed(),
     "cycle-weight": _unweighted(),
+    "chain-weight": _per_cooccurrence_weight(),
 }
