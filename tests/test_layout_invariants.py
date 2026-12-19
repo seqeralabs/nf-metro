@@ -2276,12 +2276,8 @@ def test_merge_fanout_shares_corner_by_construction(fixture, monkeypatch):
     """Merge fan-outs share their corner without the divergent-descent passes.
 
     With ``_divergent_source_groups`` stubbed to a no-op, a merge fan-out's
-    same-direction branches share their first corner purely through
-    ``_coincide_merge_fanout_pivots`` -- which recognises the fan and runs at
-    gap-materialisation time.  This pins the sharing to construction
-    rather than to the later reconciliation passes.  Removing
-    ``_coincide_merge_fanout_pivots`` makes this assertion fail, so it genuinely
-    exercises that pass.
+    same-direction branches still share their first corner, so the sharing is
+    held by the routes as emitted rather than by a later reconciliation pass.
     """
     import nf_metro.layout.routing.normalize as normalize_mod
 

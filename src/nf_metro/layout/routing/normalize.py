@@ -84,7 +84,6 @@ from nf_metro.layout.routing.common import (
     iter_same_destination_approach_bundles,
     iter_vertical_segments,
     leg_key,
-    merge_fanout_pivot_reference,
     off_grid_gap_bundle_midpoint,
     opposing_entry_confluence_slots,
     packed_cell_neighbor_edges,
@@ -2070,73 +2069,6 @@ def _seat_merge_feeder_opening(
     ]
 
 
-def _route_first_vertical(rp: RoutedPath) -> _VChannel | None:
-    """The first vertical leg of a route, whichever way it turns, or ``None``.
-
-    Direction-agnostic (unlike :func:`_initial_fanout_descent`, which requires a
-    horizontal lead into a downward descent): a fan-out arm that turns up off its
-    lead-out is as much an opening pivot as one that turns down.  ``None`` when
-    the route runs straight into its target with no vertical turn.
-    """
-    return next(
-        (
-            _VChannel(route=rp, idx=k, x=x, y_lo=y_lo, y_hi=y_hi, down=down)
-            for k, x, y_lo, y_hi, down in iter_vertical_segments(rp)
-        ),
-        None,
-    )
-
-
-def _merge_fanout_pivot_spans(
-    rp: RoutedPath, fanouts: set[str], merges: set[str]
-) -> Iterable[tuple[tuple[str, bool], _VChannel]]:
-    """A merge-fanout branch's opening pivot, keyed by source and turn direction.
-
-    Yields nothing for a route that is not a merge-fanout branch into a merge
-    junction, or that opens with no vertical turn.
-    """
-    if rp.edge.source not in fanouts or rp.edge.target not in merges:
-        return
-    ch = _route_first_vertical(rp)
-    if ch is not None:
-        yield (rp.edge.source, ch.down), ch
-
-
-def _coincide_merge_fanout_pivots(routes: list[RoutedPath], ctx: _RoutingCtx) -> None:
-    """Fuse a merge fan-out's branch first corners onto one shared pivot column.
-
-    A merge fan-out's branches leave one source together and each turns off its
-    lead-out through a first corner (:func:`merge_fanout_junction_ids`).  Handlers
-    place those corners independently, so same-direction branches can open a few
-    pixels apart -- the lead-out reads as forking into two columns.  Snap them
-    onto the corner nearest the source so the fork pivots through one column and
-    splits only where each branch turns off.
-
-    Branches are grouped by turn direction: an up-turning arm and a down-turning
-    arm of one fork never share a column (one shared column would fold the line
-    back over itself), so only same-direction arms fuse.  Only branches INTO
-    merge junctions are considered; a co-travelling branch to another target
-    keeps its own handler channel.
-    """
-    fanouts = ctx.merge_fanouts
-    if not fanouts:
-        return
-    merges = ctx.merge.junctions
-    groups = _group_channels_by(
-        routes, lambda rp: _merge_fanout_pivot_spans(rp, fanouts, merges)
-    )
-    for (src, _down), chans in groups.items():
-        planned = [channel.x for channel in chans if _planner_owns_channel(channel)]
-        if planned and max(planned) - min(planned) > COORD_TOLERANCE:
-            continue
-        source_x = ctx.graph.stations[src].x
-        ref = merge_fanout_pivot_reference(
-            [c.x for c in chans], source_x, COORD_TOLERANCE
-        )
-        if ref is not None:
-            _snap_group(_Coincidence(chans, ref), ctx)
-
-
 def _coincide_fanout_opening_descents(
     routes: list[RoutedPath], ctx: _RoutingCtx, *, settle_frozen_arcs: bool = False
 ) -> None:
@@ -2194,63 +2126,6 @@ def _coincide_same_line_tracks(routes: list[RoutedPath], ctx: _RoutingCtx) -> No
     for group in _convergent_port_groups(routes, ctx):
         _snap_group(group, ctx)
     _join_fanout_upstream_tails(routes, ctx)
-
-
-def _clear_merge_trunk_opposite_arm(routes: list[RoutedPath], ctx: _RoutingCtx) -> None:
-    """Slide a merge down-trunk clear of an opposite up-arm it folds onto.
-
-    A fork can send one line down a merge trunk and the same line up to a second
-    merge.  When the trunk's shared descent column and the up-arm's ascent column
-    settle within a curve radius while overlapping in Y, the two opposite-going
-    legs of one line draw as a fold-back (:func:`_guard_no_opposing_line_overlap`
-    forbids it).  The down-trunk already clears the fork's exit by a curve radius
-    of runway, so slide its whole descent column -- the trunk and every feeder
-    fused onto it -- clear past the up-arm (a curve radius plus one offset step,
-    so the two columns read as distinctly separate rather than a doubled corner),
-    re-forming each corner through :func:`_set_vchannel_x`.  Reads the settled
-    columns and fires only on the actual overlap, so well-separated opposite arms
-    are left untouched.
-    """
-    merge = ctx.merge
-    if not merge.trunk_source or not ctx.merge_fanouts:
-        return
-    radius = ctx.curve_radius
-    clearance = radius + ctx.offset_step
-    arms = [
-        ch
-        for rp in routes
-        if rp.is_inter_section
-        and rp.edge.source in ctx.merge_fanouts
-        and rp.edge.target in merge.junctions
-        and (ch := _route_first_vertical(rp)) is not None
-        and not _planner_owns_channel(ch)
-    ]
-    downs = [ch for ch in arms if ch.down]
-    ups = [ch for ch in arms if not ch.down]
-    if not downs or not ups:
-        return
-    moved: set[float] = set()
-    for descent in downs:
-        col = round(descent.x, 1)
-        if col in moved:
-            continue
-        target_x: float | None = None
-        for up in ups:
-            if up.route.line_id != descent.route.line_id:
-                continue
-            if abs(up.x - descent.x) > radius:
-                continue
-            overlap = min(up.y_hi, descent.y_hi) - max(up.y_lo, descent.y_lo)
-            if overlap <= COORD_TOLERANCE:
-                continue
-            cand = max(descent.x, up.x) + clearance
-            target_x = cand if target_x is None else max(target_x, cand)
-        if target_x is None:
-            continue
-        moved.add(col)
-        for ch in downs:
-            if abs(ch.x - descent.x) <= COORD_TOLERANCE:
-                _set_vchannel_x(ch, target_x)
 
 
 class _TraverseLeg(NamedTuple):
