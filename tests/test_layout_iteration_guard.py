@@ -717,6 +717,49 @@ class TestRetryLoop:
         assert not _hits("retry-loop", engine=src)
 
 
+DECISION = """
+def decide_corridor_paths(graph):
+    graph._corridor_plan = object()
+"""
+
+
+def test_both_decision_stages_are_registered(live):
+    reg, _hits = live
+    assert reg.decisions == guard.DECISION_STAGES
+
+
+def test_the_corridor_stage_is_decided_in_the_positioning_pass_only(funcs):
+    sites = {
+        func.site
+        for func in funcs
+        for call in guard._calls(func)
+        if guard._call_name(call) == "decide_corridor_paths"
+    }
+    assert sites == {"engine.py:_layout_once"}
+
+
+class TestDecisionStages:
+    def test_deciding_twice_is_a_rerun(self):
+        src = ENGINE + (
+            "\ndef relay(graph):\n"
+            "    decide_corridor_paths(graph)\n"
+            "    decide_corridor_paths(graph)\n"
+        )
+        hits = _callees("rerun", engine=src, routing__inter_section_handlers=DECISION)
+        assert ("relay", "decide_corridor_paths") in hits
+
+    def test_deciding_on_a_copy_is_a_lookahead(self):
+        src = ENGINE + (
+            "\ndef peek(graph):\n"
+            "    trial = deepcopy(graph)\n"
+            "    decide_corridor_paths(trial)\n"
+        )
+        hits = _callees(
+            "lookahead-copy", engine=src, routing__inter_section_handlers=DECISION
+        )
+        assert ("peek", "decide_corridor_paths") in hits
+
+
 class TestRerun:
     def test_runner_called_from_two_sites_is_flagged(self):
         src = ENGINE + (

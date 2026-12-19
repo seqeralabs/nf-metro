@@ -1267,15 +1267,14 @@ def _section_interior_crossings(
     (a forked bundle overlaying its trunk, not a foreign pass-through).
     """
     from nf_metro.layout.geometry import segment_intersects_bbox
-    from nf_metro.layout.routing import compute_station_offsets, route_edges
+    from nf_metro.layout.routing import compute_station_offsets, try_route_edges
     from nf_metro.layout.routing.common import apply_route_offsets
 
     if offsets is None:
         offsets = compute_station_offsets(graph)
     if routes is None:
-        try:
-            routes = route_edges(graph, station_offsets=offsets)
-        except Exception:  # noqa: BLE001 - routing failures surface elsewhere
+        routes = try_route_edges(graph, offsets)
+        if routes is None:
             return []
 
     boxes = [

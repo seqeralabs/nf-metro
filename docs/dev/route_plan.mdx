@@ -128,7 +128,7 @@ The final runtime check uses the geometry the renderer draws, verifies structura
 ## Member geometry plans
 
 Member geometry planning sits between preliminary route-system disposition and final convergence settlement.
-`classify_inter_section_family` first assigns every routable inter-section member one stable `RouteFamilyId`.
+`classify_inter_section_family` first reads every routable inter-section member's `RouteFamilyId` from the corridor plan, decided once at the corridor stage that closes the layout's last positioning pass.
 The member planner then walks the scaffold's canonical edge order and calls exactly that family.
 It appends each provisional result to the planning context.
 Later templates then see the same already-built siblings that production order exposes.

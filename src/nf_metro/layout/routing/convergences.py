@@ -316,13 +316,15 @@ def _trunk_route(
 def _trial_route(edge: Edge, ctx: _RoutingCtx) -> RoutedPath:
     from nf_metro.layout.routing.inter_section_handlers import (
         _build_inter_facts,
-        _match_inter_section_rule,
+        _inter_section_rule_for_family,
         _route_l_shape,
+        classify_inter_section_family,
     )
 
     source, target = ctx.graph.edge_endpoints(edge)
     facts = _build_inter_facts(edge, source, target, ctx)
-    rule = _match_inter_section_rule(facts)
+    family = classify_inter_section_family(edge, source, target, ctx)
+    rule = None if family is None else _inter_section_rule_for_family(family)
     route = (
         rule.route(facts)
         if rule is not None
@@ -6322,7 +6324,7 @@ def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
             _trunk_segment_ranks(route, plan.trunk_axis)
             + (() if opening_rank is None else (opening_rank,))
         )
-        if ctx.validate_final_route_frames and not clearance_pending:
+        if not clearance_pending:
             _assert_landing_geometry(route, plan, landing)
         return
     elif plan.primary_trunk_reason is ConvergenceTrunkReason.LONGEST_BYPASS:
@@ -6344,7 +6346,7 @@ def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
         for actual, expected in zip(endpoint, landing.join_point, strict=True)
     ):
         raise ConvergenceInvariantError(convergence_failure(membership, endpoint))
-    if ctx.validate_final_route_frames and not clearance_pending:
+    if not clearance_pending:
         _assert_landing_geometry(route, plan, landing)
 
 

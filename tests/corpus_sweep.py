@@ -23,7 +23,8 @@ import functools
 import importlib
 import inspect
 import warnings
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
@@ -33,14 +34,17 @@ from _pytest.mark.expression import Expression
 from conftest import compute_corpus_layout, route_graph
 
 from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.layout.corridor_plan import CorridorPlan
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.route_plan import RouteObservation
 from nf_metro.layout.routing import (
     RoutedPath,
     compute_station_offsets,
+    inter_section_handlers,
     observe_route_edges,
     route_edges,
 )
+from nf_metro.layout.routing import core as routing_core
 from nf_metro.parser.mermaid import parse_metro_mermaid_file
 from nf_metro.parser.model import MetroGraph
 from nf_metro.render.svg import (
@@ -411,16 +415,54 @@ def corpus_legacy_fixture_layout(
     return _corpus_legacy_variant(path, center_ports, row_align, **kwargs)
 
 
+@dataclass
+class CorridorRedecisions:
+    """What the render of one map routes against its layout's corridor plan."""
+
+    plan: CorridorPlan | None = None
+    """The plan the layout decided; ``None`` for a map that decides none."""
+    differing: list[str] = field(default_factory=list)
+    """Each connection whose path, decided again on a routing context the
+    render builds, at the geometry it routes, is not the plan's."""
+
+
+CORRIDOR_REDECISIONS: dict[Path, CorridorRedecisions] = register_cache({})
+"""Per map whose :func:`corpus_observed_render` was built."""
+
+
+@contextmanager
+def _redeciding_corridor_paths(found: CorridorRedecisions) -> Iterator[None]:
+    real = routing_core.build_active_routing_context
+
+    def build(graph: MetroGraph, *args: Any, **kwargs: Any) -> Any:
+        ctx = real(graph, *args, **kwargs)
+        plan = found.plan = graph._corridor_plan
+        if plan is not None:
+            again = inter_section_handlers.corridor_paths(ctx)
+            found.differing += [
+                f"{'|'.join(key)}: {plan.paths.get(key)} != {path}"
+                for key, path in again.items()
+                if plan.paths.get(key) != path
+            ] + ["|".join(key) for key in plan.paths.keys() - again.keys()]
+        return ctx
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(routing_core, "build_active_routing_context", build)
+        yield
+
+
 @per_map_cache(copy_result=False)
 def corpus_observed_render(path: Path) -> ObservedRenderPlan | None:
     """The observed render plan of the map at *path*, prepared as the public
     API prepares it, or ``None`` when building it raises.
 
     Warnings are silenced while it is built. The plan is shared, not copied,
-    so a reader must not mutate it.
+    so a reader must not mutate it.  Building it records the map's
+    :data:`CORRIDOR_REDECISIONS`.
     """
+    found = CORRIDOR_REDECISIONS[path] = CorridorRedecisions()
     try:
-        with warnings.catch_warnings():
+        with warnings.catch_warnings(), _redeciding_corridor_paths(found):
             warnings.simplefilter("ignore")
             graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
             return build_observed_render_plan(graph, resolve_theme(graph))

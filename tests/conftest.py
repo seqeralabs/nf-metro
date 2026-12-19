@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import functools
 import os
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -13,6 +15,7 @@ from unittest import mock
 import pytest
 
 from nf_metro.convert import convert_nextflow_dag
+from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
 from nf_metro.parser.mermaid import parse_metro_mermaid
@@ -610,6 +613,31 @@ def parse_and_layout(text: str, source_dir: str = "", **kwargs) -> MetroGraph:
     graph.source_dir = source_dir
     compute_layout(graph, **kwargs)
     return graph
+
+
+def vertical_legs(
+    points: Sequence[tuple[float, float]],
+) -> list[tuple[float, float, float]]:
+    """``(x, y_lo, y_hi)`` of each vertical leg of the polyline *points*."""
+    return [
+        (a[0], min(a[1], b[1]), max(a[1], b[1]))
+        for a, b in zip(points, points[1:])
+        if abs(a[0] - b[0]) < COORD_TOLERANCE and abs(a[1] - b[1]) > COORD_TOLERANCE
+    ]
+
+
+def recording_guard_spec(
+    spec: Any, calls: list[tuple[str, str]], *, call_through: bool
+) -> Any:
+    """*spec* with its guard wrapped to append ``(name, phase)`` to *calls*, then
+    run the guard when *call_through* and otherwise skip it."""
+
+    @functools.wraps(spec.fn)
+    def run(graph: MetroGraph, phase: str, **kwargs: object) -> object:
+        calls.append((spec.name, phase))
+        return spec.fn(graph, phase, **kwargs) if call_through else None
+
+    return dataclasses.replace(spec, fn=run)
 
 
 def route_graph(graph: MetroGraph) -> tuple[list[Any], dict[tuple[str, str], float]]:

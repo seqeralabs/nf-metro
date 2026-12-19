@@ -3001,7 +3001,7 @@ def test_inter_row_trunks_bundle_tightly(fixture):
     another).  Opposite directions are NOT counted as bundle-mates.
     """
     from nf_metro.layout.constants import CURVE_RADIUS, DIAGONAL_RUN, OFFSET_STEP
-    from nf_metro.layout.routing.core import _build_routing_context
+    from nf_metro.layout.routing.context import _build_routing_context
     from nf_metro.layout.routing.normalize import _collect_htrunks, _inter_row_gap_band
 
     graph = _layout(fixture)
@@ -3062,7 +3062,7 @@ def test_opposite_direction_trunks_on_separate_bands(fixture):
         CURVE_RADIUS,
         DIAGONAL_RUN,
     )
-    from nf_metro.layout.routing.core import _build_routing_context
+    from nf_metro.layout.routing.context import _build_routing_context
     from nf_metro.layout.routing.normalize import _collect_htrunks, _inter_row_gap_band
 
     graph = _layout(fixture)
@@ -3107,7 +3107,7 @@ def test_inter_row_trunk_bands_crossing_optimal(fixture):
     such avoidable swap remains in the routed output.
     """
     from nf_metro.layout.constants import CURVE_RADIUS, DIAGONAL_RUN
-    from nf_metro.layout.routing.core import _build_routing_context
+    from nf_metro.layout.routing.context import _build_routing_context
     from nf_metro.layout.routing.normalize import _suboptimal_trunk_bands
 
     graph = _layout(fixture)
@@ -6358,8 +6358,10 @@ def test_corridor_viability_requires_full_clearance_band():
         INTER_ROW_EDGE_CLEARANCE,
     )
     from nf_metro.layout.routing.common import row_bottom_edge, row_top_edge
-    from nf_metro.layout.routing.context import _resolve_section_colrow
-    from nf_metro.layout.routing.core import _build_routing_context
+    from nf_metro.layout.routing.context import (
+        _build_routing_context,
+        _resolve_section_colrow,
+    )
     from nf_metro.layout.routing.inter_section_handlers import _corridor_is_viable
 
     # Narrow gap: a two-line bundle crossing into a left-entry target two
@@ -6428,7 +6430,7 @@ def test_junction_same_line_fans_coincide_or_separate(fixture):
         first_vertical_leg_sign,
         first_vertical_leg_x,
     )
-    from nf_metro.layout.routing.core import _build_routing_context
+    from nf_metro.layout.routing.context import _build_routing_context
 
     graph = _layout(fixture)
     offsets = compute_station_offsets(graph)

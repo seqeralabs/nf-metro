@@ -21,6 +21,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from nf_metro.layout.corridor_plan import (
+    CorridorPath,
+    CorridorPlan,
+    CorridorPlanNotDecided,
+    CorridorShape,
+)
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing import inter_section_handlers as H
@@ -363,17 +369,9 @@ def test_rule_selection(
             lambda _facts: H._BottomExitJunctionRoute.PLAIN,
         )
     if expected == "merge trunk":
-        monkeypatch.setattr(
-            H,
-            "_merge_trunk_shape",
-            lambda _facts: SimpleNamespace(around_below=False),
-        )
+        monkeypatch.setattr(H, "_merge_trunk_lacks_left_channel", lambda _facts: False)
     if expected == "LEFT entry wrap family":
-        monkeypatch.setattr(
-            H,
-            "_left_entry_route_kind",
-            lambda _facts: H._LeftEntryRoute.WRAP,
-        )
+        monkeypatch.setattr(H, "_left_entry_kind", lambda _facts: CorridorShape.WRAP)
     if expected == "merge entry straight":
         monkeypatch.setattr(
             H,
@@ -391,9 +389,7 @@ def test_a_bottom_exit_junctions_merge_trunk_routes_as_the_merge_trunk(
     trunk, so the trunk edge out of a bottom-exit junction is never claimed by
     a bottom-exit junction rule, whichever shape that junction takes."""
     monkeypatch.setattr(H, "_bottom_exit_junction_route_kind", lambda _f: route)
-    monkeypatch.setattr(
-        H, "_merge_trunk_shape", lambda _f: SimpleNamespace(around_below=False)
-    )
+    monkeypatch.setattr(H, "_merge_trunk_lacks_left_channel", lambda _f: False)
     selected = _selected(
         edge=SimpleNamespace(source="j", target="m", line_id="L"),
         ctx=_ctx(
@@ -410,8 +406,8 @@ def test_merge_entry_around_below_route_is_in_table() -> None:
     }
 
 
-# ``_would_route_around_section_below`` must claim a sibling only when the
-# dispatch table routes it through the named merge-entry around-below leaf.
+# ``_would_route_around_section_below`` must claim a sibling only when its
+# corridor path routes it through the named merge-entry around-below leaf.
 _SIBLING_CASES = [
     pytest.param(
         RouteFamilyId.MERGE_ENTRY_AROUND_BELOW,
@@ -420,30 +416,43 @@ _SIBLING_CASES = [
     ),
     pytest.param(RouteFamilyId.MERGE_ENTRY, False, id="merge-entry-l-shape"),
     pytest.param(RouteFamilyId.BYPASS_FAMILY, False, id="other-family"),
-    pytest.param(None, False, id="no-rule-claims-it"),
+    pytest.param(None, False, id="not-inter-section"),
 ]
+
+
+def _sibling_ctx(plan: CorridorPlan | None) -> SimpleNamespace:
+    stations = {
+        "s": SimpleNamespace(is_port=True),
+        "t": SimpleNamespace(is_port=True),
+        "x": SimpleNamespace(is_port=False),
+    }
+    return SimpleNamespace(
+        junction_ids=set(),
+        graph=_fake_graph(
+            edge_endpoints=lambda e: (stations[e.source], stations[e.target]),
+            _corridor_plan=plan,
+        ),
+    )
 
 
 @pytest.mark.parametrize("family_id, expected", _SIBLING_CASES)
 def test_would_route_around_section_below(
-    monkeypatch: pytest.MonkeyPatch,
-    family_id: RouteFamilyId | None,
-    expected: bool,
+    family_id: RouteFamilyId | None, expected: bool
 ) -> None:
-    edge = SimpleNamespace(source="s", target="t", line_id="L")
-    stations = {"s": object(), "t": object()}
-    ctx = SimpleNamespace(
-        graph=_fake_graph(
-            edge_endpoints=lambda e: (stations[e.source], stations[e.target])
-        )
+    target = "x" if family_id is None else "t"
+    edge = SimpleNamespace(source="s", target=target, line_id="L")
+    plan = CorridorPlan(
+        {} if family_id is None else {("s", "t", "L"): CorridorPath(family_id)}
     )
-    sentinel = object()
-    matched = None if family_id is None else SimpleNamespace(family_id=family_id)
-
-    monkeypatch.setattr(H, "_build_inter_facts", lambda *a: sentinel)
-    monkeypatch.setattr(H, "_match_inter_section_rule", lambda f: matched)
+    ctx = _sibling_ctx(plan)
 
     assert H._would_route_around_section_below(edge, ctx) is expected  # type: ignore[arg-type]
+
+
+def test_would_route_around_section_below_before_the_corridor_stage_raises() -> None:
+    edge = SimpleNamespace(source="s", target="t", line_id="L")
+    with pytest.raises(CorridorPlanNotDecided):
+        H._would_route_around_section_below(edge, _sibling_ctx(None))  # type: ignore[arg-type]
 
 
 def test_planned_family_dispatch_does_not_rematch_rules(

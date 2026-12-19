@@ -590,7 +590,7 @@
       {
         "rule": "later-pass-read",
         "site": "geometric_bypass.py:_evaluate",
-        "callee": "route_edges",
+        "callee": "try_route_edges",
         "removed_by": "#2171",
         "replacement": "read lane offsets and routes from the plan-time record; do not run compute_station_offsets or route_edges mid-layout"
       },
@@ -604,7 +604,7 @@
       {
         "rule": "later-pass-read",
         "site": "phases/_common.py:_section_interior_crossings",
-        "callee": "route_edges",
+        "callee": "try_route_edges",
         "removed_by": "#2171",
         "replacement": "read lane offsets and routes from the plan-time record; do not run compute_station_offsets or route_edges mid-layout"
       },
@@ -619,7 +619,7 @@
       {
         "rule": "later-pass-read",
         "site": "phases/off_track.py:_line_crossed_file_icon_sinks",
-        "callee": "route_edges",
+        "callee": "try_route_edges",
         "removed_by": "#2171",
         "replacement": "read lane offsets and routes from the plan-time record; do not run compute_station_offsets or route_edges mid-layout"
       },
