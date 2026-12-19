@@ -18,6 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from conftest import layout_at_probe
 
 from nf_metro.api import prepare_graph
 from nf_metro.layout import FoldThresholdError
@@ -75,10 +76,20 @@ def _assert_flow_ports_face_connections(graph) -> None:
                 )
 
 
+# Maps whose fold aborts its routing: their label probe raises the fold's
+# authoring error, so the port sides are read from the layout the probe reached.
+_FOLD_ABORTS = {"genomeassembly"}
+
+
 def _layout(name: str, fold: int, *, validate: bool = False):
-    graph = parse_metro_mermaid(
-        (EXAMPLES / f"{name}.mmd").read_text(), max_station_columns=fold
-    )
+    text = (EXAMPLES / f"{name}.mmd").read_text()
+    if name in _FOLD_ABORTS:
+        return layout_at_probe(
+            text,
+            (FoldThresholdError, f"fold_threshold={fold} is too small"),
+            layout_options={"fold_threshold": fold},
+        )
+    graph = parse_metro_mermaid(text, max_station_columns=fold)
     compute_layout(graph, validate=validate)
     return graph
 
@@ -89,14 +100,14 @@ def test_genomeassembly_gates_lowered_fold_as_authoring_error(fold: int) -> None
     collapsing the inter-section ``assemblies`` fan onto a single row where the
     line folds back over its own track.  The doubled-back legs draw collinear on
     the trunk, so the render emits no curve self-check and would otherwise show a
-    silently-tangled map; the render gate surfaces it as a clean
+    silently-tangled map; laying it out or rendering it raises a clean
     :class:`FoldThresholdError` instead (#1187).
     """
-    graph = prepare_graph(
-        (EXAMPLES / "genomeassembly.mmd").read_text(),
-        layout_options={"fold_threshold": fold},
-    )
     with pytest.raises(FoldThresholdError) as exc:
+        graph = prepare_graph(
+            (EXAMPLES / "genomeassembly.mmd").read_text(),
+            layout_options={"fold_threshold": fold},
+        )
         render_svg(graph, THEMES["default"])
     assert "fold" in str(exc.value).lower()
 
