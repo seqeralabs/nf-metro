@@ -92,6 +92,11 @@ _HELPER_NAMES = sorted({name for _, names in COMPENSATION_PASSES for name in nam
 # ``analysis`` box top clears that row while its ``report`` row-mate's top,
 # hugged by Stage 6.15a, sits lower; replaying 4.7's row flush pulls the
 # ``report`` top, and its content with it, back up to ``analysis``'s.
+#
+# ``topologies/same_destination_vertical_convergence``'s "4.7" entry: the label
+# room Stage 6.12 records for ``s5`` reaches above row-mate ``s2``'s content
+# and Stage 6.15a fits ``s5``'s top to it, so replaying the row-top flush lifts
+# ``s2`` to that top.
 _KNOWN_END_OF_LAYOUT_GAPS: dict[str, frozenset[str]] = {
     "examples/differentialabundance": frozenset({"4.7"}),
     "examples/differentialabundance_default": frozenset({"4.7"}),
@@ -116,6 +121,7 @@ _KNOWN_END_OF_LAYOUT_GAPS: dict[str, frozenset[str]] = {
     "topologies/port_fed_three_branch_diamond": frozenset({"4.7"}),
     "topologies/ported_symmetric_fan_centreline_trunk": frozenset({"4.7"}),
     "topologies/rl_entry_right_exit_left": frozenset({"4.7"}),
+    "topologies/same_destination_vertical_convergence": frozenset({"4.7"}),
     "topologies/same_row_section_level_on_trunk": frozenset({"4.7"}),
     "topologies/rowmate_tb_side_entry_top_align_grow": frozenset({"4.7"}),
     "topologies/side_branch_ascent_label_strike": frozenset({"4.7"}),

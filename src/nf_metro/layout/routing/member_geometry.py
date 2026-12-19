@@ -2181,6 +2181,11 @@ def _allocate_bundle_around_claims(
     clearance a bundle owes its neighbours is only knowable here: the whole
     bundle translates as one body, which keeps its members' lane order and
     keeps any carrier it already shares with a claim intact.
+
+    The seat is chosen by drawing rule 6 (a line never draws two lanes where
+    one would do) before distance: a column on which every member running
+    beside a stroke of its own line in this corridor lands on that stroke
+    comes first, and the nearest feasible column breaks ties.
     """
     relevant_by_key = {
         item.key: tuple(
@@ -2273,10 +2278,35 @@ def _allocate_bundle_around_claims(
                     return False
         return True
 
+    own_strokes = {
+        item.key: tuple(
+            claim.coordinate
+            for claim in relevant_by_key[item.key]
+            if item.candidate.route.line_id in claim.line_ids
+            and claim.down is item.channel.down
+            and not _claim_source_compatible(item, claim)
+        )
+        for item in items
+    }
+
+    runs_beside = [item for item in items if own_strokes[item.key]]
+
+    def joins_own_line(delta: float) -> bool:
+        return bool(runs_beside) and all(
+            any(
+                abs(item.channel.x + delta - stroke) <= COORD_TOLERANCE
+                for stroke in own_strokes[item.key]
+            )
+            for item in runs_beside
+        )
+
     delta = next(
         (
             candidate
-            for candidate in sorted(deltas, key=lambda value: (abs(value), value))
+            for candidate in sorted(
+                deltas,
+                key=lambda value: (not joins_own_line(value), abs(value), value),
+            )
             if feasible(candidate)
         ),
         None,

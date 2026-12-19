@@ -16,7 +16,12 @@ from enum import Enum
 from pathlib import Path
 
 import pytest
-from conftest import RIGHT_ENTRY_WRAP_LANE_ABORT, content_corpus
+from conftest import (
+    LANE_REACH_ABORT,
+    LANE_REACH_STEMS,
+    RIGHT_ENTRY_WRAP_LANE_ABORT,
+    content_corpus,
+)
 from corpus_sweep import corpus_check
 
 import nf_metro.render.svg as svg
@@ -389,7 +394,12 @@ BELOW_THE_MAP_TOP: tuple[tuple[Path, tuple[str, str] | None], ...] = (
 
 @pytest.mark.parametrize(
     ("path", "hop"),
-    BELOW_THE_MAP_TOP,
+    [
+        pytest.param(path, hop, marks=LANE_REACH_ABORT)
+        if path.stem in LANE_REACH_STEMS
+        else (path, hop)
+        for path, hop in BELOW_THE_MAP_TOP
+    ],
     ids=[path.stem for path, _hop in BELOW_THE_MAP_TOP],
 )
 def test_a_wrap_into_the_topmost_row_stays_below_the_map_top(

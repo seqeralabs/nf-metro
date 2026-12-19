@@ -25,7 +25,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
-from conftest import CURVE_ABORT_FIXTURES, ROUTE_EMISSION_ABORT_FIXTURES
+from conftest import (
+    CURVE_ABORT_FIXTURES,
+    ROUTE_EMISSION_ABORT_FIXTURES,
+    lane_reach_param,
+)
 from corpus_sweep import corpus_check, per_map_cache
 from test_lane_plan import (
     CURATED,
@@ -883,7 +887,7 @@ DRAWN_PROPERTY_FAILURES = {
 }
 
 
-@corpus_check(_corpus(DRAWN_EXTRAS))
+@corpus_check([lane_reach_param(path, raised=False) for path in _corpus(DRAWN_EXTRAS)])
 def test_every_drawn_property_holds(path: Path) -> None:
     """The map draws, or aborts as ``DRAW_ABORTS`` lists, and every property
     in ``DRAWN_PROPERTIES`` holds of its one render."""

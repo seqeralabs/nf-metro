@@ -459,8 +459,11 @@ the side where its anchor is the outermost of them.
     back, so its diagonals get the room a branch would.  A helper with no
     slots (`lane_changing_helpers`), seated on its lane anchor's own lane,
     leaves no lane, so it gets none.
-  - Stage 1.1 TB/BT label room (`_adjust_tb_labels`): the loop's lane counts in
-    the lane-axis extent the side labels clear.
+  - Stage 1.1 TB/BT label room (`record_beside_label_sides`,
+    `_reserve_beside_label_room`): a side label takes the side away from the
+    loop that skirts its station, and its room clears the loop's lane.
+  - Stage 1.1 box (`_layout_single_section`): the loop's seat counts with
+    the bypass Vs, so the box holds its lane with the curve clearance.
   - Stage 3.1 port anchoring (`_find_connected_internal_coord`) skips an edge
     that reaches its port through a loop; Stage 3.1's fan-in test
     (`_find_downstream_bundle_y`), the Stage 4.4 exit snap and the Stage 4.8
@@ -489,16 +492,21 @@ port straight, a diagonal and a station flat inside the box edge the port sits
 on (`_reserve_loop_entry_runway`).
 
 **Beside-label room.**  At the close of a vertical-flow section's Stage 1.1,
-`record_beside_label_sides` records, for each station a helper skirts, the side
-along X the helper sits on (`beside_label_sides` on the same state; a later
-Stage 1.1 of the section replaces its entries).  The station's beside-pill
-label takes the other side.  `_reserve_beside_label_room` reserves its room
-there, up to the nearest column whose lines run through the label's height
-(`_column_runs`: a column's in-section neighbours, and its port runs taken to
-the flow's start or end edge) or else the box edge; a column in the way moves
-out, with everything beyond it, by the shortfall, and a box edge moves out by
-the shortfall.  The render label pass (`_place_tb_label`) reads the same
-record, so a label drawn on its recorded side grows no box.
+`record_beside_label_sides` fixes the side along X of every labelled station's
+beside-pill label (`beside_label_sides` on the same state; a later Stage 1.1 of
+the section replaces its entries): opposite the helper that skirts the
+station, else the low-x side, taking the other side where that one meets a
+terminus icon at its drawn size, a helper lane's box or an earlier label.  Its
+room is a function of the side, the text, the section's whole-graph line count
+and the metrics (`beside_label_room`), sized for the widest bundle the station
+can carry.  `_reserve_beside_label_room` reserves it, up to the nearest column
+whose lines run through the label's height (`_column_runs`: a column's
+in-section neighbours, and its port runs taken to the flow's start or end
+edge) or else the box edge; a column in the way moves out, with everything
+beyond it, by the shortfall, and a box edge moves out by the shortfall.  The
+Stage 6.6 off-track fit reads the same room, the Stage 6.12 close reads the
+label's recorded box (`label_extents`), and the render label pass
+(`_place_tb_label`) draws the label on its recorded side.
 
 **Materialisation.**  `seat_margin_helpers` runs once per pass at the close
 of Stage 6.12, after the last stage that moves a station within its row and
@@ -570,7 +578,16 @@ in pipeline order.
   rail spans and the box in section-local coordinates (first column on the
   local origin), into the returned subgraph only: the graph's stations and
   `graph._rail_y` stay as the previous pass left them until Stage 2.1. It
-  records the panel in `graph._rail_lay`. The grid stage (`auto_layout`)
+  records the panel in `graph._rail_lay`. With a label angle the box is sized
+  for its tilted labels (`rail_tilted_label_boxes`): each hangs
+  `_RAIL_LABEL_PANEL_CLEARANCE` outside the panel's markers, the rails each
+  station spans (`rail_marker_span`), at the widest advance it can draw at
+  (`rail_label_drawn_width`); the columns open head room for the label
+  reaching furthest back before any takes its x, and the box grows right and
+  down to the labels with `LABEL_BBOX_MARGIN`, and down to its below group
+  bands (`below_group_band_edge`). With level labels the box grows down to
+  the below group bands hung off them, each label hanging
+  `_rail_label_hang` under the bottom rail. The grid stage (`auto_layout`)
   locks every rail section's direction to LR before inference
   (`RAIL_SECTION_DIRECTION`); the lay refuses any other direction.
 - **Precondition**: Parser has populated `graph.sections`, `graph.stations`,
@@ -823,6 +840,11 @@ in pipeline order.
   tops are not guaranteed flush (measured ~40px non-flush on
   `terminal_symmetric_fan` / `trunk_through_fan`; see Stage 4.7, which
   re-flushes and carries the same transient tag).
+  A drop target whose trunk moves under the exit X
+  (`_shift_section_trunk`) covers every station it moved, with the
+  Stage 1.1 label room on its recorded side, and its edge ports ride the
+  grown edges; a growth that leaves less than the minimum column gap to
+  a box in a neighbouring column raises.
 - **Invariants preserved**: Real station coords. Entry-port Ys.
 - **Validate guard after**: `_guard_ports_on_boundaries` (the row
   re-flush preserves port-on-edge by shifting ports with stations).
@@ -1420,11 +1442,15 @@ in pipeline order.
   (`graph._diagonal_windows`) and each co-row diagonal group
   (`graph._co_row_groups`), planned without the rail router's edges.  One
   route-free label pass at the decided x
-  then records each label's x offset from its station (`graph.label_offsets`;
-  the pass leaves the vertical clamp and the vertical-flow and angled box
-  growth to the render), and each box's x edges grow to its labels' reach, the
-  edge ports riding them.  Rail-mode layouts record no windows and take the
-  label offsets and box extents alone.  Under `validate` a rebuilt record
+  then records each label's x offset from its station (`graph.label_offsets`),
+  and each box's x edges grow to its labels' reach, the edge ports riding
+  them.  At the close the label pass reads the decided record and records each
+  label's box relative to its station (`graph.label_extents`); at Stage 6.12b
+  every box grows along x to contain them with `LABEL_BBOX_MARGIN` (Stages 6.13
+  and 6.15a contain them along y), its edge ports riding the grown edge, and a
+  vertical-flow box that a label overflows along
+  x raises `PhaseInvariantError` (Stage 1.1 reserved that room).  Rail-mode
+  layouts record no windows and take the label offsets and box extents alone.  Under `validate` a rebuilt record
   that differs from the decided one raises `PhaseInvariantError`: a window
   move stays inside its station's fan room, so no order or sign the record
   reads changes.
@@ -1558,7 +1584,9 @@ in pipeline order.
   checks.
 - **Helper**: `_shrink_and_tighten_rows` (orchestrates
   `_shrink_bboxes_to_content_bottom` then
-  `_tighten_lower_rows_after_shrink`).
+  `_tighten_lower_rows_after_shrink`).  The content bottom counts each
+  recorded label box (`graph.label_extents`) with `LABEL_BBOX_MARGIN`, and the
+  shrink ends by holding every box bottom at or below its labels.
 - **Precondition**: All content Ys final.
 - **Postcondition**: Section bbox bottoms sit `section_y_padding`
   below the deepest content (trunk alignment unaffected -- only
@@ -1618,7 +1646,9 @@ in pipeline order.
   `_top_align_side_entered_vertical_to_feeder` grows a side-entered vertical
   section's top up to the feeder row-mate flowing into it.
 - **Helper**: `_fit_bboxes_to_content_top` (`phases/bbox.py`), then
-  `_shift_graph_into_canvas`.
+  `_shift_graph_into_canvas`.  The content top counts each recorded label box
+  with `LABEL_BBOX_MARGIN`, and the fit ends by holding every box top at or
+  above its labels.
 - **Precondition**: All content Ys final (post-6.14).
 - **Postcondition**: Each bbox top sits `section_y_padding` above its
   highest marker, or `PERP_PORT_EDGE_INSET` above the topmost drawn lane of a
@@ -1875,7 +1905,12 @@ through the record's draw accessors (`planned_offsets` in
   `_align_same_line_channels` seats a member on the claim of the carrier it
   extends, keyed by route system and gap, while
   `_allocate_bundle_around_claims` translates a whole bundle clear of the claims
-  it does not share, so neither can undo the other.
+  it does not share, so neither can undo the other. Where the allocator's
+  bundle runs beside a stroke of its own line that is not its carrier (a
+  different source's run of the same line in the corridor), drawing rule 6
+  orders its seats: a column that lands every such member on that stroke comes
+  before a nearer one, so a line does not take a second lane by accident of the
+  gap's width.
 - **Precondition**: The semantic scaffold, exit-turn and fan decisions,
   station offsets, layout coordinates, and any realised reservation bands for
   this routing pass are settled. No production member has been emitted.
@@ -2048,8 +2083,8 @@ They are design evidence, not part of this specification.
   positive-side containment measured from the strict post-grant route. Label
   wrapping does not independently create a column demand.
 - **Precondition**: `compute_layout` has finished, routing has published the
-  reservation ledger, render-time label wrapping has taken its bbox growth, and
-  the header-collision reconcile has run. Local station geometry, section bbox
+  reservation ledger, and the label pass has drawn into the room layout
+  reserved. Local station geometry, section bbox
   sizes, port anchors, plan frames, lane orders, and author pins are frozen.
 - **Allowed writes**: `Section.bbox_x` / `Section.bbox_y` and the `x` / `y` of
   the stations and ports those sections own, all by one shared per-boundary
@@ -2322,9 +2357,9 @@ They are design evidence, not part of this specification.
   consumed, with its translations, that may publish clearance requirements.
   The replay reads exactly that pass's inputs (station coordinates, section
   boxes, bypass-label obstacles, station offsets and the reserved bands it
-  seated corridors in), not the boxes the label pass after it grows: that
-  pass seated its corridors against the inputs it read, and a box the ledger
-  never saw can leave a corridor with no band that fits. The bands are the ones a
+  seated corridors in): that pass seated its corridors against those inputs,
+  and routing against any others can leave a corridor with no band that
+  fits. The bands are the ones a
   settlement re-route measured from the ledger it consumed, and none where
   settlement moved nothing and nothing was re-routed; the replay without the
   grant reads the same ones. It is the only pass that runs the corridor-cohort
@@ -2350,13 +2385,9 @@ They are design evidence, not part of this specification.
   plan is the ledger the last settlement consumed, projected through its
   translations, carrying the accepted record. An observation that accepted no
   plan has no record to publish, and one that published a requirement is
-  settled below, so neither is drawn. A drawn observation can replay
-  inputs from before the group-caption band was reserved, so the publish step
-  reserves the band again after placing labels; the reservation only grows a
-  box. An observation that is not drawn has its geometry (station
-  coordinates, section boxes, and bypass-label obstacles) discarded by
-  `_restoring_route_observation_geometry`; routing alone, it leaves the ports
-  the label pass before it carried as they were. A
+  settled below, so neither is drawn. An observation that is not drawn has
+  its geometry (station coordinates, section boxes, and bypass-label
+  obstacles) discarded by `_restoring_route_observation_geometry`. A
   `CORRIDOR_COHORT_APERTURE` requirement it publishes is settled once against
   the observed plan, the grant is proven from that settlement's own
   translations to pay every measured deficit (`_assert_aperture_grant_closes`:
@@ -2591,8 +2622,8 @@ every other stage. The stage decides it, so no caller can disagree with it.
 
 The render path (`_settle_render_geometry` and the publish step in
 `render/svg.py`) records `DISCOVERY` for the first route observation and
-`GENERAL_SETTLEMENT` for each re-observation a carried port, a header-collision
-reconcile, or an envelope-settlement translation forces. The aperture
+`GENERAL_SETTLEMENT` for each re-observation an envelope-settlement translation
+forces. The aperture
 observation and the re-route drawing an aperture grant are `GENERAL_SETTLEMENT`
 re-observations too, and the aperture observation keeps its record when its
 geometry is discarded, so every route observation has exactly one record.
@@ -2612,26 +2643,22 @@ nothing may move the geometry between the two - the trace is what makes "the
 published geometry is read twice and read the same" a checked claim rather than
 a convention.
 
-### A port travels with the box edge it is anchored to
+### The label pass draws into reserved room
 
-Seating a label grows its section box outward (`_clamp_label_to_section`,
-`_place_tb_label`, `_grow_section_for_box`), and that growth is render-time: the
-wrapped text and the marker positions routing centres are not known until the
-render path has both. A port's side names the edge it is pinned to, so an edge
-that moves without it leaves the port inside its own box, its inbound run
-crossing the drawn border and traversing the interior to reach it.
-`carry_ports_with_section_edges` (`phases/ports.py`) therefore moves every port
-already on a moved edge by that edge's displacement, at the step that moves it,
-and `_settle_render_geometry` re-observes the routes so each still terminates on
-its port.
-
-The re-observation is one step, not a fixpoint. Routing centres a station marker
-on its flat run, so lengthening that run by moving the port can move the marker,
-its label, the section edge, and the port again. A label pass with no
-re-observation behind it gives its growth back on anchored edges through
-`hold_port_anchored_edges`, leaving the port where the drawn runs land and the
-label seated within its bbox margin. This also prevents post-settlement growth
-from consuming reserved corridor clearance.
+Every label's room is reserved before routing: Stage 1.1 sizes a vertical box
+for its side labels, Stage 6.12 records every label's box relative to its
+station and grows a box along x to it, carrying each port on a moved edge with that
+edge (`carry_ports_with_section_edges`, `phases/ports.py`), and Stages 6.13 and
+6.15a count the recorded labels as content. A rail panel is sized for its
+tilted labels by its lay. A below group caption band takes its room the same
+way: `below_group_band_edge` (`labels.py`) measures it off the recorded labels
+and the markers as part of a box's recorded bottom edge (`recorded_label_edge`),
+and off the tilted or level label spans in a rail panel's lay; `group_band_levels` is the
+one band rule the render draws by. The render's label pass therefore draws into
+that room and moves no box edge and no port, so no route is re-observed for a
+label, and the render grows no box for a group band. A draw-time assertion
+(`_assert_station_labels_in_their_boxes`, `render/svg.py`) rejects a station
+label drawn past the box of its own section, where that section draws one.
 
 ### A caption's reserved band is the one on the side it took
 

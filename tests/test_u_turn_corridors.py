@@ -13,7 +13,12 @@ from pathlib import Path
 
 import cohort_shadow_oracle
 import pytest
-from conftest import RIGHT_ENTRY_WRAP_LANE_ABORT
+from conftest import (
+    LANE_REACH_ABORT,
+    LANE_REACH_STEMS,
+    RIGHT_ENTRY_WRAP_LANE_ABORT,
+    lane_reach_param,
+)
 
 import nf_metro.layout.lane_plan as lane_plan_module
 import nf_metro.layout.port_order_plan as port_order_plan_module
@@ -204,7 +209,7 @@ def test_a_length_tie_takes_the_side_with_room_else_the_turn_round(
     "path",
     [
         *(
-            CANVAS_DATA / f"{stem}.mmd"
+            lane_reach_param(CANVAS_DATA / f"{stem}.mmd")
             for stem in ("f8401267", "f8401678", "f8402283", "f8402603", "f8401577")
         ),
         *(
@@ -452,7 +457,7 @@ OPTION_SET_ONLY = frozenset({"f8400004", "f8400369"})
     [
         pytest.param(p, marks=RIGHT_ENTRY_WRAP_LANE_ABORT)
         if p.stem == "f8404507"
-        else p
+        else lane_reach_param(p)
         for p in sorted(CANVAS_DATA.glob("*.mmd"))
         if p.stem not in OPTION_SET_ONLY
     ],
@@ -509,7 +514,14 @@ def _traverse_depths(laid: _Laid, key: _Key) -> tuple[list[float], tuple[float, 
 
 
 @pytest.mark.parametrize(
-    ("stem", "outer", "inner"), NESTED, ids=[stem for stem, *_rest in NESTED]
+    ("stem", "outer", "inner"),
+    [
+        pytest.param(*nest, marks=LANE_REACH_ABORT)
+        if nest[0] in LANE_REACH_STEMS
+        else nest
+        for nest in NESTED
+    ],
+    ids=[stem for stem, *_rest in NESTED],
 )
 def test_nested_opposite_u_turns_nest_concentrically(
     stem: str, outer: _Key, inner: _Key

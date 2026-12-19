@@ -14,8 +14,10 @@ import warnings
 from pathlib import Path
 
 import pytest
+from conftest import layout_at_probe
 
 import nf_metro.api as api
+from nf_metro.layout import FoldThresholdError
 from nf_metro.layout import engine as engine_module
 from nf_metro.layout.lane_plan import build_lane_plan
 from nf_metro.layout.phases.canvas import translate_graph
@@ -286,11 +288,15 @@ def test_with_validate_off_the_guard_fails_closed_on_a_rail_station_mover(
 WITNESSES = ROOT / "tests" / "data" / "rail_witnesses"
 
 
-def _witness(name: str, **opts: object) -> MetroGraph:
-    path = WITNESSES / name
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        return api.prepare_graph(path.read_text(), layout_options=opts or None)
+def _folded_witness() -> MetroGraph:
+    """``rail_exit_feeds_fold_entry`` folded to four station columns, at the
+    layout its label probe reached: the fold compresses its grid, so its routing
+    abort is the fold's authoring error."""
+    return layout_at_probe(
+        (WITNESSES / "rail_exit_feeds_fold_entry.mmd").read_text(),
+        (FoldThresholdError, "fold_threshold=4 is too small"),
+        layout_options={"fold_threshold": 4},
+    )
 
 
 def _rail_mean(graph: MetroGraph, port_id: str) -> float:
@@ -302,9 +308,8 @@ def _rail_mean(graph: MetroGraph, port_id: str) -> float:
 def test_a_fold_entry_clamp_leaves_the_rail_exit_feeding_it_on_its_rails():
     """The clamp seating a TB entry above its first station pulls a feeder up
     to keep the run straight, but a rail section's exit port is the rail
-    owner's.  The render of this witness aborts later on its fold threshold,
-    so the property is held at layout level."""
-    graph = _witness("rail_exit_feeds_fold_entry.mmd", fold_threshold=4)
+    owner's."""
+    graph = _folded_witness()
     assert graph.sections["s3"].direction == "TB"
     exit_id = next(iter(graph.sections["s2"].exit_ports))
     assert graph.stations[exit_id].y == pytest.approx(_rail_mean(graph, exit_id))
@@ -329,7 +334,7 @@ def test_a_rail_section_on_a_fold_column_keeps_left_to_right_flow():
 
 @pytest.mark.parametrize("side", ["TOP", "BOTTOM"])
 def test_a_rail_port_off_the_rail_ends_is_refused(side):
-    graph = _witness("rail_exit_feeds_fold_entry.mmd", fold_threshold=4)
+    graph = _folded_witness()
     section = graph.sections["s2"]
     graph.ports[next(iter(section.exit_ports))].side = PortSide[side]
     with pytest.raises(ValueError, match="rails run left to right"):

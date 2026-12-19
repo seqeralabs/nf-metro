@@ -972,7 +972,10 @@ def _trunk_symmetric_fan_ids(graph: MetroGraph, section: Section) -> set[str]:
 
 
 def _station_bundle_offset_span(
-    graph: MetroGraph, sid: str, offsets: Mapping[tuple[str, str], float]
+    graph: MetroGraph,
+    sid: str,
+    offsets: Mapping[tuple[str, str], float],
+    stations: Mapping[str, Station] | None = None,
 ) -> tuple[float, float]:
     """Min/max per-line Y offset ``sid``'s drawn bundle pill spans around
     its anchor lane, ``(0.0, 0.0)`` for a station with no lines.
@@ -986,12 +989,32 @@ def _station_bundle_offset_span(
     several lines can have its whole pill sit to one side of ``station.y``.
     Shared by :func:`_station_marker_bbox` and the section-bbox padding
     targets in :mod:`...bbox`, so the room a padding constant reserves
-    matches what the marker pill actually spans.
+    matches what the marker pill actually spans.  A rail station's pill spans
+    its rails (:func:`rail_marker_span`), read from *stations* (the graph's
+    by default).
     """
+    station = (graph.stations if stations is None else stations).get(sid)
+    if station is not None and graph.station_is_rail(sid):
+        rails = rail_marker_span(station)
+        if rails is not None:
+            return rails[0] - station.y, rails[1] - station.y
     line_offs = [offsets.get((sid, lid), 0.0) for lid in graph.station_lines(sid)]
     if not line_offs:
         return 0.0, 0.0
     return min(line_offs), max(line_offs)
+
+
+def rail_marker_span(station: Station) -> tuple[float, float] | None:
+    """The topmost and bottommost rail Y a rail station's marker spans, or
+    ``None`` for a station not laid on rails (off-track, or not yet laid).
+
+    A rail station's marker is drawn across the rails it uses, wherever the
+    lane plan would stack its lines, so this is its marker for every reader:
+    the rail lay, the label pass and the bundle-span measures.
+    """
+    if station.off_track or not station.rail_used_ys:
+        return None
+    return min(station.rail_used_ys), max(station.rail_used_ys)
 
 
 def _station_marker_bbox(

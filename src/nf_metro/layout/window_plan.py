@@ -13,7 +13,12 @@ its label leaves in its box, and records:
   match under validate;
 * each label's offset from its station (``graph.label_offsets``), from one
   route-free label pass at the decided x, which the render places labels at;
-* each box's horizontal extent, grown to cover those labels.
+* each box's horizontal extent, grown to cover those labels;
+* each station label's box relative to its station
+  (``graph.label_extents``), from one label pass at the decided lanes, which
+  the Stage 6.13 and 6.15a content owners keep inside its box.  A
+  vertical-flow box holds its labels' x from Stage 1.1, so a label outside one
+  is an invariant failure here, not a growth.
 
 No later stage moves a station along its row, so routing returns routes only.
 """
@@ -31,7 +36,9 @@ from nf_metro.layout.geometry import (
 )
 from nf_metro.layout.labels import (
     LABEL_BBOX_MARGIN,
+    _label_bbox,
     label_text_width,
+    place_labels,
     route_free_label_xs,
 )
 from nf_metro.layout.lane_plan import LanePlan, reading_decided_lane_plan
@@ -41,7 +48,6 @@ from nf_metro.layout.pass_metrics import (
     graph_radius_context,
 )
 from nf_metro.layout.phases.ports import (
-    _EDGE_EPS,
     _box_edges,
     _set_box_edge,
     carry_ports_with_section_edges,
@@ -110,10 +116,13 @@ def place_window_stations(graph: MetroGraph, decided: LanePlan | None) -> None:
             if graph.line_spread is LineSpread.RAILS
             else _centre_stations(graph, labelled)
         )
-        reach = _record_label_offsets(graph, labelled)
+        spans = _record_label_offsets(graph, labelled)
     graph._diagonal_windows = windows
     graph._co_row_groups = co_row
-    _grow_to_label_extent(graph, reach)
+    _grow_boxes_to_label_spans(graph, spans)
+    if decided is not None:
+        with reading_decided_lane_plan(graph, decided):
+            _record_label_extents(graph)
 
 
 def _centre_stations(
@@ -279,8 +288,8 @@ def _edge_points(
 def _labelled_stations(graph: MetroGraph) -> list[tuple[Section, Station]]:
     """The stations whose labels a horizontal-flow box holds.
 
-    Angled labels and vertical-flow boxes are left out: their label growth is
-    decided elsewhere.  A rail panel holds its labels only in a rail-laid map.
+    Angled labels and vertical-flow boxes are left out: their label room is
+    reserved elsewhere.  A rail panel holds its labels only in a rail-laid map.
     """
     if graph.label_angle:
         return []
@@ -302,20 +311,81 @@ def _labelled_stations(graph: MetroGraph) -> list[tuple[Section, Station]]:
 def _record_label_offsets(
     graph: MetroGraph, labelled: list[tuple[Section, Station]]
 ) -> LabelReach:
-    """Record each held label's x offset from its station; return its reach.
-
-    The reach is how far the label, with its box margin, extends behind and
-    ahead of the station's x.
-    """
+    """Record each held label's x offset from its station; return the x span
+    each label covers with its box margin."""
     offsets = compute_station_offsets(graph)
     label_x = route_free_label_xs(graph, offsets, _icon_label_obstacles(graph, offsets))
     graph.label_offsets = {}
-    reach = {}
+    spans = {}
     for _, st in labelled:
         lx, text = label_x.get(st.id, (st.x, st.label))
         graph.label_offsets[st.id] = lx - st.x
-        reach[st.id] = _reach(text, lx - st.x)
-    return reach
+        behind, ahead = _reach(text, lx - st.x)
+        spans[st.id] = (st.x - behind, st.x + ahead)
+    return spans
+
+
+def _record_label_extents(graph: MetroGraph) -> None:
+    """Record each station label's box, as the label pass places it at the
+    decided lanes with no route read, relative to its station."""
+    offsets = compute_station_offsets(graph)
+    placements = place_labels(
+        graph,
+        station_offsets=offsets,
+        icon_obstacles=_icon_label_obstacles(graph, offsets),
+        label_angle=graph.label_angle or 0.0,
+        read_recorded=True,
+    )
+    extents: dict[str, tuple[float, float, float, float]] = {}
+    for placement in placements:
+        station = graph.stations.get(placement.station_id or "")
+        if station is None or not station.section_id:
+            continue
+        x0, y0, x1, y1 = _label_bbox(placement)
+        extents[station.id] = (
+            x0 - station.x,
+            y0 - station.y,
+            x1 - station.x,
+            y1 - station.y,
+        )
+    graph.label_extents = extents
+
+
+def grow_boxes_to_recorded_labels(graph: MetroGraph) -> None:
+    """Stage 6.12b entry: hold each box's x extent over its recorded labels.
+
+    A horizontal-flow box grows to them, its edge ports riding the edges.  A
+    vertical-flow box holds its labels' x from Stage 1.1, so one that would
+    grow past the fine tolerance raises instead.
+    """
+    spans = {
+        sid: (
+            graph.stations[sid].x + extent[0] - LABEL_BBOX_MARGIN,
+            graph.stations[sid].x + extent[2] + LABEL_BBOX_MARGIN,
+        )
+        for sid, extent in graph.label_extents.items()
+    }
+    for section in graph.sections.values():
+        if section.bbox_w <= 0 or not lanes_run_along_x(section.direction or "LR"):
+            continue
+        low, high = section_bbox_span(section, "x")
+        overflow, sid = max(
+            (
+                (max(low - spans[sid][0], spans[sid][1] - high), sid)
+                for sid in section.station_ids
+                if sid in spans
+            ),
+            default=(0.0, ""),
+        )
+        if overflow > COORD_TOLERANCE_FINE:
+            from nf_metro.layout.phases.guards import PhaseInvariantError
+
+            raise PhaseInvariantError(
+                f"Stage 6.12b: the label of {sid!r} overflows vertical-flow "
+                f"box {section.id!r} by {overflow:.2f}px along x; Stage 1.1 "
+                "reserves a vertical box's label room"
+            )
+    _grow_boxes_to_label_spans(graph, spans)
 
 
 def half_reach(text: str) -> float:
@@ -350,19 +420,17 @@ def grow_box_to_extent(section: Section, lo: float, hi: float) -> None:
         _set_box_edge(section, 2, hi)
 
 
-def _grow_to_label_extent(
-    graph: MetroGraph, reach: Mapping[str, tuple[float, float]]
+def _grow_boxes_to_label_spans(
+    graph: MetroGraph, spans: Mapping[str, tuple[float, float]]
 ) -> None:
-    """Grow each box's x edges to its labels' reach; the edge ports ride them."""
+    """Grow each box's x edges to cover its stations' label *spans* (low and
+    high x, box margin included); the edge ports ride them."""
     for sec in graph.sections.values():
-        members = [sid for sid in sec.station_ids if sid in reach]
-        if not members:
+        members = [spans[sid] for sid in sec.station_ids if sid in spans]
+        if not members or sec.bbox_w <= 0:
             continue
-        lo = min(graph.stations[sid].x - reach[sid][0] for sid in members)
-        hi = max(graph.stations[sid].x + reach[sid][1] for sid in members)
-        edge_lo, edge_hi = section_bbox_span(sec, "x")
-        if lo >= edge_lo - _EDGE_EPS and hi <= edge_hi + _EDGE_EPS:
-            continue
+        lo = min(x0 for x0, _ in members)
+        hi = max(x1 for _, x1 in members)
         before = {sec.id: _box_edges(sec)}
         grow_box_to_extent(sec, lo, hi)
         carry_ports_with_section_edges(graph, before)

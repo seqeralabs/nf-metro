@@ -14,6 +14,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+from conftest import PROBE_LAYOUT_ABORTS, layout_at_probe
 
 from nf_metro.api import prepare_graph
 from nf_metro.layout import engine
@@ -32,8 +33,10 @@ def _layout(rel: str) -> MetroGraph:
 
 
 def test_mixed_column_fans_about_its_fork() -> None:
-    graph = _layout(
-        "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd"
+    rel = "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd"
+    path = ROOT / rel
+    graph = layout_at_probe(
+        path.read_text(), PROBE_LAYOUT_ABORTS[rel], source_dir=str(path.parent)
     )
     hub = graph.stations["ribo_bam"].y
     ys = sorted(graph.stations[s].y for s in COLUMN)

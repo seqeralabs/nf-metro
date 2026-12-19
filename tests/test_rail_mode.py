@@ -1207,11 +1207,9 @@ def test_rail_above_labels_do_not_overlap_section_above():
 
     graph = parse_metro_mermaid(_STACKED_RAIL_MMD)
     compute_layout(graph)
-    # render_svg grows section bboxes to fit labels; a missing above-band shows
-    # up here as the panel box climbing into the section above it.
     render_svg(graph, THEMES["default"])
     overlaps = check_section_overlap(graph)
-    assert not overlaps, f"section boxes overlap after label growth: {overlaps}"
+    assert not overlaps, f"section boxes overlap after the render: {overlaps}"
 
 
 # ---------------------------------------------------------------------------
@@ -1725,3 +1723,40 @@ def test_rail_mode_rejects_explicit_non_lr_direction():
     graph = parse_metro_mermaid(text)
     with pytest.raises(ValueError, match="rail mode"):
         compute_layout(graph, validate=True)
+
+
+RAIL_LEVEL_LABEL_GROUP = """\
+%%metro title: Rail section with horizontal labels
+%%metro line_spread: rails | calling
+%%metro line: a | Caller A
+%%metro line: b | Caller B
+%%metro group: Variant callers | x, y
+graph LR
+    subgraph calling [Calling]
+        hub[Recalibrate]
+        x[Caller A]
+        y[Caller B]
+        hub -->|a| x
+        hub -->|b| y
+    end
+"""
+
+
+def test_a_rail_panel_lays_room_for_a_group_band_under_its_level_labels() -> None:
+    """The rail lay grows the panel to the below group band hung off its level
+    labels, so the render draws the band flush with the box it was laid in."""
+    from nf_metro.api import prepare_graph, resolve_theme
+    from nf_metro.render.constants import GROUP_LABEL_BAND_PADDING
+    from nf_metro.render.svg import build_render_plan
+
+    graph = prepare_graph(RAIL_LEVEL_LABEL_GROUP)
+    laid = graph.sections["calling"]
+    laid_bottom = laid.bbox_y + laid.bbox_h
+    plan = build_render_plan(graph, resolve_theme(graph))
+    box = plan.graph.sections["calling"]
+    assert [
+        band.band_far_y + GROUP_LABEL_BAND_PADDING
+        for band in plan.group_bands
+        if band.section_id == "calling" and band.tick_dy < 0
+    ] == [pytest.approx(laid_bottom, abs=0.01)]
+    assert box.bbox_y + box.bbox_h == pytest.approx(laid_bottom)

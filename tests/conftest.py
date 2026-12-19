@@ -157,6 +157,173 @@ KNOWN_FINAL_GUARD_ABORTS: dict[str, str] = {
 }
 
 
+def _probe_layout_aborts() -> dict[str, tuple[type[BaseException], str]]:
+    from nf_metro.layout.fan_plans import FanRouteInvariantError
+    from nf_metro.layout.routing.convergences import ConvergenceInvariantError
+    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
+
+    return {
+        "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd": (
+            RuntimeError,
+            "member geometry plan route-member-geometry|",
+        ),
+        "tests/fixtures/hash_seed_determinism/seed_41.mmd": (
+            ConvergenceInvariantError,
+            "convergence system route-system|",
+        ),
+        "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
+            ExitTurnInvariantError,
+            "exit-turn plan exit-turn-plan|",
+        ),
+        "tests/data/hash_seed_determinism/fan_boundary_drift_report.mmd": (
+            FanRouteInvariantError,
+            "planned fan fan-plan|",
+        ),
+        "tests/data/rail_witnesses/rail_exit_feeds_fold_entry.mmd": (
+            ExitTurnInvariantError,
+            "exit-turn plan exit-turn-plan|",
+        ),
+        "tests/data/rail_witnesses/rail_section_on_fold_column.mmd": (
+            ExitTurnInvariantError,
+            "exit-turn plan exit-turn-plan|",
+        ),
+    }
+
+
+# Maps whose routing aborts at their laid-out geometry: the layout's label probe
+# routes that geometry and raises the render's abort, by type and message start.
+PROBE_LAYOUT_ABORTS = _probe_layout_aborts()
+
+
+def _variant_probe_aborts() -> dict[tuple[str, str], tuple[type[BaseException], str]]:
+    from nf_metro.layout.fan_plans import FanRouteInvariantError
+    from nf_metro.layout.routing.convergences import ConvergenceInvariantError
+    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
+
+    fan = (FanRouteInvariantError, "planned fan fan-plan|")
+    member = (RuntimeError, "member geometry plan route-member-geometry|")
+    exit_turn = (ExitTurnInvariantError, "exit-turn plan exit-turn-plan|")
+    topologies = "examples/topologies"
+    multiline = f"{topologies}/bottom_exit_stacked_right_entry_multiline_branch.mmd"
+    return {
+        (f"{topologies}/bottom_entry_fan_side_targets.mmd", "leaf:ingest"): fan,
+        (multiline, "leaf:source"): fan,
+        (f"{topologies}/merge_bottom_row_bypass.mmd", "leaf:src_fanA"): (
+            ConvergenceInvariantError,
+            "convergence system route-system|",
+        ),
+        (f"{topologies}/multi_frame_exit_lane_settlement.mmd", "leaf:vertical_up"): (
+            fan
+        ),
+        (f"{topologies}/stacked_multiline_left_exit_drop.mmd", "leaf:source"): fan,
+        (f"{topologies}/stacked_split_left_entry_drop.mmd", "leaf:source"): fan,
+        (f"{topologies}/tb_bottom_exit_bundle_jog.mmd", "leaf:up"): fan,
+        (f"{topologies}/tb_right_entry_stack.mmd", "leaf:upper"): fan,
+        (f"{topologies}/bottom_exit_stacked_right_entry_fan.mmd", "m0"): fan,
+        (multiline, "r180"): fan,
+        (multiline, "r270"): member,
+        (multiline, "m0"): fan,
+        (multiline, "m90"): member,
+        (multiline, "m180"): fan,
+        (f"{topologies}/bt_perp_left_entry_right_exit.mmd", "r180"): fan,
+        (f"{topologies}/orbit_perp_exit_back_row_entry.mmd", "r270"): exit_turn,
+        (f"{topologies}/orbit_perp_exit_back_row_entry.mmd", "m90"): exit_turn,
+        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "r90"): fan,
+        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "m270"): fan,
+    }
+
+
+# Generated variants of corpus maps whose routing aborts at their laid-out
+# geometry, keyed by the map's repo-relative path and the variant: ``leaf:<id>``
+# for a leaf appended to section ``<id>``, or an orientation name for the map's
+# image under that rotation or reflection.
+VARIANT_PROBE_ABORTS = _variant_probe_aborts()
+
+
+def variant_probe_abort(
+    path: Path, variant: str
+) -> tuple[type[BaseException], str] | None:
+    """*path*'s :data:`VARIANT_PROBE_ABORTS` entry for *variant*, if any."""
+    rel = path.resolve().relative_to(_ROOT.resolve()).as_posix()
+    return VARIANT_PROBE_ABORTS.get((rel, variant))
+
+
+def probe_layouts(
+    text: str,
+    abort: tuple[type[BaseException], str] | None = None,
+    **prepare_kwargs: Any,
+) -> list[MetroGraph]:
+    """Each layout the label probe saw while *text* was laid out.
+
+    With *abort*, laying out must raise it, by type and message start, and the
+    last layout is the one whose routing aborted.
+    """
+    import copy
+    import re
+
+    from nf_metro.api import prepare_graph
+    from nf_metro.layout import engine
+
+    seen: list[MetroGraph] = []
+    real = engine._residual_label_overlaps
+
+    def probe(graph: MetroGraph) -> Any:
+        seen.append(copy.deepcopy(graph))
+        return real(graph)
+
+    with (
+        warnings.catch_warnings(),
+        mock.patch.object(engine, "_residual_label_overlaps", probe),
+        pytest.raises(abort[0], match=re.escape(abort[1]))
+        if abort is not None
+        else contextlib.nullcontext(),
+    ):
+        warnings.simplefilter("ignore")
+        prepare_graph(text, **prepare_kwargs)
+    return seen
+
+
+def layout_at_probe(
+    text: str, abort: tuple[type[BaseException], str], **prepare_kwargs: Any
+) -> MetroGraph:
+    """The layout a map reaches when its label probe raises *abort*, for a
+    placement property of a map whose routing aborts."""
+    return probe_layouts(text, abort, **prepare_kwargs)[-1]
+
+
+def _lane_reach_abort(
+    *, raised: bool = True, line: str = "a returning line"
+) -> pytest.MarkDecorator:
+    from nf_metro.layout.phases.guards import PhaseInvariantError
+
+    return pytest.mark.xfail(
+        raises=PhaseInvariantError if raised else None,
+        strict=True,
+        reason=f"the lane plan seats {line} "
+        "past the vertical bundle's line count, so the marker outgrows the "
+        "label room reserved at sizing and the Stage 6.12b guard raises",
+    )
+
+
+# Maps, by stem, whose vertical bundle a returning line widens past its line
+# count, as in the co-column BT witness above.
+LANE_REACH_ABORT = _lane_reach_abort()
+LANE_REACH_STEMS = frozenset({"unpatched_mates_resized", "f8402283"})
+# A line carried in a lane straight across a seam into a vertical bundle with
+# fewer lines reaches past that bundle the same way.
+INHERITED_LANE_REACH_ABORT = _lane_reach_abort(
+    line="a line inherited straight across a seam"
+)
+
+
+def lane_reach_param(path: Path, *, raised: bool = True) -> Any:
+    """*path*, as a strict xfail when its map is a lane-reach abort; *raised*
+    False for a harness that reports the abort as its own failure."""
+    if path.stem in LANE_REACH_STEMS:
+        return pytest.param(path, marks=_lane_reach_abort(raised=raised))
+    return path
+
+
 def corpus_params(
     corpus: list[tuple[str, Path, bool]], *, unpacked: bool = True
 ) -> list:
@@ -416,6 +583,17 @@ def curve_abort_softened(active: bool = True) -> Iterator[None]:
 
     with mock.patch.object(svg, "assert_render_curve_invariants", warn_instead):
         yield
+
+
+def laid_out(path: str | Path) -> MetroGraph:
+    """The graph ``prepare_graph`` lays out for the map at *path*, relative to
+    the repository root, with its warnings silenced."""
+    from nf_metro.api import prepare_graph
+
+    source = _ROOT / path
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return prepare_graph(source.read_text(), source_dir=str(source.parent))
 
 
 def parse_and_layout(text: str, source_dir: str = "", **kwargs) -> MetroGraph:

@@ -18,8 +18,11 @@ from nf_metro.layout.phases._common import _restoring_layout_geometry
 from nf_metro.parser.model import LayoutGeometryWarning, MetroGraph, is_bypass_v
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from nf_metro.layout.labels import LabelOverlap, LabelPlacement
     from nf_metro.layout.routing.common import RoutedPath
+    from nf_metro.parser.model import Station
 
 # Cap on spread-loop passes.  Each pass strictly widens the binding axis,
 # so a handful suffices to clear any realistic crowding before giving up.
@@ -37,24 +40,25 @@ _Probe = tuple[
 
 
 def _icon_label_obstacles(
-    graph: MetroGraph, offsets: dict[tuple[str, str], float]
+    graph: MetroGraph,
+    offsets: dict[tuple[str, str], float],
+    stations: Iterable[Station] | None = None,
 ) -> list[tuple[float, float, float, float]]:
-    """Terminus file-icon boxes as the renderer feeds them to label placement."""
-    from nf_metro.render.svg import _compute_icon_obstacles
+    """Terminus file-icon boxes as the renderer feeds them to label placement,
+    at the size they are drawn, for *stations* (default: the graph's)."""
+    from nf_metro.render.svg import _drawn_theme, _icon_obstacles_by_station
     from nf_metro.themes import resolve_theme
 
-    return _compute_icon_obstacles(graph, resolve_theme(graph), offsets)
+    theme = _drawn_theme(resolve_theme(graph), graph)
+    return list(_icon_obstacles_by_station(graph, theme, offsets, stations).values())
 
 
-def _probe_label_placements(
-    graph: MetroGraph, *, icon_aware: bool = False
-) -> _Probe | None:
+def _probe_label_placements(graph: MetroGraph, *, icon_aware: bool = False) -> _Probe:
     """Run the renderer's offset/route/label pipeline at the current layout.
 
     Returns the computed ``(station_offsets, routes, placements)`` so callers
-    can inspect the settled geometry and labelling the renderer would draw, or
-    ``None`` if routing/placement raises (a transient failure never blocks
-    layout).  Snapshots and restores the in-place mutations route/place make.
+    can inspect the settled geometry and labelling the renderer would draw.
+    Snapshots and restores the in-place mutations route/place make.
 
     ``icon_aware`` feeds terminus file icons in as label obstacles, matching
     what the renderer does.  A label the renderer sides off an icon is then
@@ -67,27 +71,43 @@ def _probe_label_placements(
     search and the label-overlap guard reason about the unlifted geometry; the
     lift only moves a label closer to its own pill and never changes which
     labels overlap their neighbours in a way the search should react to.
+
+    Routes are taken as the render's first pass takes them: a convergence pair
+    short of clearance records its requirement instead of raising. A routing
+    abort on a fold-compressed grid raises the render's
+    :class:`FoldThresholdError`, as the render itself would.
     """
     from nf_metro.layout.labels import place_labels
-    from nf_metro.layout.routing import compute_station_offsets, route_edges_centred
+    from nf_metro.layout.routing import (
+        compute_station_offsets,
+        observe_route_edges_centred,
+    )
+    from nf_metro.render.svg import _FOLD_REFRAMED_ABORTS, _fold_threshold_error
 
     with _restoring_layout_geometry(graph):
+        offsets = compute_station_offsets(graph)
         try:
-            offsets = compute_station_offsets(graph)
-            routes = route_edges_centred(graph, station_offsets=offsets)
-            placements = place_labels(
+            routes = observe_route_edges_centred(
                 graph,
                 station_offsets=offsets,
-                routes=routes,
-                icon_obstacles=(
-                    _icon_label_obstacles(graph, offsets) if icon_aware else None
-                ),
-                label_angle=graph.label_angle or 0.0,
-                lift_wrapped_labels=False,
-            )
-            return offsets, routes, placements
-        except Exception:
-            return None
+                allow_convergence_clearance_requirements=True,
+            ).routes
+        except _FOLD_REFRAMED_ABORTS as exc:
+            reframed = _fold_threshold_error(graph)
+            if reframed is not None:
+                raise reframed from exc
+            raise
+        placements = place_labels(
+            graph,
+            station_offsets=offsets,
+            routes=routes,
+            icon_obstacles=(
+                _icon_label_obstacles(graph, offsets) if icon_aware else None
+            ),
+            label_angle=graph.label_angle or 0.0,
+            lift_wrapped_labels=False,
+        )
+        return offsets, routes, placements
 
 
 def _unsided_placements(graph: MetroGraph) -> dict[str, LabelPlacement]:
@@ -95,12 +115,8 @@ def _unsided_placements(graph: MetroGraph) -> dict[str, LabelPlacement]:
 
     The reach a label has before a terminus file icon narrows its choices, which
     is what a clearance lever measured in whole grid columns is sized against.
-    Empty if the probe fails.
     """
-    probe = _probe_label_placements(graph)
-    if probe is None:
-        return {}
-    _offsets, _routes, placements = probe
+    _offsets, _routes, placements = _probe_label_placements(graph)
     return {p.station_id: p for p in placements if p.station_id}
 
 
@@ -258,12 +274,8 @@ def _residual_label_overlaps(graph: MetroGraph) -> list[LabelOverlap]:
     the spread loop widens spacing for and what the final guard validates.
     Probes icon-aware, so an overlap that only exists once the renderer has
     sided a label off a terminus icon reaches the search that can widen it away.
-    Returns an empty list if routing/placement raises.
     """
-    probe = _probe_label_placements(graph, icon_aware=True)
-    if probe is None:
-        return []
-    offsets, _routes, placements = probe
+    offsets, _routes, placements = _probe_label_placements(graph, icon_aware=True)
     return _overlaps_from(graph, offsets, placements)
 
 
@@ -287,12 +299,9 @@ def _reflowed_label_station_ids(graph: MetroGraph) -> set[str]:
 
     Probes icon-aware, so the answer is the set the renderer draws: a terminus
     file icon narrows a label's choice of side and can be what forced the
-    re-flow.  Returns an empty set if routing/placement raises.
+    re-flow.
     """
-    probe = _probe_label_placements(graph, icon_aware=True)
-    if probe is None:
-        return set()
-    _offsets, _routes, placements = probe
+    _offsets, _routes, placements = _probe_label_placements(graph, icon_aware=True)
     return _reflowed_from(graph, placements)
 
 
@@ -305,13 +314,8 @@ def _reflowed_and_residual_overlaps(
     of the re-flowed set and the presence of leftover overlaps -- off a single
     route-and-place pass.  Probes icon-aware, matching
     :func:`_reflowed_label_station_ids` and :func:`_residual_label_overlaps`.
-
-    Returns ``(set(), [])`` if routing/placement raises.
     """
-    probe = _probe_label_placements(graph, icon_aware=True)
-    if probe is None:
-        return set(), []
-    offsets, _routes, placements = probe
+    offsets, _routes, placements = _probe_label_placements(graph, icon_aware=True)
     return _reflowed_from(graph, placements), _overlaps_from(graph, offsets, placements)
 
 
@@ -325,13 +329,9 @@ def _struck_stations_and_collinear(graph: MetroGraph) -> tuple[set[str], bool]:
     step-back from a single route+place pass.  Probes icon-aware, so a strike is
     judged on the placement the renderer draws.
 
-    Returns ``(set(), False)`` on probe failure.  See
-    :func:`_struck_label_station_ids` and :func:`_collinear_from`.
+    See :func:`_struck_label_station_ids` and :func:`_collinear_from`.
     """
-    probe = _probe_label_placements(graph, icon_aware=True)
-    if probe is None:
-        return set(), False
-    offsets, routes, placements = probe
+    offsets, routes, placements = _probe_label_placements(graph, icon_aware=True)
     struck = _struck_label_station_ids(graph, offsets, routes, placements)
     return struck, _collinear_from(graph, offsets, routes)
 
@@ -430,10 +430,7 @@ def _bypass_v_collapsed_flat_gaps(graph: MetroGraph) -> set[tuple[str, int]]:
     """
     if not any(is_bypass_v(e.source) or is_bypass_v(e.target) for e in graph.edges):
         return set()
-    probe = _probe_label_placements(graph)
-    if probe is None:
-        return set()
-    _offsets, routes, _placements = probe
+    _offsets, routes, _placements = _probe_label_placements(graph)
     return _bypass_v_flat_gaps_from(graph, routes) | _vertical_bypass_v_short_runouts(
         graph, routes
     )
@@ -450,10 +447,7 @@ def _label_clearance_issues(
     :func:`_struck_label_station_ids`, :func:`_collinear_from`, and
     :func:`_bypass_v_flat_gaps_from`.
     """
-    probe = _probe_label_placements(graph, icon_aware=True)
-    if probe is None:
-        return set(), False, set()
-    offsets, routes, placements = probe
+    offsets, routes, placements = _probe_label_placements(graph, icon_aware=True)
     struck = _struck_label_station_ids(graph, offsets, routes, placements)
     return (
         struck,
@@ -463,14 +457,8 @@ def _label_clearance_issues(
 
 
 def _placed_name_label_station_ids(graph: MetroGraph) -> set[str]:
-    """Return station ids that ``place_labels`` emits a name label for.
-
-    Returns an empty set if routing/placement raises.
-    """
-    probe = _probe_label_placements(graph)
-    if probe is None:
-        return set()
-    _offsets, _routes, placements = probe
+    """Return station ids that ``place_labels`` emits a name label for."""
+    _offsets, _routes, placements = _probe_label_placements(graph)
     return {p.station_id for p in placements if p.station_id}
 
 
@@ -563,7 +551,7 @@ def _bypass_label_obstacles(
     around.  The router consumes this to seat the V's flat-run corners clear of
     that label.  Boxes are in rendered (offset-applied) coordinates and only
     cover Vs whose bypassed station carries a drawn name; the result is empty
-    when no bypass V exists or the probe fails.
+    when no bypass V exists.
 
     The probe routes against no obstacle boxes, so the boxes depend on the
     layout alone.  Seating a V against a box can move a label, so a probe that
@@ -581,12 +569,9 @@ def _bypass_label_obstacles(
     seated = graph.bypass_label_obstacles
     graph.bypass_label_obstacles = {}
     try:
-        probe = _probe_label_placements(graph)
+        _offsets, _routes, placements = _probe_label_placements(graph)
     finally:
         graph.bypass_label_obstacles = seated
-    if probe is None:
-        return {}
-    _offsets, _routes, placements = probe
     ink_by_sid = {
         p.station_id: label_glyph_ink_bbox(p)
         for p in placements

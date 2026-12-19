@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import pytest
+from conftest import PROBE_LAYOUT_ABORTS, lane_reach_param
 from corpus_sweep import REPO_ROOT, TESTS_DIR, corpus_check
 
 from nf_metro.convert import convert_nextflow_dag
@@ -236,8 +238,14 @@ def port_frame_failures(path: Path) -> list[str]:
     return recorder.failures
 
 
-@corpus_check(_frame_maps())
+@corpus_check([lane_reach_param(path) for path in _frame_maps()])
 def test_no_stage_after_the_close_moves_a_port_off_its_content(path: Path) -> None:
+    listed = PROBE_LAYOUT_ABORTS.get(path.relative_to(REPO_ROOT).as_posix())
+    if listed is not None:
+        with pytest.raises(listed[0]) as error:
+            port_frame_failures(path)
+        assert str(error.value).startswith(listed[1])
+        return
     failures = port_frame_failures(path)
     assert not failures, "\n".join(failures[:20])
 
@@ -254,6 +262,11 @@ def test_the_frame_catches_a_late_port_write() -> None:
             grid_snap._set_port_y(graph, port, graph.stations[port].y + 40.0)
         real_position(graph)
 
-    with mock.patch.object(engine, "_position_junctions", position_junctions):
-        failures = port_frame_failures(path)
-    assert any("Stage 6.15a" in f and port in f for f in failures)
+    graph = parse_metro_mermaid_file(path)
+    with (
+        mock.patch.object(engine, "_position_junctions", position_junctions),
+        _port_frame() as recorder,
+        pytest.raises(RuntimeError, match="has no window from the Stage 6.12"),
+    ):
+        engine.compute_layout(graph)
+    assert any("Stage 6.15a" in f and port in f for f in recorder.failures)

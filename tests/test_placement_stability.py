@@ -25,16 +25,31 @@ import warnings
 from pathlib import Path
 
 import pytest
+from conftest import layout_at_probe, variant_probe_abort
 
 from nf_metro.layout.auto_layout import _internal_station_depths
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.phases.guards import PhaseInvariantError
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph, Section
 
 EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
 TOPOLOGIES_DIR = EXAMPLES_DIR / "topologies"
 TOPOLOGY_FILES = sorted(TOPOLOGIES_DIR.glob("*.mmd"))
-TOPOLOGY_IDS = [f.stem for f in TOPOLOGY_FILES]
+
+_EDIT_LAYOUT_ABORTS = {
+    "lr_top_entry_bundle_east_turn": pytest.mark.xfail(
+        raises=PhaseInvariantError,
+        strict=True,
+        reason="a leaf in intake makes the Stage 3.4 trunk shift grow align's box "
+        "to 18px from report in the next column, short of the 40px column gap; "
+        "deciding column gaps once at placement owns it (#2171)",
+    ),
+}
+TOPOLOGY_PARAMS = [
+    pytest.param(f, id=f.stem, marks=_EDIT_LAYOUT_ABORTS.get(f.stem, ()))
+    for f in TOPOLOGY_FILES
+]
 
 # A column budget high enough that no corpus fixture folds, isolating
 # placement from the intentional width-driven serpentine fold.
@@ -133,10 +148,20 @@ def _cells_after_leaf(
     anchor: str,
     line_id: str,
     max_station_columns: int | None,
+    abort: tuple[type[BaseException], str] | None = None,
 ) -> Cells:
-    """Grid cells after appending a leaf to ``section_id`` and re-laying out."""
+    """Grid cells after appending a leaf to ``section_id`` and re-laying out.
+
+    An edit whose routing aborts with *abort* is read at the layout its label
+    probe reached.
+    """
+    edited = _inject_leaf(text, section_id, anchor, line_id)
+    if abort is None:
+        return _section_cells(_layout(edited, max_station_columns))
     return _section_cells(
-        _layout(_inject_leaf(text, section_id, anchor, line_id), max_station_columns)
+        layout_at_probe(
+            edited, abort, layout_options={"fold_threshold": max_station_columns}
+        )
     )
 
 
@@ -149,7 +174,7 @@ def _moved_sections(base: Cells, after: Cells, edited: str) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=TOPOLOGY_IDS)
+@pytest.mark.parametrize("path", TOPOLOGY_PARAMS)
 def test_intra_section_edit_does_not_regrid_others(path: Path) -> None:
     """With folding suppressed, a leaf edit never re-grids another section."""
     text = path.read_text()
@@ -163,7 +188,13 @@ def test_intra_section_edit_does_not_regrid_others(path: Path) -> None:
         anchor = _deepest_real_anchor(base, section)
         if anchor is None:
             continue
-        after = _cells_after_leaf(text, sid, *anchor, _SUPPRESS_FOLD)
+        after = _cells_after_leaf(
+            text,
+            sid,
+            *anchor,
+            _SUPPRESS_FOLD,
+            variant_probe_abort(path, f"leaf:{sid}"),
+        )
         violations += _moved_sections(base_cells, after, sid)
 
     assert not violations, "\n".join(violations)

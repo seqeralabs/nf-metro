@@ -477,7 +477,7 @@ The Tier C oracle `check_cross_edge_corners_concentric` holds the drawn corners 
 ## Envelope settlement
 
 `settle_route_envelopes` turns a negative capacity slack into a translation.
-It runs at the render boundary, after label wrapping and the header reconcile have consumed part of the gaps.
+It runs at the render boundary, after the label pass.
 It owns exactly one kind of write: the global offset of a grid row or grid column, applied to whole sections along with the stations and ports they contain.
 Section sizes, a station's place inside its section, plan frames, lane order, port sides and author pins are all frozen inputs.
 
@@ -509,16 +509,15 @@ Reroute ledger deltas may therefore be reported without leaving route attributio
 flowchart TD
     J["re-derive junctions<br/>from the ports they join"]
     R1["route: first pass"]
-    LB["place labels<br/>may carry a port with its box edge"]
-    HD["header reconcile<br/>may push lower rows down"]
+    LB["place labels<br/>into the room layout reserved"]
     ST["settle_route_envelopes"]
     R2["route: second pass,<br/>handed the frozen ledger"]
     FZ["assert decisions frozen"]
-    HB["final label pass<br/>hold_port_anchored_edges"]
+    HB["final label pass"]
     GD["Tier-A guards and reservation<br/>containment, on settled geometry"]
     LG[("RouteReservation<br/>ledger")]
 
-    J --> R1 --> LB --> HD --> ST --> R2 --> FZ --> HB --> GD
+    J --> R1 --> LB --> ST --> R2 --> FZ --> HB --> GD
     R1 -. publishes .-> LG
     LG -. sized against .-> ST
     LG -. seated from .-> R2

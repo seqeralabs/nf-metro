@@ -33,7 +33,10 @@ from nf_metro.layout.lane_plan import (
     planned_offsets,
     recorded_lane_plan,
 )
-from nf_metro.layout.phases._common import _station_bundle_offset_span
+from nf_metro.layout.phases._common import (
+    _station_bundle_offset_span,
+    rail_marker_span,
+)
 from nf_metro.layout.port_order_plan import Approach, port_travel
 from nf_metro.layout.routing.common import (
     bypass_bottom_y,
@@ -417,11 +420,9 @@ def drawn_lane_span(
     of the station's lanes ends on this segment.  A rail station spans the
     rails it uses; a lane-less station is its own point.
     """
-    if station.rail_top_y is not None and station.rail_bottom_y is not None:
-        used = station.rail_used_ys or [station.y]
-        return (station.x, min(used)), (station.x, max(used))
     if graph.station_is_rail(station.id):
-        return (station.x, station.y), (station.x, station.y)
+        lo, hi = rail_marker_span(station) or (station.y, station.y)
+        return (station.x, lo), (station.x, hi)
     lo, hi = drawn_bundle_span(graph, station, station_offsets, positive_fan)
     frame = _station_lane_frame(graph, station, positive_fan)
     if frame is not None and frame.secondary.name == "x":

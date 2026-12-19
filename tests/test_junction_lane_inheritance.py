@@ -27,6 +27,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from conftest import PROBE_LAYOUT_ABORTS, layout_at_probe
+
 from nf_metro.api import prepare_graph
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.phases._common import routes_through_unrelated_sections
@@ -142,9 +144,12 @@ def test_a_reversed_section_carries_the_junctions_riding_its_exit_ports() -> Non
     feed that arrived on it.  ``seed_41`` is the corpus's only map whose
     sections are reversed end-to-end by a fan-out junction's drop into a
     same-column entry, which is the pass that strands a junction this way.
+    Its routing aborts, so the lanes are read at the layout its label probe
+    reached.
     """
-    graph = parse_metro_mermaid((ROOT / REVERSED_FIXTURE).read_text())
-    compute_layout(graph)
+    graph = layout_at_probe(
+        (ROOT / REVERSED_FIXTURE).read_text(), PROBE_LAYOUT_ABORTS[REVERSED_FIXTURE]
+    )
     offsets = compute_station_offsets(graph)
     feeders = divergence_junction_exit_ports(graph)
     assert feeders, f"{REVERSED_FIXTURE} no longer carries a junction fed by a port"

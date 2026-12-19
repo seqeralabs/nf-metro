@@ -783,10 +783,6 @@
     "note": "A route without exit-turn membership is supported: it can participate in a feasible same-destination cohort while declining the optional settled-turn ownership refresh. A membership with no assignment is malformed, but the collapsed gate also covers the valid no-membership case. Reachable; wants a minimal fixture.",
     "status": "needs-review"
   },
-  "member_geometry.py::if not clearance_granted or shortfall > COORD_TOLERANCE:::#1": {
-    "note": "An allow pass reaches this with a short same-destination cohort that holds no clearance grant and has no shortfall to publish, so it has nothing to seat. same_destination_short_overlap takes it under x_spacing=60/y_spacing=40, track_gap=6 and x_spacing=80/section_y_gap=70, but no fixture does under the default options this corpus renders. Reachable; wants a fixture whose authored spacing leaves the cohort clear of its shortfall.",
-    "status": "needs-review"
-  },
   "member_geometry.py::if membership is None or membership.axis is None:::#1": {
     "note": "Routes without exit-turn membership or an owned axis are supported cohort members: they remain geometrically movable while declining exit-turn replanning. The corpus does not yet carry that ownership mix. Reachable; wants a minimal fixture.",
     "status": "needs-review"
@@ -1947,6 +1943,10 @@
     "note": "In _right_entry_gap_above_fits: the canvas headroom above the topmost row always holds the run, and below another row the band is the inter-row gap, which the row-gap enforcer widens to fit an inter-row bundle; no fixture leaves it too narrow. Not proven unreachable.",
     "status": "needs-review"
   },
+  "inter_section_handlers.py::if not _gap_above_holds_run(graph, f.tgt_row):::#1": {
+    "note": "In _left_entry_gap_above_fits, mirror of the right-entry gate: the canvas headroom above the topmost row always holds the run, and below another row the band is the inter-row gap, which the row-gap enforcer widens to fit; no fixture leaves it too narrow. Not proven unreachable.",
+    "status": "needs-review"
+  },
   "inter_section_handlers.py::if lowest is not None and y > (cap := section_header_safe_cap(lowest)):::#1": {
     "note": "In _row_under_run_y: the arm caps a same-row under-run at the highest header badge among the lower-row sections in the columns after the source. tests/data/gate_witnesses/f8402075.mmd and tests/data/canvas_placement/f8403977.mmd run under their row with no lower-row section in those columns; a map whose next row starts within BYPASS_CLEARANCE plus the badge clearance under the run takes it, and no swept map has one.",
     "status": "needs-review"
@@ -2049,6 +2049,18 @@
   },
   "tb_handlers.py::if own is None:::#1": {
     "note": "section_link_co_row_feeder: `_section_link_diagonal` draws no diagonal for the edge, so it is no co-row feeder. No fixture takes it: content-derived synthetic ids (#2238) sort the helpers of `tests/fixtures/co_column_feeders_shared_diagonal_bt.mmd` in an order that misses it (counter-numbered ids take it). One generated map reaches it and aborts (`realistic/f8401245.mmd`). No ok-rendering witness found.",
+    "status": "needs-review"
+  },
+  "common.py::elif tgt_sec:::#1": {
+    "note": "inter_section_corridor falls back to a source-column key when the target station has no section. Reachable only for a diagonal edge into a sectionless target; no ok-rendering fixture routes one in its final geometry (tests/data/gate_witnesses/f8402979.mmd reaches it only in a transient label-probe route). Open until a fixture presents one.",
+    "status": "needs-review"
+  },
+  "normalize.py::if port is not None and port.is_entry:::#1": {
+    "note": "_bundle_divergent_distinct_descents' fall-through for a fan whose single target is not an entry port. No ok-rendering fixture presents one in final geometry. Open until a fixture presents one.",
+    "status": "needs-review"
+  },
+  "normalize.py::if tail_overlap(tail_by_line) < 2 * curve_radius - COORD_TOLERANCE:::#1": {
+    "note": "A corridor shorter than two curve radii defers to the descent-length heuristic. Reachable only by tests/data/gate_witnesses/f8401189.mmd, which aborts at the exit-turn snapshot assertion before the arm settles; no ok-rendering map takes it. Open until one does.",
     "status": "needs-review"
   }
 }

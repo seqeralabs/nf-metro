@@ -28,7 +28,11 @@ from dataclasses import dataclass, replace
 from enum import Enum
 
 from nf_metro.layout.constants import LINE_GAP, SAME_COORD_TOLERANCE
-from nf_metro.layout.geometry import flow_port_sides, lanes_run_along_y
+from nf_metro.layout.geometry import (
+    flow_port_sides,
+    lane_run_box,
+    lanes_run_along_y,
+)
 from nf_metro.layout.level_runs import level_runs
 from nf_metro.parser.model import (
     BYPASS_V_PREFIX,
@@ -254,34 +258,133 @@ def unseated_margin_loops(graph: MetroGraph, section_id: str) -> list[HelperSeat
     return list(margin_seats(section_seats(graph, section_id)).values())
 
 
-def record_beside_label_sides(
+def _skirting_seats(
     graph: MetroGraph, section_id: str, stations: Mapping[str, Station]
-) -> None:
-    """Record the side along X each vertical-flow request helper skirts on.
+) -> list[HelperSeat]:
+    """*section_id*'s request helper seats that skirt a station along X, by
+    helper id, whose anchors *stations* holds."""
+    return [
+        seat
+        for _helper_id, seat in sorted(section_seats(graph, section_id).items())
+        if not seat.flow_on_x
+        and {seat.column_anchor, seat.lane_anchor} <= stations.keys()
+    ]
 
-    Read from the positions *stations* hold at the end of *section_id*'s
-    Stage 1.1, replacing any earlier run's record for those stations.  Where
-    several helpers skirt one station, the first by helper id that sits off
-    its X decides.  The skipped station's beside-pill label takes the other
-    side: Stage 1.1 reserves its room there and the label pass draws it there.
+
+def skirted_sides(
+    graph: MetroGraph, section_id: str, stations: Mapping[str, Station]
+) -> dict[str, float]:
+    """The side along X a vertical-flow request helper skirts each station on.
+
+    Read from the positions *stations* hold.  Where several helpers skirt one
+    station, the first by helper id that sits off its X decides.
     """
-    sides = graph._bypass_request_state.beside_label_sides
-    for sid in stations:
-        sides.pop(sid, None)
-    for _helper_id, seat in sorted(section_seats(graph, section_id).items()):
-        if (
-            seat.flow_on_x
-            or seat.column_anchor in sides
-            or not {seat.column_anchor, seat.lane_anchor} <= stations.keys()
-        ):
+    skirted: dict[str, float] = {}
+    for seat in _skirting_seats(graph, section_id, stations):
+        if seat.column_anchor in skirted:
             continue
         delta = seat_position(graph, seat, stations)[0] - stations[seat.column_anchor].x
         if abs(delta) > SAME_COORD_TOLERANCE:
-            sides[seat.column_anchor] = 1.0 if delta > 0 else -1.0
+            skirted[seat.column_anchor] = 1.0 if delta > 0 else -1.0
+    return skirted
+
+
+def _helper_lane_boxes(
+    graph: MetroGraph, section_id: str, stations: Mapping[str, Station]
+) -> list[tuple[float, float, float, float]]:
+    """Each vertical-flow request helper's lane at its seat, as a box.
+
+    The lane spans the minimum visible flat along the flow and every line the
+    helper carries across it, at its widest stacking.
+    """
+    from nf_metro.layout.constants import graph_offset_step
+    from nf_metro.layout.pass_metrics import (
+        min_station_flat_length,
+        station_stroke_approx,
+    )
+
+    step = graph_offset_step(graph)
+    half_flat = min_station_flat_length() / 2
+    boxes = []
+    for seat in _skirting_seats(graph, section_id, stations):
+        x, y = seat_position(graph, seat, stations)
+        across = max(len(seat.lines) - 1, 0) * step + station_stroke_approx()
+        boxes.append(lane_run_box(x, y, across, half_flat, True))
+    return boxes
+
+
+def beside_labelled_stations(stations: Mapping[str, Station]) -> list[Station]:
+    """The stations among *stations* whose label hangs beside their pill, in
+    label-pass order."""
+    return sorted(
+        (
+            s
+            for s in stations.values()
+            if s.label.strip()
+            and not s.is_port
+            and not s.is_hidden
+            and not s.is_terminus
+        ),
+        key=lambda s: (s.layer, s.track),
+    )
+
+
+def record_beside_label_sides(
+    graph: MetroGraph, section_id: str, stations: Mapping[str, Station]
+) -> None:
+    """Record the side along X each vertical-flow beside-pill label takes.
+
+    Read from the positions *stations* hold at the end of *section_id*'s
+    Stage 1.1, replacing any earlier run's record for those stations.  In
+    label-pass order, a label takes the side away from the request helper that
+    skirts its station (:func:`skirted_sides`), else the low-x side, and the
+    other side when its label there, hung at the furthest its pill can reach
+    (:func:`~nf_metro.layout.labels.beside_label_room`), would overlap a
+    terminus icon, a request helper's lane or a label placed before it.
+    Stage 1.1 reserves the label's room on that side and the label pass draws
+    it there.
+    """
+    from nf_metro.layout.labels import (
+        _has_collision,
+        _make_obstacle_placements,
+        beside_label_candidate,
+    )
+    from nf_metro.layout.phases.spacing import _icon_label_obstacles
+
+    sides = graph._bypass_request_state.beside_label_sides
+    for sid in stations:
+        sides.pop(sid, None)
+    section = graph.sections[section_id]
+    if lanes_run_along_y(section.direction or "LR"):
+        return
+    labelled = beside_labelled_stations(stations)
+    if not labelled:
+        return
+    skirted = skirted_sides(graph, section_id, stations)
+    # An off-track station is seated after Stage 1.1, by a seat that reads
+    # the label room, so its icon is no input here.
+    icons = _icon_label_obstacles(
+        graph,
+        {},
+        stations=[s for _sid, s in sorted(stations.items()) if not s.off_track],
+    )
+    placed = _make_obstacle_placements(
+        [*icons, *_helper_lane_boxes(graph, section_id, stations)]
+    )
+    for station in labelled:
+        side = -skirted.get(station.id, 1.0)
+        candidate = beside_label_candidate(graph, section, station, side)
+        if _has_collision(candidate, placed):
+            side = -side
+            candidate = beside_label_candidate(graph, section, station, side)
+        sides[station.id] = side
+        placed.append(candidate)
 
 
 def beside_label_side(graph: MetroGraph, station_id: str) -> float | None:
-    """The side along X a request helper skirts vertical-flow *station_id* on."""
+    """The side along X vertical-flow *station_id*'s label hangs on: -1.0 on
+    the low-x side, +1.0 on the high-x side, ``None`` when Stage 1.1 recorded
+    none."""
     return graph._bypass_request_state.beside_label_sides.get(station_id)
 
 
@@ -433,6 +536,47 @@ def seat_margin_helpers(graph: MetroGraph) -> None:
         state.replacements.update(record.detours)
     if was_resolved:
         state.resolved_edges = list(graph.edges)
+    _require_helper_lanes_clear_of_label_room(graph)
+
+
+def _require_helper_lanes_clear_of_label_room(graph: MetroGraph) -> None:
+    """Raise if a request helper's lane runs through a beside-pill label's room.
+
+    Stage 1.1 decided each vertical-flow label's side against the helpers'
+    seats; a seat is no input to that room, so a lane in it is an invariant
+    failure, not something a seat moves to clear.
+    """
+    from nf_metro.layout.labels import (
+        _label_text_height,
+        _request_helper_lanes,
+        beside_label_span,
+    )
+    from nf_metro.layout.phases.guards import PhaseInvariantError
+
+    lanes = _request_helper_lanes(graph, None)
+    if not lanes:
+        return
+    for section in graph.sections.values():
+        if lanes_run_along_y(section.direction or "LR"):
+            continue
+        for sid in section.station_ids:
+            station = graph.stations.get(sid)
+            side = beside_label_side(graph, sid)
+            if station is None or side is None:
+                continue
+            x0, x1 = sorted(beside_label_span(graph, section, station, side))
+            half_height = _label_text_height(station.label) / 2
+            for lx0, ly0, lx1, ly1 in lanes:
+                if (
+                    lx0 < x1
+                    and lx1 > x0
+                    and ly0 < station.y + half_height
+                    and ly1 > station.y - half_height
+                ):
+                    raise PhaseInvariantError(
+                        f"a request helper's lane runs through the label room of "
+                        f"{sid!r} in {section.id!r}"
+                    )
 
 
 def withdraw_bypass_requests(graph: MetroGraph) -> None:

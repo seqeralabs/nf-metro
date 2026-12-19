@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Iterable
+from collections.abc import Collection
 
 from nf_metro.layout.bypass_requests import (
     beside_label_side,
+    beside_labelled_stations,
     lane_changing_helpers,
     loop_departures,
     margin_loop_view,
     record_beside_label_sides,
     resolve_section_bypass_requests,
     seat_position,
+    skirted_sides,
     unseated_margin_loops,
 )
 from nf_metro.layout.constants import (
@@ -26,17 +28,13 @@ from nf_metro.layout.constants import (
     ICON_INTER_GAP,
     LABEL_BBOX_MARGIN,
     LABEL_MARGIN,
-    LABEL_PAD,
     LINE_GAP,
     MIN_STRAIGHT_PORT,
     SAME_COORD_TOLERANCE,
-    TB_LINE_Y_OFFSET,
-    TB_PILL_EDGE_OFFSET,
     TERMINUS_ICON_GAP,
     TERMINUS_ICON_ROOM,
     TERMINUS_ICON_ROOM_V,
     TERMINUS_WIDTH,
-    graph_offset_step,
 )
 from nf_metro.layout.geometry import (
     Axis,
@@ -50,7 +48,7 @@ from nf_metro.layout.geometry import (
 )
 from nf_metro.layout.labels import (
     _label_text_height,
-    beside_label_gap,
+    beside_label_room,
     label_text_width,
 )
 from nf_metro.layout.layers import assign_layers
@@ -543,12 +541,19 @@ def _layout_single_section(
     # extent, and only by enough for the diversion curve to clear the
     # section edge (~the corner radius + half a station flat) - much less
     # than the full station_y_padding (which is reserved for label
-    # clearance around real stations).
+    # clearance around real stations).  A MARGIN loop not yet a station
+    # counts at its seat.
     real_for_bbox = [s for s in sub.stations.values() if not is_bypass_v(s.id)]
     if not real_for_bbox:
         real_for_bbox = list(sub.stations.values())
+    loop_seats = [
+        seat_position(graph, seat, sub.stations)
+        for seat in unseated_margin_loops(graph, section.id)
+    ]
     bypass_v_ys = [s.y for s in sub.stations.values() if is_bypass_v(s.id)]
+    bypass_v_ys += [y for _x, y in loop_seats]
     bypass_v_xs = [s.x for s in sub.stations.values() if is_bypass_v(s.id)]
+    bypass_v_xs += [x for x, _y in loop_seats]
     xs = [s.x for s in real_for_bbox]
     ys = [s.y for s in real_for_bbox]
     extra_label_h = _multiline_label_padding(sub)
@@ -628,14 +633,6 @@ def _layout_single_section(
     section.bbox_h = bbox_bot - bbox_top
 
     # Apply direction-specific bbox adjustments
-    _adjust_tb_labels(
-        sub,
-        section,
-        [
-            seat_position(graph, seat, sub.stations)[0]
-            for seat in unseated_margin_loops(graph, section.id)
-        ],
-    )
     record_beside_label_sides(graph, section.id, sub.stations)
     _reserve_beside_label_room(sub, section, graph)
     _adjust_tb_entry_shifts(section, sub, graph, y_spacing)
@@ -1037,73 +1034,40 @@ def _enforce_min_extent(
             axis.set(station, axis.get(station) + shift)
 
 
-def _adjust_tb_labels(
-    sub: MetroGraph, section: Section, loop_xs: Iterable[float] = ()
-) -> None:
-    """Vertical-flow sections: expand bbox and shift stations along the lane
-    axis so side-placed labels fit.
-
-    A vertical flow (TB/BT) stacks its lines along X and places labels beside
-    the pill (extending leftward, ``text_anchor=end``), so the lane-axis (X)
-    extent must be reserved.  Horizontal flows place labels above/below and
-    reserve no extra X here.  *loop_xs* are the lanes of bypass loops that
-    are no stations yet; labels clear them like any lane.
-    """
-    if lanes_run_along_y(section.direction):
-        return
-
-    xs = [s.x for s in sub.stations.values()] + list(loop_xs)
-    max_label_extent = 0.0
-    for sid, s in sub.stations.items():
-        if s.label.strip():
-            n_lines = len(sub.station_lines(sid))
-            offset_span = (n_lines - 1) * TB_LINE_Y_OFFSET
-            extent = offset_span / 2 + 11 + label_text_width(s.label)
-            max_label_extent = max(max_label_extent, extent)
-    need_left = max_label_extent + LABEL_PAD
-    have_left = min(xs) - section.bbox_x
-    if need_left > have_left:
-        _widen_section_at(sub, section, -math.inf, need_left - have_left)
-
-
 def _reserve_beside_label_room(
     sub: MetroGraph, section: Section, graph: MetroGraph
 ) -> None:
-    """Room beside the pill for each label whose side Stage 1.1 recorded.
+    """Room beside the pill for each vertical-flow label, on its recorded side.
 
-    The label pass hangs such a label off the pill edge on the side away from
-    the request helper, and the pill may span every lane the section holds on
-    the lane-sign side.  From there the label needs clear X up to the nearest
-    obstacle on that side: a column whose lines run through the label's
-    height, else the box edge.  A column in the way moves outward, with
-    everything beyond it, by the shortfall; a box edge in the way moves out by
+    The label pass hangs each label off its pill on the side Stage 1.1
+    recorded (:func:`record_beside_label_sides`), and the room it needs past
+    its station's x is :func:`beside_label_room`.  A box edge closer than that
+    moves out by the shortfall.  A label a request helper sends to one side
+    also needs that room clear of every column whose lines run through the
+    label's height; such a column moves out, with everything beyond it, by
     the shortfall.
     """
-    section_lines = {lid for sid in sub.stations for lid in sub.station_lines(sid)}
-    full_reach = max(len(section_lines) - 1, 0) * graph_offset_step(graph)
-    reach_hi = full_reach if _lane_sign(section, graph) > 0 else 0.0
-    reach = {1.0: reach_hi, -1.0: full_reach - reach_hi}
-    clearance = TB_PILL_EDGE_OFFSET + beside_label_gap() + LABEL_BBOX_MARGIN
-    sent = sorted(
-        (s.x, sid, -helper_side)
-        for sid, s in sub.stations.items()
-        if s.label.strip()
-        and not s.is_port
-        and (helper_side := beside_label_side(graph, sid)) is not None
-    )
-    for _x, sid, out in sent:
+    if lanes_run_along_y(section.direction or "LR"):
+        return
+    skirted = skirted_sides(graph, section.id, sub.stations)
+    for _x, sid in sorted((s.x, s.id) for s in beside_labelled_stations(sub.stations)):
         s = sub.stations[sid]
-        room = reach[out] + clearance + label_text_width(s.label)
-        half_height = _label_text_height(s.label) / 2
-        nearest = [
-            out * x - reach[-out]
-            for x, (lo, hi) in _column_runs(sub, section, graph)
-            if out * (x - s.x) > SAME_COORD_TOLERANCE
-            and lo < s.y + half_height
-            and hi > s.y - half_height
-        ]
-        if nearest and (shortfall := out * s.x + room - min(nearest)) > 0:
-            _widen_section_at(sub, section, s.x + out * SAME_COORD_TOLERANCE, shortfall)
+        out = beside_label_side(graph, sid)
+        assert out is not None, f"Stage 1.1 recorded no label side for {sid!r}"
+        reach, room = beside_label_room(graph, section, s)
+        if sid in skirted:
+            half_height = _label_text_height(s.label) / 2
+            nearest = [
+                out * x - reach
+                for x, (lo, hi) in _column_runs(sub, section, graph)
+                if out * (x - s.x) > SAME_COORD_TOLERANCE
+                and lo < s.y + half_height
+                and hi > s.y - half_height
+            ]
+            if nearest and (shortfall := out * s.x + room - min(nearest)) > 0:
+                _widen_section_at(
+                    sub, section, s.x + out * SAME_COORD_TOLERANCE, shortfall
+                )
         low, high = section_bbox_span(section, "x")
         edge = high if out > 0 else low
         if (overflow := out * (s.x - edge) + room) > 0:

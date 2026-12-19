@@ -196,15 +196,21 @@ def test_a_leg_from_a_junction_inside_the_gap_turns_away_from_it() -> None:
 
 
 def test_a_lines_counter_running_leg_rides_its_loop_lane() -> None:
-    # l2 loops into sec3's RIGHT entry and leaves sec3 up the same 1150..1200
+    # l2 loops into sec3's RIGHT entry and leaves sec3 up the same sec3..sec4
     # gap into sec4: the riser rides the loop's lane and l1/l3's over-top nest
     # steps a counter-running clearance past it.  The map's l2 loop crosses
     # sec3 (main's drawing), which aborts a default render, so it renders
     # permissively here.
-    polylines = _polylines("%%metro permissive: true\n" + MULTI_SOURCE)
+    text = "%%metro permissive: true\n" + MULTI_SOURCE
+    polylines = _polylines(text)
+    sections = _laid_out(text).sections
+    gap = (
+        sections["sec3"].bbox_x + sections["sec3"].bbox_w,
+        sections["sec4"].bbox_x,
+    )
 
     def column(source: str, target: str, line: str) -> float:
-        return _vertical_x(polylines[source, target, line], 1150, 1200)
+        return _vertical_x(polylines[source, target, line], *gap)
 
     loop = column("sec1__exit_right", "sec3__entry_right", "l2")
     riser = column("sec3__exit_right", "sec4__entry_left", "l2")

@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import re
 import warnings
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from nf_metro.layout import window_plan
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.labels import LabelPlacement
 from nf_metro.layout.phases._common import routes_through_own_section_interior
 from nf_metro.layout.phases.guards import (
     LayoutInvariantError,
@@ -30,6 +33,7 @@ from nf_metro.layout.phases.guards import (
     assert_render_layout_invariants,
     render_layout_invariant_specs,
 )
+from nf_metro.layout.phases.ports import carry_ports_with_section_edges
 from nf_metro.layout.routing import (
     compute_station_offsets,
     route_edges,
@@ -43,7 +47,11 @@ from nf_metro.layout.routing.invariants import (
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph, PermissiveGuardWarning
 from nf_metro.render import render_svg
-from nf_metro.render.svg import _settled_render_graph, build_render_plan
+from nf_metro.render.svg import (
+    _assert_station_labels_in_their_boxes,
+    _settled_render_graph,
+    build_render_plan,
+)
 from nf_metro.themes import THEMES
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -261,9 +269,8 @@ _ATTR_RE = {a: re.compile(rf'\b{a}="([0-9.]+)"') for a in ("x", "y", "width", "h
 def _rendered_section_rects(svg: str) -> dict[str, tuple[float, float, float, float]]:
     """Map each section id to its drawn ``(x, y, w, h)`` box in the final SVG.
 
-    The rendered box reflects render-time label-wrap growth the pre-render
-    layout bboxes never saw, so it is the geometry the clearance invariant must
-    hold against.
+    The rendered box is the geometry a viewer sees, so it is the geometry the
+    clearance invariant must hold against.
     """
     rects: dict[str, tuple[float, float, float, float]] = {}
     for m in _SECTION_RECT_RE.finditer(svg):
@@ -317,12 +324,12 @@ def test_rendered_sections_clear_header_after_label_wrap(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", WRAP_GROWN_ROW_GAP_FIXTURES)
-def test_header_collision_reflow_restores_section_y_gap(name: str) -> None:
-    """A label that wraps at render grows its box into the header of the section
-    below; the reflow restores the full ``section_y_gap`` (#1461).
+def test_a_wrapped_label_leaves_the_full_section_y_gap(name: str) -> None:
+    """A label the render wraps has its room in its box from placement, so the
+    section below keeps the full ``section_y_gap``.
 
     The wrap is asserted rather than assumed: a fixture that stopped wrapping
-    would leave nothing for the reflow to undo and pass on an unmoved box.
+    would pass without exercising a wrapped label's room.
     """
     from nf_metro.layout.constants import SAME_COORD_TOLERANCE, SECTION_Y_GAP
 
@@ -339,14 +346,13 @@ def test_header_collision_reflow_restores_section_y_gap(name: str) -> None:
 
 
 def test_render_does_not_reflow_rail_mode_graph() -> None:
-    """A rail-mode graph is left un-reflowed at render: its stations keep their
-    laid-out Ys, so the rail tracks stay straight (#1461).
+    """A rail-mode graph's stations keep their laid-out Ys through the render,
+    so the rail tracks stay straight.
 
     Rail-mode sections anchor their per-line centrelines during
     ``compute_layout``; a render-time row shift cannot re-derive them, so
     pushing a rail row would kink the tracks. ``sarek_metro`` has a rail-mode
-    ``calling`` section one row below a section whose labels wrap at render --
-    the reflow trigger -- so this pins that the reflow is skipped for it.
+    ``calling`` section one row below a section whose labels wrap at render.
     """
     from nf_metro.layout.constants import SAME_COORD_TOLERANCE
 
@@ -768,23 +774,66 @@ def test_tb_exit_port_stays_on_bbox_boundary(name: str) -> None:
     )
 
 
-# Maps whose render-time label ink grows a section box outward past the edge one
-# of its ports is anchored to.  The Tier-A guards read the settled boxes and the
-# settled routes, so the port travels with the edge that moved and the runs
-# landing on it are re-observed against it.
+# Maps whose label room grows a section box at layout past the edge one of its
+# ports is anchored to.  The port is carried with the edge before any route is
+# drawn to it, and the Tier-A guards read the settled boxes and routes.
 LABEL_GROWN_PORT_EDGE_FIXTURES = [
-    "rnaseq_sections.mmd",
     "variant_calling.mmd",
-    "topologies/bypass_fan_in_outer_slot.mmd",
+    "rail_section.mmd",
+    "showcase/seqinspector.mmd",
     "topologies/fold_stacked_branch.mmd",
-    "topologies/tb_left_exit_step.mmd",
-    "topologies/top_entry_left_neighbour.mmd",
+    "topologies/opposing_bypass_corridor.mmd",
+    "topologies/same_destination_short_overlap.mmd",
 ]
 
 PORT_ANCHOR_GUARDS = (
     "_guard_ports_on_boundaries",
     "_guard_inter_section_route_clears_own_section_interior",
 )
+
+
+@pytest.mark.parametrize("name", LABEL_GROWN_PORT_EDGE_FIXTURES)
+def test_label_grown_fixture_carries_a_port_at_layout(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each fixture's label room moves a port-anchored box edge at layout."""
+    carried: list[str] = []
+
+    def recording_carry(
+        graph: MetroGraph, before: dict[str, tuple[float, float, float, float]]
+    ) -> tuple[str, ...]:
+        moved = carry_ports_with_section_edges(graph, before)
+        carried.extend(moved)
+        return moved
+
+    monkeypatch.setattr(window_plan, "carry_ports_with_section_edges", recording_carry)
+    graph = parse_metro_mermaid((EXAMPLES / name).read_text())
+    graph.source_dir = str((EXAMPLES / name).parent)
+    compute_layout(graph)
+    assert carried, f"{name}: no label-grown box edge carries a port"
+
+
+def test_label_past_its_own_box_edge_raises() -> None:
+    graph = parse_metro_mermaid(
+        "%%metro line: l1 | Line | #ff0000\n"
+        "graph LR\n"
+        "    subgraph sec [Section]\n"
+        "        a[Alpha]\n"
+        "        b[Beta]\n"
+        "        a -->|l1| b\n"
+        "    end\n"
+    )
+    compute_layout(graph)
+    sec = graph.sections["sec"]
+    station = graph.stations["b"]
+    inside = LabelPlacement("b", "Beta", station.x, station.y + 10, above=False)
+    _assert_station_labels_in_their_boxes(graph, [inside])
+    escaping = replace(inside, x=sec.bbox_x + sec.bbox_w)
+    with pytest.raises(
+        LayoutInvariantError,
+        match=r"station 'b' label overhangs the right edge of section 'sec' box",
+    ):
+        _assert_station_labels_in_their_boxes(graph, [escaping])
 
 
 @pytest.mark.parametrize("name", LABEL_GROWN_PORT_EDGE_FIXTURES)

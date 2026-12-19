@@ -19,7 +19,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from conftest import RIGHT_ENTRY_WRAP_LANE_ABORT, parse_and_layout
+from conftest import (
+    RIGHT_ENTRY_WRAP_LANE_ABORT,
+    lane_reach_param,
+    parse_and_layout,
+)
 
 import nf_metro.layout.bypass_requests as bypass_requests
 import nf_metro.layout.lane_plan as lane_plan
@@ -49,7 +53,11 @@ SEAM = REGRESSIONS / "departure_order_perpendicular_seam.mmd"
 FEEDER_CONFLICT = REGRESSIONS / "perp_entry_column_feeder_conflict.mmd"
 GUIDE_05 = ROOT / "examples" / "guide" / "05_file_icons.mmd"
 # Each map's chain request plans a fresh lane of its own.
-FRESH_CHAIN_LANES = [DRAFT_OFF_LANE, CANVAS / "f8402283.mmd", CANVAS / "f8500171.mmd"]
+FRESH_CHAIN_LANES = [
+    DRAFT_OFF_LANE,
+    lane_reach_param(CANVAS / "f8402283.mmd"),
+    CANVAS / "f8500171.mmd",
+]
 # Two chain requests of different lines share one lane round each other's chain.
 SHARED_CHAINS = CANVAS / "f8402199.mmd"
 CHAIN_MAPS = [*FRESH_CHAIN_LANES, SHARED_CHAINS]
@@ -316,7 +324,8 @@ def test_a_chain_helper_the_resolver_left_in_place_centres_like_any_bypass_v(
 @pytest.mark.parametrize(
     "path",
     [
-        *(CANVAS / f"{stem}.mmd" for stem in ("f8402199", "f8402283")),
+        lane_reach_param(CANVAS / "f8402199.mmd"),
+        lane_reach_param(CANVAS / "f8402283.mmd"),
         pytest.param(CANVAS / "f8404507.mmd", marks=RIGHT_ENTRY_WRAP_LANE_ABORT),
         CANVAS / "f8500171.mmd",
         DRAFT_OFF_LANE,

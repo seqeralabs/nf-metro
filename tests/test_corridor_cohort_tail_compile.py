@@ -1,7 +1,7 @@
 """Corridor-cohort compile outcomes at the post-settlement aperture observation.
 
 ``_settle_render_geometry`` re-observes the routes once per call, after envelope
-settlement and before ``hold_port_anchored_edges``, against the reservations the
+settlement, against the reservations the
 last settlement resettle consumed (or the frozen plan when no settlement resettle
 ran), with clearance requirements allowed.  That observation is the only render
 pass that runs the corridor-cohort compiler with a ledger, so each fixture below
@@ -954,41 +954,24 @@ def test_aperture_observation_replays_the_pass_it_follows(
 def test_a_discarded_aperture_observation_leaves_the_render_geometry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The observation replays the section boxes the re-route before the last
-    label pass read, which that label pass has since grown; with no aperture
-    requirement all of it is undone, the bypass-label obstacles are the ones
-    the render already holds, the ports the label pass carried are still held,
-    and its route observation stays on the trace."""
+    """With no aperture requirement the observation's replay is undone: the
+    stations and boxes are the ones the render holds, the bypass-label
+    obstacles the very ones it holds, and its route observation stays on the
+    trace."""
     relative_path = "examples/topologies/wide_label_fan.mmd"
     observed_states: list[tuple[tuple[object, ...], ...]] = []
-    carries: list[tuple[str, ...]] = []
-    carried_into_observation: list[tuple[str, ...]] = []
-    held: list[tuple[str, ...]] = []
     observations = 0
     tail_rank: int | None = None
     real_restoring = svg._restoring_route_observation_geometry
-    real_carry = svg.carry_ports_with_section_edges
-    real_hold = svg.hold_port_anchored_edges
     real_observe = svg.observe_route_edges_centred
     real_settle = svg._settle_render_geometry
 
     @contextmanager
     def watch(graph: MetroGraph) -> Iterator[None]:
-        carried_into_observation.append(carries[-1])
         before = _layout_state(graph)
         with real_restoring(graph):
             yield
-            during = _layout_state(graph)
-        observed_states.append((before, during, _layout_state(graph)))
-
-    def carry(graph, edges):
-        carried = real_carry(graph, edges)
-        carries.append(carried)
-        return carried
-
-    def hold(graph, edges, ports):
-        held.append(ports)
-        return real_hold(graph, edges, ports)
+        observed_states.append((before, _layout_state(graph)))
 
     def observe(graph, **kwargs):
         nonlocal observations, tail_rank
@@ -1001,26 +984,18 @@ def test_a_discarded_aperture_observation_leaves_the_render_geometry(
         nonlocal observations, tail_rank
         observations, tail_rank = 0, None
         observed_states.clear()
-        carries.clear()
-        carried_into_observation.clear()
-        held.clear()
         return real_settle(*args, **kwargs)
 
     monkeypatch.setattr(svg, "_restoring_route_observation_geometry", watch)
-    monkeypatch.setattr(svg, "carry_ports_with_section_edges", carry)
-    monkeypatch.setattr(svg, "hold_port_anchored_edges", hold)
     monkeypatch.setattr(svg, "observe_route_edges_centred", observe)
     monkeypatch.setattr(svg, "_settle_render_geometry", settle)
     path = ROOT / relative_path
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
     observed = svg.build_observed_render_plan(graph, resolve_theme(graph))
 
-    ((before, during, after),) = observed_states
-    assert during[:2] != before[:2]
+    ((before, after),) = observed_states
     assert after[:2] == before[:2]
     assert after[2] is before[2]
-    (carried,) = carried_into_observation
-    assert held == ([carried] if carried else [])
 
     records = observed.route_plan.settlement_trace.records
     assert tail_rank == observations - 1
