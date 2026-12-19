@@ -299,6 +299,7 @@ from nf_metro.layout.port_order_plan import (
     chain_successors,
     decide_ports,
     merge_relations,
+    merge_with_plan,
     port_travel,
 )
 from nf_metro.layout.routing.common import (
@@ -1001,10 +1002,7 @@ class _Tracks:
             and set(order.lines) == set(lines)
             else sorted(lines)
         )
-        position = {lid: i for i, lid in enumerate(base)}
-        merged = merge_relations(
-            lines, chain_successors(lines, chains), position.__getitem__
-        )
+        merged = merge_with_plan(base, chains, lines)
         n = len(merged)
         return {lid: i if draw > 0 else n - 1 - i for i, lid in enumerate(merged)}
 
@@ -2081,7 +2079,7 @@ class _Tracks:
     ) -> list[str]:
         """Merge *chains* into one order, priority deciding between free lines."""
         priority = self.builder.priority
-        return self._kahn(
+        return self._merge_relations(
             lines,
             chain_successors(lines, chains),
             lambda lid: (priority.get(lid, 0), lid),
@@ -2089,7 +2087,7 @@ class _Tracks:
             None,
         )
 
-    def _kahn(
+    def _merge_relations(
         self,
         lines: Sequence[str],
         succ: Mapping[str, set[str]],
@@ -2097,6 +2095,9 @@ class _Tracks:
         section_id: str,
         run: str | None,
     ) -> list[str]:
+        """:func:`merge_relations`, each cycle it breaks a forced crossing of
+        *run* in *section_id*."""
+
         def forced(left: AbstractSet[str]) -> None:
             self.forced.append(ForcedCrossing(section_id, run, tuple(sorted(left))))
 
@@ -2563,7 +2564,7 @@ class _Tracks:
         succ: dict[str, set[str]] = {lid: set() for lid in run.present}
         for a, b in mates:
             succ[a].add(b)
-        return self._kahn(
+        return self._merge_relations(
             run.present,
             succ,
             lambda lid: (position[lid], lid),

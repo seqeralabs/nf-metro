@@ -36,6 +36,8 @@ from nf_metro.layout.inactive.corridor_order import (
     Entry,
     LegEnd,
     OrderInputs,
+    Vote,
+    VoteKind,
     _Rule,
     corridor_entries,
     orders_of,
@@ -334,8 +336,8 @@ def test_a_turned_witness_turns_its_record(path: Path, turn: _Turn) -> None:
 # ---- data witnesses: the tiers, items, cycle break and position model
 
 
-def _vote(k: int, rel: int, join: bool, rank: int) -> Any:
-    return (k, rel, join, rank, LegEnd(("s", "t", "a"), 0, True), "V3")
+def _vote(k: int, rel: int, join: bool, rank: int) -> Vote:
+    return Vote(k, rel, join, rank, LegEnd(("s", "t", "a"), 0, True), VoteKind.V3)
 
 
 @pytest.mark.parametrize(

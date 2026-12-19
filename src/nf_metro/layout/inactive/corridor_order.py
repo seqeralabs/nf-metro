@@ -1,54 +1,13 @@
 """Corridor order: the lateral order of every corridor's lines.
 
 The second half of the corridor stage's record, beside
-:mod:`~nf_metro.layout.inactive.corridor_membership`, written at
-``CORRIDOR_STAGE`` and read by nothing yet.  It holds the gated fields of the
-order record: per corridor key, the order of its items travel-left to
-travel-right (``corridor_orders``); per strip holding both travels, the
-travel whose block lies on the strip's low side (``gap_sides``); and every
-crossing the order forces (``corridor_crossings``).  It holds no slot,
-seat, coordinate or width.
-
-**Inputs**, all final at the corridor stage: each connection's run sequence
-(its decided path on the grid, as the membership states it), the placed
-coordinate of each route end node, the lane plan's port orders and
-perpendicular offsets, the section DAG and the lines' declaration order.
-
-**Positions along a strip.**  A gap ``g`` (between bands ``g - 1`` and
-``g``) has rank ``2g``, band ``i`` rank ``2i + 1``.  An end in a band
-carries the placed coordinate of the node it stands at or turns one corner
-from, or the mate rank of the packed gap it turns in.  Two ends of one rank
-compare by coordinate (or mate rank); a coordinate against a mate rank is
-undecidable, and an undecidable comparison casts no vote.  Level is equal.
-
-**The rule**, per strip (one lateral axis between two facing boundaries,
-both travels):
-
-- *items*: a line's entries in one key that overlap or touch along it are
-  one lane; its disjoint stretches are separate visits;
-- *co-occurrence*: two entries of distinct lines overlapping along the
-  strip.  A *chain* joins the co-occurrences of one item pair in one strip,
-  and links a co-occurrence to the pair's co-occurrence in the next
-  corridor both connections enter; it holds one relation;
-- *votes*, at unlinked ends, each one crossing if violated: two lines
-  turning together at one node keep its order round the corner (V1), or
-  straight on (V1s); an end turning toward a side strictly inside the other
-  line's run lies on that side (V3), also where level with a
-  counter-runner's run (V3c) or meeting the other's run end from the
-  opposite side (V3m);
-- a chain takes the relation violating the fewest votes (T1); on a tie,
-  the join-end votes only (T2), then the votes of the line whose source
-  section ranks first in the section DAG (T3); a tie left after that orders
-  its items by line declaration order (T4);
-- per key one weighted topological merge of its items; where it is stuck,
-  the item whose relations from those left weigh least goes next, a cycle
-  crossing.  The strip's two travel blocks lie by their weighted relations;
-  on a tie the block holding the first line lies on its own travel-left.
-
-Crossings are those of the order by one evaluator: each violated vote, each
-relation change across a chain link, and one per chain where a line's
-lanes part or join at one node across the other line; plus each cycle
-break.
+:mod:`~nf_metro.layout.inactive.corridor_membership`, built from the stage's
+stated inputs.  Nothing reads it.  It holds the gated fields of the order
+record: per corridor key, the order of its items travel-left to travel-right
+(``corridor_orders``); per strip holding both travels, the travel whose block
+lies on the strip's low side (``gap_sides``); and every crossing the order
+forces (``corridor_crossings``).  It holds no slot, seat, coordinate or
+width.
 """
 
 from __future__ import annotations
@@ -57,10 +16,11 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
+from enum import Enum
 from functools import partial
 from itertools import combinations
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
 
 from nf_metro.layout.auto_layout import _topological_section_columns
 from nf_metro.layout.inactive.corridor_membership import (
@@ -179,7 +139,7 @@ class Entry:
 
     @property
     def travel(self) -> int:
-        return 1 if self.key.travel in (Direction.D, Direction.R) else -1
+        return int(self.key.travel.sign)
 
     def end_ref(self, at_start: bool) -> LegEnd:
         return LegEnd(self.edge, self.leg, at_start)
@@ -187,20 +147,24 @@ class Entry:
 
 def travel_right(key: CorridorKey) -> int:
     """Screen sign, on *key*'s lateral axis, of its travel-right side."""
-    forward = 1 if key.travel in (Direction.D, Direction.R) else -1
+    forward = int(key.travel.sign)
     return -forward if key.axis == "x" else forward
+
+
+def _cmp(a: float, b: float) -> int:
+    return (a > b) - (a < b)
 
 
 def compare(p: Pos, q: Pos) -> int | None:
     """Order of *p* against *q* along a strip; ``None`` when undecidable."""
     if p[0] != q[0]:
-        return 1 if p[0] > q[0] else -1
+        return _cmp(p[0], q[0])
     if p[0] % 2 == 0:
         return 0
     if p[1] is not None and q[1] is not None:
-        return (p[1] > q[1]) - (p[1] < q[1])
+        return _cmp(p[1], q[1])
     if p[2] is not None and q[2] is not None:
-        return (p[2] > q[2]) - (p[2] < q[2])
+        return _cmp(p[2], q[2])
     if p[1:] == q[1:]:
         return 0
     return None
@@ -318,7 +282,7 @@ def _run_entries(
         for j, leg in enumerate(run.legs):
             if leg.key is None:
                 continue
-            up = leg.key.travel in (Direction.D, Direction.R)
+            up = leg.key.travel.sign > 0
             s0, s1 = leg.span
             start = (
                 run_start
@@ -412,13 +376,18 @@ def corridor_entries(inputs: OrderInputs) -> list[Entry]:
     return out
 
 
+def _port_of(node: str) -> str:
+    """The port *node* is, or the port a fork junction *node* hangs off."""
+    if node.startswith(FORK_JUNCTION_PREFIX):
+        return node[len(FORK_JUNCTION_PREFIX) :]
+    return node
+
+
 def source_section(graph: MetroGraph, node: str) -> str | None:
     """The section a connection leaving *node* leaves."""
-    if node in graph.ports:
-        return graph.ports[node].section_id
-    port = node[len(FORK_JUNCTION_PREFIX) :]
-    if node.startswith(FORK_JUNCTION_PREFIX) and port in graph.ports:
-        return graph.ports[port].section_id
+    for port in (node, _port_of(node)):
+        if port in graph.ports:
+            return graph.ports[port].section_id
     station = graph.stations.get(node)
     return None if station is None else station.section_id
 
@@ -434,11 +403,7 @@ def section_ranks(graph: MetroGraph) -> dict[str, int]:
 def node_order(plan: LanePlan, node: str) -> dict[str, int] | None:
     """Each line's place travel-left to travel-right at the port *node* is,
     or hangs off: a perpendicular port's offsets, else its order."""
-    port = (
-        node[len(FORK_JUNCTION_PREFIX) :]
-        if node.startswith(FORK_JUNCTION_PREFIX)
-        else node
-    )
+    port = _port_of(node)
     offsets = plan.tracks.perpendicular.get(port)
     if offsets is not None:
         return dict(offsets)
@@ -455,25 +420,45 @@ def node_order(plan: LanePlan, node: str) -> dict[str, int] | None:
 Item: TypeAlias = tuple[CorridorKey, str, int]
 """A key and one line's visit of it."""
 
-Vote: TypeAlias = tuple[int, int, bool, int, LegEnd, str]
-"""Co-occurrence, relation (+1: its first entry on its travel-right of the
-second), at a join end, the casting line's source rank, the end, and the
-vote's kind (``V1``, ``V1s``, ``V3``, ``V3c``, ``V3m``)."""
+
+class VoteKind(Enum):
+    """The rule's vote kinds."""
+
+    V1 = "V1"
+    V1S = "V1s"
+    V3 = "V3"
+    V3C = "V3c"
+    V3M = "V3m"
+
+
+class Vote(NamedTuple):
+    """One vote on a co-occurrence's relation."""
+
+    co: int
+    relation: int
+    """+1: the co-occurrence's first entry on its travel-right of the second."""
+    join: bool
+    """Cast at a join end."""
+    rank: int
+    """The casting line's source rank."""
+    end: LegEnd
+    kind: VoteKind
+
 
 TurnTogether = Callable[[Entry, End, Entry, End], int]
 
 
 def _all_votes(votes: Sequence[Vote]) -> int:
-    return sum(v[1] for v in votes)
+    return sum(v.relation for v in votes)
 
 
 def _join_votes(votes: Sequence[Vote]) -> int:
-    return sum(v[1] for v in votes if v[2])
+    return sum(v.relation for v in votes if v.join)
 
 
 def _first_section_votes(votes: Sequence[Vote]) -> int:
-    first = min((v[3] for v in votes), default=0)
-    return sum(v[1] for v in votes if v[3] == first)
+    first = min((v.rank for v in votes), default=0)
+    return sum(v.relation for v in votes if v.rank == first)
 
 
 TIERS: tuple[Callable[[Sequence[Vote]], int], ...] = (
@@ -484,6 +469,27 @@ TIERS: tuple[Callable[[Sequence[Vote]], int], ...] = (
 """T1 to T3: the first that is not zero decides a chain's relation by its
 sign.  A chain all three leave at zero is T4: the merge orders its items by
 line declaration order."""
+
+_TIED_MARGIN = 0.5
+"""The weight in the merge of a chain whose votes cancel: below that of any
+chain T1 decides, whose margin is a whole number of votes."""
+
+
+class _UnionFind:
+    """Disjoint sets of ``range(n)``."""
+
+    def __init__(self, n: int) -> None:
+        self.parent = list(range(n))
+
+    def find(self, i: int) -> int:
+        parent = self.parent
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(self, a: int, b: int) -> None:
+        self.parent[self.find(a)] = self.find(b)
 
 
 @dataclass
@@ -561,18 +567,10 @@ class _Rule:
         """Union of each item pair's co-occurrences in one strip and of each
         link to the pair's co-occurrence in the next corridor both enter."""
         entries = self.entries
-        parent = list(range(len(cos)))
-
-        def find(i: int) -> int:
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
-
+        sets = _UnionFind(len(cos))
         first: dict[tuple[Item, Item], int] = {}
         for k, (x, y) in enumerate(cos):
-            k0 = first.setdefault((item[x], item[y]), k)
-            parent[find(k)] = find(k0)
+            sets.union(k, first.setdefault((item[x], item[y]), k))
         co_index = {pair: k for k, pair in enumerate(cos)}
         out = _Chains([], [])
         for k, (x, y) in enumerate(cos):
@@ -590,10 +588,10 @@ class _Rule:
                     if k2 is None:
                         continue
                     out.links.append((k, k2, a.end_ref(da < 0)))
-                    parent[find(k)] = find(k2)
+                    sets.union(k, k2)
                     out.linked.add((k, x, da < 0))
                     out.linked.add((k, y, db < 0))
-        out.root = [find(k) for k in range(len(cos))]
+        out.root = [sets.find(k) for k in range(len(cos))]
         return out
 
     def votes(
@@ -624,13 +622,13 @@ class _Rule:
                     vk = (a.line, ea.pos, a.strip, at_start, b.line, ea.side == 0)
                     votes.setdefault(
                         vk,
-                        (
+                        Vote(
                             k,
                             rel,
                             at_start,
                             self.rank_of(a.edge),
                             a.end_ref(at_start),
-                            "V1s" if ea.side == 0 else "V1",
+                            VoteKind.V1S if ea.side == 0 else VoteKind.V1,
                         ),
                     )
         return votes
@@ -668,13 +666,13 @@ class _Rule:
             )
             votes.setdefault(
                 vk,
-                (
+                Vote(
                     k,
                     e.side * pol * travel_right(a.key),
                     at_start,
                     self.rank_of(xe.edge),
                     xe.end_ref(at_start),
-                    "V3" if inside else "V3c" if within else "V3m",
+                    VoteKind.V3 if inside else VoteKind.V3C if within else VoteKind.V3M,
                 ),
             )
 
@@ -685,13 +683,13 @@ class _Rule:
         """Per chain, its relation (0 undecided) and margin."""
         by_chain: dict[int, list[Vote]] = defaultdict(list)
         for vote in votes.values():
-            by_chain[roots[vote[0]]].append(vote)
+            by_chain[roots[vote.co]].append(vote)
         decision: dict[int, int] = {}
         margin: dict[int, float] = {}
         for chain in set(roots):
             vs = by_chain.get(chain, [])
-            total = sum(v[1] for v in vs)
-            margin[chain] = abs(total) if total else 0.5
+            total = _all_votes(vs)
+            margin[chain] = abs(total) if total else _TIED_MARGIN
             decision[chain] = next(
                 (1 if t > 0 else -1 for tier in TIERS if (t := tier(vs))), 0
             )
@@ -790,9 +788,9 @@ def _crossings(
         a, b = entries[cos[k][0]], entries[cos[k][1]]
         return CorridorCrossing(a.key, (a.line, b.line), corner)
 
-    for k, rel, _join, _rank, corner, _kind in votes.values():
-        if relation(k) and relation(k) != rel:
-            out.append(crossing(k, corner))
+    for vote in votes.values():
+        if relation(vote.co) and relation(vote.co) != vote.relation:
+            out.append(crossing(vote.co, vote.end))
     seen: set[tuple[int, int]] = set()
     for k1, k2, corner in chains.links:
         pair = (min(k1, k2), max(k1, k2))
@@ -821,19 +819,12 @@ def lane_splits(
     cos: Sequence[tuple[int, int]], chains: _Chains
 ) -> list[list[list[int]]]:
     """Per chain of two or more link-joined parts, its parts."""
-    parent = list(range(len(cos)))
-
-    def find(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
+    sets = _UnionFind(len(cos))
     for k1, k2, _corner in chains.links:
-        parent[find(k1)] = find(k2)
+        sets.union(k1, k2)
     by_chain: dict[int, dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
     for k in range(len(cos)):
-        by_chain[chains.root[k]][find(k)].append(k)
+        by_chain[chains.root[k]][sets.find(k)].append(k)
     return [list(parts.values()) for parts in by_chain.values() if len(parts) > 1]
 
 
@@ -864,7 +855,44 @@ def decide_orders(
     rank_of: Callable[[EdgeKey], int],
     turn_together: TurnTogether,
 ) -> CorridorOrders:
-    """The corridor orders of *entries* under the rule."""
+    """The corridor orders of *entries* under the rule.
+
+    **Positions along a strip.**  A gap ``g`` (between bands ``g - 1`` and
+    ``g``) has rank ``2g``, band ``i`` rank ``2i + 1``.  An end in a band
+    carries the placed coordinate of the node it stands at or turns one corner
+    from, or the mate rank of the packed gap it turns in.  Two ends of one rank
+    compare by coordinate (or mate rank); a coordinate against a mate rank is
+    undecidable, and an undecidable comparison casts no vote.  Level is equal.
+
+    **The rule**, per strip (one lateral axis between two facing boundaries,
+    both travels):
+
+    - *items*: a line's entries in one key that overlap or touch along it are
+      one lane; its disjoint stretches are separate visits;
+    - *co-occurrence*: two entries of distinct lines overlapping along the
+      strip.  A *chain* joins the co-occurrences of one item pair in one strip,
+      and links a co-occurrence to the pair's co-occurrence in the next
+      corridor both connections enter; it holds one relation;
+    - *votes*, at unlinked ends, each one crossing if violated: two lines
+      turning together at one node keep its order round the corner (V1), or
+      straight on (V1s); an end turning toward a side strictly inside the other
+      line's run lies on that side (V3), also where level with a
+      counter-runner's run (V3c) or meeting the other's run end from the
+      opposite side (V3m);
+    - a chain takes the relation violating the fewest votes (T1); on a tie,
+      the join-end votes only (T2), then the votes of the line whose source
+      section ranks first in the section DAG (T3); a tie left after that orders
+      its items by line declaration order (T4);
+    - per key one weighted topological merge of its items; where it is stuck,
+      the item whose relations from those left weigh least goes next, a cycle
+      crossing.  The strip's two travel blocks lie by their weighted relations;
+      on a tie the block holding the first line lies on its own travel-left.
+
+    Crossings are those of the order by one evaluator: each violated vote, each
+    relation change across a chain link, and one per chain where a line's
+    lanes part or join at one node across the other line; plus each cycle
+    break.
+    """
     rule = _Rule(entries, priority, rank_of, turn_together)
     item = rule.items()
     cos = rule.cooccurrences()
@@ -893,7 +921,7 @@ def decide_orders(
     def relation(k: int) -> int:
         a, b = item[cos[k][0]], item[cos[k][1]]
         d = ranks[(a[0], place[a])] - ranks[(b[0], place[b])]
-        return (d > 0) - (d < 0) if travel_right(a[0]) > 0 else (d < 0) - (d > 0)
+        return _cmp(d, 0) * travel_right(a[0])
 
     members: dict[Item, list[CorridorEntry]] = defaultdict(list)
     for i, e in enumerate(entries):
@@ -921,8 +949,7 @@ def turn_together_of(
         order = node_orders.get(ea.node)
         if order is None or a.line not in order or b.line not in order:
             return 0
-        d = order[a.line] - order[b.line]
-        return (d > 0) - (d < 0)
+        return _cmp(order[a.line], order[b.line])
 
     return turn_together
 

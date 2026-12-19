@@ -206,6 +206,7 @@ ALLOWED_IMPORTS = {
             ("nf_metro.layout.port_order_plan", "PortOrder"),
             ("nf_metro.layout.port_order_plan", "chain_successors"),
             ("nf_metro.layout.port_order_plan", "merge_relations"),
+            ("nf_metro.layout.port_order_plan", "merge_with_plan"),
             ("nf_metro.layout.port_order_plan", "approach_source"),
             ("nf_metro.parser.model", "Port"),
             ("nf_metro.parser.model", "PortSide"),

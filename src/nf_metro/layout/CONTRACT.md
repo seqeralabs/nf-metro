@@ -1900,9 +1900,8 @@ through the record's draw accessors (`planned_offsets` in
   each key's order (`corridor_orders`), each two-way strip's low side
   (`gap_sides`, held as `low_travel`) and the crossings they force
   (`corridor_crossings`), from the stage's stated inputs only: no box extent,
-  gap leg, route or polyline.  Nothing reads them; the stage writes them as
-  its record when #2094 7go-2a activates them (first reader: gap seats).
-  Tests build them in the corridor-stage hook of `tests/corpus_sweep.py`.
+  gap leg, route or polyline.  Nothing reads them.  Tests build them in the
+  corridor-stage hook of `tests/corpus_sweep.py`.
 
 ## Post-layout routing boundary: exit-turn planning
 

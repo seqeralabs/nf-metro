@@ -469,6 +469,17 @@ def chain_successors(
     return succ
 
 
+def merge_with_plan(
+    planned: Sequence[_Item],
+    chains: Iterable[Sequence[_Item]],
+    items: Sequence[_Item],
+) -> list[_Item]:
+    """*items* in one order every chain agrees with, *planned* deciding
+    between free items."""
+    position = {item: i for i, item in enumerate(planned)}
+    return merge_relations(items, chain_successors(items, chains), position.__getitem__)
+
+
 def merge_relations(
     items: Sequence[_Item],
     succ: Mapping[_Item, AbstractSet[_Item]],
@@ -1566,11 +1577,7 @@ class PortOrderBuilder:
         bundled = {lid for chain in chains for lid in chain}
         if not chains:
             return ordered, bundled
-        position = {lid: i for i, lid in enumerate(ordered)}
-        merged = merge_relations(
-            lines, chain_successors(lines, chains), position.__getitem__
-        )
-        return merged, bundled
+        return merge_with_plan(ordered, chains, lines), bundled
 
 
 def _tolerance_ranks(values: Mapping[str, float]) -> dict[str, int]:

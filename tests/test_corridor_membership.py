@@ -569,7 +569,7 @@ def _margins_swapped(_e: Any, key: CorridorKey) -> CorridorKey:
 MUTANTS = [
     pytest.param(
         EXAMPLES / "rnaseq_sections.mmd",
-        lambda mp: mp.setattr(membership_module, "_grid_of", _box_extent_grid),
+        lambda mp: mp.setattr(membership_module, "grid_of", _box_extent_grid),
         id="keys-from-box-extents",
     ),
     pytest.param(
@@ -579,7 +579,7 @@ MUTANTS = [
     ),
     pytest.param(
         TOPOLOGIES / "right_entry_wrap_bundle.mmd",
-        lambda mp: mp.setattr(membership_module, "_grid_of", _unplaced_grid),
+        lambda mp: mp.setattr(membership_module, "grid_of", _unplaced_grid),
         id="keys-without-placement",
     ),
     pytest.param(

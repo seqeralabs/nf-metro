@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 import nf_metro.layout.inactive.corridor_order as order_module
-from nf_metro.layout.inactive.corridor_order import _Rule
+from nf_metro.layout.inactive.corridor_order import VoteKind, _Rule
 
 Mutant = Callable[[], AbstractContextManager[None]]
 
@@ -31,13 +31,13 @@ def _patched(target: Any, name: str, value: Any) -> Mutant:
     return patch
 
 
-def flipped_votes(kind: str) -> Mutant:
+def flipped_votes(kind: VoteKind) -> Mutant:
     """Every vote of *kind* cast for the other relation."""
     real = _Rule.votes
 
     def votes(self: _Rule, cos: Any, linked: Any) -> dict[Any, Any]:
         return {
-            k: (v[0], -v[1], *v[2:]) if v[5] == kind else v
+            k: v._replace(relation=-v.relation) if v.kind is kind else v
             for k, v in real(self, cos, linked).items()
         }
 
@@ -133,11 +133,7 @@ def _unweighted() -> Mutant:
 
 
 MUTANTS: dict[str, Mutant] = {
-    "V1": flipped_votes("V1"),
-    "V1s": flipped_votes("V1s"),
-    "V3": flipped_votes("V3"),
-    "V3c": flipped_votes("V3c"),
-    "V3m": flipped_votes("V3m"),
+    **{kind.value: flipped_votes(kind) for kind in VoteKind},
     "T1": without_tier(0),
     "T2": without_tier(1),
     "T3": without_tier(2),

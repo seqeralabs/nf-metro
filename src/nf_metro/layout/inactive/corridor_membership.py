@@ -602,19 +602,6 @@ def flat_legs(
     return legs, tuple(out)
 
 
-def legs_of_runs(
-    grid: Grid,
-    e: EdgeInput,
-    runs: list[Run],
-    travels: list[int | None],
-    end: Position | None = None,
-) -> tuple[Leg, ...]:
-    """The legs a run sequence passes, merged where neighbouring bands share
-    one facing pair; the last run stops at *end* where given, else at the
-    target's port."""
-    return flat_legs(run_legs(grid, e, runs, travels, end))[0]
-
-
 # ---------------------------------------------------------------------------
 # Run sequences per family
 # ---------------------------------------------------------------------------
@@ -899,7 +886,8 @@ def edge_legs(grid: Grid, e: EdgeInput) -> tuple[Leg, ...] | None:
 # ---------------------------------------------------------------------------
 
 
-def _grid_of(graph: MetroGraph) -> Grid:
+def grid_of(graph: MetroGraph) -> Grid:
+    """The grid of *graph*'s placed sections."""
     cells = {
         sid: (
             (s.grid_col, s.grid_col + max(1, s.grid_col_span) - 1),
@@ -984,11 +972,6 @@ def edge_inputs(
         )
 
 
-def grid_of(graph: MetroGraph) -> Grid:
-    """The grid of *graph*'s placed sections."""
-    return _grid_of(graph)
-
-
 def corridor_membership(
     ctx: _RoutingCtx, paths: Mapping[EdgeKey, CorridorPath]
 ) -> CorridorMembership:
@@ -999,7 +982,7 @@ def corridor_membership(
     each connection's own port difference, never a box extent.  A connection
     whose family has no run template states no legs.
     """
-    grid = _grid_of(ctx.graph)
+    grid = grid_of(ctx.graph)
     legs: dict[EdgeKey, tuple[Leg, ...]] = {}
     for e in edge_inputs(ctx, paths, grid):
         sequence = edge_legs(grid, e)
