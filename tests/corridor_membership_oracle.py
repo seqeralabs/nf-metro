@@ -156,10 +156,14 @@ class Grid:
         hi: float,
         hull: tuple[int, int],
         came_from: float | None = None,
+        point: bool = False,
     ) -> Position:
         """Grid position of a run of *axis* at lateral coordinate *c* over the
-        along range ``[lo, hi]``; *came_from* is where a route's lead out of
-        its source port started, for the run the lead turns into."""
+        along range ``[lo, hi]``; *came_from* is the far end of the lead or
+        approach joining the run to a port, for the run a route's lead out
+        of its source port turns into and the run that turns into its
+        approach to its target port.  *point* places a drawn point, which
+        stands where the boxes of each index put it."""
         left = right = None
         touched = None
         for sid, b in self.box.items():
@@ -192,11 +196,14 @@ class Grid:
             return ("gap", g_hi)
         if g_lo > g_hi:
             return ("band", g_hi) if g_lo == g_hi + 1 else ("ambiguous", g_lo, g_hi)
+        if point:
+            return self._by_extents(axis, c, g_lo, g_hi, hull)
         # The indices between the flanking boxes hold no box along this run:
         # one free strip, and the record names no position inside a strip.
         # The run a lead turns into stands at the end of the strip the lead
-        # entered by; any other run at the gap beside the flank it is drawn
-        # nearer.
+        # entered by, the run turning into an approach at the end the
+        # approach leaves by; any other run at the gap beside the flank it
+        # is drawn nearer.
         if left is not None and right is not None:
             if came_from is not None and abs(came_from - c) > TOL:
                 return ("gap", g_hi if came_from > c else g_lo)
@@ -205,9 +212,15 @@ class Grid:
             return ("gap", g_lo if low_gap <= high_gap else g_hi)
         if left is not None or right is not None:
             return ("gap", g_lo if left is not None else g_hi)
-        # No flank at all: locate the run by the extents of the boxes standing
-        # on each index alone elsewhere along the axis.  A box spanning
-        # several indices says nothing about where one of them lies.
+        return self._by_extents(axis, c, g_lo, g_hi, hull)
+
+    def _by_extents(
+        self, axis: str, c: float, g_lo: int, g_hi: int, hull: tuple[int, int]
+    ) -> Position:
+        """Position of lateral coordinate *c* among indices ``g_lo..g_hi - 1``
+        that hold no box beside it: by the extents of the boxes standing on
+        each index alone elsewhere along the axis.  A box spanning several
+        indices says nothing about where one of them lies."""
         cands = [
             i
             for i in range(g_lo, g_hi)
@@ -221,10 +234,14 @@ class Grid:
             return ("band", cands[0])
         if cands:
             return ("ambiguous", tuple(cands))
+        # Past index i where every box whose span ends on it ends before c:
+        # a box spanning several indices places the far edge of its last.
         g = g_lo
         for i in range(g_lo, g_hi):
-            ext = self.index_extent(axis, i)
-            if ext and max(e[1] for e in ext) <= c + TOL:
+            ends = [
+                b[axis][1] for s, b in self.box.items() if self.idx(s, axis)[1] == i
+            ]
+            if ends and max(ends) <= c + TOL:
                 g = i + 1
         return ("gap", g)
 
@@ -524,7 +541,12 @@ def _point_position(
     other = _OTHER[axis]
     lateral, along = (pt[1], pt[0]) if axis == "x" else (pt[0], pt[1])
     return grid.lateral_position(
-        other, lateral, along - TOL, along + TOL, hull["row" if axis == "x" else "col"]
+        other,
+        lateral,
+        along - TOL,
+        along + TOL,
+        hull["row" if axis == "x" else "col"],
+        point=True,
     )
 
 
@@ -549,7 +571,11 @@ def edge_legs(
         if port is not None and _through_box(grid, port[0], axis, c, a0, a1):
             pos = ("inside", port[0])
         h = hull["col"] if axis == "x" else hull["row"]
-        came = rs[0][2] if i == 1 and rs[0][0] not in ("d", axis) else None
+        came = None
+        if i == 1 and rs[0][0] not in ("d", axis):
+            came = rs[0][2]
+        elif i == len(rs) - 2 and tgt is not None and rs[-1][0] not in ("d", axis):
+            came = rs[-1][3]
         lat.append(
             pos or grid.lateral_position(axis, c, min(a0, a1), max(a0, a1), h, came)
         )

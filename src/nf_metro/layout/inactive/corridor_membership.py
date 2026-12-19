@@ -245,16 +245,27 @@ class Grid:
             lows = [s for s in occ if self.lateral(s, axis)[1] < g]
             highs = [s for s in occ if self.lateral(s, axis)[0] >= g]
         else:
-            i = pos[1]
+            lo, hi = pos[1], pos[-1]
             inside = [
                 s
                 for s in occ
-                if self.lateral(s, axis)[0] <= i <= self.lateral(s, axis)[1]
+                if self.lateral(s, axis)[0] <= hi and lo <= self.lateral(s, axis)[1]
             ]
-            if inside:
+            free = [
+                i
+                for i in range(lo, hi + 1)
+                if not any(
+                    self.lateral(s, axis)[0] <= i <= self.lateral(s, axis)[1]
+                    for s in inside
+                )
+            ]
+            # A run level with a section standing on several bands crosses
+            # no box: past an occupant of some of those bands it lies in the
+            # rest, which name its strip only where they lie together.
+            if not free or free[-1] - free[0] + 1 != len(free):
                 return inside[0]
-            lows = [s for s in occ if self.lateral(s, axis)[1] < i]
-            highs = [s for s in occ if self.lateral(s, axis)[0] > i]
+            lows = [s for s in occ if self.lateral(s, axis)[1] < free[0]]
+            highs = [s for s in occ if self.lateral(s, axis)[0] > free[-1]]
         return self._bound(axis, lows, True), self._bound(axis, highs, False)
 
 
@@ -353,9 +364,9 @@ class _Runs:
 
     def at(self, token: str) -> Run:
         """``<axis><rel><who>``: rel ``<`` the gap before, ``>`` the gap after,
-        ``#`` the own band of section ``S`` or ``T``, on the run's lateral
-        axis.  ``<first>|<rest>`` stands at *first* across the source's
-        along span and at *rest* elsewhere."""
+        ``_`` the gap after the first band, ``#`` the own band of section
+        ``S`` or ``T``, on the run's lateral axis.  ``<first>|<rest>`` stands
+        at *first* across the source's along span and at *rest* elsewhere."""
         if "|" in token:
             first, rest = token.split("|")
             lo, hi = self.grid.along(self.e.src.section, token[0])
@@ -383,6 +394,8 @@ class _Runs:
             return axis, ("gap", span[0])
         if rel == ">":
             return axis, ("gap", span[1] + 1)
+        if rel == "_":
+            return axis, ("gap", span[0] + 1)
         return axis, self.own(self.section(who), axis)
 
     def channel(self) -> Position:
@@ -415,8 +428,8 @@ class _Runs:
     @property
     def same_row(self) -> bool:
         return (
-            self.grid.cells[self.e.src.section].rows
-            == self.grid.cells[self.e.tgt.section].rows
+            self.grid.cells[self.e.src.section].rows[0]
+            == self.grid.cells[self.e.tgt.section].rows[0]
         )
 
     def own(self, sid: str, axis: str) -> Position:
@@ -602,10 +615,11 @@ def _packed_drop(lead: str, tail: str) -> _Pattern:
 
 
 def _own_track_u(r: _Runs) -> str:
-    """A U hop leaving on its own track runs in the channel below its row
-    when its target shares the row, else level with its source."""
+    """A U hop leaving on its own track runs below the sections of the row
+    its source is filed on when its target shares that row, else level with
+    its source."""
     if r.same_row:
-        return "y>S x<T y#T"
+        return "y_S x<T y#T"
     return "y#S x<T y#T"
 
 
@@ -673,7 +687,7 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.PERP_EXIT, _C.STRAIGHT_IN.value, "", _B, _T): _straight_or_jog,
         (_F.TB_PERP_EXIT_OVER, _ANY, "", _T, _L): "x#S y<S x<T y#T",
         (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, "", _T, _L): _top_exit_to_left_entry,
-        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, "", _T, _B): "x#S y<S x>S",
+        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, "", _T, _B): "x#S y<S x>S y>T",
         (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, "", _B, _T): _around_stack,
         (_F.MERGE_ENTRY, _ANY, "", _R, _L): _packed_drop("x>S", "y#T"),
         (_F.PERP_EXIT, _C.STRAIGHT_IN.value, "", _T, _T): "x#S y<S x#T",
@@ -735,6 +749,13 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         ),
         (_F.RIGHT_ENTRY_PLOUGH_BYPASS, _ANY, "", _R, _R): _OVER_RIGHT_TO_RIGHT,
         (_F.TOP_ENTRY_L_SHAPE, _C.SIDE_FAN_TRAVERSE.value, "", _R, _T): "y#S x#T",
+        (_F.LEFT_ENTRY_WRAP, _C.BAND_HOP.value, "", _R, _L): (
+            "y#S x>S y>S x<S y<T x<T y#T"
+        ),
+        (_F.LEFT_ENTRY_WRAP, _C.LEFT_EXIT_DROP.value, "", _L, _L): "y#S x<T y#T",
+        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF.value, "", _R, _L): (
+            "y#S x>S y>S x<T y#T"
+        ),
     }
 )
 

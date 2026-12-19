@@ -58,29 +58,22 @@ CURATED = tuple(
 )
 RATCHET = ROOT / "tests" / "data" / "corridor_membership_ratchet.txt"
 UNRESOLVED = {
-    "examples/genomeassembly.mmd": "a merge junction drawn beside its branch's "
-    "riser, inside the next column's band",
-    "examples/genomeassembly_staggered.mmd": "a run into a target spanning "
-    "several rows passes the band of a section ending on its first row",
-    "examples/showcase/seqinspector.mmd": "an own-track run leaves a source "
-    "spanning two rows level with the gap between them",
     "examples/topologies/bypass_left_entry_colspan_intervener.mmd": "the "
-    "bypass channel into a bottom-row target runs above a column-spanning "
-    "intervener",
-    "examples/topologies/left_exit_sink_below.mmd": "no template: a left-exit "
-    "drop leaves a tall source below its row-mate's box",
-    "examples/topologies/packed_cell_right_exit_left_entry_wrap.mmd": "no "
-    "template: the packed same-row handoff staircase",
-    "examples/topologies/reversed_section_junction_reseat.mmd": "the drop into "
-    "a top entry passes a row its target's box stands level with",
-    "examples/topologies/same_line_fan_distinct_descent.mmd": "a same-line fan "
-    "branch rides its sibling's traverse, a band above its own gap",
-    "examples/topologies/straddling_fanout_junction.mmd": "no template: the "
-    "band-hop descent",
-    "tests/fixtures/genomeassembly_organellar.mmd": "a merge junction drawn "
-    "beside its branch's riser, inside the next column's band",
+    "channel above the bottom-row target's row is drawn above the "
+    "column-spanning box of the row before it, which the target stands "
+    "level with, a gap no predicate decides: for the corridor choice from "
+    "structure (#2094 7rp-7)",
+    "examples/topologies/left_exit_sink_below.mmd": "the left-exit drop's "
+    "lead passes under a shorter row-mate of its tall source, a level no "
+    "predicate decides: for the corridor choice from structure (#2094 "
+    "7rp-7)",
+    "examples/topologies/same_line_fan_distinct_descent.mmd": "the route "
+    "pass _bundle_divergent_distinct_traverses moves a fan branch's "
+    "traverse from its decided gap onto a sibling line's, a row gap higher: "
+    "goes with that pass (#2094 A4, mirrored passes)",
 }
-"""Maps whose drawn routes the record does not yet state, by why."""
+"""Maps whose drawn routes the record does not state, by why and by the
+#2094 step that owns the decision."""
 CHECKS = ("C1", "C2", "C3", "C4", "C5", "C6")
 
 EdgeKey = tuple[str, str, str]
