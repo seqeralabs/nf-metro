@@ -31,7 +31,7 @@ from pathlib import Path
 
 import orientation_signature
 import pytest
-from conftest import content_corpus
+from conftest import content_corpus, probe_layouts, variant_probe_abort
 from orientation_signature import DIVERGENCE_FAMILIES, divergences
 from orientation_transform import (
     Orientation,
@@ -88,6 +88,21 @@ def _laid_out(source: str) -> MetroGraph:
         graph = parse_metro_mermaid(source)
         compute_layout(graph)
         return graph
+
+
+def _pair(source_path: Path, orientation: Orientation) -> tuple[MetroGraph, MetroGraph]:
+    """The reference and its image under *orientation*.
+
+    An image whose routing aborts is compared with its reference at the label
+    probe where the image aborted.
+    """
+    source = source_path.read_text()
+    image_source = transform_source(source, orientation)
+    abort = variant_probe_abort(source_path, orientation.name)
+    if abort is None:
+        return _laid_out(source), _laid_out(image_source)
+    image = probe_layouts(image_source, abort)
+    return probe_layouts(source)[len(image) - 1], image[-1]
 
 
 _SUBGRAPH = re.compile(r"^\s*subgraph\s+\S+", re.MULTILINE)
@@ -151,9 +166,7 @@ def test_layout_is_congruent_under_orientation(
     source_path: Path, orientation: Orientation
 ) -> None:
     """A transformed map lays out as the reference's image under the transform."""
-    source = source_path.read_text()
-    reference = _laid_out(source)
-    image = _laid_out(transform_source(source, orientation))
+    reference, image = _pair(source_path, orientation)
 
     found = divergences(reference, image, orientation)
     excepted = [d for d in found if (source_path.stem, d.family) in KNOWN_DIVERGENCES]
@@ -186,10 +199,8 @@ def test_known_divergences_all_still_bite() -> None:
     """
     live: set[tuple[str, str]] = set()
     for path in TRANSFORMABLE:
-        source = path.read_text()
-        reference = _laid_out(source)
         for orientation in non_identity_orientations():
-            image = _laid_out(transform_source(source, orientation))
+            reference, image = _pair(path, orientation)
             for d in divergences(reference, image, orientation):
                 live.add((path.stem, d.family))
 

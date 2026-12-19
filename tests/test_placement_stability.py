@@ -25,6 +25,7 @@ import warnings
 from pathlib import Path
 
 import pytest
+from conftest import layout_at_probe, variant_probe_abort
 
 from nf_metro.layout.auto_layout import _internal_station_depths
 from nf_metro.layout.engine import compute_layout
@@ -133,10 +134,20 @@ def _cells_after_leaf(
     anchor: str,
     line_id: str,
     max_station_columns: int | None,
+    abort: tuple[type[BaseException], str] | None = None,
 ) -> Cells:
-    """Grid cells after appending a leaf to ``section_id`` and re-laying out."""
+    """Grid cells after appending a leaf to ``section_id`` and re-laying out.
+
+    An edit whose routing aborts with *abort* is read at the layout its label
+    probe reached.
+    """
+    edited = _inject_leaf(text, section_id, anchor, line_id)
+    if abort is None:
+        return _section_cells(_layout(edited, max_station_columns))
     return _section_cells(
-        _layout(_inject_leaf(text, section_id, anchor, line_id), max_station_columns)
+        layout_at_probe(
+            edited, abort, layout_options={"fold_threshold": max_station_columns}
+        )
     )
 
 
@@ -163,7 +174,13 @@ def test_intra_section_edit_does_not_regrid_others(path: Path) -> None:
         anchor = _deepest_real_anchor(base, section)
         if anchor is None:
             continue
-        after = _cells_after_leaf(text, sid, *anchor, _SUPPRESS_FOLD)
+        after = _cells_after_leaf(
+            text,
+            sid,
+            *anchor,
+            _SUPPRESS_FOLD,
+            variant_probe_abort(path, f"leaf:{sid}"),
+        )
         violations += _moved_sections(base_cells, after, sid)
 
     assert not violations, "\n".join(violations)

@@ -195,11 +195,69 @@ def _probe_layout_aborts() -> dict[str, tuple[type[BaseException], str]]:
 PROBE_LAYOUT_ABORTS = _probe_layout_aborts()
 
 
-def layout_at_probe(
-    text: str, abort: tuple[type[BaseException], str], **prepare_kwargs: Any
-) -> MetroGraph:
-    """The layout a map reaches when its label probe raises *abort*, for a
-    placement property of a map whose routing aborts."""
+def _variant_probe_aborts() -> dict[tuple[str, str], tuple[type[BaseException], str]]:
+    from nf_metro.layout.fan_plans import FanRouteInvariantError
+    from nf_metro.layout.routing.convergences import ConvergenceInvariantError
+    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
+
+    fan = (FanRouteInvariantError, "planned fan fan-plan|")
+    member = (RuntimeError, "member geometry plan route-member-geometry|")
+    exit_turn = (ExitTurnInvariantError, "exit-turn plan exit-turn-plan|")
+    topologies = "examples/topologies"
+    multiline = f"{topologies}/bottom_exit_stacked_right_entry_multiline_branch.mmd"
+    return {
+        (f"{topologies}/bottom_entry_fan_side_targets.mmd", "leaf:ingest"): fan,
+        (multiline, "leaf:source"): fan,
+        (f"{topologies}/merge_bottom_row_bypass.mmd", "leaf:src_fanA"): (
+            ConvergenceInvariantError,
+            "convergence system route-system|",
+        ),
+        (f"{topologies}/multi_frame_exit_lane_settlement.mmd", "leaf:vertical_up"): (
+            fan
+        ),
+        (f"{topologies}/stacked_multiline_left_exit_drop.mmd", "leaf:source"): fan,
+        (f"{topologies}/stacked_split_left_entry_drop.mmd", "leaf:source"): fan,
+        (f"{topologies}/tb_bottom_exit_bundle_jog.mmd", "leaf:up"): fan,
+        (f"{topologies}/tb_right_entry_stack.mmd", "leaf:upper"): fan,
+        (f"{topologies}/bottom_exit_stacked_right_entry_fan.mmd", "m0"): fan,
+        (multiline, "r180"): fan,
+        (multiline, "r270"): member,
+        (multiline, "m0"): fan,
+        (multiline, "m90"): member,
+        (multiline, "m180"): fan,
+        (f"{topologies}/bt_perp_left_entry_right_exit.mmd", "r180"): fan,
+        (f"{topologies}/orbit_perp_exit_back_row_entry.mmd", "r270"): exit_turn,
+        (f"{topologies}/orbit_perp_exit_back_row_entry.mmd", "m90"): exit_turn,
+        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "r90"): fan,
+        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "m270"): fan,
+    }
+
+
+# Generated variants of corpus maps whose routing aborts at their laid-out
+# geometry, keyed by the map's repo-relative path and the variant: ``leaf:<id>``
+# for a leaf appended to section ``<id>``, or an orientation name for the map's
+# image under that rotation or reflection.
+VARIANT_PROBE_ABORTS = _variant_probe_aborts()
+
+
+def variant_probe_abort(
+    path: Path, variant: str
+) -> tuple[type[BaseException], str] | None:
+    """*path*'s :data:`VARIANT_PROBE_ABORTS` entry for *variant*, if any."""
+    rel = path.resolve().relative_to(_ROOT.resolve()).as_posix()
+    return VARIANT_PROBE_ABORTS.get((rel, variant))
+
+
+def probe_layouts(
+    text: str,
+    abort: tuple[type[BaseException], str] | None = None,
+    **prepare_kwargs: Any,
+) -> list[MetroGraph]:
+    """Each layout the label probe saw while *text* was laid out.
+
+    With *abort*, laying out must raise it, by type and message start, and the
+    last layout is the one whose routing aborted.
+    """
     import copy
     import re
 
@@ -216,11 +274,21 @@ def layout_at_probe(
     with (
         warnings.catch_warnings(),
         mock.patch.object(engine, "_residual_label_overlaps", probe),
-        pytest.raises(abort[0], match=re.escape(abort[1])),
+        pytest.raises(abort[0], match=re.escape(abort[1]))
+        if abort is not None
+        else contextlib.nullcontext(),
     ):
         warnings.simplefilter("ignore")
         prepare_graph(text, **prepare_kwargs)
-    return seen[-1]
+    return seen
+
+
+def layout_at_probe(
+    text: str, abort: tuple[type[BaseException], str], **prepare_kwargs: Any
+) -> MetroGraph:
+    """The layout a map reaches when its label probe raises *abort*, for a
+    placement property of a map whose routing aborts."""
+    return probe_layouts(text, abort, **prepare_kwargs)[-1]
 
 
 def _lane_reach_abort(
