@@ -32,6 +32,7 @@ from nf_metro.layout.geometry import packed_section_visual_order
 from nf_metro.layout.routing.common import Direction
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.inter_section_handlers import _build_inter_facts
+from nf_metro.layout.routing.offsets import _recorded_approach
 from nf_metro.parser.model import FORK_JUNCTION_PREFIX, PortSide
 
 if TYPE_CHECKING:
@@ -327,6 +328,9 @@ class EdgeInput:
     tgt: End
     sign_x: int
     sign_y: int
+    approach: str = "flat"
+    """The screen side (``"above"``/``"below"``/``"flat"``) the lane plan's
+    approach record sends the connection round its entry's band on."""
 
 
 class _Runs:
@@ -473,6 +477,13 @@ def _straight(r: _Runs) -> str:
     return f"{_NORMAL_AXIS[r.e.src.side]}#S"
 
 
+def _around_stack(r: _Runs) -> str:
+    """A TB hop round its source's stacked column passes it on the side its
+    approach record states: "above" is the screen-negative lateral side."""
+    beside = "x<S" if r.e.approach == "above" else "x>S"
+    return f"x#S y>S {beside} y<T x#T"
+
+
 def _own_track_u(r: _Runs) -> str:
     """A U hop leaving on its own track runs in the channel below its row
     when its target shares the row, else level with its source."""
@@ -536,7 +547,21 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.PERP_EXIT, _C.STRAIGHT_IN.value, "", _B, _T): _straight_or_jog,
         (_F.TB_PERP_EXIT_OVER, _ANY, "", _T, _L): "x#S y<S x<T y#T",
         (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, "", _T, _L): "x#S y<S x<T y#T",
-        (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, "", _B, _T): "x#S y>S x<S y<T x#T",
+        (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, "", _B, _T): _around_stack,
+        (_F.MERGE_ENTRY, _ANY, "", _R, _L): "y#S x>S y#T",
+        (_F.PERP_EXIT, _C.STRAIGHT_IN.value, "", _T, _T): "x#S y<S x#T",
+        (_F.PERP_EXIT, _C.STRAIGHT_IN.value, "", _B, _B): "x#S y>S x#T",
+        (_F.PERP_EXIT, _C.ALIGNED_DROP.value, "", None, None): "x#S",
+        (_F.TB_PERP_EXIT_OVER, _ANY, "", _B, _L): "x#S y>S x<T y#T",
+        (_F.NEAR_VERTICAL_JUNCTION, _ANY, "", _R, _R): "y#S x>S y#T",
+        (_F.NEAR_VERTICAL_JUNCTION, _ANY, "", _L, _L): "y#S x<S y#T",
+        (_F.MERGE_BRANCH, _ANY, "", _L, _R): "y#S x<S y>S",
+        (_F.LEFT_ENTRY_WRAP, _C.GAP_ABOVE.value, "", _R, _L): "y#S x>S y<T x<T y#T",
+        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.OVER_TOP.value, "", _R, _L): (
+            "y#S x>S y<S x<T y#T"
+        ),
+        (_F.BYPASS_L_SHAPE, _ANY, "", _R, _L): "y#S x>S y#T",
+        (_F.SERPENTINE_LEFT, _ANY, "", _L, _L): "y#S x<S y#T",
     }
 )
 
@@ -548,6 +573,7 @@ def _template(e: EdgeInput) -> _P | None:
         (e.path.family, shape, level, e.src.side, e.tgt.side),
         (e.path.family, _ANY, level, e.src.side, e.tgt.side),
         (e.path.family, _ANY, _ANY, e.src.side, e.tgt.side),
+        (e.path.family, shape, level, None, None),
         (e.path.family, _ANY, _ANY, None, None),
     ):
         found = _TEMPLATES.get(key)
@@ -642,6 +668,7 @@ def corridor_membership(
             End(b.section_id, b.side),
             _sign(facts.dx, facts.same_x),
             _sign(facts.dy, facts.same_y),
+            _recorded_approach(graph, edge),
         )
         sequence = edge_legs(grid, e)
         if sequence is not None:
