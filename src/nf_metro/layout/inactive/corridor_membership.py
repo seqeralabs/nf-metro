@@ -217,6 +217,9 @@ class Grid:
         """The facing pair of a run of *axis* at *pos* in *band*, or the id
         of the occupant it lies level with."""
         occ = self.occupants(axis, band)
+        if pos[0] == "split":
+            _, first, rest, lo, hi = pos
+            pos = first if lo <= band <= hi else rest
         if pos[0] == "pgap":
             _, col, row, k = pos
             if axis == "x" and band == row:
@@ -258,7 +261,8 @@ class Grid:
 # A run's lateral position, or a run end's along position, on one grid axis:
 # ("gap", g) between indices g-1 and g, ("band", i) inside index i,
 # ("bandset", i, j) somewhere in indices i..j, ("pgap", col, row, k) between
-# packed mates k-1 and k of cell (col, row) (lateral x only).
+# packed mates k-1 and k of cell (col, row) (lateral x only), ("split", a, b,
+# lo, hi) at a across along indices lo..hi and at b elsewhere.
 Position: TypeAlias = tuple[Any, ...]
 Run: TypeAlias = tuple[str, Position]
 
@@ -272,6 +276,8 @@ _NORMAL_AXIS = {
 
 
 def _numeric(pos: Position) -> float:
+    if pos[0] == "split":
+        return _numeric(pos[1])
     if pos[0] == "gap":
         return float(pos[1]) - 0.5
     return float(pos[1])
@@ -331,6 +337,8 @@ class EdgeInput:
     approach: str = "flat"
     """The screen side (``"above"``/``"below"``/``"flat"``) the lane plan's
     approach record sends the connection round its entry's band on."""
+    trunk: str | None = None
+    """For a merge branch, the section its merge's trunk leaves from."""
 
 
 class _Runs:
@@ -346,8 +354,15 @@ class _Runs:
     def at(self, token: str) -> Run:
         """``<axis><rel><who>``: rel ``<`` the gap before, ``>`` the gap after,
         ``#`` the own band of section ``S`` or ``T``, on the run's lateral
-        axis."""
-        axis, rel, who = token[0], token[1], token[2:].rstrip("^v")
+        axis.  ``<first>|<rest>`` stands at *first* across the source's
+        along span and at *rest* elsewhere."""
+        if "|" in token:
+            first, rest = token.split("|")
+            lo, hi = self.grid.along(self.e.src.section, token[0])
+            return token[0], ("split", self.at(first)[1], self.at(rest)[1], lo, hi)
+        axis, rel, who = token[0], token[1], token[2:].rstrip("^v*")
+        if rel == "=":
+            return axis, self.channel()
         if rel == "~":
             toward = self.e.sign_y if axis == "y" else self.e.sign_x
             rel = (
@@ -370,6 +385,33 @@ class _Runs:
             return axis, ("gap", span[1] + 1)
         return axis, self.own(self.section(who), axis)
 
+    def channel(self) -> Position:
+        """The row gap a U bypass's trunk runs in (``y=B``): from structure
+        alone, the rule the bypass channel follows.
+
+        Within one row it passes under the deepest section of that row
+        standing between its two columns, or, with none between, the deeper
+        of its two ends.  Across rows it passes under every section of its
+        column range, except into a target on the bottommost row, which it
+        reaches through the gap above that row.  A merge branch drops to the
+        channel of its merge's trunk.
+        """
+        src, tgt = self.e.trunk or self.e.src.section, self.e.tgt.section
+        grid = self.grid
+        s, t = grid.cells[src], grid.cells[tgt]
+        lo, hi = sorted((s.cols[0], t.cols[0]))
+        occupants = [c for c in grid.cells.values() if c.occupant]
+        if s.rows[0] != t.rows[0]:
+            if t.rows[0] == max(c.rows[0] for c in occupants) and t.rows[0] > 0:
+                return ("gap", t.rows[0])
+            spanned = [c for c in occupants if lo <= c.cols[0] <= hi]
+        else:
+            in_row = [c for c in occupants if c.rows[0] == s.rows[0]]
+            spanned = [c for c in in_row if lo < c.cols[0] < hi] or [
+                c for c in in_row if c.cols[0] in (lo, hi)
+            ]
+        return ("gap", max(c.rows[1] for c in spanned) + 1)
+
     @property
     def same_row(self) -> bool:
         return (
@@ -385,11 +427,25 @@ class _Runs:
 
     def pattern(self, text: str) -> list[Run]:
         """Runs from ``text``'s tokens; a token ending ``^`` travels toward
-        lower coordinates, ``v`` toward higher, whatever its ends' bands."""
-        return [self.at(token) for token in text.split()]
+        lower coordinates, ``v`` toward higher, ``*`` by the sign of the
+        connection's own port difference on its travel axis, whatever its
+        ends' bands."""
+        return [self.at(token) for token in text.split() if token[0] != "="]
 
     def travels(self, text: str) -> list[int | None]:
-        return [{"^": -1, "v": 1}.get(token[-1]) for token in text.split()]
+        own = {"x": self.e.sign_y, "y": self.e.sign_x}
+        return [
+            {"^": -1, "v": 1, "*": own[token[0]] or None}.get(token[-1])
+            for token in text.split()
+            if token[0] != "="
+        ]
+
+    def end(self, text: str) -> Position | None:
+        """Where the last run ends when the route ends off its target's
+        port: a closing ``=<token>`` names the run position it stops at (a
+        merge junction standing in that strip)."""
+        last = text.split()[-1]
+        return self.at(last[1:])[1] if last[0] == "=" else None
 
 
 def _end_position(grid: Grid, end: End, axis: str) -> Position:
@@ -414,14 +470,22 @@ def _end_position(grid: Grid, end: End, axis: str) -> Position:
 
 
 def legs_of_runs(
-    grid: Grid, e: EdgeInput, runs: list[Run], travels: list[int | None]
+    grid: Grid,
+    e: EdgeInput,
+    runs: list[Run],
+    travels: list[int | None],
+    end: Position | None = None,
 ) -> tuple[Leg, ...]:
     """The legs a run sequence passes, merged where neighbouring bands share
-    one facing pair."""
+    one facing pair; the last run stops at *end* where given, else at the
+    target's port."""
     legs: list[Leg] = []
     for i, (axis, pos) in enumerate(runs):
         p0 = runs[i - 1][1] if i > 0 else _end_position(grid, e.src, axis)
-        p1 = runs[i + 1][1] if i + 1 < len(runs) else _end_position(grid, e.tgt, axis)
+        if i + 1 < len(runs):
+            p1 = runs[i + 1][1]
+        else:
+            p1 = end if end is not None else _end_position(grid, e.tgt, axis)
         bands = _bands_between(p0, p1)
         step = _numeric(p1) - _numeric(p0)
         sign = travels[i] or (
@@ -461,8 +525,8 @@ _Pattern = Callable[[_Runs], str]
 _ANY = "*"
 
 _L, _R, _T, _B = PortSide.LEFT, PortSide.RIGHT, PortSide.TOP, PortSide.BOTTOM
-_U_RIGHT_TO_LEFT = "y#S x>S y>S x<T y#T"
-_RISE_RIGHT_TO_LEFT = "y#S x>S^ y>S x<T y#T"
+_U_RIGHT_TO_LEFT = "y#S x>S y=B x<T y#T"
+_RISE_RIGHT_TO_LEFT = "y#S x>S^ y=B x<T y#T"
 _WRAP_RIGHT_TO_LEFT = "y#S x>S y~S x<T y#T"
 _OVER_RIGHT_TO_RIGHT = "y#S x>S y<T x>T y#T"
 
@@ -473,6 +537,18 @@ def _straight_or_jog(r: _Runs) -> str:
     return "x#S" if r.e.sign_x == 0 else "x#S y~S x#T"
 
 
+def _perp_entry(r: _Runs) -> str:
+    """A side exit into a TOP or BOTTOM entry: its lead, then a riser beside
+    the source travelling toward the target, then a jog in the gap beyond
+    the port's own edge.  A riser already in the landing column (a straight
+    drop, or ports sharing x) drops straight in with no jog."""
+    lead = "x>S*" if r.e.src.side is PortSide.RIGHT else "x<S*"
+    if r.e.path.level is CorridorShape.STRAIGHT_DROP or r.e.sign_x == 0:
+        return f"y#S {lead}"
+    jog = "y<T" if r.e.tgt.side is PortSide.TOP else "y>T"
+    return f"y#S {lead} {jog} x#T"
+
+
 def _straight(r: _Runs) -> str:
     return f"{_NORMAL_AXIS[r.e.src.side]}#S"
 
@@ -481,7 +557,48 @@ def _around_stack(r: _Runs) -> str:
     """A TB hop round its source's stacked column passes it on the side its
     approach record states: "above" is the screen-negative lateral side."""
     beside = "x<S" if r.e.approach == "above" else "x>S"
+    if r.e.src.side is PortSide.TOP:
+        return f"x#S y<S {beside} y>T x#T"
     return f"x#S y>S {beside} y<T x#T"
+
+
+def _top_exit_to_left_entry(r: _Runs) -> str:
+    """A top exit into a left entry crosses over its source, then reaches
+    the entry over the top, or, where its approach record sends it below,
+    drops beside its source and runs under the row to rise beside it."""
+    if r.e.approach == "below":
+        return "x#S y<S x>S y>S x<T y#T"
+    return "x#S y<S x<T y#T"
+
+
+def _lead(r: _Runs) -> str:
+    """The riser a side exit's lead turns into, beside its source."""
+    return "x>S" if r.e.src.side is PortSide.RIGHT else "x<S"
+
+
+def _around_below_right(r: _Runs) -> str:
+    return f"y#S {_lead(r)} y>S x>T y#T"
+
+
+def _far_side_left_wrap(r: _Runs) -> str:
+    """A left exit wrapping to a far-side left entry passes its source's row
+    on the screen side its approach record states."""
+    beside = "y<S" if r.e.approach == "above" else "y>S"
+    return f"y#S x<S {beside} x<T y#T"
+
+
+def _packed_drop(lead: str, tail: str) -> _Pattern:
+    """A drop between two packed cells of one column threads the gap beside
+    the source in its row and the gap before the target in the target's."""
+
+    def pattern(r: _Runs) -> str:
+        s, t = (r.grid.cells[x.section] for x in (r.e.src, r.e.tgt))
+        both = r.grid.packed(r.e.src.section) and r.grid.packed(r.e.tgt.section)
+        if both and s.cols == t.cols and s.rows != t.rows:
+            return f"y#S {lead}|x<T {tail}"
+        return f"y#S {lead} {tail}"
+
+    return pattern
 
 
 def _own_track_u(r: _Runs) -> str:
@@ -505,34 +622,43 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.BYPASS_FAMILY, _ANY, "", _R, _L): _U_RIGHT_TO_LEFT,
         (_F.BYPASS_FAMILY, _ANY, _C.RISE.value, _R, _L): _RISE_RIGHT_TO_LEFT,
         (_F.BYPASS_FAMILY, _ANY, _C.OWN_TRACK.value, _R, _L): _own_track_u,
-        (_F.BYPASS_FAMILY, _ANY, "", _L, _R): "y#S x<S y>S x>T y#T",
+        (_F.BYPASS_FAMILY, _ANY, "", _L, _R): "y#S x<S y=B x>T y#T",
         (_F.MERGE_TRUNK, "", "", _R, _L): _U_RIGHT_TO_LEFT,
         (_F.MERGE_TRUNK, "", _C.RISE.value, _R, _L): _RISE_RIGHT_TO_LEFT,
-        (_F.MERGE_TRUNK, _C.NO_RISER.value, "", _R, _B): "y#S x>S y>T x#T",
-        (_F.MERGE_BRANCH, _ANY, "", _R, _L): "y#S x>S y>S",
-        (_F.MERGE_BRANCH, _ANY, _C.RISE.value, _R, _L): "y#S x>S y<S",
-        (_F.MERGE_ENTRY_CORRIDOR, _ANY, "", _R, _L): _U_RIGHT_TO_LEFT,
+        (_F.MERGE_BRANCH, _ANY, "", _R, None): "y#S x>Sv =y=B",
+        (_F.MERGE_BRANCH, _ANY, "", _L, None): "y#S x<Sv =y=B",
+        (_F.MERGE_BRANCH, _ANY, _C.RISE.value, _R, None): "y#S x>S^ =y=B",
+        (_F.MERGE_BRANCH, _ANY, _C.RISE.value, _L, None): "y#S x<S^ =y=B",
+        (_F.MERGE_ENTRY_CORRIDOR, _ANY, "", _R, _L): "y#S x>S y>S x<T y#T",
         (_F.LEFT_ENTRY_WRAP, _C.WRAP.value, "", _R, _L): _WRAP_RIGHT_TO_LEFT,
+        (_F.LEFT_ENTRY_WRAP, _C.WRAP.value, "", _T, _L): "y<S x>S y~S x<T y#T",
         (_F.BYPASS_LEFT_ENTRY, _C.WRAP.value, "", _R, _L): _WRAP_RIGHT_TO_LEFT,
-        (_F.BYPASS_LEFT_EXIT_AROUND_BELOW, _ANY, "", _L, _L): "y#S x<S y>S x<T y#T",
+        (_F.BYPASS_LEFT_EXIT_AROUND_BELOW, _ANY, "", _L, _L): _far_side_left_wrap,
         (_F.RIGHT_ENTRY_WRAP, "", "", _R, _R): "y#S x>S y<S x>T y#T",
-        (_F.RIGHT_ENTRY_WRAP, _C.STAGED_WRAP.value, "", _R, _R): _OVER_RIGHT_TO_RIGHT,
+        (_F.RIGHT_ENTRY_WRAP, _C.STAGED_WRAP.value, "", _R, _R): "y#S x>S y>S x>T y#T",
         (_F.RIGHT_ENTRY_WRAP, _C.DROP_IN.value, "", _R, _R): "y#S x>T y#T",
         (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.GAP_ABOVE.value, "", _R, _R): (
             _OVER_RIGHT_TO_RIGHT
+        ),
+        (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.GAP_ABOVE.value, "", _L, _R): (
+            "y#S x<S y>S x>S y<T x>T y#T"
         ),
         (_F.RIGHT_ENTRY_CROSS_ROW_WRAP, _C.DROP_IN.value, "", _R, _R): "y#S x>S y#T",
         (_F.RIGHT_ENTRY_CROSS_ROW_WRAP, _C.LEFT_EXIT_STEP.value, "", _L, _R): (
             "y#S x>T y#T"
         ),
-        (_F.TOP_ENTRY_L_SHAPE, _C.NO_RISER.value, "", _R, _T): "y#S x>S y<T x#T",
-        (_F.TOP_ENTRY_L_SHAPE, _C.NO_RISER.value, "", _L, _T): "y#S x<S y<T x#T",
         (_F.TOP_ENTRY_L_SHAPE, _C.NO_RISER.value, "", _B, _T): _straight_or_jog,
+        **{
+            (family, _C.NO_RISER.value, _ANY, side, None): _perp_entry
+            for family in (
+                _F.TOP_ENTRY_L_SHAPE,
+                _F.BOTTOM_ENTRY_L_SHAPE,
+                _F.MERGE_ENTRY_PERPENDICULAR,
+                _F.MERGE_TRUNK,
+            )
+            for side in (_R, _L)
+        },
         (_F.TOP_ENTRY_L_SHAPE, _C.RISER_RIGHT.value, "", _R, _T): "y#S x>T y<T x#T",
-        (_F.MERGE_ENTRY_PERPENDICULAR, _C.NO_RISER.value, "", _R, _T): (
-            "y#S x>S y<T x#T"
-        ),
-        (_F.BOTTOM_ENTRY_L_SHAPE, _C.NO_RISER.value, "", _R, _B): "y#S x>S y>T x#T",
         (_F.BOTTOM_ENTRY_L_SHAPE, _C.NO_RISER.value, _C.OWN_TRACK.value, _R, _B): (
             "y>S x#T"
         ),
@@ -546,39 +672,83 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.TB_BOTTOM_EXIT, _ANY, "", _T, _T): "x#S",
         (_F.PERP_EXIT, _C.STRAIGHT_IN.value, "", _B, _T): _straight_or_jog,
         (_F.TB_PERP_EXIT_OVER, _ANY, "", _T, _L): "x#S y<S x<T y#T",
-        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, "", _T, _L): "x#S y<S x<T y#T",
+        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, "", _T, _L): _top_exit_to_left_entry,
+        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, "", _T, _B): "x#S y<S x>S",
         (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, "", _B, _T): _around_stack,
-        (_F.MERGE_ENTRY, _ANY, "", _R, _L): "y#S x>S y#T",
+        (_F.MERGE_ENTRY, _ANY, "", _R, _L): _packed_drop("x>S", "y#T"),
         (_F.PERP_EXIT, _C.STRAIGHT_IN.value, "", _T, _T): "x#S y<S x#T",
         (_F.PERP_EXIT, _C.STRAIGHT_IN.value, "", _B, _B): "x#S y>S x#T",
         (_F.PERP_EXIT, _C.ALIGNED_DROP.value, "", None, None): "x#S",
         (_F.TB_PERP_EXIT_OVER, _ANY, "", _B, _L): "x#S y>S x<T y#T",
         (_F.NEAR_VERTICAL_JUNCTION, _ANY, "", _R, _R): "y#S x>S y#T",
         (_F.NEAR_VERTICAL_JUNCTION, _ANY, "", _L, _L): "y#S x<S y#T",
-        (_F.MERGE_BRANCH, _ANY, "", _L, _R): "y#S x<S y>S",
         (_F.LEFT_ENTRY_WRAP, _C.GAP_ABOVE.value, "", _R, _L): "y#S x>S y<T x<T y#T",
         (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.OVER_TOP.value, "", _R, _L): (
             "y#S x>S y<S x<T y#T"
         ),
-        (_F.BYPASS_L_SHAPE, _ANY, "", _R, _L): "y#S x>S y#T",
+        (_F.BYPASS_L_SHAPE, _ANY, "", _R, _L): _packed_drop("x>S", "y#T"),
         (_F.SERPENTINE_LEFT, _ANY, "", _L, _L): "y#S x<S y#T",
+        (_F.PERP_EXIT, "", "", _B, None): "x#S y>S x~S y#T",
+        (_F.PERP_EXIT, "", "", _T, None): "x#S y<S x~S y#T",
+        (_F.PERP_EXIT, _C.ENTRY_SIDE_CROSSING.value, "", _T, _B): (
+            "x#S y<S x~S y>T x#T"
+        ),
+        (_F.PERP_EXIT, _C.ENTRY_SIDE_CROSSING.value, "", _B, _T): (
+            "x#S y>S x~S y<T x#T"
+        ),
+        (_F.TB_PERP_EXIT_OVER, _C.ENTRY_SIDE_CROSSING.value, "", _B, _T): (
+            "x#S y>S x~S y<T x#T"
+        ),
+        (_F.TB_PERP_EXIT_OVER, _ANY, "", _T, _R): "x#S y<S x>T y#T",
+        (_F.TB_PERP_EXIT_OVER, _ANY, "", _B, _R): "x#S y>S x>T y#T",
+        (_F.BOTTOM_EXIT_JUNCTION, _ANY, "", _B, _R): "x#S y#T",
+        (_F.BOTTOM_EXIT_JUNCTION, _ANY, "", _B, _L): "x#S y>S",
+        (_F.BOTTOM_EXIT_JUNCTION_RIGHT_LANDINGS, _ANY, "", _B, _R): ("x#S y>S x>T y#T"),
+        (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, "", _B, _L): "x#S y>S x<T y#T",
+        (_F.PERP_EXIT_FAR_SIDE_WRAP, _ANY, "", _B, _L): "x#S y>S x<T y#T",
+        (_F.TB_BOTTOM_EXIT, _ANY, "", _T, _B): _straight_or_jog,
+        (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, "", _T, _B): _around_stack,
+        (_F.MERGE_TRUNK, "", "", _R, _R): "y#S x>S y>S x>T y#T",
+        (_F.MERGE_TRUNK, "", "", _L, _R): "y#S x<S y>S x>T y#T",
+        (_F.MERGE_TRUNK_AROUND_BELOW, _ANY, "", _R, _L): "y#S x>S y>S x<T y#T",
+        (_F.MERGE_ENTRY_AROUND_BELOW, _ANY, "", _R, _L): "y#S x>S y>T x<T y#T",
+        (_F.BYPASS_FAMILY, _ANY, "", _R, _R): "y#S x>S y=B x>T y#T",
+        **{
+            (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.AROUND_BELOW.value, "", side, _R): (
+                _around_below_right
+            )
+            for side in (_L, _R)
+        },
+        (_F.MERGE_ENTRY, _ANY, "", _L, _R): "y#S x<S y#T",
+        (_F.BYPASS_CELLMATE_GAP_DROP, _C.U_BYPASS.value, "", _R, _L): (
+            "y#S x>S y>S x<T y#T"
+        ),
+        (_F.BYPASS_CELLMATE_GAP_DROP, _C.CELLMATE_GAP.value, "", _R, _L): (
+            "y#S x>S y#T"
+        ),
+        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.BELOW.value, "", _R, _L): (
+            "y#S x>S y>S x<T y#T"
+        ),
+        (_F.LEFT_EXIT_FAR_SIDE_WRAP, _ANY, "", _L, _L): _far_side_left_wrap,
+        (_F.LEFT_ENTRY_WRAP, _C.BELOW_PAST_STACK.value, "", _R, _L): (
+            "y#S x>S y>T x<T y#T"
+        ),
+        (_F.RIGHT_ENTRY_PLOUGH_BYPASS, _ANY, "", _R, _R): _OVER_RIGHT_TO_RIGHT,
+        (_F.TOP_ENTRY_L_SHAPE, _C.SIDE_FAN_TRAVERSE.value, "", _R, _T): "y#S x#T",
     }
 )
 
 
 def _template(e: EdgeInput) -> _P | None:
+    """*e*'s run pattern: the most specific entry for its family, keyed by
+    shape and level (``*`` for any) and port sides (``None`` for any)."""
     shape = e.path.shape.value if e.path.shape is not None else ""
     level = e.path.level.value if e.path.level is not None else ""
-    for key in (
-        (e.path.family, shape, level, e.src.side, e.tgt.side),
-        (e.path.family, _ANY, level, e.src.side, e.tgt.side),
-        (e.path.family, _ANY, _ANY, e.src.side, e.tgt.side),
-        (e.path.family, shape, level, None, None),
-        (e.path.family, _ANY, _ANY, None, None),
-    ):
-        found = _TEMPLATES.get(key)
-        if found is not None:
-            return found
+    for sides in ((e.src.side, e.tgt.side), (e.src.side, None), (None, None)):
+        for choice in ((shape, level), (shape, _ANY), (_ANY, level), (_ANY, _ANY)):
+            found = _TEMPLATES.get((e.path.family, *choice, *sides))
+            if found is not None:
+                return found
     return None
 
 
@@ -590,7 +760,7 @@ def edge_legs(grid: Grid, e: EdgeInput) -> tuple[Leg, ...] | None:
         return None
     runs = _Runs(grid, e)
     text = pattern if isinstance(pattern, str) else pattern(runs)
-    return legs_of_runs(grid, e, runs.pattern(text), runs.travels(text))
+    return legs_of_runs(grid, e, runs.pattern(text), runs.travels(text), runs.end(text))
 
 
 # ---------------------------------------------------------------------------
@@ -630,6 +800,14 @@ def _end_port(graph: MetroGraph, node: str, merge_ep: str | None) -> str | None:
     )
 
 
+def _trunk_section(graph: MetroGraph, source: str | None) -> str | None:
+    """The section a merge trunk leaving *source* (a fork junction) leaves."""
+    if source is None:
+        return None
+    port = _end_port(graph, source, None)
+    return None if port is None else graph.ports[port].section_id
+
+
 def _sign(delta: float, zero: bool) -> int:
     return 0 if zero else (1 if delta > 0 else -1)
 
@@ -646,6 +824,11 @@ def corridor_membership(
     """
     graph = ctx.graph
     grid = _grid_of(graph)
+    trunks = {
+        key[1]: key[0]
+        for key, path in paths.items()
+        if path.family is RouteFamilyId.MERGE_TRUNK
+    }
     legs: dict[EdgeKey, tuple[Leg, ...]] = {}
     for edge in graph.edges:
         key = (edge.source, edge.target, edge.line_id)
@@ -669,6 +852,7 @@ def corridor_membership(
             _sign(facts.dx, facts.same_x),
             _sign(facts.dy, facts.same_y),
             _recorded_approach(graph, edge),
+            _trunk_section(graph, trunks.get(edge.target)),
         )
         sequence = edge_legs(grid, e)
         if sequence is not None:

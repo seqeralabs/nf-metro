@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import copy
 import functools
+import hashlib
 import importlib
 import inspect
 import warnings
@@ -36,6 +37,10 @@ from conftest import compute_corpus_layout, route_graph
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.corridor_plan import CorridorPlan
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.inactive.corridor_membership import (
+    CorridorMembership,
+    corridor_membership,
+)
 from nf_metro.layout.route_plan import RouteObservation
 from nf_metro.layout.routing import (
     RoutedPath,
@@ -424,21 +429,42 @@ class CorridorRedecisions:
     differing: list[str] = field(default_factory=list)
     """Each connection whose path, decided again on a routing context the
     render builds, at the geometry it routes, is not the plan's."""
+    membership: CorridorMembership | None = None
+    """The corridor membership of the last corridor stage's paths, built in
+    that stage's routing context."""
+    membership_wrote: list[bool] = field(default_factory=list)
+    """Per corridor stage: whether building its membership changed the
+    graph or the decided paths."""
+
+
+def _state_digest(graph: MetroGraph, paths: object) -> str:
+    state = repr((sorted(vars(graph).items()), paths))
+    return hashlib.sha256(state.encode()).hexdigest()
 
 
 CORRIDOR_REDECISIONS: dict[Path, CorridorRedecisions] = register_cache({})
 """Per map whose :func:`corpus_observed_render` was built."""
 
 
+_decide_paths = inter_section_handlers.corridor_paths
+
+
 @contextmanager
 def _redeciding_corridor_paths(found: CorridorRedecisions) -> Iterator[None]:
     real = routing_core.build_active_routing_context
+
+    def decide(ctx: Any) -> Any:
+        paths = _decide_paths(ctx)
+        before = _state_digest(ctx.graph, paths)
+        found.membership = corridor_membership(ctx, paths)
+        found.membership_wrote.append(_state_digest(ctx.graph, paths) != before)
+        return paths
 
     def build(graph: MetroGraph, *args: Any, **kwargs: Any) -> Any:
         ctx = real(graph, *args, **kwargs)
         plan = found.plan = graph._corridor_plan
         if plan is not None:
-            again = inter_section_handlers.corridor_paths(ctx)
+            again = _decide_paths(ctx)
             found.differing += [
                 f"{'|'.join(key)}: {plan.paths.get(key)} != {path}"
                 for key, path in again.items()
@@ -448,6 +474,7 @@ def _redeciding_corridor_paths(found: CorridorRedecisions) -> Iterator[None]:
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(routing_core, "build_active_routing_context", build)
+        mp.setattr(inter_section_handlers, "corridor_paths", decide)
         yield
 
 
