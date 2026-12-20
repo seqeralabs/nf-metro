@@ -151,6 +151,8 @@ class Grid:
         for cols, rows, _occ in cells.values():
             used["col"].update(range(cols[0], cols[1] + 1))
             used["row"].update(range(rows[0], rows[1] + 1))
+        self.indices = {k: tuple(sorted(v)) for k, v in used.items()}
+        """Each axis's grid indices sections stand on, by band."""
         remap = {
             k: {old: new for new, old in enumerate(sorted(v))} for k, v in used.items()
         }

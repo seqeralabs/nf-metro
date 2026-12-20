@@ -25,6 +25,7 @@ from nf_metro.layout.route_plan import (
 from nf_metro.layout.routing.families import RouteFamilyId
 
 if TYPE_CHECKING:
+    from nf_metro.layout.corridor_membership import RunLegs
     from nf_metro.layout.route_plan import RoutePlanObserver
 
 from nf_metro.layout.constants import (
@@ -79,6 +80,7 @@ from nf_metro.layout.routing.centrelines import (
     gather_bundle,
     gather_member_edges,
     gather_tapered_bundle,
+    record_runs,
     route_along,
     route_hvh_tapered,
     route_offset,
@@ -5032,11 +5034,67 @@ def _route_on_record(
         min_radius=COORD_TOLERANCE,
         normalize_exempt=False,
     )
+    if route is None:
+        return None
+    runs = record_runs(ctx, (edge.source, edge.target, edge.line_id))
     for i in range(1, len(mine.axes) - 1):
         rise = mine.laterals[i + 1] - mine.laterals[i - 1]
-        if mine.axes[i] == "x" and rise:
-            _declare_channel(route, ctx, mine.laterals[i], vertical_direction(rise))
+        if mine.axes[i] == "x" and rise and i < len(runs):
+            gap = _record_column_gap(ctx, runs[i], mine.laterals[i])
+            if gap is not None:
+                route.declare_gap_slot(
+                    lo_col=gap[0],
+                    hi_col=gap[0] + 1,
+                    row=gap[1],
+                    direction=vertical_direction(rise),
+                    slot_index=0,
+                    n_slots=1,
+                )
     return route
+
+
+def _record_column_gap(
+    ctx: _RoutingCtx, run: RunLegs, seat: float
+) -> tuple[int, int] | None:
+    """The ``(lower column, row)`` of the inter-column gap vertical *run*
+    holds at *seat*, from its record: the topmost of its strips that lies
+    between grid columns.  Where the strip spans columns empty in its band,
+    the gap is the one between placed columns that holds the seat.  A run
+    in no such strip, outside the outermost columns, holds no gap."""
+    from nf_metro.layout.corridor_membership import grid_of
+
+    sections = ctx.graph.sections
+    cols = {s.grid_col for s in sections.values() if s.bbox_w > 0}
+    for leg in sorted(run.legs, key=lambda leg: min(leg.span)):
+        if leg.key is None or not (leg.key.low or leg.key.high):
+            continue
+        low = max(
+            (
+                sections[s].grid_col + max(1, sections[s].grid_col_span) - 1
+                for s in leg.key.low
+            ),
+            default=None,
+        )
+        high = min((sections[s].grid_col for s in leg.key.high), default=None)
+        if low is None:
+            assert high is not None
+            first = last = high - 1
+        else:
+            first = last = low
+            if high is not None:
+                last = high - 1
+        gaps = [c for c in range(first, last + 1) if c in cols and c + 1 in cols]
+        if len(gaps) > 1:
+            gaps = [
+                c
+                for c in gaps
+                if (edges := column_gap_edges(ctx.graph, c, c + 1))[0]
+                <= seat
+                <= edges[1]
+            ]
+        if gaps:
+            return gaps[0], grid_of(ctx.graph).indices["row"][min(leg.span)]
+    return None
 
 
 def _route_tapered_l_shape(
