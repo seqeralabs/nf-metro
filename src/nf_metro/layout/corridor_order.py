@@ -1242,10 +1242,9 @@ def _claim_band_travel(
 ) -> float:
     """The least distance that carries every block of *group* inside the band
     its legs' reservations claim (their intersection).  The group travels as
-    one or not at all: a pinned group, or bands that leave the group nowhere
-    to stand, keep it where it is."""
-    if any(lane.pin is not None for block in group.blocks for lane in block.lanes):
-        return 0.0
+    one; a pinned group does not travel.  Bands that leave the group nowhere
+    to stand raise :class:`SeatError`."""
+    pinned = any(lane.pin is not None for block in group.blocks for lane in block.lanes)
     lower, upper = -math.inf, math.inf
     for block, start, width in zip(group.blocks, starts, widths, strict=True):
         assert start is not None
@@ -1256,8 +1255,14 @@ def _claim_band_travel(
                     lo, hi = _cap((lo, hi), bands[ref])
         lower = max(lower, lo - start)
         upper = min(upper, hi - start - width)
-    if lower > upper:
-        return 0.0
+    if pinned:
+        lower, upper = max(lower, 0.0), min(upper, 0.0)
+    if lower > upper + _SEAT_TOLERANCE:
+        raise SeatError(
+            f"no travel puts every block of the group of "
+            f"{sorted({lane.line for b in group.blocks for lane in b.lanes})} "
+            f"inside its claim band (needs at least {lower:.1f}, at most {upper:.1f})"
+        )
     return min(max(0.0, lower), upper)
 
 
