@@ -27,6 +27,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Self, TypeVar
 
 if TYPE_CHECKING:
+    from nf_metro.layout.corridor_order import CorridorRecord
     from nf_metro.layout.routing.common import Direction
     from nf_metro.layout.routing.families import RouteFamilyId
     from nf_metro.layout.routing.reserved_bands import EdgeKey
@@ -110,9 +111,11 @@ class CorridorPath:
 
 @dataclass(frozen=True)
 class CorridorPlan:
-    """Every inter-section connection's :class:`CorridorPath`."""
+    """Every inter-section connection's :class:`CorridorPath` and, where the
+    stage states one, the record of the corridors they run through."""
 
     paths: Mapping[EdgeKey, CorridorPath]
+    record: CorridorRecord | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "paths", MappingProxyType(dict(self.paths)))

@@ -1,7 +1,7 @@
 """Mutants of the corridor order record, one per rule element.
 
 Each is a context that changes one element of
-:mod:`nf_metro.layout.inactive.corridor_order`: a vote kind's sign, a tier,
+:mod:`nf_metro.layout.corridor_order`: a vote kind's sign, a tier,
 the chain links, the block side, the items, the position model or the
 merge's weights and their count per chain.  ``test_corridor_order_witnesses``
 shows each one makes a clean witness map's record state other rows than the
@@ -16,8 +16,8 @@ from typing import Any
 
 import pytest
 
-import nf_metro.layout.inactive.corridor_order as order_module
-from nf_metro.layout.inactive.corridor_order import VoteKind, _Rule
+import nf_metro.layout.corridor_order as order_module
+from nf_metro.layout.corridor_order import VoteKind, _Rule
 
 Mutant = Callable[[], AbstractContextManager[None]]
 

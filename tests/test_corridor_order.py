@@ -21,7 +21,7 @@ import corridor_order_reference as reference
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
-from nf_metro.layout.inactive.corridor_order import (
+from nf_metro.layout.corridor_order import (
     CorridorOrders,
     screen_ranks,
     travel_right,
@@ -170,9 +170,10 @@ def test_the_record_states_the_ratchet(path: Path) -> None:
 
 
 def test_the_record_reads_no_drawn_geometry() -> None:
-    """The record reads stated inputs only: no box extent, gap leg, route or
-    polyline is named in it."""
-    source = ROOT / "src" / "nf_metro" / "layout" / "inactive" / "corridor_order.py"
+    """The record reads stated inputs only: no gap leg, route or polyline is
+    named in it, and box extents reach it only as the placed boxes the
+    corridor stage hands it."""
+    source = ROOT / "src" / "nf_metro" / "layout" / "corridor_order.py"
     names: set[str] = set()
     for node in ast.walk(ast.parse(source.read_text())):
         if isinstance(node, ast.Name):

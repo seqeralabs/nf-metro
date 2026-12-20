@@ -1279,7 +1279,7 @@ RECORD_USES = {
         "recorded_crossing_pairs",
     },
     "layout/routing/corridor_cohort_integration.py": {"recorded_crossing_pairs"},
-    "layout/inactive/corridor_order.py": {
+    "layout/corridor_order.py": {
         "LanePlan",
         "lane_plan_of",
         "merge_relations",

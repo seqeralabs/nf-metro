@@ -4,7 +4,7 @@ The independent side of the corridor membership census
 (``test_corridor_membership.py``): it places every drawn axis-aligned run of
 an inter-section route on the section grid from the drawn boxes alone, and
 names the strip it lies in by the boxes it sees on each side in that band.
-It imports nothing from :mod:`nf_metro.layout.inactive.corridor_membership`;
+It imports nothing from :mod:`nf_metro.layout.corridor_membership`;
 packed cell-mates are ordered here from the drawn boxes, not from the
 layout's packed visual order.
 

@@ -2617,11 +2617,13 @@ def decide_corridor_paths(graph: MetroGraph) -> None:
     reservations and before any exit-turn or convergence planning, so a
     reserved band feeds seats only, never a choice.
     """
+    from nf_metro.layout.corridor_order import corridor_record
     from nf_metro.layout.routing.offsets import compute_station_offsets
 
     with graph_radius_context(graph):
         ctx = build_active_routing_context(graph, compute_station_offsets(graph))
-        graph._corridor_plan = CorridorPlan(corridor_paths(ctx))
+        paths = corridor_paths(ctx)
+        graph._corridor_plan = CorridorPlan(paths, corridor_record(ctx, paths))
 
 
 def corridor_paths(ctx: _RoutingCtx) -> dict[EdgeKey, CorridorPath]:

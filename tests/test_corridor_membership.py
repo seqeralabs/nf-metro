@@ -1,6 +1,6 @@
 """The corridor membership record against the routes the render draws.
 
-The record (:mod:`nf_metro.layout.inactive.corridor_membership`) names, from
+The record (:mod:`nf_metro.layout.corridor_membership`) names, from
 the decided corridor paths and the grid alone, every strip each inter-section
 connection runs through.  The census reads the drawn polylines and boxes
 through :mod:`corridor_membership_oracle` and counts, per curated map:
@@ -34,8 +34,8 @@ import corridor_membership_oracle as oracle
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
-from nf_metro.layout.inactive import corridor_membership as membership_module
-from nf_metro.layout.inactive.corridor_membership import (
+from nf_metro.layout import corridor_membership as membership_module
+from nf_metro.layout.corridor_membership import (
     CorridorKey,
     CorridorMembership,
     Leg,

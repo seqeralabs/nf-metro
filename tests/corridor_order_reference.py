@@ -2,7 +2,7 @@
 
 The independent side of the corridor order census (``test_corridor_order.py``):
 it states the rule of the order record
-(:mod:`nf_metro.layout.inactive.corridor_order`) once more, on inputs read
+(:mod:`nf_metro.layout.corridor_order`) once more, on inputs read
 from the drawn polylines through :mod:`corridor_membership_oracle`, and
 imports nothing from the record.  The rule's inputs and the record's differ
 only in provenance: the drawn legs, turns and node positions here, the decided

@@ -47,6 +47,9 @@ faced across, or :data:`MARGIN`."""
 
 MARGIN: Boundary = ()
 
+Box: TypeAlias = tuple[float, float, float, float]
+"""A placed section box: its low x, low y, high x and high y."""
+
 
 @dataclass(frozen=True)
 class CorridorKey:
@@ -898,6 +901,16 @@ def grid_of(graph: MetroGraph) -> Grid:
         if s.grid_col >= 0 and s.grid_row >= 0
     }
     return Grid(cells, packs_of(graph))
+
+
+def boxes_of(graph: MetroGraph) -> Mapping[str, Box]:
+    """Each section's placed box: the one box extent the record reads."""
+    return MappingProxyType(
+        {
+            sid: (s.bbox_x, s.bbox_y, s.bbox_x + s.bbox_w, s.bbox_y + s.bbox_h)
+            for sid, s in graph.sections.items()
+        }
+    )
 
 
 def packs_of(graph: MetroGraph) -> dict[tuple[int, int], tuple[str, ...]]:

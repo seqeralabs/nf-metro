@@ -862,6 +862,20 @@ def iter_vertical_segments(
             yield k, x0, min(y0, y1), max(y0, y1), y1 > y0
 
 
+def centred_block_starts(
+    lo: float, hi: float, widths: Sequence[float], gaps: Sequence[float]
+) -> list[float]:
+    """The low edge of each of several blocks laid low to high across
+    ``[lo, hi]``, *gaps* apart and centred as one: the free space splits
+    equally between the two sides, so where it is short of the edge
+    clearance both margins shrink alike."""
+    span = sum(widths) + sum(gaps)
+    starts = [lo + (hi - lo - span) / 2]
+    for width, gap in zip(widths, gaps, strict=False):
+        starts.append(starts[-1] + width + gap)
+    return starts
+
+
 def symmetric_bundle_midpoint(
     gap_left: float,
     gap_right: float,

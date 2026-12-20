@@ -23,15 +23,15 @@ from corridor_order_mutants import MUTANTS
 from test_corridor_order import ROOT, _ratchet, _rel, record_rows
 from test_lane_plan import LANE_TURN_EXCEPTIONS, ORDER_TURN_EXCEPTIONS, TURNS, _Turn
 
-import nf_metro.layout.inactive.corridor_order as order_module
-from nf_metro.layout.inactive.corridor_membership import (
+import nf_metro.layout.corridor_order as order_module
+from nf_metro.layout.corridor_membership import (
     CorridorKey,
     End,
     Leg,
     Position,
     RunLegs,
 )
-from nf_metro.layout.inactive.corridor_order import (
+from nf_metro.layout.corridor_order import (
     CorridorOrders,
     Entry,
     LegEnd,
@@ -43,7 +43,7 @@ from nf_metro.layout.inactive.corridor_order import (
     orders_of,
     turn_together_of,
 )
-from nf_metro.layout.inactive.corridor_order import End as OrderEnd
+from nf_metro.layout.corridor_order import End as OrderEnd
 from nf_metro.layout.routing.common import Direction
 
 EXAMPLES = ROOT / "examples"
@@ -369,6 +369,7 @@ def _entry(line: str, start: int, end: int, edge: int = 0) -> Entry:
 
     return Entry(
         (f"s{edge}{line}", f"t{edge}{line}", line),
+        0,
         0,
         0,
         _KEY,

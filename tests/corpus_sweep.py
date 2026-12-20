@@ -34,18 +34,18 @@ from _pytest.mark.expression import Expression
 from conftest import compute_corpus_layout, route_graph
 
 from nf_metro.api import prepare_graph, resolve_theme
-from nf_metro.layout.corridor_plan import CorridorPlan
-from nf_metro.layout.engine import compute_layout
-from nf_metro.layout.inactive.corridor_membership import (
+from nf_metro.layout.corridor_membership import (
     CorridorMembership,
     corridor_membership,
 )
-from nf_metro.layout.inactive.corridor_order import (
+from nf_metro.layout.corridor_order import (
     CorridorOrders,
     OrderInputs,
     order_inputs,
     orders_of,
 )
+from nf_metro.layout.corridor_plan import CorridorPlan
+from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.route_plan import RouteObservation
 from nf_metro.layout.routing import (
     RoutedPath,
