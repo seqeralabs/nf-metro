@@ -5055,12 +5055,10 @@ def _route_on_record(
         min_radius=COORD_TOLERANCE,
         normalize_exempt=False,
     )
-    interior = zip(mine.axes[1:-1], mine.signs[1:-1], mine.laterals[1:-1], strict=True)
-    for axis, sign, lateral in interior:
-        if axis == "x":
-            _declare_channel(
-                route, ctx, lateral, Direction.D if sign > 0 else Direction.U
-            )
+    for i in range(1, len(mine.axes) - 1):
+        rise = mine.laterals[i + 1] - mine.laterals[i - 1]
+        if mine.axes[i] == "x" and rise:
+            _declare_channel(route, ctx, mine.laterals[i], vertical_direction(rise))
     return route
 
 

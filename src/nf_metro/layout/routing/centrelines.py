@@ -368,6 +368,15 @@ def _joined_trunk(
     raise SeamError(f"{key} stops on no trunk run")
 
 
+def _drawn_sign(axis: str, a: _Vec, b: _Vec, stated: int) -> int:
+    """*stated*, the screen sign the record gives a run drawn from *a* to
+    *b*; a run drawn against it is a seat the record cannot draw."""
+    step = axis_split(axis, b)[1] - axis_split(axis, a)[1]
+    if step * stated < -COORD_TOLERANCE:
+        raise SeamError(f"run {a}->{b} travels against its record's sign {stated}")
+    return stated
+
+
 def _run_normal(axis: str, sign: int) -> _Vec:
     travel = (0.0, float(sign)) if axis == "x" else (float(sign), 0.0)
     return _right_normal(travel)
@@ -401,9 +410,10 @@ def route_seated(
         axis_point(axis, mine.laterals[i], mine.laterals[i + 1])
         for i, axis in enumerate(mine.axes[:-1])
     ]
+    centreline = [mine.start, *corners, mine.end]
     normals = [
-        _run_normal(axis, sign)
-        for axis, sign in zip(mine.axes, mine.signs, strict=True)
+        _run_normal(axis, _drawn_sign(axis, centreline[i], centreline[i + 1], sign))
+        for i, (axis, sign) in enumerate(zip(mine.axes, mine.signs, strict=True))
     ]
     leg_offsets = [
         (
@@ -420,7 +430,7 @@ def route_seated(
     return route_offset(
         edge,
         leg_offsets,
-        [mine.start, *corners, mine.end],
+        centreline,
         base_radius=base_radius,
         min_radius=min_radius,
         normalize_exempt=normalize_exempt,
