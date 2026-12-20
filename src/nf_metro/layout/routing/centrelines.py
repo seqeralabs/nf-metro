@@ -47,6 +47,7 @@ from nf_metro.layout.routing.context import (
     lane_is_clear_in_corridor,
 )
 from nf_metro.layout.routing.orientation import direction_axis
+from nf_metro.layout.routing.perp import node_lane
 from nf_metro.parser.model import Edge, MetroGraph, PortSide, Station
 
 if TYPE_CHECKING:
@@ -327,18 +328,21 @@ def seated_route(
     port = ctx.merge.entry_port_for.get(edge.target)
     if port is not None:
         tgt = ctx.graph.stations[port]
-    start, end = offset_ends(ctx, edge, src, tgt, axes)[edge.line_id]
+    start = own_track(ctx, src, edge.line_id, axes[0])
+    last = runs[-1]
+    end = None if last.stop else own_track(ctx, tgt, edge.line_id, axes[-1])
     laterals: list[float] = []
     for i, (run, seat) in enumerate(zip(runs, run_seats(ctx, key), strict=True)):
         if seat is not None:
             laterals.append(seat)
-        elif i in (0, len(runs) - 1):
-            laterals.append(axis_split(run.axis, start if i == 0 else end)[0])
+        elif i == 0:
+            laterals.append(axis_split(run.axis, start)[0])
+        elif i == len(runs) - 1 and end is not None:
+            laterals.append(axis_split(run.axis, end)[0])
         else:
             raise SeamError(f"{key} run {i} has no lateral")
     signs = [run.sign for run in runs]
-    last = runs[-1]
-    if last.stop:
+    if end is None:
         trunk_axis, trunk_sign, trunk_seat = _joined_trunk(ctx, key, last)
         laterals.append(trunk_seat)
         signs.append(trunk_sign)
@@ -437,21 +441,14 @@ def route_seated(
     )
 
 
-def offset_ends(
-    ctx: _RoutingCtx, edge: Edge, src: Station, tgt: Station, axes: str
-) -> dict[str, tuple[_Vec, _Vec]]:
-    """Each line of *edge*'s bundle's two ends: its own track at *src* and
-    *tgt*, across the first and the last of the runs *axes*."""
-    _members, line_ids, _by_line = gather_member_edges(ctx.graph, edge)
-
-    def at(node: Station, axis: str, line_id: str) -> _Vec:
-        lateral, along = axis_split(axis, (node.x, node.y))
-        return axis_point(axis, lateral + _get_offset(ctx, node.id, line_id), along)
-
-    return {
-        line_id: (at(src, axes[0], line_id), at(tgt, axes[-1], line_id))
-        for line_id in line_ids
-    }
+def own_track(ctx: _RoutingCtx, node: Station, line_id: str, axis: str) -> _Vec:
+    """Where *line_id* meets *node* on a run along *axis*: across the run on
+    the node's lane (:func:`~nf_metro.layout.routing.perp.node_lane`), along
+    it at the node."""
+    lane = node_lane(ctx, node.id, line_id, axis)
+    if lane is None:
+        raise SeamError(f"{node.id} states no {axis} lane for {line_id}")
+    return axis_point(axis, lane, axis_split(axis, (node.x, node.y))[1])
 
 
 def route_vhvh_offset(

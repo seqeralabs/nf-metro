@@ -525,7 +525,7 @@ def _build_routing_context(
         graph, junction_fan_info, resolved_offset_step, merge.junctions, bands
     )
 
-    return _RoutingCtx(
+    ctx = _RoutingCtx(
         graph=graph,
         edge_by_key={
             (edge.source, edge.target, edge.line_id): edge for edge in graph.edges
@@ -560,22 +560,21 @@ def _build_routing_context(
         section_trunk_y=section_trunk_y,
         merge=merge,
         merge_fanouts=set(merge_fanout_junction_ids(graph, topology, merge.junctions)),
-        seats=_placed_seats(graph, station_offsets),
     )
+    ctx.seats = _placed_seats(ctx)
+    return ctx
 
 
-def _placed_seats(
-    graph: MetroGraph, station_offsets: Mapping[tuple[str, str], float] | None
-) -> Mapping[tuple[_EdgeKey, int], float] | None:
-    """The record's seats against *graph*'s placement now, or ``None``
-    before the corridor stage decides one."""
+def _placed_seats(ctx: _RoutingCtx) -> Mapping[tuple[_EdgeKey, int], float] | None:
+    """The record's seats against *ctx*'s placement, or ``None`` before the
+    corridor stage decides one."""
     from nf_metro.layout.corridor_order import seat_inputs
 
-    plan = graph._corridor_plan
+    plan = ctx.graph._corridor_plan
     if plan is None or plan.record is None:
         return None
     record = plan.record
-    return record.place(seat_inputs(graph, record.stage.coordinates, station_offsets))
+    return record.place(seat_inputs(ctx, {node for node, _, _ in record.stage.lanes}))
 
 
 def compute_junction_fan_info(graph: MetroGraph) -> dict[_EdgeKey, tuple[int, int]]:

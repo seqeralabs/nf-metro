@@ -60,6 +60,9 @@ Pos: TypeAlias = tuple[int, float | None, int | None]
 """An end's place along a strip: rank, node coordinate, packed mate rank."""
 
 Interval: TypeAlias = tuple[float, float]
+PinLane: TypeAlias = tuple[str, str, str]
+"""A pin node, a line and the axis of a run across which the line's lane
+there is read."""
 """A closed stretch of one lateral axis; an open side is infinite."""
 
 
@@ -373,8 +376,8 @@ class OrderInputs:
     """The route end nodes a run leaving or reaching them straight on is
     pinned to: ports, the fork junctions runs leave and the merge junctions
     runs reach."""
-    offsets: Mapping[tuple[str, str], float] = field(default_factory=dict)
-    """Each line's offset across its track at each pin node."""
+    lanes: Mapping[PinLane, float] = field(default_factory=dict)
+    """Each line's lane at each pin node (:func:`pin_lanes`)."""
 
 
 def order_inputs(
@@ -418,13 +421,7 @@ def order_inputs(
         ),
         boxes_of(graph),
         pins,
-        MappingProxyType(
-            {
-                key: offset
-                for key, offset in (ctx.station_offsets or {}).items()
-                if key[0] in pins
-            }
-        ),
+        MappingProxyType(pin_lanes(ctx, pins)),
     )
 
 
@@ -1129,18 +1126,14 @@ class CorridorSeats:
     """Where a block hugs boxes, its distance from them."""
 
     def seats(
-        self,
-        boxes: Mapping[str, Box],
-        coordinates: Mapping[str, tuple[float, float]],
-        offsets: Mapping[tuple[str, str], float],
+        self, boxes: Mapping[str, Box], lanes: Mapping[PinLane, float]
     ) -> dict[LaneRef, float]:
         """Every corridor leg's lateral coordinate against the placed *boxes*
-        and the placed *coordinates* and line *offsets* of the nodes lanes
-        are pinned to."""
+        and the placed *lanes* of the nodes lanes are pinned to."""
         out: dict[LaneRef, float] = {}
         for group in self.groups:
             for lane, at in place_group(
-                group, boxes, coordinates, offsets, self.pitch, self.clearance
+                group, boxes, lanes, self.pitch, self.clearance
             ):
                 out.update(dict.fromkeys(lane.legs, at))
         return out
@@ -1156,29 +1149,25 @@ class SeatError(RuntimeError):
     """The record states a seat no placement can hold."""
 
 
-def pin_at(
-    node: str,
-    line: str,
-    axis: str,
-    coordinates: Mapping[str, tuple[float, float]],
-    offsets: Mapping[tuple[str, str], float],
-) -> float:
+def pin_at(node: str, line: str, axis: str, lanes: Mapping[PinLane, float]) -> float:
     """Where *line* runs straight on from pin *node*, across a run of
-    *axis*: the node's coordinate plus the line's offset there."""
-    return coordinates[node][0 if axis == "x" else 1] + offsets.get((node, line), 0.0)
+    *axis*: its lane there."""
+    lane = lanes.get((node, line, axis))
+    if lane is None:
+        raise SeatError(f"pin {node} states no {axis} lane for {line}")
+    return lane
 
 
 def lane_interval(
     lane: SeatLane,
     boxes: Mapping[str, Box],
-    coordinates: Mapping[str, tuple[float, float]],
-    offsets: Mapping[tuple[str, str], float],
+    lanes: Mapping[PinLane, float],
     axis: str,
 ) -> Interval:
     """The stretch *lane* may sit in: a pinned lane's pin, else what all its
     strips leave free."""
     if lane.pin is not None:
-        at = pin_at(lane.pin, lane.line, axis, coordinates, offsets)
+        at = pin_at(lane.pin, lane.line, axis, lanes)
         return at, at
     lo, hi = -math.inf, math.inf
     for strip in lane.strips:
@@ -1189,8 +1178,7 @@ def lane_interval(
 def place_group(
     group: SeatGroup,
     boxes: Mapping[str, Box],
-    coordinates: Mapping[str, tuple[float, float]],
-    offsets: Mapping[tuple[str, str], float],
+    lanes: Mapping[PinLane, float],
     pitch: float,
     clearance: float,
 ) -> list[tuple[SeatLane, float]]:
@@ -1203,9 +1191,7 @@ def place_group(
     for block in group.blocks:
         lo, hi = -math.inf, math.inf
         for lane in block.lanes:
-            lo, hi = _cap(
-                (lo, hi), lane_interval(lane, boxes, coordinates, offsets, axis)
-            )
+            lo, hi = _cap((lo, hi), lane_interval(lane, boxes, lanes, axis))
         intervals.append((lo, hi))
     starts: list[float | None] = [None] * len(group.blocks)
     for i, block in enumerate(group.blocks):
@@ -1231,7 +1217,7 @@ def place_group(
         assert start is not None
         for lane in block.lanes:
             at = start + block.offset_steps(lane) * pitch
-            lo, hi = lane_interval(lane, boxes, coordinates, offsets, axis)
+            lo, hi = lane_interval(lane, boxes, lanes, axis)
             if not lo - _SEAT_TOLERANCE <= at <= hi + _SEAT_TOLERANCE:
                 raise SeatError(
                     f"lane of {lane.line} on {sorted(lane.strips)} seats at "
@@ -1331,10 +1317,15 @@ class _Seating:
 
     def pin(self, e: Entry) -> str | None:
         """The node *e*'s run is pinned to, where it leaves or reaches it
-        straight on: every leg of that run holds the pin's lateral."""
+        straight on across a lane the node states: every leg of that run
+        holds the pin's lateral."""
         for at_start, end in ((True, e.run_start), (False, e.run_end)):
             node = end.node
-            if end.side == 0 and node is not None and node in self.inputs.pins:
+            if (
+                end.side == 0
+                and node is not None
+                and (node, e.line, e.key.axis) in self.inputs.lanes
+            ):
                 if at_start or not node.startswith(FORK_JUNCTION_PREFIX):
                     return node
         return None
@@ -1343,9 +1334,7 @@ class _Seating:
         """Step 1: *e*'s usable stretch at the corridor stage."""
         node = self.pin(e)
         if node is not None:
-            at = pin_at(
-                node, e.line, e.key.axis, self.inputs.coordinates, self.inputs.offsets
-            )
+            at = pin_at(node, e.line, e.key.axis, self.inputs.lanes)
             return at, at
         lo, hi = -math.inf, math.inf
         for strip in self.run_strips[(e.edge, e.run)]:
@@ -1702,12 +1691,11 @@ def corridor_seats(
 
 @dataclass(frozen=True)
 class SeatInputs:
-    """What placing seats reads: the section boxes, the pin nodes' x, y and
-    each line's offset across its track at each pin."""
+    """What placing seats reads: the section boxes and each line's lane at
+    each pin node."""
 
     boxes: Mapping[str, Box]
-    coordinates: Mapping[str, tuple[float, float]]
-    offsets: Mapping[tuple[str, str], float]
+    lanes: Mapping[PinLane, float]
 
 
 @dataclass(frozen=True)
@@ -1732,28 +1720,36 @@ class CorridorRecord:
     def place(self, inputs: SeatInputs) -> Mapping[LaneRef, float]:
         """Every leg's seat against the placement *inputs* of one routing
         pass; where nothing it reads moved since the stage, the stage's."""
-        placed = self.seats.seats(inputs.boxes, inputs.coordinates, inputs.offsets)
+        placed = self.seats.seats(inputs.boxes, inputs.lanes)
         if inputs == self.stage and placed != self.stage_seats:
             raise SeatError("seats placed against the stage's own inputs moved")
         return MappingProxyType(placed)
 
 
-def seat_inputs(
-    graph: MetroGraph,
-    nodes: Iterable[str],
-    offsets: Mapping[tuple[str, str], float] | None,
-) -> SeatInputs:
-    """*graph*'s placement as seats read it, for pin *nodes*."""
-    pins = frozenset(nodes)
-    return SeatInputs(
-        dict(boxes_of(graph)),
-        {
-            node: (graph.stations[node].x, graph.stations[node].y)
-            for node in pins
-            if node in graph.stations
-        },
-        {key: value for key, value in (offsets or {}).items() if key[0] in pins},
-    )
+def pin_lanes(ctx: _RoutingCtx, pins: Iterable[str]) -> dict[PinLane, float]:
+    """Each line's lane at each of the pin nodes *pins*, across a run of
+    each axis the node states one on
+    (:func:`~nf_metro.layout.routing.perp.node_lane`).  A merge junction's
+    lanes are its entry port's: its runs land on that port."""
+    from nf_metro.layout.routing.perp import node_lane
+
+    graph = ctx.graph
+    out: dict[PinLane, float] = {}
+    for node in pins:
+        if node not in graph.stations:
+            continue
+        lane_node = ctx.merge.entry_port_for.get(node, node)
+        for line in graph.station_lines(node):
+            for axis in "xy":
+                lane = node_lane(ctx, lane_node, line, axis)
+                if lane is not None:
+                    out[(node, line, axis)] = lane
+    return out
+
+
+def seat_inputs(ctx: _RoutingCtx, pins: Iterable[str]) -> SeatInputs:
+    """*ctx*'s placement as seats read it, for pin nodes *pins*."""
+    return SeatInputs(dict(boxes_of(ctx.graph)), pin_lanes(ctx, pins))
 
 
 def corridor_record(
@@ -1773,7 +1769,7 @@ def corridor_record(
         radius=ctx.curve_radius,
         clearance=bypass_clearance(),
     )
-    stage = seat_inputs(ctx.graph, inputs.pins, ctx.station_offsets)
+    stage = seat_inputs(ctx, inputs.pins)
     return CorridorRecord(
         corridor_membership(ctx, paths),
         orders,
@@ -1782,5 +1778,5 @@ def corridor_record(
             {e.edge: tuple(fold_jogs(runs, inputs.boxes)) for e, runs in inputs.runs}
         ),
         stage,
-        MappingProxyType(seats.seats(stage.boxes, stage.coordinates, stage.offsets)),
+        MappingProxyType(seats.seats(stage.boxes, stage.lanes)),
     )

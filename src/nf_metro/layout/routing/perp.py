@@ -33,7 +33,7 @@ feeders (``needs_perp_approach_fan``), each crosses where the lane plan puts it
 from __future__ import annotations
 
 from nf_metro.layout.constants import COORD_TOLERANCE
-from nf_metro.layout.geometry import lanes_run_along_x, lanes_run_along_y
+from nf_metro.layout.geometry import lane_delta, lanes_run_along_x, lanes_run_along_y
 from nf_metro.layout.routing.common import (
     ENTRY_SIDE_DIRECTION,
     needs_perp_approach_fan,
@@ -44,6 +44,7 @@ from nf_metro.layout.routing.context import (
     _get_offset,
     _max_offset_at,
     _RoutingCtx,
+    _section_lane_frame,
     _tb_x_offset,
 )
 from nf_metro.layout.routing.corners import reversed_offset
@@ -208,6 +209,35 @@ def _perp_riser_lateral(
         return _get_offset(ctx, station_id, line_id)
     off = _get_offset(ctx, station_id, line_id)
     return reversed_offset(off, _max_offset_at(ctx, station_id))
+
+
+def node_lane(ctx: _RoutingCtx, node_id: str, line_id: str, axis: str) -> float | None:
+    """Where *line_id* crosses *node_id* on screen *axis* through the node's
+    lane accessor, or ``None`` where the node states no lane on that axis:
+    y at any node but a TOP/BOTTOM port, x at a TOP/BOTTOM port and at a fork
+    junction standing below a bottom exit, which carries the exit's lanes.  A
+    TOP/BOTTOM entry is crossed where the lane plan puts the line
+    (:func:`_planned_entry_crossing`)."""
+    graph = ctx.graph
+    station = graph.stations[node_id]
+    exit_id = ctx.bottom_exit_junction_ports.get(node_id)
+    if axis == "x" and exit_id is not None:
+        lane = node_lane(ctx, exit_id, line_id, axis)
+        return None if lane is None else station.x + lane - graph.stations[exit_id].x
+    offset = _get_offset(ctx, node_id, line_id)
+    port = graph.ports.get(node_id)
+    perpendicular = port is not None and port.side in (PortSide.TOP, PortSide.BOTTOM)
+    if axis == "y":
+        return None if perpendicular else station.y + offset
+    if port is None or not perpendicular:
+        return None
+    if port.is_entry:
+        return _planned_entry_crossing(ctx, node_id, line_id, station.x)
+    section = graph.section_for_port(port)
+    if lanes_run_along_x(section.direction):
+        frame = _section_lane_frame(graph, section, ctx.positive_fan)
+        return station.x + lane_delta(frame, offset)
+    return station.x + _perp_riser_lateral(ctx, node_id, line_id, port.side)
 
 
 def perp_corridor_feeder(graph: MetroGraph, port_id: str) -> Port | None:

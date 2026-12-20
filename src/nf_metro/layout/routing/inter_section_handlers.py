@@ -50,7 +50,6 @@ from nf_metro.layout.geometry import (
     AxisFrame,
     cotravelling_lane_clearance,
     grid_spans_overlap,
-    lane_delta,
     lanes_run_along_x,
     lanes_run_along_y,
     measured_distance,
@@ -145,7 +144,6 @@ from nf_metro.layout.routing.context import (
     _resolve_section_col,
     _resolve_section_colrow,
     _RoutingCtx,
-    _section_lane_frame,
     _tb_x_offset,
     boxed_fanout_junction,
     build_active_routing_context,
@@ -173,6 +171,7 @@ from nf_metro.layout.routing.perp import (
     _perp_entry_crossing_x,
     _perp_riser_lateral,
     _planned_entry_crossing,
+    node_lane,
 )
 from nf_metro.layout.routing.reserved_bands import (
     EdgeKey,
@@ -209,28 +208,6 @@ def _leaves_on_far_side(graph: MetroGraph, edge: Edge) -> bool:
     return (edge.target, source, edge.line_id) in plan.far_sides
 
 
-def _drawn_lane(
-    ctx: _RoutingCtx, node_id: str, line_id: str, axis: str
-) -> float | None:
-    """Where *line_id* crosses *node_id* on screen *axis* through the node's
-    lane accessor, or ``None`` where the node states no lane on that axis:
-    y at any node but a TOP/BOTTOM port, x at a TOP/BOTTOM port only."""
-    graph = ctx.graph
-    station = graph.stations[node_id]
-    offset = _get_offset(ctx, node_id, line_id)
-    port = graph.ports.get(node_id)
-    perpendicular = port is not None and port.side in (PortSide.TOP, PortSide.BOTTOM)
-    if axis == "y":
-        return None if perpendicular else station.y + offset
-    if port is None or not perpendicular:
-        return None
-    section = graph.section_for_port(port)
-    if lanes_run_along_x(section.direction):
-        frame = _section_lane_frame(graph, section, ctx.positive_fan)
-        return station.x + lane_delta(frame, offset)
-    return station.x + _perp_riser_lateral(ctx, node_id, line_id, port.side)
-
-
 def _bundle_runs_straight(f: _InterFacts, axis: str) -> bool:
     """Whether every line *f*'s edge carries crosses its two ends on one
     *axis* coordinate: the bundle's drawn lanes do not step, so a member
@@ -241,8 +218,8 @@ def _bundle_runs_straight(f: _InterFacts, axis: str) -> bool:
         if e.target == f.edge.target
     }
     for line_id in lines:
-        a = _drawn_lane(f.ctx, f.edge.source, line_id, axis)
-        b = _drawn_lane(f.ctx, f.edge.target, line_id, axis)
+        a = node_lane(f.ctx, f.edge.source, line_id, axis)
+        b = node_lane(f.ctx, f.edge.target, line_id, axis)
         if a is None or b is None or abs(a - b) >= COORD_TOLERANCE_FINE:
             return False
     return bool(lines)
@@ -5404,11 +5381,11 @@ def _perp_exit_over_corridor(
         """The centreline's source-side perpendicular offset for *line_id*.
 
         The line leaves where the exit's own lane accessor seats it
-        (:func:`_drawn_lane`); the right-hand normal on the centreline's
-        vertical legs points the other way on a BOTTOM leave, so it is negated
-        there.
+        (:func:`~nf_metro.layout.routing.perp.node_lane`); the right-hand
+        normal on the centreline's vertical legs points the other way on a
+        BOTTOM leave, so it is negated there.
         """
-        lane = _drawn_lane(ctx, edge.source, line_id, "x")
+        lane = node_lane(ctx, edge.source, line_id, "x")
         assert lane is not None
         return lane - sx if is_top else sx - lane
 
