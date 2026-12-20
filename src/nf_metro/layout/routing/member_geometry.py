@@ -1149,7 +1149,10 @@ def _settled_exit_turns(
     ctx: _RoutingCtx,
     pending_plan_ids: frozenset[ExitTurnPlanId],
 ) -> Mapping[tuple[str, str, str], SettledExitTurn]:
-    """Read deferred source turns from the jointly seated route population."""
+    """Read deferred source turns from the jointly seated route population.
+
+    A route drawn on its corridor record holds its seat: its turn settles
+    where it was drawn, and no ladder moves it."""
     if ctx.exit_turns is None or not pending_plan_ids:
         return MappingProxyType({})
     candidates: list[_SettledTurnCandidate] = []
@@ -1202,6 +1205,21 @@ def _settled_exit_turns(
                 validate_corner_radii=EmissionRole.TERMINAL in assignment.roles,
             )
         )
+    from nf_metro.layout.routing.centrelines import drawn_on_record
+
+    settled: dict[tuple[str, str, str], SettledExitTurn] = {}
+    for candidate in candidates:
+        if drawn_on_record(ctx, candidate.edge_key):
+            settled[candidate.edge_key] = SettledExitTurn(
+                candidate.run_direction,
+                candidate.turn_direction,
+                candidate.launch_coordinate,
+                abs(candidate.axis_coordinate - candidate.launch_coordinate),
+                candidate.axis_coordinate,
+                candidate.corner_offsets,
+                candidate.validate_corner_radii,
+            )
+    candidates = [c for c in candidates if c.edge_key not in settled]
     ladders = _settled_turn_ladders(candidates)
     members: defaultdict[_SettledTurnLadder, list[_SettledTurnCandidate]] = defaultdict(
         list
@@ -1244,7 +1262,6 @@ def _settled_exit_turns(
         )
         for ladder, cohort_candidates in members.items()
     }
-    settled: dict[tuple[str, str, str], SettledExitTurn] = {}
     for candidate in candidates:
         route = candidate.route
         rank = candidate.rank

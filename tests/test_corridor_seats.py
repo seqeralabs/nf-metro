@@ -497,6 +497,35 @@ def test_a_run_shorter_than_its_corners_beside_a_free_lane_fails_at_draw_time(
         build_observed_render_plan(graph, resolve_theme(graph))
 
 
+REJOINING = FIXTURES / "regressions"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "departure_order_rejoining_pair",
+        "departure_order_rejoining_pair_spaced",
+        "departure_order_carry_replay",
+    ],
+)
+def test_an_exit_turn_ladder_leaves_record_risers_on_their_seats(name: str) -> None:
+    """Exit turns from one fork that rise into two sections settle where the
+    record seats them: the risers into ``sec1`` stay in the gap before it,
+    and a mate rising into ``sec2`` does not draw them into its ladder."""
+    observed = corpus_observed_render(REJOINING / f"{name}.mmd")
+    assert observed is not None
+    plan = observed.plan
+    sec1 = plan.graph.sections["sec1"]
+    risers = [
+        pts[1][0]
+        for route, pts in drawn_polylines(list(plan.routes), dict(plan.station_offsets))
+        if route.edge.source == "__junction_sec0__exit_right"
+        and route.edge.target == "sec1__entry_left"
+    ]
+    assert risers
+    assert all(x < sec1.bbox_x for x in risers)
+
+
 class _Edge:
     def __init__(self, source: str, target: str, line_id: str) -> None:
         self.source, self.target, self.line_id = source, target, line_id
