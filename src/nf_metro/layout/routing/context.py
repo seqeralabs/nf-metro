@@ -570,8 +570,15 @@ def assert_seats_hold(
 ) -> None:
     """Raise :class:`~nf_metro.layout.corridor_order.SeatError` where the
     record's seats, placed against *graph*'s drawn boxes, break a relation
-    the corridor stage decided or leave their usable stretch."""
+    the corridor stage decided or leave their usable stretch, or where a
+    route drawn on its record holds a run shorter than its two corners
+    beside a free lateral."""
     from nf_metro.layout.corridor_order import SeatError, seat_faults, seat_inputs
+    from nf_metro.layout.routing.centrelines import (
+        drawn_on_record,
+        seated_route,
+        short_runs,
+    )
 
     plan = graph._corridor_plan
     if plan is None or plan.record is None:
@@ -580,6 +587,18 @@ def assert_seats_hold(
     ctx = build_active_routing_context(graph, station_offsets)
     inputs = seat_inputs(ctx, {node for node, _, _ in record.stage.lanes})
     faults = seat_faults(record.seats, inputs.boxes, inputs.lanes)
+    for edge in graph.edges:
+        key = (edge.source, edge.target, edge.line_id)
+        if key not in record.runs or not drawn_on_record(ctx, key):
+            continue
+        route = seated_route(
+            ctx, edge, graph.stations[edge.source], graph.stations[edge.target]
+        )
+        faults.extend(
+            f"{key} run {i} is shorter than two corners ({stretch:.1f} px)"
+            for i, stretch, pinned in short_runs(ctx, key, route)
+            if not pinned
+        )
     if faults:
         raise SeatError("; ".join(faults))
 

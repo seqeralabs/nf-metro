@@ -272,15 +272,12 @@ def record_runs(ctx: _RoutingCtx, key: _EdgeKey) -> tuple[RunLegs, ...]:
 def run_seats(ctx: _RoutingCtx, key: _EdgeKey) -> list[float | None]:
     """Each of *key*'s record runs' seat, ``None`` for a run that passes no
     corridor leg and so holds the lateral its emitter states."""
-    from nf_metro.layout.corridor_membership import flat_legs
-
     plan = ctx.graph._corridor_plan
     assert plan is not None and plan.record is not None and ctx.seats is not None
     record = plan.record
-    legs = flat_legs(record.runs[key])[0]
     out: list[float | None] = []
     for i, _run in enumerate(record.runs[key]):
-        seated = [n for n in record.run_legs(key, i) if legs[n].key is not None]
+        seated = _corridor_legs(ctx, key, i)
         missing = [n for n in seated if (key, n) not in ctx.seats]
         if missing:
             raise SeamError(f"{key} run {i}: corridor legs {missing} hold no seat")
@@ -289,6 +286,16 @@ def run_seats(ctx: _RoutingCtx, key: _EdgeKey) -> list[float | None]:
             raise SeamError(f"{key} run {i} holds legs on seats {found}")
         out.append(found[0] if found else None)
     return out
+
+
+def _corridor_legs(ctx: _RoutingCtx, key: _EdgeKey, i: int) -> list[int]:
+    """The indices of the corridor legs of *key*'s record run *i*."""
+    from nf_metro.layout.corridor_membership import flat_legs
+
+    plan = ctx.graph._corridor_plan
+    assert plan is not None and plan.record is not None
+    legs = flat_legs(plan.record.runs[key])[0]
+    return [n for n in plan.record.run_legs(key, i) if legs[n].key is not None]
 
 
 def drawn_on_record(ctx: _RoutingCtx, key: _EdgeKey) -> bool:
@@ -358,8 +365,19 @@ def _joined_trunk(
     ctx: _RoutingCtx, key: _EdgeKey, last: RunLegs
 ) -> tuple[str, int, float]:
     """The axis, travel sign and seat of the merge trunk's run that *key*'s
-    stopping run *last* joins: the run of another connection of its line
-    into its merge junction lying across *last* in the strip it stops at."""
+    stopping run *last* joins."""
+    other, i = _trunk_run(ctx, key, last)
+    run = record_runs(ctx, other)[i]
+    seat = run_seats(ctx, other)[i]
+    assert seat is not None
+    return run.axis, run.sign, seat
+
+
+def _trunk_run(ctx: _RoutingCtx, key: _EdgeKey, last: RunLegs) -> tuple[_EdgeKey, int]:
+    """The connection and run index of the merge trunk's run that *key*'s
+    stopping run *last* joins: the seated run of another connection of its
+    line into its merge junction lying across *last* in the strip it stops
+    at."""
     plan = ctx.graph._corridor_plan
     assert plan is not None and plan.record is not None
     for other, runs in plan.record.runs.items():
@@ -367,10 +385,38 @@ def _joined_trunk(
             continue
         for i, run in enumerate(runs):
             if run.axis != last.axis and run.lateral == last.end:
-                seat = run_seats(ctx, other)[i]
-                if seat is not None:
-                    return run.axis, run.sign, seat
+                if run_seats(ctx, other)[i] is not None:
+                    return other, i
     raise SeamError(f"{key} stops on no trunk run")
+
+
+def _run_pinned(ctx: _RoutingCtx, key: _EdgeKey, i: int) -> bool:
+    """Whether the placed ports fix run *i* of *key*'s lateral: a route end
+    on its node's own track, or a seat placed from a pin."""
+    runs = record_runs(ctx, key)
+    if i == len(runs):
+        return _run_pinned(ctx, *_trunk_run(ctx, key, runs[-1]))
+    if run_seats(ctx, key)[i] is None:
+        return True
+    plan = ctx.graph._corridor_plan
+    assert plan is not None and plan.record is not None
+    pinned = plan.record.seats.pinned_legs()
+    return all((key, n) in pinned for n in _corridor_legs(ctx, key, i))
+
+
+def short_runs(
+    ctx: _RoutingCtx, key: _EdgeKey, route: SeatedRoute
+) -> list[tuple[int, float, bool]]:
+    """Each interior run of *key*'s seated *route* shorter than its two
+    corners: its index, its length and whether both its neighbours'
+    laterals are pinned, so the record states it as an offset."""
+    out = []
+    for i in range(1, len(route.axes) - 1):
+        stretch = abs(route.laterals[i + 1] - route.laterals[i - 1])
+        if 0 < stretch < 2 * ctx.curve_radius:
+            pinned = _run_pinned(ctx, key, i - 1) and _run_pinned(ctx, key, i + 1)
+            out.append((i, stretch, pinned))
+    return out
 
 
 def _drawn_sign(axis: str, a: _Vec, b: _Vec, stated: int) -> int:

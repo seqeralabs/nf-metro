@@ -1142,6 +1142,18 @@ class CorridorSeats:
                 out.update(dict.fromkeys(lane.legs, at))
         return out
 
+    def pinned_legs(self) -> frozenset[LaneRef]:
+        """The legs the placed ports fix: every lane of a group holding a
+        pinned lane sits at the pin plus whole pitches and block gaps."""
+        return frozenset(
+            ref
+            for group in self.groups
+            if any(lane.pin is not None for b in group.blocks for lane in b.lanes)
+            for block in group.blocks
+            for lane in block.lanes
+            for ref in lane.legs
+        )
+
     def lanes(self) -> Iterator[tuple[SeatBlock, SeatLane]]:
         for group in self.groups:
             for block in group.blocks:

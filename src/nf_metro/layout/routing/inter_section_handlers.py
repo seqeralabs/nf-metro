@@ -90,6 +90,7 @@ from nf_metro.layout.routing.centrelines import (
     route_tapered_anchored,
     route_vhvh_offset,
     seated_route,
+    short_runs,
 )
 from nf_metro.layout.routing.common import (
     Direction,
@@ -5018,13 +5019,16 @@ def _route_on_record(
     edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
 ) -> RoutedPath | None:
     """*edge*'s route on its record's runs (:func:`seated_route`).  A run
-    shorter than its two corners shrinks the base radius to fit."""
+    shorter than its two corners between pinned laterals is an offset the
+    record states, drawn as the tapered builders draw a short channel leg:
+    the base radius fits it.  A short run with a free neighbour keeps the
+    full radius; the draw-time seat check rejects it."""
     mine = seated_route(ctx, edge, src, tgt)
-    radius = ctx.curve_radius
-    for i in range(1, len(mine.axes) - 1):
-        stretch = abs(mine.laterals[i + 1] - mine.laterals[i - 1])
-        if 0 < stretch < 2 * radius:
-            radius = stretch / 2
+    key = (edge.source, edge.target, edge.line_id)
+    radius = min(
+        (stretch / 2 for _i, stretch, pinned in short_runs(ctx, key, mine) if pinned),
+        default=ctx.curve_radius,
+    )
     route = route_seated(
         ctx,
         edge,
@@ -5036,7 +5040,7 @@ def _route_on_record(
     )
     if route is None:
         return None
-    runs = record_runs(ctx, (edge.source, edge.target, edge.line_id))
+    runs = record_runs(ctx, key)
     for i in range(1, len(mine.axes) - 1):
         rise = mine.laterals[i + 1] - mine.laterals[i - 1]
         if mine.axes[i] == "x" and rise and i < len(runs):

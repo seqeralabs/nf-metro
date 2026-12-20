@@ -462,6 +462,41 @@ def test_every_block_holds_a_line_once_and_every_lane_fits(path: Path) -> None:
     assert all(math.isfinite(v) for v in seats.values())
 
 
+PINNED_SHORT_RUNS = [
+    FIXTURES / "curve_invariant_repros" / "bt_bottom_entry_rise_from_junction.mmd",
+    TOPOLOGIES / "merge_pullaway.mmd",
+    EXAMPLES / "genomeassembly_staggered.mmd",
+]
+
+
+@pytest.mark.parametrize("path", PINNED_SHORT_RUNS, ids=lambda p: p.stem)
+def test_a_run_shorter_than_its_corners_between_pinned_laterals_draws(
+    path: Path,
+) -> None:
+    """A run shorter than two corners whose neighbours the placed ports fix
+    is an offset the record states: a route end on its node's track, or a
+    lane laid from a pin (packed beside it, or in another block of its
+    group).  It draws."""
+    assert corpus_observed_render(path) is not None
+
+
+def test_a_run_shorter_than_its_corners_beside_a_free_lane_fails_at_draw_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no lane laid from a pin, the 12 px rises of
+    ``bt_bottom_entry_rise_from_junction`` sit beside free lanes, and the
+    draw-time seat check rejects the drawn route."""
+    from nf_metro.api import prepare_graph, resolve_theme
+    from nf_metro.layout.corridor_order import SeatError
+    from nf_metro.render.svg import build_observed_render_plan
+
+    monkeypatch.setattr(CorridorSeats, "pinned_legs", lambda _self: frozenset())
+    path = PINNED_SHORT_RUNS[0]
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    with pytest.raises(SeatError, match="run 1 is shorter than two corners"):
+        build_observed_render_plan(graph, resolve_theme(graph))
+
+
 class _Edge:
     def __init__(self, source: str, target: str, line_id: str) -> None:
         self.source, self.target, self.line_id = source, target, line_id
