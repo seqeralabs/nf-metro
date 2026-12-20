@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 
 from nf_metro.layout.corridor_plan import CorridorLevel, CorridorShape
 from nf_metro.layout.geometry import packed_section_visual_order
-from nf_metro.layout.routing.common import Direction
+from nf_metro.layout.routing.common import Direction, section_header_top
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.inter_section_handlers import _build_inter_facts
 from nf_metro.layout.routing.offsets import _recorded_approach
@@ -911,10 +911,16 @@ def grid_of(graph: MetroGraph) -> Grid:
 
 
 def boxes_of(graph: MetroGraph) -> Mapping[str, Box]:
-    """Each section's placed box: the one box extent the record reads."""
+    """Each section's placed footprint, the one box extent the record reads:
+    its box, topped by the header badge that protrudes above it."""
     return MappingProxyType(
         {
-            sid: (s.bbox_x, s.bbox_y, s.bbox_x + s.bbox_w, s.bbox_y + s.bbox_h)
+            sid: (
+                s.bbox_x,
+                section_header_top(s),
+                s.bbox_x + s.bbox_w,
+                s.bbox_y + s.bbox_h,
+            )
             for sid, s in graph.sections.items()
         }
     )

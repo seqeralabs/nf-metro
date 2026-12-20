@@ -34,7 +34,7 @@ from nf_metro.layout.corridor_order import (
     corridor_entries,
     corridor_seats,
 )
-from nf_metro.layout.routing.common import Direction
+from nf_metro.layout.routing.common import Direction, section_header_top
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
@@ -379,6 +379,32 @@ def test_genomeassembly_draws_assembly_as_one_stroke_below_the_row() -> None:
                 if y0 > floor:
                     ys.add(round(y0, 1))
     assert len(ys) == 1
+
+
+def test_a_row_gap_lane_centres_clear_of_the_header_below() -> None:
+    """A row gap's stretch ends at the header badge of the section below
+    it, not at that section's box, so a through-run centres between the
+    box above and the badge."""
+    observed = corpus_observed_render(TOPOLOGIES / "fold_split_targets.mmd")
+    assert observed is not None
+    plan = observed.plan
+    sections = plan.graph.sections
+    above = sections["branch_left"]
+    stretch = (
+        above.bbox_y + above.bbox_h,
+        section_header_top(sections["branch_right"]),
+    )
+    for route, pts in drawn_polylines(list(plan.routes), dict(plan.station_offsets)):
+        edge = dict(dict(route.values.entries)["edge"].values.entries)
+        if (edge["source"], edge["line_id"]) == (
+            "branch_left__exit_bottom",
+            "left_path",
+        ):
+            ys = [y0 for (_, y0), (_, y1) in zip(pts, pts[1:]) if abs(y0 - y1) < 0.5]
+            break
+    else:
+        pytest.fail("left_path's drop from Branch Left is not drawn")
+    assert ys[0] == pytest.approx(sum(stretch) / 2) == pytest.approx(316.0)
 
 
 def _render_list() -> list[Path]:
