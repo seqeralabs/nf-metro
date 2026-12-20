@@ -1329,8 +1329,8 @@ class _Seating:
 
     def pin(self, e: Entry) -> str | None:
         """The node *e*'s run is pinned to, where it leaves or reaches it
-        straight on."""
-        for at_start, end in ((True, e.start), (False, e.end)):
+        straight on: every leg of that run holds the pin's lateral."""
+        for at_start, end in ((True, e.run_start), (False, e.run_end)):
             node = end.node
             if end.side == 0 and node is not None and node in self.inputs.pins:
                 if at_start or not node.startswith(FORK_JUNCTION_PREFIX):

@@ -59,6 +59,7 @@ from nf_metro.layout.route_plan import (
 from nf_metro.layout.routing.centrelines import (
     gather_tapered_bundle,
     route_lane_transition,
+    run_seats,
 )
 from nf_metro.layout.routing.common import (
     EXIT_SIDE_DIRECTION,
@@ -1230,7 +1231,7 @@ def _standard_l_shape_turn_requirement(
             abs(fan_geometry.axis_x - fan_geometry.launch_x),
             fan_geometry.axis_x,
         )
-    return _plain_l_shape_turn_requirement(edge, src, tgt, ctx, None)
+    return _plain_l_shape_turn_requirement(edge, src, tgt, ctx)
 
 
 def _plain_l_shape_turn_requirement(
@@ -1238,33 +1239,18 @@ def _plain_l_shape_turn_requirement(
     src: Station,
     tgt: Station,
     ctx: _RoutingCtx,
-    centreline_axis: float | None,
 ) -> _SourceTurnRequirement:
-    """The turn a tapered L-shape opens with on the channel it descends.
-
-    *centreline_axis* pins that channel; ``None`` reads the gap-centred default
-    the plain builder falls to.
-    """
+    """The turn a plain L-shape opens with onto the seat it descends on."""
     turn_delta = tgt.y - src.y
     if abs(turn_delta) <= COORD_TOLERANCE:
         return _SourceTurnRequirement.declined("missing-source-turn")
-    members, _source_center, _target_center = gather_tapered_bundle(ctx, edge)
-    target_offset = next(
-        target
-        for _member_edge, line_id, _source, target in members
-        if line_id == edge.line_id
-    )
-    turn_direction = vertical_direction(turn_delta)
-    if centreline_axis is None:
-        centreline_axis = _l_shape_mid_x(edge, src, tgt, len(members), ctx)
-    emitted_axis = (
-        centreline_axis + right_normal_axis_sign(turn_direction) * target_offset
-    )
+    seat = run_seats(ctx, (edge.source, edge.target, edge.line_id))[1]
+    assert seat is not None
     return _SourceTurnRequirement(
-        horizontal_direction(emitted_axis - src.x),
-        turn_direction,
+        horizontal_direction(seat - src.x),
+        vertical_direction(turn_delta),
         src.x,
-        abs(emitted_axis - src.x),
+        abs(seat - src.x),
         None,
     )
 
@@ -1380,7 +1366,7 @@ def _bypass_turn_requirement(
         column = cellmate_gap_drop_column(facts)
         if column is None:
             return _u_bypass_turn_requirement(facts)
-        return _plain_l_shape_turn_requirement(edge, src, tgt, ctx, column)
+        return _plain_l_shape_turn_requirement(edge, src, tgt, ctx)
     if family_id is RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW:
         return _packed_cell_same_row_turn_requirement(
             edge, source_run_direction, ctx, src, tgt, facts

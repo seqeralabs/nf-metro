@@ -370,6 +370,23 @@ def route_seated(
     )
 
 
+def offset_ends(
+    ctx: _RoutingCtx, edge: Edge, src: Station, tgt: Station, axes: str
+) -> dict[str, tuple[_Vec, _Vec]]:
+    """Each line of *edge*'s bundle's two ends: its own track at *src* and
+    *tgt*, across the first and the last of the runs *axes*."""
+    _members, line_ids, _by_line = gather_member_edges(ctx.graph, edge)
+
+    def at(node: Station, axis: str, line_id: str) -> _Vec:
+        lateral, along = axis_split(axis, (node.x, node.y))
+        return axis_point(axis, lateral + _get_offset(ctx, node.id, line_id), along)
+
+    return {
+        line_id: (at(src, axes[0], line_id), at(tgt, axes[-1], line_id))
+        for line_id in line_ids
+    }
+
+
 def route_vhvh_offset(
     edge: Edge,
     members: Sequence[_TaperedMember],

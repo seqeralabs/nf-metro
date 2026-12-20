@@ -79,13 +79,16 @@ from nf_metro.layout.routing.centrelines import (
     gather_bundle,
     gather_member_edges,
     gather_tapered_bundle,
+    offset_ends,
     route_along,
     route_hvh_tapered,
     route_offset,
+    route_seated,
     route_straight,
     route_tapered,
     route_tapered_anchored,
     route_vhvh_offset,
+    run_seats,
 )
 from nf_metro.layout.routing.common import (
     Direction,
@@ -748,16 +751,7 @@ def _route_near_vertical_junction(f: _InterFacts) -> RoutedPath | None:
     guess: it is declared as a gap slot, and :func:`_materialize_gap_slots`
     re-ranks it against every other leg descending the same gap.
     """
-    ctx = f.ctx
-    if f.horizontal is Direction.L:
-        channel_x = f.sx + ctx.curve_radius + ctx.offset_step
-    else:
-        channel_x = f.sx - ctx.curve_radius - ctx.offset_step
-    route = route_hvh_tapered(
-        ctx, f.edge, f.src, f.tgt, channel_x, base_radius=ctx.curve_radius
-    )
-    _declare_channel(route, ctx, channel_x, vertical_direction(f.ty - f.sy))
-    return route
+    return _route_l_shape_plain(f.edge, f.src, f.tgt, f.ctx, fit_segment=False)
 
 
 def _route_merge_trunk_feeder(f: _InterFacts) -> RoutedPath | None:
@@ -949,7 +943,7 @@ def _route_cellmate_gap_drop(f: _InterFacts) -> RoutedPath | None:
     mid_x = cellmate_gap_drop_column(f)
     if mid_x is None:
         return None
-    return _route_l_shape_plain(f.edge, f.src, f.tgt, f.n, f.ctx, mid_x=mid_x)
+    return _route_l_shape_plain(f.edge, f.src, f.tgt, f.ctx)
 
 
 def _section_right_edge(graph: MetroGraph, station: Station) -> float:
@@ -2100,7 +2094,9 @@ def _route_merge_entry_kind(
         _MergeEntryRoute.PERPENDICULAR_ENTRY: lambda: _route_perpendicular_entry_stair(
             edge, src, ep, f.n, ctx
         ),
-        _MergeEntryRoute.L_SHAPE: lambda: _route_l_shape(edge, src, ep, f.i, f.n, ctx),
+        _MergeEntryRoute.L_SHAPE: lambda: _route_tapered_l_shape_or_fan(
+            edge, src, ep, f.n, ctx
+        ),
     }
     route = builders[kind]()
     if route is not None and kind is _MergeEntryRoute.L_SHAPE:
@@ -4966,13 +4962,25 @@ def _declare_placed_channels(
         )
 
 
+def _route_tapered_l_shape_or_fan(
+    edge: Edge, src: Station, ep: Station, n: int, ctx: _RoutingCtx
+) -> RoutedPath | None:
+    """An L-shape onto *ep* whose channel its merge or convergence plan
+    places rather than the record: a merge entry's onto its entry port, a
+    convergence member's onto its target."""
+    fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
+    if fan is None:
+        return _route_tapered_l_shape(edge, src, ep, n, ctx)
+    return _route_l_shape_fan(edge, src, ep, fan, ctx)
+
+
 def _route_l_shape(
     edge: Edge, src: Station, tgt: Station, i: int, n: int, ctx: _RoutingCtx
 ) -> RoutedPath | None:
     """Standard L-shape inter-section route with concentric arcs."""
     fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
     if fan is None:
-        return _route_l_shape_plain(edge, src, tgt, n, ctx)
+        return _route_l_shape_plain(edge, src, tgt, ctx)
     return _route_l_shape_fan(edge, src, tgt, fan, ctx)
 
 
@@ -5016,11 +5024,43 @@ def _route_l_shape_plain(
     edge: Edge,
     src: Station,
     tgt: Station,
+    ctx: _RoutingCtx,
+    *,
+    fit_segment: bool = True,
+) -> RoutedPath | None:
+    """L-shape for a self-contained bundle: each line leaves on its own
+    track, descends on its seat and lands on its own track.  With
+    *fit_segment* a vertical leg shorter than its two corners shrinks the
+    base radius to fit."""
+    ends = offset_ends(ctx, edge, src, tgt, "yxy")
+    (_sx, sy), (_tx, ty) = ends[edge.line_id]
+    radius = ctx.curve_radius
+    if fit_segment and 0 < abs(ty - sy) < 2 * radius:
+        radius = abs(ty - sy) / 2
+    route = route_seated(
+        ctx,
+        edge,
+        ends,
+        axes="yxy",
+        base_radius=radius,
+        min_radius=COORD_TOLERANCE,
+        normalize_exempt=False,
+    )
+    seat = run_seats(ctx, (edge.source, edge.target, edge.line_id))[1]
+    assert seat is not None
+    _declare_channel(route, ctx, seat, vertical_direction(ty - sy))
+    return route
+
+
+def _route_tapered_l_shape(
+    edge: Edge,
+    src: Station,
+    tgt: Station,
     n: int,
     ctx: _RoutingCtx,
     mid_x: float | None = None,
 ) -> RoutedPath | None:
-    """L-shape for a self-contained bundle: centreline + tapering fan.
+    """L-shape on a planner-placed channel: centreline + tapering fan.
 
     One H -> V -> H centreline.  The source fan (an exit port / merge junction)
     and the target entry trunk can have different spreads, so the bundle tapers
@@ -7087,16 +7127,7 @@ def _route_left_exit_left_entry_drop(
     particular it never claws back across the source box to reach a target that
     sits below and to the left (a folded TB bridge feeding a convergence sink).
     """
-    channel_x, _lanes = _left_exit_left_entry_drop_column(edge, src, tgt, ctx)
-
-    route = route_hvh_tapered(
-        ctx, edge, src, tgt, channel_x, base_radius=ctx.curve_radius
-    )
-    # When the target sits one or more columns to the left, the descent runs in
-    # an inter-column gap and must declare its slot; a same-column drop hugs the
-    # column's left edge (in no gap), where this declares nothing.
-    _declare_channel(route, ctx, channel_x, vertical_direction(tgt.y - src.y))
-    return route
+    return _route_l_shape_plain(edge, src, tgt, ctx, fit_segment=False)
 
 
 def _left_entry_descent_x(

@@ -317,7 +317,7 @@ def _trial_route(edge: Edge, ctx: _RoutingCtx) -> RoutedPath:
     from nf_metro.layout.routing.inter_section_handlers import (
         _build_inter_facts,
         _inter_section_rule_for_family,
-        _route_l_shape,
+        _route_tapered_l_shape_or_fan,
         classify_inter_section_family,
     )
 
@@ -328,7 +328,7 @@ def _trial_route(edge: Edge, ctx: _RoutingCtx) -> RoutedPath:
     route = (
         rule.route(facts)
         if rule is not None
-        else _route_l_shape(edge, source, target, facts.i, facts.n, ctx)
+        else _route_tapered_l_shape_or_fan(edge, source, target, facts.n, ctx)
     )
     if route is None:
         raise UnsupportedConvergenceError("convergence template declined its member")
