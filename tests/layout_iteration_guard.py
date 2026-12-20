@@ -203,6 +203,8 @@ INACTIVE_PACKAGE = "inactive"
 # section and station placement.  Every layout module has exactly one role.
 ROUTING_MODULES = frozenset(
     {
+        "corridor_membership.py",
+        "corridor_order.py",
         "corridor_plan.py",
         "envelope_settlement.py",
         "fan_geometry.py",
