@@ -7,7 +7,7 @@ import math
 import operator
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
 from types import MappingProxyType
@@ -49,7 +49,6 @@ from nf_metro.layout.route_plan import (
 )
 from nf_metro.layout.route_reservations import ColumnGapRegion, RowGapRegion
 from nf_metro.layout.routing.common import (
-    NO_LANDING_ORDERS,
     Direction,
     GapSlot,
     OffsetRegime,
@@ -97,32 +96,17 @@ from nf_metro.layout.routing.invariants import concentric_corner_fans
 from nf_metro.layout.routing.landing_deal import (
     LandingDeals,
     bundle_landing_deals,
-    landing_orders_of,
 )
 from nf_metro.layout.routing.normalize import (
     CrossEdgeNesting,
-    _align_merge_fed_confluence_to_band,
-    _bundle_divergent_distinct_traverses,
-    _bundle_same_destination_tails,
-    _coincide_fanout_opening_descents,
-    _coincide_same_line_fanout_traverses,
-    _coincide_same_line_tracks,
-    _hold_runs_in_corridor_clearance,
     _locate_slot_channel_with_slot,
-    _materialize_gap_slots,
-    _materialize_trunk_slots,
     _reanchor_concentric_corner_fans,
-    _reconcile_port_peeloff_risers,
     _reseat_concentric_flanking,
     _segment_claim_band,
     _segment_corridor_band,
-    _separate_fused_cotravelling_runs,
-    _separate_opposing_inter_row_trunks,
     _set_vchannel_x,
     _settle_entry_wrap_leadouts,
-    _settle_same_destination_approach_bundles,
     _size_concentric_cohorts,
-    _stagger_convergent_distinct_lines,
     _unify_coincident_corner_radii,
     _VChannel,
     semantic_end_corners,
@@ -816,36 +800,11 @@ def _lending_segment_ownership(
 def _post_emission_seated_snapshot(
     targets: Sequence[CorridorCohortTarget],
     population: Sequence[RoutedPath],
-    ctx: _RoutingCtx,
-    *,
-    scalar_requests: Sequence[CorridorScalarRequest],
-    complete_path_system_ids: frozenset[RouteSystemId] = frozenset(),
-    landing_orders: Mapping[str, Sequence[str]] = NO_LANDING_ORDERS,
 ) -> tuple[
     tuple[CorridorCohortTarget, ...], tuple[RoutedPath, ...], dict[int, RoutedPath]
 ]:
-    """Copies of *targets* and *population* seated by the post-emission rules.
-
-    Over the distinct target copies in target order, :func:`_materialize_trunk_slots`
-    restacks the trunk bands, :func:`_reconcile_port_peeloff_risers` re-seats
-    the peel-off risers, and :func:`_coincide_same_line_fanout_traverses` and
-    :func:`_bundle_divergent_distinct_traverses` fuse and nest the fan-out
-    traverses.  Over every copy, :func:`_separate_fused_cotravelling_runs`,
-    :func:`_align_merge_fed_confluence_to_band` and
-    :func:`_hold_runs_in_corridor_clearance` then settle the corridor runs.
-    That is the order those passes run after emission, so the compile reads
-    the coordinates they draw and no live route moves.  The snapshot
-    predicts those passes from their input; it is not a fixpoint of them.
-
-    After emission those passes read the segments the freeze owns as fixed,
-    so the restack, the traverse passes and the confluence alignment run with
-    each mutable target's copy owning the ranks the freeze will own.  An
-    immutable target's copy is re-seated as cohort context only: neither
-    :func:`_prepare_patches` nor the corner sizer ever patches or sizes an
-    immutable route.  Such a copy, and every route a scalar request's control
-    recipe names, anchors the restack and the traverse passes, owning every
-    rank: a recipe-named route's grant, not those rules, decides where it is
-    drawn.
+    """Copies of *targets* and *population*, as emission draws them: every
+    corridor run already sits on its seat, so no later pass moves one.
 
     Returns the targets on their copies, the copied population, and each
     copy's live route keyed by the copy's id.
@@ -857,89 +816,6 @@ def _post_emission_seated_snapshot(
     copies = {
         route_id: _corner_sizing_copy(route) for route_id, route in live_by_id.items()
     }
-    target_copies = list(
-        {id(target.route): copies[id(target.route)] for target in targets}.values()
-    )
-    copy_by_member = {
-        (target.member_id, target.edge_key): copies[id(target.route)]
-        for target in targets
-    }
-    recipe_named = {
-        id(route)
-        for request in scalar_requests
-        if (recipe := request.control_recipe) is not None
-        for key in (
-            *((point.member_id, point.edge_key) for point in recipe.controlled_points),
-            *((point.member_id, point.edge_key) for point in recipe.fixed_points),
-        )
-        if (route := copy_by_member.get(key)) is not None
-    }
-    anchors = recipe_named | {
-        id(copies[id(target.route)]) for target in targets if not target.mutable
-    }
-    anchor_copies = [route for route in target_copies if id(route) in anchors]
-
-    def freeze_ownership(
-        whole_routes: Sequence[RoutedPath],
-    ) -> AbstractContextManager[None]:
-        return _lending_segment_ownership(
-            (
-                *(
-                    (
-                        copies[id(target.route)],
-                        _freeze_owned_segment_ranks(
-                            copies[id(target.route)],
-                            ctx.graph,
-                            owns_complete_path=target.system_id
-                            in complete_path_system_ids,
-                        ),
-                    )
-                    for target in targets
-                    if target.mutable
-                ),
-                *((route, range(len(route.points) - 1)) for route in whole_routes),
-            )
-        )
-
-    with freeze_ownership(anchor_copies):
-        _materialize_trunk_slots(target_copies, ctx, fixed_route_ids=frozenset(anchors))
-    _reconcile_port_peeloff_risers(target_copies, ctx, landing_orders)
-    with freeze_ownership(anchor_copies):
-        _coincide_same_line_fanout_traverses(target_copies, ctx)
-        _bundle_divergent_distinct_traverses(target_copies, ctx)
-    anchored = set(recipe_named)
-    seated = list(copies.values())
-    # The trunk-slot restack is drawn before the hold, so the hold's move on a
-    # copy that a restack over every copy would move is not the drawn one;
-    # that restack runs on scratch copies only, to find those routes, which
-    # are then fixed where they stand.
-    scratch = {id(route): _corner_sizing_copy(route) for route in seated}
-    _materialize_trunk_slots(
-        list(scratch.values()),
-        ctx,
-        fixed_route_ids=frozenset(id(scratch[route_id]) for route_id in anchored),
-    )
-    anchored |= {
-        id(route) for route in seated if scratch[id(route)].points != route.points
-    }
-    fixed_segment_keys = frozenset(
-        (id(route), rank)
-        for route in seated
-        if id(route) in anchored
-        for rank in range(len(route.points) - 1)
-    )
-    # A scalar request's grant is drawn, so a lane the separation moved would
-    # reach the render.
-    if not scalar_requests:
-        _separate_fused_cotravelling_runs(
-            seated,
-            ctx,
-            station_offsets=ctx.station_offsets,
-            fixed_segment_keys=fixed_segment_keys,
-        )
-    with freeze_ownership(()):
-        _align_merge_fed_confluence_to_band(seated, ctx, landing_orders)
-    _hold_runs_in_corridor_clearance(seated, ctx, fixed_segment_keys=fixed_segment_keys)
     return (
         tuple(replace(target, route=copies[id(target.route)]) for target in targets),
         tuple(copies[id(route)] for route in population),
@@ -995,12 +871,7 @@ def _compile_corridor_cohorts(
     )
     targets = (*member_targets, *additional_targets)
     seated_targets, seated_population, live_by_copy_id = _post_emission_seated_snapshot(
-        targets,
-        sizing_population,
-        ctx,
-        scalar_requests=scalar_requests,
-        complete_path_system_ids=complete_path_system_ids,
-        landing_orders=landing_orders_of(landing_deals),
+        targets, sizing_population
     )
     candidate_route_ids = {id(candidate.route) for candidate in candidates}
     try:
@@ -3049,28 +2920,11 @@ def build_member_geometry_execution(
         complete_path_route_ids = frozenset(
             id(route) for route in complete_path_population
         )
-        _materialize_gap_slots(
-            allocation_population,
-            ctx,
-            movable_exit_plan_ids=pending_exit_turn_plan_ids,
-        )
         _settle_entry_wrap_leadouts(
             normalization_population,
             ctx,
             movable_route_ids=complete_path_route_ids,
         )
-        _materialize_trunk_slots(
-            normalization_population,
-            ctx,
-            fixed_route_ids=frozenset(id(route) for route in context_routes),
-        )
-        # Trunk-slot materialization compares dip groups, never two flows that
-        # entered one inter-row gap from opposite rows, so counter-running
-        # trunks leave it within bundle pitch of each other and read as one
-        # bundle.  The freeze is the last word on an owned channel, so the
-        # direction bands have to be settled here rather than by the same pass
-        # running after emission, which skips a plan-owned trunk.
-        _separate_opposing_inter_row_trunks(normalization_population, ctx)
         compiles = corridor_cohort_ledger is not None and allow_clearance_requirements
         context_candidates = (
             _corridor_cohort_context_candidates(
@@ -3094,20 +2948,6 @@ def build_member_geometry_execution(
             if compiles
             else ({}, {})
         )
-        _reconcile_port_peeloff_risers(
-            complete_path_population, ctx, landing_orders_of(landing_deals)
-        )
-        _coincide_same_line_tracks(normalization_population, ctx)
-        _coincide_fanout_opening_descents(
-            normalization_population, ctx, settle_frozen_arcs=True
-        )
-        _coincide_same_line_fanout_traverses(normalization_population, ctx)
-        _bundle_divergent_distinct_traverses(candidate_routes, ctx)
-        # Feeders converging on one entry port from opposite sides only nest
-        # concentrically once their descent lanes are ordered by the port lane
-        # they land in; the freeze is final, so that order has to be settled
-        # here rather than by the same pass running after emission.
-        _stagger_convergent_distinct_lines(normalization_population, ctx)
         eligible_claims = _eligible_preliminary_gap_claims(
             preliminary_gap_claims,
             failures,
@@ -3126,30 +2966,6 @@ def build_member_geometry_execution(
             tuple(candidates), eligible_claims, ctx, pending_exit_turn_plan_ids
         )
         _align_packed_cell_handoffs(tuple(candidates), ctx, pending_exit_turn_plan_ids)
-        candidate_route_ids = frozenset(id(route) for route in candidate_routes)
-        # The freeze is the last word on an owned channel's coordinate: the
-        # emission chain's own clearance hold reads the frozen ranks as
-        # immovable.  So the corridor clearance has to be closed here, on every
-        # pass, and over the same whole gap population the passes above ranked --
-        # a bundle carrying an immutable convergence stroke is pinned by it, and
-        # holding the candidates alone would slide them off that stroke.
-        settled_tail_segments = _bundle_same_destination_tails(
-            normalization_population,
-            ctx,
-            movable_route_ids=complete_path_route_ids,
-        )
-
-        settled_approach_segments = _settle_same_destination_approach_bundles(
-            normalization_population,
-            ctx,
-            movable_route_ids=complete_path_route_ids,
-        )
-        _hold_runs_in_corridor_clearance(
-            normalization_population,
-            ctx,
-            fixed_segment_keys=settled_tail_segments | settled_approach_segments,
-        )
-        _coincide_same_line_tracks(complete_path_population, ctx)
         cohort_settled_turns, clearance_requirements = (
             _settle_plannable_short_destination_cohorts(
                 normalization_population,
@@ -3178,14 +2994,6 @@ def build_member_geometry_execution(
             allocated_turns = MappingProxyType({})
         settled_exit_turns = MappingProxyType(
             {**allocated_turns, **cohort_settled_turns}
-        )
-        _separate_fused_cotravelling_runs(
-            normalization_population,
-            ctx,
-            movable_route_ids=complete_path_route_ids,
-            secondary_movable_route_ids=candidate_route_ids,
-            station_offsets=ctx.station_offsets,
-            fixed_segment_keys=settled_tail_segments,
         )
         for route, axis_id, segment_rank in deferred_exit_turn_ownership:
             route.exit_turn_axis_id = axis_id

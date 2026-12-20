@@ -41,24 +41,10 @@ from nf_metro.layout.routing.intra_handlers import (
     _route_entry_runway,
     intra_co_row_feeder,
 )
-from nf_metro.layout.routing.landing_deal import planned_landing_orders
 from nf_metro.layout.routing.normalize import (
-    _align_merge_fed_confluence_to_band,
-    _bundle_divergent_distinct_traverses,
-    _coincide_fanout_opening_descents,
-    _coincide_same_line_fanout_traverses,
-    _coincide_same_line_tracks,
-    _hold_runs_in_corridor_clearance,
-    _materialize_gap_slots,
-    _materialize_trunk_slots,
-    _nest_bypass_above_over_top_wrap,
-    _reconcile_port_peeloff_risers,
-    _separate_fused_cotravelling_runs,
-    _separate_opposing_inter_row_trunks,
-    _settle_same_destination_approach_bundles,
     _size_concentric_cohorts,
-    _stagger_convergent_distinct_lines,
     _unify_coincident_corner_radii,
+    _validate_planned_exit_turn_radii,
 )
 from nf_metro.layout.routing.planning import prepare_route_system_planning
 from nf_metro.layout.routing.postprocess import (
@@ -597,83 +583,9 @@ def _route_edges_in_context(  # noqa: C901
     planned_segments = snapshot_exit_turn_segments(routes, emitted_exit_turn_plans)
     _spread_diagonal_bundles(routes, ctx)
     assert_exit_turn_snapshot(routes, planned_segments, "diagonal spreading")
-    _materialize_gap_slots(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "gap-slot materialization")
-    _materialize_trunk_slots(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "trunk-slot materialization")
-    # Counter-running flows that entered one inter-row gap from opposite rows
-    # sit in different dip groups the trunk-slot pass never compares, so they
-    # both centre on the gap and fold over each other; split them onto their
-    # own direction-specific bands before the downstream coincidence passes read
-    # the settled channels.
-    _separate_opposing_inter_row_trunks(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "opposing-trunk separation")
-    # Re-stack peel-off risers against the settled trunk depths, so each rises
-    # on the concentric slot its post-repack depth earns, in the order the plan
-    # landed a port it landed whole.
-    landing_orders = planned_landing_orders(
-        graph, planning.accepted_corridor_cohort_plan
-    )
-    _reconcile_port_peeloff_risers(routes, ctx, landing_orders)
-    assert_exit_turn_snapshot(routes, planned_segments, "port-peeloff reconciliation")
-    # Coincidence runs after the trunk/gap channels are finalised: it snaps
-    # same-line tracks onto a reference read from that final geometry (the
-    # port-side track, the source-side track, the merge trunk's descent, and
-    # the fan-out junction handoff tail), so a single line reads as one stroke.
-    _coincide_same_line_tracks(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "same-line coincidence")
-    # Settle every fan-out's opening-descent column in one pass: fuse each line's
-    # same-source descents onto the source-nearest track and nest the distinct
-    # lines one step apart until each turns off.  Runs after the coincidence pass
-    # so a perpendicular drop already resolved onto the junction column stays
-    # clear of an L-shaped sibling diverging to another column.
-    _coincide_fanout_opening_descents(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "fanout opening coincidence")
-    _coincide_same_line_fanout_traverses(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "fanout traverse coincidence")
-    # Distinct lines fanning out share the corridor they turn onto; nest their
-    # traverses one step apart so the bundle holds a constant width until each
-    # line peels off, rather than running on independently-sized bands.
-    _bundle_divergent_distinct_traverses(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "fanout traverse bundling")
-    # Distinct-line counterpart: spread any two different lines whose final port
-    # descents were forced onto one channel (a shared gap left of a wide target).
-    _stagger_convergent_distinct_lines(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "convergence staggering")
-    # A same-row over-top wrap to a RIGHT entry is pinned deep in the inter-row
-    # gap by the target's header clearance; lift any longer-haul cross-row bypass
-    # sharing that gap above the wrap's peak so the local wrap nests beneath it.
-    _nest_bypass_above_over_top_wrap(routes, ctx)
-    assert_exit_turn_snapshot(routes, planned_segments, "bypass nesting")
+    _validate_planned_exit_turn_radii(routes, ctx)
     _clear_bypass_v_label_strikes(routes, ctx)
     assert_exit_turn_snapshot(routes, planned_segments, "bypass label clearance")
-    # A reserved corridor band says how much room a corridor is left, not which
-    # lane in it the corridor takes, so runs held in one band settle without
-    # seeing each other and two distinct lines can close to less than the
-    # nesting step. Restore that step before corridor containment closes the
-    # final reservation geometry.
-    _separate_fused_cotravelling_runs(routes, ctx, station_offsets=ctx.station_offsets)
-    assert_exit_turn_snapshot(routes, planned_segments, "co-travelling separation")
-    # The separation pass rewrites only the band Y, so a merge-fed convergence
-    # whose band it reorders is left with its flanking descent-X and port-Y on
-    # the old order; re-nest them onto the band so the bundle stays concentric.
-    _align_merge_fed_confluence_to_band(routes, ctx, landing_orders)
-    assert_exit_turn_snapshot(routes, planned_segments, "merge confluence alignment")
-    # Planned same-line corner cohorts are immutable here.  This final pass is
-    # limited to wholly unowned legacy cohorts.
-    # Every pass above sizes a channel from the grid edges it has to hand, which
-    # over-states the obstruction wherever a section spans a boundary or sits
-    # outside the corridor's run.  Close that difference last, against the
-    # blockers the corridor actually has, so the geometry this pass leaves is
-    # what the reservation raised over it measures.
-    settled_approach_segments = _settle_same_destination_approach_bundles(routes, ctx)
-    _hold_runs_in_corridor_clearance(
-        routes, ctx, fixed_segment_keys=settled_approach_segments
-    )
-    assert_exit_turn_snapshot(routes, planned_segments, "corridor clearance holding")
-    assert_exit_turn_snapshot(
-        routes, planned_segments, "same-destination approach settlement"
-    )
     _unify_coincident_corner_radii(routes)
     assert_exit_turn_snapshot(routes, planned_segments, "corner-radius unification")
     _size_concentric_cohorts(

@@ -4516,29 +4516,11 @@ def _settle_convergence_geometry(
     fixed_channels: tuple[_PlanGapChannel, ...] = (),
     member_runs: tuple[_CotravellingRun, ...] = (),
 ) -> tuple[ConvergencePlan, ...]:
-    """Apply the shared convergence channel-settlement sequence."""
+    """Apply the shared convergence settlement: each plan's trunk, flank and
+    landing coordinates are its members' seats, so only the co-travelling
+    runs pack and the opening pivots and ownership reconcile."""
     settled = _pack_cotravelling_corridor_runs(plans, graph, member_runs)
-    settled = _separate_distinct_cotravelling_trunks(settled, graph, member_runs)
-    settled = _settle_shared_trunk_channels(settled, ctx.curve_radius)
     settled = _settle_shared_opening_pivots(settled, graph)
-    settled = _settle_shared_source_openings(settled, ctx.curve_radius)
-    settled = _settle_opposing_landing_channels(
-        settled, graph, exit_turn_plans, ctx.curve_radius
-    )
-    settled = _settle_landing_trunk_flanks(settled, graph, ctx.curve_radius)
-    settled = _settle_opposing_gap_flanks(
-        settled,
-        graph,
-        ctx.curve_radius,
-        ctx.offset_step,
-        _exit_owned_flanks(settled, exit_turn_plans),
-        fixed_channels,
-        (
-            _fixed_exit_axis_channels(exit_turn_plans)
-            if ctx.prior_exit_turn_dispositions is not None
-            else frozenset()
-        ),
-    )
     settled = _reconcile_continuation_ownership(settled)
     return _reconcile_landing_handedness(settled)
 
