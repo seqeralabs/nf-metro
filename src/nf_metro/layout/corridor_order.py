@@ -1794,7 +1794,8 @@ def pin_lanes(ctx: _RoutingCtx, pins: Iterable[str]) -> dict[PinLane, float]:
     """Each line's lane at each of the pin nodes *pins*, across a run of
     each axis the node states one on
     (:func:`~nf_metro.layout.routing.perp.node_lane`).  A merge junction's
-    lanes are its entry port's: its runs land on that port."""
+    lanes are its entry port's, where the port states one: its runs land on
+    that port; a run across the port's own axis lands on the junction."""
     from nf_metro.layout.routing.perp import node_lane
 
     graph = ctx.graph
@@ -1806,6 +1807,8 @@ def pin_lanes(ctx: _RoutingCtx, pins: Iterable[str]) -> dict[PinLane, float]:
         for line in graph.station_lines(node):
             for axis in "xy":
                 lane = node_lane(ctx, lane_node, line, axis)
+                if lane is None and lane_node != node:
+                    lane = node_lane(ctx, node, line, axis)
                 if lane is not None:
                     out[(node, line, axis)] = lane
     return out
