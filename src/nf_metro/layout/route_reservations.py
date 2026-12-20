@@ -1433,8 +1433,9 @@ def _record_regions(
     """The gap each segment of a route drawn on its corridor record runs in,
     by segment rank, from the strip of the record run it draws: the topmost
     (leftmost) of the run's strips that lies between adjacent grid rows
-    (columns).  A route whose segments are not its record's runs one for one
-    was not drawn on it and files none."""
+    (columns).  A route drawn on its record draws its runs one for one; a
+    level lead (:attr:`~nf_metro.layout.corridor_membership.RunLegs.level`)
+    draws nothing."""
     plan = graph._corridor_plan
     record = plan.record if plan is not None else None
     key = (route.edge.source, route.edge.target, route.line_id)
@@ -1445,11 +1446,15 @@ def _record_regions(
         "x" if seg.orientation is CorridorOrientation.VERTICAL else "y"
         for seg in segments
     )
-    if not axes.startswith("".join(run.axis for run in runs)):
-        return {}
+    drawn = [run for run in runs if not run.level]
+    if not axes.startswith("".join(run.axis for run in drawn)):
+        raise AssertionError(
+            f"{key} draws segments {axes} for record runs "
+            f"{''.join(run.axis for run in runs)}"
+        )
     sections = graph.sections
     out: dict[int, tuple[CorridorRegion, CorridorMeasurementScope]] = {}
-    for segment, run in zip(segments, runs, strict=False):
+    for segment, run in zip(segments, drawn, strict=False):
         for leg in sorted(run.legs, key=lambda leg: min(leg.span)):
             if leg.key is None or not leg.key.low or not leg.key.high:
                 continue

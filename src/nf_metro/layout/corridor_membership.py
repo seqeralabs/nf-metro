@@ -496,6 +496,10 @@ class RunLegs:
     sign: int
     legs: tuple[Leg, ...]
     stop: bool = False
+    level: bool = False
+    """A source port's lead into a riser that lands straight on a target
+    port its own ports share the coordinate along it with: the lead has no
+    length, so the route draws from its riser."""
 
 
 def run_legs(
@@ -550,6 +554,11 @@ def run_legs(
                 _screen_sign(e, i, len(runs), axis, step, travels[i]),
                 _merged(legs)[0],
                 end is not None and i + 1 == len(runs),
+                i == 0
+                and len(runs) == 2
+                and end is None
+                and runs[1][0] == _NORMAL_AXIS[e.tgt.side]
+                and (e.sign_x if axis == "y" else e.sign_y) == 0,
             )
         )
     return tuple(out)

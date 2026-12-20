@@ -460,3 +460,65 @@ def test_every_block_holds_a_line_once_and_every_lane_fits(path: Path) -> None:
             assert len(lines) == len(set(lines))
     seats = _seats(record.seats, inputs)
     assert all(math.isfinite(v) for v in seats.values())
+
+
+class _Edge:
+    def __init__(self, source: str, target: str, line_id: str) -> None:
+        self.source, self.target, self.line_id = source, target, line_id
+
+
+class _Graph:
+    def __init__(self, edges: list[_Edge]) -> None:
+        self.edges = edges
+
+    def edges_from(self, node: str) -> list[_Edge]:
+        return [e for e in self.edges if e.source == node]
+
+
+class _Facts:
+    def __init__(self, edges: list[_Edge]) -> None:
+        self.graph = _Graph(edges)
+        self.edge = edges[0]
+        self.ctx = None
+
+
+@pytest.mark.parametrize(
+    ("lanes", "straight"),
+    [
+        (
+            {
+                ("s", "a"): 100.0,
+                ("t", "a"): 100.0,
+                ("s", "b"): 104.0,
+                ("t", "b"): 104.0,
+            },
+            True,
+        ),
+        (
+            {("s", "a"): 100.0, ("t", "a"): 100.0, ("s", "b"): 104.0, ("t", "b"): 96.0},
+            False,
+        ),
+        ({("s", "a"): 100.0, ("s", "b"): 104.0, ("t", "b"): 104.0}, False),
+    ],
+)
+def test_a_bundle_runs_straight_where_every_line_s_end_lanes_agree(
+    monkeypatch: pytest.MonkeyPatch,
+    lanes: dict[tuple[str, str], float],
+    straight: bool,
+) -> None:
+    """Whether an edge's bundle runs straight reads each line's lane at both
+    ends through the one route-end accessor, ``node_lane``, so a TOP/BOTTOM
+    entry is read at its planned crossing, not at its port centre."""
+    from nf_metro.layout.routing import inter_section_handlers as handlers
+
+    seen: list[tuple[str, str, str]] = []
+
+    def lane(_ctx: Any, node: str, line: str, axis: str) -> float | None:
+        seen.append((node, line, axis))
+        return lanes.get((node, line))
+
+    monkeypatch.setattr(handlers, "node_lane", lane)
+    facts = _Facts([_Edge("s", "t", "a"), _Edge("s", "t", "b"), _Edge("s", "u", "c")])
+    assert handlers._bundle_runs_straight(facts, "x") is straight  # type: ignore[arg-type]
+    assert {node for node, _line, _axis in seen} <= {"s", "t"}
+    assert {axis for _node, _line, axis in seen} == {"x"}
