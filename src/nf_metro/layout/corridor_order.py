@@ -1703,7 +1703,8 @@ class SeatInputs:
 @dataclass(frozen=True)
 class CorridorRecord:
     """The corridor stage's record: each connection's legs, every corridor's
-    order and every leg's seat."""
+    order and how every leg seats (its lane, block and the group's mode);
+    the coordinates are placed per routing pass against its live boxes."""
 
     membership: CorridorMembership
     orders: CorridorOrders
@@ -1712,8 +1713,7 @@ class CorridorRecord:
     """Each connection's runs in travel order, its in-gap jogs folded where
     one lateral holds both sides: the runs its route draws."""
     stage: SeatInputs
-    stage_seats: Mapping[LaneRef, float]
-    """Every leg's seat against the stage's own placement."""
+    """The placement the stage read, which names the pin nodes."""
 
     def run_legs(self, edge: EdgeKey, run: int) -> tuple[int, ...]:
         """The indices among *edge*'s legs of the legs of its run *run*."""
@@ -1721,11 +1721,9 @@ class CorridorRecord:
 
     def place(self, inputs: SeatInputs) -> Mapping[LaneRef, float]:
         """Every leg's seat against the placement *inputs* of one routing
-        pass; where nothing it reads moved since the stage, the stage's."""
-        placed = self.seats.seats(inputs.boxes, inputs.lanes)
-        if inputs == self.stage and placed != self.stage_seats:
-            raise SeatError("seats placed against the stage's own inputs moved")
-        return MappingProxyType(placed)
+        pass: a function of the record and *inputs* alone, so equal inputs
+        give equal seats."""
+        return MappingProxyType(self.seats.seats(inputs.boxes, inputs.lanes))
 
 
 def pin_lanes(ctx: _RoutingCtx, pins: Iterable[str]) -> dict[PinLane, float]:
@@ -1774,12 +1772,10 @@ def corridor_record(
     folded = MappingProxyType(
         {e.edge: tuple(fold_jogs(runs, inputs.boxes)) for e, runs in inputs.runs}
     )
-    stage = seat_inputs(ctx, inputs.pins)
     return CorridorRecord(
         corridor_membership(ctx, paths),
         orders,
         seats,
         folded,
-        stage,
-        MappingProxyType(seats.seats(stage.boxes, stage.lanes)),
+        seat_inputs(ctx, inputs.pins),
     )
