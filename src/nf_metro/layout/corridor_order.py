@@ -1129,15 +1129,13 @@ class CorridorSeats:
         self,
         boxes: Mapping[str, Box],
         lanes: Mapping[PinLane, float],
-        bands: Mapping[LaneRef, Interval],
     ) -> dict[LaneRef, float]:
-        """Every corridor leg's lateral coordinate against the placed *boxes*,
-        the placed *lanes* of the nodes lanes are pinned to and the claim
-        *bands* legs' reservations realise."""
+        """Every corridor leg's lateral coordinate against the placed *boxes*
+        and the placed *lanes* of the nodes lanes are pinned to."""
         out: dict[LaneRef, float] = {}
         for group in self.groups:
             for lane, at in place_group(
-                group, boxes, lanes, bands, self.pitch, self.clearance
+                group, boxes, lanes, self.pitch, self.clearance
             ):
                 out.update(dict.fromkeys(lane.legs, at))
         return out
@@ -1183,7 +1181,6 @@ def place_group(
     group: SeatGroup,
     boxes: Mapping[str, Box],
     lanes: Mapping[PinLane, float],
-    bands: Mapping[LaneRef, Interval],
     pitch: float,
     clearance: float,
 ) -> list[tuple[SeatLane, float]]:
@@ -1216,12 +1213,10 @@ def place_group(
         else:
             starts[0] = centred_block_starts(lo, hi, widths, group.gaps)[0]
             _fill_from_pins(starts, widths, group.gaps)
-    travel = _claim_band_travel(group, starts, widths, bands)
     out: list[tuple[SeatLane, float]] = []
     for i, block in enumerate(group.blocks):
         start = starts[i]
         assert start is not None
-        start += travel
         for lane in block.lanes:
             at = start + block.offset_steps(lane) * pitch
             lo, hi = lane_interval(lane, boxes, lanes, axis)
@@ -1232,38 +1227,6 @@ def place_group(
                 )
             out.append((lane, at))
     return out
-
-
-def _claim_band_travel(
-    group: SeatGroup,
-    starts: Sequence[float | None],
-    widths: Sequence[float],
-    bands: Mapping[LaneRef, Interval],
-) -> float:
-    """The least distance that carries every block of *group* inside the band
-    its legs' reservations claim (their intersection).  The group travels as
-    one; a pinned group does not travel.  Bands that leave the group nowhere
-    to stand raise :class:`SeatError`."""
-    pinned = any(lane.pin is not None for block in group.blocks for lane in block.lanes)
-    lower, upper = -math.inf, math.inf
-    for block, start, width in zip(group.blocks, starts, widths, strict=True):
-        assert start is not None
-        lo, hi = -math.inf, math.inf
-        for lane in block.lanes:
-            for ref in lane.legs:
-                if ref in bands:
-                    lo, hi = _cap((lo, hi), bands[ref])
-        lower = max(lower, lo - start)
-        upper = min(upper, hi - start - width)
-    if pinned:
-        lower, upper = max(lower, 0.0), min(upper, 0.0)
-    if lower > upper + _SEAT_TOLERANCE:
-        raise SeatError(
-            f"no travel puts every block of the group of "
-            f"{sorted({lane.line for b in group.blocks for lane in b.lanes})} "
-            f"inside its claim band (needs at least {lower:.1f}, at most {upper:.1f})"
-        )
-    return min(max(0.0, lower), upper)
 
 
 def _hug_side(lo: float, hi: float, hugs: AbstractSet[int]) -> int:
@@ -1735,9 +1698,6 @@ class SeatInputs:
 
     boxes: Mapping[str, Box]
     lanes: Mapping[PinLane, float]
-    bands: Mapping[LaneRef, Interval]
-    """Each corridor leg's claim band, where its run's reservation realises
-    one."""
 
 
 @dataclass(frozen=True)
@@ -1762,7 +1722,7 @@ class CorridorRecord:
     def place(self, inputs: SeatInputs) -> Mapping[LaneRef, float]:
         """Every leg's seat against the placement *inputs* of one routing
         pass; where nothing it reads moved since the stage, the stage's."""
-        placed = self.seats.seats(inputs.boxes, inputs.lanes, inputs.bands)
+        placed = self.seats.seats(inputs.boxes, inputs.lanes)
         if inputs == self.stage and placed != self.stage_seats:
             raise SeatError("seats placed against the stage's own inputs moved")
         return MappingProxyType(placed)
@@ -1789,28 +1749,9 @@ def pin_lanes(ctx: _RoutingCtx, pins: Iterable[str]) -> dict[PinLane, float]:
     return out
 
 
-def claim_bands(
-    ctx: _RoutingCtx, runs: Mapping[EdgeKey, Sequence[RunLegs]]
-) -> dict[LaneRef, Interval]:
-    """Each corridor leg's claim band: the band the reservation covering its
-    run's segment realises (a run is its route's segment of the same rank)."""
-    out: dict[LaneRef, Interval] = {}
-    for edge, stated in runs.items():
-        for rank, legs in enumerate(flat_legs(stated)[1]):
-            band = ctx.reserved_bands.for_segment(*edge, rank)
-            if band is not None:
-                out.update(dict.fromkeys(((edge, n) for n in legs), (band.lo, band.hi)))
-    return out
-
-
-def seat_inputs(
-    ctx: _RoutingCtx, pins: Iterable[str], runs: Mapping[EdgeKey, Sequence[RunLegs]]
-) -> SeatInputs:
-    """*ctx*'s placement as seats read it, for pin nodes *pins* and the
-    connections' folded *runs*."""
-    return SeatInputs(
-        dict(boxes_of(ctx.graph)), pin_lanes(ctx, pins), claim_bands(ctx, runs)
-    )
+def seat_inputs(ctx: _RoutingCtx, pins: Iterable[str]) -> SeatInputs:
+    """*ctx*'s placement as seats read it, for pin nodes *pins*."""
+    return SeatInputs(dict(boxes_of(ctx.graph)), pin_lanes(ctx, pins))
 
 
 def corridor_record(
@@ -1833,12 +1774,12 @@ def corridor_record(
     folded = MappingProxyType(
         {e.edge: tuple(fold_jogs(runs, inputs.boxes)) for e, runs in inputs.runs}
     )
-    stage = seat_inputs(ctx, inputs.pins, folded)
+    stage = seat_inputs(ctx, inputs.pins)
     return CorridorRecord(
         corridor_membership(ctx, paths),
         orders,
         seats,
         folded,
         stage,
-        MappingProxyType(seats.seats(stage.boxes, stage.lanes, stage.bands)),
+        MappingProxyType(seats.seats(stage.boxes, stage.lanes)),
     )
