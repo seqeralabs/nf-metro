@@ -584,6 +584,27 @@ def assert_seats_hold(
         raise SeatError("; ".join(faults))
 
 
+def record_run_seats(
+    graph: MetroGraph, station_offsets: dict[tuple[str, str], float]
+) -> dict[tuple[_EdgeKey, int], float]:
+    """Each seated run of every route drawn on its corridor record, by
+    connection and run index, placed against *graph*'s drawn boxes.  A
+    route's run *i* draws its segment *i*."""
+    from nf_metro.layout.routing.centrelines import drawn_on_record, run_seats
+
+    plan = graph._corridor_plan
+    if plan is None or plan.record is None:
+        return {}
+    ctx = build_active_routing_context(graph, station_offsets)
+    return {
+        (key, i): seat
+        for key in plan.record.runs
+        if drawn_on_record(ctx, key)
+        for i, seat in enumerate(run_seats(ctx, key))
+        if seat is not None
+    }
+
+
 def _placed_seats(ctx: _RoutingCtx) -> Mapping[tuple[_EdgeKey, int], float] | None:
     """The record's seats against *ctx*'s placement, or ``None`` before the
     corridor stage decides one."""

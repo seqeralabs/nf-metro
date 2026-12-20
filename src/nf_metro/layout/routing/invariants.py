@@ -86,6 +86,7 @@ from nf_metro.layout.routing.common import (
     HTrunkSeg,
     OffsetRegime,
     PeeloffTail,
+    PortPeeloffBundle,
     RoutedPath,
     _vert_horiz_cross,
     apply_route_offsets,
@@ -125,7 +126,10 @@ from nf_metro.layout.routing.common import (
     vertical_direction,
     vertical_flow_sections,
 )
-from nf_metro.layout.routing.context import partial_flat_continuation_lines
+from nf_metro.layout.routing.context import (
+    partial_flat_continuation_lines,
+    record_run_seats,
+)
 from nf_metro.layout.seam_topology import (
     entry_fan_receives_stacked_reversed_bundle,
 )
@@ -7079,6 +7083,7 @@ def check_peeloff_concentric(
     routes: list[RoutedPath],
     curve_radius: float | None = None,
     landing_orders: Mapping[str, Sequence[str]] = NO_LANDING_ORDERS,
+    record_seats: Mapping[tuple[tuple[str, str, str], int], float] | None = None,
 ) -> list[PeeloffBundleCrossing | LooseDestinationTail]:
     """Return peel-off bundles that do not nest into one band at a LEFT entry port.
 
@@ -7088,10 +7093,18 @@ def check_peeloff_concentric(
     ``_convergence_line_order`` (riser peel-x) and the lane plan's port
     orders (port slots), so the bundle nests through
     the standard layout path rather than by repair here.  A port in
-    *landing_orders* owes the band in the order the plan lands it.
+    *landing_orders* owes the band in the order the plan lands it.  A route
+    drawn on its corridor record owes, on its trunk and its riser, the seats
+    the record places (*record_seats*, by connection and segment).
     """
     if curve_radius is None:
         curve_radius = active_curve_radius()
+    seats = record_seats or {}
+
+    def seat(route: RoutedPath, segment: int) -> float | None:
+        key = (route.edge.source, route.edge.target, route.line_id)
+        return seats.get((key, segment))
+
     step = graph_offset_step(graph)
     out: list[PeeloffBundleCrossing | LooseDestinationTail] = []
     checked: set[tuple[str, int, int, int]] = set()
@@ -7108,7 +7121,9 @@ def check_peeloff_concentric(
         )
         loose = False
         for line_id, trunk in trunks.items():
-            expected_y = target_ys[line_id]
+            expected_y = seat(trunk.route, trunk.idx)
+            if expected_y is None:
+                expected_y = target_ys[line_id]
             if abs(trunk.y - expected_y) <= COORD_TOLERANCE:
                 continue
             loose = True
@@ -7122,18 +7137,7 @@ def check_peeloff_concentric(
             )
         if loose:
             continue
-        targets = peeloff_target_slots(bundle, step, landing_orders)
-        for line_id, tail in bundle.per_line.items():
-            slot = targets[line_id]
-            if not tail_on_slot(tail, slot):
-                out.append(
-                    PeeloffBundleCrossing(
-                        port_id=bundle.port_id,
-                        line_id=line_id,
-                        peel_x=tail.peel_x,
-                        expected_peel_x=slot.peel_x,
-                    )
-                )
+        _peeloff_slot_violations(bundle, step, landing_orders, seat, out)
 
     for bundle in iter_port_peeloff_bundles(routes, graph, step):
         key = (
@@ -7144,19 +7148,41 @@ def check_peeloff_concentric(
         )
         if key in checked:
             continue
-        targets = peeloff_target_slots(bundle, step, landing_orders)
-        for line_id, tail in bundle.per_line.items():
-            slot = targets[line_id]
-            if not tail_on_slot(tail, slot):
-                out.append(
-                    PeeloffBundleCrossing(
-                        port_id=bundle.port_id,
-                        line_id=line_id,
-                        peel_x=tail.peel_x,
-                        expected_peel_x=slot.peel_x,
-                    )
-                )
+        _peeloff_slot_violations(bundle, step, landing_orders, seat, out)
     return out
+
+
+def _peeloff_slot_violations(
+    bundle: PortPeeloffBundle,
+    step: float,
+    landing_orders: Mapping[str, Sequence[str]],
+    seat: Callable[[RoutedPath, int], float | None],
+    out: list[PeeloffBundleCrossing | LooseDestinationTail],
+) -> None:
+    """Append *bundle*'s lines whose riser misses its slot: the riser seat
+    where *seat* states one for the line's route, else the slot its trunk
+    depth earns."""
+    targets = peeloff_target_slots(bundle, step, landing_orders)
+    routes = {id(tail): route for route, tail in bundle.entries}
+    for line_id, tail in bundle.per_line.items():
+        route = routes.get(id(tail))
+        riser = None if route is None else seat(route, len(route.points) - 3)
+        if riser is not None:
+            on_slot = abs(tail.peel_x - riser) <= COORD_TOLERANCE
+            expected = riser
+        else:
+            slot = targets[line_id]
+            on_slot = tail_on_slot(tail, slot)
+            expected = slot.peel_x
+        if not on_slot:
+            out.append(
+                PeeloffBundleCrossing(
+                    port_id=bundle.port_id,
+                    line_id=line_id,
+                    peel_x=tail.peel_x,
+                    expected_peel_x=expected,
+                )
+            )
 
 
 @dataclass(frozen=True)
@@ -7411,7 +7437,13 @@ def render_curve_violations(
         ),
         (
             "peel-off bundle braids into port",
-            check_peeloff_concentric(graph, routes, curve_radius, landing_orders),
+            check_peeloff_concentric(
+                graph,
+                routes,
+                curve_radius,
+                landing_orders,
+                record_run_seats(graph, offsets),
+            ),
         ),
         (
             "opposing feeder confluence changes lane order",
