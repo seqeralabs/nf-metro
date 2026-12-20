@@ -5049,6 +5049,7 @@ def _route_on_record(
                     direction=vertical_direction(rise),
                     slot_index=0,
                     n_slots=1,
+                    segment=i,
                 )
     return route
 

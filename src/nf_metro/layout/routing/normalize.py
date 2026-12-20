@@ -711,13 +711,22 @@ def _locate_slot_channel_with_slot(
     always identified by its own bracket -- so asking for the collapsed-row
     reading can only add matches.
     """
+    down = slot.direction is Direction.D
+    if slot.segment is not None:
+        return next(
+            (
+                (_VChannel(rp, k, x, y_lo, y_hi, down), slot)
+                for k, x, y_lo, y_hi, seg_down in iter_vertical_segments(rp)
+                if k == slot.segment and seg_down is down
+            ),
+            None,
+        )
     left, right = column_gap_edges(
         graph, slot.gap_lo_col, slot.gap_hi_col, row=slot.row
     )
     collapsed = right <= left
     if collapsed and not reclassify_collapsed:
         return None
-    down = slot.direction is Direction.D
     lookup = gap_lookup_geometry(graph) if collapsed else None
     same_column: list[tuple[_VChannel, GapSlot]] = []
     for k, x, y_lo, y_hi, seg_down in iter_vertical_segments(rp):

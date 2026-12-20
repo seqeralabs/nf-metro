@@ -262,7 +262,6 @@ def fold_jogs(
                 jog.axis != run.axis
                 and jog.start == jog.end
                 and jog.start[0] == "gap"
-                and not jog.legs
                 and (after.axis, after.lateral, after.sign)
                 == (run.axis, run.lateral, run.sign)
                 and (
@@ -1372,12 +1371,16 @@ class _Seating:
 
     def pin(self, e: Entry) -> str | None:
         """The node *e*'s run is pinned to, where it leaves or reaches it
-        straight on across a lane the node states: every leg of that run
-        holds the pin's lateral."""
+        straight on, or starts or ends at it, across a lane the node states:
+        every leg of that run holds the pin's lateral, since the route's
+        end stands on it."""
+        runs = self.folded[e.edge]
+        last = e.run == len(runs) - 1 and not runs[-1].stop
+        at_node = {True: e.run == 0, False: last}
         for at_start, end in ((True, e.run_start), (False, e.run_end)):
             node = end.node
             if (
-                end.side == 0
+                (end.side == 0 or at_node[at_start])
                 and node is not None
                 and (node, e.line, e.key.axis) in self.inputs.lanes
             ):

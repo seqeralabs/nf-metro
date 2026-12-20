@@ -520,6 +520,11 @@ def run_legs(
         sign = travels[i] or (
             (1 if step > 0 else -1) if step else (e.sign_y if axis == "x" else e.sign_x)
         )
+        if not bands and p0 == p1 and p0[0] == "gap" and 0 < i < len(runs) - 1:
+            # A jog in one gap joins two runs that grid position alone puts
+            # on one lateral; where placed boxes keep them apart it passes
+            # the two bands beside the gap (fold_jogs drops it otherwise).
+            bands = [p0[1] - 1, p0[1]][:: 1 if sign > 0 else -1]
         if axis == "x":
             travel = Direction.D if sign > 0 else Direction.U
         else:

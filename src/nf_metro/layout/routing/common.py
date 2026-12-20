@@ -957,6 +957,10 @@ class GapSlot:
     direction: Direction
     slot_index: int
     n_slots: int
+    segment: int | None = None
+    """The index of the route segment the slot is, where the route states it
+    (a route drawn on its corridor record); else the segment is the one whose
+    drawn x lies in the gap."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1098,6 +1102,7 @@ class RoutedPath:
         direction: Direction,
         slot_index: int,
         n_slots: int,
+        segment: int | None = None,
     ) -> None:
         """Record that one of this route's vertical legs runs in a gap bundle.
 
@@ -1116,6 +1121,7 @@ class RoutedPath:
                 direction=direction,
                 slot_index=slot_index,
                 n_slots=n_slots,
+                segment=segment,
             )
         )
 
