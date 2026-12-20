@@ -99,7 +99,6 @@ from nf_metro.layout.routing.corridor_cohorts import CorridorCoordinateDomain
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.member_geometry import (
     MemberGeometryExecution,
-    PreliminaryGapChannelClaim,
     empty_member_geometry_execution,
 )
 from nf_metro.layout.routing.orientation import direction_axis, lateral_axis
@@ -4645,31 +4644,6 @@ def settle_preliminary_convergence_execution(
         ctx,
         exit_turn_plans=exit_turn_plans,
         planned_system_ids=planned_system_ids,
-    )
-
-
-def preliminary_member_gap_claims(
-    execution: ConvergencePlanExecution,
-    graph: MetroGraph,
-    planned_system_ids: frozenset[RouteSystemId],
-) -> tuple[PreliminaryGapChannelClaim, ...]:
-    """Expose exact convergence legs to the mutable member allocator."""
-    lookup = gap_lookup_geometry(graph)
-    return tuple(
-        PreliminaryGapChannelClaim(
-            plan.system_id,
-            channel.coordinate,
-            channel.y_lo,
-            channel.y_hi,
-            channel.down,
-            channel.gap,
-            channel.line_ids,
-            channel.source_junction_ids,
-            channel.connector_ids,
-        )
-        for plan in execution.plans
-        if plan.system_id in planned_system_ids and plan.owns_geometry
-        for channel in _plan_gap_channels(plan, graph, lookup)
     )
 
 

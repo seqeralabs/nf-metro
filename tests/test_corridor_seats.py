@@ -79,7 +79,7 @@ def _lanes(
 
 
 def _seats(seats: CorridorSeats, inputs: OrderInputs) -> dict[LaneRef, float]:
-    return seats.seats(inputs.boxes, inputs.lanes)
+    return seats.seats(inputs.boxes, inputs.lanes, {})
 
 
 ONE_STROKE = [
@@ -257,7 +257,7 @@ def _runway_pairs(
     the straight's travel, with the distance between their seats."""
     seating = _Seating(inputs, _orders(inputs), seats.pitch, seats.radius)
     seating.build(seats.clearance)
-    at = seats.seats(inputs.boxes, inputs.lanes)
+    at = seats.seats(inputs.boxes, inputs.lanes, {})
     entries = seating.entries
     for a in entries:
         for b in entries:

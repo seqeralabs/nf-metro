@@ -574,7 +574,8 @@ def _placed_seats(ctx: _RoutingCtx) -> Mapping[tuple[_EdgeKey, int], float] | No
     if plan is None or plan.record is None:
         return None
     record = plan.record
-    return record.place(seat_inputs(ctx, {node for node, _, _ in record.stage.lanes}))
+    pins = {node for node, _, _ in record.stage.lanes}
+    return record.place(seat_inputs(ctx, pins, record.runs))
 
 
 def compute_junction_fan_info(graph: MetroGraph) -> dict[_EdgeKey, tuple[int, int]]:
