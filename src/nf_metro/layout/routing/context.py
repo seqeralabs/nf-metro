@@ -273,6 +273,9 @@ class _RoutingCtx:
     route_systems: RouteSystemEmissionExecution | None = None
     skip_edges: set[_EdgeKey] = field(default_factory=set)
     built_routes: list[RoutedPath] = field(default_factory=list)
+    seats: Mapping[tuple[_EdgeKey, int], float] | None = None
+    """Every corridor leg's seat against this pass's placement, where the
+    corridor stage has decided its record."""
     co_row_diagonal_groups: Mapping[_EdgeKey, CoRowDiagonalGroup] = field(
         default_factory=dict
     )
@@ -557,7 +560,22 @@ def _build_routing_context(
         section_trunk_y=section_trunk_y,
         merge=merge,
         merge_fanouts=set(merge_fanout_junction_ids(graph, topology, merge.junctions)),
+        seats=_placed_seats(graph, station_offsets),
     )
+
+
+def _placed_seats(
+    graph: MetroGraph, station_offsets: Mapping[tuple[str, str], float] | None
+) -> Mapping[tuple[_EdgeKey, int], float] | None:
+    """The record's seats against *graph*'s placement now, or ``None``
+    before the corridor stage decides one."""
+    from nf_metro.layout.corridor_order import seat_inputs
+
+    plan = graph._corridor_plan
+    if plan is None or plan.record is None:
+        return None
+    record = plan.record
+    return record.place(seat_inputs(graph, record.stage.coordinates, station_offsets))
 
 
 def compute_junction_fan_info(graph: MetroGraph) -> dict[_EdgeKey, tuple[int, int]]:

@@ -1218,14 +1218,11 @@ def place_group(
             lo, hi = _cap((lo, hi), interval)
         hugs = {block.hug for block in group.blocks} - {0}
         side = _hug_side(lo, hi, hugs)
-        span = sum(widths) + sum(group.gaps)
-        if side < 0:
-            starts[0] = lo + clearance
-        elif side > 0:
-            starts[0] = hi - clearance - span
+        if side:
+            _hug(starts, intervals, widths, group.gaps, clearance, side)
         else:
             starts[0] = centred_block_starts(lo, hi, widths, group.gaps)[0]
-        _fill_from_pins(starts, widths, group.gaps)
+            _fill_from_pins(starts, widths, group.gaps)
     out: list[tuple[SeatLane, float]] = []
     for i, block in enumerate(group.blocks):
         start = starts[i]
@@ -1254,6 +1251,36 @@ def _hug_side(lo: float, hi: float, hugs: AbstractSet[int]) -> int:
     if len(hugs) > 1:
         raise SeatError("a group's loops round boxes on both its sides")
     return next(iter(hugs), 0)
+
+
+def _hug(
+    starts: list[float | None],
+    intervals: Sequence[Interval],
+    widths: Sequence[float],
+    gaps: Sequence[float],
+    clearance: float,
+    side: int,
+) -> None:
+    """Lay a hugging group's blocks outward from its *side*: each at
+    *clearance* from the boxes on that side of its own stretch, and at least
+    its gap from the block before it."""
+    order = range(len(starts)) if side < 0 else range(len(starts) - 1, -1, -1)
+    prev: int | None = None
+    for i in order:
+        if side < 0:
+            at = intervals[i][0] + clearance
+            if prev is not None:
+                before = starts[prev]
+                assert before is not None
+                at = max(at, before + widths[prev] + gaps[prev])
+        else:
+            at = intervals[i][1] - clearance - widths[i]
+            if prev is not None:
+                after = starts[prev]
+                assert after is not None
+                at = min(at, after - gaps[i] - widths[i])
+        starts[i] = at
+        prev = i
 
 
 def _fill_from_pins(
@@ -1672,6 +1699,16 @@ def corridor_seats(
 
 
 @dataclass(frozen=True)
+class SeatInputs:
+    """What placing seats reads: the section boxes, the pin nodes' x, y and
+    each line's offset across its track at each pin."""
+
+    boxes: Mapping[str, Box]
+    coordinates: Mapping[str, tuple[float, float]]
+    offsets: Mapping[tuple[str, str], float]
+
+
+@dataclass(frozen=True)
 class CorridorRecord:
     """The corridor stage's record: each connection's legs, every corridor's
     order and every leg's seat."""
@@ -1680,11 +1717,41 @@ class CorridorRecord:
     orders: CorridorOrders
     seats: CorridorSeats
     runs: Mapping[EdgeKey, tuple[RunLegs, ...]]
-    """Each connection's runs in travel order, as its route draws them."""
+    """Each connection's runs in travel order, its in-gap jogs folded where
+    one lateral holds both sides: the runs its route draws."""
+    stage: SeatInputs
+    stage_seats: Mapping[LaneRef, float]
+    """Every leg's seat against the stage's own placement."""
 
     def run_legs(self, edge: EdgeKey, run: int) -> tuple[int, ...]:
         """The indices among *edge*'s legs of the legs of its run *run*."""
         return flat_legs(self.runs[edge])[1][run]
+
+    def place(self, inputs: SeatInputs) -> Mapping[LaneRef, float]:
+        """Every leg's seat against the placement *inputs* of one routing
+        pass; where nothing it reads moved since the stage, the stage's."""
+        placed = self.seats.seats(inputs.boxes, inputs.coordinates, inputs.offsets)
+        if inputs == self.stage and placed != self.stage_seats:
+            raise SeatError("seats placed against the stage's own inputs moved")
+        return MappingProxyType(placed)
+
+
+def seat_inputs(
+    graph: MetroGraph,
+    nodes: Iterable[str],
+    offsets: Mapping[tuple[str, str], float] | None,
+) -> SeatInputs:
+    """*graph*'s placement as seats read it, for pin *nodes*."""
+    pins = frozenset(nodes)
+    return SeatInputs(
+        dict(boxes_of(graph)),
+        {
+            node: (graph.stations[node].x, graph.stations[node].y)
+            for node in pins
+            if node in graph.stations
+        },
+        {key: value for key, value in (offsets or {}).items() if key[0] in pins},
+    )
 
 
 def corridor_record(
@@ -1704,10 +1771,14 @@ def corridor_record(
         radius=ctx.curve_radius,
         clearance=bypass_clearance(),
     )
-    seats.seats(inputs.boxes, inputs.coordinates, inputs.offsets)
+    stage = seat_inputs(ctx.graph, inputs.pins, ctx.station_offsets)
     return CorridorRecord(
         corridor_membership(ctx, paths),
         orders,
         seats,
-        MappingProxyType({e.edge: runs for e, runs in inputs.runs}),
+        MappingProxyType(
+            {e.edge: tuple(fold_jogs(runs, inputs.boxes)) for e, runs in inputs.runs}
+        ),
+        stage,
+        MappingProxyType(seats.seats(stage.boxes, stage.coordinates, stage.offsets)),
     )
