@@ -75,11 +75,11 @@ from nf_metro.layout.routing.bundle import build_tapered_bundle
 from nf_metro.layout.routing.centrelines import (
     _Member,
     _TaperedMember,
+    drawn_on_record,
     fan_offsets,
     gather_bundle,
     gather_member_edges,
     gather_tapered_bundle,
-    offset_ends,
     route_along,
     route_hvh_tapered,
     route_offset,
@@ -88,7 +88,7 @@ from nf_metro.layout.routing.centrelines import (
     route_tapered,
     route_tapered_anchored,
     route_vhvh_offset,
-    run_seats,
+    seated_route,
 )
 from nf_metro.layout.routing.common import (
     Direction,
@@ -751,7 +751,7 @@ def _route_near_vertical_junction(f: _InterFacts) -> RoutedPath | None:
     guess: it is declared as a gap slot, and :func:`_materialize_gap_slots`
     re-ranks it against every other leg descending the same gap.
     """
-    return _route_l_shape_plain(f.edge, f.src, f.tgt, f.ctx, fit_segment=False)
+    return _route_on_record(f.edge, f.src, f.tgt, f.ctx)
 
 
 def _route_merge_trunk_feeder(f: _InterFacts) -> RoutedPath | None:
@@ -943,7 +943,7 @@ def _route_cellmate_gap_drop(f: _InterFacts) -> RoutedPath | None:
     mid_x = cellmate_gap_drop_column(f)
     if mid_x is None:
         return None
-    return _route_l_shape_plain(f.edge, f.src, f.tgt, f.ctx)
+    return _route_on_record(f.edge, f.src, f.tgt, f.ctx)
 
 
 def _section_right_edge(graph: MetroGraph, station: Station) -> float:
@@ -2184,7 +2184,17 @@ def _make_disjoint_rules(claims: Sequence[_Rule]) -> list[_Rule]:
         ) -> bool:
             return facts.canonical_family_id is family_id
 
-        return _Rule(claim.family_id, claim.name, owns_residual, claim.route)
+        def route(
+            facts: _InterFacts,
+            *,
+            build: Callable[[_InterFacts], RoutedPath | None] = claim.route,
+        ) -> RoutedPath | None:
+            edge = facts.edge
+            if drawn_on_record(facts.ctx, (edge.source, edge.target, edge.line_id)):
+                return _route_on_record(facts.edge, facts.src, facts.tgt, facts.ctx)
+            return build(facts)
+
+        return _Rule(claim.family_id, claim.name, owns_residual, route)
 
     return [make_rule(claim) for claim in claims]
 
@@ -4978,9 +4988,11 @@ def _route_l_shape(
     edge: Edge, src: Station, tgt: Station, i: int, n: int, ctx: _RoutingCtx
 ) -> RoutedPath | None:
     """Standard L-shape inter-section route with concentric arcs."""
+    if drawn_on_record(ctx, (edge.source, edge.target, edge.line_id)):
+        return _route_on_record(edge, src, tgt, ctx)
     fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
     if fan is None:
-        return _route_l_shape_plain(edge, src, tgt, ctx)
+        return _route_tapered_l_shape(edge, src, tgt, n, ctx)
     return _route_l_shape_fan(edge, src, tgt, fan, ctx)
 
 
@@ -4989,8 +5001,7 @@ def _l_shape_mid_x(
 ) -> float:
     """The vertical channel X the plain L-shape would use for this edge.
 
-    Shared between :func:`_route_l_shape_plain` (which builds the route on
-    it) and callers that need to know where that channel lands before
+    Read by callers that need to know where that channel lands before
     committing to the L-shape at all.
     """
     sx, sy = src.x, src.y
@@ -5020,35 +5031,32 @@ def _l_shape_mid_x(
     )
 
 
-def _route_l_shape_plain(
-    edge: Edge,
-    src: Station,
-    tgt: Station,
-    ctx: _RoutingCtx,
-    *,
-    fit_segment: bool = True,
+def _route_on_record(
+    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
 ) -> RoutedPath | None:
-    """L-shape for a self-contained bundle: each line leaves on its own
-    track, descends on its seat and lands on its own track.  With
-    *fit_segment* a vertical leg shorter than its two corners shrinks the
-    base radius to fit."""
-    ends = offset_ends(ctx, edge, src, tgt, "yxy")
-    (_sx, sy), (_tx, ty) = ends[edge.line_id]
+    """*edge*'s route on its record's runs (:func:`seated_route`).  A run
+    shorter than its two corners shrinks the base radius to fit."""
+    mine = seated_route(ctx, edge, src, tgt)
     radius = ctx.curve_radius
-    if fit_segment and 0 < abs(ty - sy) < 2 * radius:
-        radius = abs(ty - sy) / 2
+    for i in range(1, len(mine.axes) - 1):
+        stretch = abs(mine.laterals[i + 1] - mine.laterals[i - 1])
+        if 0 < stretch < 2 * radius:
+            radius = stretch / 2
     route = route_seated(
         ctx,
         edge,
-        ends,
-        axes="yxy",
+        src,
+        tgt,
         base_radius=radius,
         min_radius=COORD_TOLERANCE,
         normalize_exempt=False,
     )
-    seat = run_seats(ctx, (edge.source, edge.target, edge.line_id))[1]
-    assert seat is not None
-    _declare_channel(route, ctx, seat, vertical_direction(ty - sy))
+    interior = zip(mine.axes[1:-1], mine.signs[1:-1], mine.laterals[1:-1], strict=True)
+    for axis, sign, lateral in interior:
+        if axis == "x":
+            _declare_channel(
+                route, ctx, lateral, Direction.D if sign > 0 else Direction.U
+            )
     return route
 
 
@@ -7127,7 +7135,7 @@ def _route_left_exit_left_entry_drop(
     particular it never claws back across the source box to reach a target that
     sits below and to the left (a folded TB bridge feeding a convergence sink).
     """
-    return _route_l_shape_plain(edge, src, tgt, ctx, fit_segment=False)
+    return _route_on_record(edge, src, tgt, ctx)
 
 
 def _left_entry_descent_x(

@@ -44,7 +44,7 @@ from nf_metro.layout.corridor_membership import (
 from nf_metro.layout.lane_plan import lane_plan_of
 from nf_metro.layout.port_order_plan import merge_relations
 from nf_metro.layout.routing.common import Direction
-from nf_metro.parser.model import FORK_JUNCTION_PREFIX
+from nf_metro.parser.model import FORK_JUNCTION_PREFIX, MERGE_JUNCTION_PREFIX
 
 if TYPE_CHECKING:
     from nf_metro.layout.corridor_plan import CorridorPath
@@ -371,7 +371,8 @@ class OrderInputs:
     """Each placed section's box."""
     pins: frozenset[str] = frozenset()
     """The route end nodes a run leaving or reaching them straight on is
-    pinned to: ports, and the fork junctions runs leave."""
+    pinned to: ports, the fork junctions runs leave and the merge junctions
+    runs reach."""
     offsets: Mapping[tuple[str, str], float] = field(default_factory=dict)
     """Each line's offset across its track at each pin node."""
 
@@ -394,7 +395,8 @@ def order_inputs(
     pins = frozenset(
         node
         for node in nodes
-        if node in graph.ports or node.startswith(FORK_JUNCTION_PREFIX)
+        if node in graph.ports
+        or node.startswith((FORK_JUNCTION_PREFIX, MERGE_JUNCTION_PREFIX))
     )
     orders = {node: order for node in nodes if (order := node_order(plan, node))}
     return OrderInputs(

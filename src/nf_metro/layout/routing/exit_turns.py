@@ -14,7 +14,7 @@ from nf_metro.layout.corridor_plan import (
     decided_rise_direction,
     decided_shape,
 )
-from nf_metro.layout.geometry import lanes_run_along_y
+from nf_metro.layout.geometry import axis_split, lanes_run_along_y
 from nf_metro.layout.lane_plan import gap_counter_runners
 from nf_metro.layout.pass_metrics import min_straight_edge
 from nf_metro.layout.route_plan import (
@@ -57,9 +57,11 @@ from nf_metro.layout.route_plan import (
     turn_handedness,
 )
 from nf_metro.layout.routing.centrelines import (
+    drawn_on_record,
     gather_tapered_bundle,
     route_lane_transition,
     run_seats,
+    seated_route,
 )
 from nf_metro.layout.routing.common import (
     EXIT_SIDE_DIRECTION,
@@ -1022,6 +1024,22 @@ def _source_turn_requirement(
 ) -> _SourceTurnRequirement:
     src = ctx.graph.stations[edge.source]
     tgt = ctx.graph.stations[edge.target]
+    if drawn_on_record(ctx, (edge.source, edge.target, edge.line_id)):
+        return _record_turn_requirement(edge, src, tgt, ctx)
+    return _family_turn_requirement(
+        edge, family_id, source_run_direction, ctx, src, tgt, exit_port_id
+    )
+
+
+def _family_turn_requirement(
+    edge: Edge,
+    family_id: RouteFamilyId,
+    source_run_direction: Direction,
+    ctx: _RoutingCtx,
+    src: Station,
+    tgt: Station,
+    exit_port_id: str | None,
+) -> _SourceTurnRequirement:
     fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
     if (
         fan is not None
@@ -1209,6 +1227,28 @@ def _source_turn_requirement(
         )
         return _SourceTurnRequirement.from_seam(perp_wrap.seam)
     return _standard_l_shape_turn_requirement(edge, src, tgt, ctx)
+
+
+def _record_turn_requirement(
+    edge: Edge, src: Station, tgt: Station, ctx: _RoutingCtx
+) -> _SourceTurnRequirement:
+    """The turn a connection drawn on its record opens with: its first run
+    from its source's own track onto its second run's lateral."""
+    route = seated_route(ctx, edge, src, tgt)
+    launch = axis_split(route.axes[0], (src.x, src.y))[1]
+    return _SourceTurnRequirement(
+        _run_direction(route.axes[0], route.signs[0]),
+        _run_direction(route.axes[1], route.signs[1]),
+        launch,
+        abs(route.laterals[1] - launch),
+        route.laterals[1],
+    )
+
+
+def _run_direction(axis: str, sign: int) -> Direction:
+    if axis == "x":
+        return Direction.D if sign > 0 else Direction.U
+    return Direction.R if sign > 0 else Direction.L
 
 
 def _standard_l_shape_turn_requirement(
@@ -2162,13 +2202,22 @@ def _plan_turn_axes(
             for seed in cohort
             if seed.fixed_axis is not None
         )
-        if fixed_origins and any(
+        seats = {
+            (seed.lane_rank, seed.fixed_axis)
+            for seed in cohort
+            if drawn_on_record(ctx, _edge_key(seed.edge))
+        }
+        if len(seats) == len(cohort_ranks) and all(
+            drawn_on_record(ctx, _edge_key(seed.edge)) for seed in cohort
+        ):
+            coordinates = {rank: seat for rank, seat in seats if seat is not None}
+        elif fixed_origins and any(
             abs(item - fixed_origins[0]) > COORD_TOLERANCE for item in fixed_origins[1:]
         ):
             return _AxisPlan(
                 (), MappingProxyType({}), minimum_runway, GAP_ALLOCATION_PENDING
             )
-        if fixed_origins:
+        elif fixed_origins:
             origin = fixed_origins[0]
             coordinates = {
                 rank: origin + progression * cohort_rank[rank] * ctx.offset_step

@@ -33,7 +33,7 @@ from nf_metro.layout.routing.common import Direction
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.inter_section_handlers import _build_inter_facts
 from nf_metro.layout.routing.offsets import _recorded_approach
-from nf_metro.parser.model import FORK_JUNCTION_PREFIX, PortSide
+from nf_metro.parser.model import FORK_JUNCTION_PREFIX, MERGE_JUNCTION_PREFIX, PortSide
 
 if TYPE_CHECKING:
     from nf_metro.layout.corridor_plan import CorridorPath
@@ -852,7 +852,11 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
 
 def _template(e: EdgeInput) -> _P | None:
     """*e*'s run pattern: the most specific entry for its family, keyed by
-    shape and level (:data:`_ANY` for any) and port sides (``None`` for any)."""
+    shape and level (:data:`_ANY` for any) and port sides (``None`` for any).
+    A merge junction stands on its entry port's track, so its hop into the
+    port runs straight on whatever family placement first named it."""
+    if e.edge[0].startswith(MERGE_JUNCTION_PREFIX):
+        return _straight
     family = e.path.family
     shapes: tuple[CorridorShape | _Any | None, ...] = (e.path.shape, _ANY)
     levels: tuple[CorridorLevel | _Any | None, ...] = (e.path.level, _ANY)

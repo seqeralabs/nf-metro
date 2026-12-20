@@ -16,7 +16,7 @@ out the centreline from the handler's named geometry, and returns the single
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.fan_geometry import symmetric_lane_offsets
@@ -290,72 +290,125 @@ def run_seats(ctx: _RoutingCtx, key: _EdgeKey) -> list[float | None]:
     return out
 
 
-def _run_travel(run: RunLegs) -> _Vec:
-    return (0.0, float(run.sign)) if run.axis == "x" else (float(run.sign), 0.0)
+def drawn_on_record(ctx: _RoutingCtx, key: _EdgeKey) -> bool:
+    """Whether connection *key* is drawn on its corridor record: the record
+    states it a turn or more, so every lateral but its ends' is the
+    record's."""
+    plan = ctx.graph._corridor_plan
+    record = plan.record if plan is not None else None
+    if record is None or ctx.seats is None:
+        return False
+    return len(record.runs.get(key, ())) > 1
+
+
+class SeatedRoute(NamedTuple):
+    """One line's route as its corridor record states it: the axis and
+    screen sign of each run (``x`` a vertical run), its two ends and each
+    run's lateral."""
+
+    axes: str
+    signs: tuple[int, ...]
+    start: _Vec
+    end: _Vec
+    laterals: tuple[float, ...]
+
+
+def seated_route(
+    ctx: _RoutingCtx, edge: Edge, src: Station, tgt: Station
+) -> SeatedRoute:
+    """*edge*'s line on its record's runs: it leaves *src* and lands on *tgt*
+    on its own track, and holds its seat on every run that passes a
+    corridor leg.  A run that stops on a merge trunk's run turns onto the
+    trunk's seat and rides it in the trunk's travel for two corner radii."""
+    key = (edge.source, edge.target, edge.line_id)
+    runs = record_runs(ctx, key)
+    axes = "".join(run.axis for run in runs)
+    start, end = offset_ends(ctx, edge, src, tgt, axes)[edge.line_id]
+    laterals: list[float] = []
+    for i, (run, seat) in enumerate(zip(runs, run_seats(ctx, key), strict=True)):
+        if seat is not None:
+            laterals.append(seat)
+        elif i in (0, len(runs) - 1):
+            laterals.append(axis_split(run.axis, start if i == 0 else end)[0])
+        else:
+            raise SeamError(f"{key} run {i} has no lateral")
+    signs = [run.sign for run in runs]
+    last = runs[-1]
+    if last.stop:
+        trunk_axis, trunk_sign, trunk_seat = _joined_trunk(ctx, key, last)
+        laterals.append(trunk_seat)
+        signs.append(trunk_sign)
+        axes += trunk_axis
+        end = axis_point(
+            trunk_axis, trunk_seat, laterals[-2] + trunk_sign * 2 * ctx.curve_radius
+        )
+    return SeatedRoute(axes, tuple(signs), start, end, tuple(laterals))
+
+
+def _joined_trunk(
+    ctx: _RoutingCtx, key: _EdgeKey, last: RunLegs
+) -> tuple[str, int, float]:
+    """The axis, travel sign and seat of the merge trunk's run that *key*'s
+    stopping run *last* joins: the run of another connection of its line
+    into its merge junction lying across *last* in the strip it stops at."""
+    plan = ctx.graph._corridor_plan
+    assert plan is not None and plan.record is not None
+    for other, runs in plan.record.runs.items():
+        if other == key or other[1:] != key[1:]:
+            continue
+        for i, run in enumerate(runs):
+            if run.axis != last.axis and run.lateral == last.end:
+                seat = run_seats(ctx, other)[i]
+                if seat is not None:
+                    return run.axis, run.sign, seat
+    raise SeamError(f"{key} stops on no trunk run")
+
+
+def _run_normal(axis: str, sign: int) -> _Vec:
+    travel = (0.0, float(sign)) if axis == "x" else (float(sign), 0.0)
+    return _right_normal(travel)
 
 
 def route_seated(
     ctx: _RoutingCtx,
     edge: Edge,
-    ends: Mapping[str, tuple[_Vec, _Vec]],
+    src: Station,
+    tgt: Station,
     *,
-    axes: str,
     base_radius: float,
-    free: Mapping[str, Mapping[int, float]] | None = None,
     min_radius: float | None = None,
     normalize_exempt: bool = True,
 ) -> RoutedPath | None:
-    """Route *edge*'s bundle on its record's runs and return *edge*'s line.
+    """Route *edge*'s bundle on its record and return *edge*'s line.
 
-    Each co-travelling line takes, per run, its own seat where the run
-    passes a corridor leg, else the lateral *free* states for it, and on an
-    end run with neither, its end's.  *ends* gives each line's two route
-    ends and *axes* the run axes the emitter draws (``x`` a vertical run),
-    which must be the record's.  The lines fan from *edge*'s own polyline,
-    so every corner nests on the bundle's innermost line.
+    Every co-travelling line takes its own :func:`seated_route`; the lines
+    fan from *edge*'s own polyline, so every corner nests on the bundle's
+    innermost line.
     """
-    key = (edge.source, edge.target, edge.line_id)
     members, _line_ids, _by_line = gather_member_edges(ctx.graph, edge)
-    stated: dict[str, list[float]] = {}
-    runs = record_runs(ctx, key)
-    for member in members:
-        mkey = (member.source, member.target, member.line_id)
-        mruns = record_runs(ctx, mkey)
-        if "".join(r.axis for r in mruns) != axes:
-            raise SeamError(
-                f"{mkey} draws runs {axes}, its record states "
-                f"{''.join(r.axis for r in mruns)}"
-            )
-        own = (free or {}).get(member.line_id, {})
-        start, end = ends[member.line_id]
-        laterals: list[float] = []
-        for i, (run, seat) in enumerate(zip(mruns, run_seats(ctx, mkey), strict=True)):
-            if seat is not None:
-                if i in own:
-                    raise SeamError(f"{mkey} run {i} is seated, not the emitter's")
-                laterals.append(seat)
-            elif i in own:
-                laterals.append(own[i])
-            elif i in (0, len(mruns) - 1):
-                laterals.append(axis_split(run.axis, start if i == 0 else end)[0])
-            else:
-                raise SeamError(f"{mkey} run {i} has no lateral")
-        stated[member.line_id] = laterals
+    stated = {member.line_id: seated_route(ctx, member, src, tgt) for member in members}
     mine = stated[edge.line_id]
-    start, end = ends[edge.line_id]
+    for line_id, other in stated.items():
+        if (other.axes, other.signs) != (mine.axes, mine.signs):
+            raise SeamError(
+                f"{line_id} runs {other.axes}, {edge.line_id} runs {mine.axes}"
+            )
     corners = [
-        axis_point(run.axis, mine[i], mine[i + 1]) for i, run in enumerate(runs[:-1])
+        axis_point(axis, mine.laterals[i], mine.laterals[i + 1])
+        for i, axis in enumerate(mine.axes[:-1])
     ]
-    centerline = [start, *corners, end]
-    normals = [_right_normal(_run_travel(run)) for run in runs]
+    normals = [
+        _run_normal(axis, sign)
+        for axis, sign in zip(mine.axes, mine.signs, strict=True)
+    ]
     leg_offsets = [
         (
             member,
             member.line_id,
             [
-                (stated[member.line_id][i] - mine[i])
-                * (normals[i][0] if run.axis == "x" else normals[i][1])
-                for i, run in enumerate(runs)
+                (stated[member.line_id].laterals[i] - mine.laterals[i])
+                * (normals[i][0] if axis == "x" else normals[i][1])
+                for i, axis in enumerate(mine.axes)
             ],
         )
         for member in members
@@ -363,7 +416,7 @@ def route_seated(
     return route_offset(
         edge,
         leg_offsets,
-        centerline,
+        [mine.start, *corners, mine.end],
         base_radius=base_radius,
         min_radius=min_radius,
         normalize_exempt=normalize_exempt,
