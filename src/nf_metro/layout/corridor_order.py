@@ -1719,11 +1719,11 @@ def _clusters(order: Sequence[int], spans: Sequence[Interval]) -> list[list[int]
 
 def share_lane(a: Entry, b: Entry, span_a: Interval, span_b: Interval) -> bool:
     """Step 2: whether two legs of one line in one key share a lane: one
-    connection's, equal usable stretches, or leaving one fork with stretches
-    that meet."""
+    connection's, equal usable stretches, or leaving one fork or feeding one
+    target with stretches that meet."""
     if a.edge == b.edge or _same(span_a, span_b):
         return True
-    return a.edge[0] == b.edge[0] and _meets(span_a, span_b)
+    return (a.edge[0] == b.edge[0] or a.edge[1] == b.edge[1]) and _meets(span_a, span_b)
 
 
 def entries_overlap(a: Entry, b: Entry, touch: bool = False) -> bool:
@@ -1746,12 +1746,12 @@ def corridor_seats(
 ) -> CorridorSeats:
     """Every corridor leg's lane, block and group, decided from *inputs* and
     *orders* at the corridor stage: one line's legs of one key share a lane
-    where their usable stretches are equal or they leave one fork with
-    stretches that meet; a channel's lanes merge its keys' orders; a block
-    holds lanes at *pitch* and never one line twice; blocks of a strip lie
-    B apart (2 x *radius* where one line's corners would otherwise pinch),
-    centred where a block runs through and at *clearance* from the boxes its
-    loops round."""
+    where their usable stretches are equal or they leave one fork or feed
+    one target with stretches that meet; a channel's lanes merge its keys'
+    orders; a block holds lanes at *pitch* and never one line twice; blocks
+    of a strip lie B apart (2 x *radius* where one line's corners would
+    otherwise pinch), centred where a block runs through and at *clearance*
+    from the boxes its loops round."""
     return _Seating(inputs, orders, pitch, radius).build(clearance)
 
 

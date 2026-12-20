@@ -136,10 +136,13 @@ ONE_STROKE = [
         TOPOLOGIES / "junction_entry_lane_step.mmd",
         "x novel_transcripts|orf_calling U",
         "riboseq",
-        2,
+        1,
         None,
     ),
 ]
+
+STEP = TOPOLOGIES / "junction_entry_lane_step.mmd"
+STEP_KEY = "x novel_transcripts|orf_calling U"
 
 
 def _find(path: Path) -> Path:
@@ -161,8 +164,9 @@ def test_one_line_holds_one_stroke_per_key(
     path: Path, spec: str, line: str, lanes: int, pin: float | None
 ) -> None:
     """A line's legs of one key share a lane where their usable stretches are
-    equal or they leave one fork with stretches that meet, whatever their
-    run's turns; it holds a second lane only where neither holds."""
+    equal or they leave one fork or feed one target with stretches that
+    meet, whatever their run's turns; it holds a second lane only where
+    none holds."""
     inputs, record = _stage(_find(path))
     found = _lanes(record.seats, spec, line, inputs)
     assert len(found) == lanes
@@ -214,6 +218,34 @@ def test_the_loop_exception_mutant_splits_the_one_stroke_witness() -> None:
     with _loop_exception():
         mutant = _rebuilt(inputs, GENOME)
     assert len(_lanes(mutant, "y purging| R", "assemblies", inputs)) > 1
+
+
+@contextmanager
+def _fork_only() -> Iterator[None]:
+    """Two feeders of one line share a lane only where they leave one fork."""
+    real = order_module.share_lane
+
+    def share(a: Entry, b: Entry, span_a: Any, span_b: Any) -> bool:
+        if a.edge != b.edge and a.edge[0] != b.edge[0] and span_a != span_b:
+            return False
+        return real(a, b, span_a, span_b)
+
+    order_module.share_lane = share  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        order_module.share_lane = real
+
+
+def test_feeders_of_one_target_share_a_lane_where_their_stretches_meet() -> None:
+    """junction_entry_lane_step's two riboseq feeders into ORF calling leave
+    different forks with different stretches; they feed one target, so they
+    hold one lane, and without the target clause they split."""
+    inputs, _record = _stage(STEP)
+    assert len(_lanes(_rebuilt(inputs, STEP), STEP_KEY, "riboseq", inputs)) == 1
+    with _fork_only():
+        mutant = _rebuilt(inputs, STEP)
+    assert len(_lanes(mutant, STEP_KEY, "riboseq", inputs)) == 2
 
 
 def _line_seats(record: Any, inputs: OrderInputs, spec: str) -> dict[str, list[float]]:
