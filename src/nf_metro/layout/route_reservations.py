@@ -1427,6 +1427,58 @@ def _gap_touches_section(
     )
 
 
+def _record_regions(
+    graph: MetroGraph, route: RoutedPath, segments: Sequence[_AxisSegment]
+) -> dict[int, tuple[CorridorRegion, CorridorMeasurementScope]]:
+    """The gap each segment of a route drawn on its corridor record runs in,
+    by segment rank, from the strip of the record run it draws: the topmost
+    (leftmost) of the run's strips that lies between adjacent grid rows
+    (columns).  A route whose segments are not its record's runs one for one
+    was not drawn on it and files none."""
+    plan = graph._corridor_plan
+    record = plan.record if plan is not None else None
+    key = (route.edge.source, route.edge.target, route.line_id)
+    if record is None or len(record.runs.get(key, ())) < 2:
+        return {}
+    runs = record.runs[key]
+    axes = "".join(
+        "x" if seg.orientation is CorridorOrientation.VERTICAL else "y"
+        for seg in segments
+    )
+    if not axes.startswith("".join(run.axis for run in runs)):
+        return {}
+    sections = graph.sections
+    out: dict[int, tuple[CorridorRegion, CorridorMeasurementScope]] = {}
+    for segment, run in zip(segments, runs, strict=False):
+        for leg in sorted(run.legs, key=lambda leg: min(leg.span)):
+            if leg.key is None or not leg.key.low or not leg.key.high:
+                continue
+            vertical = run.axis == "x"
+            lo = max(
+                (sections[s].grid_col if vertical else sections[s].grid_row)
+                + max(
+                    1,
+                    sections[s].grid_col_span
+                    if vertical
+                    else sections[s].grid_row_span,
+                )
+                - 1
+                for s in leg.key.low
+            )
+            hi = min(
+                sections[s].grid_col if vertical else sections[s].grid_row
+                for s in leg.key.high
+            )
+            if hi != lo + 1:
+                continue
+            region: CorridorRegion = (
+                ColumnGapRegion(lo, hi) if vertical else RowGapRegion(lo, hi)
+            )
+            out[segment.rank] = (region, CorridorMeasurementScope.TOPOLOGY_SPAN)
+            break
+    return out
+
+
 def _corridor_region(
     graph: MetroGraph,
     segment: _AxisSegment,
@@ -1619,13 +1671,14 @@ def _observe_route_geometry(
         )
         landing_section = _route_landing_section(graph, route)
         launch_anchor = _route_launch_anchor(graph, route)
+        record_regions = _record_regions(graph, route, segments)
         for segment in segments:
             if (
                 segment.orientation is CorridorOrientation.HORIZONTAL
                 and member.family_id is RouteFamilyId.MERGE_BRANCH
             ):
                 continue
-            corridor = _corridor_region(
+            corridor = record_regions.get(segment.rank) or _corridor_region(
                 graph, segment, segments, span, connector_ids, member, extents
             )
             if corridor is None:

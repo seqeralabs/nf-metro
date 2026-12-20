@@ -1112,6 +1112,9 @@ class SeatGroup:
 
     blocks: tuple[SeatBlock, ...]
     gaps: tuple[float, ...]
+    side: int = 0
+    """The side an unpinned group lies against (step 6), decided on the
+    stage's boxes: the boxes it hugs, or 0 where it centres."""
 
 
 @dataclass(frozen=True)
@@ -1187,14 +1190,8 @@ def place_group(
     """Each lane of *group* with its coordinate (steps 6 and 7)."""
     from nf_metro.layout.routing.common import centred_block_starts
 
-    axis = next(iter(group.blocks[0].lanes[0].strips))[0]
     widths = [block.width_steps * pitch for block in group.blocks]
-    intervals = []
-    for block in group.blocks:
-        lo, hi = -math.inf, math.inf
-        for lane in block.lanes:
-            lo, hi = _cap((lo, hi), lane_interval(lane, boxes, lanes, axis))
-        intervals.append((lo, hi))
+    intervals = block_intervals(group, boxes, lanes)
     starts: list[float | None] = [None] * len(group.blocks)
     for i, block in enumerate(group.blocks):
         pinned = next((lane for lane in block.lanes if lane.pin is not None), None)
@@ -1202,30 +1199,86 @@ def place_group(
             starts[i] = intervals[i][0] - block.offset_steps(pinned) * pitch
     if any(start is not None for start in starts):
         _fill_from_pins(starts, widths, group.gaps)
+    elif group.side:
+        _hug(starts, intervals, widths, group.gaps, clearance, group.side)
     else:
         lo, hi = -math.inf, math.inf
         for interval in intervals:
             lo, hi = _cap((lo, hi), interval)
-        hugs = {block.hug for block in group.blocks} - {0}
-        side = _hug_side(lo, hi, hugs)
-        if side:
-            _hug(starts, intervals, widths, group.gaps, clearance, side)
-        else:
-            starts[0] = centred_block_starts(lo, hi, widths, group.gaps)[0]
-            _fill_from_pins(starts, widths, group.gaps)
+        starts[0] = centred_block_starts(lo, hi, widths, group.gaps)[0]
+        _fill_from_pins(starts, widths, group.gaps)
     out: list[tuple[SeatLane, float]] = []
     for i, block in enumerate(group.blocks):
         start = starts[i]
         assert start is not None
+        out.extend(
+            (lane, start + block.offset_steps(lane) * pitch) for lane in block.lanes
+        )
+    return out
+
+
+def group_axis(group: SeatGroup) -> str:
+    return next(iter(group.blocks[0].lanes[0].strips))[0]
+
+
+def block_intervals(
+    group: SeatGroup, boxes: Mapping[str, Box], lanes: Mapping[PinLane, float]
+) -> list[Interval]:
+    """Each block of *group*'s stretch: what all its lanes leave free."""
+    axis = group_axis(group)
+    out = []
+    for block in group.blocks:
+        lo, hi = -math.inf, math.inf
         for lane in block.lanes:
-            at = start + block.offset_steps(lane) * pitch
+            lo, hi = _cap((lo, hi), lane_interval(lane, boxes, lanes, axis))
+        out.append((lo, hi))
+    return out
+
+
+def group_side(group: SeatGroup, intervals: Sequence[Interval]) -> int:
+    """The side unpinned *group* lies against over its blocks' *intervals*."""
+    lo, hi = -math.inf, math.inf
+    for interval in intervals:
+        lo, hi = _cap((lo, hi), interval)
+    return _hug_side(lo, hi, {block.hug for block in group.blocks} - {0})
+
+
+def seat_faults(
+    seats: CorridorSeats, boxes: Mapping[str, Box], lanes: Mapping[PinLane, float]
+) -> list[str]:
+    """Where the seats placed against *boxes* break what the stage decided:
+    a lane whose strips leave no stretch, a group whose blocks no longer
+    share one, a group lying against another side, or a lane seated outside
+    its usable stretch."""
+    out: list[str] = []
+    for group in seats.groups:
+        axis = group_axis(group)
+        names = sorted({lane.line for b in group.blocks for lane in b.lanes})
+        intervals = block_intervals(group, boxes, lanes)
+        running: Interval = (-math.inf, math.inf)
+        for interval in intervals:
+            running = _cap(running, interval)
+        if running[0] > running[1] + _SEAT_TOLERANCE:
+            out.append(f"group of {names} shares no stretch: {running}")
+        pinned = any(lane.pin is not None for b in group.blocks for lane in b.lanes)
+        if not pinned:
+            try:
+                side = group_side(group, intervals)
+            except SeatError as ex:
+                side = None
+                out.append(f"group of {names}: {ex}")
+            if side is not None and side != group.side:
+                out.append(
+                    f"group of {names} lies against side {side}, not {group.side}"
+                )
+        placed = place_group(group, boxes, lanes, seats.pitch, seats.clearance)
+        for lane, at in placed:
             lo, hi = lane_interval(lane, boxes, lanes, axis)
             if not lo - _SEAT_TOLERANCE <= at <= hi + _SEAT_TOLERANCE:
-                raise SeatError(
+                out.append(
                     f"lane of {lane.line} on {sorted(lane.strips)} seats at "
                     f"{at:.1f}, outside its usable stretch [{lo:.1f}, {hi:.1f}]"
                 )
-            out.append((lane, at))
     return out
 
 
@@ -1554,7 +1607,15 @@ class _Seating:
                     self.gap(blocks[a][1], members[a], blocks[b][1], members[b])
                     for a, b in zip(run, run[1:], strict=False)
                 )
-                yield SeatGroup(tuple(blocks[i][1] for i in run), gaps)
+                group = SeatGroup(tuple(blocks[i][1] for i in run), gaps)
+                pinned = any(
+                    lane.pin is not None for b in group.blocks for lane in b.lanes
+                )
+                yield (
+                    group
+                    if pinned
+                    else replace(group, side=group_side(group, [spans[i] for i in run]))
+                )
 
     def _shared_strip(self, a: Sequence[Entry], b: Sequence[Entry]) -> Strip | None:
         """The strip where two opposite-travel blocks' legs strictly overlap

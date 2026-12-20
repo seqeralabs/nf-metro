@@ -121,6 +121,7 @@ from nf_metro.layout.routing import (
     compute_station_offsets,
     observe_route_edges_centred,
 )
+from nf_metro.layout.routing.context import assert_seats_hold
 from nf_metro.layout.routing.convergences import ConvergenceInvariantError
 from nf_metro.layout.routing.corners import (
     corner_arc_controls,
@@ -2633,6 +2634,7 @@ def _assert_settled_geometry_is_drawable(
         include_deferred_final=deferred_final_route_guards,
     )
     assert_render_header_clearance(graph, strict=effective_strict)
+    assert_seats_hold(graph, settled.station_offsets)
 
 
 def _move_onto_the_canvas(

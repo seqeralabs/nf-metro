@@ -565,6 +565,25 @@ def _build_routing_context(
     return ctx
 
 
+def assert_seats_hold(
+    graph: MetroGraph, station_offsets: dict[tuple[str, str], float]
+) -> None:
+    """Raise :class:`~nf_metro.layout.corridor_order.SeatError` where the
+    record's seats, placed against *graph*'s drawn boxes, break a relation
+    the corridor stage decided or leave their usable stretch."""
+    from nf_metro.layout.corridor_order import SeatError, seat_faults, seat_inputs
+
+    plan = graph._corridor_plan
+    if plan is None or plan.record is None:
+        return
+    record = plan.record
+    ctx = build_active_routing_context(graph, station_offsets)
+    inputs = seat_inputs(ctx, {node for node, _, _ in record.stage.lanes})
+    faults = seat_faults(record.seats, inputs.boxes, inputs.lanes)
+    if faults:
+        raise SeatError("; ".join(faults))
+
+
 def _placed_seats(ctx: _RoutingCtx) -> Mapping[tuple[_EdgeKey, int], float] | None:
     """The record's seats against *ctx*'s placement, or ``None`` before the
     corridor stage decides one."""
