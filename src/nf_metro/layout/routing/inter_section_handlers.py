@@ -756,6 +756,8 @@ def _route_near_vertical_junction(f: _InterFacts) -> RoutedPath | None:
 
 def _route_merge_trunk_feeder(f: _InterFacts) -> RoutedPath | None:
     """Dispatch wrapper: the trunk feeder's full bypass to the entry port."""
+    if drawn_on_record(f.ctx, (f.edge.source, f.edge.target, f.edge.line_id)):
+        return _route_on_record(f.edge, f.src, f.tgt, f.ctx)
     if f.merge_trunk_shape.around_below:
         return _route_merge_trunk_around_below(f)
     return _route_merge_trunk(f, f.merge_trunk_shape)
@@ -763,6 +765,8 @@ def _route_merge_trunk_feeder(f: _InterFacts) -> RoutedPath | None:
 
 def _route_merge_branch_feeder(f: _InterFacts) -> RoutedPath | None:
     """Dispatch wrapper: a non-trunk feeder's descent onto the trunk channel."""
+    if drawn_on_record(f.ctx, (f.edge.source, f.edge.target, f.edge.line_id)):
+        return _route_on_record(f.edge, f.src, f.tgt, f.ctx)
     assert f.src_col is not None
     return _route_merge_branch(f.edge, f.src, f.ctx, f.src_col)
 
