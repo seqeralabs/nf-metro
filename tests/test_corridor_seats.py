@@ -85,12 +85,12 @@ def _seats(seats: CorridorSeats, inputs: OrderInputs) -> dict[LaneRef, float]:
 ONE_STROKE = [
     (GENOME, "y purging| R", "assemblies", 1, None),
     (GENOME, "y polishing| R", "assemblies", 1, None),
-    (EXAMPLES / "genomeassembly_staggered.mmd", "y purging| R", "assemblies", 1, None),
+    (EXAMPLES / "genomeassembly_staggered.mmd", "y purging| R", "assemblies", 3, None),
     (
         EXAMPLES / "genomeassembly_staggered.mmd",
         "y polishing| R",
         "assemblies",
-        1,
+        2,
         None,
     ),
     (

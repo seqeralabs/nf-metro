@@ -317,12 +317,16 @@ def seated_route(
     ctx: _RoutingCtx, edge: Edge, src: Station, tgt: Station
 ) -> SeatedRoute:
     """*edge*'s line on its record's runs: it leaves *src* and lands on *tgt*
-    on its own track, and holds its seat on every run that passes a
-    corridor leg.  A run that stops on a merge trunk's run turns onto the
-    trunk's seat and rides it in the trunk's travel for two corner radii."""
+    (a merge junction's entry port) on its own track, and holds its seat on
+    every run that passes a corridor leg.  A run that stops on a merge
+    trunk's run turns onto the trunk's seat and rides it in the trunk's
+    travel for two corner radii."""
     key = (edge.source, edge.target, edge.line_id)
     runs = record_runs(ctx, key)
     axes = "".join(run.axis for run in runs)
+    port = ctx.merge.entry_port_for.get(edge.target)
+    if port is not None:
+        tgt = ctx.graph.stations[port]
     start, end = offset_ends(ctx, edge, src, tgt, axes)[edge.line_id]
     laterals: list[float] = []
     for i, (run, seat) in enumerate(zip(runs, run_seats(ctx, key), strict=True)):
