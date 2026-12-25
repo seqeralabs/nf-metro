@@ -1046,6 +1046,10 @@ def build_observed_render_plan(
     return ObservedRenderPlan(plan, route_plan)
 
 
+class TitleBandRunError(RuntimeError):
+    """A run is drawn inside the canvas-top title/logo band."""
+
+
 # The engine's own self-checks that a routed render can fail, from the corridor
 # record's stages through routing to header placement.
 ROUTING_ABORTS = (
@@ -1059,6 +1063,7 @@ ROUTING_ABORTS = (
     SeamError,
     SeatError,
     SectionHeaderClashError,
+    TitleBandRunError,
 )
 _FOLD_REFRAMED_ABORTS = (*ROUTING_ABORTS, LayoutInvariantError)
 
@@ -3869,10 +3874,6 @@ def _guard_record_runs_keep_their_clearance(
     )
     if found:
         raise RecordRunClearanceError("; ".join(item.message() for item in found))
-
-
-class TitleBandRunError(RuntimeError):
-    """A run is drawn inside the canvas-top title/logo band."""
 
 
 def _guard_runs_stand_below_the_title_band(

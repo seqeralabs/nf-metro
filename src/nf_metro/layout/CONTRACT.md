@@ -368,8 +368,10 @@ runtime check either:
   observed route plan carries boundary clearance requirements or reservations,
   so the routes the final route guards would judge are not settled yet.
   `compute_layout(validate=True)` then builds the settled render plan itself and
-  re-raises a curve, fan, convergence, corridor-cohort compile, exit-turn, or
-  section-header failure as `SettledRouteValidationError`, clearing the flag either way. `render/svg.py`
+  re-raises any of `render/svg.py`'s `ROUTING_ABORTS` (the corridor record's
+  stage, seam and seat checks, curve, fan, convergence, corridor-cohort compile,
+  exit-turn, drawn run clearance, section-header and title-band failures) as
+  `SettledRouteValidationError`, clearing the flag either way. `render/svg.py`
   reads the same flag, passing `include_deferred_final` and forcing strict
   judgement so those guards run on the geometry the renderer is handed.
 

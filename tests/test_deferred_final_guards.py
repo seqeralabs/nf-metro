@@ -22,6 +22,7 @@ from nf_metro.layout.phases.guards import (
     PhaseInvariantError,
 )
 from nf_metro.parser.mermaid import parse_metro_mermaid
+from nf_metro.render import svg
 from nf_metro.render.svg import ROUTING_ABORTS
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -156,6 +157,18 @@ def test_deferred_route_guard_failure_propagates_from_validated_layout(
         engine.compute_layout(graph, validate=True)
 
     assert raised.value is failure
+
+
+def test_every_self_check_the_render_defines_is_a_routing_abort() -> None:
+    defined = {
+        value
+        for value in vars(svg).values()
+        if isinstance(value, type)
+        and issubclass(value, Exception)
+        and value.__module__ == svg.__name__
+    }
+    assert defined
+    assert defined <= set(ROUTING_ABORTS)
 
 
 @pytest.mark.parametrize("error_type", ROUTING_ABORTS)

@@ -550,7 +550,8 @@ def render_string(
       :class:`~nf_metro.layout.routing.invariants.RecordRunClearanceError`,
       :class:`~nf_metro.layout.routing.centrelines.SeamError`,
       :class:`~nf_metro.layout.corridor_order.SeatError`,
-      :class:`~nf_metro.render.section_header.SectionHeaderClashError`),
+      :class:`~nf_metro.render.section_header.SectionHeaderClashError`,
+      :class:`~nf_metro.render.svg.TitleBandRunError`),
       :class:`~nf_metro.render.section_header.SectionHeaderOverflowError`,
       :class:`~nf_metro.render.section_header.SectionHeaderBandError`, or
       :class:`~nf_metro.render.bridges.BridgeInvariantError`. These are
