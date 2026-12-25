@@ -1,0 +1,23 @@
+%%metro title: Merge right exit to left entry above left
+%%metro line: a | A | #e41a1c
+%%metro line: b | B | #377eb8
+%%metro grid: s | 2,1
+%%metro grid: u | 2,3
+%%metro grid: t | 1,0
+
+graph LR
+    subgraph s [Source]
+        %%metro direction: LR
+        s1 -->|a,b| s2
+    end
+    subgraph u [Second source]
+        %%metro direction: LR
+        u1 -->|a,b| u2
+    end
+    subgraph t [Target]
+        %%metro direction: LR
+        %%metro entry: left | a,b
+        t1 -->|a,b| t2
+    end
+    s2 -->|a,b| t1
+    u2 -->|a,b| t1
