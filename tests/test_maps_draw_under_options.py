@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.layout.pass_metrics import graph_radius_context
+from nf_metro.layout.routing.common import section_header_top
 from nf_metro.parser.model import MetroGraph
 from nf_metro.render.svg import build_render_plan
 
@@ -143,3 +145,55 @@ def test_a_right_entry_a_row_below_is_reached_round_its_right_side(name: str) ->
         ("__junction_filtering__exit_right", "benchmarking__entry_right", "test")
     ]
     assert points[-2][0] > target.bbox_x + target.bbox_w
+
+
+@pytest.mark.parametrize(
+    ("path", "font_scale", "section"),
+    [
+        (
+            "examples/topologies/bottom_exit_stacked_right_entry_fan.mmd",
+            2.0,
+            "upper_target",
+        ),
+        (
+            "examples/topologies/bottom_exit_stacked_right_entry_multiline_branch.mmd",
+            2.0,
+            "upper_target",
+        ),
+        ("tests/fixtures/regressions/approach_order_tied_risers.mmd", 1.5, "sec4"),
+        ("tests/fixtures/regressions/approach_order_tied_risers.mmd", 2.0, "sec4"),
+        (
+            "tests/fixtures/topologies/shared_entry_bundle_order_repro.mmd",
+            2.0,
+            "orf_calling",
+        ),
+    ],
+)
+def test_a_gap_widened_for_its_runs_holds_the_title_that_wraps_into_it(
+    path: str, font_scale: float, section: str
+) -> None:
+    """The title over the lower box wraps once the gap opens, and the runs in
+    the gap stand clear of it."""
+    graph, drawn = _drawn(path, font_scale=font_scale)
+    lower = graph.sections[section]
+    with graph_radius_context(graph):
+        title_top = section_header_top(graph, lower)
+    above = [
+        a[1]
+        for points in drawn.values()
+        for a, b in zip(points, points[1:])
+        if a[1] == b[1]
+        and lower.bbox_y - 100.0 < a[1] < lower.bbox_y
+        and min(a[0], b[0]) < lower.bbox_x + lower.bbox_w
+        and max(a[0], b[0]) > lower.bbox_x
+    ]
+    boxes_above = max(
+        s.bbox_y + s.bbox_h
+        for s in graph.sections.values()
+        if s.bbox_y + s.bbox_h < lower.bbox_y
+        and s.bbox_x < lower.bbox_x + lower.bbox_w
+        and lower.bbox_x < s.bbox_x + s.bbox_w
+    )
+    in_gap = [y for y in above if y > boxes_above]
+    assert in_gap
+    assert max(in_gap) <= title_top

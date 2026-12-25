@@ -647,13 +647,15 @@ def _upward_block(
     section: Section,
     label_font_size: float,
     badges: bool,
+    max_lines: int | None = None,
 ) -> _BandBlock:
     """The header block of the band above the box (``above``/``nudge``).
 
     A rotated side header runs down a vertical edge and is never wrapped; a
     horizontal header wraps onto extra lines instead of overhanging bbox_w,
     growing away from the box - upward for above/nudge, downward for below -
-    capped at however many lines fit before whatever is nearest that way.
+    capped at however many lines fit before whatever is nearest that way, or
+    at *max_lines* where the caller states it.
     """
     circle_r = SECTION_NUM_CIRCLE_R_LARGE
     badge_r = circle_r if badges and section.has_badge else 0.0
@@ -662,7 +664,9 @@ def _upward_block(
         label_font_size,
         section.bbox_w,
         _header_length(section.name, label_font_size, badge_r),
-        _max_lines_upward(graph, section, label_font_size),
+        _max_lines_upward(graph, section, label_font_size)
+        if max_lines is None
+        else max_lines,
         badge_r,
     )
     return _BandBlock(
@@ -682,6 +686,7 @@ def upward_header_extent(
     section: Section,
     label_font_size: float,
     badges: bool,
+    full_wrap: bool = False,
 ) -> tuple[float, float, float] | None:
     """Where ``section``'s header stands above its box: the x extent it may
     take there and how far above the box it reaches, the badge band
@@ -692,14 +697,22 @@ def upward_header_extent(
     ports cross that, the stretch of the band slots a full header band clear
     of them (the slots that outrank every other position).  None where no
     such slot is left: the header cannot stand above the box.  A section that
-    draws no box keeps the badge band over its whole width."""
+    draws no box keeps the badge band over its whole width.  With *full_wrap*
+    the title takes every line its box's width asks for, whatever room the band
+    above it has."""
     if not section.is_drawn_box:
         return (
             section.bbox_x,
             section.bbox_x + section.bbox_w,
             SECTION_HEADER_PROTRUSION,
         )
-    block = _upward_block(graph, section, label_font_size, badges)
+    block = _upward_block(
+        graph,
+        section,
+        label_font_size,
+        badges,
+        _UNBOUNDED_WRAP_LINES if full_wrap else None,
+    )
     reach = SECTION_HEADER_PROTRUSION + block.extra_height
     stubs = _top_port_stubs(graph, section)
     above = _above(section.bbox_x, section.bbox_y, block)

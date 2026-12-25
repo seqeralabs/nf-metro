@@ -1680,19 +1680,20 @@ def box_across(box: Box, near: int, far: int, low: float, high: float) -> Box:
     return box.at(moved) if isinstance(box, HeaderBox) else moved
 
 
-def boxes_of(graph: MetroGraph) -> Mapping[str, Box]:
+def boxes_of(graph: MetroGraph, full_wrap: bool = False) -> Mapping[str, Box]:
     """Each section's placed footprint, the one box extent the record reads:
     its box, topped by its header where that stands above it, and under
-    :func:`header_box_id` that header's own box, standing on the section's."""
+    :func:`header_box_id` that header's own box, standing on the section's.
+    With *full_wrap* each header has all the lines its box's width asks for."""
     out: dict[str, Box] = {}
     for sid, s in graph.sections.items():
         out[sid] = (
             s.bbox_x,
-            section_header_top(graph, s),
+            section_header_top(graph, s, full_wrap),
             s.bbox_x + s.bbox_w,
             s.bbox_y + s.bbox_h,
         )
-        extent = section_header_extent(graph, s)
+        extent = section_header_extent(graph, s, full_wrap)
         out[header_box_id(sid)] = HeaderBox(
             (s.bbox_x, s.bbox_y, s.bbox_x, s.bbox_y)
             if extent is None

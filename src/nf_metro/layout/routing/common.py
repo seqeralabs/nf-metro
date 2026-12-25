@@ -2862,13 +2862,14 @@ def point_on_polyline(
 
 
 def section_header_extent(
-    graph: MetroGraph, section: Section
+    graph: MetroGraph, section: Section, full_wrap: bool = False
 ) -> tuple[float, float, float] | None:
     """The x extent of a section's header where it stands above its bbox, and
     the top Y of the room it takes there, or None where it cannot stand there
     (:func:`~nf_metro.render.section_header.upward_header_extent`).  The
     header's reach is the renderer's in every row: the badge band and the
-    lines a wrapped title adds."""
+    lines a wrapped title adds, with *full_wrap* all the lines its box's width
+    asks for."""
     from nf_metro.render.section_header import (
         HeaderLettering,
         header_lettering_context,
@@ -2886,6 +2887,7 @@ def section_header_extent(
             section,
             metrics.section_label_font_size * scale,
             metrics.number_sections,
+            full_wrap,
         )
     if extent is None:
         return None
@@ -2894,11 +2896,13 @@ def section_header_extent(
     return x_lo, x_hi, top - reach
 
 
-def section_header_top(graph: MetroGraph, section: Section) -> float:
+def section_header_top(
+    graph: MetroGraph, section: Section, full_wrap: bool = False
+) -> float:
     """Y of the top of a section's header band above its bbox: the badge band
     ``SECTION_HEADER_PROTRUSION``, raised by the extra lines a wrapped title
     takes where it can stand there (:func:`section_header_extent`)."""
-    extent = section_header_extent(graph, section)
+    extent = section_header_extent(graph, section, full_wrap)
     return min(
         section.bbox_y - SECTION_HEADER_PROTRUSION,
         section.bbox_y if extent is None else extent[2],
