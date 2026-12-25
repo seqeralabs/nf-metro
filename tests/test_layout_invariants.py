@@ -2823,11 +2823,10 @@ def test_distinct_trunk_not_hidden_behind_exempt(fixture):
     """A distinct-line bypass trunk must not sit within a bundle gap of an
     exempt trunk it overlaps in X.
 
-    ``normalize_exempt`` runs are placed by their own handler and the channel
-    normaliser never sees them, so a different-line trunk drawn less than one
-    ``OFFSET_STEP`` away (the stroke width) is painted over by the exempt run
-    and hidden (issue #484: a whole stretch of the SNV-VCF line vanished under
-    the BAM line).  ``_dogleg_off_exempt_trunks`` nudges it to a full gap.
+    ``normalize_exempt`` runs are placed by their own handler, and a
+    different-line trunk drawn less than one ``OFFSET_STEP`` away (the stroke
+    width) is painted over by the exempt run and hidden, so every such trunk
+    stands at least a full gap from it.
     """
     from nf_metro.layout.constants import OFFSET_STEP
     from nf_metro.layout.routing.normalize import _collect_htrunks
@@ -3029,7 +3028,7 @@ def test_inter_row_trunk_bands_crossing_optimal(fixture):
     minimises crossings between their peel-off risers and trunk legs.
 
     Two corridors dipping into one gap (e.g. from different junction fans) are
-    ordered by ``_plan_trunk_band``.  When the realized order lets one slot's
+    ordered by the corridor record.  When the realized order lets one slot's
     risers needlessly cross another slot's leg, swapping the two strictly
     reduces crossings; the planner must pick the crossing-minimal order so no
     such avoidable swap remains in the routed output.

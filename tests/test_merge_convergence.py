@@ -156,11 +156,11 @@ def test_clear_adjacent_feeder_does_not_detour_to_the_trunk_channel() -> None:
 def test_feeder_descent_ownership_and_legacy_snapping(name: str) -> None:
     """Planned turns stay immutable; legacy descents snap only in one column.
 
-    ``_coincide_same_line_tracks`` snaps a feeder onto the trunk's exact
-    descent X only when the feeder shares the trunk's source column; a feeder in
+    A feeder lands on the trunk's exact descent X only when it shares the
+    trunk's source column; a feeder in
     another column descends in its own inter-column gap and converges along the
     shared horizontal channel instead.  An exit-turn plan owns its opening
-    descent, so the legacy normalizer must not expose that segment as movable.
+    descent, so no post-emission pass may expose that segment as movable.
     """
     graph, routes, _offsets, ctx = _layout_and_route(_FIXTURES[name])
     by_key = {(r.edge.source, r.edge.target, r.line_id): r for r in routes}
