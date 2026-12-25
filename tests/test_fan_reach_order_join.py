@@ -21,14 +21,19 @@ import warnings
 from pathlib import Path
 
 import pytest
-from conftest import curve_abort_softened, known_curve_abort
+from conftest import known_curve_abort
 
 import nf_metro.layout.routing.invariants as invariants
 from nf_metro.api import RenderConfig, prepare_graph, render_graph_result
-from nf_metro.layout.corridor_order import SeatError
-from nf_metro.layout.routing.common import RoutedPath
+from nf_metro.layout.constants import graph_offset_step
+from nf_metro.layout.pass_metrics import active_curve_radius
+from nf_metro.layout.routing.common import (
+    NO_LANDING_ORDERS,
+    RoutedPath,
+    iter_eligible_destination_tail_bundles,
+)
 from nf_metro.layout.routing.normalize import _VChannel
-from nf_metro.parser.model import Edge
+from nf_metro.parser.model import Edge, is_bypass_v
 from nf_metro.themes import resolve_theme
 
 REPO = Path(__file__).resolve().parent.parent
@@ -199,34 +204,60 @@ graph LR
 """
 
 
-def _render_peeloff_fan_softened() -> None:
-    with warnings.catch_warnings(), curve_abort_softened():
-        warnings.simplefilter("ignore")
-        graph = prepare_graph(PEELOFF_FAN_MMD)
-        render_graph_result(graph, resolve_theme(graph, "light"), RenderConfig())
+@pytest.mark.parametrize(
+    "path",
+    [OVER_TOP_FAN, REPO / "examples" / "topologies" / "peeloff_riser_respace.mmd"],
+    ids=lambda p: p.stem,
+)
+def test_fan_keeps_its_peel_off_band(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bundle whose lines peel off into one entry port draws the band the
+    port owes it, nested by trunk depth."""
+    bundles: list[int] = []
+    found: list[str] = []
+    check = invariants.check_peeloff_concentric
 
+    def spy(graph, routes, radius=None, orders=NO_LANDING_ORDERS):  # noqa: ANN001, ANN202 - forwards the check
+        bundles.extend(
+            len(trunks)
+            for _bundle, trunks, _targets in iter_eligible_destination_tail_bundles(
+                routes,
+                graph,
+                graph_offset_step(graph),
+                active_curve_radius() if radius is None else radius,
+            )
+        )
+        violations = check(graph, routes, radius, orders)
+        found.extend(v.message() for v in violations)
+        return violations
 
-def test_unfused_blocked_fan_keeps_its_peel_off_band() -> None:
-    """A blocked fan already a step apart is not re-nested across its peel-off.
-
-    Most of the fan drops into one entry port, whose peel-off band nests by
-    trunk depth.  The map's two row mates' port levels stand 3 px apart
-    (#2148), so the fan's turn into sec1 has a run shorter than two corners
-    and the softened render stops on that seat before the band is drawn.
-    """
-    with pytest.raises(SeatError, match="shorter than two corners"):
-        _render_peeloff_fan_softened()
+    monkeypatch.setattr(invariants, "check_peeloff_concentric", spy)
+    _render(path)
+    assert max(bundles, default=0) >= 2
+    assert found == []
 
 
 def test_rl_bypass_v_leg_clears_its_label_without_turning_back() -> None:
     """An RL leg into a bypass V seats its diagonal clear of the bypassed label
-    on its far end's side, so the leg runs leftward all the way.
-
-    The map's softened render stops on a seat run shorter than two corners
-    (#2148) before the leg is drawn.
-    """
-    with pytest.raises(SeatError, match="shorter than two corners"):
-        _render_peeloff_fan_softened()
+    on its far end's side, so the leg runs leftward all the way."""
+    graph, polylines = _render(REPO / "examples" / "variantbenchmarking.mmd")
+    legs = [
+        points
+        for route, points in polylines
+        if is_bypass_v(route.edge.target)
+        and not is_bypass_v(route.edge.source)
+        and graph.sections[graph.stations[route.edge.source].section_id].direction
+        == "RL"
+    ]
+    assert legs
+    for points in legs:
+        assert any(
+            abs(b[0] - a[0]) > 0.5 and abs(b[1] - a[1]) > 0.5
+            for a, b in zip(points, points[1:])
+        ), points
+        xs = [x for x, _y in points]
+        assert all(b <= a + 0.5 for a, b in zip(xs, xs[1:])), points
 
 
 @known_curve_abort(
