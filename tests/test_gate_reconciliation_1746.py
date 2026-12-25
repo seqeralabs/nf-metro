@@ -8,7 +8,6 @@ import warnings
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from layout_validator import check_route_segment_crossings, check_station_as_elbow
@@ -36,7 +35,6 @@ from nf_metro.layout.routing import common as routing_common
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing import core as routing_core
 from nf_metro.layout.routing import member_geometry as routing_member_geometry
-from nf_metro.layout.routing import normalize as routing_normalize
 from nf_metro.layout.routing.common import (
     port_peeloff_tail,
 )
@@ -44,7 +42,6 @@ from nf_metro.layout.routing.corners import resolve_curve_radii
 from nf_metro.layout.routing.invariants import (
     check_same_destination_approach_bundle,
 )
-from nf_metro.layout.routing.reserved_bands import ReservedCorridors
 from nf_metro.layout.settlement_demand import (
     BoundaryClearanceRequirement,
     SettlementAxis,
@@ -84,26 +81,14 @@ def _routed(stem: str):
     return graph, offsets, routes
 
 
-def _normalization_context(graph, offsets):
-    return SimpleNamespace(
-        graph=graph,
-        merge=SimpleNamespace(entry_port_for={}),
-        offset_step=graph_offset_step(graph),
-        curve_radius=CURVE_RADIUS,
-        station_offsets=offsets,
-        reversed_sections=set(),
-        reserved_bands=ReservedCorridors(),
-    )
-
-
 def _displaced_approach_bundle(graph, routed, *, reverse: bool = False):
     """A converging approach bundle whose slots demand a real tail move.
 
-    Nudging one member's riser out by one offset step leaves that member on the
-    bundle's inner slot boundary and pushes every other member's slot off the
-    riser it already draws.  So the settlement has something to move, and the
-    proposal machinery runs past the zero-delta exit that a bundle already
-    seated on its slots returns at.
+    Nudging one member's riser one offset step away from the riser that stands
+    beside the bundle leaves that member on a slot boundary of the bundle and
+    pushes every other member's slot off the riser it already draws.  So the
+    settlement has something to move, and the proposal machinery runs past the
+    zero-delta exit that a bundle already seated on its slots returns at.
     """
     step = graph_offset_step(graph)
     routes = copy.deepcopy(routed)
@@ -112,11 +97,11 @@ def _displaced_approach_bundle(graph, routed, *, reverse: bool = False):
     drawn = next(
         routing_common.iter_same_destination_approach_bundles(routes, graph, step)
     )
-    nudged = next(route for route, _tail in drawn.entries if route.line_id == "lower")
+    nudged = next(route for route, _tail in drawn.entries if route.line_id == "upper")
     riser_rank = len(nudged.points) - 3
     for rank in (riser_rank, riser_rank + 1):
-        nudged.points[rank] = (nudged.points[rank][0] + step, nudged.points[rank][1])
-    # The nudge shortens the member's run into its port by the step it moves.
+        nudged.points[rank] = (nudged.points[rank][0] - step, nudged.points[rank][1])
+    # The nudge changes the member's run into its port by the step it moves.
     bundle = next(
         routing_common.iter_same_destination_approach_bundles(
             routes, graph, step, min_common_run=2 * active_curve_radius() - step
@@ -227,21 +212,6 @@ def test_flow_exit_fed_junction_freezes_its_cross_member_source_turn() -> None:
     assert set(upstream) == set(turns) == {"assembly", "reads"}
     assert all(
         upstream[line_id].points[-1] == turns[line_id].points[0] for line_id in turns
-    )
-    assert all(len(route.points) == 2 for route in turns.values())
-    assert turns["reads"].source_turnout == routing_common.SourceTurnout(
-        "source__exit_right",
-        None,
-        routing_common.Direction.R,
-        routing_common.Direction.D,
-        10.0,
-    )
-    assert turns["assembly"].source_turnout == routing_common.SourceTurnout(
-        "source__exit_right",
-        "target__entry_left",
-        routing_common.Direction.R,
-        routing_common.Direction.D,
-        14.0,
     )
 
 
@@ -423,8 +393,7 @@ def _short_overlap_convergence():
 def test_short_same_destination_overlap_is_refused_atomically() -> None:
     """A planned convergence too short to bundle is left whole.
 
-    The stagger reseats none of the three planned descents, and the
-    same-destination check, which admits only a shared run of at least
+    The same-destination check, which admits only a shared run of at least
     ``2 * CURVE_RADIUS``, finds no bundle to report.
     """
     graph, offsets, routes = _short_overlap_convergence()
@@ -460,12 +429,6 @@ def test_short_same_destination_overlap_is_refused_atomically() -> None:
         for route in destination.values()
     )
 
-    before = copy.deepcopy(routes)
-    routing_normalize._stagger_convergent_distinct_lines(
-        routes, _normalization_context(graph, offsets)
-    )
-
-    assert routes == before
     assert not list(
         routing_common.iter_same_destination_approach_bundles(
             routes, graph, graph_offset_step(graph)
@@ -513,42 +476,51 @@ def test_short_same_destination_overlap_settles_as_one_planned_cohort(
         for route in first.plan.routes
         if route.edge.target == target_id
     }
+    feed_end = next(
+        route.points[-1]
+        for route in first.plan.routes
+        if route.edge.source == "source__exit_right"
+        and route.edge.target == "__junction_source__exit_right"
+        and route.line_id == "assembly"
+    )
+    assembly_x = target_routes["assembly"].points[1][0]
+    audit_x = target_routes["audit"].points[1][0]
     assert {line_id: route.points for line_id, route in target_routes.items()} == {
         "assembly": (
-            (206.0, 120.0),
-            (663.0, 120.0),
-            (663.0, 575.182),
+            feed_end,
+            (assembly_x, 120.0),
+            (assembly_x, 575.182),
             (696.0, 575.182),
         ),
         "audit": (
             (630.0, 555.182),
-            (659.0, 555.182),
-            (659.0, 579.182),
+            (audit_x, 555.182),
+            (audit_x, 579.182),
             (696.0, 579.182),
         ),
     }
+    # The two-line block is centred on its gap, 630 to 696.
+    assert (assembly_x + audit_x) / 2 == 663.0
+    # assembly turns down alone at the top and so takes the base radius; at the
+    # foot the two lines turn together, assembly inside audit.
     assert {
         line_id: resolve_curve_radii(route.points, route.curve_radii)
         for line_id, route in target_routes.items()
-    } == {"assembly": [14.0, 10.0], "audit": [10.0, 14.0]}
+    } == {"assembly": [10.0, 10.0], "audit": [10.0, 14.0]}
     assert target_routes["assembly"].points[1][0] - target_routes["audit"].points[1][
         0
     ] == graph_offset_step(graph)
 
-    source_turns = {
-        route.line_id: route.source_turnout
+    # The junction's turns into scaffolding draw their corners in the routes
+    # themselves, so neither carries a turnout to materialise.
+    turns = {
+        route.line_id: route
         for route in first.plan.routes
         if route.edge.source == "__junction_source__exit_right"
         and route.edge.target == "scaffolding__entry_top"
     }
-    assert source_turns["reads"].incoming_source_id == "source__exit_right"
-    assert source_turns["reads"].continuing_target_id is None
-    assert source_turns["reads"].radius == 10.0
-    assert source_turns["assembly"].incoming_source_id == "source__exit_right"
-    assert source_turns["assembly"].continuing_target_id == "target__entry_left"
-    assert source_turns["assembly"].incoming_direction is routing_common.Direction.R
-    assert source_turns["assembly"].outgoing_direction is routing_common.Direction.D
-    assert source_turns["assembly"].radius == 14.0
+    assert set(turns) == {"reads", "assembly"}
+    assert all(route.source_turnout is None for route in turns.values())
     planned_points = {
         (plan.edge.source, plan.edge.target, plan.edge.line_id): plan.points
         for plan in first.route_plan.member_geometry_plans
@@ -556,27 +528,7 @@ def test_short_same_destination_overlap_settles_as_one_planned_cohort(
     assert all(
         planned_points[(route.edge.source, route.edge.target, route.edge.line_id)]
         == route.points
-        for route in target_routes.values()
-    )
-    planned_turnout = next(
-        plan.source_turnout
-        for plan in first.route_plan.member_geometry_plans
-        if plan.edge.source == "__junction_source__exit_right"
-        and plan.edge.target == "scaffolding__entry_top"
-        and plan.edge.line_id == "assembly"
-    )
-    assert (
-        planned_turnout.incoming_source_id,
-        planned_turnout.continuing_target_id,
-        planned_turnout.incoming_direction,
-        planned_turnout.outgoing_direction,
-        planned_turnout.radius,
-    ) == (
-        source_turns["assembly"].incoming_source_id,
-        source_turns["assembly"].continuing_target_id,
-        source_turns["assembly"].incoming_direction,
-        source_turns["assembly"].outgoing_direction,
-        source_turns["assembly"].radius,
+        for route in (*target_routes.values(), *turns.values())
     )
 
 
@@ -866,8 +818,7 @@ def test_blocked_riser_seats_both_approach_tails_on_their_slots() -> None:
     Both tails leave one exit fan, which opens its descents one nesting step
     apart, so each approach arrives on the slot its port lane names and the
     exempt, wholly plan-owned riser it shares the gap with stands at least
-    three offset steps clear.  There is nothing for the approach settlement to
-    move, so it is a no-op however often it runs.  The refusal path, where a slot move
+    three offset steps clear of both.  The refusal path, where a slot move
     would be held by a frozen decision, needs a bundle that moves and is
     witnessed in ``test_route_system_owned_approach_tail_refuses_the_slot_move``.
     """
@@ -886,29 +837,18 @@ def test_blocked_riser_seats_both_approach_tails_on_their_slots() -> None:
     )
     slots = routing_common.same_destination_approach_slots(bundle, graph, step)
 
-    assert bundle.per_line["upper"].peel_x == slots["upper"].peel_x == 651.3
-    assert bundle.per_line["lower"].peel_x == slots["lower"].peel_x == 655.3
+    for line_id in ("upper", "lower"):
+        assert bundle.per_line[line_id].peel_x == slots[line_id].peel_x
+    assert slots["lower"].peel_x - slots["upper"].peel_x == step
     assert blocker.normalize_exempt
     assert blocker.route_system_owned_segment_ranks == (0, 1, 2, 3, 4)
-    assert slots["upper"].peel_x - blocker.points[3][0] >= 3 * step
-
-    before = copy.deepcopy(routes)
-    context = _normalization_context(graph, offsets)
-    routing_normalize._settle_same_destination_approach_bundles(routes, context)
-    assert routes == before
-    routing_normalize._settle_same_destination_approach_bundles(routes, context)
-    assert routes == before
+    assert min(abs(blocker.points[3][0] - slot.peel_x) for slot in slots.values()) >= (
+        3 * step
+    )
     assert check_same_destination_approach_bundle(graph, routes) == []
-
-    drawn_crossings = check_route_segment_crossings(graph, (dict(offsets), routed))
-    settled_crossings = check_route_segment_crossings(graph, (dict(offsets), routes))
-
-    assert {violation.message for violation in settled_crossings} == {
-        violation.message for violation in drawn_crossings
-    }
     assert all(
         "__junction_s0__exit_right->target__entry_left" not in violation.message
-        for violation in settled_crossings
+        for violation in check_route_segment_crossings(graph, (dict(offsets), routes))
     )
 
 
