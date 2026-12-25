@@ -27,7 +27,6 @@ from pathlib import Path
 import pytest
 from conftest import (
     CURVE_ABORT_FIXTURES,
-    ROUTE_EMISSION_ABORT_FIXTURES,
     lane_reach_param,
     recording_guard_spec,
 )
@@ -67,7 +66,6 @@ from nf_metro.layout.routing import offsets as offsets_module
 from nf_metro.layout.routing import route_edges
 from nf_metro.layout.routing.common import right_normal_axis_sign
 from nf_metro.layout.routing.context import _section_lane_frame
-from nf_metro.layout.routing.convergences import ConvergenceInvariantError
 from nf_metro.layout.routing.invariants import CurveInvariantError
 from nf_metro.layout.routing.orientation import (
     DemandAxis,
@@ -878,15 +876,8 @@ _REGRESSIONS = "tests/fixtures/regressions"
 # Per map whose render aborts, its exception type and message start.
 DRAW_ABORTS: dict[str, Abort] = {
     **LAYOUT_ABORTS,
-    "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd": (
-        RuntimeError,
-        "member geometry plan route-member-geometry|685:route-system|",
-    ),
     "tests/fixtures/hash_seed_determinism/seed_15.mmd": _DEFECTIVE_CURVES,
-    "tests/fixtures/hash_seed_determinism/seed_41.mmd": (
-        ConvergenceInvariantError,
-        "convergence system route-system|",
-    ),
+    "tests/fixtures/hash_seed_determinism/seed_41.mmd": _DEFECTIVE_CURVES,
     "tests/fixtures/hash_seed_determinism/seed_77.mmd": _DEFECTIVE_CURVES,
     f"{_REGRESSIONS}/cohort_grant_beside_seated_runs.mmd": _DEFECTIVE_CURVES,
     f"{_REGRESSIONS}/cohort_line_split_branches.mmd": (
@@ -901,7 +892,7 @@ DRAW_ABORTS: dict[str, Abort] = {
         "exit-turn plan exit-turn-plan|",
     ),
 }
-assert set(CURVE_ABORT_FIXTURES) | ROUTE_EMISSION_ABORT_FIXTURES <= set(DRAW_ABORTS)
+assert set(CURVE_ABORT_FIXTURES) <= set(DRAW_ABORTS)
 
 _L_SHAPE_DROP = (
     "the TOP/BOTTOM entry's L-shaped connector drops straight in on the port "

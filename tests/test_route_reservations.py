@@ -7,11 +7,13 @@ import json
 import warnings
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from layout_metrics import compute_metrics
 from route_plan_records import realised_reservation
 
+import nf_metro.layout.route_reservations as route_reservations
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
@@ -1014,3 +1016,35 @@ def test_a_launch_station_bounds_the_boundary_its_runs_turn_into() -> None:
         + anchor.runway
         - corridor.negative_side_clearance
     )
+
+
+def test_a_reservation_lands_only_in_a_box_every_claim_ends_inside() -> None:
+    """One reservation states one measurement for all its claims, so a box
+    only one claim's run ends inside still bounds the boundary for the claims
+    that pass it: the reservation's landing set is the intersection of its
+    claims' sets, never their union."""
+
+    def claims(*landings: tuple[str, ...]) -> tuple:
+        return tuple(SimpleNamespace(landing_section_ids=item) for item in landings)
+
+    shared = route_reservations._shared_landing_sections
+    assert shared(claims(("report",), (), ())) == ()
+    assert shared(claims(("report",), ("report",))) == ("report",)
+    assert shared(claims(("a", "report"), ("report", "z"))) == ("report",)
+
+
+def test_a_run_after_a_diagonal_keeps_its_own_point_indices() -> None:
+    """A claim names the polyline points its run spans, so a diagonal leg
+    before it shifts its indices rather than vanishing from the count."""
+    segments = route_reservations._maximal_axis_segments(
+        [(0.0, 0.0), (10.0, 10.0), (30.0, 10.0), (50.0, 10.0), (50.0, 40.0)]
+    )
+    assert [
+        (item.rank, item.end_rank, item.orientation, item.span_start, item.span_end)
+        for item in segments
+    ] == [
+        (1, 2, CorridorOrientation.HORIZONTAL, 10.0, 50.0),
+        (3, 3, CorridorOrientation.VERTICAL, 10.0, 40.0),
+    ]
+    assert segments[0].coordinate == 10.0
+    assert segments[1].coordinate == 50.0

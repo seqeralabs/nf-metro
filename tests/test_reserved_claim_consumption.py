@@ -25,7 +25,6 @@ from pathlib import Path
 
 import pytest
 from conftest import (
-    ROUTE_EMISSION_ABORT_FIXTURES,
     curve_abort_softened,
     is_curve_abort_fixture,
 )
@@ -101,9 +100,6 @@ KNOWN_NOT_RENDERING = frozenset(
         "tests/fixtures/nextflow/unquoted_labels.mmd",
         "tests/fixtures/nextflow/variant_calling.mmd",
         "tests/fixtures/nextflow/with_subworkflows.mmd",
-        # Defects, not a category: each aborts in routing on a second owner of a
-        # member-plan-owned coordinate.
-        *ROUTE_EMISSION_ABORT_FIXTURES,
         # The TB twin of the port-stop fork trips the curve invariant, held by
         # a strict xfail in tests/test_departure_lane_order.py.
         "tests/fixtures/regressions/departure_order_fork_port_stop_tb.mmd",

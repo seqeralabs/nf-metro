@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from conftest import ROUTE_EMISSION_ABORT_FIXTURES, route_graph
+from conftest import route_graph
 from corpus_sweep import corpus_check, corpus_routed, per_map_cache
 
 from nf_metro.convert.nextflow import convert_nextflow_dag
@@ -301,7 +301,7 @@ def _fixture_graph(path: Path) -> MetroGraph:
 
 # Maps whose routing aborts before there is a drawing to judge; each abort is
 # pinned where named.
-_ROUTING_ABORTS = ROUTE_EMISSION_ABORT_FIXTURES | {
+_ROUTING_ABORTS = {
     # test_hash_seed_determinism.py
     "tests/fixtures/hash_seed_determinism/seed_41.mmd",
     # test_known_curve_aborts.py

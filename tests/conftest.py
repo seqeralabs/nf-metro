@@ -162,18 +162,9 @@ KNOWN_FINAL_GUARD_ABORTS: dict[str, str] = {
 
 def _probe_layout_aborts() -> dict[str, tuple[type[BaseException], str]]:
     from nf_metro.layout.fan_plans import FanRouteInvariantError
-    from nf_metro.layout.routing.convergences import ConvergenceInvariantError
     from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 
     return {
-        "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd": (
-            RuntimeError,
-            "member geometry plan route-member-geometry|",
-        ),
-        "tests/fixtures/hash_seed_determinism/seed_41.mmd": (
-            ConvergenceInvariantError,
-            "convergence system route-system|",
-        ),
         "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
             ExitTurnInvariantError,
             "exit-turn plan exit-turn-plan|",
@@ -542,17 +533,6 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
         )
     ),
 }
-
-
-# Fixtures whose routing aborts before any render, keyed by path from the repo
-# root: bypass nesting lifts a leg its member geometry plan owns, so
-# validate_member_geometry_emission rejects the second owner of that coordinate
-# test_route_plan.py pins each abort.
-ROUTE_EMISSION_ABORT_FIXTURES = frozenset(
-    {
-        "tests/fixtures/curve_invariant_repros/riboseq_band_hop_zero_length_seam.mmd",
-    }
-)
 
 
 def is_curve_abort_fixture(path: Path) -> bool:
