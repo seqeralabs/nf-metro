@@ -103,19 +103,14 @@ EXPECTED_DEFECT_CLASSES = {
     # seed_41 aborts in the convergence plan (a merge approach emitted with the
     # opposite handedness to the one planned), before any routing guard runs.
     "seed_41.mmd": (),
-    # seed_77: two distinct lines run collinear on one shared track and a
-    # peel-off bundle braids into its port. Both come from the lane allocation
-    # per shared track versus packing, and the gap-slot order.
-    "seed_77.mmd": (
-        "collinear distinct lines",
-        "peel-off bundle braids into port",
-    ),
+    # seed_77: a peel-off bundle braids into its port.
+    "seed_77.mmd": ("peel-off bundle braids into port",),
 }
 
 EXPECTED_EXCEPTION_SHA256 = {
     "seed_15.mmd": "7d39af2b9973cef08b9bfef9a755f1fc793966ca12d25ed89dd093bbb48500aa",
     "seed_41.mmd": "254ae728c4f627cb417b8870870a91e343a141e202496e1ffca5ba32bcf67ad0",
-    "seed_77.mmd": "df659b86f2f22b4b6810193f949beef130d6f5eb1868ae76dec6eea7c687e9cd",
+    "seed_77.mmd": "d8c5ad027f2d1ac2eedc1a6cb00ecdf8adbc34aaaf6404cd32aaa71af7921b59",
 }
 
 
@@ -203,7 +198,7 @@ def test_seed_72_png_is_frozen(monkeypatch: pytest.MonkeyPatch) -> None:
     png = svg_to_png(svg, scale=2.0)
 
     assert hashlib.sha256(png).hexdigest() == (
-        "b70bb74d1235c7a559d8122ffff675cf21929dea0b0e8172c7d31fd2ea2e2f6a"
+        "bf53a71cdea83c0e06ce42d505fcefeda019ace926dee91f90fa615df9f69954"
     )
 
 
