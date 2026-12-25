@@ -8330,7 +8330,7 @@ def check_record_run_clearance(
     record = plan.record if plan is not None else None
     if record is None:
         return []
-    tol = 0.5
+    tol = SAME_COORD_TOLERANCE
     row_limit = inter_row_edge_clearance()
     owners = _clearance_node_sections(graph)
     boxes = {
@@ -8493,7 +8493,7 @@ def check_record_corner_concentricity(
     record = plan.record if plan is not None else None
     if record is None:
         return []
-    tol = 0.5
+    tol = SAME_COORD_TOLERANCE
     by_turn: defaultdict[tuple[float, ...], list[_DrawnCorner]] = defaultdict(list)
     for index, (route, polyline, radii) in enumerate(
         zip(routes, polylines, curve_radii, strict=True)
