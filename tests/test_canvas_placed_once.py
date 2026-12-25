@@ -299,13 +299,18 @@ def _numbers(value: object, where: str = "") -> Iterator[tuple[str, float]]:
 # coordinate: member geometry, accepted cohort owners and their control
 # recipes, convergence trunks, landings and continuations, exit-turn axes and
 # lane transitions, corridor claims, realised reservations and settlement
-# translations.
-RECORD_MAPS = (
-    ROOT / "examples/topologies/merge_trunk_over_low_section.mmd",
-    ROOT / "examples/diagonal_labels.mmd",
-    ROOT / "examples/showcase/seqinspector.mmd",
-    CANVAS_DATA / "f8400149.mmd",
-    CANVAS_DATA / "bypass_split_rl_fan_beyond.mmd",
+# translations.  The settlement moves something only where the sections stand
+# closer than their corridors need.
+RECORD_MAPS: tuple[tuple[Path, dict[str, object]], ...] = (
+    (ROOT / "examples/topologies/merge_trunk_over_low_section.mmd", {}),
+    (ROOT / "examples/diagonal_labels.mmd", {}),
+    (ROOT / "examples/showcase/seqinspector.mmd", {}),
+    (CANVAS_DATA / "f8400149.mmd", {}),
+    (CANVAS_DATA / "bypass_split_rl_fan_beyond.mmd", {}),
+    (
+        ROOT / "examples/topologies/bypass_left_entry_colspan_intervener.mmd",
+        {"section_x_gap": 0.0},
+    ),
 )
 
 
@@ -317,8 +322,8 @@ def test_the_canvas_move_carries_every_settled_record() -> None:
     another frame than the one they are drawn in.
     """
     moved_fields: set[str] = set()
-    for path in RECORD_MAPS:
-        before, after, expected = _settled_numbers(path, {})
+    for path, options in RECORD_MAPS:
+        before, after, expected = _settled_numbers(path, options)
         assert after.keys() == expected.keys()
         assert [key for key in expected if abs(after[key] - expected[key]) > 1e-6] == []
         moved_fields |= {
