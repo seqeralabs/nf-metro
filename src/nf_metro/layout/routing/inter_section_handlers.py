@@ -515,6 +515,33 @@ class _InterFacts:
         """
         return self.entry_side is PortSide.LEFT and self.sx > self.tx + COORD_TOLERANCE
 
+    @cached_property
+    def left_entry_lacks_descent(self) -> bool:
+        """Target is a LEFT entry port that one descent between the source and
+        the port cannot reach: the port stands behind the source or, for a
+        source leaving rightward on another row, nearer ahead of it than the
+        turn into the descent and the turn out of it take.
+
+        The two turns are opposite-handed, so each lane that descends beside
+        this one adds its pitch to one turn or the other
+        (:func:`outer_lane_radius`).
+        """
+        if self.left_entry_from_right:
+            return True
+        if self.entry_side is not PortSide.LEFT or self.is_left_fed:
+            return False
+        fan = self.ctx.junction_fan_info.get(
+            (self.edge.source, self.edge.target, self.edge.line_id)
+        )
+        lanes = (
+            self.n
+            if fan is None
+            else len(fan_turning_slots(self.ctx, self.edge.source) | {fan[0]})
+        )
+        radius = self.ctx.curve_radius
+        room = radius + outer_lane_radius(lanes, radius, self.ctx.offset_step)
+        return self.cross_row and not self.same_x and self.dx < room - COORD_TOLERANCE
+
     @property
     def is_perp_exit_farside_entry_wrap(self) -> bool:
         """A trailing perp (BOTTOM/TOP) exit feeding a LEFT/RIGHT entry on the
@@ -580,10 +607,13 @@ class _InterFacts:
         entry must be reached from ITS outward side, so a multi-line bundle would
         hook back through opposite-handed corners it cannot nest.  Such a target
         cedes to the cross-row wrap rule, which drops down the port's outward side
-        and turns in once; everything else drops straight.
+        and turns in once.  A LEFT entry the drop has no room to turn into cedes
+        to the LEFT-entry wrap; everything else drops straight.
         """
-        return self.is_near_vertical_same_col_junction and not (
-            self.entry_side is PortSide.RIGHT and self.n >= 2
+        return (
+            self.is_near_vertical_same_col_junction
+            and not (self.entry_side is PortSide.RIGHT and self.n >= 2)
+            and not self.is_left_entry_family_feed
         )
 
     @property
@@ -620,11 +650,11 @@ class _InterFacts:
 
     @property
     def is_left_entry_family_feed(self) -> bool:
-        """A cross-row feed into a LEFT entry to its west that the LEFT-entry
-        family can draw."""
+        """A cross-row feed into a LEFT entry no single descent reaches
+        (:attr:`left_entry_lacks_descent`) that the LEFT-entry family can
+        draw."""
         return (
-            self.entry_side is PortSide.LEFT
-            and self.dx < 0
+            self.left_entry_lacks_descent
             and self.cross_row
             and not self.is_left_fed_junction
         )
@@ -789,7 +819,7 @@ def _bypass_route_kind(f: _InterFacts) -> _BypassRoute:
         and f.tgt_row == f.src_row + 1
     ):
         exclude = f.endpoint_section_ids
-        if f.cellmate_blocks_source_row and not f.left_entry_from_right:
+        if f.cellmate_blocks_source_row and not f.left_entry_lacks_descent:
             # The gap-centred L-shape channel lands past the blocking cell-mate,
             # so test the plain L-shape against its actual vertical channel (both
             # legs) rather than the raw endpoint-to-endpoint span -- a same-column
@@ -801,11 +831,11 @@ def _bypass_route_kind(f: _InterFacts) -> _BypassRoute:
             ) and not f.h_segment_crosses_other_section(mid_x, f.tx, f.ty, exclude):
                 return _BypassRoute.L_SHAPE
             return _BypassRoute.CELLMATE_GAP_DROP
-        if not f.left_entry_from_right and not f.h_segment_crosses_other_section(
+        if not f.left_entry_lacks_descent and not f.h_segment_crosses_other_section(
             f.sx, f.tx, f.ty, exclude
         ):
             return _BypassRoute.L_SHAPE
-        if f.left_entry_from_right and not f.is_left_fed_junction:
+        if f.left_entry_lacks_descent and not f.is_left_fed_junction:
             # Entry-Y blocked: return through the clear inter-row gap as a
             # concentric serpentine wrap.  The below-row U dive cannot fan a
             # bundle leaving a shared exit port (collinear lead-out) and

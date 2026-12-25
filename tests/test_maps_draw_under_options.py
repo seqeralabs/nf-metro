@@ -120,6 +120,32 @@ def test_a_drop_beside_a_wall_leaves_room_for_the_corner_into_it(
     assert drop[1][0] - wall >= max(16.0, 10.0 * stroke_scale)
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"center_ports": False},
+        {"line_order": "span", "center_ports": False},
+        {"x_spacing": 40.0},
+        {"x_spacing": 45.0},
+        {"x_spacing": 50.0},
+        {"x_spacing": 55.0},
+    ],
+)
+def test_a_left_entry_near_below_its_feed_is_reached_by_the_wrap(
+    options: dict[str, object],
+) -> None:
+    """``te``'s left port stands within two corners of the junction above it
+    while the map is laid out, so the branch into it runs back through the row
+    gap and comes in from the port's left."""
+    _graph, drawn = _drawn("examples/riboseq_metro.mmd", **options)
+    points = drawn[("__junction_alignment__exit_right", "te__entry_left", "rnaseq")]
+    _out, down, back, drop, land = zip(points, points[1:])
+    assert down[0][0] > points[0][0]
+    assert back[0][1] == back[1][1] and back[1][0] < back[0][0]
+    assert drop[0][0] < points[-1][0]
+    assert land[1][0] > land[0][0]
+
+
 def test_a_wrap_out_of_a_packed_cell_passes_below_its_row() -> None:
     """The wrap runs right of its source, below the row, and up left of its
     target."""

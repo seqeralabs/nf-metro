@@ -1052,12 +1052,14 @@ _RISE_RIGHT_TO_LEFT = "y#S x>S^ y=B x<T y#T"
 _OVER_RIGHT_TO_RIGHT = "y#S x>S y<T x>T y#T"
 
 
-def _wrap(start: str, lead: str, reach: str, land: str) -> _Pattern:
+def _wrap(start: str, lead: str, reach: str, land: str, back: str = "") -> _Pattern:
     """A route rounding its source and its target into another row (column):
-    out along *start*, down *lead*, across, down *reach* and in on *land*."""
+    out along *start*, down *lead*, across, down *reach* and in on *land*.
+    *back* is the travel mark of the run across where the wrap always turns
+    back on its lead, however its two ports lie."""
 
     def pattern(r: _Runs) -> str:
-        return f"{start} {lead} {r.crossing(lead, reach)} {reach} {land}"
+        return f"{start} {lead} {r.crossing(lead, reach)}{back} {reach} {land}"
 
     return pattern
 
@@ -1220,8 +1222,8 @@ def _outermost_drop(r: _Runs) -> str:
     return f"y#S x<{'S' if s.cols[0] < t.cols[0] else 'T'} y#T"
 
 
-_WRAP_RIGHT_TO_LEFT = _wrap("y#S", "x>S", "x<T", "y#T")
-_WRAP_LEFT_TO_RIGHT = _wrap("y#S", "x<S", "x>T", "y#T")
+_WRAP_RIGHT_TO_LEFT = _wrap("y#S", "x>S", "x<T", "y#T", back="^")
+_WRAP_LEFT_TO_RIGHT = _wrap("y#S", "x<S", "x>T", "y#T", back="v")
 
 _P = Callable[[_Runs], str] | str
 _FamilyKey = tuple[
