@@ -1761,7 +1761,8 @@ def reenforce_column_gaps(graph: MetroGraph) -> None:
     the settled global coordinates: translate each column's sections rightward
     by any remaining gap deficit, keeping the routing gap every adjacent column
     needs.  A no-op where the shift left the gaps intact, so sections that never
-    grew are untouched.
+    grew are untouched.  The members of one cell keep the static floor between
+    them, each shifted clear of the one before it.
 
     Unlike the Stage 1.3 pass this operates in global coordinates (past Stage
     2.1, ``bbox_x`` and station/port ``x`` are absolute and ``offset_x`` is
@@ -1769,6 +1770,15 @@ def reenforce_column_gaps(graph: MetroGraph) -> None:
     """
     if not graph.sections:
         return
+
+    for member_ids in graph.cell_packs.values():
+        order = packed_section_visual_order(graph.sections, member_ids)
+        for upstream, downstream in zip(order, order[1:]):
+            before, after = graph.sections[upstream], graph.sections[downstream]
+            deficit = before.bbox_x + before.bbox_w + min_inter_section_gap()
+            deficit -= after.bbox_x
+            if deficit > 0:
+                shift_section(graph, after, dx=deficit)
 
     col_assign = {sid: s.grid_col for sid, s in graph.sections.items()}
     min_col = min(col_assign.values())

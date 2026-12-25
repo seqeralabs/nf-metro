@@ -99,13 +99,13 @@ LabelReach = dict[str, tuple[float, float]]
 _DIAGONAL_POINTS = 4
 
 
-def place_window_stations(graph: MetroGraph, decided: LanePlan | None) -> None:
+def place_window_stations(graph: MetroGraph, decided: LanePlan | None) -> bool:
     """Decide each horizontal-flow station's x, its diagonals' windows, its
     co-row groups and its label's offset, and size each box to its labels (see
     the module docstring).
 
     *decided* is the lane record this stage seals; the plan reads its lane
-    offsets and moves nothing the record reads.
+    offsets and moves nothing the record reads.  Returns whether a box grew.
     """
     labelled = _labelled_stations(graph)
     with reading_decided_lane_plan(graph, decided):
@@ -119,10 +119,12 @@ def place_window_stations(graph: MetroGraph, decided: LanePlan | None) -> None:
         spans = _record_label_offsets(graph, labelled)
     graph._diagonal_windows = windows
     graph._co_row_groups = co_row
+    widths = {sid: section.bbox_w for sid, section in graph.sections.items()}
     _grow_boxes_to_label_spans(graph, spans)
     if decided is not None:
         with reading_decided_lane_plan(graph, decided):
             _record_label_extents(graph)
+    return any(s.bbox_w > widths[sid] for sid, s in graph.sections.items())
 
 
 def _centre_stations(

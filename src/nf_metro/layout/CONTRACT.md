@@ -1482,7 +1482,7 @@ in pipeline order.
   port's doing.
 - **Helper**: `_reserve_perp_port_edge_inset` (`phases/bbox.py`),
   followed by `reenforce_column_gaps` (`section_placement.py`) when any
-  box grew.
+  box grew, here or to its labels at Stage 6.12.
 - **Precondition**: Perpendicular port X settled (Stages 3.2 to 3.4 are
   the last to move one relative to its own box) and the lane plan decided
   (the inset reaches each port's outermost lane in the record).

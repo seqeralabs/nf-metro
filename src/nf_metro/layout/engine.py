@@ -2050,7 +2050,7 @@ def _place_pass_c_content(
     # The window plan seats each station's x against the decided record's lane
     # offsets, so it runs between the decision and the seal.
     decided = decide_lane_plan(graph)
-    place_window_stations(graph, decided)
+    labels_grew_a_box = place_window_stations(graph, decided)
     if validate and decided is not None and build_lane_plan(graph) != decided:
         raise PhaseInvariantError(
             "Stage 6.12: the window plan moved a station across an order or "
@@ -2073,9 +2073,9 @@ def _place_pass_c_content(
     # Stage 6.12a: Hold each horizontal-flow section's left and right edges
     # clear of its perpendicular (TOP/BOTTOM) ports' outermost lanes, the
     # rotation of the inset the Y-axis sizing keeps for a vertical flow's
-    # LEFT/RIGHT ports.  A grow can widen a section into its column neighbour,
-    # so re-enforce the inter-column gaps.
-    if _reserve_perp_port_edge_inset(graph):
+    # LEFT/RIGHT ports.  A grow, here or to the Stage 6.12 labels, can widen a
+    # section into its neighbour, so re-enforce the gaps along the row.
+    if _reserve_perp_port_edge_inset(graph) or labels_grew_a_box:
         reenforce_column_gaps(graph)
     _snap(graph, "6.12a")
 
