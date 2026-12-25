@@ -8,12 +8,12 @@
 graph LR
     subgraph s [Source]
         %%metro direction: TB
-        %%metro exit: top | a,b
+        %%metro exit: bottom | a,b
         s1 -->|a,b| s2
     end
     subgraph t [Target]
         %%metro direction: RL
-        %%metro entry: left | a,b
+        %%metro entry: right | a,b
         t1 -->|a,b| t2
     end
     subgraph m [Bystander]

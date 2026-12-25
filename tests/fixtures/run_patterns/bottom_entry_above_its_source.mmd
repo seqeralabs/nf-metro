@@ -14,7 +14,6 @@ graph LR
     subgraph mid_sec [Middle]
         %%metro direction: LR
         %%metro entry: left | a
-        %%metro exit: right | a
         m1[Middle]
         m2[Middle Out]
         m1 -->|a| m2
@@ -22,7 +21,6 @@ graph LR
     subgraph tgt_sec [Target]
         %%metro direction: BT
         %%metro entry: bottom | a
-        %%metro exit: right | a
         t1[Process]
         t2[Result]
         t1 -->|a| t2
