@@ -36,6 +36,7 @@ def _seating(starts: dict[str, tuple[int, int]]) -> SimpleNamespace:
     sections' first grid column and row, and a corner gap of B."""
     seating = SimpleNamespace(inputs=SimpleNamespace(starts=starts))
     seating.parted = lambda strip: _Seating.parted(seating, strip)  # type: ignore[arg-type]
+    seating.walled = lambda members: _Seating.walled(seating, members)  # type: ignore[arg-type]
     seating.corner_gap = lambda a, b: BUNDLE_TO_BUNDLE_CLEARANCE
     return seating
 
