@@ -75,7 +75,6 @@ from nf_metro.layout.pass_metrics import (
 )
 from nf_metro.layout.phase_state import GuardSpec
 from nf_metro.layout.phases._common import marker_cross_exempt
-from nf_metro.layout.route_plan import FanRouteEmitter
 from nf_metro.layout.route_topology import (
     convergence_entry_port_id,
     convergence_junction_ids,
@@ -110,6 +109,7 @@ from nf_metro.layout.routing.common import (
     iter_port_peeloff_bundles,
     iter_same_destination_approach_bundles,
     iter_vertical_segments,
+    junction_source_ports,
     leg_key,
     merge_fanout_pivot_reference,
     opening_horizontal_vertical,
@@ -6499,6 +6499,19 @@ def check_fan_opening_geometry(
     return violations
 
 
+def _leaves_through_bottom_exit(graph: MetroGraph, source_id: str) -> bool:
+    """Whether a route from *source_id* leaves through a BOTTOM exit port,
+    directly or through the fan-out junction that port feeds."""
+    port = graph.ports.get(source_id)
+    if port is not None:
+        feeders = [port]
+    elif source_id in graph.junction_ids:
+        feeders = list(junction_source_ports(graph, source_id))
+    else:
+        return False
+    return any(not p.is_entry and p.side is PortSide.BOTTOM for p in feeders)
+
+
 def check_right_entry_corridor_descent_no_jog(
     graph: MetroGraph, routes: list[RoutedPath]
 ) -> list[RightEntryCorridorJog]:
@@ -6511,6 +6524,11 @@ def check_right_entry_corridor_descent_no_jog(
     the route must reach the corridor X at the top of the descent, not partway
     down.  A first arrival on the corridor X below the source lead-in Y is a
     redundant lateral jog the straight drop-in would have avoided.
+
+    The straight drop exists only for a line leaving its section sideways.  A
+    line whose exit port (through its fan-out junction, if it leaves from one)
+    is on the BOTTOM side starts in that exit's own column and has to step
+    across to the corridor, so it is not checked.
     """
     from nf_metro.layout.routing.inter_section_handlers import (
         _right_entry_corridor_drop_in_is_clear,
@@ -6519,11 +6537,7 @@ def check_right_entry_corridor_descent_no_jog(
     tol = COORD_TOLERANCE
     violations: list[RightEntryCorridorJog] = []
     for r in routes:
-        if r.fan_route_emitter == FanRouteEmitter.BOTTOM_EXIT_RIGHT_LANDINGS.value:
-            # This planned family deliberately continues its vertical source
-            # lanes before traversing to the shared RIGHT-entry corridor.  The
-            # stronger always-on planned-opening contract checks that seam and
-            # the complete first-turn runway.
+        if _leaves_through_bottom_exit(graph, r.edge.source):
             continue
         tgt_port = graph.ports.get(r.edge.target)
         if (
