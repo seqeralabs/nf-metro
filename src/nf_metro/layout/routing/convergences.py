@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TypeAlias
 
@@ -137,37 +137,10 @@ class ConvergenceRouteMembership:
 
 
 @dataclass(frozen=True, slots=True)
-class PlannedConvergenceVerticalChannel:
-    """One exact vertical run claimed by an earlier planned convergence."""
-
-    system_id: RouteSystemId
-    owner_edge: ResolvedEdge
-    owner_source: str
-    line_id: str
-    canonical_edge_rank: int
-    segment_rank: int
-    x: float
-    y_lo: float
-    y_hi: float
-
-
-@dataclass(frozen=True, slots=True)
 class ConvergencePlanExecutionQuery:
     plans: tuple[ConvergencePlan, ...]
     _by_edge: Mapping[ResolvedEdge, ConvergenceRouteMembership]
-    _edge_order: tuple[ResolvedEdge, ...]
-    _vertical_channels: tuple[PlannedConvergenceVerticalChannel, ...]
     clearance_requirement_system_ids: frozenset[RouteSystemId] = frozenset()
-    _edge_rank: Mapping[ResolvedEdge, int] = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "_edge_rank",
-            MappingProxyType(
-                {edge: rank for rank, edge in enumerate(self._edge_order)}
-            ),
-        )
 
     def membership_for_edge(
         self, edge: Edge | ResolvedEdge
@@ -179,20 +152,6 @@ class ConvergencePlanExecutionQuery:
         membership = self.membership_for_edge(edge)
         return membership.covering_edge if membership is not None else None
 
-    def prior_channel_claims_for_edge(
-        self, edge: Edge | ResolvedEdge
-    ) -> tuple[PlannedConvergenceVerticalChannel, ...]:
-        """Exact planned channels whose owners precede *edge* canonically."""
-        resolved = resolved_edge_of(edge)
-        edge_rank = self._edge_rank.get(resolved)
-        if edge_rank is None:
-            return ()
-        return tuple(
-            claim
-            for claim in self._vertical_channels
-            if claim.canonical_edge_rank < edge_rank
-        )
-
     def restrict_to_systems(
         self, system_ids: frozenset[RouteSystemId]
     ) -> ConvergencePlanExecutionQuery:
@@ -203,14 +162,9 @@ class ConvergencePlanExecutionQuery:
             for edge, membership in self._by_edge.items()
             if membership.plan.system_id in system_ids
         }
-        vertical_channels = tuple(
-            claim for claim in self._vertical_channels if claim.system_id in system_ids
-        )
         return ConvergencePlanExecutionQuery(
             plans,
             MappingProxyType(by_edge),
-            self._edge_order,
-            vertical_channels,
             self.clearance_requirement_system_ids & system_ids,
         )
 
@@ -226,7 +180,7 @@ class ConvergencePlanExecution:
 
 
 def empty_convergence_plan_execution() -> ConvergencePlanExecution:
-    query = ConvergencePlanExecutionQuery((), MappingProxyType({}), (), ())
+    query = ConvergencePlanExecutionQuery((), MappingProxyType({}))
     return ConvergencePlanExecution((), (), (), (), query)
 
 
@@ -2456,71 +2410,8 @@ def _resources(
     return tuple(references), tuple(demands)
 
 
-def _fixed_x_channel_claims(
-    plans: tuple[ConvergencePlan, ...],
-    edge_order: tuple[ResolvedEdge, ...],
-) -> tuple[PlannedConvergenceVerticalChannel, ...]:
-    edge_ranks = {edge: rank for rank, edge in enumerate(edge_order)}
-    claims: list[PlannedConvergenceVerticalChannel] = []
-    for plan in plans:
-        if not plan.owns_geometry:
-            continue
-        assert plan.trunk_axis is not None
-        primary = next(
-            item
-            for item in plan.endpoint_ownership
-            if item.member_id == plan.primary_trunk_member_id
-        )
-        segments = [
-            (primary.edge, segment) for segment in _trunk_segments(plan.trunk_axis)
-        ]
-        segments.extend(
-            (landing.edge, landing.opening_turn_segment)
-            for landing in plan.landings
-            if landing.opening_turn_segment is not None
-        )
-        segments.extend(
-            (continuation.edge, (continuation.start_point, continuation.end_point))
-            for continuation in plan.outgoing_continuations
-        )
-        for segment_rank, (owner_edge, segment) in enumerate(segments):
-            start, end = segment
-            if (
-                owner_edge not in edge_ranks
-                or abs(start[0] - end[0]) > COORD_TOLERANCE
-                or abs(start[1] - end[1]) <= COORD_TOLERANCE
-            ):
-                continue
-            claims.append(
-                PlannedConvergenceVerticalChannel(
-                    plan.system_id,
-                    owner_edge,
-                    owner_edge.source,
-                    owner_edge.line_id,
-                    edge_ranks[owner_edge],
-                    segment_rank,
-                    start[0],
-                    min(start[1], end[1]),
-                    max(start[1], end[1]),
-                )
-            )
-    return tuple(
-        sorted(
-            claims,
-            key=lambda claim: (
-                claim.canonical_edge_rank,
-                claim.segment_rank,
-                claim.owner_edge.source,
-                claim.owner_edge.target,
-                claim.owner_edge.line_id,
-            ),
-        )
-    )
-
-
 def _query(
     plans: tuple[ConvergencePlan, ...],
-    edge_order: tuple[ResolvedEdge, ...],
     clearance_requirements: tuple[BoundaryClearanceRequirement, ...] = (),
 ) -> ConvergencePlanExecutionQuery:
     by_edge: dict[ResolvedEdge, ConvergenceRouteMembership] = {}
@@ -2550,8 +2441,6 @@ def _query(
     return ConvergencePlanExecutionQuery(
         plans,
         MappingProxyType(by_edge),
-        edge_order,
-        _fixed_x_channel_claims(plans, edge_order),
         frozenset(RouteSystemId(item.owner_id) for item in clearance_requirements),
     )
 
@@ -2669,7 +2558,7 @@ def build_convergence_plan_execution(
         references,
         demands,
         tuple(diagnostics),
-        _query(frozen_plans, scaffold.edge_order, tuple(clearance_requirements)),
+        _query(frozen_plans, tuple(clearance_requirements)),
         tuple(clearance_requirements),
     )
 
@@ -2732,7 +2621,7 @@ def _settle_convergence_execution(
         references,
         demands,
         execution.diagnostics,
-        _query(plans, execution.query._edge_order, clearance_requirements),
+        _query(plans, clearance_requirements),
         clearance_requirements,
     )
 
@@ -2797,7 +2686,7 @@ def restrict_convergence_execution(
         references,
         demands,
         execution.diagnostics,
-        _query(plans, execution.query._edge_order, clearance_requirements),
+        _query(plans, clearance_requirements),
         clearance_requirements,
     )
 
