@@ -1582,6 +1582,15 @@ def header_of(boxes: Mapping[str, Box], section_id: str) -> HeaderBox | None:
     return header
 
 
+def box_across(box: Box, near: int, far: int, low: float, high: float) -> Box:
+    """*box* with its edges *near* and *far* at *low* and *high*: a header
+    keeps the side of its section it stands on."""
+    edges = list(box)
+    edges[near], edges[far] = low, high
+    moved = (edges[0], edges[1], edges[2], edges[3])
+    return box.at(moved) if isinstance(box, HeaderBox) else moved
+
+
 def boxes_of(graph: MetroGraph) -> Mapping[str, Box]:
     """Each section's placed footprint, the one box extent the record reads:
     its box, topped by its header where that stands above it, and under

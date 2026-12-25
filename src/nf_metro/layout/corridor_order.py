@@ -40,10 +40,10 @@ from nf_metro.layout.corridor_membership import (
     CorridorMembership,
     EdgeInput,
     Grid,
-    HeaderBox,
     Position,
     RunLegs,
     _numeric,
+    box_across,
     boxes_of,
     edge_inputs,
     edge_runs,
@@ -2237,11 +2237,11 @@ def gap_need(
     def side(keep_after: bool, off: float) -> SeatInputs:
         placed: dict[str, Box] = {}
         for key, box in boxes.items():
-            edges = list(box)
-            if after(key) != keep_after:
-                edges[near] = edges[far] = off
-            moved = (edges[0], edges[1], edges[2], edges[3])
-            placed[key] = box.at(moved) if isinstance(box, HeaderBox) else moved
+            placed[key] = (
+                box
+                if after(key) == keep_after
+                else box_across(box, near, far, off, off)
+            )
         return SeatInputs(
             placed,
             {
@@ -2283,8 +2283,12 @@ def place_group(
     its seat and as high with every block at or below it, and each block
     takes the middle of its two places: a block neither lay moved stands at
     its seat, and two blocks whose seats are closer than their spacing each
-    give half of what is missing.  Each block is then held between its
-    places in the lowest and the highest layout the guarantees allow."""
+    give half of what is missing.  The two lays read seats and spacings
+    only, not the margins, so that middle can stand outside its walls.  The
+    last step is what enforces the margins: each block is held between
+    its places in the lowest and the highest layout the guarantees allow,
+    and where the widened gap leaves one legal layout, that layout is the
+    group's placement."""
     axis = group_axis(group)
     limits = group_limits(group, boxes, lanes, pitch, clearance)
     held = limits.band(*limits.inner())
