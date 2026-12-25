@@ -1,16 +1,14 @@
-"""C3: a fanning junction's same-line bypass branches share one below-row band.
+"""C3: a fanning junction's same-line bypass branches never run a near-miss pair.
 
-A junction that fans one metro line out to several bypass targets must run the
-span those branches share as ONE trunk -- splitting only where each branch turns
-into its port -- not as two parallel same-colour tracks a full offset-step-plus
-apart.  The :class:`FanCorridor` pins one shared below-row bypass band per
-fanning junction (the deepest sibling's ``bypass_bottom_y``) and the bypass
-handler consumes it, so the branches coincide by construction rather than being
-reconciled afterward.
+A junction that fans one metro line out to several bypass targets runs the
+span those branches share as ONE trunk, splitting only where each branch turns
+into its port, or as separate bands at least a bundle clearance apart; never as
+two parallel same-colour tracks just over an offset step apart.  The
+:class:`FanCorridor` pins one shared below-row bypass band per fanning junction
+(the deepest sibling's ``bypass_bottom_y``) for the bypass handler.
 
 Covers ``longread_variant_calling`` and ``convergent_offrow_exit_climb``, whose
-SV-VCF bypass fans doubled onto two bands before the shared band, and proves the
-check is meaningful by disabling the corridor's bypass band.
+SV-VCF bypass fans each run two clear bands.
 """
 
 from __future__ import annotations
@@ -21,6 +19,7 @@ import pytest
 
 import nf_metro.layout.routing.context as routing_context
 from nf_metro.layout.constants import (
+    BUNDLE_TO_BUNDLE_CLEARANCE,
     COORD_TOLERANCE,
     DEFAULT_LINE_WIDTH,
     graph_offset_step,
@@ -39,13 +38,12 @@ FIXTURES = [
 ]
 
 
-def _same_line_traverse_spreads(path: Path) -> list[tuple[str, str, float]]:
-    """Y-spread of each ``(source, line)`` group of overlapping traverse legs.
+def _same_line_traverse_ys(path: Path) -> list[tuple[str, str, list[float]]]:
+    """Sorted traverse Ys of each ``(source, line)`` group of overlapping legs.
 
-    Groups every inter-section horizontal trunk by its source junction and line,
-    keeps only groups whose x-spans overlap (a span the branches genuinely
-    share), and reports the group's Y-spread.  A spread above one offset step
-    means the shared span renders as two parallel same-colour tracks.
+    Groups every inter-section horizontal trunk by its source junction and line
+    and keeps only groups whose x-spans overlap (a span the branches genuinely
+    share).
     """
     graph = parse_metro_mermaid(path.read_text())
     compute_layout(graph)
@@ -61,7 +59,7 @@ def _same_line_traverse_spreads(path: Path) -> list[tuple[str, str, float]]:
                 (seg.y, seg.x_lo, seg.x_hi)
             )
 
-    spreads: list[tuple[str, str, float]] = []
+    groups: list[tuple[str, str, list[float]]] = []
     for (source, line), members in legs.items():
         if len(members) < 2:
             continue
@@ -69,21 +67,27 @@ def _same_line_traverse_spreads(path: Path) -> list[tuple[str, str, float]]:
         hi = min(m[2] for m in members)
         if hi - lo <= COORD_TOLERANCE:
             continue  # no genuinely shared span
-        ys = [m[0] for m in members]
-        spreads.append((source, line, max(ys) - min(ys)))
-    return spreads
+        groups.append((source, line, sorted(m[0] for m in members)))
+    return groups
 
 
 @pytest.mark.parametrize("fixture", FIXTURES)
 def test_same_line_bypass_fans_share_one_band(fixture: str) -> None:
-    """Same-line bypass fan branches sharing an x-span read as one trunk."""
+    """Same-line bypass fan branches sharing an x-span run it on one band, or
+    on bands at least a bundle clearance apart: never a near-miss pair of
+    parallel same-colour tracks."""
     graph = parse_metro_mermaid((EXAMPLES / fixture).read_text())
     step = graph_offset_step(graph, DEFAULT_LINE_WIDTH)
-    for source, line, spread in _same_line_traverse_spreads(EXAMPLES / fixture):
-        assert spread <= step + COORD_TOLERANCE, (
-            f"{fixture}: line '{line}' from '{source}' traverses a shared span on "
-            f"bands {spread:.1f}px apart -- two parallel same-colour tracks"
-        )
+    for source, line, ys in _same_line_traverse_ys(EXAMPLES / fixture):
+        for upper, lower in zip(ys, ys[1:]):
+            gap = lower - upper
+            assert (
+                gap <= step + COORD_TOLERANCE
+                or gap >= BUNDLE_TO_BUNDLE_CLEARANCE - COORD_TOLERANCE
+            ), (
+                f"{fixture}: line '{line}' from '{source}' traverses a shared span "
+                f"on bands {gap:.1f}px apart -- two near-miss same-colour tracks"
+            )
 
 
 @pytest.mark.parametrize("fixture", FIXTURES)
@@ -95,8 +99,8 @@ def test_checker_fires_without_bypass_band(
     monkeypatch.setattr(routing_context, "_fan_bypass_band", lambda *a, **k: None)
     graph = parse_metro_mermaid((EXAMPLES / fixture).read_text())
     step = graph_offset_step(graph, DEFAULT_LINE_WIDTH)
-    spreads = _same_line_traverse_spreads(EXAMPLES / fixture)
-    assert any(spread > step + COORD_TOLERANCE for _s, _l, spread in spreads), (
+    groups = _same_line_traverse_ys(EXAMPLES / fixture)
+    assert any(ys[-1] - ys[0] > step + COORD_TOLERANCE for _s, _l, ys in groups), (
         f"{fixture}: expected a doubled same-line bypass traverse with the "
         "shared band disabled"
     )

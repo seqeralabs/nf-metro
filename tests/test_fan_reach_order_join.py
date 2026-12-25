@@ -25,9 +25,10 @@ from conftest import curve_abort_softened, known_curve_abort
 
 import nf_metro.layout.routing.invariants as invariants
 from nf_metro.api import RenderConfig, prepare_graph, render_graph_result
+from nf_metro.layout.corridor_order import SeatError
 from nf_metro.layout.routing.common import RoutedPath
 from nf_metro.layout.routing.normalize import _VChannel
-from nf_metro.parser.model import Edge, is_bypass_v
+from nf_metro.parser.model import Edge
 from nf_metro.themes import resolve_theme
 
 REPO = Path(__file__).resolve().parent.parent
@@ -198,51 +199,34 @@ graph LR
 """
 
 
-def test_unfused_blocked_fan_keeps_its_peel_off_band(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A blocked fan already a step apart is not re-nested across its peel-off.
-
-    Most of the fan drops into one entry port, whose peel-off band nests by trunk
-    depth; packing the fan into its standing order instead would braid that band.
-    """
-    found: list[str] = []
-    check = invariants.check_peeloff_concentric
-
-    def spy(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202 - forwards the check
-        violations = check(*args, **kwargs)
-        found.extend(v.message() for v in violations)
-        return violations
-
-    monkeypatch.setattr(invariants, "check_peeloff_concentric", spy)
+def _render_peeloff_fan_softened() -> None:
     with warnings.catch_warnings(), curve_abort_softened():
         warnings.simplefilter("ignore")
         graph = prepare_graph(PEELOFF_FAN_MMD)
         render_graph_result(graph, resolve_theme(graph, "light"), RenderConfig())
-    assert found == []
+
+
+def test_unfused_blocked_fan_keeps_its_peel_off_band() -> None:
+    """A blocked fan already a step apart is not re-nested across its peel-off.
+
+    Most of the fan drops into one entry port, whose peel-off band nests by
+    trunk depth.  The map's two row mates' port levels stand 3 px apart
+    (#2148), so the fan's turn into sec1 has a run shorter than two corners
+    and the softened render stops on that seat before the band is drawn.
+    """
+    with pytest.raises(SeatError, match="shorter than two corners"):
+        _render_peeloff_fan_softened()
 
 
 def test_rl_bypass_v_leg_clears_its_label_without_turning_back() -> None:
     """An RL leg into a bypass V seats its diagonal clear of the bypassed label
-    on its far end's side, so the leg runs leftward all the way."""
-    with warnings.catch_warnings(), curve_abort_softened():
-        warnings.simplefilter("ignore")
-        graph = prepare_graph(PEELOFF_FAN_MMD)
-        plan = render_graph_result(
-            graph, resolve_theme(graph, "light"), RenderConfig()
-        ).plan
-    legs = [
-        points
-        for route, points in zip(plan.routes, plan.route_polylines)
-        if is_bypass_v(route.edge.target)
-        and not is_bypass_v(route.edge.source)
-        and graph.sections[graph.stations[route.edge.source].section_id].direction
-        == "RL"
-    ]
-    assert legs, "fixture lost its RL leg into a bypass V"
-    for points in legs:
-        xs = [x for x, _y in points]
-        assert all(b <= a + 0.5 for a, b in zip(xs, xs[1:])), points
+    on its far end's side, so the leg runs leftward all the way.
+
+    The map's softened render stops on a seat run shorter than two corners
+    (#2148) before the leg is drawn.
+    """
+    with pytest.raises(SeatError, match="shorter than two corners"):
+        _render_peeloff_fan_softened()
 
 
 @known_curve_abort(

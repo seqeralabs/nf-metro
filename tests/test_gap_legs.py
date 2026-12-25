@@ -13,6 +13,11 @@ from test_entry_frame_through_junction import STRANDED_BRANCH_MMD, _polylines
 import nf_metro.layout.routing.exit_turns as exit_turns_module
 from nf_metro.api import render_string
 from nf_metro.layout import engine as engine_module
+from nf_metro.layout.constants import (
+    BUNDLE_TO_BUNDLE_CLEARANCE,
+    CURVE_RADIUS,
+    OFFSET_STEP,
+)
 from nf_metro.layout.lane_plan import GapLeg, gap_counter_runners
 from nf_metro.parser.mermaid import parse_metro_mermaid
 from nf_metro.parser.model import MetroGraph
@@ -179,31 +184,32 @@ def _vertical_x(points: list[tuple[float, float]], lo: float, hi: float) -> floa
 
 
 def test_a_leg_from_a_junction_inside_the_gap_turns_away_from_it() -> None:
-    # __junction_sec1__exit_right stands at x=410 in the 400..450 gap's left
-    # half: its descent takes the right side, past the bundle climbing into
-    # sec2, so its turn has the runway.
+    # __junction_sec1__exit_right stands in the 400..452 gap's left half: its
+    # descent turns down a full corner radius past the junction and stands a
+    # bundle clearance short of the bundle climbing into sec2.
+    graph = _laid_out(STRANDED_BRANCH_MMD)
     polylines = _polylines(STRANDED_BRANCH_MMD)
+    junction_x = graph.stations["__junction_sec1__exit_right"].x
     descent = _vertical_x(
-        polylines["__junction_sec1__exit_right", "sec3__entry_left", "l1"], 400, 450
+        polylines["__junction_sec1__exit_right", "sec3__entry_left", "l1"], 400, 452
     )
     climb = [
         _vertical_x(
-            polylines["__junction_sec0__exit_right", "sec2__entry_left", line], 400, 450
+            polylines["__junction_sec0__exit_right", "sec2__entry_left", line], 400, 452
         )
         for line in ("l0", "l2")
     ]
-    assert descent >= max(climb) + 12.0
+    assert descent - junction_x >= CURVE_RADIUS
+    assert descent <= min(climb) - BUNDLE_TO_BUNDLE_CLEARANCE
 
 
 def test_a_lines_counter_running_leg_rides_its_loop_lane() -> None:
     # l2 loops into sec3's RIGHT entry and leaves sec3 up the same sec3..sec4
-    # gap into sec4: the riser rides the loop's lane and l1/l3's over-top nest
-    # steps a counter-running clearance past it.  The map's l2 loop crosses
-    # sec3 (main's drawing), which aborts a default render, so it renders
-    # permissively here.
-    text = "%%metro permissive: true\n" + MULTI_SOURCE
-    polylines = _polylines(text)
-    sections = _laid_out(text).sections
+    # gap into sec4.  l1 and l3 run the loop along the bottom with l2, nested
+    # concentric inside it at the graph pitch, and the riser stands on the
+    # gap's centre.
+    polylines = _polylines(MULTI_SOURCE)
+    sections = _laid_out(MULTI_SOURCE).sections
     gap = (
         sections["sec3"].bbox_x + sections["sec3"].bbox_w,
         sections["sec4"].bbox_x,
@@ -217,9 +223,8 @@ def test_a_lines_counter_running_leg_rides_its_loop_lane() -> None:
     nest = sorted(
         column("sec2__exit_right", "sec3__entry_right", line) for line in ("l1", "l3")
     )
-    assert riser == loop
-    assert nest[0] - loop == 12.0
-    assert nest[1] - nest[0] == 4.0
+    assert [nest[1] - nest[0], loop - nest[1]] == [OFFSET_STEP, OFFSET_STEP]
+    assert riser == sum(gap) / 2
 
 
 def test_a_junction_branching_off_level_twice_keeps_its_bundles_order() -> None:
