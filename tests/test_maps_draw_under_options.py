@@ -13,9 +13,10 @@ import pytest
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.pass_metrics import graph_radius_context
+from nf_metro.layout.route_reservations import _record_regions
 from nf_metro.layout.routing.common import section_header_top
 from nf_metro.parser.model import MetroGraph
-from nf_metro.render.svg import build_render_plan
+from nf_metro.render.svg import ROUTING_ABORTS, build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
 _Points = list[tuple[float, float]]
@@ -197,3 +198,18 @@ def test_a_gap_widened_for_its_runs_holds_the_title_that_wraps_into_it(
     in_gap = [y for y in above if y > boxes_above]
     assert in_gap
     assert max(in_gap) <= title_top
+
+
+def test_a_route_off_its_records_runs_is_a_routing_abort() -> None:
+    """A route that does not draw its record's runs aborts the render as every
+    other routing defect does."""
+    graph, _points = _drawn(
+        "examples/topologies/bottom_exit_stacked_right_entry_fan.mmd"
+    )
+    route = next(
+        r
+        for r in build_render_plan(graph, resolve_theme(graph)).routes
+        if r.edge.target == "upper_target__entry_right"
+    )
+    with pytest.raises(ROUTING_ABORTS, match="for record runs"):
+        _record_regions(graph, route, [])

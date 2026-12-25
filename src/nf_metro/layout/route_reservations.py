@@ -1520,6 +1520,8 @@ def _record_regions(
     strip of the run has boxes on one side only, the gaps beside them, with
     the grid columns (rows) the run's strips pass.  The record bounds that
     claim where it lies in the one gap they share (:func:`_record_band`)."""
+    from nf_metro.layout.routing.centrelines import SeamError
+
     record = corridor_record_of(graph)
     key = (route.edge.source, route.edge.target, route.line_id)
     if record is None or len(record.runs.get(key, ())) < 2:
@@ -1530,7 +1532,7 @@ def _record_regions(
         for seg in segments
     )
     if not axes.startswith("".join(run.axis for run in runs)):
-        raise AssertionError(
+        raise SeamError(
             f"{key} draws segments {axes} for record runs "
             f"{''.join(run.axis for run in runs)}"
         )
