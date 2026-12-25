@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,8 @@ import corridor_drawn_order as drawn_order
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
+from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.layout.constants import BUNDLE_TO_BUNDLE_CLEARANCE
 from nf_metro.layout.corridor_membership import flat_legs
 from nf_metro.layout.corridor_order import (
     CorridorCrossing,
@@ -27,6 +30,7 @@ from nf_metro.layout.corridor_order import (
     corridor_seats,
     travel_right,
 )
+from nf_metro.render.svg import build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
@@ -176,3 +180,33 @@ def test_the_record_reads_no_drawn_geometry() -> None:
         or name in {"gap_legs", "GapLeg", "routes", "points", "waypoints"}
     }
     assert not banned
+
+
+def test_two_walled_blocks_stand_in_the_order_that_leaves_them_room() -> None:
+    """At ``label_angle: 10`` the gap ``riboseq`` descends between two packed
+    sections stands 12px right of the gap ``rnaseq`` descends between two
+    packed sections of the next row, and no grid boundary parts either:
+    ``rnaseq`` lies low of ``riboseq`` by their clearance, the one order with
+    a layout."""
+    path = ROOT / "tests/fixtures/curve_invariant_repros/riboseq_inter_row_corridor.mmd"
+    graph = prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"label_angle": 10.0},
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+
+    def descents(source: str, target: str) -> list[float]:
+        (route,) = (
+            r
+            for r in plan.routes
+            if r.edge.source == source and r.edge.target == target
+        )
+        return [a[0] for a, b in pairwise(route.points) if a[0] == b[0]]
+
+    riboseq = descents(
+        "__junction_preprocessing__exit_right",
+        "__merge_orf_calling__entry_left__riboseq",
+    )[0]
+    rnaseq = descents("__junction_alignment__exit_right", "te__entry_left")[-1]
+    assert riboseq - rnaseq >= BUNDLE_TO_BUNDLE_CLEARANCE

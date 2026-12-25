@@ -3413,7 +3413,19 @@ class _Seating:
             own_i, own_j = (self.own_seat(blocks[k][1], members[k]) for k in (i, j))
             if own_i is None or own_j is None:
                 continue
-            if abs(own_i - own_j) > SAME_COORD_TOLERANCE:
+            # No widening parts two walled blocks, so they stand in the
+            # order that leaves them the more room.
+            room_i, room_j = (
+                self.room_middle(blocks[k][1]) if self.walled(members[k]) else None
+                for k in (i, j)
+            )
+            if (
+                room_i is not None
+                and room_j is not None
+                and abs(room_i - room_j) > SAME_COORD_TOLERANCE
+            ):
+                low = i if room_i < room_j else j
+            elif abs(own_i - own_j) > SAME_COORD_TOLERANCE:
                 low = i if own_i < own_j else j
                 seated.add((i, j))
             sets.union(i, j)
@@ -3729,9 +3741,34 @@ class _Seating:
         leave or reach one node from both sides and share no stretch).
         Every other pair owes its turns room as well (:meth:`corner_gap`),
         and the corridor stage widens the gap that is short of it."""
-        if all(any(not self.parted(e.strip) for e in block) for block in (a, b)):
+        if self.walled(a) and self.walled(b):
             return 0.0 if fork else gap
         return max(gap, self.corner_gap(a, b))
+
+    def walled(self, members: Sequence[Entry]) -> bool:
+        """Whether a block has a leg in a strip no grid boundary parts
+        (:meth:`parted`): it stands between walls no widening moves."""
+        return any(not self.parted(e.strip) for e in members)
+
+    def room_middle(self, block: SeatBlock) -> float | None:
+        """The middle of the places *block* may take on the stage's boxes,
+        both its margins kept inside its walls and port cuts; ``None``
+        where it is pinned or a side of that room is open.
+
+        Of two blocks that owe each other a spacing, the one whose room has
+        the lower middle lying low leaves them the more room: where either
+        order has a layout, that one has."""
+        limits = group_limits(
+            SeatGroup((block,), ()),
+            self.inputs.boxes,
+            self.inputs.lanes,
+            self.pitch,
+            self.clearance,
+        )
+        (lo,), (hi,) = limits.inner()
+        if limits.pins[0] is not None or math.isinf(lo) or math.isinf(hi):
+            return None
+        return (lo + hi + block.width_steps * self.pitch) / 2
 
     def parted(self, strip: Strip) -> bool:
         """Whether a grid boundary parts *strip*'s two sides: every section
