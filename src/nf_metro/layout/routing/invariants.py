@@ -42,9 +42,11 @@ from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
     EDGE_TO_BUNDLE_CLEARANCE,
     FLOW_ALIGNED_PORT_ADVICE,
+    INTER_ROW_EDGE_CLEARANCE,
     OFFSET_STEP,
     SAME_COORD_TOLERANCE,
     SAME_Y_TOLERANCE,
+    SECTION_HEADER_ROUTE_CLEARANCE,
     X_SPACING,
     Y_SPACING,
     graph_offset_step,
@@ -8515,6 +8517,168 @@ CHECK_REGISTRY: tuple[GuardSpec, ...] = (
         ),
     ),
 )
+
+
+class RecordRunClearanceError(RuntimeError):
+    """A run drawn on its corridor record stands closer to a section box or
+    header than the clearance its axis owes."""
+
+
+@dataclass(frozen=True)
+class RecordRunClearance:
+    """One drawn record run too close to a section it neither leaves nor
+    enters, or to a section header."""
+
+    edge: tuple[str, str, str]
+    section_id: str
+    keepout: Literal["box", "header"]
+    distance: float
+    limit: float
+    at: float
+    span: tuple[float, float]
+
+    def message(self) -> str:
+        source, target, line_id = self.edge
+        return (
+            f"record run {source}->{target} line {line_id!r} at {self.at:g} "
+            f"({self.span[0]:g}..{self.span[1]:g}) stands {self.distance:.1f}px "
+            f"off {self.section_id}'s {self.keepout}, short of {self.limit:g}px"
+        )
+
+
+def _clearance_node_sections(graph: MetroGraph) -> dict[str, frozenset[str]]:
+    """The sections each route end belongs to for the clearance check.
+
+    A station or port belongs to its own section.  A fork junction, which
+    stands in no section, belongs to the section of the exit port that feeds
+    it and to no other; a merge node to the section of the entry port it
+    feeds."""
+    fed_by_exit: defaultdict[str, set[str]] = defaultdict(set)
+    feeds_entry: defaultdict[str, set[str]] = defaultdict(set)
+    for edge in graph.edges:
+        source = graph.ports.get(edge.source)
+        target = graph.ports.get(edge.target)
+        if source is not None and not source.is_entry and target is None:
+            station = graph.stations.get(edge.target)
+            if station is None or not station.section_id:
+                fed_by_exit[edge.target].add(source.section_id)
+        if target is not None and target.is_entry and source is None:
+            station = graph.stations.get(edge.source)
+            if station is None or not station.section_id:
+                feeds_entry[edge.source].add(target.section_id)
+    out: dict[str, frozenset[str]] = {}
+    for node in {*graph.stations, *graph.ports, *fed_by_exit, *feeds_entry}:
+        station = graph.stations.get(node)
+        port = graph.ports.get(node)
+        if station is not None and station.section_id:
+            out[node] = frozenset({station.section_id})
+        elif port is not None:
+            out[node] = frozenset({port.section_id})
+        else:
+            out[node] = frozenset(fed_by_exit[node] or feeds_entry[node])
+    return out
+
+
+def check_record_run_clearance(
+    graph: MetroGraph,
+    routes: Sequence[RoutedPath],
+    polylines: Sequence[Sequence[tuple[float, float]]],
+    header_keepouts: Mapping[str, tuple[float, float, float, float]],
+) -> list[RecordRunClearance]:
+    """Drawn record runs closer to a box or header than their axis allows.
+
+    Measured from the final polylines, the section boxes and the header
+    keepouts alone, for every route its corridor record states a turn or more.
+    Each axis-aligned segment keeps ``INTER_ROW_EDGE_CLEARANCE`` off a box it
+    runs across (along x) and ``EDGE_TO_BUNDLE_CLEARANCE`` off one it runs
+    beside (along y), for every box holding neither end of the route whose
+    extent along the segment overlaps it.  A segment standing between two
+    boxes of one grid column (row, for a segment along x) whose facing edges
+    are closer than two of those clearances is held to equal distance from
+    both instead.  Every header keepout the segment passes is kept
+    ``SECTION_HEADER_ROUTE_CLEARANCE`` off.  A segment through a box or a
+    header is a crossing, which other checks own.
+    """
+    plan = graph._corridor_plan
+    record = plan.record if plan is not None else None
+    if record is None:
+        return []
+    tol = 0.5
+    owners = _clearance_node_sections(graph)
+    boxes = {
+        sid: (s.bbox_x, s.bbox_y, s.bbox_x + s.bbox_w, s.bbox_y + s.bbox_h)
+        for sid, s in graph.sections.items()
+        if s.bbox_w > 0 and s.bbox_h > 0
+    }
+    out: list[RecordRunClearance] = []
+    for route, polyline in zip(routes, polylines, strict=True):
+        key = (route.edge.source, route.edge.target, route.line_id)
+        if len(record.runs.get(key, ())) < 2:
+            continue
+        own = owners.get(key[0], frozenset()) | owners.get(key[1], frozenset())
+        for (x0, y0), (x1, y1) in zip(polyline, polyline[1:]):
+            along_x = abs(y0 - y1) <= tol < abs(x0 - x1)
+            along_y = abs(x0 - x1) <= tol < abs(y0 - y1)
+            if not (along_x or along_y):
+                continue
+            at = y0 if along_x else x0
+            lo, hi = sorted((x0, x1) if along_x else (y0, y1))
+
+            def gaps(
+                rects: Mapping[str, tuple[float, float, float, float]],
+            ) -> dict[str, tuple[float, int]]:
+                found: dict[str, tuple[float, int]] = {}
+                for sid, (bx0, by0, bx1, by1) in rects.items():
+                    a0, a1, n0, n1 = (
+                        (bx0, bx1, by0, by1) if along_x else (by0, by1, bx0, bx1)
+                    )
+                    if hi <= a0 + tol or lo >= a1 - tol:
+                        continue
+                    if at < n0:
+                        found[sid] = (n0 - at, 1)
+                    elif at > n1:
+                        found[sid] = (at - n1, -1)
+                return found
+
+            limit = INTER_ROW_EDGE_CLEARANCE if along_x else EDGE_TO_BUNDLE_CLEARANCE
+            near = {
+                sid: gap
+                for sid, gap in gaps(boxes).items()
+                if sid not in own and gap[0] < limit - COORD_TOLERANCE_FINE
+            }
+            for sid, (distance, side) in near.items():
+                cell = graph.sections[sid]
+                facing = [
+                    other_distance
+                    for other, (other_distance, other_side) in gaps(boxes).items()
+                    if other not in own
+                    and other_side == -side
+                    and (
+                        graph.sections[other].grid_col == cell.grid_col
+                        if along_y
+                        else graph.sections[other].grid_row == cell.grid_row
+                    )
+                    and distance + other_distance < 2 * limit
+                ]
+                if any(abs(distance - other) <= tol for other in facing):
+                    continue
+                out.append(
+                    RecordRunClearance(key, sid, "box", distance, limit, at, (lo, hi))
+                )
+            for sid, (distance, _side) in gaps(header_keepouts).items():
+                if distance < SECTION_HEADER_ROUTE_CLEARANCE - COORD_TOLERANCE_FINE:
+                    out.append(
+                        RecordRunClearance(
+                            key,
+                            sid,
+                            "header",
+                            distance,
+                            SECTION_HEADER_ROUTE_CLEARANCE,
+                            at,
+                            (lo, hi),
+                        )
+                    )
+    return out
 
 
 __all__ = [

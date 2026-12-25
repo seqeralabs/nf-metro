@@ -485,7 +485,10 @@ def compute_layout(
                 CorridorCohortCompilationError,
             )
             from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
-            from nf_metro.layout.routing.invariants import CurveInvariantError
+            from nf_metro.layout.routing.invariants import (
+                CurveInvariantError,
+                RecordRunClearanceError,
+            )
             from nf_metro.render.section_header import SectionHeaderClashError
             from nf_metro.render.svg import build_render_plan
 
@@ -497,6 +500,7 @@ def compute_layout(
                 ConvergenceInvariantError,
                 CorridorCohortCompilationError,
                 ExitTurnInvariantError,
+                RecordRunClearanceError,
                 SectionHeaderClashError,
             ) as exc:
                 raise SettledRouteValidationError(str(exc)) from exc

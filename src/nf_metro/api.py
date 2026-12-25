@@ -542,6 +542,7 @@ def render_string(
       can fire directly:
       :class:`~nf_metro.layout.routing.invariants.CurveInvariantError`,
       :class:`~nf_metro.layout.routing.convergences.ConvergenceInvariantError`,
+      :class:`~nf_metro.layout.routing.invariants.RecordRunClearanceError`,
       :class:`~nf_metro.render.section_header.SectionHeaderClashError`,
       :class:`~nf_metro.render.section_header.SectionHeaderOverflowError`,
       :class:`~nf_metro.render.section_header.SectionHeaderBandError`, or
