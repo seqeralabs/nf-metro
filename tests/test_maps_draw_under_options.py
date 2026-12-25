@@ -1,0 +1,51 @@
+"""Committed maps under the layout options a user may set.
+
+A render that breaks a curve or corridor invariant raises, so building the plan
+is itself the check that the map draws; each test adds the measure its option
+strains.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.parser.model import MetroGraph
+from nf_metro.render.svg import build_render_plan
+
+ROOT = Path(__file__).resolve().parent.parent
+_Points = list[tuple[float, float]]
+
+
+def _drawn(
+    path: str, **options: object
+) -> tuple[MetroGraph, dict[tuple[str, str, str], _Points]]:
+    """The laid-out graph and every drawn polyline by connection and line."""
+    file = ROOT / path
+    graph = prepare_graph(
+        file.read_text(), source_dir=str(file.parent), layout_options=options
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    return graph, {
+        (r.edge.source, r.edge.target, r.line_id): [(x, y) for x, y in points]
+        for r, points in zip(plan.routes, plan.route_polylines, strict=True)
+    }
+
+
+@pytest.mark.parametrize("y_spacing", [55.0, 60.0])
+def test_lines_joining_one_port_through_two_merges_share_a_jogs_length(
+    y_spacing: float,
+) -> None:
+    """Two lines reach one port through a merge junction each; the jog both
+    take holds the inner corner of one end and the outer corner of the other."""
+    _graph, drawn = _drawn(
+        "tests/fixtures/regressions/cohort_pinned_member_past_fixed_lane.mmd",
+        y_spacing=y_spacing,
+    )
+    for line in ("m1", "m2"):
+        jog = drawn[
+            ("__junction_z1__exit_right", f"__merge_z3__entry_left__{line}", line)
+        ]
+        assert abs(jog[-2][1] - jog[-3][1]) >= 24.0

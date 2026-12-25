@@ -2821,9 +2821,13 @@ class _Seating:
         """The lines that take *edge*'s two turns either side of its run *k*
         with it, off the same port, where those turns are opposite: they
         keep their order across the bend, so each needs both its corners'
-        radii, the innermost of one being the outermost of the other.  A
+        radii, the innermost of one being the outermost of the other.  Lines
+        that reach one port through a merge junction each reach that port.  A
         connection that turns twice the same way has none."""
         end = 0 if toward > 0 else 1
+
+        def port(key: EdgeKey) -> str:
+            return self.inputs.hangs.get(key[end], key[end])
 
         def bend(key: EdgeKey) -> tuple[int, int, int] | None:
             runs = self.folded[key]
@@ -2839,7 +2843,7 @@ class _Seating:
         return {
             other[2]
             for other in self.folded
-            if other[end] == edge[end] and bend(other) == mine
+            if port(other) == port(edge) and bend(other) == mine
         }
 
     def port_cut(self, e: Entry, lo: float, hi: float) -> Interval:
