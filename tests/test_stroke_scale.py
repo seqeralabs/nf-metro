@@ -14,13 +14,16 @@ from nf_metro.layout.constants import (
     CLEARANCE_FLOOR_LINE_WIDTH,
     DEFAULT_LINE_WIDTH,
     DIRECTIONAL_MARKER_HALF_EXTENT,
-    EDGE_TO_BUNDLE_CLEARANCE,
     OFFSET_STEP,
     RAIL_KNOB_RADIUS_RATIO,
     STATION_RADIUS_APPROX,
     graph_offset_step,
 )
-from nf_metro.layout.pass_metrics import metrics_context, station_radius_approx
+from nf_metro.layout.pass_metrics import (
+    column_edge_clearance,
+    metrics_context,
+    station_radius_approx,
+)
 from nf_metro.layout.route_plan import build_route_plan_query
 from nf_metro.layout.route_reservations import (
     CANVAS_EDGE_ON_NEGATIVE_SIDE,
@@ -227,10 +230,12 @@ def test_a_coarsened_canvas_margin_reads_back_outside_its_pass() -> None:
     assert all(realised_reservation(plan, item.id) is not None for item in canvas)
 
     # The map's left channel is placed for the unscaled stroke, so the room the
-    # canvas is grown by has to answer the scaled demand, not the constant.
+    # canvas is grown by has to answer the scaled demand, not the constant.  The
+    # channel's content side keeps the clearance a run down a section's side
+    # owes at the corner radius the plan is drawn with.
     left = next(item for item in canvas if item.region.side is CanvasSide.LEFT)
     assert left.minimum_width == pytest.approx(
-        scaled + left.bundle_width + EDGE_TO_BUNDLE_CLEARANCE
+        scaled + left.bundle_width + column_edge_clearance(plan.curve_radius)
     )
     realised = realised_reservation(plan, left.id)
     assert realised is not None
