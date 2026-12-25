@@ -1314,6 +1314,7 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.PERP_EXIT, _C.STRAIGHT_IN, None, _T, _T): "x#S y<S x#T",
         (_F.PERP_EXIT, _C.ALIGNED_DROP, None, None, None): "x#S",
         (_F.NEAR_VERTICAL_JUNCTION, _ANY, None, _R, _R): "y#S x>S y#T",
+        (_F.NEAR_VERTICAL_JUNCTION, _ANY, None, _R, _L): _packed_drop("x>S", "y#T"),
         (_F.LEFT_ENTRY_WRAP, _C.GAP_ABOVE, None, _R, _L): "y#S x>S y<T x<T y#T",
         (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.OVER_TOP, None, _R, _L): (
             "y#S x>S y<S x<T y#T"
@@ -1345,8 +1346,10 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.BYPASS_FAMILY, _ANY, None, _R, _R): "y#S x>S y=B x>T y#T",
         (_F.BYPASS_FAMILY, _ANY, _V.RISE, _R, _R): "y#S x>S^ y=B x>T y#T",
         **{
-            (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.AROUND_BELOW, None, side, _R): (
-                _around_below_right
+            (family, _C.AROUND_BELOW, None, side, _R): _around_below_right
+            for family in (
+                _F.BYPASS_RIGHT_ENTRY_CROSS_ROW,
+                _F.RIGHT_ENTRY_CROSS_ROW_WRAP,
             )
             for side in (_L, _R)
         },
@@ -1355,9 +1358,12 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
             "y#S x>S y>S x<T y#T"
         ),
         (_F.BYPASS_CELLMATE_GAP_DROP, _C.CELLMATE_GAP, None, _R, _L): ("y#S x>S y#T"),
-        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.BELOW, None, _R, _L): (
-            "y#S x>S y>S x<T y#T"
-        ),
+        **{
+            (_F.BYPASS_PACKED_CELL_SAME_ROW, shape, None, _R, _L): (
+                "y#S x>S y>S x<T y#T"
+            )
+            for shape in (_C.BELOW, _C.WRAP)
+        },
         (_F.LEFT_EXIT_FAR_SIDE_WRAP, _ANY, None, _L, _L): _far_side_left_wrap,
         **{
             (_F.LEFT_ENTRY_WRAP, shape, None, _R, _L): "y#S x>S y>T x<T y#T"

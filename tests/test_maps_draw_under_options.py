@@ -115,3 +115,31 @@ def test_a_drop_beside_a_wall_leaves_room_for_the_corner_into_it(
     wall = graph.sections["top"].bbox_x + graph.sections["top"].bbox_w
     drop = drawn[("__junction_top__exit_right", "bottom__entry_top", "branch")]
     assert drop[1][0] - wall >= max(16.0, 10.0 * stroke_scale)
+
+
+def test_a_wrap_out_of_a_packed_cell_passes_below_its_row() -> None:
+    """The wrap runs right of its source, below the row, and up left of its
+    target."""
+    graph, drawn = _drawn(
+        "examples/topologies/packed_cell_left_entry_blocked_top_corridor.mmd",
+        stroke_scale=3.0,
+    )
+    source, target = graph.sections["source"], graph.sections["target"]
+    points = drawn[("source__exit_right", "target__entry_left", "flow")]
+    assert source.bbox_x + source.bbox_w < points[1][0]
+    assert points[-2][0] < target.bbox_x
+    assert max(y for _x, y in points) > max(
+        s.bbox_y + s.bbox_h for s in graph.sections.values()
+    )
+
+
+@pytest.mark.parametrize("name", ["variantbenchmarking", "variantbenchmarking_auto"])
+def test_a_right_entry_a_row_below_is_reached_round_its_right_side(name: str) -> None:
+    """The run into a right entry comes in from beyond the section's right
+    side."""
+    graph, drawn = _drawn(f"examples/{name}.mmd", font_scale=2.0)
+    target = graph.sections["benchmarking"]
+    points = drawn[
+        ("__junction_filtering__exit_right", "benchmarking__entry_right", "test")
+    ]
+    assert points[-2][0] > target.bbox_x + target.bbox_w
