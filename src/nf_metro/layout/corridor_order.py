@@ -2835,11 +2835,33 @@ class _Seating:
         keep their order across the bend, so each needs both its corners'
         radii, the innermost of one being the outermost of the other.  Lines
         that reach one port through a merge junction each reach that port.  A
-        connection that turns twice the same way has none."""
+        line that joins them in that run, on its way to or from the port at
+        their other end, nests in the far one of the two corners and is
+        counted with them.  A connection that turns twice the same way has
+        none."""
         end = 0 if toward > 0 else 1
+        own = self.folded[edge]
 
-        def port(key: EdgeKey) -> str:
-            return self.inputs.hangs.get(key[end], key[end])
+        def port(key: EdgeKey, at: int = end) -> str:
+            return self.inputs.hangs.get(key[at], key[at])
+
+        def joins(key: EdgeKey) -> bool:
+            runs = self.folded[key]
+            j = k if toward < 0 else len(runs) - len(own) + k
+            return (
+                port(key, 1 - end) == port(edge, 1 - end)
+                and 0 < j < len(runs) - 1
+                and all(
+                    (runs[j + step].axis, runs[j + step].sign)
+                    == (own[k + step].axis, own[k + step].sign)
+                    for step in (-1, 0, 1)
+                )
+                and any(
+                    leg.key is not None and leg.key == mate.key
+                    for leg in runs[j].legs
+                    for mate in own[k].legs
+                )
+            )
 
         def bend(key: EdgeKey) -> tuple[int, int, int] | None:
             runs = self.folded[key]
@@ -2855,7 +2877,7 @@ class _Seating:
         return {
             other[2]
             for other in self.folded
-            if port(other) == port(edge) and bend(other) == mine
+            if (port(other) == port(edge) and bend(other) == mine) or joins(other)
         }
 
     def port_cut(self, e: Entry, lo: float, hi: float) -> Interval:

@@ -58,3 +58,14 @@ def test_a_feeder_rides_its_trunk_past_the_widest_arc_of_its_bundle() -> None:
         "tests/fixtures/regressions/departure_order_perpendicular_seam.mmd",
         track_gap=3.0,
     )
+
+
+@pytest.mark.parametrize("y_spacing", [55.0, 60.0])
+def test_a_line_joining_a_jog_widens_the_corner_it_nests_in(y_spacing: float) -> None:
+    """``l2`` joins the jog of ``l0`` and ``l1`` on its way to their port, so
+    their far corner nests three lines and the near one two."""
+    _graph, drawn = _drawn(
+        "tests/data/trunk_corner_groups/f8402303.mmd", y_spacing=y_spacing
+    )
+    jog = drawn[("sec4__exit_left", "sec5__entry_bottom", "l0")]
+    assert abs(jog[2][1] - jog[1][1]) >= 28.0
