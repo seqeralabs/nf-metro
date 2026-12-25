@@ -4,15 +4,20 @@ whatever placement the corridor stage read it from."""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+import nf_metro.render.svg as svg
 from nf_metro.api import prepare_graph, resolve_theme
-from nf_metro.layout.constants import COORD_TOLERANCE
+from nf_metro.layout.constants import COORD_TOLERANCE, OFFSET_STEP
+from nf_metro.layout.corridor_order import SeatError
+from nf_metro.parser.model import MetroGraph
 from nf_metro.render.plan import RenderPlan
 from nf_metro.render.svg import build_render_plan
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures" / "run_patterns"
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURES = ROOT / "tests" / "fixtures" / "run_patterns"
 
 # Rows 0 and 1 hold one short section each beside a tall one of row 0, whose
 # exit faces the entry of the section two rows below it in its own column.
@@ -96,3 +101,30 @@ def test_an_exit_facing_a_lower_row_drops_straight_into_it() -> None:
     lines = _lines(_drawn(STACKED_DROP))
     points = lines["k3__exit_bottom", "k4__entry_top", "main"]
     assert len({round(x, 3) for x, _y in points}) == 1
+
+
+def test_a_builder_drawn_run_stands_on_its_record_seat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bundle out of the source junction is drawn by its family's builder,
+    not the record, and its neighbours are spaced against its record seats: a
+    lane the builder draws off its seat is refused."""
+    path = ROOT / "examples" / "topologies" / "top_entry_bundle_offset_seam.mmd"
+    key = ("__junction_src__exit_right", "other__entry_left", "b")
+
+    graph = prepare_graph(path.read_text())
+    plan = build_render_plan(graph, resolve_theme(graph))
+    assert _lines(plan)[key][0][1] == pytest.approx(124.0)
+
+    judge = svg._assert_settled_geometry_is_drawable
+
+    def off_seat(graph: MetroGraph, settled: Any) -> None:
+        for route in settled.routes:
+            if (route.edge.source, route.edge.target, route.line_id) == key:
+                route.points = [(x, y + OFFSET_STEP / 2) for x, y in route.points]
+        judge(graph, settled)
+
+    monkeypatch.setattr(svg, "_assert_settled_geometry_is_drawable", off_seat)
+    graph = prepare_graph(path.read_text())
+    with pytest.raises(SeatError, match="is drawn off its record seat"):
+        build_render_plan(graph, resolve_theme(graph))

@@ -2487,7 +2487,7 @@ def _assert_settled_geometry_is_drawable(
         include_deferred_final=deferred_final_route_guards,
     )
     assert_render_header_clearance(graph, strict=effective_strict)
-    assert_seats_hold(graph, settled.station_offsets)
+    assert_seats_hold(graph, settled.station_offsets, settled.routes)
 
 
 def _move_onto_the_canvas(

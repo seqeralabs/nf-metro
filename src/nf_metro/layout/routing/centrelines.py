@@ -310,9 +310,13 @@ _SINGLE_RUN_BUILDER_FAMILIES = frozenset(
     }
 )
 """Families whose builder draws a connection its record states as one run.
-The record cannot draw those yet: it states a run out of a merge junction
+The record cannot draw those: it states a run out of a merge junction
 along an axis the junction holds no lane on, or against the travel drawn,
-and states one run between ends on different lanes."""
+and states one run between ends on different lanes.  A seated leg of such
+a connection is seated on the builder's lane: its neighbours are spaced
+against that seat, and
+:func:`~nf_metro.layout.routing.context.assert_seats_hold` refuses a
+builder drawing off it."""
 
 
 def drawn_on_record(ctx: _RoutingCtx, key: _EdgeKey) -> bool:

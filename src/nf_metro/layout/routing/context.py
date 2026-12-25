@@ -19,6 +19,7 @@ from nf_metro.layout.constants import (
 from nf_metro.layout.fan_ordering import fanout_divergence_peel_order
 from nf_metro.layout.geometry import (
     AxisFrame,
+    axis_split,
     lane_delta,
     section_lane_sign,
     station_lane_coord,
@@ -572,20 +573,26 @@ def _build_routing_context(
 
 
 def assert_seats_hold(
-    graph: MetroGraph, station_offsets: dict[tuple[str, str], float]
+    graph: MetroGraph,
+    station_offsets: dict[tuple[str, str], float],
+    routes: Iterable[RoutedPath],
 ) -> None:
     """Raise :class:`~nf_metro.layout.corridor_order.SeatError` where the
     record's seats, placed against *graph*'s drawn boxes, break a relation
-    the corridor stage decided or leave their usable stretch, or where a
-    route drawn on its record holds a run shorter than its two corners
-    beside a free lateral or enters a section holding neither of its ends.
+    the corridor stage decided or leave their usable stretch, where a route
+    drawn on its record holds a run shorter than its two corners beside a
+    free lateral or enters a section holding neither of its ends, or where
+    a connection of *routes* its family's builder draws holds a seated leg
+    off the lateral the record seats it on.
 
     Every routing pass places the same record, and placing raises where no
     layout holds a group
     (:func:`~nf_metro.layout.corridor_order.place_group`): the corridor
     stage has widened each gap for its groups.  The relations and the route
     checks here are asked of the drawn boxes only; each run drawn with the
-    travel its record states is checked where each route is seated."""
+    travel its record states is checked where each route is seated.  Its
+    neighbours are spaced against a builder-drawn leg's seat, so the
+    builder's lane must be that seat."""
     from nf_metro.layout.corridor_order import SeatError, seat_faults, seat_inputs
     from nf_metro.layout.routing.centrelines import (
         bundle_routes,
@@ -621,8 +628,41 @@ def assert_seats_hold(
             )
             if not pinned
         )
+    for route in routes:
+        key = (route.edge.source, route.edge.target, route.line_id)
+        if key not in record.runs or drawn_on_record(ctx, key):
+            continue
+        faults.extend(_builder_seat_faults(ctx, key, route.points))
     if faults:
         raise SeatError("; ".join(faults))
+
+
+def _builder_seat_faults(
+    ctx: _RoutingCtx, key: _EdgeKey, points: list[tuple[float, float]]
+) -> list[str]:
+    """A fault for each seated leg of builder-drawn connection *key* whose
+    run's lateral *points* hold on no stretch at the leg's seat."""
+    plan = ctx.graph._corridor_plan
+    assert plan is not None and plan.record is not None and ctx.seats is not None
+    record = plan.record
+    found: list[str] = []
+    for i, run in enumerate(record.runs[key]):
+        laterals = [
+            axis_split(run.axis, a)[0]
+            for a, b in zip(points, points[1:])
+            if abs(axis_split(run.axis, a)[0] - axis_split(run.axis, b)[0])
+            <= COORD_TOLERANCE
+        ]
+        for n in record.run_legs(key, i):
+            seat = ctx.seats.get((key, n))
+            if seat is not None and not any(
+                abs(lateral - seat) <= COORD_TOLERANCE for lateral in laterals
+            ):
+                found.append(
+                    f"{key} run {i} leg {n} is drawn off its record seat "
+                    f"{run.axis}={seat:.1f}"
+                )
+    return found
 
 
 def _placed_seats(
