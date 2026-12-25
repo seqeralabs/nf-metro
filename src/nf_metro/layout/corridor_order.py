@@ -582,8 +582,9 @@ class OrderInputs:
     detours: frozenset[EdgeKey] = frozenset()
     """The connections between two sections of one grid row that lead out of
     that row and back to it."""
-    mates: Mapping[str, frozenset[str]] = field(default_factory=dict)
-    """Per section packed into one grid cell with others, those others."""
+    starts: Mapping[str, tuple[int, int]] = field(default_factory=dict)
+    """Each section's first grid column and first grid row: a widening at a
+    grid boundary carries the sections that start past it."""
 
 
 def order_inputs(
@@ -648,7 +649,7 @@ def order_inputs(
             and grid.cells[e.src.section].rows[0] == grid.cells[e.tgt.section].rows[0]
         ),
         MappingProxyType(
-            {sid: frozenset(grid.mates(sid) - {sid}) for sid in grid.cells}
+            {sid: (cell.cols[0], cell.rows[0]) for sid, cell in grid.cells.items()}
         ),
     )
 
@@ -3702,22 +3703,27 @@ class _Seating:
     ) -> float:
         """What two neighbouring blocks owe each other, by what the pair is.
 
-        Between two sections packed into one grid cell the gap has the width
-        the cell packs them at, which no widening parts: two blocks that run
-        beside one another there owe *gap*, or nothing where they are a
-        *fork* (they leave or reach one node from both sides and share no
-        stretch).  Every other pair owes its turns room as well
-        (:meth:`corner_gap`), and the corridor stage widens the gap that is
-        short of it."""
-        mates = self.inputs.mates
-        if any(
-            x.strip == y.strip
-            and any(mates.get(s, frozenset()) & set(x.key.high) for s in x.key.low)
-            for x in a
-            for y in b
-        ):
+        A block with a leg in a strip no grid boundary parts
+        (:meth:`parted`) stands between walls no widening moves apart.  Two
+        such blocks owe *gap*, or nothing where they are a *fork* (they
+        leave or reach one node from both sides and share no stretch).
+        Every other pair owes its turns room as well (:meth:`corner_gap`),
+        and the corridor stage widens the gap that is short of it."""
+        if all(any(not self.parted(e.strip) for e in block) for block in (a, b)):
             return 0.0 if fork else gap
         return max(gap, self.corner_gap(a, b))
+
+    def parted(self, strip: Strip) -> bool:
+        """Whether a grid boundary parts *strip*'s two sides: every section
+        of its high side starts, on its lateral axis, past every section of
+        its low side, so a widening at that boundary carries the one side
+        off the other.  A strip open on one side has no wall to carry."""
+        axis, low, high = strip
+        at = 0 if axis == "x" else 1
+        starts = self.inputs.starts
+        return not (low and high) or (
+            max(starts[s][at] for s in low) < min(starts[s][at] for s in high)
+        )
 
     def corner_gap(self, a: Sequence[Entry], b: Sequence[Entry]) -> float:
         """What two neighbouring blocks keep where the strip has it: B, and a
