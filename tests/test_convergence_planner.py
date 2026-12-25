@@ -5,6 +5,7 @@ from __future__ import annotations
 import warnings
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from corpus_sweep import corpus_check, corpus_observed
@@ -986,11 +987,18 @@ def test_convergence_construction_failures_are_not_registered_dispositions() -> 
     assert not set(CONVERGENCE_CONSTRUCTION_FAILURES) & registered.keys()
 
 
+def _unrecorded_ctx() -> SimpleNamespace:
+    """A routing context with no corridor record, so no route is drawn on one."""
+    return SimpleNamespace(graph=MetroGraph(), seats=None)
+
+
 def test_absent_shared_terminal_axis_is_an_optional_construction_result() -> None:
     route = RoutedPath(Edge("source", "target", "line"), "line", [(0.0, 0.0)])
 
     with pytest.raises(convergence_routing._NoSharedTerminalAxis):
-        convergence_routing._shared_terminal_axis((route,), (10.0, 10.0))
+        convergence_routing._shared_terminal_axis(
+            (route,), (10.0, 10.0), _unrecorded_ctx()
+        )
 
 
 @pytest.mark.parametrize(
@@ -1005,7 +1013,7 @@ def test_required_shared_terminal_axis_names_the_broken_contract(reason: str) ->
 
     with pytest.raises(UnsupportedConvergenceError, match=reason):
         convergence_routing._required_shared_terminal_axis(
-            (route,), (10.0, 10.0), reason
+            (route,), (10.0, 10.0), reason, _unrecorded_ctx()
         )
 
 
