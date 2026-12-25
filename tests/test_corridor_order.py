@@ -22,7 +22,11 @@ import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
 from nf_metro.api import prepare_graph, resolve_theme
-from nf_metro.layout.constants import BUNDLE_TO_BUNDLE_CLEARANCE, CURVE_RADIUS
+from nf_metro.layout.constants import (
+    BUNDLE_TO_BUNDLE_CLEARANCE,
+    CURVE_RADIUS,
+    OFFSET_STEP,
+)
 from nf_metro.layout.corridor_membership import flat_legs
 from nf_metro.layout.corridor_order import (
     CorridorCrossing,
@@ -236,3 +240,36 @@ def test_a_jog_inside_one_gap_holds_both_its_corners(name: str, angle: float) ->
     risers = [a[0] for a, b in pairwise(route.points) if a[0] == b[0]]
     assert len(risers) == 2
     assert abs(risers[0] - risers[1]) >= 2 * CURVE_RADIUS
+
+
+@pytest.mark.parametrize(
+    "name", ["packed_cell_cellmate_bypass", "manual_rl_row_nonconsumer_bypass"]
+)
+def test_port_mates_turn_back_as_one_bundle(name: str) -> None:
+    """At ``y_spacing: 90`` the two lines from ``normalization``'s bottom exit
+    to ``consensus``'s top entry turn out and back between the two rows.  They
+    leave one port and reach one port by the same runs, so the run they turn
+    back on holds them a lane pitch apart, one inside the other, and each
+    line's two corners fit that run."""
+    path = EXAMPLES / "topologies" / f"{name}.mmd"
+    graph = prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"y_spacing": 90.0},
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    routes = [
+        r
+        for r in plan.routes
+        if r.edge.source == "normalization__exit_bottom"
+        and r.edge.target == "consensus__entry_top"
+    ]
+    assert len(routes) == 2
+    turns = []
+    for route in routes:
+        _lead, _out, (a, b), _back, _reach = pairwise(route.points)
+        assert a[0] == b[0]
+        radii = route.curve_radii
+        assert abs(b[1] - a[1]) >= radii[1] + radii[2] - 1e-6
+        turns.append(a[0])
+    assert abs(turns[0] - turns[1]) == pytest.approx(OFFSET_STEP)

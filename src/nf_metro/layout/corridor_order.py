@@ -3186,7 +3186,10 @@ class _Seating:
         it from the near one would be drawn across the near flank's other
         lanes, its own line's among them.  Lanes that do not reach one port
         together must each keep its own anchor in the stretch they share,
-        *a* being the one ordered travel-left."""
+        *a* being the one ordered travel-left.  Two connections between the
+        same two ports are beside each other on every run they both hold: the
+        run a bundle turns back on lies between two turns of one gap, so its
+        ends alone do not say the two overlap."""
         runs = [{(e.edge[0], e.edge[1], e.run) for e in lane} for lane in (a, b)]
         beside = self.share_stretch(a, b, True)
         step = self.pitch * travel_right(a[0].key) if beside else 0.0
@@ -3205,7 +3208,7 @@ class _Seating:
             _meets(span_a, span_b)
             and _meets(kept[0], (kept[1][0] - step, kept[1][1] - step))
             and not (beside and a[0].line == b[0].line)
-            and self.share_stretch(a, b, False)
+            and (self.share_stretch(a, b, False) or runs[0] & runs[1])
             and self.share_port(a, b)
             and not self.crosses_corner(a, b)
             and not self.led_out(a, b)
@@ -3281,7 +3284,9 @@ class _Seating:
         """Whether a line of one comes in from the side, in the gap and on
         the side where another line of the other turns off after it: it
         crosses that line where it turns, so it needs the corner's room and
-        cannot lie at lane pitch beside it."""
+        cannot lie at lane pitch beside it.  Two connections between the same
+        two ports on the same run come in together and turn off together,
+        one inside the other, and do not cross."""
         return any(
             x.line != y.line
             and x.start.side
@@ -3289,6 +3294,7 @@ class _Seating:
             and x.start.pos[0] == y.end.pos[0]
             and x.start.pos[0] % 2 == 0
             and compare(x.start.pos, y.end.pos) != 1
+            and not (x.edge[:2] == y.edge[:2] and x.run == y.run)
             and not self.enters_past(x, y)
             for p, q in ((a, b), (b, a))
             for x in p
