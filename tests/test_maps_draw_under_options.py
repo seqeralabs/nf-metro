@@ -49,3 +49,12 @@ def test_lines_joining_one_port_through_two_merges_share_a_jogs_length(
             ("__junction_z1__exit_right", f"__merge_z3__entry_left__{line}", line)
         ]
         assert abs(jog[-2][1] - jog[-3][1]) >= 24.0
+
+
+def test_a_feeder_rides_its_trunk_past_the_widest_arc_of_its_bundle() -> None:
+    """The feeders of one trunk nest where they join it, at a wide lane pitch
+    as at the usual one."""
+    _drawn(
+        "tests/fixtures/regressions/departure_order_perpendicular_seam.mmd",
+        track_gap=3.0,
+    )

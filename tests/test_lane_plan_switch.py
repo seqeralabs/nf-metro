@@ -629,13 +629,13 @@ def test_a_feeder_meeting_a_trunk_corner_lands_on_the_leg_past_it() -> None:
     trunk = [(0.0, 0.0), (100.0, 0.0), (100.0, 80.0)]
     feeder = [(100.0, -60.0), (100.0, 0.0)]
     radius = 10.0
-    assert _trunk_landing_point(feeder, trunk, radius) == (100.0, 2 * radius)
+    assert _trunk_landing_point(feeder, trunk, 2 * radius) == (100.0, 2 * radius)
     short = [(0.0, 0.0), (100.0, 0.0), (100.0, 12.0)]
-    assert _trunk_landing_point(feeder, short, radius) == (100.0, 12.0)
+    assert _trunk_landing_point(feeder, short, 2 * radius) == (100.0, 12.0)
     across = [(40.0, -60.0), (40.0, 0.0)]
-    assert _trunk_landing_point(across, trunk, radius) == (40.0, 0.0)
+    assert _trunk_landing_point(across, trunk, 2 * radius) == (40.0, 0.0)
     against = [(100.0, 60.0), (100.0, 0.0)]
-    assert _trunk_landing_point(against, trunk, radius) == (100.0, 0.0)
+    assert _trunk_landing_point(against, trunk, 2 * radius) == (100.0, 0.0)
 
 
 # ---- 7. exit turns plan from the record

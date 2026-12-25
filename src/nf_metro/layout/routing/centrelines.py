@@ -377,6 +377,26 @@ class SeatedRoute(NamedTuple):
     laterals: tuple[float, ...]
 
 
+def trunk_ride(ctx: _RoutingCtx, key: _EdgeKey) -> float:
+    """How far *key*'s line rides the trunk it stops on: two corner radii, or
+    where the lines that leave its source to stop short of its port nest in
+    the turn, the length of their outermost arc."""
+    plan = ctx.graph._corridor_plan
+    if plan is None or plan.record is None or ctx.seats is None:
+        return 2 * ctx.curve_radius
+    ports = ctx.merge.entry_port_for
+    seats = [
+        seat
+        for other, runs in plan.record.runs.items()
+        if other[0] == key[0]
+        and runs[-1].stop
+        and ports.get(other[1], other[1]) == ports.get(key[1], key[1])
+        and (seat := run_seats(ctx, other)[-1]) is not None
+    ]
+    width = max(seats, default=0.0) - min(seats, default=0.0)
+    return ctx.curve_radius + max(ctx.curve_radius, width)
+
+
 def seated_route(
     ctx: _RoutingCtx, edge: Edge, src: Station, tgt: Station
 ) -> SeatedRoute:
@@ -386,7 +406,7 @@ def seated_route(
     lane across the last run) on its own track, and holds its seat on every
     run that passes a corridor leg.  A run that stops on a merge
     trunk's run turns onto the trunk's seat and rides it in the trunk's
-    travel for two corner radii.
+    travel for :func:`trunk_ride`.
 
     A merge junction stands on either side of the one entry port the record
     reads both ends of its hop from, and a widened gap can carry it across, so
@@ -433,7 +453,7 @@ def seated_route(
             end = axis_point(
                 trunk_axis,
                 trunk_seat,
-                laterals[-2] + trunk_sign * 2 * ctx.curve_radius,
+                laterals[-2] + trunk_sign * trunk_ride(ctx, key),
             )
     return SeatedRoute(axes, tuple(signs), start, end, tuple(laterals))
 

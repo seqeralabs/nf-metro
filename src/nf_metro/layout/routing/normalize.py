@@ -1606,6 +1606,8 @@ def _land_feeder_on_run(rp: RoutedPath, run: HTrunkSeg, ctx: _RoutingCtx) -> Non
     trunk continues back the way the feeder came, the descent already covers
     that leg and stops on the run.
     """
+    from nf_metro.layout.routing.centrelines import trunk_ride
+
     radius = ctx.curve_radius
     pts = rp.points
     verticals = list(iter_vertical_segments(rp))
@@ -1619,7 +1621,8 @@ def _land_feeder_on_run(rp: RoutedPath, run: HTrunkSeg, ctx: _RoutingCtx) -> Non
     travel = 1.0 if run.xb >= run.xa else -1.0
     along = (run.xb - lead_x) * travel
     if along >= radius:
-        pts[k + 2] = (lead_x + travel * min(2 * radius, along), run.y)
+        key = (rp.edge.source, rp.edge.target, rp.line_id)
+        pts[k + 2] = (lead_x + travel * min(trunk_ride(ctx, key), along), run.y)
         _set_htrunk_y(rp, k + 1, run.y)
         return
     ch = _VChannel(route=rp, idx=k, x=lead_x, y_lo=y_lo, y_hi=y_hi, down=down)

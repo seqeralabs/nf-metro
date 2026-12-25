@@ -2805,15 +2805,27 @@ class _Seating:
 
     def rides(self, e: Entry) -> tuple[tuple[str, int, float], ...]:
         """The boxes a merge trunk passes next after *e*'s run stops on it:
-        the run rides the trunk for two corner radii, which end short of
-        them."""
+        the run rides the trunk for two corner radii, or the length of the
+        outermost arc of the lines that turn onto it together, and either
+        ends short of them."""
         last = self.run_entries[(e.edge, e.run)][-1]
         if last.onto is None:
             return ()
         side = last.run_end.side
         trunk = self.by_ordinal[last.onto[:2]].key
+        hangs = self.inputs.hangs
+        source, target, _line = e.edge
+        turning = {
+            other[2]
+            for other, runs in self.folded.items()
+            if other[0] == source
+            and runs[-1].stop
+            and hangs.get(other[1], other[1]) == hangs.get(target, target)
+        }
+        nest = self.pitch * (len(turning) - 1)
+        ride = self.radius + max(self.radius, nest)
         return tuple(
-            (sid + ("<" if side > 0 else ">"), -side, 2 * self.radius)
+            (sid + ("<" if side > 0 else ">"), -side, ride)
             for sid in (*trunk.low, *trunk.high)
         )
 

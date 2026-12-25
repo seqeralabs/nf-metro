@@ -57,7 +57,7 @@ from nf_metro.layout.route_plan import (
     reservation_decision_refs,
     turn_handedness,
 )
-from nf_metro.layout.routing.centrelines import SeamError
+from nf_metro.layout.routing.centrelines import SeamError, trunk_ride
 from nf_metro.layout.routing.common import (
     Direction,
     GapLookupGeometry,
@@ -525,12 +525,12 @@ def _landing_approach(
 def _trunk_landing_point(
     feeder: list[tuple[float, float]],
     trunk: list[tuple[float, float]],
-    radius: float,
+    ride: float,
 ) -> tuple[float, float]:
     """Where a converging *feeder* joins the *trunk* polyline: the trunk
     point nearest its end, except at a trunk corner the feeder meets along
     the leg the trunk turns onto, travelling that leg's way.  There it joins
-    two radii along that leg (never past its end), on the straight the
+    *ride* along that leg (never past its end), on the straight the
     trunk's rounded corner leaves, so the two draw as one stroke rather than
     meeting at a vertex the curve does not reach."""
     nearest = _closest_point_on_polyline(feeder[-1], trunk)
@@ -556,7 +556,7 @@ def _trunk_landing_point(
         )
         if not along_leg:
             return nearest
-        reach = min(length, 2 * radius)
+        reach = min(length, ride)
         return (vx + ux * reach, vy + uy * reach)
     return nearest
 
@@ -589,7 +589,9 @@ def _landing_from_trial(
                     "convergence landing conflicts with an upstream exit turn"
                 )
         _bake_route(route, ctx)
-        join_point = _trunk_landing_point(route.points, trunk_points, ctx.curve_radius)
+        join_point = _trunk_landing_point(
+            route.points, trunk_points, trunk_ride(ctx, key)
+        )
         _connect_route_endpoint(route, join_point)
     approach = _landing_approach(route, join_point)
     if approach is None:
