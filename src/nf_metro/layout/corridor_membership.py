@@ -446,6 +446,9 @@ class EdgeInput:
     entered: frozenset[tuple[str, PortSide, str]] = frozenset()
     """Each section, side and line the section takes in through an entry port
     on that side."""
+    turn: int | None = None
+    """For an arm of a fork that turns off the fork's lead beside its source,
+    the gap its fan turns in (:func:`fan_turns`)."""
 
 
 class _Runs:
@@ -1487,13 +1490,87 @@ def _template(e: EdgeInput) -> _P:
     )
 
 
-def edge_runs(grid: Grid, e: EdgeInput) -> tuple[RunLegs, ...]:
-    """*e*'s runs in travel order."""
+def _stated_text(grid: Grid, e: EdgeInput) -> tuple[_Runs, str]:
+    """*e*'s run pattern as text, and the positions it names."""
     pattern = _template(e)
     runs = _Runs(grid, e)
-    text = pattern if isinstance(pattern, str) else pattern(runs)
+    return runs, pattern if isinstance(pattern, str) else pattern(runs)
+
+
+def _lead_turn(grid: Grid, e: EdgeInput) -> tuple[int, bool] | None:
+    """Where *e*'s run pattern opens with a lead level with its source's port
+    and a riser in a gap past that port: the gap furthest from the source the
+    lead reaches before it must turn, and whether the riser is named from the
+    source, so it stands wherever the lead turns.
+
+    A riser named from the source may stand as far as the gap before the
+    first section past the source in the bands the connection's two ends
+    span, its own target among them, and beside the source where the target
+    does not stand past it.  A riser named from anything else stands where
+    it is named.
+    """
+    runs, text = _stated_text(grid, e)
+    lead, outward = port_run(e.src.side)
+    riser = "x" if lead == "y" else "y"
+    tokens = [token.rstrip("^v*") for token in text.split()]
+    if len(tokens) < 2 or tokens[0] != f"{lead}#S" or tokens[1][0] != riser:
+        return None
+    lo, hi = grid.lateral(e.src.section, riser)
+    beside = hi + 1 if outward > 0 else lo
+    if tokens[1][1:] not in ((">S", ")S") if outward > 0 else ("<S", "(S")):
+        at = runs.at(tokens[1])[1] if "|" not in tokens[1] else ("split",)
+        if at[0] != "gap" or (at[1] - beside) * outward < 0:
+            return None
+        return at[1], False
+    first, last = grid.lateral(e.tgt.section, riser)
+    if (first <= hi) if outward > 0 else (last >= lo):
+        return beside, True
+    ends = [grid.along(end.section, riser) for end in (e.src, e.tgt)]
+    bands = min(a for a, _ in ends), max(b for _, b in ends)
+    past = [
+        grid.lateral(sid, riser)
+        for sid, cell in grid.cells.items()
+        if cell.occupant
+        and grid.along(sid, riser)[0] <= bands[1]
+        and bands[0] <= grid.along(sid, riser)[1]
+    ]
+    if outward > 0:
+        return min(a for a, _ in past if a > hi), True
+    return max(b + 1 for _, b in past if b < lo), True
+
+
+def fan_turns(grid: Grid, stated: Iterable[EdgeInput]) -> dict[EdgeKey, int]:
+    """Per arm of a fork whose riser off the fork's lead is named from its
+    source, the gap its fan turns in.
+
+    The lines of one fork share its lead, so its arms run on together as far
+    as every one of them can (:func:`_lead_turn`) and turn in one gap: the
+    limit nearest the source.  A line that has its lead alone, out of a fork
+    of that one line or out of no fork, turns where its own run pattern
+    states."""
+    forks: dict[str, list[EdgeInput]] = defaultdict(list)
+    for e in stated:
+        if e.edge[0].startswith(FORK_JUNCTION_PREFIX):
+            forks[e.edge[0]].append(e)
+    out: dict[EdgeKey, int] = {}
+    for arms in forks.values():
+        if len({e.edge[2] for e in arms}) < 2 or grid.packed(arms[0].src.section):
+            continue
+        turns = {e.edge: turn for e in arms if (turn := _lead_turn(grid, e))}
+        if turns:
+            nearest = min if port_run(arms[0].src.side)[1] > 0 else max
+            gap = nearest(limit for limit, _ in turns.values())
+            out.update({edge: gap for edge, (_, free) in turns.items() if free})
+    return out
+
+
+def edge_runs(grid: Grid, e: EdgeInput) -> tuple[RunLegs, ...]:
+    """*e*'s runs in travel order."""
+    runs, text = _stated_text(grid, e)
     end = runs.end(text)
     stated, travels, held = runs.pattern(text), runs.travels(text), runs.held(text)
+    if e.turn is not None:
+        stated[1] = (stated[1][0], ("gap", e.turn))
     passing: frozenset[int] = frozenset()
     if e.path.family is not RouteFamilyId.SAME_Y_STRAIGHT:
         stated, travels, passing = clear_of_boxes(grid, e, stated, travels, held, end)
@@ -1677,6 +1754,8 @@ def edge_inputs(
     ends are ports (or hang off them) of sections on *grid*."""
     trunks: dict[str, EdgeInput] = {}
     stated = list(_port_inputs(ctx, paths, grid))
+    turns = fan_turns(grid, stated)
+    stated = [replace(e, turn=turns.get(e.edge)) for e in stated]
     for e in stated:
         if e.path.family is RouteFamilyId.MERGE_TRUNK:
             trunks[e.edge[1]] = e
