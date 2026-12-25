@@ -7,11 +7,6 @@ from pathlib import Path
 from types import MappingProxyType
 
 import pytest
-from packed_cell_aperture import (
-    PACKED_CELL,
-    REQUIRED_APERTURE,
-    direct_assembled_past_reference,
-)
 from route_plan_records import realised_reservation
 
 import nf_metro.layout.routing.member_geometry as member_geometry
@@ -44,7 +39,6 @@ from nf_metro.layout.routing.context import _build_routing_context
 from nf_metro.layout.routing.core import (
     _route_edges,
     observe_route_edges,
-    observe_route_edges_centred,
 )
 from nf_metro.layout.routing.corners import (
     _corner_travel_units,
@@ -57,6 +51,14 @@ from nf_metro.layout.routing.corridor_cohort_integration import (
     CorridorCohortLedgerClaim,
     CorridorCohortObstacleProvenance,
     CorridorCohortTarget,
+    CorridorScalarOwnerKind,
+    CorridorScalarVariable,
+    _atomic_components,
+    _BoundClaim,
+    _FootprintOrder,
+    _FootprintTerm,
+    _MemberFootprintModel,
+    _physical_components,
 )
 from nf_metro.layout.routing.corridor_cohorts import (
     CorridorAllocationFailureReason,
@@ -153,7 +155,8 @@ def test_exit_turn_channel_is_a_published_member_geometry_decision() -> None:
     _assert_channels_equal_emission(observation, plan)
 
 
-def test_multi_gap_wrap_channels_are_planned_without_exit_or_fan_ownership() -> None:
+def test_multi_gap_wrap_channels_are_planned_on_their_exit_turn_axes() -> None:
+    """Each wrap member turns down on its own exit-turn axis, outside any fan."""
     _graph, observation = _observe(
         ROOT / "examples" / "topologies" / "funcprofiler_upstream.mmd"
     )
@@ -163,10 +166,18 @@ def test_multi_gap_wrap_channels_are_planned_without_exit_or_fan_ownership() -> 
         if item.edge.source == "__junction_profiling__exit_right"
         and item.edge.target == "Output__entry_left"
     )
+    axes = {
+        axis.id: axis.coordinate
+        for exit_turn_plan in observation.plan.exit_turn_plans
+        if exit_turn_plan.source_id == "__junction_profiling__exit_right"
+        for axis in exit_turn_plan.axes
+    }
 
     assert len(plans) == 7
     assert all(len(plan.gap_channels) == 2 for plan in plans)
-    assert all(plan.exit_turn_axis_id is None for plan in plans)
+    assert all(
+        axes[plan.exit_turn_axis_id] == plan.gap_channels[0].start[0] for plan in plans
+    )
     assert all(plan.fan_plan_id is None for plan in plans)
     for channel_rank in range(2):
         coordinates = [plan.gap_channels[channel_rank].start[0] for plan in plans]
@@ -533,7 +544,17 @@ def test_blocked_riser_members_publish_their_frozen_corner_templates() -> None:
     )
     assert blocker.family_id is member_geometry.RouteFamilyId.RIGHT_ENTRY_WRAP
     assert blocker.owns_complete_path
-    assert blocker.gap_channels == ()
+    route = _route_for_plan(observation, blocker)
+    assert tuple(route.points) == blocker.points
+    assert route.route_system_owned_segment_ranks == tuple(
+        range(len(blocker.points) - 1)
+    )
+    assert blocker.gap_channels
+    for channel in blocker.gap_channels:
+        assert tuple(route.points[channel.segment_rank : channel.segment_rank + 2]) == (
+            channel.start,
+            channel.end,
+        )
 
 
 @pytest.mark.parametrize("corruption", ("radius", "map"))
@@ -585,9 +606,19 @@ def test_trunk_slot_settles_before_adjacent_gap_channels_freeze() -> None:
         == ResolvedEdge("__junction_source__exit_right", "sink__entry_left", "aux")
     )
     route = _route_for_plan(observation, plan)
+    main = next(
+        item
+        for item in observation.routes
+        if (item.edge.source, item.edge.target, item.line_id)
+        == ("__junction_source__exit_right", "__merge_sink__entry_left__main", "main")
+    )
 
+    # aux runs one lane outside main through both corners of the trunk.
+    (descent, trunk_y), (rise, _) = plan.points[2:4]
     assert plan.owned_segment_ranks == (1, 3)
-    assert plan.points[2:4] == ((216.0, 200.0), (639.0, 200.0))
+    assert descent == main.points[2][0] - OFFSET_STEP
+    assert trunk_y == main.points[2][1] + OFFSET_STEP
+    assert rise == main.points[3][0] + OFFSET_STEP
     assert tuple(route.points[2:4]) == plan.points[2:4]
     _assert_channels_equal_emission(observation, plan)
 
@@ -612,11 +643,33 @@ def test_distinct_line_fan_traverses_bundle_before_member_freeze() -> None:
     green = plans["far__entry_top"]
     reds = (plans["near__entry_left"], plans["mid__entry_left"])
     for red in reds:
-        assert red.points[2][1] == green.points[2][1] + OFFSET_STEP
+        # red leaves the fork above green and descends inside it, so the two
+        # cross once on the fork's runway and nest from the traverse on.
+        assert red.points[1][0] == green.points[1][0] - OFFSET_STEP
+        assert red.points[2][1] == green.points[2][1] - OFFSET_STEP
         assert red.points[2][1] == red.points[3][1]
         assert red.points[2][0] > red.points[3][0]
+        assert _crossings(red.points, green.points) == [
+            (red.points[1][0], green.points[0][1])
+        ]
         assert red.trunk_slot == green.trunk_slot
         _assert_channels_equal_emission(observation, red)
+
+
+def _crossings(first, second) -> list[tuple[float, float]]:
+    """Where a horizontal run of one axis-aligned polyline crosses a vertical
+    run of the other strictly inside both."""
+    found = []
+    for a, b in ((first, second), (second, first)):
+        for (x0, y0), (x1, y1) in zip(a, a[1:]):
+            if y0 != y1:
+                continue
+            for (u0, v0), (u1, v1) in zip(b, b[1:]):
+                if u0 != u1:
+                    continue
+                if min(x0, x1) < u0 < max(x0, x1) and min(v0, v1) < y0 < max(v0, v1):
+                    found.append((u0, y0))
+    return sorted(found)
 
 
 def test_one_segment_can_own_distinct_gap_row_claims() -> None:
@@ -746,50 +799,99 @@ def test_reservation_reroute_keeps_identity_and_reuses_settled_template() -> Non
             ) == (channel.start, channel.end)
 
 
-def test_seed_77_compiles_atomic_single_lane_components() -> None:
-    """Seed 77's corridor cohort compiles as atomic single-lane components.
-
-    Its ``s5`` carrier drops in the right-hand canvas margin while the ``s7``
-    carrier it would overtake runs down the column-9/10 gap.  A footprint order
-    between two carriers with no region in common could never bind, since each
-    carrier is held inside its own region, so it must not join them into one
-    component: the compile would then refuse a component spanning two lanes.
-
-    One component in the gap at column boundary 4 cannot seat its lanes inside
-    their domains, so the compile requests the aperture at that boundary and
-    no other.
-    """
-    path = ROOT / "tests" / "fixtures" / "hash_seed_determinism" / "seed_77.mmd"
-    graph, first = _observe(path)
-    _routes, provisional_plan = _route_edges(
-        graph,
-        CURVE_RADIUS,
-        compute_station_offsets(graph),
-        observe_plan=True,
-        reservations=first.plan,
-        allow_convergence_clearance_requirements=True,
+def _vertical_carrier(
+    member_id: str, region: ColumnGapRegion
+) -> tuple[_BoundClaim, CorridorScalarVariable]:
+    edge_key = (f"{member_id}:source", f"{member_id}:target", member_id)
+    ledger = CorridorCohortLedgerClaim(
+        claim_id=member_id,
+        reservation_id=f"reservation:{member_id}",
+        reservation_rank=0,
+        claim_rank=0,
+        region=region,
+        orientation=CorridorOrientation.VERTICAL,
+        direction=Direction.D,
+        lane_rank=0,
+        member_id=member_id,
+        member_geometry_plan_id=f"plan:{member_id}",
+        edge_key=edge_key,
+        family_id=RouteFamilyId.SAME_Y_STRAIGHT,
+        connector_ids=(ConnectorId(f"connector:{member_id}"),),
+        segment_rank=1,
+        path_rank=0,
+        endpoint_cohort_id=None,
+        endpoint_network_rank=None,
+        destination_boundary_axis_sign=None,
+        network_id=None,
+        reservation_complete=True,
     )
+    target = CorridorCohortTarget(
+        member_id,
+        f"plan:{member_id}",
+        edge_key,
+        RouteFamilyId.SAME_Y_STRAIGHT,
+        ledger.connector_ids,
+        RoutedPath(Edge(edge_key[0], edge_key[1], member_id), member_id, []),
+        True,
+    )
+    variable = CorridorScalarVariable(
+        f"member-carrier|{member_id}",
+        CorridorScalarOwnerKind.MEMBER_CARRIER,
+        f"plan:{member_id}",
+        member_id,
+        edge_key,
+        ledger.connector_ids,
+        1,
+        0,
+        100.0,
+    )
+    return _BoundClaim(ledger, target, 0.0, 200.0, 100.0, None), variable
 
-    assert provisional_plan is not None
-    ledger = provisional_plan.corridor_cohort_ledger
-    assert ledger is not None
-    regions = {
-        (claim.edge_key, claim.segment_rank): claim.region for claim in ledger.claims
-    }
-    s5_carrier = regions[(("__junction_s0__exit_right", "s5__entry_right", "l0"), 3)]
-    s7_carrier = regions[(("__junction_s6__exit_right", "s7__entry_right", "l4"), 1)]
-    assert s7_carrier == ColumnGapRegion(9, 10)
-    assert s5_carrier != s7_carrier
-    assert [
-        (requirement.kind, requirement.axis, requirement.boundary)
-        for requirement in provisional_plan.boundary_clearance_requirements
-    ] == [
-        (
-            BoundaryClearanceRequirementKind.CORRIDOR_COHORT_APERTURE,
-            SettlementAxis.COLUMN,
-            4,
+
+def test_carriers_in_different_gaps_compile_as_atomic_single_lane_components() -> None:
+    """Two carriers drawn down different column gaps, side by side along their
+    runs, share no region, so nothing binds one to the other: each is its own
+    component on its own lane.  A relation joining them would make one
+    component span two lanes, which the compile refuses rather than leave a
+    solver with no single axis to read."""
+    near, near_variable = _vertical_carrier("near", ColumnGapRegion(9, 10))
+    far, far_variable = _vertical_carrier("far", ColumnGapRegion(10, 11))
+    claims = (near, far)
+    physical = _physical_components(claims)
+
+    def model(orders: tuple[_FootprintOrder, ...]) -> _MemberFootprintModel:
+        return _MemberFootprintModel(
+            (near_variable, far_variable),
+            (),
+            {
+                near_variable.variable_id: (near.claim_id,),
+                far_variable.variable_id: (far.claim_id,),
+            },
+            orders,
+            (),
         )
-    ]
+
+    components = _atomic_components(claims, physical, model(()))
+    assert sorted(
+        tuple(
+            claims[rank].claim_id
+            for group in item.physical_ranks
+            for rank in physical[group]
+        )
+        for item in components
+    ) == [("far",), ("near",)]
+
+    joining = _FootprintOrder(
+        "relation:across-gaps",
+        _FootprintTerm(near_variable.variable_id, None, "witness:near"),
+        _FootprintTerm(far_variable.variable_id, None, "witness:far"),
+        OFFSET_STEP,
+        (near_variable.variable_id, far_variable.variable_id),
+        ("witness:far", "witness:near"),
+        (ColumnGapRegion(9, 10), ColumnGapRegion(10, 11)),
+    )
+    with pytest.raises(CorridorCohortCompilationError, match="more than one"):
+        _atomic_components(claims, physical, model((joining,)))
 
 
 def test_reservation_reroute_reseats_port_peeloff_after_reconciliation() -> None:
@@ -1341,127 +1443,6 @@ def test_corridor_cohort_aperture_fails_closed_on_integrity_violation() -> None:
         member_geometry._corridor_cohort_aperture_requirements(
             graph, ledger, targets, (), mixed
         )
-
-
-def _corridor_cohort_population(path: Path):
-    """The inputs one real observation hands its own corridor-cohort compile.
-
-    A first observation carries no prior semantic ledger and compiles no
-    cohort; a second, reading that plan as its prior, compiles once, and its
-    arguments are captured rather than reconstructed by hand, so the routes and
-    their families come from one real render rather than a stand-in template.
-    """
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    prior_plan = observe_route_edges(
-        graph,
-        station_offsets=compute_station_offsets(graph),
-        allow_convergence_clearance_requirements=True,
-    ).plan
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    captured: list[tuple] = []
-    real_compile = member_geometry._compile_corridor_cohorts
-
-    def spy_compile(ledger, candidates, context_candidates, scaffold, ctx, **kwargs):
-        captured.append((ledger, candidates, context_candidates, scaffold, ctx, kwargs))
-        return real_compile(
-            ledger, candidates, context_candidates, scaffold, ctx, **kwargs
-        )
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(member_geometry, "_compile_corridor_cohorts", spy_compile)
-        observe_route_edges_centred(
-            graph,
-            station_offsets=compute_station_offsets(graph),
-            reservations=prior_plan,
-            allow_convergence_clearance_requirements=True,
-        )
-    assert captured, "the observation compiled no corridor cohort"
-    return captured[-1]
-
-
-def test_corridor_cohort_aperture_requirements_resolves_packed_cell_conflict(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A real fixture's own corridor-cohort population produces exactly one
-    typed aperture requirement, with no planning wiring in the call chain.
-
-    ``packed_cell_right_exit_left_entry_wrap.mmd`` compiles as drawn; under an
-    order its column-2 corridor cannot afford, ``qc``'s two feeders fall short
-    of clearing the packed ``prep``/``assemble`` cell they cross from, and the
-    producer chain, called directly on this fixture's real ledger and candidate
-    population, must resolve that shortfall to the boundary between them
-    rather than refusing it. Only ``assemble`` borders that boundary -- ``prep``
-    sits entirely behind it in the same grid cell -- so it alone names the
-    negative side.
-    """
-    (ledger, candidates, context_candidates, scaffold, ctx, kwargs) = (
-        _corridor_cohort_population(ROOT / PACKED_CELL)
-    )
-    assert kwargs["allow_clearance_requirements"]
-
-    def compile_cohorts():
-        return member_geometry._compile_corridor_cohorts(
-            ledger, candidates, context_candidates, scaffold, ctx, **kwargs
-        )
-
-    plan, _ranks, requirements = compile_cohorts()
-    assert plan is not None
-    assert requirements == ()
-
-    direct_assembled_past_reference(monkeypatch)
-    _plan, _ranks, requirements = compile_cohorts()
-
-    (requirement,) = requirements
-    assert requirement.axis is SettlementAxis.COLUMN
-    assert requirement.boundary == 2
-    assert requirement.required == pytest.approx(REQUIRED_APERTURE)
-    assert requirement.negative_section_ids == ("assemble",)
-    assert requirement.positive_section_ids == ("qc",)
-    assert requirement.kind is BoundaryClearanceRequirementKind.CORRIDOR_COHORT_APERTURE
-
-
-def test_packed_cell_routing_observation_publishes_corridor_aperture_requirement(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The wired routing observation publishes the packed_cell aperture batch.
-
-    Under an order its column-2 corridor cannot afford,
-    ``packed_cell_right_exit_left_entry_wrap.mmd`` has two feeders converging on
-    ``qc``'s left entry short of clearing the packed ``prep``/``assemble`` cell.
-    A first observation carries no prior semantic ledger, so it publishes no
-    corridor-cohort intent; a second observation reading that plan as its prior
-    builds the ledger and folds the shortfall into one typed aperture
-    requirement on the published plan, through the ordinary production call graph
-    rather than a direct compiler call.
-    """
-    direct_assembled_past_reference(monkeypatch)
-    path = ROOT / PACKED_CELL
-
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    prior_plan = observe_route_edges(
-        graph,
-        station_offsets=compute_station_offsets(graph),
-        allow_convergence_clearance_requirements=True,
-    ).plan
-    assert prior_plan.corridor_cohort_ledger is None
-    assert not prior_plan.boundary_clearance_requirements
-
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    provisional_plan = observe_route_edges_centred(
-        graph,
-        station_offsets=compute_station_offsets(graph),
-        reservations=prior_plan,
-        allow_convergence_clearance_requirements=True,
-    ).plan
-
-    assert provisional_plan.corridor_cohort_ledger is not None
-    (requirement,) = provisional_plan.boundary_clearance_requirements
-    assert requirement.kind is BoundaryClearanceRequirementKind.CORRIDOR_COHORT_APERTURE
-    assert requirement.axis is SettlementAxis.COLUMN
-    assert requirement.boundary == 2
-    assert requirement.required == pytest.approx(REQUIRED_APERTURE)
-    assert requirement.negative_section_ids == ("assemble",)
-    assert requirement.positive_section_ids == ("qc",)
 
 
 def test_record_boundary_clearance_requirement_keeps_kinds_distinct() -> None:

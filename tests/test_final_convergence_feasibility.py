@@ -24,7 +24,6 @@ ROOT = Path(__file__).parents[1]
 
 def test_same_source_channels_from_distinct_systems_never_share_a_carrier() -> None:
     first = convergences._PlanGapChannel(
-        None,
         100.0,
         0.0,
         100.0,
@@ -49,7 +48,6 @@ def test_same_source_channels_from_distinct_systems_never_share_a_carrier() -> N
 
 def test_disjoint_same_system_exit_channels_do_not_share_a_carrier() -> None:
     first = convergences._PlanGapChannel(
-        None,
         100.0,
         0.0,
         100.0,
@@ -79,7 +77,6 @@ def test_same_direction_distinct_lines_require_the_maps_lane_pitch(
     pitch: float,
 ) -> None:
     first = convergences._PlanGapChannel(
-        None,
         100.0,
         0.0,
         100.0,
@@ -145,7 +142,6 @@ def test_plan_gap_channel_rejects_missing_carrier_provenance(field: str) -> None
 
     with pytest.raises(ValueError, match="complete carrier provenance"):
         convergences._PlanGapChannel(
-            None,
             100.0,
             0.0,
             100.0,
@@ -298,7 +294,12 @@ def test_fan_in_coupled_convergence_flanks_move_as_one_allocation() -> None:
         same_line=False, counter_running=False, curve_radius=CURVE_RADIUS
     )
 
-    assert member_channel.start[0] == member_channel.end[0] == 216.0
+    # Nothing pins the two-lane block, so it centres in the gap between the
+    # source and step_a boxes.
+    gap_lo = graph.sections["source"].bbox_x + graph.sections["source"].bbox_w
+    gap_hi = graph.sections["step_a"].bbox_x
+    centred = (gap_lo + gap_hi - OFFSET_STEP) / 2
+    assert member_channel.start[0] == member_channel.end[0] == centred
     assert convergence_columns == {member_channel.start[0] + clearance}
     assert all(plan.owns_geometry for plan in observation.plan.convergence_plans)
 
@@ -316,11 +317,16 @@ def test_genomic_pipeline_mirrored_bundles_keep_exact_line_channels() -> None:
         for channel in convergences._plan_gap_channels(plan, graph, lookup)
         if channel.gap == (0, 1)
     )
-    member_channels = tuple(
-        (plan, channel)
-        for plan in observation.plan.member_geometry_plans
-        for channel in plan.gap_channels
-        if (channel.gap_lo_col, channel.row) == (0, 1)
+    gap_lo = (
+        graph.sections["variant_calling"].bbox_x
+        + graph.sections["variant_calling"].bbox_w
+    )
+    gap_hi = graph.sections["post_vc"].bbox_x
+    drawn_legs = tuple(
+        (route.line_id, start[0])
+        for route in observation.routes
+        for start, end in zip(route.points, route.points[1:])
+        if start[0] == end[0] and gap_lo < start[0] < gap_hi
     )
 
     assert convergence_channels
@@ -331,12 +337,8 @@ def test_genomic_pipeline_mirrored_bundles_keep_exact_line_channels() -> None:
             for _plan, channel in convergence_channels
             if channel.line_ids == frozenset({line_id})
         }
-        member_columns = {
-            channel.start[0]
-            for plan, channel in member_channels
-            if plan.edge.line_id == line_id
-        }
-        assert convergence_columns == member_columns
+        drawn_columns = {x for line, x in drawn_legs if line == line_id}
+        assert convergence_columns == drawn_columns
 
 
 def test_organellar_joint_allocation_freezes_member_before_emission() -> None:
@@ -381,7 +383,13 @@ def test_organellar_joint_allocation_freezes_member_before_emission() -> None:
         same_line=False, counter_running=False, curve_radius=CURVE_RADIUS
     )
 
-    assert member_channel.start[0] == member_channel.end[0] == 256.0
+    # The inner lane of the block turns one full curve radius past the fork,
+    # which holds the block above the gap's centre.
+    fork = graph.stations["__junction_raw_asm__exit_right"].x
+    gap_lo = graph.sections["raw_asm"].bbox_x + graph.sections["raw_asm"].bbox_w
+    gap_hi = graph.sections["organellar_assembly"].bbox_x
+    assert fork + CURVE_RADIUS > (gap_lo + gap_hi - OFFSET_STEP) / 2
+    assert member_channel.start[0] == member_channel.end[0] == fork + CURVE_RADIUS
     assert convergence_columns == {member_channel.start[0] + clearance}
     assert tuple(route.points) == member.points
     assert tuple(

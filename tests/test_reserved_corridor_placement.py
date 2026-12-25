@@ -54,11 +54,10 @@ ROW_CORRIDOR_BOUNDING_BOXES = {
     2: (("branch_right",), ("finish",)),
 }
 
-# A same-row bypass trunk whose gap the ledger sizes to exactly the bundle it
-# carries, so its band is one coordinate wide, and the section bottoms the trunk
-# would size its own depth from sit an OFFSET_STEP shallower than that.
-OFF_BAND_TRUNK_FIXTURE = ROOT / "examples" / "topologies" / "merge_pullaway.mmd"
-OFF_BAND_TRUNK_BOUNDARY = 1
+# A bypass trunk whose row gap is sized to exactly the bundle it carries, so
+# its band is one coordinate wide and any other depth lands outside it.
+OFF_BAND_TRUNK_FIXTURE = ROOT / "examples" / "topologies" / "fan_bypass_shared_band.mmd"
+OFF_BAND_TRUNK_BOUNDARY = 2
 
 # A fold whose branch column is entered from a section spanning the boundary,
 # so the corridor's own blockers sit 7.5px inboard of the raw column midpoint.
