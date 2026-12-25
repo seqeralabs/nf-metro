@@ -513,6 +513,30 @@ def test_facing_ports_on_one_x_are_joined_by_a_riser_between_their_columns() -> 
     assert plan.route_curve_radii[drawn] == (CURVE_RADIUS, CURVE_RADIUS)
 
 
+@pytest.mark.parametrize("section_x_gap", [None, 0.0])
+def test_the_hop_out_of_a_merge_travels_into_its_entry(
+    section_x_gap: float | None,
+) -> None:
+    """A merge junction stands before or past the entry port it feeds, as the
+    gap leaves it; the merged line runs into the port from outside the box and
+    its other feeder joins it on the way down."""
+    path = ROOT / "tests" / "data" / "canvas_placement" / "f8500517.mmd"
+    graph = prepare_graph(
+        path.read_text(), layout_options={"section_x_gap": section_x_gap}
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    drawn = {
+        r.edge.source: points
+        for r, points in zip(plan.routes, plan.route_polylines, strict=True)
+        if r.edge.target == "__merge_sec3__entry_left__l1"
+    }
+    trunk = drawn["__junction_sec0__exit_right"]
+    end, before = trunk[-1], trunk[-2]
+    assert end[0] == graph.stations["sec3__entry_left"].x
+    assert before[0] < end[0] and before[1] == end[1]
+    assert drawn["__junction_sec1__exit_right"][-1][0] == before[0]
+
+
 def test_a_jog_between_overlapping_columns_is_named_by_the_boxes_it_passes() -> None:
     """Two columns whose boxes overlap leave no free gap between them: a jog
     there is drawn under one column's box and over the other's, and is named

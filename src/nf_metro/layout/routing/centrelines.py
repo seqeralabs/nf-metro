@@ -386,7 +386,11 @@ def seated_route(
     lane across the last run) on its own track, and holds its seat on every
     run that passes a corridor leg.  A run that stops on a merge
     trunk's run turns onto the trunk's seat and rides it in the trunk's
-    travel for two corner radii."""
+    travel for two corner radii.
+
+    A merge junction stands on either side of the one entry port the record
+    reads both ends of its hop from, and a widened gap can carry it across, so
+    that hop travels as the junction and the port are placed."""
     key = (edge.source, edge.target, edge.line_id)
     runs = record_runs(ctx, key)
     axes = "".join(run.axis for run in runs)
@@ -411,6 +415,9 @@ def seated_route(
         else:
             raise SeamError(f"{key} run {i} has no lateral")
     signs = [run.sign for run in runs]
+    if end is not None and len(runs) == 1 and edge.source in ctx.merge.junctions:
+        step = axis_split(axes, end)[1] - axis_split(axes, start)[1]
+        signs = [1 if step > 0 else -1] if abs(step) > COORD_TOLERANCE else signs
     if end is None:
         trunk_axis, trunk_sign, trunk_seat = _joined_trunk(ctx, key, last)
         if _joins_straight(ctx, key, last):
