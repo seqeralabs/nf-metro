@@ -4219,6 +4219,8 @@ def _guard_no_split_same_line_fanout_descents(
     out from a single source, two descents that overlap in their Y span must
     ride one fused trunk rather than open at distinct Xs, which would peel the
     farther-reaching branch onto the inside of the nearer one and cross it.
+    Descents whose authored edges share no source station and no target
+    section are two branches.
     """
     _raise_on_first_violation(
         graph,

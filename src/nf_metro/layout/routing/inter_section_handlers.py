@@ -73,13 +73,17 @@ from nf_metro.layout.pass_metrics import (
 from nf_metro.layout.phases._common import _content_station_ys
 from nf_metro.layout.routing.bundle import build_tapered_bundle
 from nf_metro.layout.routing.centrelines import (
+    SeatedRoute,
     _Member,
     _TaperedMember,
     drawn_on_record,
     fan_offsets,
+    fork_departure,
     gather_bundle,
     gather_member_edges,
     gather_tapered_bundle,
+    loops_round_box,
+    record_corner_base,
     record_runs,
     route_along,
     route_hvh_tapered,
@@ -89,8 +93,8 @@ from nf_metro.layout.routing.centrelines import (
     route_tapered,
     route_tapered_anchored,
     route_vhvh_offset,
+    run_seats,
     seated_route,
-    short_runs,
 )
 from nf_metro.layout.routing.common import (
     Direction,
@@ -709,7 +713,9 @@ def _route_planned_lane_transition(
 
 
 def _route_straight_connector(f: _InterFacts) -> RoutedPath | None:
-    """Straight horizontal (same Y) or vertical (same X) connector."""
+    """Straight horizontal (same Y) or vertical (same X) connector, drawn as
+    far as its line's last branch to leave the node it runs to
+    (:func:`fork_departure`)."""
     planned_transition = _route_planned_lane_transition(
         f.edge,
         f.ctx,
@@ -718,7 +724,11 @@ def _route_straight_connector(f: _InterFacts) -> RoutedPath | None:
     if planned_transition is not None:
         return planned_transition
     return route_straight(
-        f.edge, f.ctx, (f.sx, f.sy), (f.tx, f.ty), base_radius=f.ctx.curve_radius
+        f.edge,
+        f.ctx,
+        (f.sx, f.sy),
+        fork_departure(f.ctx, f.edge, f.tgt),
+        base_radius=f.ctx.curve_radius,
     )
 
 
@@ -1502,11 +1512,15 @@ def _row_under_run_y(
             if s.grid_row > row
             and grid_spans_overlap(section_column_span(s), (src_col + 1, tgt_col))
         ),
-        key=section_header_top,
+        key=lambda s: section_header_top(graph, s),
         default=None,
     )
-    if lowest is not None and y > (cap := section_header_safe_cap(lowest)):
-        y = cap if cap >= row_bottom else (row_bottom + section_header_top(lowest)) / 2
+    if lowest is not None and y > (cap := section_header_safe_cap(graph, lowest)):
+        y = (
+            cap
+            if cap >= row_bottom
+            else (row_bottom + section_header_top(graph, lowest)) / 2
+        )
     return held_in_reserved_gap_band(graph, y, reserved)
 
 
@@ -1569,14 +1583,18 @@ def _left_entry_kind(f: _InterFacts) -> CorridorShape | None:
     rightward-lead-out ``WRAP`` would claw its leftward channel run back across
     a tall source box (a folded TB bridge feeding a sink below and to the left).
 
-    Everything else wraps leftward through the inter-row gap.  When that gap
-    horizontal lands inside an intervening section, the feed descends the clear
-    ``CORRIDOR`` if one exists.  Failing that, a source a row (or more) ABOVE
-    the target reaches its port through the clear band abutting the target row
-    (``GAP_ABOVE``), or, where the source-adjacent band is blocked by a packed
-    cell-mate boxing in a fan junction, peels off through a clear descent column
-    between the two bands (``BAND_HOP``).  The remaining feeds dive below the
-    whole target row and run the full width back.
+    Everything else wraps leftward through a row gap (``WRAP``).  A feed that
+    passes a whole row on its way down traverses the gap under its own
+    source's row wherever that wrap crosses no other section
+    (:func:`_left_entry_source_gap_fits`): the one gap every such branch of
+    its source passes, so the branches of one line, and the lines of one
+    bundle, share one path down to the row each peels off at.  A feed into
+    the next row has the one gap between the two.  When the wrap is blocked,
+    the feed descends the clear ``CORRIDOR`` if one exists.  Failing that, a
+    source a row (or more) ABOVE the target reaches its port through the clear
+    band abutting the target row (``GAP_ABOVE``), or peels off through a clear
+    descent column between the two bands (``BAND_HOP``).  The remaining feeds
+    dive below the whole target row and run the full width back.
     """
     src, tgt, ctx, graph = f.src, f.tgt, f.ctx, f.graph
     if f.is_left_exit:
@@ -1592,7 +1610,11 @@ def _left_entry_kind(f: _InterFacts) -> CorridorShape | None:
         reserved=ctx.reserved_bands.rows,
     )
     exclude = {src.section_id} if src.section_id else set[str]()
-    if not f.h_segment_crosses_other_section(f.sx, f.tx, wrap_hy, exclude):
+    source_gap_row = _left_entry_source_gap_row(f)
+    if source_gap_row is not None:
+        if _left_entry_source_gap_fits(f, source_gap_row):
+            return CorridorShape.WRAP
+    elif not f.h_segment_crosses_other_section(f.sx, f.tx, wrap_hy, exclude):
         return CorridorShape.WRAP
     if _corridor_is_viable(ctx, src, tgt):
         return CorridorShape.CORRIDOR
@@ -1602,6 +1624,48 @@ def _left_entry_kind(f: _InterFacts) -> CorridorShape | None:
         if _left_entry_band_hop_is_clear(f):
             return CorridorShape.BAND_HOP
     return None
+
+
+def _left_entry_source_gap_row(f: _InterFacts) -> int | None:
+    """The row under the row gap a LEFT-entry feed from above meets first on
+    leaving its source's row, where that is not its target's own row: the
+    feed then passes a whole row of sections on its way down, and more than
+    one row gap could hold its traverse.  ``None`` otherwise."""
+    if f.src_row is None or f.tgt_row is None:
+        return None
+    between = [
+        section_row_span(section)[0]
+        for section in f.graph.sections.values()
+        if section.bbox_h > 0 and f.src_row < section_row_span(section)[0] < f.tgt_row
+    ]
+    return min(between, default=None)
+
+
+def _left_entry_source_gap_fits(f: _InterFacts, gap_row: int) -> bool:
+    """Whether a LEFT-entry feed from above fits the wrap whose traverse runs
+    in the row gap under its own source's row, the band above *gap_row*.
+
+    Every branch leaving the source's row for an entry to its west and below
+    passes that gap, so a feed that traverses it stays with the bundle it
+    leaves in, and with its own line's other branches, down to the row each
+    one peels off at.  The gap must hold the run, and none of the three
+    moving legs may cross another section: the turn beside the source, the
+    traverse, and the descent down the target column's outward side past
+    every row between.
+    """
+    graph, src, tgt, ctx = f.graph, f.src, f.tgt, f.ctx
+    if not _gap_above_holds_run(graph, gap_row):
+        return False
+    gy = _gap_above_channel_y(ctx, gap_row)
+    _fan, pos_n, _delta, corner_x = _wrap_fan_geometry(
+        ctx, f.edge, src, f.i, f.n, Direction.D
+    )
+    vx = _left_entry_descent_x(ctx, tgt.x, pos_n)
+    if f.v_segment_crosses_other_section(corner_x, src.y, gy):
+        return False
+    if f.v_segment_crosses_other_section(vx, gy, tgt.y):
+        return False
+    return not f.h_segment_crosses_other_section(vx, src.x, gy)
 
 
 def _route_left_entry_family(f: _InterFacts) -> RoutedPath | None:
@@ -1844,7 +1908,7 @@ def _left_entry_over_top_geometry(f: _InterFacts) -> _EntryWrapGeometry:
     pos_n, delta, corner_x, descent_x, channel_y = _left_entry_over_top_legs(f)
     span_lo, span_hi = sorted((corner_x, descent_x))
     crossed_header_caps = [
-        section_header_top(section) - NEXT_ROW_HEADER_BADGE_CLEARANCE
+        section_header_top(graph, section) - NEXT_ROW_HEADER_BADGE_CLEARANCE
         for section in graph.sections.values()
         if section.bbox_w > 0
         and section.bbox_h > 0
@@ -1950,7 +2014,21 @@ def _merge_entry_route_kind(f: _InterFacts) -> _MergeEntryRoute:
 
 
 def _merge_landing_room(f: _InterFacts) -> tuple[BoundaryClearanceRequirement, ...]:
-    """Room a merge feeder's landing run is owed beneath the boxes over it.
+    """Room the L-shape's landing run, from the feeder's own X, is owed."""
+    assert f.merge_ep is not None
+    lo_x, hi_x = sorted((f.sx, f.merge_ep.x))
+    return merge_landing_room(f.graph, f.merge_ep, lo_x, hi_x, f.endpoint_section_ids)
+
+
+def merge_landing_room(
+    graph: MetroGraph,
+    ep: Station,
+    lo_x: float,
+    hi_x: float,
+    endpoint_section_ids: frozenset[str],
+) -> tuple[BoundaryClearanceRequirement, ...]:
+    """Room a merge feeder's landing run over ``lo_x``-``hi_x`` is owed
+    beneath the boxes over it.
 
     The run lands along a side entry port's Y.  A box from an earlier grid row
     than the entry's section, over the run's span, with every marker and side
@@ -1960,18 +2038,15 @@ def _merge_landing_room(f: _InterFacts) -> tuple[BoundaryClearanceRequirement, .
     clearance below the box's bottom edge, padding included.  One requirement
     per box short of it, measured from the entry port.
     """
-    graph, ep = f.graph, f.merge_ep
-    assert ep is not None
     port = graph.ports.get(ep.id)
     if port is None or port.side not in (PortSide.LEFT, PortSide.RIGHT):
         return ()
     target = graph.section_for_port(port)
     required = inter_row_edge_clearance()
-    lo_x, hi_x = sorted((f.sx, ep.x))
     room: list[BoundaryClearanceRequirement] = []
     for box in graph.sections.values():
         if (
-            box.id in f.endpoint_section_ids
+            box.id in endpoint_section_ids
             or box.grid_row >= target.grid_row
             or box.bbox_h <= 0
             or box.bbox_x >= hi_x
@@ -2602,18 +2677,24 @@ def decide_corridor_paths(graph: MetroGraph) -> None:
     """Decide every inter-section connection's corridor path, once per pass.
 
     Runs at the corridor stage that closes the positioning pass, from its
-    placement, its lane plan and its fan plans, which it reads and never
-    writes.  The routing context is the one routing builds with no
+    placement, its lane plan and its fan plans, which the decisions read and
+    never write.  The routing context is the one routing builds with no
     reservations and before any exit-turn or convergence planning, so a
-    reserved band feeds seats only, never a choice.
+    reserved band feeds seats only, never a choice.  The stage then widens
+    each gap by what the record's seat groups are short of in it
+    (:func:`~nf_metro.layout.envelope_settlement.widen_gaps_for_seats`),
+    its one write to the placement, so every later reader places the record
+    in gaps that hold it.
     """
     from nf_metro.layout.corridor_order import corridor_record
+    from nf_metro.layout.envelope_settlement import widen_gaps_for_seats
     from nf_metro.layout.routing.offsets import compute_station_offsets
 
     with graph_radius_context(graph):
         ctx = build_active_routing_context(graph, compute_station_offsets(graph))
         paths = corridor_paths(ctx)
         graph._corridor_plan = CorridorPlan(paths, corridor_record(ctx, paths))
+    widen_gaps_for_seats(graph)
 
 
 def corridor_paths(ctx: _RoutingCtx) -> dict[EdgeKey, CorridorPath]:
@@ -5025,80 +5106,90 @@ def _route_on_record(
     full radius; the draw-time seat check rejects it."""
     mine = seated_route(ctx, edge, src, tgt)
     key = (edge.source, edge.target, edge.line_id)
-    radius = min(
-        (stretch / 2 for _i, stretch, pinned in short_runs(ctx, key, mine) if pinned),
-        default=ctx.curve_radius,
-    )
+    runs = record_runs(ctx, key)
     route = route_seated(
         ctx,
         edge,
         src,
         tgt,
-        base_radius=radius,
+        base_radius=record_corner_base(ctx, edge, src, tgt),
         min_radius=COORD_TOLERANCE,
-        normalize_exempt=False,
+        normalize_exempt=loops_round_box(runs),
     )
     if route is None:
         return None
-    runs = record_runs(ctx, key)
-    for i in range(1, len(mine.axes) - 1):
-        rise = mine.laterals[i + 1] - mine.laterals[i - 1]
-        if mine.axes[i] == "x" and rise and i < len(runs):
-            gap = _record_column_gap(ctx, runs[i], mine.laterals[i])
-            if gap is not None:
-                route.declare_gap_slot(
-                    lo_col=gap[0],
-                    hi_col=gap[0] + 1,
-                    row=gap[1],
-                    direction=vertical_direction(rise),
-                    slot_index=0,
-                    n_slots=1,
-                    segment=i,
-                )
+    query = ctx.graph.fan_plan_query
+    binding = (
+        query.route_emission_for_resolved_edge(resolved_edge_of(edge))
+        if query is not None
+        else None
+    )
+    if binding is not None:
+        route.fan_plan_id = binding[0].id
+        route.fan_route_emitter = binding[2].emitter.value
+    _file_record_landing_room(ctx, edge, src, tgt, runs, mine)
+    for i, (run, seat) in enumerate(zip(runs, run_seats(ctx, key), strict=True)):
+        if run.axis != "x" or seat is None:
+            continue
+        gap = _record_gap(ctx, run)
+        if gap is not None:
+            route.declare_gap_slot(
+                lo_col=gap[0],
+                hi_col=gap[0] + 1,
+                row=gap[1],
+                direction=vertical_direction(run.sign),
+                slot_index=0,
+                n_slots=1,
+                segment=i,
+            )
     return route
 
 
-def _record_column_gap(
-    ctx: _RoutingCtx, run: RunLegs, seat: float
-) -> tuple[int, int] | None:
-    """The ``(lower column, row)`` of the inter-column gap vertical *run*
-    holds at *seat*, from its record: the topmost of its strips that lies
-    between grid columns.  Where the strip spans columns empty in its band,
-    the gap is the one between placed columns that holds the seat.  A run
-    in no such strip, outside the outermost columns, holds no gap."""
+def _file_record_landing_room(
+    ctx: _RoutingCtx,
+    edge: Edge,
+    src: Station,
+    tgt: Station,
+    runs: Sequence[RunLegs],
+    mine: SeatedRoute,
+) -> None:
+    """File the room a merge feeder's record owes its landing run: the last
+    run, level on the merge's side entry port, from the riser before it to
+    the port (:func:`merge_landing_room`)."""
+    port_id = ctx.merge.entry_port_for.get(edge.target)
+    if port_id is None or runs[-1].stop or len(runs) < 2 or mine.axes[-1] != "y":
+        return
+    ep = ctx.graph.stations[port_id]
+    lo_x, hi_x = sorted((mine.laterals[-2], ep.x))
+    endpoints = frozenset(section_ids_of_stations(ctx.graph, src, tgt))
+    for requirement in merge_landing_room(ctx.graph, ep, lo_x, hi_x, endpoints):
+        if requirement not in ctx.boundary_clearance_requirements:
+            ctx.boundary_clearance_requirements.append(requirement)
+
+
+def _record_gap(ctx: _RoutingCtx, run: RunLegs) -> tuple[int, int] | None:
+    """The ``(lower index, band)`` of the gap between adjacent grid columns
+    (rows) *run* holds, from its record: the gap its lateral position names,
+    in the topmost (leftmost) band where a section bounds its strip.  A run
+    level with a column (row), between packed mates, or outside the outermost
+    ones holds none."""
     from nf_metro.layout.corridor_membership import grid_of
 
-    sections = ctx.graph.sections
-    cols = {s.grid_col for s in sections.values() if s.bbox_w > 0}
+    across, along = ("col", "row") if run.axis == "x" else ("row", "col")
+    indices = grid_of(ctx.graph).indices
     for leg in sorted(run.legs, key=lambda leg: min(leg.span)):
         if leg.key is None or not (leg.key.low or leg.key.high):
             continue
-        low = max(
-            (
-                sections[s].grid_col + max(1, sections[s].grid_col_span) - 1
-                for s in leg.key.low
-            ),
-            default=None,
-        )
-        high = min((sections[s].grid_col for s in leg.key.high), default=None)
-        if low is None:
-            assert high is not None
-            first = last = high - 1
-        else:
-            first = last = low
-            if high is not None:
-                last = high - 1
-        gaps = [c for c in range(first, last + 1) if c in cols and c + 1 in cols]
-        if len(gaps) > 1:
-            gaps = [
-                c
-                for c in gaps
-                if (edges := column_gap_edges(ctx.graph, c, c + 1))[0]
-                <= seat
-                <= edges[1]
-            ]
-        if gaps:
-            return gaps[0], grid_of(ctx.graph).indices["row"][min(leg.span)]
+        band = min(leg.span)
+        position = run.lateral
+        if position[0] == "split":
+            _, first, rest, lo, hi = position
+            position = first if lo <= band <= hi else rest
+        if position[0] != "gap" or not 0 < position[1] < len(indices[across]):
+            continue
+        low, high = indices[across][position[1] - 1 : position[1] + 1]
+        if high == low + 1:
+            return low, indices[along][band]
     return None
 
 
@@ -6037,7 +6128,9 @@ def _top_entry_above_channel_y(ctx: _RoutingCtx, tgt_sec: Section) -> float:
         default=tgt_sec.bbox_y,
     )
     badge_clear_y = (
-        section_header_top(tgt_sec) - NEXT_ROW_HEADER_BADGE_CLEARANCE - ctx.curve_radius
+        section_header_top(ctx.graph, tgt_sec)
+        - NEXT_ROW_HEADER_BADGE_CLEARANCE
+        - ctx.curve_radius
     )
     return max(corridor_y, badge_clear_y)
 

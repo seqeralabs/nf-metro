@@ -3,7 +3,10 @@
 A corridor is the free strip, inside one grid band, between two laterally
 adjacent occupants of that band.  The band is a grid row for a vertical run and
 a grid column for a horizontal one; an occupant is a section that draws its box
-and whose cell range covers the band.  Packed cell-mates stand side by side, so
+or holds stations, and whose cell range covers the band.  A section that draws
+no box still holds stations no other line may run through, so it bounds a
+strip as a drawn box does, with the same edge margin and the badge band
+:func:`boxes_of` gives every section.  Packed cell-mates stand side by side, so
 a vertical run between two of them faces each alone, while a horizontal run
 passing a pack faces the whole cell.  No occupant on a side is the canvas
 margin (:data:`MARGIN`); an empty cell is no boundary, the strip runs on through
@@ -22,18 +25,31 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, replace
 from enum import Enum
+from itertools import pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, TypeAlias
 
+from nf_metro.layout.constants import SECTION_HEADER_PROTRUSION
 from nf_metro.layout.corridor_plan import CorridorLevel, CorridorShape
-from nf_metro.layout.geometry import packed_section_visual_order
-from nf_metro.layout.routing.common import Direction, section_header_top
+from nf_metro.layout.geometry import box_growth_sign, packed_section_visual_order
+from nf_metro.layout.pass_metrics import bypass_clearance
+from nf_metro.layout.routing.common import (
+    Direction,
+    section_header_extent,
+    section_header_top,
+)
 from nf_metro.layout.routing.families import RouteFamilyId
 from nf_metro.layout.routing.inter_section_handlers import _build_inter_facts
 from nf_metro.layout.routing.offsets import _recorded_approach
-from nf_metro.parser.model import FORK_JUNCTION_PREFIX, MERGE_JUNCTION_PREFIX, PortSide
+from nf_metro.parser.model import (
+    FORK_JUNCTION_PREFIX,
+    MERGE_JUNCTION_PREFIX,
+    Port,
+    PortSide,
+)
 
 if TYPE_CHECKING:
     from nf_metro.layout.corridor_plan import CorridorPath
@@ -146,7 +162,9 @@ class Grid:
         self,
         cells: Mapping[str, tuple[Span, Span, bool]],
         packs: Mapping[tuple[int, int], tuple[str, ...]],
+        leftward: AbstractSet[str] = frozenset(),
     ) -> None:
+        """*leftward* names the sections whose box grows leftward."""
         used: dict[str, set[int]] = {"col": set(), "row": set()}
         for cols, rows, _occ in cells.values():
             used["col"].update(range(cols[0], cols[1] + 1))
@@ -171,6 +189,23 @@ class Grid:
             )
             for sid, (cols, rows, occ) in cells.items()
         }
+        self.right_hung = frozenset(
+            cell.cols[0]
+            for sid, cell in self.cells.items()
+            if sid in leftward and cell.cols[0] == cell.cols[1]
+        )
+        """The columns whose boxes line up on their right edge: those holding
+        a box that grows leftward.  Every other column's line up on its left."""
+
+    def passed_in_column(self, pos: Position, beside: str) -> tuple[str, int] | None:
+        """The box a run in a gap between packed mates passes where it runs
+        beside *beside*, a section alone in its cell in another row of their
+        column, with the side it stands on: the edge that column's boxes line
+        up on, which one or more mates part the run from."""
+        cell = self.cells[beside]
+        if pos[0] != "pgap" or cell.cols != (pos[1], pos[1]) or self.packed(beside):
+            return None
+        return beside, 1 if pos[1] in self.right_hung else -1
 
     def lateral(self, sid: str, axis: str) -> Span:
         """*sid*'s span on the lateral axis of a run of *axis*."""
@@ -185,6 +220,18 @@ class Grid:
     def packed(self, sid: str) -> bool:
         pack = self.cells[sid].pack
         return pack is not None and pack[3] > 1
+
+    def mates(self, sid: str) -> set[str]:
+        """The sections packed into one cell with *sid*, itself included,
+        which a run level with one of them passes by rank, not by band."""
+        pack = self.cells[sid].pack
+        if pack is None or pack[3] < 2:
+            return set()
+        return {
+            other
+            for other, cell in self.cells.items()
+            if cell.pack is not None and cell.pack[:2] == pack[:2]
+        }
 
     def occupants(self, axis: str, band: int) -> list[str]:
         return [
@@ -211,6 +258,35 @@ class Grid:
             return (cell[-1] if last else cell[0],)
         return tuple(cell)
 
+    def across(self, axis: str, gap: int, band: int) -> str | None:
+        """The occupant of *band* that spans both sides of *gap*, which a
+        run of *axis* standing in that gap would run through."""
+        return next(
+            (
+                s
+                for s in self.occupants(axis, band)
+                if self.lateral(s, axis)[0] < gap <= self.lateral(s, axis)[1]
+            ),
+            None,
+        )
+
+    def through(self, axis: str, pos: Position, band: int, held: bool) -> list[str]:
+        """The occupants of *band* a run of *axis* at *pos* runs through:
+        those spanning both sides of its gap or, for a run *held* at a port,
+        those standing on every band the port's section stands on.  One
+        standing on only some of them leaves the port the rest."""
+        if pos[0] == "gap":
+            across = self.across(axis, pos[1], band)
+            return [] if across is None else [across]
+        if not held:
+            return []
+        lo, hi = pos[1], pos[-1]
+        return [
+            s
+            for s in self.occupants(axis, band)
+            if self.lateral(s, axis)[0] <= lo and hi <= self.lateral(s, axis)[1]
+        ]
+
     def facing(
         self, axis: str, pos: Position, band: int
     ) -> tuple[Boundary, Boundary] | str:
@@ -235,13 +311,9 @@ class Grid:
             pos = ("band", col)
         if pos[0] == "gap":
             g = pos[1]
-            across = [
-                s
-                for s in occ
-                if self.lateral(s, axis)[0] < g <= self.lateral(s, axis)[1]
-            ]
-            if across:
-                return across[0]
+            across = self.across(axis, g, band)
+            if across is not None:
+                return across
             lows = [s for s in occ if self.lateral(s, axis)[1] < g]
             highs = [s for s in occ if self.lateral(s, axis)[0] >= g]
         else:
@@ -349,6 +421,14 @@ class EdgeInput:
     approach record sends the connection round its entry's band on."""
     trunk: str | None = None
     """For a merge branch, the section its merge's trunk leaves from."""
+    onto: EdgeInput | None = None
+    """For a merge branch, its merge's trunk connection."""
+    landing: int = 0
+    """The screen sign from the source's port to where a run crossing outside
+    the target's port lies, along that port's own axis."""
+    entered: frozenset[tuple[str, PortSide, str]] = frozenset()
+    """Each section, side and line the section takes in through an entry port
+    on that side."""
 
 
 class _Runs:
@@ -363,8 +443,9 @@ class _Runs:
 
     def at(self, token: str) -> Run:
         """``<axis><rel><who>``: rel ``<`` the gap before, ``>`` the gap after,
-        ``_`` the gap after the first band, ``#`` the own band of section
-        ``S`` or ``T``, on the run's lateral axis.  ``<first>|<rest>`` stands
+        ``_`` the gap after the first band, ``)`` (``(``) the gap before the
+        next section after (before) it along that axis, ``#`` the own band of
+        section ``S`` or ``T``, on the run's lateral axis.  ``<first>|<rest>`` stands
         at *first* across the source's along span and at *rest* elsewhere."""
         if "|" in token:
             first, rest = token.split("|")
@@ -375,27 +456,112 @@ class _Runs:
             return axis, self.channel()
         if rel == "~":
             toward = self.e.sign_y if axis == "y" else self.e.sign_x
+            toward = toward or {"below": 1}.get(self.e.approach, -1)
             rel = (
                 (">" if toward > 0 else "<")
                 if who == "S"
                 else ("<" if toward > 0 else ">")
             )
         sid = self.section(who)
+        if rel in "()":
+            beyond = self._next_along(sid, axis, after=rel == ")")
+            if beyond is not None:
+                return axis, ("gap", beyond)
+            rel = ">" if rel == ")" else "<"
+        if rel in "<>":
+            return axis, self.beside(sid, axis, rel)
+        if rel == "_":
+            return axis, ("gap", self.grid.lateral(sid, axis)[0] + 1)
+        return axis, self.own(self.section(who), axis)
+
+    def beside(self, sid: str, axis: str, rel: str) -> Position:
+        """Where a run of *axis* stands beside *sid*, before (``<``) or after
+        (``>``) it: the gap between two packed mates, else the grid gap."""
         span = self.grid.lateral(sid, axis)
         pack = self.grid.cells[sid].pack
         if axis == "x" and pack is not None and pack[3] > 1:
             col, row, rank, size = pack
             if rel == "<" and rank > 0:
-                return axis, ("pgap", col, row, rank)
+                return ("pgap", col, row, rank)
             if rel == ">" and rank + 1 < size:
-                return axis, ("pgap", col, row, rank + 1)
-        if rel == "<":
-            return axis, ("gap", span[0])
-        if rel == ">":
-            return axis, ("gap", span[1] + 1)
-        if rel == "_":
-            return axis, ("gap", span[0] + 1)
-        return axis, self.own(self.section(who), axis)
+                return ("pgap", col, row, rank + 1)
+        return ("gap", span[0] if rel == "<" else span[1] + 1)
+
+    def crossing(self, lead: str, reach: str) -> str:
+        """The run joining *lead*, the riser beside the source, to *reach*,
+        the one beside the target: in the gap beside the source, so the route
+        passes the sections between the two on its way along *reach*.
+
+        It lies beside the target where *reach* would meet one of those: one
+        taking another line in from the gap *reach* stands in, or, where
+        *reach* stands between packed mates, one spanning their column.  A
+        section taking the route's own line in on that side is not met: the
+        route is a branch of the run that feeds it.  *lead* passes the
+        sections instead, so it must stand in a gap of the grid."""
+        axis, rel = reach[0], reach[1]
+        across = "y" if axis == "x" else "x"
+        stands = self.at(reach)[1]
+        near, far = sorted(
+            self.grid.lateral(end.section, across) for end in (self.e.src, self.e.tgt)
+        )
+
+        def meets(sid: str) -> bool:
+            lines = {
+                line
+                for s, side, line in self.e.entered
+                if s == sid and side is self.e.tgt.side
+            }
+            if self.e.edge[2] in lines:
+                return False
+            first, last = self.grid.lateral(sid, axis)
+            if stands[0] == "pgap":
+                return first <= stands[1] <= last
+            return bool(lines) and self.beside(sid, axis, rel) == stands
+
+        met = self.at(lead)[1][0] == "gap" and any(
+            meets(sid)
+            for sid, cell in self.grid.cells.items()
+            if cell.occupant
+            and near[1] < self.grid.lateral(sid, across)[0]
+            and self.grid.lateral(sid, across)[1] < far[0]
+        )
+        return f"{across}~{'T' if met else 'S'}"
+
+    def _next_along(self, sid: str, axis: str, after: bool) -> int | None:
+        """The gap across a run of *axis* on the near side of the first
+        section past *sid* in the band *sid* starts in: a column gap in its
+        row for a vertical run, a row gap in its column for a horizontal one.
+        ``None`` where the band holds none there or *sid* is packed."""
+        if self.grid.packed(sid):
+            return None
+        lo, hi = self.grid.lateral(sid, axis)
+        spans = [
+            self.grid.lateral(s, axis)
+            for s in self.grid.occupants(axis, self.grid.along(sid, axis)[0])
+        ]
+        if after:
+            return min((a for a, _ in spans if a > hi), default=None)
+        return max((b + 1 for _, b in spans if b < lo), default=None)
+
+    def passes_row_of_target(self, riser: str) -> bool:
+        """Whether a section of the target's row stands in a column between
+        *riser*, a column gap, and the target."""
+        target = self.grid.cells[self.e.tgt.section]
+        pos = self.at(riser)[1]
+        if pos[0] != "gap":
+            return False
+        between = (
+            range(pos[1], target.cols[0])
+            if pos[1] <= target.cols[0]
+            else range(target.cols[1] + 1, pos[1])
+        )
+        return any(
+            c.occupant
+            and c.rows[0] <= target.rows[1]
+            and target.rows[0] <= c.rows[1]
+            and any(c.cols[0] <= col <= c.cols[1] for col in between)
+            for c in self.grid.cells.values()
+        )
 
     def channel(self) -> Position:
         """The row gap a U bypass's trunk runs in (``y=B``): from structure
@@ -406,8 +572,13 @@ class _Runs:
         of its two ends.  Across rows it passes under every section of its
         column range, except into a target on the bottommost row, which it
         reaches through the gap above that row.  A merge branch drops to the
-        channel of its merge's trunk.
+        crossing its merge's trunk states.
         """
+        if self.e.onto is not None:
+            trunk = edge_runs(self.grid, self.e.onto) or ()
+            for run in trunk[1:-1]:
+                if run.axis == "y":
+                    return run.lateral
         src, tgt = self.e.trunk or self.e.src.section, self.e.tgt.section
         grid = self.grid
         s, t = grid.cells[src], grid.cells[tgt]
@@ -415,7 +586,7 @@ class _Runs:
         occupants = [c for c in grid.cells.values() if c.occupant]
         if s.rows[0] != t.rows[0]:
             if t.rows[0] == max(c.rows[0] for c in occupants) and t.rows[0] > 0:
-                return ("gap", t.rows[0])
+                return ("gap", self._reached(s, t.rows[0]))
             spanned = [c for c in occupants if lo <= c.cols[0] <= hi]
         else:
             in_row = [c for c in occupants if c.rows[0] == s.rows[0]]
@@ -423,6 +594,22 @@ class _Runs:
                 c for c in in_row if c.cols[0] in (lo, hi)
             ]
         return ("gap", max(c.rows[1] for c in spanned) + 1)
+
+    def _reached(self, s: GridCell, gap: int) -> int:
+        """The row gap nearest *gap* that the riser beside source cell *s*
+        reaches going down: it stops above the first row holding a section
+        that lies across the riser's column gap, since a riser passing that
+        row would run through that section."""
+        column_gap = s.cols[1] + 1 if self.e.src.side is PortSide.RIGHT else s.cols[0]
+        for row in range(s.rows[1] + 1, gap):
+            if any(
+                c.occupant
+                and c.rows[0] <= row <= c.rows[1]
+                and c.cols[0] < column_gap <= c.cols[1]
+                for c in self.grid.cells.values()
+            ):
+                return row
+        return gap
 
     @property
     def same_row(self) -> bool:
@@ -443,6 +630,15 @@ class _Runs:
         connection's own port difference on its travel axis, whatever its
         ends' bands."""
         return [self.at(token) for token in text.split() if token[0] != "="]
+
+    def held(self, text: str) -> list[End | None]:
+        """The route end each run is held level with (``#``), ``None`` for a
+        run that stands in a gap."""
+        return [
+            (self.e.src if token[2] == "S" else self.e.tgt) if token[1] == "#" else None
+            for token in text.split()
+            if token[0] != "="
+        ]
 
     def travels(self, text: str) -> list[int | None]:
         own = {"x": self.e.sign_y, "y": self.e.sign_x}
@@ -500,6 +696,125 @@ class RunLegs:
     """A source port's lead into a riser that lands straight on a target
     port its own ports share the coordinate along it with: the lead has no
     length, so the route draws from its riser."""
+    rests: int = 0
+    """The screen side of the one flank its gap lies beside, where its strip
+    runs on through free bands to the other: the gaps of those bands share
+    the strip, and the run stands in its own, against that flank."""
+    across: tuple[tuple[str, int, int], ...] = ()
+    """The section standing diagonally across each turn the run makes
+    between two gaps, in the cell neither run passes: its id, the screen side
+    of the run it lies on, and the step to the other run of the turn."""
+    passing: bool = False
+    """The run passes beside a section standing on the bands of the port the
+    route is held level with either side of it; it keeps that level where its
+    strip leaves the level free."""
+    walls: tuple[tuple[str, int], ...] = ()
+    """The sections of :attr:`across` the run stands clear of, each with its
+    side: the seat settles them on the placed boxes."""
+
+
+def _spanned(
+    grid: Grid, e: EdgeInput, runs: Sequence[Run], end: Position | None
+) -> list[tuple[Position, Position]]:
+    """Each of *runs*' along positions: where it starts and where it ends."""
+    last = end if end is not None else _end_position(grid, e.tgt, runs[-1][0])
+    at = [_end_position(grid, e.src, runs[0][0]), *(pos for _axis, pos in runs)]
+    ends = [*(pos for _axis, pos in runs[1:]), last]
+    return [(at[0] if i == 0 else runs[i - 1][1], ends[i]) for i in range(len(runs))]
+
+
+def clear_of_boxes(
+    grid: Grid,
+    e: EdgeInput,
+    runs: Sequence[Run],
+    travels: Sequence[int | None],
+    held: Sequence[End | None],
+    end: Position | None,
+) -> tuple[list[Run], list[int | None], frozenset[int]]:
+    """*runs* with each one that would run through a section stated round it,
+    and the places of those that pass beside a section for a run held at a
+    port.
+
+    A run standing in a gap takes the nearest gap clear of every section
+    along it.  A run held at a port leaves the port's level in the gap before
+    the sections standing on the port's bands, passes beside them, and
+    returns in the gap after them unless the next run turns off there.  Its
+    own end's section is one of them where the run reaches the port from the
+    section's far side."""
+    out: list[Run] = []
+    signs: list[int | None] = []
+    passing: set[int] = set()
+    spans = _spanned(grid, e, runs, end)
+    mates = grid.mates(e.src.section) | grid.mates(e.tgt.section)
+    for i, (axis, pos) in enumerate(runs):
+        start, stop = spans[i]
+        bands = _bands_between(start, stop)
+        through = [
+            [
+                s
+                for s in grid.through(axis, pos, band, held[i] is not None)
+                if (axis == "x" or s not in mates)
+                and not any(
+                    s == at.section and _NORMAL_AXIS[at.side] != axis
+                    for at in (e.src, e.tgt)
+                )
+            ]
+            for band in bands
+        ]
+        hit = [k for k, found in enumerate(through) if found]
+        if not hit or e.trunk in through[hit[0]]:
+            out.append((axis, pos))
+            signs.append(travels[i])
+            continue
+        off = spans[i - 1][0] if i > 0 else pos
+        on = spans[i + 1][1] if i + 1 < len(runs) else pos
+        low = {"above": 0, "below": 1}.get(e.approach, 0)
+
+        def cost(gap: int, off: Position = off, on: Position = on) -> tuple[Any, ...]:
+            at = _numeric(("gap", gap))
+            travel = abs(at - _numeric(off)) + abs(at - _numeric(on))
+            return travel, abs(at - _numeric(pos)), gap if low == 0 else -gap
+
+        if held[i] is None:
+            reach = max(grid.lateral(s, axis)[1] for s in grid.cells) + 1
+            clear = [
+                gap
+                for gap in range(reach + 1)
+                if not any(grid.across(axis, gap, band) for band in bands)
+            ]
+            out.append((axis, ("gap", min(clear, key=cost))))
+            signs.append(travels[i])
+            continue
+        spanned = [grid.lateral(s, axis) for found in through for s in found]
+        beside = (
+            "gap",
+            min((min(a for a, _ in spanned), max(b for _, b in spanned) + 1), key=cost),
+        )
+        up = _numeric(stop) >= _numeric(start)
+        before = ("gap", bands[hit[0]] + (0 if up else 1))
+        after = ("gap", bands[hit[-1]] + (1 if up else 0))
+        other = "y" if axis == "x" else "x"
+        around: list[Run] = [(axis, beside)]
+        if i == 0 or hit[0] > 0:
+            around = [(axis, pos), (other, before), *around]
+        if i == len(runs) - 1 or hit[-1] < len(bands) - 1:
+            around = [*around, (other, after), (axis, pos)]
+        passing.add(len(out) + around.index((axis, beside)))
+        out.extend(around)
+        signs.extend([None] * len(around))
+    return out, signs, frozenset(passing)
+
+
+class RecordError(RuntimeError):
+    """A connection's stated runs cannot be drawn clear of the sections."""
+
+
+def _across(grid: Grid, axis: str, pos: Position, band: int) -> str | None:
+    """The occupant a run of *axis* at *pos* runs through in *band*."""
+    if pos[0] == "split":
+        _, first, rest, lo, hi = pos
+        pos = first if lo <= band <= hi else rest
+    return grid.across(axis, pos[1], band) if pos[0] == "gap" else None
 
 
 def run_legs(
@@ -508,6 +823,7 @@ def run_legs(
     runs: list[Run],
     travels: list[int | None],
     end: Position | None = None,
+    passing: AbstractSet[int] = frozenset(),
 ) -> tuple[RunLegs, ...]:
     """Each run's legs, merged where neighbouring bands share one facing
     pair; the last run stops at *end* where given, else at the target's
@@ -534,10 +850,23 @@ def run_legs(
         else:
             travel = Direction.R if sign > 0 else Direction.L
         legs: list[Leg] = []
+        walls: list[tuple[str, int]] = []
         for band in bands:
             f = grid.facing(axis, pos, band)
+            if (
+                isinstance(f, str)
+                and f not in (e.src.section, e.tgt.section, e.trunk)
+                and f == _across(grid, axis, pos, band)
+            ):
+                raise RecordError(
+                    f"{e.edge} run {i} is stated through {f}, which spans "
+                    f"both sides of its gap in band {band}"
+                )
             if isinstance(f, str):
                 leg = Leg(LegKind.BESIDE, (band, band), beside=f)
+                passed = grid.passed_in_column(pos, f)
+                if passed is not None and passed not in walls:
+                    walls.append(passed)
             else:
                 leg = Leg(
                     LegKind.CORRIDOR,
@@ -559,9 +888,37 @@ def run_legs(
                 and end is None
                 and runs[1][0] == _NORMAL_AXIS[e.tgt.side]
                 and (e.sign_x if axis == "y" else e.sign_y) == 0,
+                _rests(grid, axis, pos, legs),
+                passing=i in passing,
+                walls=tuple(walls),
             )
         )
+    for i, (a, b) in enumerate(pairwise(tuple(out))):
+        if a.lateral[0] != "gap" or b.lateral[0] != "gap" or not (a.legs and b.legs):
+            continue
+        past_a = b.lateral[1] if a.sign > 0 else b.lateral[1] - 1
+        past_b = a.lateral[1] - 1 if b.sign > 0 else a.lateral[1]
+        for sid in grid.occupants(a.axis, past_a):
+            if grid.lateral(sid, a.axis)[0] <= past_b <= grid.lateral(sid, a.axis)[1]:
+                out[i] = replace(out[i], across=(*out[i].across, (sid, -b.sign, 1)))
+                out[i + 1] = replace(
+                    out[i + 1], across=(*out[i + 1].across, (sid, a.sign, -1))
+                )
     return tuple(out)
+
+
+def _rests(grid: Grid, axis: str, pos: Position, legs: Sequence[Leg]) -> int:
+    """:attr:`RunLegs.rests` of a run of *axis* at *pos* passing *legs*."""
+    if pos[0] != "gap":
+        return 0
+    keys = [leg.key for leg in legs if leg.key is not None]
+    low = [grid.lateral(s, axis)[1] == pos[1] - 1 for key in keys for s in key.low]
+    high = [grid.lateral(s, axis)[0] == pos[1] for key in keys for s in key.high]
+    if any(low) and high and not any(high):
+        return -1
+    if any(high) and low and not any(low):
+        return 1
+    return 0
 
 
 def port_run(side: PortSide) -> tuple[str, int]:
@@ -637,8 +994,17 @@ _ANY = _Any.ANY
 _L, _R, _T, _B = PortSide.LEFT, PortSide.RIGHT, PortSide.TOP, PortSide.BOTTOM
 _U_RIGHT_TO_LEFT = "y#S x>S y=B x<T y#T"
 _RISE_RIGHT_TO_LEFT = "y#S x>S^ y=B x<T y#T"
-_WRAP_RIGHT_TO_LEFT = "y#S x>S y~S x<T y#T"
 _OVER_RIGHT_TO_RIGHT = "y#S x>S y<T x>T y#T"
+
+
+def _wrap(start: str, lead: str, reach: str, land: str) -> _Pattern:
+    """A route rounding its source and its target into another row (column):
+    out along *start*, down *lead*, across, down *reach* and in on *land*."""
+
+    def pattern(r: _Runs) -> str:
+        return f"{start} {lead} {r.crossing(lead, reach)} {reach} {land}"
+
+    return pattern
 
 
 def _straight_or_jog(r: _Runs) -> str:
@@ -649,27 +1015,26 @@ def _straight_or_jog(r: _Runs) -> str:
 
 def _perp_entry(r: _Runs) -> str:
     """A side exit into a TOP or BOTTOM entry: its lead, then a riser beside
-    the source travelling toward the target, then a jog in the gap beyond
-    the port's own edge.  A riser already in the landing column (a straight
-    drop, or ports sharing x) drops straight in with no jog."""
-    lead = "x>S*" if r.e.src.side is PortSide.RIGHT else "x<S*"
+    the source, then a jog in the gap beyond the port's own edge.  A riser
+    already in the landing column (a straight drop, or ports sharing x) drops
+    straight in with no jog, toward the port.
+
+    The jog lies outside the target's port, so the riser travels toward there
+    whatever the bands of the two ends; a jog that also passes a section of
+    the target's row lies outside the whole row, so its riser travels by the
+    grid."""
+    lead = _lead(r)
     if r.e.path.level is CorridorLevel.STRAIGHT_DROP or r.e.sign_x == 0:
-        return f"y#S {lead}"
+        return f"y#S {lead}*"
+    travel = (
+        "" if r.passes_row_of_target(lead) else {-1: "^", 1: "v"}.get(r.e.landing, "")
+    )
     jog = "y<T" if r.e.tgt.side is PortSide.TOP else "y>T"
-    return f"y#S {lead} {jog} x#T"
+    return f"y#S {lead}{travel} {jog} x#T"
 
 
 def _straight(r: _Runs) -> str:
     return f"{_NORMAL_AXIS[r.e.src.side]}#S"
-
-
-def _around_stack(r: _Runs) -> str:
-    """A TB hop round its source's stacked column passes it on the side its
-    approach record states: "above" is the screen-negative lateral side."""
-    beside = "x<S" if r.e.approach == "above" else "x>S"
-    if r.e.src.side is PortSide.TOP:
-        return f"x#S y<S {beside} y>T x#T"
-    return f"x#S y>S {beside} y<T x#T"
 
 
 def _top_exit_to_left_entry(r: _Runs) -> str:
@@ -695,6 +1060,15 @@ def _far_side_left_wrap(r: _Runs) -> str:
     on the screen side its approach record states."""
     beside = "y<S" if r.e.approach == "above" else "y>S"
     return f"y#S x<S {beside} x<T y#T"
+
+
+def _u_bypass(r: _Runs) -> str:
+    """A U hop past sections of its own row leaves that row in the gap before
+    the first of them, so it runs on with its bundle until the section that
+    turns it aside; a hop to another row leaves beside its source."""
+    right = r.e.src.side is PortSide.RIGHT
+    beside = ("x)S" if right else "x(S") if r.same_row else _lead(r)
+    return f"y#S {beside} y=B {'x<T' if right else 'x>T'} y#T"
 
 
 def _packed_drop(lead: str, tail: str) -> _Pattern:
@@ -727,6 +1101,9 @@ def _left_exit_drop(r: _Runs) -> str:
     return f"y#S x<{'S' if s.cols[0] < t.cols[0] else 'T'} y#T"
 
 
+_WRAP_RIGHT_TO_LEFT = _wrap("y#S", "x>S", "x<T", "y#T")
+_WRAP_LEFT_TO_RIGHT = _wrap("y#S", "x<S", "x>T", "y#T")
+
 _P = Callable[[_Runs], str] | str
 _FamilyKey = tuple[
     RouteFamilyId,
@@ -744,10 +1121,10 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.SAME_Y_STRAIGHT, _ANY, _ANY, None, None): _straight,
         (_F.STANDARD_L_SHAPE, _ANY, _ANY, _R, _L): "y#S x>S y#T",
         (_F.STANDARD_L_SHAPE, _ANY, _ANY, _L, _R): "y#S x<S y#T",
-        (_F.BYPASS_FAMILY, _ANY, None, _R, _L): _U_RIGHT_TO_LEFT,
+        (_F.BYPASS_FAMILY, _ANY, None, _R, _L): _u_bypass,
         (_F.BYPASS_FAMILY, _ANY, _V.RISE, _R, _L): _RISE_RIGHT_TO_LEFT,
         (_F.BYPASS_FAMILY, _ANY, _V.OWN_TRACK, _R, _L): _own_track_u,
-        (_F.BYPASS_FAMILY, _ANY, None, _L, _R): "y#S x<S y=B x>T y#T",
+        (_F.BYPASS_FAMILY, _ANY, None, _L, _R): _u_bypass,
         (_F.MERGE_TRUNK, None, None, _R, _L): _U_RIGHT_TO_LEFT,
         (_F.MERGE_TRUNK, None, _V.RISE, _R, _L): _RISE_RIGHT_TO_LEFT,
         (_F.MERGE_BRANCH, _ANY, None, _R, None): "y#S x>Sv =y=B",
@@ -756,17 +1133,21 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.MERGE_BRANCH, _ANY, _V.RISE, _L, None): "y#S x<S^ =y=B",
         (_F.MERGE_ENTRY_CORRIDOR, _ANY, None, _R, _L): "y#S x>S y>S x<T y#T",
         (_F.LEFT_ENTRY_WRAP, _C.WRAP, None, _R, _L): _WRAP_RIGHT_TO_LEFT,
-        (_F.LEFT_ENTRY_WRAP, _C.WRAP, None, _T, _L): "y<S x>S y~S x<T y#T",
+        (_F.LEFT_ENTRY_WRAP, _C.WRAP, None, _T, _L): _wrap("y<S", "x>S", "x<T", "y#T"),
         (_F.BYPASS_LEFT_ENTRY, _ANY, None, _R, _L): _WRAP_RIGHT_TO_LEFT,
         (_F.BYPASS_LEFT_EXIT_AROUND_BELOW, _ANY, None, _L, _L): _far_side_left_wrap,
         (_F.RIGHT_ENTRY_WRAP, None, None, _R, _R): "y#S x>S y<S x>T y#T",
         (_F.RIGHT_ENTRY_WRAP, _C.STAGED_WRAP, None, _R, _R): "y#S x>S y>S x>T y#T",
         (_F.RIGHT_ENTRY_WRAP, _C.DROP_IN, None, _R, _R): "y#S x>T y#T",
+        **{
+            (_F.RIGHT_ENTRY_WRAP, shape, None, _L, _R): _WRAP_LEFT_TO_RIGHT
+            for shape in (_C.STAGED_WRAP, _C.DROP_IN)
+        },
+        (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.GAP_ABOVE, None, _L, _R): (
+            _WRAP_LEFT_TO_RIGHT
+        ),
         (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.GAP_ABOVE, None, _R, _R): (
             _OVER_RIGHT_TO_RIGHT
-        ),
-        (_F.BYPASS_RIGHT_ENTRY_CROSS_ROW, _C.GAP_ABOVE, None, _L, _R): (
-            "y#S x<S y>S x>S y<T x>T y#T"
         ),
         (_F.RIGHT_ENTRY_CROSS_ROW_WRAP, _C.DROP_IN, None, _R, _R): "y#S x>S y#T",
         (_F.RIGHT_ENTRY_CROSS_ROW_WRAP, _C.LEFT_EXIT_STEP, None, _L, _R): (
@@ -798,7 +1179,7 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.TOP_ENTRY_L_SHAPE, _C.NO_RISER, None, _T, _T): "x#S",
         (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, None, _T, _L): _top_exit_to_left_entry,
         (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, None, _T, _B): "x#S y<S x>S y>T",
-        (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, None, _B, _T): _around_stack,
+        (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, None, _B, _T): _straight_or_jog,
         (_F.MERGE_ENTRY, _ANY, None, _R, _L): _packed_drop("x>S", "y#T"),
         (_F.PERP_EXIT, _C.STRAIGHT_IN, None, _T, _T): "x#S y<S x#T",
         (_F.PERP_EXIT, _C.STRAIGHT_IN, None, _B, _B): "x#S y>S x#T",
@@ -829,7 +1210,7 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.BOTTOM_EXIT_JUNCTION_VIA_GAP, _ANY, None, _B, _L): "x#S y>S x<T y#T",
         (_F.PERP_EXIT_FAR_SIDE_WRAP, _ANY, None, _B, _L): "x#S y>S x<T y#T",
         (_F.TB_BOTTOM_EXIT, _ANY, None, _T, _B): _straight_or_jog,
-        (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, None, _T, _B): _around_stack,
+        (_F.TB_BOTTOM_EXIT_AROUND_STACK, _ANY, None, _T, _B): _straight_or_jog,
         (_F.MERGE_TRUNK, None, None, _R, _R): "y#S x>S y>S x>T y#T",
         (_F.MERGE_TRUNK, None, None, _L, _R): "y#S x<S y>S x>T y#T",
         (_F.MERGE_TRUNK_AROUND_BELOW, _ANY, None, _R, _L): "y#S x>S y>S x<T y#T",
@@ -855,13 +1236,17 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         ),
         (_F.RIGHT_ENTRY_PLOUGH_BYPASS, _ANY, None, _R, _R): _OVER_RIGHT_TO_RIGHT,
         (_F.TOP_ENTRY_L_SHAPE, _C.SIDE_FAN_TRAVERSE, None, _R, _T): "y#S x#T",
-        (_F.LEFT_ENTRY_WRAP, _C.BAND_HOP, None, _R, _L): (
-            "y#S x>S y>S x<S y<T x<T y#T"
-        ),
+        (_F.LEFT_ENTRY_WRAP, _C.BAND_HOP, None, _R, _L): "y#S x>S y~T x<T y#T",
         (_F.LEFT_ENTRY_WRAP, _C.LEFT_EXIT_DROP, None, _L, _L): _left_exit_drop,
         (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF, None, _R, _L): (
             "y#S x>S y>S x<T y#T"
         ),
+        (_F.TOP_ENTRY_L_SHAPE, _C.NO_RISER, _V.OWN_TRACK, _T, _T): "x#S y<S x#T",
+        (_F.TOP_ENTRY_L_SHAPE, _C.RISER_LEFT, None, _R, _T): "y#S x<T y<T x#T",
+        (_F.RIGHT_ENTRY_WRAP, _C.STAGED_WRAP, None, _T, _R): "y<S x>S y>S x>T y#T",
+        (_F.BYPASS_LEFT_ENTRY, _C.LEFT_EXIT_DROP, None, _L, _L): _left_exit_drop,
+        (_F.PERP_EXIT_FAR_SIDE_WRAP, _ANY, None, _T, _L): ("x#S y<S x~S y~S x<T y#T"),
+        (_F.MERGE_ENTRY_CORRIDOR, _ANY, None, _T, _L): "y<S x>S y>S x<T y#T",
     }
 )
 
@@ -897,7 +1282,16 @@ def edge_runs(grid: Grid, e: EdgeInput) -> tuple[RunLegs, ...] | None:
         return None
     runs = _Runs(grid, e)
     text = pattern if isinstance(pattern, str) else pattern(runs)
-    return run_legs(grid, e, runs.pattern(text), runs.travels(text), runs.end(text))
+    end = runs.end(text)
+    stated, travels, held = runs.pattern(text), runs.travels(text), runs.held(text)
+    passing: frozenset[int] = frozenset()
+    if e.path.family is not RouteFamilyId.SAME_Y_STRAIGHT:
+        stated, travels, passing = clear_of_boxes(grid, e, stated, travels, held, end)
+    if len(stated) == 3 and None not in (held[0], held[-1]):
+        # The one run between two port levels travels by the ports' own
+        # difference, which their bands need not follow.
+        travels[1] = (e.sign_y if stated[1][0] == "x" else e.sign_x) or None
+    return run_legs(grid, e, stated, travels, end, passing)
 
 
 def edge_legs(grid: Grid, e: EdgeInput) -> tuple[Leg, ...] | None:
@@ -913,33 +1307,49 @@ def edge_legs(grid: Grid, e: EdgeInput) -> tuple[Leg, ...] | None:
 
 
 def grid_of(graph: MetroGraph) -> Grid:
-    """The grid of *graph*'s placed sections."""
+    """The grid of *graph*'s placed sections.  A section occupies its cells
+    where it draws its box or holds stations."""
     cells = {
         sid: (
             (s.grid_col, s.grid_col + max(1, s.grid_col_span) - 1),
             (s.grid_row, s.grid_row + max(1, s.grid_row_span) - 1),
-            s.draws_box,
+            s.draws_box or bool(s.station_ids),
         )
         for sid, s in graph.sections.items()
         if s.grid_col >= 0 and s.grid_row >= 0
     }
-    return Grid(cells, packs_of(graph))
+    leftward = frozenset(
+        sid
+        for sid, s in graph.sections.items()
+        if box_growth_sign(s.direction, "x") < 0
+    )
+    return Grid(cells, packs_of(graph), leftward)
+
+
+def header_box_id(section_id: str) -> str:
+    """The key :func:`boxes_of` gives a section's header box under."""
+    return f"{section_id}::header"
 
 
 def boxes_of(graph: MetroGraph) -> Mapping[str, Box]:
     """Each section's placed footprint, the one box extent the record reads:
-    its box, topped by the header badge that protrudes above it."""
-    return MappingProxyType(
-        {
-            sid: (
-                s.bbox_x,
-                section_header_top(s),
-                s.bbox_x + s.bbox_w,
-                s.bbox_y + s.bbox_h,
-            )
-            for sid, s in graph.sections.items()
-        }
-    )
+    its box, topped by its header where that stands above it, and under
+    :func:`header_box_id` that header's own box, standing on the section's."""
+    out: dict[str, Box] = {}
+    for sid, s in graph.sections.items():
+        out[sid] = (
+            s.bbox_x,
+            section_header_top(graph, s),
+            s.bbox_x + s.bbox_w,
+            s.bbox_y + s.bbox_h,
+        )
+        extent = section_header_extent(graph, s)
+        out[header_box_id(sid)] = (
+            (s.bbox_x, s.bbox_y, s.bbox_x, s.bbox_y)
+            if extent is None
+            else (extent[0], extent[2], extent[1], s.bbox_y)
+        )
+    return MappingProxyType(out)
 
 
 def packs_of(graph: MetroGraph) -> dict[tuple[int, int], tuple[str, ...]]:
@@ -977,17 +1387,55 @@ def _sign(delta: float, zero: bool) -> int:
     return 0 if zero else (1 if delta > 0 else -1)
 
 
+def _placed(graph: MetroGraph, node: str) -> tuple[float, float]:
+    station = graph.stations[node]
+    return station.x, station.y
+
+
+def _landing(graph: MetroGraph, src: Port, tgt: Port) -> int:
+    """:attr:`EdgeInput.landing` of a connection between ports *src* and
+    *tgt*."""
+    axis, outward = port_run(tgt.side)
+    along = 1 if axis == "x" else 0
+    room = bypass_clearance()
+    if tgt.side is PortSide.TOP:
+        room += SECTION_HEADER_PROTRUSION
+    at = _placed(graph, tgt.id)[along] + outward * room
+    step = at - _placed(graph, src.id)[along]
+    return (step > 0) - (step < 0)
+
+
 def edge_inputs(
     ctx: _RoutingCtx, paths: Mapping[EdgeKey, CorridorPath], grid: Grid
 ) -> Iterator[EdgeInput]:
     """The stated inputs of every connection with a decided path whose two
     ends are ports (or hang off them) of sections on *grid*."""
+    trunks: dict[str, EdgeInput] = {}
+    stated = list(_port_inputs(ctx, paths, grid))
+    for e in stated:
+        if e.path.family is RouteFamilyId.MERGE_TRUNK:
+            trunks[e.edge[1]] = e
+    for e in stated:
+        onto = trunks.get(e.edge[1])
+        yield e if onto is None or onto is e else replace(e, onto=onto)
+
+
+def _port_inputs(
+    ctx: _RoutingCtx, paths: Mapping[EdgeKey, CorridorPath], grid: Grid
+) -> Iterator[EdgeInput]:
+    """:func:`edge_inputs`, each connection read alone."""
     graph = ctx.graph
     trunks = {
         key[1]: key[0]
         for key, path in paths.items()
         if path.family is RouteFamilyId.MERGE_TRUNK
     }
+    entered = frozenset(
+        (port.section_id, port.side, edge.line_id)
+        for edge in graph.edges
+        for port in (graph.ports.get(edge.target),)
+        if port is not None and port.is_entry and port.section_id in grid.cells
+    )
     for edge in graph.edges:
         key = (edge.source, edge.target, edge.line_id)
         path = paths.get(key)
@@ -1011,6 +1459,8 @@ def edge_inputs(
             _sign(facts.dy, facts.same_y),
             _recorded_approach(graph, edge),
             _trunk_section(graph, trunks.get(edge.target)),
+            landing=_landing(graph, a, b),
+            entered=entered,
         )
 
 
@@ -1020,7 +1470,7 @@ def corridor_membership(
     """The corridor membership of the decided *paths*, in the corridor
     stage's routing context *ctx*.
 
-    Reads the decided paths, grid cells, packs, port sides and the sign of
+    Reads the decided paths, grid cells, packs, port sides and the signs of
     each connection's own port difference, never a box extent.  A connection
     whose family has no run template states no legs.
     """

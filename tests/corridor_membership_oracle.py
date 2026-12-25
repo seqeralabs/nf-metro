@@ -80,7 +80,9 @@ def drawn_map(graph: Any, plan: Any) -> DrawnMap:
             "cs": s.grid_col_span,
             "rs": s.grid_row_span,
             "box": (s.bbox_x, s.bbox_y, s.bbox_w, s.bbox_h),
-            "drawn": bool(s.bbox_w > 0 and s.bbox_h > 0 and s.draws_box),
+            "drawn": bool(
+                s.bbox_w > 0 and s.bbox_h > 0 and (s.draws_box or s.station_ids)
+            ),
         }
         for s in plan.graph.sections.values()
     }

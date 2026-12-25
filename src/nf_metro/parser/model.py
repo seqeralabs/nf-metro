@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Container, Iterable
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import (
@@ -681,6 +681,12 @@ class MetroGraph:
     )
     _lane_plan: LanePlan | None = field(default=None, compare=False, repr=False)
     _corridor_plan: CorridorPlan | None = field(default=None, compare=False, repr=False)
+    _lanes_between: Mapping[str, frozenset[str]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
+    """Per section, the sections a decided corridor run passes under on its
+    way over this one: the boxes that run's lane must fit beneath, above
+    this section's header."""
     bypass_requests: tuple[BypassRequest, ...] = field(
         default=(), compare=False, repr=False
     )

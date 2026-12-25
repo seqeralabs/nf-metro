@@ -15,7 +15,7 @@ out the centreline from the handler's named geometry, and returns the single
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 from nf_metro.layout.constants import COORD_TOLERANCE
@@ -23,6 +23,7 @@ from nf_metro.layout.fan_geometry import symmetric_lane_offsets
 from nf_metro.layout.geometry import (
     axis_point,
     axis_split,
+    segment_intersects_bbox,
 )
 from nf_metro.layout.pass_metrics import min_straight_edge
 from nf_metro.layout.routing.bundle import (
@@ -309,6 +310,30 @@ def drawn_on_record(ctx: _RoutingCtx, key: _EdgeKey) -> bool:
     return len(record.runs.get(key, ())) > 1
 
 
+def loops_round_box(runs: Sequence[RunLegs]) -> bool:
+    """Whether a connection's record *runs* turn back round a section: a run
+    crosses between two runs along the connection's first axis that travel
+    opposite ways, and one section stands on the inner side both of that run
+    and of one of the two.  A turn back round no single section, such as one
+    from a port onto the same side of the next section, is no loop."""
+
+    def bounds(run: RunLegs, side: int) -> set[str]:
+        return {
+            section
+            for leg in run.legs
+            if leg.key is not None
+            for section in (leg.key.low if side < 0 else leg.key.high)
+        }
+
+    return any(
+        before.axis == runs[0].axis
+        and before.sign != after.sign
+        and bounds(across, after.sign)
+        & (bounds(before, across.sign) | bounds(after, -across.sign))
+        for before, across, after in zip(runs, runs[1:], runs[2:])
+    )
+
+
 class SeatedRoute(NamedTuple):
     """One line's route as its corridor record states it: the axis and
     screen sign of each run (``x`` a vertical run), its two ends and each
@@ -337,6 +362,8 @@ def seated_route(
     if port is not None and node_lane(ctx, port, edge.line_id, axes[-1]) is not None:
         tgt = ctx.graph.stations[port]
     start = own_track(ctx, src, edge.line_id, axes[0])
+    if runs[0].level:
+        start = _level_lead_start(ctx, edge, src, runs, start)
     last = runs[-1]
     end = None if last.stop else own_track(ctx, tgt, edge.line_id, axes[-1])
     laterals: list[float] = []
@@ -352,13 +379,96 @@ def seated_route(
     signs = [run.sign for run in runs]
     if end is None:
         trunk_axis, trunk_sign, trunk_seat = _joined_trunk(ctx, key, last)
-        laterals.append(trunk_seat)
-        signs.append(trunk_sign)
-        axes += trunk_axis
-        end = axis_point(
-            trunk_axis, trunk_seat, laterals[-2] + trunk_sign * 2 * ctx.curve_radius
-        )
+        if _joins_straight(ctx, key, last):
+            end = axis_point(
+                last.axis,
+                laterals[-1],
+                trunk_seat + last.sign * 2 * ctx.curve_radius,
+            )
+        else:
+            laterals.append(trunk_seat)
+            signs.append(trunk_sign)
+            axes += trunk_axis
+            end = axis_point(
+                trunk_axis,
+                trunk_seat,
+                laterals[-2] + trunk_sign * 2 * ctx.curve_radius,
+            )
     return SeatedRoute(axes, tuple(signs), start, end, tuple(laterals))
+
+
+def _level_lead_start(
+    ctx: _RoutingCtx,
+    edge: Edge,
+    src: Station,
+    runs: Sequence[RunLegs],
+    start: _Vec,
+) -> _Vec:
+    """Where a level lead (:attr:`RunLegs.level`) is drawn from: the lead has
+    no length of its own, so the line turns into its riser off the run that
+    brings it to *src*.  That run is the turn's runway: the line's own
+    corner radius before the riser, or less where a station feeding *src* on
+    this line stands nearer behind the riser, on the line's own track.  The
+    first riser the bundle's travel meets is the innermost of the turn and
+    takes the base radius; each other line's arc is wider by how far beyond
+    it its own riser stands."""
+    axis, sign = runs[0].axis, runs[0].sign
+
+    def riser_of(line_id: str) -> float:
+        seat = run_seats(ctx, (edge.source, edge.target, line_id))[1]
+        return axis_split(axis, start)[1] if seat is None else seat
+
+    riser = riser_of(edge.line_id)
+    _members, line_ids, _by_line = gather_member_edges(ctx.graph, edge)
+    radius = ctx.curve_radius + max((riser - riser_of(i)) * sign for i in line_ids)
+    behind = (
+        (riser - axis_split(axis, (station.x, station.y))[1]) * sign
+        for e in ctx.graph.edges
+        if e.target == src.id
+        and e.line_id == edge.line_id
+        and (station := ctx.graph.stations.get(e.source)) is not None
+    )
+    lead = min(radius, min((d for d in behind if d > 0), default=radius))
+    return axis_point(axis, axis_split(axis, start)[0], riser - sign * lead)
+
+
+def fork_departure(ctx: _RoutingCtx, edge: Edge, tgt: Station) -> _Vec:
+    """Where *edge*'s line leaves *tgt* on the last of its branches to turn
+    off, seen along the run that brings it there: *tgt* itself, unless every
+    branch opens on a level lead (:func:`_level_lead_start`) and so has left
+    that run by the furthest of the leads' starts."""
+    here = (tgt.x, tgt.y)
+    leads: list[tuple[float, _Vec]] = []
+    for branch in ctx.graph.edges_from(tgt.id):
+        if branch.line_id != edge.line_id:
+            continue
+        key = (branch.source, branch.target, branch.line_id)
+        if not drawn_on_record(ctx, key):
+            return here
+        run = record_runs(ctx, key)[0]
+        if not run.level:
+            return here
+        end = ctx.graph.stations[branch.target]
+        along = axis_split(run.axis, seated_route(ctx, branch, tgt, end).start)[1]
+        across = axis_split(run.axis, here)[0]
+        leads.append((along * run.sign, axis_point(run.axis, across, along)))
+    return max(leads)[1] if leads else here
+
+
+def _joins_straight(ctx: _RoutingCtx, key: _EdgeKey, last: RunLegs) -> bool:
+    """Whether *key*'s stopping run *last* joins its merge trunk straight on
+    (:func:`~nf_metro.layout.corridor_order.straight_join`): it rides on as
+    the trunk's next run, which holds its lane."""
+    from nf_metro.layout.corridor_order import straight_join
+
+    plan = ctx.graph._corridor_plan
+    assert plan is not None and plan.record is not None
+    siblings = [
+        runs
+        for other, runs in plan.record.runs.items()
+        if other != key and other[1:] == key[1:]
+    ]
+    return straight_join(last, siblings) is not None
 
 
 def _joined_trunk(
@@ -404,19 +514,55 @@ def _run_pinned(ctx: _RoutingCtx, key: _EdgeKey, i: int) -> bool:
     return all((key, n) in pinned for n in _corridor_legs(ctx, key, i))
 
 
+def bundle_routes(
+    ctx: _RoutingCtx, edge: Edge, src: Station, tgt: Station
+) -> dict[str, SeatedRoute]:
+    """The :func:`seated_route` of every line co-travelling with *edge*."""
+    members, _line_ids, _by_line = gather_member_edges(ctx.graph, edge)
+    return {member.line_id: seated_route(ctx, member, src, tgt) for member in members}
+
+
 def short_runs(
-    ctx: _RoutingCtx, key: _EdgeKey, route: SeatedRoute
+    ctx: _RoutingCtx, key: _EdgeKey, route: SeatedRoute, mates: Iterable[SeatedRoute]
 ) -> list[tuple[int, float, bool]]:
     """Each interior run of *key*'s seated *route* shorter than its two
-    corners: its index, its length and whether both its neighbours'
-    laterals are pinned, so the record states it as an offset."""
+    corners: its index, the length it leaves them and whether both its
+    neighbours' laterals are pinned, so the record states it as an offset.
+    A run narrower than its bundle leaves no length a corner could be fitted
+    to, so no pin makes it an offset.
+    Where the run's two turns are opposite, the bundle of *mates* keeps its
+    order through both, so every line's two corners nest by the bundle's
+    width between them, which the run holds besides."""
     out = []
+    mates = list(mates)
     for i in range(1, len(route.axes) - 1):
-        stretch = abs(route.laterals[i + 1] - route.laterals[i - 1])
-        if 0 < stretch < 2 * ctx.curve_radius:
+        run = stretch = abs(route.laterals[i + 1] - route.laterals[i - 1])
+        if route.signs[i - 1] == route.signs[i + 1]:
+            across = [mate.laterals[i] for mate in mates]
+            stretch -= max(across) - min(across)
+        if 0 < run and stretch < 2 * ctx.curve_radius:
             pinned = _run_pinned(ctx, key, i - 1) and _run_pinned(ctx, key, i + 1)
-            out.append((i, stretch, pinned))
+            out.append((i, stretch, pinned and stretch > 0))
     return out
+
+
+def record_corner_base(
+    ctx: _RoutingCtx, edge: Edge, src: Station, tgt: Station
+) -> float:
+    """The base radius *edge*'s record states for its corners: half the
+    shortest run its pinned laterals leave under two corners, else the
+    context's radius (:func:`short_runs`)."""
+    key = (edge.source, edge.target, edge.line_id)
+    mine = seated_route(ctx, edge, src, tgt)
+    mates = bundle_routes(ctx, edge, src, tgt).values()
+    return min(
+        (
+            stretch / 2
+            for _i, stretch, pinned in short_runs(ctx, key, mine, mates)
+            if pinned
+        ),
+        default=ctx.curve_radius,
+    )
 
 
 def _drawn_sign(axis: str, a: _Vec, b: _Vec, stated: int) -> int:
@@ -431,6 +577,45 @@ def _drawn_sign(axis: str, a: _Vec, b: _Vec, stated: int) -> int:
 def _run_normal(axis: str, sign: int) -> _Vec:
     travel = (0.0, float(sign)) if axis == "x" else (float(sign), 0.0)
     return _right_normal(travel)
+
+
+_SECTION_INSET = 2.0
+
+
+def _centreline(route: SeatedRoute) -> list[_Vec]:
+    """*route*'s polyline: its ends and the corner between each two runs."""
+    corners = [
+        axis_point(axis, route.laterals[i], route.laterals[i + 1])
+        for i, axis in enumerate(route.axes[:-1])
+    ]
+    return [route.start, *corners, route.end]
+
+
+def section_crossed(graph: MetroGraph, edge: Edge, route: SeatedRoute) -> str | None:
+    """The first section holding neither end of *edge* whose box the seated
+    *route* enters.  A seat stands clear of every such box once its gap
+    holds the room its group states; before then a group may overrun its
+    walls by the room it is short of, so this is asked of the drawn seats."""
+    points = _centreline(route)
+    own = {
+        graph.section_for_station(edge.source),
+        graph.section_for_station(edge.target),
+    }
+    for sid, section in graph.sections.items():
+        if sid in own or min(section.bbox_w, section.bbox_h) <= 2 * _SECTION_INSET:
+            continue
+        box = (
+            section.bbox_x + _SECTION_INSET,
+            section.bbox_y + _SECTION_INSET,
+            section.bbox_x + section.bbox_w - _SECTION_INSET,
+            section.bbox_y + section.bbox_h - _SECTION_INSET,
+        )
+        if any(
+            segment_intersects_bbox(a[0], a[1], b[0], b[1], box)
+            for a, b in zip(points, points[1:], strict=False)
+        ):
+            return sid
+    return None
 
 
 def route_seated(
@@ -450,18 +635,14 @@ def route_seated(
     innermost line.
     """
     members, _line_ids, _by_line = gather_member_edges(ctx.graph, edge)
-    stated = {member.line_id: seated_route(ctx, member, src, tgt) for member in members}
+    stated = bundle_routes(ctx, edge, src, tgt)
     mine = stated[edge.line_id]
     for line_id, other in stated.items():
         if (other.axes, other.signs) != (mine.axes, mine.signs):
             raise SeamError(
                 f"{line_id} runs {other.axes}, {edge.line_id} runs {mine.axes}"
             )
-    corners = [
-        axis_point(axis, mine.laterals[i], mine.laterals[i + 1])
-        for i, axis in enumerate(mine.axes[:-1])
-    ]
-    centreline = [mine.start, *corners, mine.end]
+    centreline = _centreline(mine)
     normals = [
         _run_normal(axis, _drawn_sign(axis, centreline[i], centreline[i + 1], sign))
         for i, (axis, sign) in enumerate(zip(mine.axes, mine.signs, strict=True))

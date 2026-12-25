@@ -41,10 +41,6 @@ from nf_metro.layout.pass_metrics import (
 from nf_metro.layout.route_plan import (
     DemandAxis,
     ExitTurnPlan,
-    ExitTurnPlanId,
-)
-from nf_metro.layout.routing.centrelines import (
-    fan_offsets,
 )
 from nf_metro.layout.routing.common import (
     ENTRY_SIDE_DIRECTION,
@@ -151,6 +147,7 @@ from nf_metro.parser.model import Edge, MetroGraph, Port, PortSide
 if TYPE_CHECKING:
     from nf_metro.layout.route_reservations import GapCorridorBand
     from nf_metro.layout.routing.invariants import _CornerObservation
+    from nf_metro.layout.routing.member_geometry import MemberGeometryExecution
 
 
 @dataclass
@@ -225,54 +222,6 @@ def _split_corridors(chans: list[_VChannel]) -> list[list[_VChannel]]:
     return groups
 
 
-def _anchored_bundle_midpoint(
-    order: list[str],
-    pins: dict[tuple[bool, str], float],
-    down: bool,
-    step: float,
-    gap_left: float,
-    gap_right: float,
-) -> float | None:
-    """Midpoint seating *order* so its pinned line lands on its owned column.
-
-    A line whose column in this gap is already owned by a handler that keeps its
-    own geometry cannot be moved by the concentric layout, yet a later
-    coincidence fusion pulls this bundle's leg of that same line onto it.
-    Centring the bundle on the gap instead leaves the fused leg crossing the
-    siblings it was nested against, so seat the bundle on the pin.
-
-    Multiple pins can anchor one bundle when they imply the same midpoint.
-    ``None`` means the pins conflict, no line is pinned, or the anchored bundle
-    would fall outside the gap; the caller then centres it as usual.
-    """
-    slots = fan_offsets(len(order), step)
-    anchored = [
-        (slots[i], pins[(down, lid)])
-        for i, lid in enumerate(order)
-        if (down, lid) in pins
-    ]
-    if not anchored:
-        return None
-    candidates = tuple(column - offset for offset, column in anchored)
-    if any(
-        abs(candidate - candidates[0]) > COORD_TOLERANCE for candidate in candidates[1:]
-    ):
-        return None
-    mid = candidates[0]
-    half = slots[-1]
-    if mid - half < gap_left - COORD_TOLERANCE:
-        return None
-    if mid + half > gap_right + COORD_TOLERANCE:
-        return None
-    return mid
-
-
-def _seat_channel(ch: _VChannel, x: float, i: int, n: int, ctx: _RoutingCtx) -> None:
-    """Seat *ch* at column *x* as slot *i* of an *n*-line bundle."""
-    _restack_channel(ch, x, i, n, ctx.offset_step, ctx.curve_radius)
-    ch.x = x
-
-
 def _segment_claim_band(
     ctx: _RoutingCtx, route: RoutedPath, idx: int
 ) -> ReservedBand | None:
@@ -330,114 +279,6 @@ def _bundle_claim_band(
     if not bands:
         return None
     return resolved_band(max(b.lo for b in bands), min(b.hi for b in bands))
-
-
-def _hold_bundle_in_claim_band(
-    ctx: _RoutingCtx,
-    mid: float,
-    chans: list[_VChannel],
-    width: float,
-) -> float:
-    """*mid* held so a *width*-wide bundle sits inside its own claim's band.
-
-    A reservation states where its corridor may run, not where in that span it
-    should sit, so a placement the gap edges already put inside the band is
-    kept.  The whole bundle has to fit, so the midpoint may travel a half-width
-    inboard of each edge, which for a band narrower than the bundle is no travel
-    at all: it centres, leaving the deficit for the closing guard to report
-    rather than picking an edge to overhang.
-    """
-    band = _bundle_claim_band(ctx, ((ch.route, ch.idx) for ch in chans))
-    if band is None:
-        return mid
-    centre = (band.lo + band.hi) / 2
-    reach = max(band.hi - band.lo - width, 0.0) / 2
-    return ReservedBand(centre - reach, centre + reach).hold(mid)
-
-
-def _layout_gap_bundle(
-    bundles: list[tuple[bool, list[_VChannel]]],
-    gap_left: float,
-    gap_right: float,
-    ctx: _RoutingCtx,
-    pins: dict[tuple[bool, str], float] | None = None,
-) -> None:
-    """Lay out one ``(gap, row)``'s bundles concentrically, centred in the gap.
-
-    A bundle whose members claim a reserved corridor is then held inside that
-    claim's own band, which settlement sized for exactly this bundle over the
-    corridor's own span -- the shared gap edges name whichever sections happen
-    to sit in the two columns, which is a different and wider set of blockers.
-    """
-    step = ctx.offset_step
-
-    # Left to right by current bundle centre, except that the one branch a
-    # junction standing inside the gap sends off its level takes the side of
-    # the gap away from that junction: its turn needs the runway from it.
-    def runway_side(chans: list[_VChannel]) -> tuple[int, float] | None:
-        src, *more = {c.route.edge.source for c in chans}
-        js = ctx.graph.stations[src]
-        off_level = [
-            e
-            for e in ctx.graph.edges_from(src)
-            if abs(ctx.graph.stations[e.target].y - js.y) > COORD_TOLERANCE
-        ]
-        if more or src not in ctx.graph.junctions or len(off_level) != 1:
-            return None
-        if not gap_left < js.x < gap_right:
-            return None
-        return (1 if 2 * js.x < gap_left + gap_right else -1, js.x)
-
-    bundles.sort(
-        key=lambda b: runway_side(b[1]) or (0, sum(c.x for c in b[1]) / len(b[1]))
-    )
-    # Distinct-line count per bundle drives the bundle width and the
-    # per-line slotting: multiple segments sharing one line_id (a fan
-    # whose line feeds several targets) overlay at a single x rather
-    # than each claiming an OFFSET_STEP slot.
-    line_orders = [_gap_bundle_line_order(c, ctx) for _, c in bundles]
-    # Skip a lone bundle carrying a single distinct line: nothing to
-    # re-bundle and centring risks disturbing wrap geometry.
-    if len(bundles) == 1 and len(line_orders[0]) <= 1:
-        return
-    widths = [max(0, len(o) - 1) * step for o in line_orders]
-    # A lone bundle centres on the true gap midpoint (symmetric clearance
-    # both sides) rather than flooring one edge at A, which would push the
-    # bundle off-centre when the gap is sized tighter than 2A + width.
-    # Multi-bundle gaps keep the symmetric A/B layout.
-    lone = len(bundles) == 1
-    for bi, (_down, chans) in enumerate(bundles):
-        order = line_orders[bi]
-        # The concentric outside/inside assignment mirrors with the trunk's
-        # travel direction: a leftward bypass's descent is the mirror of a
-        # rightward one, so its largest radius sits on the LEFT.  Read the leg
-        # direction from geometry; fall back to the bundle's vertical sense.
-        anchored = _anchored_bundle_midpoint(
-            order, pins or {}, _down, step, gap_left, gap_right
-        )
-        if anchored is not None:
-            mid = anchored
-        elif lone:
-            mid = (gap_left + gap_right) / 2
-        else:
-            mid = symmetric_bundle_midpoint(gap_left, gap_right, widths, bi)
-        mid = _hold_bundle_in_claim_band(ctx, mid, chans, widths[bi])
-        n = len(order)
-        # line_id -> (slot index, x); every segment of that line overlays
-        # at its single slot rather than claiming an OFFSET_STEP each.
-        slots = fan_offsets(n, step)
-        line_slot = {lid: (i, mid + slots[i]) for i, lid in enumerate(order)}
-        targets = [(ch, line_slot[ch.route.line_id]) for ch in chans]
-        # Intrusion guard: if any target x would land inside a section bbox
-        # (e.g. the gap bounds came from another row), leave this bundle
-        # untouched rather than route through a section.
-        if any(
-            _section_intrudes(ctx.graph, nx, ch.y_lo, ch.y_hi)
-            for ch, (_li, nx) in targets
-        ):
-            continue
-        for ch, (li, nx) in targets:
-            _seat_channel(ch, nx, li, n, ctx)
 
 
 def _required_channel_clearance(
@@ -750,239 +591,14 @@ def _planner_owns_channel(channel: _VChannel) -> bool:
     return planner_owns_segment_or_boundary(channel.route, channel.idx)
 
 
-def _fused_sibling_spans(
-    routes: list[RoutedPath], chans: list[_VChannel]
-) -> list[tuple[float, float]]:
-    """Vertical spans of descents that will fuse onto this gap's channels.
-
-    :func:`_coincide_same_line_tracks` later snaps every same-source, same-line
-    opening descent onto one shared channel -- including a deep wrap the
-    materialization pass never sees, because its handler owns it
-    (``normalize_exempt``).  A shallow gap bundle centred for its own extent can
-    then be fused-onto by such a sibling whose descent runs on through a section
-    below, plotting the shared stroke over it.  Report those siblings' spans so
-    the gap can be narrowed against the rows they cross too.
-    """
-    keys = {(c.route.edge.source, c.route.line_id, c.down) for c in chans}
-    have = {id(c.route) for c in chans}
-    spans: list[tuple[float, float]] = []
-    for rp in routes:
-        if id(rp) in have or not rp.is_inter_section:
-            continue
-        ch = _initial_fanout_descent(rp)
-        if ch is None:
-            continue
-        if (rp.edge.source, rp.line_id, ch.down) in keys:
-            spans.append((ch.y_lo, ch.y_hi))
-    return spans
-
-
-def _materialize_gap_slots(
+def assert_planned_exit_turn_radii(
     routes: list[RoutedPath],
     ctx: _RoutingCtx,
-    *,
-    movable_exit_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
+    member_geometry: MemberGeometryExecution,
 ) -> None:
-    """Resolve every declared :class:`GapSlot` to a concentric channel X.
-
-    Handlers annotate each vertical inter-section leg with the gap it occupies
-    (:meth:`RoutedPath.declare_gap_slot`); this pass groups the legs by that
-    declared ``(gap, row)`` and lays each gap out under the uniform contract:
-
-    * All same-direction channels sharing one inter-column gap collapse into
-      ONE concentric bundle, ``OFFSET_STEP`` apart, centred.
-    * A downward bundle and an upward bundle sharing a gap are held
-      ``BUNDLE_TO_BUNDLE_CLEARANCE`` (B) apart, centred as a group.
-    * A lone bundle centres in its gap with at least
-      ``EDGE_TO_BUNDLE_CLEARANCE`` (A) from each bounding section edge.
-    * A bundle carrying a line whose column here is owned by an exempt handler
-      seats on that column instead of centring
-      (:func:`_anchored_bundle_midpoint`), so the coincidence fusion that later
-      pulls this bundle's leg onto it does not drag it across a sibling.
-
-    The grouping is read from the declared slots rather than rediscovered from
-    raw geometry; the concentric layout and flanking-radius recompute are the
-    same per-gap logic a single handler cannot do alone (it needs every leg in
-    the gap at once).
-
-    ``movable_exit_plan_ids`` names the exit-turn plans whose columns this pass
-    is free to move.  Given none, every planned corner is final, so the pass
-    closes by checking their radii against the standard corner inputs
-    (:func:`_validate_planned_exit_turn_radii`).
-    """
-    graph = ctx.graph
-    by_gap: dict[tuple[int, int | None], list[_VChannel]] = defaultdict(list)
-    # Columns this pass cannot move: an exempt handler owns its own channel, but
-    # it declared the gap it sits in, so a bundle carrying the same line here can
-    # be seated on it instead of discovering the clash after the fusion.
-    owned: dict[tuple[int, int | None], dict[tuple[bool, str], float]] = defaultdict(
-        dict
-    )
-    owned_chans: dict[tuple[int, int | None], list[_VChannel]] = defaultdict(list)
-    owned_in_gap: dict[int, list[_VChannel]] = defaultdict(list)
-    for rp in routes:
-        for slot in rp.gap_slots:
-            ch = _locate_slot_channel(rp, slot, graph)
-            if ch is None:
-                continue
-            exit_plan_is_movable = (
-                rp.exit_turn_plan_id is not None
-                and rp.exit_turn_plan_id in movable_exit_plan_ids
-            )
-            exit_plan_is_movable = exit_plan_is_movable and not (
-                convergence_owns_segment_boundary(rp, ch.idx)
-                or rp.fan_route_emitter is not None
-                or ch.idx in rp.route_system_owned_segment_ranks
-            )
-            if rp.normalize_exempt or (
-                _planner_owns_channel(ch) and not exit_plan_is_movable
-            ):
-                owned[(slot.gap_lo_col, slot.row)][(ch.down, rp.line_id)] = ch.x
-                owned_chans[(slot.gap_lo_col, slot.row)].append(ch)
-                owned_in_gap[slot.gap_lo_col].append(ch)
-            else:
-                by_gap[(slot.gap_lo_col, slot.row)].append(ch)
-
-    for lo, gap_owned in owned_in_gap.items():
-        _bundle_with_owned_runner(gap_owned, by_gap, lo, ctx)
-    bands = _grid_row_bands(graph)
-    for (lo, row), chans in by_gap.items():
-        gap_left, gap_right = column_gap_edges(graph, lo, lo + 1, row=row)
-        if gap_right <= gap_left:
-            continue
-        # A channel crossing several rows must clear sections in ALL of them, so
-        # narrow the gap to the intersection of every crossed row's edges -- else
-        # a leg climbing through a row whose section edge sits further out than a
-        # sibling row's would centre in the wider gap and step back behind its
-        # source edge.  The spans include any deeper same-source, same-line
-        # descent that the coincidence pass will fuse onto this channel, so the
-        # shared stroke clears the rows that sibling crosses as well.
-        crossed_spans = [(c.y_lo, c.y_hi) for c in chans]
-        crossed_spans += _fused_sibling_spans(routes, chans)
-        for r, band in bands.items():
-            if not any(
-                y_lo < band[1] and band[0] < y_hi for y_lo, y_hi in crossed_spans
-            ):
-                continue
-            r_left, r_right = column_gap_edges(graph, lo, lo + 1, row=r)
-            if r_right > r_left:
-                gap_left = max(gap_left, r_left)
-                gap_right = min(gap_right, r_right)
-        bundles: list[tuple[bool, list[_VChannel]]] = []
-        for down in (True, False):
-            same = [c for c in chans if c.down is down]
-            for corridor in _split_corridors(same):
-                bundles.append((down, corridor))
-        if not _seat_beside_counter_runner(
-            bundles, owned_chans[(lo, row)], gap_left, gap_right, ctx
-        ):
-            _layout_gap_bundle(bundles, gap_left, gap_right, ctx, owned.get((lo, row)))
-
-    if movable_exit_plan_ids:
-        return
-    _validate_planned_exit_turn_radii(routes, ctx)
-
-
-def _bundle_with_owned_runner(
-    owned: list[_VChannel],
-    by_gap: dict[tuple[int, int | None], list[_VChannel]],
-    lo: int,
-    ctx: _RoutingCtx,
-) -> None:
-    """Bundle a seated exempt channel with an owned channel whose lead-in it crosses.
-
-    Same-direction channels sharing one gap are one bundle: a seated channel
-    crossing the lead-in of an owned channel of another line running its way
-    takes the lane one step past that lead-in's turn, so it crosses the
-    lead-in's bundle clear of the stub between its node and the turn.  A
-    same-line counter-runner landing on the seated channel's port holds its
-    side of it, a turn's clearance away, and leaves the gap's layout.
-    """
-
-    def crosses_lead_in(ch: _VChannel, runner: _VChannel) -> bool:
-        lead_x, lead_y = runner.route.points[max(runner.idx - 1, 0)]
-        return ch.y_lo < lead_y < ch.y_hi and (
-            min(lead_x, runner.x) < ch.x < max(lead_x, runner.x)
-        )
-
-    for ch in [c for c in owned if c.route.seats_in_gap]:
-        runners = [
-            r
-            for r in owned
-            if r.down is ch.down
-            and r.route.line_id != ch.route.line_id
-            and crosses_lead_in(ch, r)
-        ]
-        if len(runners) != 1:
-            continue
-        (runner,) = runners
-        was = ch.x
-        past = 1 if runner.x >= runner.route.points[runner.idx - 1][0] else -1
-        _seat_channel(ch, runner.x + past * ctx.offset_step, 0, 1, ctx)
-        clearance = cotravelling_lane_clearance(
-            same_line=True, counter_running=True, curve_radius=ctx.curve_radius
-        )
-        for key in [k for k in by_gap if k[0] == lo]:
-            for other in list(by_gap[key]):
-                if (
-                    other.route.line_id == ch.route.line_id
-                    and other.route.edge.target == ch.route.edge.target
-                ):
-                    side = 1 if other.x >= was else -1
-                    _seat_channel(other, ch.x + side * clearance, 0, 1, ctx)
-                    by_gap[key].remove(other)
-
-
-def _seat_beside_counter_runner(
-    bundles: list[tuple[bool, list[_VChannel]]],
-    owned: list[_VChannel],
-    gap_left: float,
-    gap_right: float,
-    ctx: _RoutingCtx,
-) -> bool:
-    """Seat a gap's lone bundle beside the owned channel running against it.
-
-    The bundle and that channel are one gap allocation: two bundles the
-    clearance apart, centred in the gap, each on the side it already stands.
-    Seated alone where the other stands, every clear column can lie outside the
-    gap; the owned channel keeps its column here and settles against the seat.
-    """
-    if len(bundles) != 1:
-        return False
-    down, chans = bundles[0]
-    order = _gap_bundle_line_order(chans, ctx)
-    mid = sum(c.x for c in chans) / len(chans)
-    crowding = next(
-        (
-            other
-            for other in owned
-            if other.down is not down
-            and any(
-                abs(other.x - c.x) < BUNDLE_TO_BUNDLE_CLEARANCE - COORD_TOLERANCE_FINE
-                and spans_share_corridor(other.y_lo, other.y_hi, c.y_lo, c.y_hi)
-                for c in chans
-            )
-        ),
-        None,
-    )
-    if crowding is None:
-        return False
-    widths = [(len(order) - 1) * ctx.offset_step, 0.0]
-    if (mid, down) < (crowding.x, crowding.down):
-        seat = symmetric_bundle_midpoint(gap_left, gap_right, widths, 0)
-    else:
-        seat = symmetric_bundle_midpoint(gap_left, gap_right, widths[::-1], 1)
-    slots = fan_offsets(len(order), ctx.offset_step)
-    for ch in chans:
-        i = order.index(ch.route.line_id)
-        _seat_channel(ch, seat + slots[i], i, len(order), ctx)
-    return True
-
-
-def _validate_planned_exit_turn_radii(
-    routes: list[RoutedPath], ctx: _RoutingCtx
-) -> None:
-    """Validate terminal settled turns against their standard corner inputs.
+    """Validate terminal settled turns against their standard corner inputs,
+    and every corner drawn on its corridor record against the record's corners
+    and the radii the freeze gave it (:func:`_assert_record_turn_radii`).
 
     Routes outside settled gap allocation and pre-adoption routes without a
     published channel rank are covered after member geometry freezes. A
@@ -996,6 +612,7 @@ def _validate_planned_exit_turn_radii(
         planned_exit_turn_corner_offsets,
     )
 
+    _assert_record_turn_radii(routes, ctx, member_geometry)
     for route in routes:
         edge_key = (route.edge.source, route.edge.target, route.line_id)
         settled = ctx.settled_exit_turns.get(edge_key)
@@ -1067,6 +684,81 @@ def _validate_planned_exit_turn_radii(
                     f"{route.curve_radii[radius_index]!r} at index {radius_index} "
                     "differs from its "
                     f"allocated bundle radius {expected_radius!r}"
+                )
+
+
+def _record_stated_corners(
+    route: RoutedPath, ctx: _RoutingCtx
+) -> list[tuple[float, float]]:
+    """*route*'s polyline as its corridor record states it: the points
+    :func:`route_seated` builds from the record's runs and seats."""
+    from nf_metro.layout.routing.centrelines import record_corner_base, route_seated
+    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
+
+    edge = route.edge
+    src, tgt = ctx.graph.edge_endpoints(edge)
+    seated = route_seated(
+        ctx,
+        edge,
+        src,
+        tgt,
+        base_radius=record_corner_base(ctx, edge, src, tgt),
+        min_radius=COORD_TOLERANCE,
+    )
+    if seated is None or seated.curve_radii is None:
+        raise ExitTurnInvariantError(
+            f"record route {edge.source}->{edge.target} line {route.line_id} "
+            "has no route on its record"
+        )
+    return list(seated.points)
+
+
+def _assert_record_turn_radii(
+    routes: list[RoutedPath],
+    ctx: _RoutingCtx,
+    member_geometry: MemberGeometryExecution,
+) -> None:
+    """Hold every corner of every route drawn on its corridor record at the
+    vertex the record states and at the radius the freeze's concentric cohort
+    sizing gave it.  No point or radius is read from a drawn route.  A route's
+    ends are not compared: a convergence plan seats a feeder's landing on its
+    trunk."""
+    from nf_metro.layout.routing.centrelines import drawn_on_record
+    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
+
+    for route in routes:
+        if not drawn_on_record(
+            ctx, (route.edge.source, route.edge.target, route.line_id)
+        ):
+            continue
+        label = (
+            f"record route {route.edge.source}->{route.edge.target} "
+            f"line {route.line_id}"
+        )
+        stated = _record_stated_corners(route, ctx)
+        frozen = member_geometry.frozen_curve_radii(route.edge)
+        if frozen is None:
+            raise ExitTurnInvariantError(f"{label} has no radii from the freeze")
+        if (
+            route.curve_radii is None
+            or len(stated) != len(route.points)
+            or any(
+                dist(stated_corner, drawn_corner) > COORD_TOLERANCE_FINE
+                for stated_corner, drawn_corner in zip(
+                    stated[1:-1], route.points[1:-1], strict=True
+                )
+            )
+        ):
+            raise ExitTurnInvariantError(
+                f"{label} does not turn at its record's corners"
+            )
+        for radius_index, (drawn, want) in enumerate(
+            zip(route.curve_radii, frozen, strict=True)
+        ):
+            if abs(drawn - want) > COORD_TOLERANCE_FINE:
+                raise ExitTurnInvariantError(
+                    f"{label} corner radius {drawn!r} at index "
+                    f"{radius_index} differs from its cohort radius {want!r}"
                 )
 
 
@@ -2344,9 +2036,14 @@ def _settle_entry_wrap_leadouts(
     *,
     movable_route_ids: frozenset[int] | None = None,
 ) -> None:
-    """Seat movable wrap openings beyond overlapping same-line descents."""
+    """Seat movable wrap openings beyond overlapping same-line descents.  A
+    route drawn on its corridor record opens on the record's seat."""
+    from nf_metro.layout.routing.centrelines import drawn_on_record
+
     for route in routes:
         if movable_route_ids is not None and id(route) not in movable_route_ids:
+            continue
+        if drawn_on_record(ctx, (route.edge.source, route.edge.target, route.line_id)):
             continue
         if len(route.points) != 6 or not route.is_inter_section:
             continue

@@ -74,6 +74,7 @@ from nf_metro.parser.route_topology import (
 )
 
 if TYPE_CHECKING:
+    from nf_metro.layout.corridor_order import PinLane
     from nf_metro.layout.route_plan import ExitTurnPlanId
     from nf_metro.layout.routing.co_row import CoRowDiagonalGroup
     from nf_metro.layout.routing.convergences import ConvergencePlanExecutionQuery
@@ -276,6 +277,9 @@ class _RoutingCtx:
     seats: Mapping[tuple[_EdgeKey, int], float] | None = None
     """Every corridor leg's seat against this pass's placement, where the
     corridor stage has decided its record."""
+    seat_lanes: Mapping[PinLane, float] | None = None
+    """The lanes at the record's pin nodes that :attr:`seats` were placed
+    against (:func:`~nf_metro.layout.corridor_order.seat_inputs`)."""
     co_row_diagonal_groups: Mapping[_EdgeKey, CoRowDiagonalGroup] = field(
         default_factory=dict
     )
@@ -561,7 +565,9 @@ def _build_routing_context(
         merge=merge,
         merge_fanouts=set(merge_fanout_junction_ids(graph, topology, merge.junctions)),
     )
-    ctx.seats = _placed_seats(ctx)
+    placed = _placed_seats(ctx)
+    if placed is not None:
+        ctx.seat_lanes, ctx.seats = placed
     return ctx
 
 
@@ -572,11 +578,19 @@ def assert_seats_hold(
     record's seats, placed against *graph*'s drawn boxes, break a relation
     the corridor stage decided or leave their usable stretch, or where a
     route drawn on its record holds a run shorter than its two corners
-    beside a free lateral."""
+    beside a free lateral or enters a section holding neither of its ends.
+
+    Every routing pass places the same record, and placing raises where no
+    layout holds a group
+    (:func:`~nf_metro.layout.corridor_order.place_group`): the corridor
+    stage has widened each gap for its groups.  The relations and the route
+    checks here are asked of the drawn boxes only; each run drawn with the
+    travel its record states is checked where each route is seated."""
     from nf_metro.layout.corridor_order import SeatError, seat_faults, seat_inputs
     from nf_metro.layout.routing.centrelines import (
+        bundle_routes,
         drawn_on_record,
-        seated_route,
+        section_crossed,
         short_runs,
     )
 
@@ -591,50 +605,39 @@ def assert_seats_hold(
         key = (edge.source, edge.target, edge.line_id)
         if key not in record.runs or not drawn_on_record(ctx, key):
             continue
-        route = seated_route(
+        mates = bundle_routes(
             ctx, edge, graph.stations[edge.source], graph.stations[edge.target]
         )
+        crossed = section_crossed(graph, edge, mates[edge.line_id])
+        if crossed is not None:
+            faults.append(
+                f"{key} is seated through section {crossed}, which holds "
+                "neither of its ends"
+            )
         faults.extend(
             f"{key} run {i} is shorter than two corners ({stretch:.1f} px)"
-            for i, stretch, pinned in short_runs(ctx, key, route)
+            for i, stretch, pinned in short_runs(
+                ctx, key, mates[edge.line_id], mates.values()
+            )
             if not pinned
         )
     if faults:
         raise SeatError("; ".join(faults))
 
 
-def record_run_seats(
-    graph: MetroGraph, station_offsets: dict[tuple[str, str], float]
-) -> dict[tuple[_EdgeKey, int], float]:
-    """Each seated run of every route drawn on its corridor record, by
-    connection and run index, placed against *graph*'s drawn boxes.  A
-    route's run *i* draws its segment *i*."""
-    from nf_metro.layout.routing.centrelines import drawn_on_record, run_seats
-
-    plan = graph._corridor_plan
-    if plan is None or plan.record is None:
-        return {}
-    ctx = build_active_routing_context(graph, station_offsets)
-    return {
-        (key, i): seat
-        for key in plan.record.runs
-        if drawn_on_record(ctx, key)
-        for i, seat in enumerate(run_seats(ctx, key))
-        if seat is not None
-    }
-
-
-def _placed_seats(ctx: _RoutingCtx) -> Mapping[tuple[_EdgeKey, int], float] | None:
-    """The record's seats against *ctx*'s placement, or ``None`` before the
-    corridor stage decides one."""
+def _placed_seats(
+    ctx: _RoutingCtx,
+) -> tuple[Mapping[PinLane, float], Mapping[tuple[_EdgeKey, int], float]] | None:
+    """The pin lanes of *ctx*'s placement and the record's seats against
+    them, or ``None`` before the corridor stage decides one."""
     from nf_metro.layout.corridor_order import seat_inputs
 
     plan = ctx.graph._corridor_plan
     if plan is None or plan.record is None:
         return None
     record = plan.record
-    pins = {node for node, _, _ in record.stage.lanes}
-    return record.place(seat_inputs(ctx, pins))
+    inputs = seat_inputs(ctx, {node for node, _, _ in record.stage.lanes})
+    return inputs.lanes, record.place(inputs)
 
 
 def compute_junction_fan_info(graph: MetroGraph) -> dict[_EdgeKey, tuple[int, int]]:

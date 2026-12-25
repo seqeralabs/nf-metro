@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TypeVar
 
-from nf_metro.layout.constants import COORD_TOLERANCE
+from nf_metro.layout.constants import COORD_TOLERANCE, COORD_TOLERANCE_FINE
 from nf_metro.layout.corridor_plan import (
     CorridorShape,
     decided_rise_direction,
@@ -192,6 +192,10 @@ PLANNED_EXIT_FAMILIES = frozenset(
 
 GAP_ALLOCATION_PENDING = "gap-allocation-pending"
 """Internal first-pass verdict replaced after joint gap allocation."""
+
+RECORD_OWNS_TURNS = "corridor-record-owns-the-turns"
+"""The corridor record's seats are not this group's lane order at lane pitch, so
+the record alone states where its lines turn."""
 
 # Families whose source seam is a perpendicular-exit centreline.
 _PERPENDICULAR_EXIT_FAMILIES = frozenset(
@@ -1235,7 +1239,7 @@ def _record_turn_requirement(
     """The turn a connection drawn on its record opens with: its first run
     from its source's own track onto its second run's lateral."""
     route = seated_route(ctx, edge, src, tgt)
-    launch = axis_split(route.axes[0], (src.x, src.y))[1]
+    launch = axis_split(route.axes[0], route.start)[1]
     return _SourceTurnRequirement(
         _run_direction(route.axes[0], route.signs[0]),
         _run_direction(route.axes[1], route.signs[1]),
@@ -2202,22 +2206,19 @@ def _plan_turn_axes(
             for seed in cohort
             if seed.fixed_axis is not None
         )
-        seats = {
-            (seed.lane_rank, seed.fixed_axis)
-            for seed in cohort
-            if drawn_on_record(ctx, _edge_key(seed.edge))
-        }
-        if len(seats) == len(cohort_ranks) and all(
-            drawn_on_record(ctx, _edge_key(seed.edge)) for seed in cohort
-        ):
-            coordinates = {rank: seat for rank, seat in seats if seat is not None}
-        elif fixed_origins and any(
+        spread = max(fixed_origins, default=0.0) - min(fixed_origins, default=0.0)
+        recorded = [drawn_on_record(ctx, _edge_key(seed.edge)) for seed in cohort]
+        if any(recorded) and not (all(recorded) and spread <= COORD_TOLERANCE_FINE):
+            return _AxisPlan(
+                (), MappingProxyType({}), minimum_runway, RECORD_OWNS_TURNS
+            )
+        if any(
             abs(item - fixed_origins[0]) > COORD_TOLERANCE for item in fixed_origins[1:]
         ):
             return _AxisPlan(
                 (), MappingProxyType({}), minimum_runway, GAP_ALLOCATION_PENDING
             )
-        elif fixed_origins:
+        if fixed_origins:
             origin = fixed_origins[0]
             coordinates = {
                 rank: origin + progression * cohort_rank[rank] * ctx.offset_step
@@ -3660,6 +3661,17 @@ def consume_exit_turn_route(
         )
         > COORD_TOLERANCE
     )
+    on_record = drawn_on_record(
+        ctx, (route.edge.source, route.edge.target, route.line_id)
+    )
+    if axis_changed and on_record:
+        raise ExitTurnInvariantError(
+            _failure(
+                membership.plan,
+                "a route drawn on its corridor record turns off the column its "
+                "plan states",
+            )
+        )
     planned_corner_offsets = planned_exit_turn_corner_offsets(membership)
     if planned_corner_offsets is None:
         raise ExitTurnInvariantError(
@@ -3705,16 +3717,17 @@ def consume_exit_turn_route(
     base_radius_in = (
         ctx.curve_radius if settled is not None or axis_changed else radius_in
     )
-    _reseat_concentric_flanking(
-        route,
-        segment_rank,
-        membership.axis.coordinate,
-        axis=0 if source_axis is DemandAxis.X else 1,
-        offset_in=offset_in,
-        offset_out=offset_out,
-        base_radius=base_radius_in,
-        base_radius_out=base_radius_out,
-    )
+    if not on_record:
+        _reseat_concentric_flanking(
+            route,
+            segment_rank,
+            membership.axis.coordinate,
+            axis=0 if source_axis is DemandAxis.X else 1,
+            offset_in=offset_in,
+            offset_out=offset_out,
+            base_radius=base_radius_in,
+            base_radius_out=base_radius_out,
+        )
     lead, start, end = route.points[segment_rank - 1 : segment_rank + 2]
     source_turn_changed = (
         abs(get_point_coordinate(lead, source_axis) - assignment.launch_coordinate)

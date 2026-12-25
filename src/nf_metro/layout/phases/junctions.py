@@ -245,6 +245,36 @@ def _junction_positions(graph: MetroGraph) -> dict[str, tuple[float, float]]:
     return positions
 
 
+def junction_carrier(graph: MetroGraph, jid: str, axis: str) -> str | None:
+    """The section whose move along *axis* (``x`` or ``y``) carries junction
+    *jid*, as :func:`_junction_positions` derives it: a fan-out junction
+    stands off its exit port; a merge junction stands off its entry port,
+    except that along ``x`` one merging past its right-most predecessor
+    stands off that predecessor.  ``None`` for a junction neither describes.
+    """
+    topology = build_route_topology_query(graph)
+    if topology is None:
+        return None
+    convergence = topology.convergence_for_junction(jid)
+    port = graph.ports.get(convergence.entry_port_id) if convergence else None
+    if port is None or not port.is_entry:
+        divergence = topology.divergence_for_junction(jid)
+        if divergence is None:
+            return None
+        return graph.stations[divergence.exit_port_id].section_id
+    entry = graph.stations[port.id]
+    if axis == "x" and port.side not in (PortSide.TOP, PortSide.BOTTOM):
+        last = max(
+            (graph.station_for_edge_source(edge) for edge in graph.edges_to(jid)),
+            key=lambda station: station.x,
+        )
+        if not entry.x < last.x - JUNCTION_MARGIN:
+            if last.id in graph.junctions:
+                return junction_carrier(graph, last.id, axis)
+            return last.section_id
+    return entry.section_id
+
+
 def _merge_junction_position(
     predecessor_xs: list[float],
     entry_port: tuple[float, float],

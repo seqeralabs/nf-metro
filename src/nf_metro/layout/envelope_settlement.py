@@ -449,6 +449,57 @@ COLUMN_AXIS = SettlementAxisGeometry(
 """Column settlement: boundaries between grid columns, translating x."""
 
 
+def widen_gaps_for_seats(graph: MetroGraph) -> None:
+    """Widen each gap by what the corridor record's seat groups are short of
+    in it (:func:`~nf_metro.layout.corridor_order.gap_need`), so that every
+    group has a layout before anything is placed or routed.
+
+    Rows, then columns, each boundary once in grid order.  A widening moves
+    whole sections along its own axis, so the boxes and pin lanes it carries
+    move by its amount and no others move: it changes no limit an earlier
+    boundary of its axis was measured on and, across the axes, only
+    lengthens the offsets a group's joins are owed over.
+    """
+    from nf_metro.layout.corridor_membership import header_box_id
+    from nf_metro.layout.corridor_order import gap_need
+    from nf_metro.layout.phases.junctions import junction_carrier, reanchor_junctions
+
+    plan = graph._corridor_plan
+    record = plan.record if plan is not None else None
+    if record is None:
+        return
+    boxes, lanes = dict(record.stage.boxes), dict(record.stage.lanes)
+    for axis, name in ((ROW_AXIS, "y"), (COLUMN_AXIS, "x")):
+        near, far = (0, 2) if name == "x" else (1, 3)
+        last = max(map(axis.start_index, graph.sections.values()), default=0)
+        for boundary in range(1, last + 1):
+            ownership = translation_ownership(graph, axis, boundary)
+            moved = set(ownership.moved_section_ids)
+
+            def after(ref: str, name: str = name, moved: set[str] = moved) -> bool:
+                node = ref.removesuffix(header_box_id(""))
+                if node in graph.junctions:
+                    return junction_carrier(graph, node, name) in moved
+                station = graph.stations.get(node)
+                return (node if station is None else station.section_id) in moved
+
+            amount = quantised_allocation(
+                gap_need(record.seats, boxes, lanes, name, after)
+            )
+            if not amount:
+                continue
+            apply_translation(graph, axis, ownership, amount)
+            for key in filter(after, boxes):
+                edges = list(boxes[key])
+                edges[near] += amount
+                edges[far] += amount
+                boxes[key] = (edges[0], edges[1], edges[2], edges[3])
+            for pin in lanes:
+                if pin[2] == name and after(pin[0]):
+                    lanes[pin] += amount
+    reanchor_junctions(graph)
+
+
 def _row_region(reservation: RouteReservation) -> RowGapRegion:
     assert isinstance(reservation.region, RowGapRegion)
     return reservation.region

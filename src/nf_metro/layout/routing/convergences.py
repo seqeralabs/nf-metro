@@ -359,7 +359,10 @@ def _trunk_run(route: RoutedPath, expected_coordinate: float) -> HTrunkSeg:
     return min(runs, key=lambda segment: abs(segment.y - expected_coordinate))
 
 
-def _axis_from_run(run: HTrunkSeg, route: RoutedPath) -> ConvergenceTrunkAxis:
+def _axis_from_run(
+    run: HTrunkSeg, route: RoutedPath, ctx: _RoutingCtx
+) -> ConvergenceTrunkAxis:
+    lead_ends = _record_lead_ends(ctx, route, run.y)
     return ConvergenceTrunkAxis(
         axis=DemandAxis.X,
         coordinate=run.y,
@@ -368,9 +371,63 @@ def _axis_from_run(run: HTrunkSeg, route: RoutedPath) -> ConvergenceTrunkAxis:
         direction=Direction.R if run.xb > run.xa else Direction.L,
         source_flank_coordinate=run.before_y,
         target_flank_coordinate=run.after_y,
-        source_endpoint_coordinate=route.points[0][0],
-        target_endpoint_coordinate=route.points[-1][0],
+        source_endpoint_coordinate=(
+            route.points[0][0] if lead_ends is None else lead_ends[0]
+        ),
+        target_endpoint_coordinate=(
+            route.points[-1][0] if lead_ends is None else lead_ends[1]
+        ),
     )
+
+
+def _record_lead_ends(
+    ctx: _RoutingCtx, route: RoutedPath, lateral: float | None = None
+) -> tuple[float, float] | None:
+    """For a route drawn on its corridor record, where the run leading onto
+    its trunk's source flank starts and the run leading away from its target
+    flank ends, along the trunk: the record's runs two before and two after
+    the trunk run, else the route's own ends.  The trunk run is the one at
+    *lateral* across the trunk, or the route's last.  ``None`` for a route not
+    drawn on its record, whose trunk axis spans the whole route."""
+    from nf_metro.layout.geometry import axis_split
+    from nf_metro.layout.routing.centrelines import drawn_on_record, seated_route
+
+    edge = route.edge
+    if not drawn_on_record(ctx, (edge.source, edge.target, edge.line_id)):
+        return None
+    seated = seated_route(
+        ctx, edge, ctx.graph.stations[edge.source], ctx.graph.stations[edge.target]
+    )
+    n = len(seated.axes)
+    trunk = next(
+        (
+            i
+            for i in range(n)
+            if lateral is None
+            or (
+                seated.axes[i] == "y"
+                and abs(seated.laterals[i] - lateral) <= COORD_TOLERANCE
+            )
+        ),
+        None,
+    )
+    if lateral is None:
+        trunk = n - 1
+    if trunk is None:
+        raise ConvergenceInvariantError(
+            f"{edge.source}->{edge.target} [{edge.line_id}] draws its trunk on "
+            "no run of its record"
+        )
+    along = seated.axes[trunk]
+    start = (
+        seated.laterals[trunk - 3] if trunk >= 3 else axis_split(along, seated.start)[1]
+    )
+    end = (
+        seated.laterals[trunk + 3]
+        if trunk + 3 < n
+        else axis_split(along, seated.end)[1]
+    )
+    return start, end
 
 
 def _run_from_axis(axis: ConvergenceTrunkAxis) -> HTrunkSeg:
@@ -691,6 +748,7 @@ def _direct_axis_points(
 def _shared_terminal_axis(
     routes: tuple[RoutedPath, ...],
     target_point: tuple[float, float],
+    ctx: _RoutingCtx,
 ) -> tuple[ConvergenceTrunkAxis, int]:
     segments: list[tuple[DemandAxis, float, float, float, Direction, int]] = []
     for rank, route in enumerate(routes):
@@ -738,7 +796,8 @@ def _shared_terminal_axis(
     carrier = routes[rank]
     predecessor = carrier.points[-3] if len(carrier.points) >= 3 else None
     across, along = (1, 0) if axis is DemandAxis.X else (0, 1)
-    source_endpoint = carrier.points[0][along]
+    lead_ends = _record_lead_ends(ctx, carrier)
+    source_endpoint = carrier.points[0][along] if lead_ends is None else lead_ends[0]
     # A flank other members travel too is a column the fan-out coincidence pass
     # settles for the whole line, out of geometry that is complete only once
     # every route is placed.  Stating it from the carrier's trial approach pins
@@ -815,9 +874,10 @@ def _required_shared_terminal_axis(
     routes: tuple[RoutedPath, ...],
     target_point: tuple[float, float],
     reason: str,
+    ctx: _RoutingCtx,
 ) -> tuple[ConvergenceTrunkAxis, int]:
     try:
-        return _shared_terminal_axis(routes, target_point)
+        return _shared_terminal_axis(routes, target_point, ctx)
     except _NoSharedTerminalAxis:
         raise UnsupportedConvergenceError(reason) from None
 
@@ -869,6 +929,21 @@ def _axis_source_point(axis: ConvergenceTrunkAxis) -> tuple[float, float]:
         (longitudinal, axis.coordinate)
         if axis.axis is DemandAxis.X
         else (axis.coordinate, longitudinal)
+    )
+
+
+def _system_on_record(
+    ctx: _RoutingCtx,
+    memberships: Iterable[tuple[object, Sequence[ResolvedEdge], object]],
+) -> bool:
+    """Whether the corridor record draws a convergence system: some member
+    is drawn on its record, so its columns are the record's seats."""
+    from nf_metro.layout.routing.centrelines import drawn_on_record
+
+    return any(
+        drawn_on_record(ctx, (edge.source, edge.target, edge.line_id))
+        for _paths, edges, _members in memberships
+        for edge in edges
     )
 
 
@@ -949,7 +1024,7 @@ def _build_planned_convergence(
         trunk_run = _trunk_run(
             trial_routes[trunk_edge_key], ctx.merge.trunk_by[view.junction_id]
         )
-        trunk_axis = _axis_from_run(trunk_run, trial_routes[trunk_edge_key])
+        trunk_axis = _axis_from_run(trunk_run, trial_routes[trunk_edge_key], ctx)
         primary_member_id = member_by_edge[trunk_edge_key]
         primary_reason = ConvergenceTrunkReason.LONGEST_BYPASS
     else:
@@ -1018,6 +1093,7 @@ def _build_planned_convergence(
             trunk_axis, carrier_rank = _shared_terminal_axis(
                 tuple(trial_routes[edge_key] for edge_key in incoming_edges),
                 trial_routes[outgoing_edges[0]].points[-1],
+                ctx,
             )
         except _NoSharedTerminalAxis:
             outgoing_edge_key = outgoing_edges[0]
@@ -1035,6 +1111,7 @@ def _build_planned_convergence(
                     tuple(trial_routes[edge_key] for edge_key in incoming_edges),
                     direct_route.points[-1],
                     "direct convergence has no emitted terminal approach",
+                    ctx,
                 )
                 trunk_edge_key = incoming_edges[carrier_rank]
                 primary_member_id = member_by_edge[trunk_edge_key]
@@ -1247,6 +1324,7 @@ def _build_planned_convergence(
                 (carrier_route,),
                 continuation.end_point,
                 "covered continuation is absent from its carrier",
+                ctx,
             )
             primary_reason = ConvergenceTrunkReason.SHARED_TERMINAL_APPROACH
             continuations = [
@@ -4438,40 +4516,50 @@ def build_convergence_plan_execution(
                 )
                 for view, membership in zip(views, memberships, strict=True)
             )
-            system_plans = _settle_shared_trunk_channels(system_plans, ctx.curve_radius)
-            system_plans = _settle_shared_opening_pivots(system_plans, graph)
-            system_plans = _settle_shared_source_openings(
-                system_plans, ctx.curve_radius
-            )
-            system_plans = _settle_opposing_landing_channels(
-                system_plans, graph, upstream_exit_plans, ctx.curve_radius
-            )
+            on_record = _system_on_record(ctx, memberships)
+            if not on_record:
+                system_plans = _settle_shared_trunk_channels(
+                    system_plans, ctx.curve_radius
+                )
+                system_plans = _settle_shared_opening_pivots(system_plans, graph)
+                system_plans = _settle_shared_source_openings(
+                    system_plans, ctx.curve_radius
+                )
+                system_plans = _settle_opposing_landing_channels(
+                    system_plans, graph, upstream_exit_plans, ctx.curve_radius
+                )
             if allow_clearance_requirements:
                 clearance_requirements.extend(
                     _landing_trunk_flank_clearance_requirements(
                         system_plans, graph, ctx.curve_radius
                     )
                 )
-            system_plans = _settle_landing_trunk_flanks(
-                system_plans, graph, ctx.curve_radius
-            )
+            if not on_record:
+                system_plans = _settle_landing_trunk_flanks(
+                    system_plans, graph, ctx.curve_radius
+                )
             exit_owned_flanks = _exit_owned_flanks(system_plans, upstream_exit_plans)
-            system_plans = _settle_reserved_gap_flanks(system_plans, ctx)
-            system_plans = _settle_opposing_gap_flanks(
-                system_plans,
-                graph,
-                ctx.curve_radius,
-                ctx.offset_step,
-                exit_owned_flanks,
-                _planned_member_gap_channels(
+            if not on_record:
+                system_plans = _settle_reserved_gap_flanks(system_plans, ctx)
+            system_plans = (
+                system_plans
+                if on_record
+                else _settle_opposing_gap_flanks(
                     system_plans,
-                    member_geometry,
-                ),
-                (
-                    _fixed_exit_axis_channels(upstream_exit_plans)
-                    if ctx.prior_exit_turn_dispositions is not None
-                    else frozenset()
-                ),
+                    graph,
+                    ctx.curve_radius,
+                    ctx.offset_step,
+                    exit_owned_flanks,
+                    _planned_member_gap_channels(
+                        system_plans,
+                        member_geometry,
+                    ),
+                    (
+                        _fixed_exit_axis_channels(upstream_exit_plans)
+                        if ctx.prior_exit_turn_dispositions is not None
+                        else frozenset()
+                    ),
+                )
             )
             system_plans = _reconcile_continuation_ownership(system_plans)
             system_plans = _reconcile_landing_handedness(system_plans)
@@ -4518,8 +4606,18 @@ def _settle_convergence_geometry(
     """Apply the shared convergence settlement: each plan's trunk, flank and
     landing coordinates are its members' seats, so only the co-travelling
     runs pack and the opening pivots and ownership reconcile."""
-    settled = _pack_cotravelling_corridor_runs(plans, graph, member_runs)
+    fixed = {
+        rank
+        for rank, plan in enumerate(plans)
+        if _system_on_record(ctx, ((None, plan.resolved_member_edges, None),))
+    }
+    moving = tuple(plan for rank, plan in enumerate(plans) if rank not in fixed)
+    settled = _pack_cotravelling_corridor_runs(moving, graph, member_runs)
     settled = _settle_shared_opening_pivots(settled, graph)
+    it = iter(settled)
+    settled = tuple(
+        plan if rank in fixed else next(it) for rank, plan in enumerate(plans)
+    )
     settled = _reconcile_continuation_ownership(settled)
     return _reconcile_landing_handedness(settled)
 
@@ -5509,7 +5607,11 @@ def convergence_corridor_requests(
     request.
     """
     eligible = tuple(
-        plan for plan in plans if plan.owns_geometry and plan.trunk_axis is not None
+        plan
+        for plan in plans
+        if plan.owns_geometry
+        and plan.trunk_axis is not None
+        and not _system_on_record(ctx, ((None, plan.resolved_member_edges, None),))
     )
     owner_ids = [str(plan.id) for plan in eligible]
     if len(set(owner_ids)) != len(owner_ids):
@@ -6197,6 +6299,12 @@ def _assert_landing_geometry(
 
 
 def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
+    """Bind *route* to its convergence plan and seat it where the plan names.
+
+    A route drawn on its corridor record keeps every run and corner the record
+    states; the plan owns where its end lands along its last run."""
+    from nf_metro.layout.routing.centrelines import drawn_on_record
+
     query = ctx.convergences
     if query is None:
         return
@@ -6270,12 +6378,15 @@ def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
         assert plan.trunk_axis is not None
         lane_rank = plan.lane_order.index(route.line_id)
         lane_offset = (len(plan.lane_order) - lane_rank - 1) * ctx.offset_step
-        _seat_route_on_trunk_flanks(
-            route,
-            plan.trunk_axis,
-            ctx.graph,
-            lane_offset,
-        )
+        if not drawn_on_record(
+            ctx, (route.edge.source, route.edge.target, route.line_id)
+        ):
+            _seat_route_on_trunk_flanks(
+                route,
+                plan.trunk_axis,
+                ctx.graph,
+                lane_offset,
+            )
         route.convergence_owned_segment_ranks = ordered_unique(
             _trunk_segment_ranks(route, plan.trunk_axis)
             + (() if opening_rank is None else (opening_rank,))

@@ -110,6 +110,11 @@ class LayoutMetrics(NamedTuple):
     section_x_padding: float = SECTION_X_PADDING
     section_y_padding: float = SECTION_Y_PADDING
     curve_radius_ratio: float | None = None
+    section_label_font_size: float = 16.0
+    title_font_size: float = 24.0
+    uppercase_section_labels: bool = False
+    section_label_letter_spacing: float = 0.0
+    number_sections: bool = True
 
     @classmethod
     def of(cls, graph: MetroGraph, theme: Theme) -> LayoutMetrics:
@@ -138,6 +143,11 @@ class LayoutMetrics(NamedTuple):
             section_x_padding=option("section_x_padding", defaults.section_x_padding),
             section_y_padding=option("section_y_padding", defaults.section_y_padding),
             curve_radius_ratio=graph.curve_radius_ratio,
+            section_label_font_size=theme.section_label_font_size,
+            title_font_size=theme.title_font_size,
+            uppercase_section_labels=theme.uppercase_section_labels,
+            section_label_letter_spacing=theme.section_label_letter_spacing,
+            number_sections=theme.number_sections,
         )
 
 

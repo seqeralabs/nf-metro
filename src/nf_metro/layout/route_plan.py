@@ -591,6 +591,7 @@ ROUTE_SYSTEM_COMPATIBILITY_REASONS: Mapping[str, Mapping[str, CompatibilityFamil
                 ),
                 _reasons(
                     _ANOTHER_PLAN_HOLDS_THE_ANCHOR,
+                    "corridor-record-owns-the-turns",
                     "fixed-anchor-owned-by-another-plan",
                     "entry-bundle-owns-the-shared-seam-lanes",
                     "lane-arms-pinned-to-overlapping-corners",
@@ -1650,6 +1651,11 @@ class FanPlan:
     """Stations another fan states the seat of, which this plan only reads."""
     ceded_member_edges: tuple[ResolvedEdge, ...] = ()
     """Seam edges another fan draws the route on, which this plan only reads."""
+
+    @property
+    def emits_right_landings(self) -> bool:
+        """Whether the stacked RIGHT-landing fan emitter draws every branch."""
+        return bool(self.route_emissions)
 
     def __post_init__(self) -> None:
         planned = self.disposition is FanPlanDisposition.PLANNED

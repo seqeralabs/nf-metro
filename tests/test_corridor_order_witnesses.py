@@ -13,6 +13,7 @@ Rule elements no clean curated map decides alone are witnessed on data.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from test_lane_plan import LANE_TURN_EXCEPTIONS, ORDER_TURN_EXCEPTIONS, TURNS, _
 
 import nf_metro.layout.corridor_order as order_module
 from nf_metro.layout.corridor_membership import (
+    Box,
     CorridorKey,
     End,
     Leg,
@@ -36,6 +38,7 @@ from nf_metro.layout.corridor_order import (
     Entry,
     LegEnd,
     OrderInputs,
+    PinLane,
     Vote,
     VoteKind,
     _Rule,
@@ -64,12 +67,22 @@ WITNESSES = {
     "V1s": [
         FIXTURES
         / "curve_invariant_repros"
-        / "bt_bottom_entry_source_beyond_channel.mmd"
+        / "bt_bottom_entry_source_beyond_channel.mmd",
+        ROOT / "tests" / "data" / "gate_witnesses" / "f8401050.mmd",
     ],
-    "V3": [TOPOLOGIES / "stacked_right_ports_coincident.mmd"],
+    "V3": [
+        TOPOLOGIES / "stacked_right_ports_coincident.mmd",
+        EXAMPLES / "longread_variant_calling.mmd",
+    ],
     "V3c": [TOPOLOGIES / "dogleg_exempt_distinct.mmd"],
-    "V3m": [FIXTURES / "opposing_entry_partial_port_line.mmd"],
-    "T1": [FIXTURES / "regressions" / "cohort_reverse_frame_seating.mmd"],
+    "V3m": [
+        FIXTURES / "opposing_entry_partial_port_line.mmd",
+        ROOT / "tests" / "data" / "canvas_placement" / "f8500191.mmd",
+    ],
+    "T1": [
+        FIXTURES / "regressions" / "cohort_reverse_frame_seating.mmd",
+        TOPOLOGIES / "exit_run_three_drop_columns.mmd",
+    ],
     "T2": [TOPOLOGIES / "convergence_fold_diamond.mmd"],
     "T4": [TOPOLOGIES / "corridor_narrow_gap_fallback.mmd"],
     "chain-carry": [FIXTURES / "regressions" / "entry_trunk_row_bow.mmd"],
@@ -228,10 +241,31 @@ class _GridTurn:
             run.stop,
         )
 
+    def box(self, box: Box) -> Box:
+        (ax, ay), (bx, by) = self.turn.vec(*box[:2]), self.turn.vec(*box[2:])
+        return (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
+
+    def lanes(self, lanes: Mapping[PinLane, float]) -> dict[PinLane, float]:
+        """A pinned lane is a coordinate on its run's lateral axis, so it turns
+        as a point at its station's other coordinate; a station's own
+        coordinates turn as one point."""
+        turned: dict[PinLane, float] = {}
+        for (node, line, axis), value in lanes.items():
+            x, y = lanes[(node, "@", "x")], lanes[(node, "@", "y")]
+            if line == "@":
+                turned[(node, line, axis)] = self.turn.vec(x, y)[axis == "y"]
+                continue
+            new_axis = self.run_axis(axis)
+            point = self.turn.vec(*((value, y) if axis == "x" else (x, value)))
+            turned[(node, line, new_axis)] = point[new_axis == "y"]
+        return turned
+
     def inputs(self, inputs: OrderInputs) -> OrderInputs:
         flip = -1 if self.turn.reflect else 1
         return replace(
             inputs,
+            boxes={sid: self.box(box) for sid, box in inputs.boxes.items()},
+            lanes=self.lanes(inputs.lanes),
             runs=tuple(
                 (
                     replace(
@@ -263,8 +297,9 @@ def _decisions(inputs: OrderInputs) -> dict[tuple[Any, ...], int]:
         turn_together_of(inputs.node_orders),
     )
     cos = rule.cooccurrences()
-    chains = rule.chains(cos, rule.items())
-    decision, _margin = rule.decide(chains.root, rule.votes(cos, chains.linked))
+    items = rule.items()
+    chains = rule.chains(cos, items)
+    decision, _margin = rule.decide(chains.root, rule.votes(cos, chains.linked, items))
 
     def name(e: Entry) -> tuple[Any, ...]:
         return (e.edge, e.ordinal)
@@ -383,7 +418,7 @@ def _entry(line: str, start: int, end: int, edge: int = 0) -> Entry:
 
 def test_a_line_holds_one_lane_where_its_entries_overlap() -> None:
     overlapping = [_entry("a", 0, 2), _entry("a", 1, 3, edge=1)]
-    disjoint = [_entry("a", 0, 0), _entry("a", 2, 2, edge=1)]
+    disjoint = [_entry("a", 0, 0, edge=2), _entry("a", 2, 2, edge=3)]
     rule = _Rule(overlapping + disjoint, {}, lambda _e: 0, lambda *_a: 0)
     assert rule.items() == [(_KEY, "a", 0)] * 2 + [(_KEY, "a", 0)] * 2
     assert _Rule(disjoint, {}, lambda _e: 0, lambda *_a: 0).items() == [
@@ -404,7 +439,7 @@ def test_a_cycle_breaks_at_its_lightest_relation() -> None:
     entries = [_entry(line, 0, 3) for line in "abc"]
     weights = {("a", "b"): 1, ("a", "c"): -2, ("b", "c"): 3}
 
-    def votes(self: _Rule, cos: Any, linked: Any) -> dict[Any, Any]:
+    def votes(self: _Rule, cos: Any, linked: Any, item: Any) -> dict[Any, Any]:
         return {
             k: _vote(k, weights[(self.entries[x].line, self.entries[y].line)], False, 0)
             for k, (x, y) in enumerate(cos)
@@ -442,7 +477,7 @@ def test_a_chain_weighs_once_however_often_its_pair_cooccurs() -> None:
     ]
     weights = {("a", "b"): 2, ("a", "c"): -3, ("b", "c"): 4}
 
-    def votes(self: _Rule, cos: Any, linked: Any) -> dict[Any, Any]:
+    def votes(self: _Rule, cos: Any, linked: Any, item: Any) -> dict[Any, Any]:
         out: dict[Any, Any] = {}
         for k, (x, y) in enumerate(cos):
             pair = (self.entries[x].line, self.entries[y].line)

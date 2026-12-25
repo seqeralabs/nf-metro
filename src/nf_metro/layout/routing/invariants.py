@@ -82,11 +82,11 @@ from nf_metro.layout.route_topology import (
 from nf_metro.layout.routing.common import (
     NO_LANDING_ORDERS,
     CorridorLane,
+    DestinationTailTrunk,
     Direction,
     HTrunkSeg,
     OffsetRegime,
     PeeloffTail,
-    PortPeeloffBundle,
     RoutedPath,
     _vert_horiz_cross,
     apply_route_offsets,
@@ -98,7 +98,6 @@ from nf_metro.layout.routing.common import (
     gap_lo_for_x,
     gap_lookup_geometry,
     horizontal_direction,
-    initial_fanout_descent_span,
     inter_row_gap_band,
     is_orthogonal_turn,
     is_side_entry_port,
@@ -126,10 +125,7 @@ from nf_metro.layout.routing.common import (
     vertical_direction,
     vertical_flow_sections,
 )
-from nf_metro.layout.routing.context import (
-    partial_flat_continuation_lines,
-    record_run_seats,
-)
+from nf_metro.layout.routing.context import partial_flat_continuation_lines
 from nf_metro.layout.seam_topology import (
     entry_fan_receives_stacked_reversed_bundle,
 )
@@ -143,7 +139,12 @@ from nf_metro.parser.model import (
     Station,
     is_bypass_v,
 )
-from nf_metro.parser.route_topology import ResolvedEdge, build_route_topology_query
+from nf_metro.parser.route_topology import (
+    ResolvedEdge,
+    RouteTopologyQuery,
+    build_route_topology_query,
+    route_resolved_edge,
+)
 
 # Segments shorter than this are sub-pixel artefacts of per-line
 # offsets and carry no meaningful direction of travel.
@@ -3209,6 +3210,47 @@ class SplitFanoutDescent:
         )
 
 
+def _turning_points(
+    points: Sequence[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """*points* reduced to its ends and the points where it turns: a point
+    repeating its predecessor, or lying straight on between its neighbours,
+    is dropped, so a zero-length leg does not hide the turn after it."""
+    kept: list[tuple[float, float]] = []
+    for point in points:
+        if kept and math.dist(kept[-1], point) <= COORD_TOLERANCE:
+            continue
+        if len(kept) >= 2:
+            (ax, ay), (bx, by) = kept[-2], kept[-1]
+            cross = (bx - ax) * (point[1] - by) - (by - ay) * (point[0] - bx)
+            onward = (bx - ax) * (point[0] - bx) + (by - ay) * (point[1] - by)
+            if onward > 0 and abs(cross) <= COORD_TOLERANCE * math.dist(
+                kept[-2], point
+            ):
+                kept[-1] = point
+                continue
+        kept.append(point)
+    return kept
+
+
+def _authored_branch_ends(
+    topology: RouteTopologyQuery | None, route: RoutedPath
+) -> tuple[frozenset[str], frozenset[str]]:
+    """The source stations and target sections of the authored edges *route*
+    draws a leg of, through the ports and hidden junctions between them.
+    Both are empty when the graph records no authored edge for the leg."""
+    if topology is None:
+        return frozenset(), frozenset()
+    connectors = [
+        topology.connector(connector_id)
+        for connector_id in topology.connector_ids_for_edge(route_resolved_edge(route))
+    ]
+    return (
+        frozenset(connector.source for connector in connectors),
+        frozenset(connector.target_section for connector in connectors),
+    )
+
+
 def check_no_split_same_line_fanout_descents(
     graph: MetroGraph,
     routes: list[RoutedPath],
@@ -3222,34 +3264,48 @@ def check_no_split_same_line_fanout_descents(
     overlap in their Y span yet sit at distinct Xs, the split has begun before
     either branch diverges; the farther branch then crosses the nearer one's
     descent (issue #702).  Coincident descents (a fused trunk) are the wanted
-    state and never flag.
+    state and never flag.  Two descents are two branches rather than a split
+    only when their authored edges (:func:`_authored_branch_ends`) leave from
+    no common station and feed no common section.
     """
-    by_source: dict[tuple[str, str, bool], list[tuple[float, float, float]]] = (
-        defaultdict(list)
-    )
+    topology = build_route_topology_query(graph)
+    by_source: dict[
+        tuple[str, str, bool],
+        list[tuple[float, float, float, frozenset[str], frozenset[str]]],
+    ] = defaultdict(list)
     for rp in routes:
         if not rp.is_inter_section:
             continue
-        span = initial_fanout_descent_span(rp)
-        if span is None:
+        opening = opening_horizontal_vertical(_turning_points(rp.points))
+        if opening is None:
             continue
-        x, y_lo, y_hi, down = span
+        _start, (x, y_turn), (_x, y_end) = opening
+        y_lo, y_hi, down = min(y_turn, y_end), max(y_turn, y_end), y_end > y_turn
         # A descent in the source's own column is the fused trunk dropping
         # straight through the fork (a rounded aligned peel-off), not a branch
         # that split into its own lane; it never crosses a sibling.
         source_station = graph.stations.get(rp.edge.source)
         if source_station is not None and abs(x - source_station.x) <= COORD_TOLERANCE:
             continue
-        by_source[(rp.edge.source, rp.line_id, down)].append((x, y_lo, y_hi))
+        by_source[(rp.edge.source, rp.line_id, down)].append(
+            (x, y_lo, y_hi, *_authored_branch_ends(topology, rp))
+        )
 
     violations: list[SplitFanoutDescent] = []
     for (source, line_id, _down), descents in by_source.items():
         if len(descents) < 2:
             continue
         for i in range(len(descents)):
-            xa, lo_a, hi_a = descents[i]
+            xa, lo_a, hi_a, starts_a, feeds_a = descents[i]
             for j in range(i + 1, len(descents)):
-                xb, lo_b, hi_b = descents[j]
+                xb, lo_b, hi_b, starts_b, feeds_b = descents[j]
+                if (
+                    starts_a
+                    and starts_b
+                    and starts_a.isdisjoint(starts_b)
+                    and feeds_a.isdisjoint(feeds_b)
+                ):
+                    continue
                 overlap = min(hi_a, hi_b) - max(lo_a, lo_b)
                 if overlap <= COORD_TOLERANCE:
                     continue
@@ -7060,6 +7116,121 @@ def check_opposing_entry_confluence_order(
     return out
 
 
+def turnoff_held_depths(
+    graph: MetroGraph,
+    routes: list[RoutedPath],
+    trunks: Mapping[str, DestinationTailTrunk],
+) -> set[float]:
+    """The trunk depths inside a destination-tail bundle's band that a line
+    which has turned off still holds, so the bundle does not close over them.
+
+    A lane keeps its depth along a straight.  Where a line runs the bundle's
+    trunk between two members and turns off before the port, the members on
+    the side it turns to are crossed there; the lane it leaves stays empty to
+    the port.  The depth is held only where the drawing shows all of:
+
+    - the line's trunk runs the members' way at that depth and ends at its
+      own turn-off, a vertical that leaves the gap for a row of sections,
+      inside the trunk of every member it turns across;
+    - it crosses each such member once in the whole of the two routes, and
+      no member on the side it turns away from;
+    - the crossing is forced: the two leave one node together and reach the
+      trunk round the same turns, so their order there is the node's, or the
+      line comes onto the trunk from the side it does not turn off to, under
+      a member already running there;
+    - the corridor record states that crossing, of that pair, at that
+      connection's leaving end.
+
+    Anything else leaves the depth owed to the bundle."""
+    record = getattr(getattr(graph, "_corridor_plan", None), "record", None)
+    if record is None or len(trunks) < 2:
+        return set()
+    recorded = {
+        (tuple(crossing.corner.edge), frozenset(crossing.lines))
+        for crossing in record.orders.crossings
+        if crossing.corner is not None and not crossing.corner.at_start
+    }
+    depths = sorted(trunk.y for trunk in trunks.values())
+    sign = next(iter(trunks.values())).sign_x
+    held: set[float] = set()
+    for route in routes:
+        if not route.is_inter_section or route.line_id in trunks:
+            continue
+        pts = route.points
+        for k in range(1, len(pts) - 2):
+            (xa, ya), (xb, yb), (xc, yc) = pts[k], pts[k + 1], pts[k + 2]
+            if (
+                abs(ya - yb) > COORD_TOLERANCE
+                or abs(xb - xc) > COORD_TOLERANCE
+                or abs(pts[k - 1][0] - xa) > COORD_TOLERANCE
+                or (xb - xa) * sign <= COORD_TOLERANCE
+                or not depths[0] + COORD_TOLERANCE < ya < depths[-1] - COORD_TOLERANCE
+                or any(abs(ya - depth) <= COORD_TOLERANCE for depth in depths)
+                or not any(
+                    section.bbox_y <= yc <= section.bbox_y + section.bbox_h
+                    for section in graph.sections.values()
+                )
+            ):
+                continue
+            side = 1 if yc > ya else -1
+            came = 1 if pts[k - 1][1] > ya else -1
+            crossed = 0
+            sound = True
+            for line_id, trunk in trunks.items():
+                member = trunk.route
+                crossings = sum(
+                    _segments_properly_cross(a0, a1, b0, b1) is not None
+                    for a0, a1 in zip(pts, pts[1:])
+                    for b0, b1 in zip(member.points, member.points[1:])
+                )
+                if (trunk.y - ya) * side < 0:
+                    sound = sound and crossings == 0
+                    continue
+                together = (
+                    route.edge.source == member.edge.source
+                    and trunk.idx == k
+                    and all(
+                        _same_heading(pts[j], pts[j + 1], q0, q1)
+                        for j, (q0, q1) in enumerate(
+                            zip(member.points[:k], member.points[1 : k + 1])
+                        )
+                    )
+                )
+                landed = came == -side and trunk.x_lo < xa < trunk.x_hi
+                sound = (
+                    sound
+                    and crossings == 1
+                    and trunk.x_lo < xb < trunk.x_hi
+                    and (trunk.y - ya) * (trunk.y - yc) < 0
+                    and (together or landed)
+                    and (
+                        (route.edge.source, route.edge.target, route.line_id),
+                        frozenset((route.line_id, line_id)),
+                    )
+                    in recorded
+                )
+                crossed += 1
+            if sound and crossed:
+                held.add(ya)
+    return held
+
+
+def _same_heading(
+    a0: tuple[float, float],
+    a1: tuple[float, float],
+    b0: tuple[float, float],
+    b1: tuple[float, float],
+) -> bool:
+    def heading(p: tuple[float, float], q: tuple[float, float]) -> tuple[int, int]:
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        return (
+            (dx > COORD_TOLERANCE) - (dx < -COORD_TOLERANCE),
+            (dy > COORD_TOLERANCE) - (dy < -COORD_TOLERANCE),
+        )
+
+    return heading(a0, a1) == heading(b0, b1)
+
+
 @dataclass(frozen=True)
 class LooseDestinationTail:
     """A same-port destination tail remains outside its eager bundle slot."""
@@ -7083,7 +7254,6 @@ def check_peeloff_concentric(
     routes: list[RoutedPath],
     curve_radius: float | None = None,
     landing_orders: Mapping[str, Sequence[str]] = NO_LANDING_ORDERS,
-    record_seats: Mapping[tuple[tuple[str, str, str], int], float] | None = None,
 ) -> list[PeeloffBundleCrossing | LooseDestinationTail]:
     """Return peel-off bundles that do not nest into one band at a LEFT entry port.
 
@@ -7093,18 +7263,12 @@ def check_peeloff_concentric(
     ``_convergence_line_order`` (riser peel-x) and the lane plan's port
     orders (port slots), so the bundle nests through
     the standard layout path rather than by repair here.  A port in
-    *landing_orders* owes the band in the order the plan lands it.  A route
-    drawn on its corridor record owes, on its trunk and its riser, the seats
-    the record places (*record_seats*, by connection and segment).
+    *landing_orders* owes the band in the order the plan lands it.  A depth
+    in the band that a turned-off line holds (:func:`turnoff_held_depths`)
+    is not the bundle's to close over.
     """
     if curve_radius is None:
         curve_radius = active_curve_radius()
-    seats = record_seats or {}
-
-    def seat(route: RoutedPath, segment: int) -> float | None:
-        key = (route.edge.source, route.edge.target, route.line_id)
-        return seats.get((key, segment))
-
     step = graph_offset_step(graph)
     out: list[PeeloffBundleCrossing | LooseDestinationTail] = []
     checked: set[tuple[str, int, int, int]] = set()
@@ -7120,10 +7284,19 @@ def check_peeloff_concentric(
             )
         )
         loose = False
+        held = turnoff_held_depths(graph, routes, trunks)
+        owed = iter(
+            depth
+            for n in range(len(trunks) + len(held))
+            for depth in (min(target_ys.values()) + n * step,)
+            if not any(abs(depth - at) <= COORD_TOLERANCE for at in held)
+        )
+        expected = {
+            line_id: next(owed)
+            for line_id in sorted(target_ys, key=target_ys.__getitem__)
+        }
         for line_id, trunk in trunks.items():
-            expected_y = seat(trunk.route, trunk.idx)
-            if expected_y is None:
-                expected_y = target_ys[line_id]
+            expected_y = expected[line_id]
             if abs(trunk.y - expected_y) <= COORD_TOLERANCE:
                 continue
             loose = True
@@ -7137,7 +7310,18 @@ def check_peeloff_concentric(
             )
         if loose:
             continue
-        _peeloff_slot_violations(bundle, step, landing_orders, seat, out)
+        targets = peeloff_target_slots(bundle, step, landing_orders)
+        for line_id, tail in bundle.per_line.items():
+            slot = targets[line_id]
+            if not tail_on_slot(tail, slot):
+                out.append(
+                    PeeloffBundleCrossing(
+                        port_id=bundle.port_id,
+                        line_id=line_id,
+                        peel_x=tail.peel_x,
+                        expected_peel_x=slot.peel_x,
+                    )
+                )
 
     for bundle in iter_port_peeloff_bundles(routes, graph, step):
         key = (
@@ -7148,41 +7332,19 @@ def check_peeloff_concentric(
         )
         if key in checked:
             continue
-        _peeloff_slot_violations(bundle, step, landing_orders, seat, out)
-    return out
-
-
-def _peeloff_slot_violations(
-    bundle: PortPeeloffBundle,
-    step: float,
-    landing_orders: Mapping[str, Sequence[str]],
-    seat: Callable[[RoutedPath, int], float | None],
-    out: list[PeeloffBundleCrossing | LooseDestinationTail],
-) -> None:
-    """Append *bundle*'s lines whose riser misses its slot: the riser seat
-    where *seat* states one for the line's route, else the slot its trunk
-    depth earns."""
-    targets = peeloff_target_slots(bundle, step, landing_orders)
-    routes = {id(tail): route for route, tail in bundle.entries}
-    for line_id, tail in bundle.per_line.items():
-        route = routes.get(id(tail))
-        riser = None if route is None else seat(route, len(route.points) - 3)
-        if riser is not None:
-            on_slot = abs(tail.peel_x - riser) <= COORD_TOLERANCE
-            expected = riser
-        else:
+        targets = peeloff_target_slots(bundle, step, landing_orders)
+        for line_id, tail in bundle.per_line.items():
             slot = targets[line_id]
-            on_slot = tail_on_slot(tail, slot)
-            expected = slot.peel_x
-        if not on_slot:
-            out.append(
-                PeeloffBundleCrossing(
-                    port_id=bundle.port_id,
-                    line_id=line_id,
-                    peel_x=tail.peel_x,
-                    expected_peel_x=expected,
+            if not tail_on_slot(tail, slot):
+                out.append(
+                    PeeloffBundleCrossing(
+                        port_id=bundle.port_id,
+                        line_id=line_id,
+                        peel_x=tail.peel_x,
+                        expected_peel_x=slot.peel_x,
+                    )
                 )
-            )
+    return out
 
 
 @dataclass(frozen=True)
@@ -7437,13 +7599,7 @@ def render_curve_violations(
         ),
         (
             "peel-off bundle braids into port",
-            check_peeloff_concentric(
-                graph,
-                routes,
-                curve_radius,
-                landing_orders,
-                record_run_seats(graph, offsets),
-            ),
+            check_peeloff_concentric(graph, routes, curve_radius, landing_orders),
         ),
         (
             "opposing feeder confluence changes lane order",

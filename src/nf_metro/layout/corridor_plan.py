@@ -136,6 +136,7 @@ def start_corridor_plan(graph: MetroGraph) -> None:
     Rebinds, never mutates: a deep copy of the graph shares the plan object.
     """
     graph._corridor_plan = None
+    graph._lanes_between = {}
 
 
 def corridor_path(graph: MetroGraph, edge: Edge) -> CorridorPath:

@@ -44,7 +44,7 @@ from nf_metro.layout.routing.intra_handlers import (
 from nf_metro.layout.routing.normalize import (
     _size_concentric_cohorts,
     _unify_coincident_corner_radii,
-    _validate_planned_exit_turn_radii,
+    assert_planned_exit_turn_radii,
 )
 from nf_metro.layout.routing.planning import prepare_route_system_planning
 from nf_metro.layout.routing.postprocess import (
@@ -565,6 +565,7 @@ def _route_edges_in_context(  # noqa: C901
             f"{len(system_execution.systems)} systems"
         )
 
+    from nf_metro.layout.routing.centrelines import drawn_on_record
     from nf_metro.layout.routing.exit_turns import (
         assert_exit_turn_snapshot,
         snapshot_exit_turn_segments,
@@ -583,13 +584,20 @@ def _route_edges_in_context(  # noqa: C901
     planned_segments = snapshot_exit_turn_segments(routes, emitted_exit_turn_plans)
     _spread_diagonal_bundles(routes, ctx)
     assert_exit_turn_snapshot(routes, planned_segments, "diagonal spreading")
-    _validate_planned_exit_turn_radii(routes, ctx)
+    assert_planned_exit_turn_radii(routes, ctx, member_geometry)
     _clear_bypass_v_label_strikes(routes, ctx)
     assert_exit_turn_snapshot(routes, planned_segments, "bypass label clearance")
-    _unify_coincident_corner_radii(routes)
+    off_record = [
+        route
+        for route in routes
+        if not drawn_on_record(
+            ctx, (route.edge.source, route.edge.target, route.line_id)
+        )
+    ]
+    _unify_coincident_corner_radii(off_record)
     assert_exit_turn_snapshot(routes, planned_segments, "corner-radius unification")
     _size_concentric_cohorts(
-        routes, ctx.curve_radius, ctx.station_offsets or {}, ctx.offset_step
+        off_record, ctx.curve_radius, ctx.station_offsets or {}, ctx.offset_step
     )
     assert_exit_turn_snapshot(routes, planned_segments, "concentric cohort sizing")
     covered_edges = (

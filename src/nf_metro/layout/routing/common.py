@@ -19,6 +19,7 @@ from nf_metro.layout.constants import (
     HEADER_CLEARANCE,
     OFFSET_STEP,
     SECTION_HEADER_PROTRUSION,
+    SECTION_HEADER_ROUTE_CLEARANCE,
     graph_offset_step,
 )
 from nf_metro.layout.geometry import (
@@ -33,6 +34,7 @@ from nf_metro.layout.geometry import (
 )
 from nf_metro.layout.pass_metrics import (
     active_curve_radius,
+    active_metrics,
     bypass_clearance,
     inter_row_edge_clearance,
     inter_row_header_clearance,
@@ -860,20 +862,6 @@ def iter_vertical_segments(
         x1, y1 = pts[k + 1]
         if abs(x1 - x0) < COORD_TOLERANCE and abs(y1 - y0) > COORD_TOLERANCE:
             yield k, x0, min(y0, y1), max(y0, y1), y1 > y0
-
-
-def centred_block_starts(
-    lo: float, hi: float, widths: Sequence[float], gaps: Sequence[float]
-) -> list[float]:
-    """The low edge of each of several blocks laid low to high across
-    ``[lo, hi]``, *gaps* apart and centred as one: the free space splits
-    equally between the two sides, so where it is short of the edge
-    clearance both margins shrink alike."""
-    span = sum(widths) + sum(gaps)
-    starts = [lo + (hi - lo - span) / 2]
-    for width, gap in zip(widths, gaps, strict=False):
-        starts.append(starts[-1] + width + gap)
-    return starts
 
 
 def symmetric_bundle_midpoint(
@@ -2940,15 +2928,65 @@ def point_on_polyline(
     return None
 
 
-def section_header_top(section: Section) -> float:
-    """Y of a section's header badge top, which protrudes above the bbox."""
-    return section.bbox_y - SECTION_HEADER_PROTRUSION
+def section_header_extent(
+    graph: MetroGraph, section: Section
+) -> tuple[float, float, float] | None:
+    """The x extent of a section's header where it stands above its bbox, and
+    the top Y of the room it is owed there by a run passing over it, or None
+    where it cannot stand there
+    (:func:`~nf_metro.render.section_header.upward_header_extent`).
+
+    Over the topmost row nothing lies above but the canvas-top band, and a
+    run there stands in the over-the-top channel
+    ``inter_row_edge_clearance() + active_curve_radius()`` above the row: the
+    corridor hug ``bypass_clearance()`` plus one curve radius.  A header there
+    is owed that radius, and stands above only where its reach and
+    ``SECTION_HEADER_ROUTE_CLEARANCE`` fit beneath the channel."""
+    from nf_metro.render.section_header import (
+        HeaderLettering,
+        header_lettering_context,
+        upward_header_extent,
+    )
+
+    metrics = active_metrics()
+    scale = metrics.font_scale
+    lettering = HeaderLettering(
+        metrics.uppercase_section_labels, metrics.section_label_letter_spacing
+    )
+    with header_lettering_context(lettering):
+        extent = upward_header_extent(
+            graph,
+            section,
+            metrics.section_label_font_size * scale,
+            metrics.title_font_size * scale,
+            metrics.number_sections,
+        )
+    if extent is None:
+        return None
+    x_lo, x_hi, reach = extent
+    if section_lies_before(graph, "y", section.grid_row):
+        return x_lo, x_hi, section.bbox_y - reach
+    channel = inter_row_edge_clearance() + active_curve_radius()
+    if reach + SECTION_HEADER_ROUTE_CLEARANCE > channel:
+        return None
+    return x_lo, x_hi, section.bbox_y - active_curve_radius()
 
 
-def section_header_safe_cap(section: Section) -> float:
+def section_header_top(graph: MetroGraph, section: Section) -> float:
+    """Y of the top of a section's header band above its bbox: the badge band
+    ``SECTION_HEADER_PROTRUSION``, raised by the extra lines a wrapped title
+    takes where it can stand there (:func:`section_header_extent`)."""
+    extent = section_header_extent(graph, section)
+    return min(
+        section.bbox_y - SECTION_HEADER_PROTRUSION,
+        section.bbox_y if extent is None else extent[2],
+    )
+
+
+def section_header_safe_cap(graph: MetroGraph, section: Section) -> float:
     """Lowest Y a routing channel may occupy that clears the section's header
     badge by ``HEADER_CLEARANCE``."""
-    return section_header_top(section) - HEADER_CLEARANCE
+    return section_header_top(graph, section) - HEADER_CLEARANCE
 
 
 def section_ids_of_stations(graph: MetroGraph, *stations: Station) -> tuple[str, ...]:
@@ -3074,9 +3112,9 @@ def bypass_bottom_y(
     if src_row is not None:
         for s in graph.sections.values():
             if s.bbox_w > 0 and lo <= s.grid_col <= hi and s.grid_row > src_row:
-                header_top = section_header_top(s)
+                header_top = section_header_top(graph, s)
                 row_bottom = candidate - clearance
-                safe_cap = section_header_safe_cap(s)
+                safe_cap = section_header_safe_cap(graph, s)
                 if candidate > safe_cap:
                     if safe_cap >= row_bottom:
                         candidate = safe_cap
@@ -3144,7 +3182,7 @@ def merge_trunk_force_cross_row(
         s.bbox_w > 0
         and s.grid_row > src_row
         and lo <= s.grid_col <= hi
-        and shallow > section_header_safe_cap(s) + COORD_TOLERANCE
+        and shallow > section_header_safe_cap(graph, s) + COORD_TOLERANCE
         for s in graph.sections.values()
     )
 

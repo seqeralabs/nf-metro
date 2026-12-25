@@ -202,6 +202,12 @@ class MemberGeometryExecution:
         route.concentric_corner_offsets_by_segment = dict(offsets)
         route.concentric_corner_bases_by_segment = dict(bases)
 
+    def frozen_curve_radii(self, edge: Edge | ResolvedEdge) -> tuple[float, ...] | None:
+        """The corner radii the freeze gave *edge*'s route, or ``None`` when
+        the freeze stated none."""
+        template = self._semantic_corner_templates.get(resolved_edge_of(edge))
+        return None if template is None else template[0]
+
 
 def empty_member_geometry_execution() -> MemberGeometryExecution:
     return MemberGeometryExecution((), MappingProxyType({}), MappingProxyType({}))
@@ -320,8 +326,11 @@ def _corridor_cohort_targets(
     already targeted.
 
     Each lands where *landing_deals* decided its port's line lands, else at
-    the port's own lane.
+    the port's own lane.  A route drawn on its corridor record is fixed: the
+    record owns its seats.
     """
+    from nf_metro.layout.routing.centrelines import drawn_on_record
+
     selected: dict[tuple[str, tuple[str, str, str]], CorridorCohortTarget] = {}
 
     def add(population: Sequence[_MemberCandidate], *, mutable: bool) -> None:
@@ -331,7 +340,8 @@ def _corridor_cohort_targets(
                 candidate,
                 scaffold,
                 ctx,
-                mutable=mutable,
+                mutable=mutable
+                and not drawn_on_record(ctx, route_resolved_edge(candidate.route)),
             )
             key = target.member_id, target.edge_key
             existing = seen.get(key)
@@ -1794,7 +1804,12 @@ def _settle_plannable_short_destination_cohorts(
     Mapping[tuple[str, str, str], SettledExitTurn],
     tuple[BoundaryClearanceRequirement, ...],
 ]:
-    """Seat complete short-run cohorts and publish their row demand."""
+    """Seat complete short-run cohorts and publish their row demand.
+
+    A route drawn on its corridor record publishes the demand and keeps the
+    record's seat."""
+    from nf_metro.layout.routing.centrelines import drawn_on_record
+
     settled_turns: dict[tuple[str, str, str], SettledExitTurn] = {}
 
     def settled_turn(
@@ -1895,6 +1910,8 @@ def _settle_plannable_short_destination_cohorts(
             route = proposal.route
             membership = memberships.get(id(route))
             rank = len(proposal.points) - 3
+            if drawn_on_record(ctx, route_resolved_edge(route)):
+                continue
             if (
                 membership is not None
                 and membership.assignment is not None
@@ -2094,13 +2111,12 @@ def build_member_geometry_execution(
         _plan_source_turnouts(normalization_population, graph, ctx.curve_radius)
         # The freeze is the last word on an owned route's radii, and a
         # post-emission pass skips a frozen or owned route, so the concentric
-        # fans a per-corner reference seated off the floor have to be
-        # re-anchored to the corner radius here, before the plan captures them.
+        # fans a per-corner reference seated off the floor are re-anchored to
+        # the corner radius here, before the plan captures them.
         _reanchor_concentric_corner_fans(
-            normalization_population,
-            ctx.station_offsets or {},
-            ctx.curve_radius,
+            normalization_population, ctx.station_offsets or {}, ctx.curve_radius
         )
+        _restore_clear_planned_landing_radii(normalization_population, ctx.curve_radius)
         # A settled candidate route holds no route-system segment ownership; that
         # is conferred only by the freeze below.  The cohort compiler must read
         # the crossings a candidate has to clear, not the ownership a frozen plan
@@ -2194,7 +2210,6 @@ def settle_member_geometry_corner_cohorts(
             routes.append(route)
             ctx.built_routes.append(route)
         _unify_coincident_corner_radii(routes, include_owned=True)
-        _restore_clear_planned_landing_radii(routes, ctx.curve_radius)
     finally:
         del ctx.built_routes[built_start:]
 

@@ -4,7 +4,7 @@ import json
 import warnings
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
 from packed_cell_aperture import (
@@ -19,6 +19,7 @@ import nf_metro.layout.routing.member_geometry as member_geometry
 import nf_metro.layout.routing.planning as planning_module
 from nf_metro.api import RenderConfig, prepare_graph, render_graph, resolve_theme
 from nf_metro.layout.constants import (
+    COORD_TOLERANCE,
     CURVE_RADIUS,
     DIAGONAL_RUN,
     OFFSET_STEP,
@@ -41,7 +42,7 @@ from nf_metro.layout.route_reservations import (
     RowGapRegion,
     drawn_corridor_containment,
 )
-from nf_metro.layout.routing.common import Direction, OffsetRegime, RoutedPath
+from nf_metro.layout.routing.common import Direction, GapSlot, OffsetRegime, RoutedPath
 from nf_metro.layout.routing.context import _build_routing_context
 from nf_metro.layout.routing.convergences import convergence_corridor_requests
 from nf_metro.layout.routing.core import (
@@ -66,9 +67,12 @@ from nf_metro.layout.routing.corridor_cohorts import (
     CorridorClearanceShortfall,
 )
 from nf_metro.layout.routing.families import RouteFamilyId
-from nf_metro.layout.routing.normalize import _size_concentric_cohorts
+from nf_metro.layout.routing.normalize import _size_concentric_cohorts, _VChannel
 from nf_metro.layout.routing.offsets import compute_station_offsets
+from nf_metro.layout.routing.planning import _allocation_eligible_system_ids
 from nf_metro.layout.routing.reserved_bands import (
+    ReservedBand,
+    ReservedCorridors,
     build_reserved_corridors,
 )
 from nf_metro.layout.settlement_demand import (
@@ -89,6 +93,131 @@ OWNED_CORNER_RENDER_FIXTURES = (
     "examples/topologies/packed_cell_right_exit_left_entry_wrap.mmd",
     "examples/topologies/plan_owned_distinct_lane_separation.mmd",
 )
+
+
+@pytest.mark.parametrize(
+    ("claim_system", "claim_sources"),
+    (
+        (RouteSystemId("other-system"), frozenset({"source"})),
+        (RouteSystemId("other-system"), frozenset()),
+        (RouteSystemId("system"), frozenset({"other-source"})),
+    ),
+)
+def test_preliminary_claim_requires_same_system_source_carrier(
+    claim_system, claim_sources
+) -> None:
+    item = SimpleNamespace(
+        candidate=SimpleNamespace(
+            system_id=RouteSystemId("system"),
+            route=SimpleNamespace(edge=Edge("source", "target", "line")),
+            connector_ids=(),
+        )
+    )
+    claim = member_geometry.PreliminaryGapChannelClaim(
+        claim_system,
+        100.0,
+        0.0,
+        100.0,
+        True,
+        (0, 0),
+        frozenset({"line"}),
+        claim_sources,
+    )
+    assert not member_geometry._claim_source_compatible(item, claim)
+
+
+def test_exit_port_does_not_bridge_disjoint_same_system_carriers() -> None:
+    item = SimpleNamespace(
+        candidate=SimpleNamespace(
+            system_id=RouteSystemId("system"),
+            route=SimpleNamespace(edge=Edge("exit", "target", "line"), line_id="line"),
+            connector_ids=("member-connector",),
+        )
+    )
+    claim = member_geometry.PreliminaryGapChannelClaim(
+        RouteSystemId("system"),
+        100.0,
+        0.0,
+        100.0,
+        True,
+        (0, 0),
+        frozenset({"line"}),
+        frozenset({"other-source"}),
+        frozenset({"claim-connector"}),
+    )
+    assert not member_geometry._claim_source_compatible(item, claim)
+
+
+def test_connector_identity_can_extend_a_same_system_carrier() -> None:
+    item = SimpleNamespace(
+        candidate=SimpleNamespace(
+            system_id=RouteSystemId("system"),
+            route=SimpleNamespace(edge=Edge("member-source", "target", "line")),
+            connector_ids=("shared-connector",),
+        )
+    )
+    claim = member_geometry.PreliminaryGapChannelClaim(
+        RouteSystemId("system"),
+        100.0,
+        0.0,
+        100.0,
+        True,
+        (0, 0),
+        frozenset({"line"}),
+        frozenset({"claim-source"}),
+        frozenset({"shared-connector"}),
+    )
+
+    assert member_geometry._claim_source_compatible(item, claim)
+
+
+def _materialized_test_channel(
+    name: str,
+    carrier_id: str,
+    y_lo: float,
+    y_hi: float,
+) -> member_geometry._MaterializedChannel:
+    route = RoutedPath(
+        Edge(name, f"{name}-target", name),
+        name,
+        [(0.0, y_lo), (10.0, y_lo), (10.0, y_hi), (20.0, y_hi)],
+        is_inter_section=True,
+    )
+    candidate = member_geometry._MemberCandidate(
+        route,
+        RouteFamilyId.STANDARD_L_SHAPE,
+        RouteSystemId("system"),
+        carrier_id,
+        (f"connector-{name}",),
+    )
+    slot = GapSlot(0, 1, 0, Direction.D, 0, 1)
+    channel = _VChannel(route, 1, 10.0, y_lo, y_hi, True)
+    return member_geometry._MaterializedChannel(candidate, channel, slot)
+
+
+def test_channel_bundles_do_not_join_transitive_independent_carriers() -> None:
+    channels = (
+        _materialized_test_channel("a", "carrier-a", 0.0, 50.0),
+        _materialized_test_channel("b", "carrier-b", 40.0, 90.0),
+        _materialized_test_channel("c", "carrier-c", 80.0, 130.0),
+    )
+
+    bundles = member_geometry._channel_bundles(channels)
+
+    assert tuple(len(bundle) for bundle in bundles) == (1, 1, 1)
+
+
+def test_channel_bundles_keep_one_semantic_carrier_atomic() -> None:
+    channels = (
+        _materialized_test_channel("a", "shared-carrier", 0.0, 50.0),
+        _materialized_test_channel("b", "shared-carrier", 0.0, 50.0),
+        _materialized_test_channel("c", "shared-carrier", 0.0, 50.0),
+    )
+
+    bundles = member_geometry._channel_bundles(channels)
+
+    assert len(bundles) == 1
+    assert len(bundles[0]) == 3
 
 
 def _observe(path: Path):
@@ -121,6 +250,105 @@ def _assert_channels_equal_emission(observation, plan) -> None:
             channel.start,
             channel.end,
         )
+
+
+@pytest.mark.parametrize(
+    ("candidate", "clears"),
+    (
+        (766.0 - COORD_TOLERANCE, True),
+        (784.0 + COORD_TOLERANCE, True),
+        (766.0 - 1.5 * COORD_TOLERANCE, False),
+        (784.0 + 1.5 * COORD_TOLERANCE, False),
+    ),
+)
+def test_runway_reads_its_reservation_band_at_coordinate_tolerance(
+    candidate: float, clears: bool
+) -> None:
+    """Gap materialisation can allocate a lane flush against its band edge
+    whose settled coordinate lands one tolerance outside it; the band edge is
+    as far as the gap edge a candidate may stand beyond."""
+    route = RoutedPath(
+        Edge("hic", "scaffolding", "hic"),
+        "hic",
+        [
+            (236.0, 124.0),
+            (254.0, 124.0),
+            (254.0, 238.0),
+            (783.0, 238.0),
+            (783.0, 122.0),
+            (800.0, 122.0),
+        ],
+        is_inter_section=True,
+    )
+    item = member_geometry._MaterializedChannel(
+        member_geometry._MemberCandidate(
+            route,
+            RouteFamilyId.STANDARD_L_SHAPE,
+            RouteSystemId("system"),
+            "carrier",
+            ("connector",),
+        ),
+        _VChannel(route, 3, 783.0, 122.0, 238.0, False),
+        GapSlot(2, 3, 0, Direction.U, 0, 2),
+    )
+    bounds = member_geometry._ChannelBounds(
+        gap_lo=750.0,
+        gap_hi=800.0,
+        lo=750.0,
+        hi=790.0,
+        band=ReservedBand(766.0, 784.0, 785.0),
+    )
+
+    assert (
+        member_geometry._candidate_clears_runway(
+            item, bounds, candidate, SimpleNamespace(curve_radius=CURVE_RADIUS)
+        )
+        is clears
+    )
+
+
+def test_live_claim_index_exposes_only_eligible_prior_systems_in_order() -> None:
+    failed = RouteSystemId("failed")
+    survivor = RouteSystemId("survivor")
+    future = RouteSystemId("future")
+    claims = tuple(
+        member_geometry.PreliminaryGapChannelClaim(
+            system_id,
+            coordinate,
+            0.0,
+            100.0,
+            True,
+            (0, 0),
+            frozenset({line_id}),
+        )
+        for system_id, coordinate, line_id in (
+            (failed, 100.0, "failed-line"),
+            (survivor, 112.0, "survivor-line"),
+            (future, 124.0, "future-line"),
+        )
+    )
+    failures = MappingProxyType({failed: "canonical-template-declined-member"})
+    eligible_claims = member_geometry._eligible_preliminary_gap_claims(claims, failures)
+    visible = member_geometry._visible_claims_by_system_gap(
+        eligible_claims,
+        {failed: 0, survivor: 1, future: 2},
+        ((0, 1),),
+    )
+
+    assert tuple(claim.system_id for claim in visible[(survivor, (0, 0))]) == (
+        survivor,
+    )
+    assert tuple(claim.system_id for claim in visible[(future, (0, 0))]) == (
+        survivor,
+        future,
+    )
+    assert tuple(claim.system_id for claim in visible[(future, (0, 1))]) == (
+        survivor,
+        future,
+    )
+    assert _allocation_eligible_system_ids(
+        frozenset({failed, survivor, future}), frozenset(failures)
+    ) == frozenset({survivor, future})
 
 
 def test_member_planning_has_no_compatibility_context() -> None:
@@ -208,6 +436,108 @@ def _arc_centre(
         points[corner][0] + radius * (turn_out[0] - turn_in[0]),
         points[corner][1] + radius * (turn_out[1] - turn_in[1]),
     )
+
+
+def test_seating_a_claimed_bundle_carries_its_concentric_fan() -> None:
+    """Two lanes seated together keep the arc centre their fan shares.
+
+    Both lanes travel one displacement into their claimed bands, so each keeps
+    the corner radii its own displacement from the bundle reference gave it.
+    Re-deriving them at the base radius instead leaves the two lanes turning on
+    separate centres, which is the bundle drawn with its fan flattened.
+    """
+    lanes = {
+        "wide": RoutedPath(
+            Edge("src", "tgt", "wide"),
+            "wide",
+            [(0.0, -4.0), (104.0, -4.0), (104.0, 196.0), (304.0, 196.0)],
+            curve_radii=[CURVE_RADIUS + OFFSET_STEP, CURVE_RADIUS - OFFSET_STEP],
+        ),
+        "ref": RoutedPath(
+            Edge("src", "tgt", "ref"),
+            "ref",
+            [(0.0, 0.0), (100.0, 0.0), (100.0, 200.0), (300.0, 200.0)],
+            curve_radii=[CURVE_RADIUS, CURVE_RADIUS],
+        ),
+    }
+    centres_before = {
+        name: tuple(
+            _arc_centre(route.points, corner, route.curve_radii[corner - 1])
+            for corner in (1, 2)
+        )
+        for name, route in lanes.items()
+    }
+    assert centres_before["wide"] == centres_before["ref"]
+
+    candidates = tuple(
+        SimpleNamespace(
+            route=route,
+            system_id=RouteSystemId("system"),
+            carrier_id="carrier",
+        )
+        for route in lanes.values()
+    )
+    ctx = SimpleNamespace(
+        reserved_bands=ReservedCorridors(
+            per_claim={
+                ("src", "tgt", "wide", 1): ReservedBand(116.0, 200.0),
+                ("src", "tgt", "ref", 1): ReservedBand(112.0, 200.0),
+            }
+        )
+    )
+
+    member_geometry._seat_claimed_segments_before_freeze(candidates, ctx)
+
+    assert lanes["ref"].points[1:3] == [(112.0, 0.0), (112.0, 200.0)]
+    assert lanes["wide"].points[1:3] == [(116.0, -4.0), (116.0, 196.0)]
+    centres_after = {
+        name: tuple(
+            _arc_centre(route.points, corner, route.curve_radii[corner - 1])
+            for corner in (1, 2)
+        )
+        for name, route in lanes.items()
+    }
+    assert centres_after["wide"] == centres_after["ref"]
+    assert lanes["wide"].curve_radii == [
+        CURVE_RADIUS + OFFSET_STEP,
+        CURVE_RADIUS - OFFSET_STEP,
+    ]
+
+
+def test_seating_a_member_channel_preserves_both_concentric_inputs() -> None:
+    points = [(0.0, 0.0), (50.0, 0.0), (50.0, 100.0), (150.0, 100.0)]
+    offsets = (OFFSET_STEP, OFFSET_STEP)
+    bases = (CURVE_RADIUS, CURVE_RADIUS + 2.0)
+    route = RoutedPath(
+        Edge("source", "target", "line"),
+        "line",
+        points,
+        curve_radii=[
+            concentric_corner_radius_at(
+                *points[radius_index : radius_index + 3],
+                offsets[radius_index],
+                bases[radius_index],
+            )
+            for radius_index in range(2)
+        ],
+        concentric_corner_offsets_by_segment={1: offsets},
+        concentric_corner_bases_by_segment={1: bases},
+    )
+    channel = _VChannel(route, 1, 50.0, 0.0, 100.0, True)
+
+    member_geometry._seat_channel(channel, 60.0)
+
+    assert route.points[1:3] == [(60.0, 0.0), (60.0, 100.0)]
+    assert route.concentric_corner_offsets_by_segment[1] == offsets
+    assert route.concentric_corner_bases_by_segment[1] == bases
+    assert route.curve_radii == [
+        concentric_corner_radius_at(
+            *route.points[radius_index : radius_index + 3],
+            offsets[radius_index],
+            bases[radius_index],
+        )
+        for radius_index in range(2)
+    ]
 
 
 @pytest.mark.parametrize("radius_index", (0, 1), ids=("incoming", "outgoing"))
@@ -1357,28 +1687,27 @@ def _corridor_cohort_population(path: Path):
     from one real render rather than a stand-in template.
     """
     graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    captured_candidates: list[list] = []
+    captured_align: list[tuple[tuple, object]] = []
     captured_population: list[tuple] = []
     captured_bmge: list[tuple] = []
-    real_freeze = member_geometry._freeze_plan
+    real_align = member_geometry._align_packed_cell_handoffs
     real_settle = member_geometry._settle_plannable_short_destination_cohorts
     real_bmge = planning_module.build_member_geometry_execution
 
-    def spy_freeze(scaffold, candidate, *args, **kwargs):
-        captured_candidates[-1].append(candidate)
-        return real_freeze(scaffold, candidate, *args, **kwargs)
+    def spy_align(candidates, ctx, pending):
+        captured_align.append((tuple(candidates), ctx))
+        return real_align(candidates, ctx, pending)
 
     def spy_settle(population, graph_, ctx, scaffold, **kwargs):
         captured_population.append(tuple(population))
         return real_settle(population, graph_, ctx, scaffold, **kwargs)
 
     def spy_bmge(graph_, ctx, scaffold, **kwargs):
-        captured_candidates.append([])
         result = real_bmge(graph_, ctx, scaffold, **kwargs)
         captured_bmge.append((ctx, scaffold, kwargs))
         return result
 
-    member_geometry._freeze_plan = spy_freeze
+    member_geometry._align_packed_cell_handoffs = spy_align
     member_geometry._settle_plannable_short_destination_cohorts = spy_settle
     planning_module.build_member_geometry_execution = spy_bmge
     try:
@@ -1386,12 +1715,12 @@ def _corridor_cohort_population(path: Path):
             graph, station_offsets=compute_station_offsets(graph)
         )
     finally:
-        member_geometry._freeze_plan = real_freeze
+        member_geometry._align_packed_cell_handoffs = real_align
         member_geometry._settle_plannable_short_destination_cohorts = real_settle
         planning_module.build_member_geometry_execution = real_bmge
 
     ctx, scaffold, kwargs = captured_bmge[-1]
-    candidates = tuple(captured_candidates[-1])
+    candidates, _ctx = captured_align[-1]
     convergence_plans = kwargs.get("convergence_plans", ())
     family_by_edge = kwargs.get("family_by_edge", {})
     extra_targets, scalar_requests = convergence_corridor_requests(

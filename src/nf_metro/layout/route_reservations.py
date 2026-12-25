@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import NamedTuple, NewType, TypeAlias
+from typing import TYPE_CHECKING, NamedTuple, NewType, TypeAlias
 
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
@@ -76,6 +76,10 @@ from nf_metro.parser.provenance import (
 )
 from nf_metro.parser.route_topology import ConnectorId
 
+if TYPE_CHECKING:
+    from nf_metro.layout.corridor_membership import Box
+    from nf_metro.layout.corridor_order import SeatLane
+
 RouteReservationId = NewType("RouteReservationId", str)
 
 # Blocker ids name the section edge that bounds a corridor.  The prefix is the
@@ -92,6 +96,9 @@ LAUNCH_ANCHOR_BLOCKER = "launch-anchor"
 Settlement translates sections, never this: the anchor stands on the side the
 translation holds still, so a boundary widened for the corridor widens away
 from it."""
+RECORD_CUT_BLOCKER = "record-cut"
+"""Names a node that cuts a corridor's record lanes on the side of a record
+strip with no box (:func:`_record_band`), when that cut bounds the corridor."""
 
 
 class CorridorKind(str, Enum):
@@ -115,6 +122,7 @@ class CorridorMeasurementScope(str, Enum):
 
     TOPOLOGY_SPAN = "topology-span"
     OBSERVED_RUN = "observed-run"
+    RECORD_STRIP = "record-strip"
 
 
 class CorridorRegionKind(str, Enum):
@@ -326,6 +334,17 @@ class RouteReservation:
     demand_ids: tuple[DemandId, ...]
     provenance: tuple[ReservationDecisionRef, ...]
     description: str
+    strip_section_ids: tuple[str, ...] = ()
+    """For runs drawn on their corridor record in the gap their record strip
+    lies in, the sections bounding the strips of the record lanes they draw:
+    the only boxes their boundary is measured against."""
+    record_legs: tuple[tuple[tuple[str, str, str], int], ...] = ()
+    """For runs drawn on their corridor record in the gap their record strip
+    lies in, or beside a record strip with boxes on one side only, the record
+    legs whose seats bound the boundary (:func:`_record_band`)."""
+    record_cut_ids: tuple[str, ...] = ()
+    """The nodes cutting the open side of :attr:`record_legs`' record lanes:
+    the nodes its record bound may name."""
 
     def __post_init__(self) -> None:
         if not self.connector_ids:
@@ -689,6 +708,12 @@ class _ObservedClaim:
     travel_start: float
     travel_end: float
     coordinate: float
+    strip_section_ids: tuple[str, ...] = ()
+    record_lanes: tuple[tuple[tuple[str, str, str], int], ...] = ()
+    """For a run drawn on its corridor record, the record legs it draws."""
+    open_strip: bool = False
+    """Whether the run lies in the gap beside a record strip with boxes on one
+    side only, which its record legs bound (:func:`_record_band`)."""
 
     @property
     def line_id(self) -> str:
@@ -959,9 +984,13 @@ def _region_measurements(
     longitudinal_start: float,
     longitudinal_end: float,
 ) -> list[_RegionMeasurement]:
-    """*region* measured under every scope that has a side to measure it on."""
+    """*region* measured under every scope that reads boxes and has a side to
+    measure it on."""
     measured: list[_RegionMeasurement] = []
-    for scope in CorridorMeasurementScope:
+    for scope in (
+        CorridorMeasurementScope.TOPOLOGY_SPAN,
+        CorridorMeasurementScope.OBSERVED_RUN,
+    ):
         try:
             measured.append(
                 _row_region_measurement(
@@ -1427,61 +1456,346 @@ def _gap_touches_section(
     )
 
 
+_RecordLanes: TypeAlias = tuple[tuple[tuple[str, str, str], int], ...]
+_RecordRegion: TypeAlias = tuple[
+    CorridorRegion, CorridorMeasurementScope, tuple[str, ...], _RecordLanes
+]
+"""A record run's gap, its scope, its strip's sections and its legs."""
+
+
+def _strip_region(
+    sections: Mapping[str, Section],
+    axis: str,
+    low: Sequence[str],
+    high: Sequence[str],
+    one_sided: bool = False,
+) -> RowGapRegion | ColumnGapRegion | None:
+    """The gap between adjacent grid rows (columns) a strip of lateral *axis*
+    with facing boundaries *low* and *high* lies in, or ``None``; with
+    *one_sided*, a strip with boundaries on one side only lies in the gap
+    beside them on the other."""
+    if not (low and high) and not one_sided:
+        return None
+    vertical = axis == "x"
+
+    def first(s: str) -> int:
+        return sections[s].grid_col if vertical else sections[s].grid_row
+
+    lo = (
+        max(
+            first(s)
+            + max(
+                1, sections[s].grid_col_span if vertical else sections[s].grid_row_span
+            )
+            - 1
+            for s in low
+        )
+        if low
+        else min(map(first, high), default=0) - 1
+    )
+    hi = min(map(first, high)) if high else lo + 1
+    if hi != lo + 1 or lo < 0:
+        return None
+    return ColumnGapRegion(lo, hi) if vertical else RowGapRegion(lo, hi)
+
+
 def _record_regions(
     graph: MetroGraph, route: RoutedPath, segments: Sequence[_AxisSegment]
-) -> dict[int, tuple[CorridorRegion, CorridorMeasurementScope]]:
+) -> tuple[
+    dict[int, _RecordRegion], dict[int, _RecordLanes], dict[int, CorridorRegion]
+]:
     """The gap each segment of a route drawn on its corridor record runs in,
     by segment rank, from the strip of the record run it draws: the topmost
     (leftmost) of the run's strips that lies between adjacent grid rows
-    (columns).  A route drawn on its record draws its runs one for one; a
+    (columns), measured against the sections bounding the run's strips and
+    no others.  A route drawn on its record draws its runs one for one, a
     level lead (:attr:`~nf_metro.layout.corridor_membership.RunLegs.level`)
-    draws nothing."""
+    included: the emitter draws it as the turn's runway onto the next run.
+    A run whose strips lie in no gap between adjacent rows (columns) files
+    no claim of its own, but its legs are returned by segment rank beside the
+    gaps, for the claim the segment files from its topology; and where every
+    strip of the run has boxes on one side only, the gap beside them, which
+    the record bounds where that claim lies in it (:func:`_record_band`)."""
     plan = graph._corridor_plan
     record = plan.record if plan is not None else None
     key = (route.edge.source, route.edge.target, route.line_id)
     if record is None or len(record.runs.get(key, ())) < 2:
-        return {}
+        return {}, {}, {}
     runs = record.runs[key]
     axes = "".join(
         "x" if seg.orientation is CorridorOrientation.VERTICAL else "y"
         for seg in segments
     )
-    drawn = [run for run in runs if not run.level]
-    if not axes.startswith("".join(run.axis for run in drawn)):
+    if not axes.startswith("".join(run.axis for run in runs)):
         raise AssertionError(
             f"{key} draws segments {axes} for record runs "
             f"{''.join(run.axis for run in runs)}"
         )
-    sections = graph.sections
-    out: dict[int, tuple[CorridorRegion, CorridorMeasurementScope]] = {}
-    for segment, run in zip(segments, drawn, strict=False):
+    out: dict[int, _RecordRegion] = {}
+    run_lanes: dict[int, _RecordLanes] = {}
+    open_regions: dict[int, CorridorRegion] = {}
+    for index, (segment, run) in enumerate(zip(segments, runs, strict=False)):
+        strip = tuple(
+            sorted(
+                {
+                    s
+                    for leg in run.legs
+                    if leg.key is not None
+                    for s in (*leg.key.low, *leg.key.high)
+                }
+            )
+        )
+        lanes = tuple((key, leg) for leg in record.run_legs(key, index))
+        run_lanes[segment.rank] = lanes
         for leg in sorted(run.legs, key=lambda leg: min(leg.span)):
-            if leg.key is None or not leg.key.low or not leg.key.high:
+            if leg.key is None:
                 continue
-            vertical = run.axis == "x"
-            lo = max(
-                (sections[s].grid_col if vertical else sections[s].grid_row)
-                + max(
-                    1,
-                    sections[s].grid_col_span
-                    if vertical
-                    else sections[s].grid_row_span,
-                )
-                - 1
-                for s in leg.key.low
-            )
-            hi = min(
-                sections[s].grid_col if vertical else sections[s].grid_row
-                for s in leg.key.high
-            )
-            if hi != lo + 1:
+            region = _strip_region(graph.sections, run.axis, leg.key.low, leg.key.high)
+            if region is None:
                 continue
-            region: CorridorRegion = (
-                ColumnGapRegion(lo, hi) if vertical else RowGapRegion(lo, hi)
+            out[segment.rank] = (
+                region,
+                CorridorMeasurementScope.RECORD_STRIP,
+                strip,
+                lanes,
             )
-            out[segment.rank] = (region, CorridorMeasurementScope.TOPOLOGY_SPAN)
             break
+        opened = {
+            (
+                _strip_region(
+                    graph.sections, run.axis, leg.key.low, leg.key.high, True
+                ),
+                bool(leg.key.low),
+            )
+            for leg in run.legs
+            if leg.key is not None
+        }
+        region = next(iter(opened))[0] if len(opened) == 1 else None
+        if region is not None and segment.rank not in out:
+            open_regions[segment.rank] = region
+    return out, run_lanes, open_regions
+
+
+def _record_lanes(
+    graph: MetroGraph, legs: Iterable[tuple[tuple[str, str, str], int]]
+) -> list[tuple[SeatLane, str, tuple[float, float]]]:
+    """The record's lanes holding any of *legs* with a box on some side, each
+    as its strips and cuts leave it, a pinned lane included, with its lateral
+    axis and where the record holds it off its boxes (:func:`_record_hold`)."""
+    from nf_metro.layout.corridor_membership import boxes_of
+    from nf_metro.layout.corridor_order import hug_clearance
+
+    plan = graph._corridor_plan
+    refs = set(legs)
+    if plan is None or plan.record is None or not refs:
+        return []
+    seats = plan.record.seats
+    boxes = boxes_of(graph)
+    out = []
+    for _block, lane in seats.lanes():
+        if not refs & set(lane.legs):
+            continue
+        free = replace(lane, pin=None)
+        axis = next(iter(lane.strips))[0]
+        hold = _record_hold(free, boxes, axis, hug_clearance(axis, seats.clearance))
+        if math.isfinite(hold[0]) or math.isfinite(hold[1]):
+            out.append((free, axis, hold))
     return out
+
+
+def _record_strip_sections(
+    graph: MetroGraph, legs: Iterable[tuple[tuple[str, str, str], int]]
+) -> tuple[str, ...]:
+    """The sections bounding the strips of the record lanes holding *legs*."""
+    return tuple(
+        sorted(
+            {
+                sid
+                for lane, _axis, _hold in _record_lanes(graph, legs)
+                for _strip_axis, low, high in lane.strips
+                for sid in (*low, *high)
+            }
+        )
+    )
+
+
+def _record_cut_ids(
+    graph: MetroGraph, legs: Iterable[tuple[tuple[str, str, str], int]]
+) -> tuple[str, ...]:
+    """The nodes cutting the record lanes holding *legs* on a side with no
+    box."""
+    return tuple(
+        sorted(
+            {
+                ref.removesuffix("@")
+                for lane, _axis, hold in _record_lanes(graph, legs)
+                for ref, side, _runway in lane.cuts
+                if ref.removesuffix("@") in graph.stations
+                and math.isinf(hold[0 if side > 0 else 1])
+            }
+        )
+    )
+
+
+def _record_band(
+    graph: MetroGraph, legs: Iterable[tuple[tuple[str, str, str], int]], axis: str
+) -> list[tuple[float, tuple[str, ...]]] | None:
+    """Each side (low, high) of the stretch the record holds the lanes
+    holding *legs* in, with what bounds it: a side with boxes where
+    :func:`_record_hold` holds the lane off them, a side with none at its
+    cuts and rides there
+    (:func:`~nf_metro.layout.corridor_order.cut_interval`), a cut node's lane
+    read at the node.  A side some lane is not bounded on is infinite.
+    ``None`` where no such lane holds *legs*."""
+    from nf_metro.layout.corridor_membership import boxes_of
+    from nf_metro.layout.corridor_order import (
+        cut_interval,
+        lane_interval,
+        without_headers,
+    )
+
+    lanes = [(x, hold) for x, _axis, hold in _record_lanes(graph, legs)]
+    if not lanes:
+        return None
+    boxes = boxes_of(graph)
+    far, near = (2, 0) if axis == "x" else (3, 1)
+    prefixes = (
+        (SECTION_RIGHT_BLOCKER, SECTION_LEFT_BLOCKER)
+        if axis == "x"
+        else (SECTION_BOTTOM_BLOCKER, SECTION_HEADER_BLOCKER)
+    )
+    sides: list[list[tuple[float, str]]] = [[], []]
+    for lane, hold in lanes:
+        free = lane_interval(lane, boxes, {}, axis, False)
+        for k in (0, 1):
+            if math.isfinite(hold[k]):
+                sides[k].extend(
+                    (hold[k], f"{prefixes[k]}:{sid}")
+                    for strip in lane.strips
+                    for sid in strip[1 + k]
+                    if abs(
+                        without_headers(strip, boxes, lane.bare)[sid][(far, near)[k]]
+                        - free[k]
+                    )
+                    <= COORD_TOLERANCE
+                )
+                continue
+            cuts = [c for c in (*lane.cuts, *lane.rides) if (c[1] > 0) == (k == 0)]
+            pins = {
+                (node, line, axis): getattr(graph.stations[node], axis)
+                for node in {ref.removesuffix("@") for ref, _s, _r in cuts}
+                if node in graph.stations
+                for line in ("@", lane.line)
+            }
+            bounds = [
+                (
+                    cut_interval(
+                        (-math.inf, math.inf), (cut,), lane.line, axis, boxes, pins
+                    )[k],
+                    cut[0],
+                )
+                for cut in cuts
+            ]
+            if not any(math.isfinite(at) for at, _r in bounds):
+                sides[k].append(((1 if k else -1) * math.inf, ""))
+                continue
+            best = (min if k else max)(at for at, _r in bounds)
+            sides[k].extend(
+                (
+                    best,
+                    f"{prefixes[k]}:{ref[:-1]}"
+                    if ref[-1] in "<>"
+                    else f"{RECORD_CUT_BLOCKER}:{ref.removesuffix('@')}",
+                )
+                for at, ref in bounds
+                if abs(at - best) <= COORD_TOLERANCE
+            )
+    out = []
+    for k in (0, 1):
+        edge = (min if k == 0 else max)(at for at, _n in sides[k])
+        names = {n for at, n in sides[k] if abs(at - edge) <= COORD_TOLERANCE and n}
+        out.append((edge, tuple(sorted(names))))
+    return out
+
+
+def _record_bounded(
+    graph: MetroGraph,
+    legs: Iterable[tuple[tuple[str, str, str], int]],
+    orientation: CorridorOrientation,
+    measurement: _RegionMeasurement,
+    negative_clearance: float,
+    positive_clearance: float,
+) -> _RegionMeasurement:
+    """*measurement* with each side the record bounds *legs* on
+    (:func:`_record_band`) taken from the record: the region edge that leaves
+    the record's bound under the boundary's own clearance policy."""
+    band = _record_band(
+        graph, legs, "y" if orientation is CorridorOrientation.HORIZONTAL else "x"
+    )
+    if band is None:
+        return measurement
+    (low, low_ids), (high, high_ids) = band
+    if math.isfinite(low):
+        measurement = replace(
+            measurement,
+            start=low - negative_clearance,
+            negative_blocker_ids=low_ids,
+            negative_side_clearance=None,
+        )
+    if math.isfinite(high):
+        measurement = replace(
+            measurement,
+            end=high + positive_clearance,
+            positive_blocker_ids=high_ids,
+            positive_side_clearance=None,
+        )
+    return measurement
+
+
+def _gap_measurement(
+    graph: MetroGraph,
+    region: RowGapRegion | ColumnGapRegion,
+    measurement_scope: CorridorMeasurementScope,
+    span: GridSpan,
+    longitudinal_start: float,
+    longitudinal_end: float,
+    landing_section_ids: frozenset[str],
+    orientation: CorridorOrientation,
+    record_legs: Iterable[tuple[tuple[str, str, str], int]],
+) -> _RegionMeasurement:
+    """*region* as a reservation of *measurement_scope* measures it, each side
+    the record bounds *record_legs* on taken from the record
+    (:func:`_record_bounded`).  A record strip's region is measured from its
+    record alone; this raises where a side is left unbounded."""
+    if measurement_scope is CorridorMeasurementScope.RECORD_STRIP:
+        measurement = _RegionMeasurement(-math.inf, math.inf, (), ())
+    elif isinstance(region, RowGapRegion):
+        measurement = _row_region_measurement(
+            graph,
+            region,
+            measurement_scope,
+            span,
+            longitudinal_start,
+            longitudinal_end,
+            landing_section_ids,
+        )
+    else:
+        measurement = _column_region_measurement(
+            graph,
+            region,
+            measurement_scope,
+            span,
+            longitudinal_start,
+            longitudinal_end,
+            landing_section_ids,
+        )
+    negative, positive, _keepouts = _clearances(orientation, region)
+    measurement = _record_bounded(
+        graph, record_legs, orientation, measurement, negative, positive
+    )
+    if math.isinf(measurement.start) or math.isinf(measurement.end):
+        raise ValueError("corridor boundary has no settled blocker")
+    return measurement
 
 
 def _corridor_region(
@@ -1676,15 +1990,22 @@ def _observe_route_geometry(
         )
         landing_section = _route_landing_section(graph, route)
         launch_anchor = _route_launch_anchor(graph, route)
-        record_regions = _record_regions(graph, route, segments)
+        record_regions, record_run_lanes, open_regions = _record_regions(
+            graph, route, segments
+        )
         for segment in segments:
             if (
                 segment.orientation is CorridorOrientation.HORIZONTAL
                 and member.family_id is RouteFamilyId.MERGE_BRANCH
             ):
                 continue
-            corridor = record_regions.get(segment.rank) or _corridor_region(
-                graph, segment, segments, span, connector_ids, member, extents
+            record_region = record_regions.get(segment.rank)
+            corridor = (
+                (record_region[0], record_region[1])
+                if record_region is not None
+                else _corridor_region(
+                    graph, segment, segments, span, connector_ids, member, extents
+                )
             )
             if corridor is None:
                 unfiled.append(
@@ -1699,11 +2020,19 @@ def _observe_route_geometry(
                 )
                 continue
             region, measurement_scope = corridor
+            strip_section_ids, record_lanes = (
+                ((), record_run_lanes.get(segment.rank, ()))
+                if record_region is None
+                else record_region[2:]
+            )
             landing_section_ids = (
                 (landing_section,)
                 if landing_section is not None
                 and segment.end_rank + 1 == len(points) - 1
                 else ()
+            )
+            open_strip = record_region is None and region == open_regions.get(
+                segment.rank
             )
             launch_anchors = (
                 (launch_anchor,)
@@ -1750,6 +2079,9 @@ def _observe_route_geometry(
                     segment.span_start,
                     segment.span_end,
                     segment.coordinate,
+                    strip_section_ids,
+                    record_lanes,
+                    open_strip,
                 )
             )
     return _ObservedGeometry(tuple(claims), tuple(unfiled))
@@ -1764,7 +2096,7 @@ def _region_key(region: CorridorRegion) -> tuple[str, int, int]:
 
 
 _ClaimBaseKey: TypeAlias = tuple[
-    RouteSystemId, str, str, str, tuple[str, int, int], str
+    RouteSystemId, str, str, str, tuple[str, int, int], str, tuple[str, ...], bool
 ]
 
 
@@ -1776,6 +2108,8 @@ def _claim_base_key(claim: _ObservedClaim) -> _ClaimBaseKey:
         claim.direction.value,
         _region_key(claim.region),
         claim.measurement_scope.value,
+        claim.strip_section_ids,
+        claim.open_strip,
     )
 
 
@@ -2120,6 +2454,29 @@ class _GroupBand:
     high: float
 
 
+def _seated_by_record(region: CorridorRegion, record_legs: Sequence[object]) -> bool:
+    """Whether the corridor record's seats bound a reservation in *region*
+    with *record_legs*: the corridor stage has then widened the gap for those
+    seats (:func:`~nf_metro.layout.corridor_order.gap_need`), so the ledger
+    owes the reservation its own lanes and no clearance or peer beside them."""
+    return bool(record_legs) and not isinstance(region, CanvasRegion)
+
+
+def _record_legs(
+    group: tuple[_ObservedClaim, ...],
+) -> tuple[tuple[tuple[str, str, str], int], ...]:
+    """The record legs whose seats bound *group*'s boundary: those its claims
+    draw where they lie in their record strip's gap, or beside a record strip
+    with boxes on one side only."""
+    first = group[0]
+    if not (
+        first.open_strip
+        or first.measurement_scope is CorridorMeasurementScope.RECORD_STRIP
+    ):
+        return ()
+    return tuple(sorted({ref for item in group for ref in item.record_lanes}))
+
+
 def _group_band(
     graph: MetroGraph, group: tuple[_ObservedClaim, ...]
 ) -> _GroupBand | None:
@@ -2134,27 +2491,17 @@ def _group_band(
     region = first.region
     if isinstance(region, CanvasRegion):
         return None
-    longitudinal_start = min(item.travel_start for item in group)
-    longitudinal_end = max(item.travel_end for item in group)
     try:
-        measurement = (
-            _row_region_measurement(
-                graph,
-                region,
-                first.measurement_scope,
-                _union_span(group),
-                longitudinal_start,
-                longitudinal_end,
-            )
-            if isinstance(region, RowGapRegion)
-            else _column_region_measurement(
-                graph,
-                region,
-                first.measurement_scope,
-                _union_span(group),
-                longitudinal_start,
-                longitudinal_end,
-            )
+        measurement = _gap_measurement(
+            graph,
+            region,
+            first.measurement_scope,
+            _union_span(group),
+            min(item.travel_start for item in group),
+            max(item.travel_end for item in group),
+            frozenset(),
+            first.orientation,
+            _record_legs(group),
         )
     except ValueError:
         return None
@@ -2421,6 +2768,23 @@ def _peer_widths(
     return dict(widths)
 
 
+def _record_hold(
+    lane: SeatLane, boxes: Mapping[str, Box], axis: str, clearance: float
+) -> tuple[float, float]:
+    """Where the record holds unpinned *lane* off the boxes its strips pass:
+    in its edge margins
+    (:func:`~nf_metro.layout.corridor_order.margin_interval`) where boxes
+    stand on both sides of it, else *clearance* off the stretch its strips
+    leave free, the hug seat a block in an open stretch takes.  A side with
+    no box is infinite."""
+    from nf_metro.layout.corridor_order import lane_interval, margin_interval
+
+    lo, hi = lane_interval(lane, boxes, {}, axis, False)
+    if math.isfinite(lo) and math.isfinite(hi):
+        return margin_interval(lane, boxes, {}, axis, clearance, False)
+    return lo + clearance, hi - clearance
+
+
 def _shared_landing_sections(group: tuple[_ObservedClaim, ...]) -> tuple[str, ...]:
     """Sections every claim in *group* ends inside.
 
@@ -2509,6 +2873,9 @@ def _build_symbolic_records(
         lane_count = len(lanes)
         negative, positive, keepouts = _clearances(first.orientation, first.region)
         peer_width = max(0.0, peer_widths.get(group_index, 0.0) - bundle_width)
+        record_legs = _record_legs(group)
+        if _seated_by_record(first.region, record_legs):
+            negative = positive = peer_width = 0.0
         families = tuple(
             family
             for family in RouteFamilyId
@@ -2548,6 +2915,11 @@ def _build_symbolic_records(
             (demand_id,),
             provenance,
             _description(first.kind, first.region, span, lane_count),
+            _record_strip_sections(graph, record_legs)
+            if first.measurement_scope is CorridorMeasurementScope.RECORD_STRIP
+            else first.strip_section_ids,
+            record_legs,
+            _record_cut_ids(graph, record_legs),
         )
         reference = SharedReference(
             reference_id,
@@ -2865,26 +3237,17 @@ def _realise_one(
     longitudinal_end = projected.longitudinal_end
     occupied_start = projected.occupied_start
     occupied_end = projected.occupied_end
-    landing_section_ids = frozenset(reservation.landing_section_ids)
-    if isinstance(reservation.region, RowGapRegion):
-        measurement = _row_region_measurement(
+    if isinstance(reservation.region, (RowGapRegion, ColumnGapRegion)):
+        measurement = _gap_measurement(
             graph,
             reservation.region,
             reservation.measurement_scope,
             reservation.span,
             longitudinal_start,
             longitudinal_end,
-            landing_section_ids,
-        )
-    elif isinstance(reservation.region, ColumnGapRegion):
-        measurement = _column_region_measurement(
-            graph,
-            reservation.region,
-            reservation.measurement_scope,
-            reservation.span,
-            longitudinal_start,
-            longitudinal_end,
-            landing_section_ids,
+            frozenset(reservation.landing_section_ids),
+            reservation.orientation,
+            reservation.record_legs,
         )
     else:
         assert canvas_width is not None and canvas_height is not None
@@ -3184,10 +3547,18 @@ def _validate_reservation_record(
         )
     ):
         raise ValueError("reservation region is not crossed by its connectors")
+    if (
+        reservation.measurement_scope is CorridorMeasurementScope.RECORD_STRIP
+        and not _strip_bounds_region(plan, reservation)
+    ):
+        raise ValueError("reservation region is not bounded by its record strip")
 
     expected_negative, expected_positive, expected_keepouts = _clearances(
         reservation.orientation, reservation.region, plan.curve_radius
     )
+    seated = _seated_by_record(reservation.region, reservation.record_legs)
+    expected_negative *= not seated
+    expected_positive *= not seated
     if isinstance(reservation.region, CanvasRegion):
         # The margin against the canvas edge is the one policy term that tracks
         # the render's ``stroke_scale`` other than through the plan's radius: the
@@ -3219,6 +3590,7 @@ def _validate_reservation_record(
         or not _same_measurement(reservation.minimum_width, expected_minimum)
         or reservation.preferred_width is not None
         or reservation.keep_out_classes != expected_keepouts
+        or (seated and reservation.peer_width > 0)
     ):
         raise ValueError("reservation clearance policy is inconsistent")
 
@@ -3349,7 +3721,8 @@ def _valid_section_blockers(
         marker = f"{prefix}:"
         if not blocker_id.startswith(marker):
             return False
-        cell = cells.get(blocker_id[len(marker) :])
+        section_id = blocker_id[len(marker) :]
+        cell = cells.get(section_id)
         if cell is None:
             return False
         column, row, row_span, column_span = cell
@@ -3382,23 +3755,66 @@ def _valid_section_blockers(
             and not relevant_span
         ):
             return False
+        if (
+            reservation.measurement_scope is CorridorMeasurementScope.RECORD_STRIP
+            and section_id not in reservation.strip_section_ids
+        ):
+            return False
     return True
+
+
+def _strip_bounds_region(plan: RoutePlan, reservation: RouteReservation) -> bool:
+    """Whether the sections of *reservation*'s record strip stand on both
+    sides of its region: one ends at the region's low row (column) and one
+    starts at its high row (column)."""
+    cells = _section_grid_cells(plan)
+    region = reservation.region
+    if isinstance(region, RowGapRegion):
+        low, high = region.upper_row, region.lower_row
+    elif isinstance(region, ColumnGapRegion):
+        low, high = region.left_column, region.right_column
+    else:
+        return False
+    ends: set[int] = set()
+    starts: set[int] = set()
+    for section_id in reservation.strip_section_ids:
+        cell = cells.get(section_id)
+        if cell is None:
+            return False
+        column, row, row_span, column_span = cell
+        start, span = (
+            (row, row_span)
+            if isinstance(region, RowGapRegion)
+            else (
+                column,
+                column_span,
+            )
+        )
+        ends.add(start + max(1, span) - 1)
+        starts.add(start)
+    return low in ends and high in starts
 
 
 def _section_blocker_ids(
     reservation: RouteReservation, blocker_ids: tuple[str, ...]
 ) -> tuple[str, ...] | None:
-    """*blocker_ids* less this corridor's own launch anchors.
+    """*blocker_ids* less this corridor's own launch anchors and record cuts.
 
-    An anchor bounds the boundary without being a section edge, so it is not
-    held to the section-edge rules.  ``None`` where one names a station the
-    reservation never declared, which is an edge published by no claim.
+    Neither is a section edge, so neither is held to the section-edge rules.
+    ``None`` where one names a node the reservation never declared, which is
+    an edge published by no claim.
     """
-    marker = f"{LAUNCH_ANCHOR_BLOCKER}:"
-    declared = {f"{marker}{anchor.station_id}" for anchor in reservation.launch_anchors}
-    if any(item not in declared for item in blocker_ids if item.startswith(marker)):
+    declared = {
+        *(
+            f"{LAUNCH_ANCHOR_BLOCKER}:{anchor.station_id}"
+            for anchor in reservation.launch_anchors
+        ),
+        *(f"{RECORD_CUT_BLOCKER}:{node}" for node in reservation.record_cut_ids),
+    }
+    markers = (f"{LAUNCH_ANCHOR_BLOCKER}:", f"{RECORD_CUT_BLOCKER}:")
+    if any(item not in declared for item in blocker_ids if item.startswith(markers)):
         return None
-    return tuple(item for item in blocker_ids if not item.startswith(marker))
+    return tuple(item for item in blocker_ids if not item.startswith(markers))
 
 
 def _valid_canvas_content_blockers(

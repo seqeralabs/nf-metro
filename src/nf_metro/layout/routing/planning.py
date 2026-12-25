@@ -210,7 +210,10 @@ def _with_settled_exit_turns(
     pending_member_ids: frozenset[EmissionMemberId],
     ctx: _RoutingCtx,
 ) -> MemberGeometryExecution:
-    """Apply each allocated source axis to the fully normalized member path."""
+    """Apply each allocated source axis to the fully normalized member path.
+
+    A member drawn on its corridor record turns where the record seats it."""
+    from nf_metro.layout.routing.centrelines import drawn_on_record
     from nf_metro.layout.routing.common import Direction, RoutedPath
     from nf_metro.layout.routing.exit_turns import planned_exit_turn_corner_offsets
     from nf_metro.layout.routing.normalize import _reseat_concentric_flanking
@@ -221,7 +224,14 @@ def _with_settled_exit_turns(
             (plan.edge.source, plan.edge.target, plan.edge.line_id)
         )
         rank = plan.exit_turn_segment_rank
-        if plan.member_id not in pending_member_ids or settled is None or rank is None:
+        if (
+            plan.member_id not in pending_member_ids
+            or settled is None
+            or rank is None
+            or drawn_on_record(
+                ctx, (plan.edge.source, plan.edge.target, plan.edge.line_id)
+            )
+        ):
             plans.append(plan)
             continue
         if plan.curve_radii is None or ctx.exit_turns is None:

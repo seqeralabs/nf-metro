@@ -170,9 +170,8 @@ def test_the_record_states_the_ratchet(path: Path) -> None:
 
 
 def test_the_record_reads_no_drawn_geometry() -> None:
-    """The record reads stated inputs only: no gap leg, route or polyline is
-    named in it, and box extents reach it only as the placed boxes the
-    corridor stage hands it."""
+    """The record reads stated inputs only: no box extent, gap leg, route or
+    polyline is named in it."""
     source = ROOT / "src" / "nf_metro" / "layout" / "corridor_order.py"
     names: set[str] = set()
     for node in ast.walk(ast.parse(source.read_text())):
