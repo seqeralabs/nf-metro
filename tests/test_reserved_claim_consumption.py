@@ -33,14 +33,12 @@ from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.constants import COORD_TOLERANCE, COORD_TOLERANCE_FINE
-from nf_metro.layout.phases.guards import LayoutInvariantError
 from nf_metro.layout.route_plan import build_route_plan_query
 from nf_metro.layout.route_reservations import (
     ColumnGapRegion,
     RowGapRegion,
     drawn_corridor_containment,
 )
-from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 from nf_metro.render.svg import ObservedRenderPlan, build_observed_render_plan
 
 _ROOT = Path(__file__).parents[1]
@@ -62,20 +60,7 @@ _CORPUS = _corpus()
 # cannot quietly absorb a new one.
 # Maps pinned to the abort each raises here, so a change of failure is a named
 # one.
-PINNED_ABORTS: dict[str, tuple[type[Exception], str]] = {
-    # The exit-turn planner reads the record, and planned differs from drawn
-    # at the straight continuation.
-    "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
-        ExitTurnInvariantError,
-        "straight continuation changed source lane",
-    ),
-    # l4 crosses a section to reach sec2's BOTTOM entry instead of looping
-    # round to enter from outside, which the guard refuses loudly.
-    "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
-        LayoutInvariantError,
-        r"_guard_no_route_through_section\] render: line 'l4'",
-    ),
-}
+PINNED_ABORTS: dict[str, tuple[type[Exception], str]] = {}
 
 KNOWN_NOT_RENDERING = frozenset(
     {

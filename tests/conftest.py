@@ -165,10 +165,6 @@ def _probe_layout_aborts() -> dict[str, tuple[type[BaseException], str]]:
     from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 
     return {
-        "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
-            ExitTurnInvariantError,
-            "exit-turn plan exit-turn-plan|",
-        ),
         "tests/data/hash_seed_determinism/fan_boundary_drift_report.mmd": (
             FanRouteInvariantError,
             "planned fan fan-plan|",
@@ -458,12 +454,6 @@ def diff_station_coords(before: Coords, after: Coords, tol: float = 1e-6) -> lis
 # --- Parse/layout helpers ---
 
 
-def _exit_turn_error() -> type[Exception]:
-    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
-
-    return ExitTurnInvariantError
-
-
 def known_curve_abort(*issues: str, reason: str) -> pytest.MarkDecorator:
     """Strict xfail for a map whose render aborts on a tracked curve defect."""
     from nf_metro.layout.routing.invariants import CurveInvariantError
@@ -511,15 +501,6 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
             "BOTTOM entry crosses l1 and l4 in its own turn and overlays l0 and "
             "l4 on its drop; __junction_sec0__exit_top's fan corners into sec1 are "
             "non-concentric; s1n2->s1n3 lays l1 on l2's lane",
-        )
-    ),
-    "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd": (
-        pytest.mark.xfail(
-            raises=_exit_turn_error(),
-            strict=True,
-            reason="the exit-turn planner reads the record, and planned differs "
-            "from drawn at the straight continuation: straight continuation "
-            "changed source lane at sec0's TOP exit, ahead of two curve defects",
         )
     ),
     "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": (

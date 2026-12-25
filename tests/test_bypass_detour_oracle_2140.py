@@ -248,10 +248,6 @@ KNOWN_BYPASS_WITNESSES: dict[tuple[str, str], str] = {
                 "tests/fixtures/regressions/departure_order_level_exit_feeder.mmd",
                 "marker_strike",
             ),
-            (
-                "tests/fixtures/regressions/departure_order_shared_run_no_record.mmd",
-                "marker_strike",
-            ),
         )
     },
     (
@@ -304,8 +300,6 @@ def _fixture_graph(path: Path) -> MetroGraph:
 _ROUTING_ABORTS = {
     # test_hash_seed_determinism.py
     "tests/fixtures/hash_seed_determinism/seed_41.mmd",
-    # test_known_curve_aborts.py
-    "tests/fixtures/regressions/perp_entry_column_straight_drop.mmd",
 }
 
 
