@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TypeVar
 
 from nf_metro.layout.constants import COORD_TOLERANCE, COORD_TOLERANCE_FINE
-from nf_metro.layout.corridor_plan import (
-    CorridorShape,
-    decided_rise_direction,
-    decided_shape,
-)
 from nf_metro.layout.geometry import axis_split, lanes_run_along_y
 from nf_metro.layout.lane_plan import gap_counter_runners
 from nf_metro.layout.pass_metrics import min_straight_edge
@@ -57,10 +52,10 @@ from nf_metro.layout.route_plan import (
     turn_handedness,
 )
 from nf_metro.layout.routing.centrelines import (
+    SeamError,
     drawn_on_record,
     gather_tapered_bundle,
     route_lane_transition,
-    run_seats,
     seated_route,
 )
 from nf_metro.layout.routing.common import (
@@ -86,50 +81,19 @@ from nf_metro.layout.routing.families import (
     RouteFamilyId,
 )
 from nf_metro.layout.routing.inter_section_handlers import (
-    BELOW_SHAPES,
-    LEFT_ENTRY_SHAPES,
-    PACKED_CELL_SAME_ROW_SHAPES,
-    _around_section_below_geometry,
     _around_stack_geometry,
     _bottom_exit_junction_exit_port,
     _bottom_exit_junction_geometry,
     _build_inter_facts,
-    _bypass_geometry,
-    _BypassGeometry,
     _inter_section_rule_for_family,
-    _InterFacts,
     _junction_exit_lane_x,
-    _l_shape_fan_source_turn,
-    _l_shape_mid_x,
-    _left_entry_band_hop_source_seam,
-    _left_entry_gap_above_geometry,
-    _left_entry_over_top_geometry,
-    _left_entry_wrap_geometry,
-    _merge_branch_lead_x,
-    _merge_trunk_enters_perpendicular,
     _perp_entry_l_geometry,
     _perp_exit_geometry,
     _perp_exit_over_geometry,
     _PerpExitGeometry,
-    _right_entry_below_channel_y,
-    _right_entry_cross_row_channel_y,
-    _right_entry_over_top_geometry,
-    _right_entry_wrap_geometry,
     _SourceSeam,
     _tb_bottom_exit_geometry,
-    _wrap_fan_geometry,
-    bypass_line_draws_a_chained_trunk,
-    cellmate_gap_drop_column,
     classify_inter_section_family,
-    draws_over_top_loop,
-    left_exit_around_below_geometry,
-    loops_round_right_entry,
-    packed_cell_handoff_carrier,
-    perp_exit_farside_entry_wrap_geometry,
-    restacked_seam,
-    seated_bypass_descent,
-    seated_left_exit_under_target_seam,
-    u_bypass_descent_geometry,
 )
 from nf_metro.layout.routing.normalize import (
     _reseat_concentric_flanking,
@@ -200,11 +164,6 @@ the record alone states where its lines turn."""
 # Families whose source seam is a perpendicular-exit centreline.
 _PERPENDICULAR_EXIT_FAMILIES = frozenset(
     {RouteFamilyId.PERP_EXIT, RouteFamilyId.TB_PERP_EXIT_OVER}
-)
-
-# Families the straight-connector builder draws, one per run axis.
-_STRAIGHT_CONNECTOR_FAMILIES = frozenset(
-    {RouteFamilyId.SAME_Y_STRAIGHT, RouteFamilyId.SAME_X_VERTICAL_DROP}
 )
 
 # Families whose builder only ever leaves the source along the column, keyed to
@@ -806,172 +765,25 @@ def _perp_exit_turn_requirement(
     return _SourceTurnRequirement.from_seam(geometry.seam)
 
 
-def _bottom_exit_junction_turn_requirement(
-    edge: Edge,
-    ctx: _RoutingCtx,
-    src: Station,
-    tgt: Station,
-) -> _SourceTurnRequirement:
-    """The source seam emitted by the plain bottom-exit-junction leaf."""
-    exit_pid, exit_sec = _bottom_exit_junction_exit_port(ctx, edge.source)
-
-    def exit_x_offset(line_id: str) -> float:
-        return _junction_exit_lane_x(ctx, exit_pid, line_id, exit_sec)
-
-    members, _source_center, tgt_center = gather_tapered_bundle(ctx, edge)
-    geometry = _bottom_exit_junction_geometry(
-        edge, src, tgt, exit_x_offset, members, tgt_center
-    )
-    return _SourceTurnRequirement.from_seam(geometry.seam)
-
-
-def _left_entry_wrap_turn_requirement(
-    edge: Edge,
+def _same_y_turn_requirement(
     source_run_direction: Direction,
-    ctx: _RoutingCtx,
     src: Station,
     tgt: Station,
 ) -> _SourceTurnRequirement:
-    """The turn a left-entry wrap opens with, by the leaf that draws it."""
+    """The run a same-Y straight states."""
     if source_run_direction not in {Direction.R, Direction.L}:
-        return _SourceTurnRequirement.declined(
-            "unsupported-subshape:nonhorizontal-left-entry-wrap"
-        )
-    facts = _build_inter_facts(edge, src, tgt, ctx)
-    wrap_kind = decided_shape(ctx.graph, edge, LEFT_ENTRY_SHAPES)
-    if wrap_kind is CorridorShape.WRAP:
-        wrap_geometry = _left_entry_wrap_geometry(facts)
-    elif wrap_kind is CorridorShape.GAP_ABOVE:
-        assert facts.tgt_row is not None
-        wrap_geometry = _left_entry_gap_above_geometry(
-            ctx, edge, src, tgt, facts.i, facts.n, facts.tgt_row
-        )
-    elif wrap_kind in BELOW_SHAPES:
-        wrap_geometry = _around_section_below_geometry(
-            ctx, edge, src, tgt, facts.i, facts.n
-        )
-    elif wrap_kind is CorridorShape.BAND_HOP:
-        wrap_geometry = _left_entry_band_hop_source_seam(facts)
-    else:
-        return _SourceTurnRequirement.declined(
-            f"unsupported-subshape:left-entry-{wrap_kind.value}"
-        )
-    return _SourceTurnRequirement.from_seam(wrap_geometry.seam)
-
-
-def _right_entry_wrap_turn_requirement(
-    edge: Edge,
-    ctx: _RoutingCtx,
-    src: Station,
-    tgt: Station,
-) -> _SourceTurnRequirement:
-    """The turn a RIGHT-entry wrap opens with, by the leaf that draws it.
-
-    Every leaf leads horizontally out of the source and turns into a column of
-    its own: the cross-row wrap into the lead-out gap beside the source, the
-    same-row loop into the channel over the target's top or, recorded round
-    below, toward the channel under the target row.
-    """
-    facts = _build_inter_facts(edge, src, tgt, ctx)
-    if draws_over_top_loop(facts):
-        over_top = _right_entry_over_top_geometry(ctx, edge, src, tgt)
-        return _SourceTurnRequirement.from_seam(over_top.seam)
-    if loops_round_right_entry(facts):
-        return _right_entry_channel_turn(facts, _right_entry_below_channel_y(facts))
-    return _SourceTurnRequirement.from_seam(_right_entry_wrap_geometry(facts).wrap.seam)
-
-
-def _right_entry_cross_row_turn_requirement(
-    edge: Edge,
-    ctx: _RoutingCtx,
-    src: Station,
-    tgt: Station,
-) -> _SourceTurnRequirement:
-    """The turn a RIGHT entry fed from the left opens with, at its wrap column:
-    toward the first channel the wrap runs in
-    (:func:`_right_entry_cross_row_channel_y`)."""
-    facts = _build_inter_facts(edge, src, tgt, ctx)
-    if facts.is_left_fed:
-        return _SourceTurnRequirement.declined(
-            "unsupported-subshape:left-exit-right-entry-step"
-        )
-    return _right_entry_channel_turn(
-        facts,
-        _right_entry_cross_row_channel_y(facts),
-        vertical_direction(tgt.y - src.y),
-    )
-
-
-def _right_entry_channel_turn(
-    facts: _InterFacts, channel_y: float | None, fan_turn: Direction | None = None
-) -> _SourceTurnRequirement:
-    """The turn a RIGHT-entry wrap leading out to its wrap column opens with:
-    toward *channel_y*, or along *fan_turn* where the wrap drops straight in
-    (``None``).  The wrap column is fanned along *fan_turn*, else toward the
-    channel."""
-    src = facts.src
-    turn = fan_turn if channel_y is None else vertical_direction(channel_y - src.y)
-    assert turn is not None
-    _fan, _size, _delta, axis = _wrap_fan_geometry(
-        facts.ctx,
-        facts.edge,
-        src,
-        facts.i,
-        facts.n,
-        turn if fan_turn is None else fan_turn,
-    )
-    return _SourceTurnRequirement(
-        horizontal_direction(axis - src.x),
-        turn,
-        src.x,
-        abs(axis - src.x),
-        axis,
-    )
-
-
-def _straight_connector_turn_requirement(
-    family_id: RouteFamilyId,
-    source_run_direction: Direction,
-    src: Station,
-    tgt: Station,
-) -> _SourceTurnRequirement:
-    """The run a straight connector states, on whichever axis it is drawn on.
-
-    One builder draws both straights, so the two families differ only in the
-    axis their run and their separation are measured along.
-    """
-    horizontal = family_id is RouteFamilyId.SAME_Y_STRAIGHT
-    run_axis = {Direction.R, Direction.L} if horizontal else {Direction.U, Direction.D}
-    if source_run_direction not in run_axis:
         return _SourceTurnRequirement.declined(
             "unsupported-subshape:straight-across-its-run-axis"
         )
-    delta = (tgt.x - src.x) if horizontal else (tgt.y - src.y)
+    delta = tgt.x - src.x
     if abs(delta) <= COORD_TOLERANCE:
         return _SourceTurnRequirement.declined(
             "unsupported-subshape:degenerate-straight"
         )
-    if horizontal:
-        actual_run = Direction.R if delta > 0 else Direction.L
-    else:
-        actual_run = Direction.D if delta > 0 else Direction.U
+    actual_run = Direction.R if delta > 0 else Direction.L
     if actual_run is not source_run_direction:
         return _SourceTurnRequirement.declined("unsupported-subshape:opposed-straight")
     return _SourceTurnRequirement(actual_run, None, None, None, None)
-
-
-_ROUTE_DERIVED_LEAF_FAMILIES = frozenset(
-    {
-        RouteFamilyId.BOTTOM_EXIT_JUNCTION_RIGHT_LANDINGS,
-        RouteFamilyId.BOTTOM_EXIT_JUNCTION_VIA_GAP,
-        RouteFamilyId.LEFT_ENTRY_CORRIDOR,
-        RouteFamilyId.MERGE_ENTRY_CORRIDOR,
-        RouteFamilyId.MERGE_ENTRY_AROUND_BELOW,
-        RouteFamilyId.MERGE_ENTRY_PERPENDICULAR,
-        RouteFamilyId.MERGE_TRUNK_AROUND_BELOW,
-        RouteFamilyId.SERPENTINE_LEFT,
-    }
-)
 
 
 def _route_derived_turn_requirement(
@@ -1062,29 +874,6 @@ def _family_turn_requirement(
         Direction.D,
     }:
         return _SourceTurnRequirement.declined(off_column_decline)
-    if family_id is RouteFamilyId.MERGE_ENTRY_STRAIGHT:
-        return _SourceTurnRequirement.declined(
-            "unsupported-subshape:merge-entry-straight"
-        )
-    if family_id in _ROUTE_DERIVED_LEAF_FAMILIES:
-        return _route_derived_turn_requirement(edge, family_id, ctx)
-    if family_id in {
-        RouteFamilyId.BYPASS_CELLMATE_GAP_DROP,
-        RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW,
-    }:
-        return _bypass_turn_requirement(
-            edge, family_id, source_run_direction, ctx, src, tgt
-        )
-    if family_id is RouteFamilyId.BYPASS_RIGHT_ENTRY_CROSS_ROW:
-        return _right_entry_cross_row_turn_requirement(edge, ctx, src, tgt)
-    if family_id is RouteFamilyId.BYPASS_LEFT_ENTRY:
-        return _left_entry_wrap_turn_requirement(
-            edge, source_run_direction, ctx, src, tgt
-        )
-    if family_id is RouteFamilyId.BYPASS_LEFT_EXIT_AROUND_BELOW:
-        return _left_exit_around_below_turn_requirement(
-            _build_inter_facts(edge, src, tgt, ctx)
-        )
     if family_id is RouteFamilyId.TB_BOTTOM_EXIT:
         geometry = _tb_bottom_exit_geometry(edge, src, tgt, ctx)
         if geometry.seam.turn_direction is None:
@@ -1093,17 +882,12 @@ def _family_turn_requirement(
             )
         assert geometry.seam.minimum_runway is not None
         return _SourceTurnRequirement.from_seam(geometry.seam)
-    if family_id in _PERPENDICULAR_EXIT_FAMILIES:
+    if family_id is RouteFamilyId.PERP_EXIT:
         return _perp_exit_turn_requirement(
             _perp_exit_family_geometry(edge, family_id, src, tgt, ctx)
         )
-    if family_id is RouteFamilyId.TB_BOTTOM_EXIT_AROUND_STACK:
-        stack_geometry = _around_stack_geometry(_build_inter_facts(edge, src, tgt, ctx))
-        return _SourceTurnRequirement.from_seam(stack_geometry.seam)
-    if family_id in _STRAIGHT_CONNECTOR_FAMILIES:
-        return _straight_connector_turn_requirement(
-            family_id, source_run_direction, src, tgt
-        )
+    if family_id is RouteFamilyId.SAME_Y_STRAIGHT:
+        return _same_y_turn_requirement(source_run_direction, src, tgt)
     if family_id in {
         RouteFamilyId.TOP_ENTRY_L_SHAPE,
         RouteFamilyId.BOTTOM_ENTRY_L_SHAPE,
@@ -1164,73 +948,10 @@ def _family_turn_requirement(
             )
         assert entry_geometry.seam.minimum_runway is not None
         return _SourceTurnRequirement.from_seam(entry_geometry.seam)
-    if family_id is RouteFamilyId.MERGE_BRANCH:
-        facts = _build_inter_facts(edge, src, tgt, ctx)
-        assert facts.src_col is not None
-        axis = _merge_branch_lead_x(src, ctx, facts.src_col, edge) + (
-            ctx.station_offsets or {}
-        ).get((edge.target, edge.line_id), 0.0)
-        return _SourceTurnRequirement(
-            horizontal_direction(axis - src.x),
-            decided_rise_direction(ctx.graph, edge),
-            src.x,
-            ctx.curve_radius,
-            axis,
-        )
-    if family_id is RouteFamilyId.MERGE_ENTRY:
-        facts = _build_inter_facts(edge, src, tgt, ctx)
-        entry_port = facts.merge_ep
-        assert entry_port is not None
-        fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
-        if fan is not None:
-            fan_geometry = _l_shape_fan_source_turn(edge, src, entry_port, fan, ctx)
-            return _SourceTurnRequirement(
-                fan_geometry.run_direction,
-                fan_geometry.turn_direction,
-                fan_geometry.launch_x,
-                abs(fan_geometry.axis_x - fan_geometry.launch_x),
-                fan_geometry.axis_x,
-            )
-        axis = _l_shape_mid_x(edge, src, entry_port, facts.n, ctx)
-        return _SourceTurnRequirement(
-            horizontal_direction(axis - src.x),
-            vertical_direction(entry_port.y - src.y),
-            src.x,
-            ctx.curve_radius,
-            axis,
-        )
-    if family_id is RouteFamilyId.LEFT_ENTRY_WRAP:
-        return _left_entry_wrap_turn_requirement(
-            edge, source_run_direction, ctx, src, tgt
-        )
-    if family_id is RouteFamilyId.RIGHT_ENTRY_CROSS_ROW_WRAP:
-        return _right_entry_cross_row_turn_requirement(edge, ctx, src, tgt)
-    if family_id is RouteFamilyId.RIGHT_ENTRY_WRAP:
-        return _right_entry_wrap_turn_requirement(edge, ctx, src, tgt)
-    if family_id is RouteFamilyId.BYPASS_FAMILY:
-        return _bypass_turn_requirement(
-            edge, family_id, source_run_direction, ctx, src, tgt
-        )
-    if family_id is RouteFamilyId.RIGHT_ENTRY_PLOUGH_BYPASS:
-        # The plough draws its hop through the U-shaped bypass builder itself,
-        # so the shape it opens with is that family's, seated column and all.
-        return _u_bypass_turn_requirement(_build_inter_facts(edge, src, tgt, ctx))
-    if family_id is RouteFamilyId.MERGE_TRUNK:
-        return _merge_trunk_turn_requirement(edge, ctx)
-    if family_id is RouteFamilyId.BOTTOM_EXIT_JUNCTION:
-        return _bottom_exit_junction_turn_requirement(edge, ctx, src, tgt)
-    if family_id is RouteFamilyId.LEFT_EXIT_FAR_SIDE_WRAP:
-        # The dispatch rule claims the single-hop reading of the loop the
-        # bypass family draws for the multi-hop one, from the same builder.
-        return _left_exit_around_below_turn_requirement(
-            _build_inter_facts(edge, src, tgt, ctx)
-        )
-    if family_id is RouteFamilyId.PERP_EXIT_FAR_SIDE_WRAP:
-        perp_wrap = perp_exit_farside_entry_wrap_geometry(
-            _build_inter_facts(edge, src, tgt, ctx)
-        )
-        return _SourceTurnRequirement.from_seam(perp_wrap.seam)
-    return _standard_l_shape_turn_requirement(edge, src, tgt, ctx)
+    raise SeamError(
+        f"{(edge.source, edge.target, edge.line_id)}: family {family_id} is "
+        "not drawn on its record"
+    )
 
 
 def _record_turn_requirement(
@@ -1253,213 +974,6 @@ def _run_direction(axis: str, sign: int) -> Direction:
     if axis == "x":
         return Direction.D if sign > 0 else Direction.U
     return Direction.R if sign > 0 else Direction.L
-
-
-def _standard_l_shape_turn_requirement(
-    edge: Edge,
-    src: Station,
-    tgt: Station,
-    ctx: _RoutingCtx,
-) -> _SourceTurnRequirement:
-    """The turn a plain L-shape opens with, at the column its bundle turns on."""
-    turn_delta = tgt.y - src.y
-    if abs(turn_delta) <= COORD_TOLERANCE:
-        return _SourceTurnRequirement.declined("missing-source-turn")
-    fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
-    if fan is not None:
-        fan_geometry = _l_shape_fan_source_turn(edge, src, tgt, fan, ctx)
-        return _SourceTurnRequirement(
-            fan_geometry.run_direction,
-            fan_geometry.turn_direction,
-            fan_geometry.launch_x,
-            abs(fan_geometry.axis_x - fan_geometry.launch_x),
-            fan_geometry.axis_x,
-        )
-    return _plain_l_shape_turn_requirement(edge, src, tgt, ctx)
-
-
-def _plain_l_shape_turn_requirement(
-    edge: Edge,
-    src: Station,
-    tgt: Station,
-    ctx: _RoutingCtx,
-) -> _SourceTurnRequirement:
-    """The turn a plain L-shape opens with onto the seat it descends on."""
-    turn_delta = tgt.y - src.y
-    if abs(turn_delta) <= COORD_TOLERANCE:
-        return _SourceTurnRequirement.declined("missing-source-turn")
-    seat = run_seats(ctx, (edge.source, edge.target, edge.line_id))[1]
-    assert seat is not None
-    return _SourceTurnRequirement(
-        horizontal_direction(seat - src.x),
-        vertical_direction(turn_delta),
-        src.x,
-        abs(seat - src.x),
-        None,
-    )
-
-
-def _seam_also_feeds_a_merge(edge: Edge, ctx: _RoutingCtx) -> bool:
-    """Whether a *sibling* off this edge's source feeds a merge junction.
-
-    The edge's own destinations are excluded: a trunk carrying the whole merge
-    reaches a junction by definition, and the corner at issue is one another
-    family turns off, not one the seam draws itself.
-    """
-    return any(
-        member.target != edge.target and member.target in ctx.merge.junctions
-        for member in ctx.graph.edges_from(edge.source)
-    )
-
-
-def _u_bypass_source_turn(
-    edge: Edge, geometry: _BypassGeometry, ctx: _RoutingCtx
-) -> _SourceTurnRequirement:
-    """The turn a built U-shaped bypass opens with, at the column it stands on.
-
-    Both the bypass family and a merge trunk open on this U, so the axes each
-    of them cannot speak for are the same three, each named for the owner that
-    settles it.
-    """
-    if _seam_also_feeds_a_merge(edge, ctx):
-        # A merge branch turns off the same corner the descent opens on, and the
-        # two families size that corner from different bundles: a plan naming
-        # the descent's column names a radius the merge branch owns too.
-        return _SourceTurnRequirement.declined("merge-branch-shares-the-descent-corner")
-    seated = seated_bypass_descent(edge, geometry, ctx)
-    if seated is None or seated.width != geometry.g1_n:
-        # The descent shares its channel with runs the reservation seats as one
-        # group.  Where this member is not stated in that group, or the group is
-        # narrower than the gap's own population of the channel, neither where
-        # the group lands nor the stagger the two flanking corners are sized
-        # from follows from the member's own claim.
-        return _SourceTurnRequirement.declined(GAP_ALLOCATION_PENDING)
-    if bypass_line_draws_a_chained_trunk(edge, ctx):
-        # Freezing this descent takes it out of the gap's movable population,
-        # and the gap allocator then seats the rest of that population one step
-        # over.  The X spans that move re-pack the inter-row band this line's
-        # two chained trunks share, onto tracks that fuse two of its strokes.
-        return _SourceTurnRequirement.declined(GAP_ALLOCATION_PENDING)
-    if geometry.seam.turn_direction is None:
-        # The descent has no depth: the lead-out and the below-row traverse
-        # stand on one level, so the seam's whole source-side geometry is a
-        # single run and its first corner is the far gap's rise.  The only
-        # requirement derivable from that run is a straight continuation into
-        # the entry, which is not the shape the member goes on to draw.
-        return _SourceTurnRequirement.declined("invalid-source-turn-requirement")
-    return _SourceTurnRequirement.from_seam(
-        restacked_seam(geometry.seam, seated.column, seated.rank, seated.width, ctx)
-    )
-
-
-def _seam_carries_a_bundle_elsewhere(edge: Edge, ctx: _RoutingCtx) -> bool:
-    """Whether another destination off this seam takes several lines at once.
-
-    A destination reached by one line contests no lane order, so the seam's own
-    ladder is free to state it.  A destination reached by several has an order
-    of its own, settled where the bundle lands rather than where it leaves.
-    """
-    reached: Counter[str] = Counter(
-        member.target for member in ctx.graph.edges_from(edge.source)
-    )
-    return any(target != edge.target and n > 1 for target, n in reached.items())
-
-
-def _merge_trunk_turn_requirement(
-    edge: Edge,
-    ctx: _RoutingCtx,
-) -> _SourceTurnRequirement:
-    """The turn a merge trunk opens with, by the shape it draws to the entry port.
-
-    The trunk carries the whole merge to the entry port standing behind its
-    junction, and it does so on the same U the bypass family draws, so it states
-    its turn the same way.  The arm whose LEFT entry port has no channel on its
-    own side loops under the target instead -- a different shape, drawn by
-    :func:`~nf_metro.layout.routing.inter_section_handlers._route_around_section_below`,
-    which states no turn of its own.
-    """
-    if _seam_carries_a_bundle_elsewhere(edge, ctx):
-        # The trunk shares its seam with a bundle bound elsewhere, and a plan
-        # here is a plan for the whole seam: the lanes it would hand that bundle
-        # are the ones the port it lands on has already ordered.
-        return _SourceTurnRequirement.declined(
-            "entry-bundle-owns-the-shared-seam-lanes"
-        )
-    if _merge_trunk_enters_perpendicular(ctx, edge):
-        return _route_derived_turn_requirement(edge, RouteFamilyId.MERGE_TRUNK, ctx)
-    geometry = u_bypass_descent_geometry(edge, ctx)
-    assert geometry is not None
-    return _u_bypass_source_turn(edge, geometry, ctx)
-
-
-def _bypass_turn_requirement(
-    edge: Edge,
-    family_id: RouteFamilyId,
-    source_run_direction: Direction,
-    ctx: _RoutingCtx,
-    src: Station,
-    tgt: Station,
-) -> _SourceTurnRequirement:
-    """The turn a multi-column hop opens with, by the shape its leaf draws.
-
-    Cell-mate and packed-cell families turn per their decided corridor; any
-    other bypass family uses the U-shaped bypass's turn.
-    """
-    facts = _build_inter_facts(edge, src, tgt, ctx)
-    if family_id is RouteFamilyId.BYPASS_CELLMATE_GAP_DROP:
-        column = cellmate_gap_drop_column(facts)
-        if column is None:
-            return _u_bypass_turn_requirement(facts)
-        return _plain_l_shape_turn_requirement(edge, src, tgt, ctx)
-    if family_id is RouteFamilyId.BYPASS_PACKED_CELL_SAME_ROW:
-        return _packed_cell_same_row_turn_requirement(
-            edge, source_run_direction, ctx, src, tgt, facts
-        )
-    return _u_bypass_turn_requirement(facts)
-
-
-def _left_exit_around_below_turn_requirement(
-    facts: _InterFacts,
-) -> _SourceTurnRequirement:
-    """The turn a LEFT exit looping under a far-side LEFT entry opens with."""
-    return _SourceTurnRequirement.from_seam(
-        seated_left_exit_under_target_seam(
-            left_exit_around_below_geometry(facts), facts.ctx
-        )
-    )
-
-
-def _packed_cell_same_row_turn_requirement(
-    edge: Edge,
-    source_run_direction: Direction,
-    ctx: _RoutingCtx,
-    src: Station,
-    tgt: Station,
-    facts: _InterFacts,
-) -> _SourceTurnRequirement:
-    """The turn a hop boxed in by a same-row packed cell-mate opens with.
-
-    Three corridors reach the entry past the cell-mate: a hand-over that
-    leaves on a packed sibling's descent, the row-top corridor, and the
-    left-entry wrap family's.
-    """
-    handoff = packed_cell_handoff_carrier(facts)
-    if handoff is not None:
-        carrier, descent = handoff
-        return _u_bypass_source_turn(carrier, descent, ctx)
-    if (
-        decided_shape(ctx.graph, edge, PACKED_CELL_SAME_ROW_SHAPES)
-        is not CorridorShape.OVER_TOP
-    ):
-        return _left_entry_wrap_turn_requirement(
-            edge, source_run_direction, ctx, src, tgt
-        )
-    return _SourceTurnRequirement.from_seam(_left_entry_over_top_geometry(facts).seam)
-
-
-def _u_bypass_turn_requirement(facts: _InterFacts) -> _SourceTurnRequirement:
-    """The turn the U-shaped hop opens with, for every family that draws one."""
-    return _u_bypass_source_turn(facts.edge, _bypass_geometry(facts), facts.ctx)
 
 
 def _fixed_axis(
@@ -3248,6 +2762,17 @@ def _planned_axis_cross_range(
                 continue
             if assignment.planned_family_id is not RouteFamilyId.TB_BOTTOM_EXIT:
                 graph_edge = _graph_edge(ctx.edge_by_key, edge)
+                if drawn_on_record(ctx, _edge_key(edge)):
+                    seated = seated_route(tentative_ctx, graph_edge, source, target)
+                    values.extend((seated.start[0], seated.end[0]))
+                    values.extend(
+                        lateral
+                        for axis, lateral in zip(
+                            seated.axes, seated.laterals, strict=True
+                        )
+                        if axis == "x"
+                    )
+                    continue
                 rule = _inter_section_rule_for_family(assignment.planned_family_id)
                 route = (
                     None

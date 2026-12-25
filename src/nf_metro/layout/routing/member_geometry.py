@@ -768,8 +768,6 @@ def _compile_corridor_cohorts(
     ctx: _RoutingCtx,
     *,
     allow_clearance_requirements: bool,
-    additional_targets: Sequence[CorridorCohortTarget] = (),
-    scalar_requests: Sequence[CorridorScalarRequest] = (),
     sizing_population: Sequence[RoutedPath] = (),
     complete_path_system_ids: frozenset[RouteSystemId] = frozenset(),
     landing_deals: LandingDeals = MappingProxyType({}),
@@ -787,7 +785,7 @@ def _compile_corridor_cohorts(
         ctx,
         landing_deals,
     )
-    targets = (*member_targets, *additional_targets)
+    targets = member_targets
     seated_targets, seated_population, live_by_copy_id = _post_emission_seated_snapshot(
         targets, sizing_population
     )
@@ -796,7 +794,6 @@ def _compile_corridor_cohorts(
         cohort_plan = compile_corridor_cohort_plan(
             ledger,
             seated_targets,
-            scalar_requests=scalar_requests,
             corner_sizer=partial(
                 _size_patched_corners,
                 seated_population,
@@ -824,7 +821,7 @@ def _compile_corridor_cohorts(
                 ctx.graph,
                 ledger,
                 targets,
-                scalar_requests,
+                (),
                 error,
             ),
         )
@@ -1912,8 +1909,6 @@ def build_member_geometry_execution(
     settled_exit_turn_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
     allow_clearance_requirements: bool = False,
     corridor_cohort_ledger: CorridorCohortLedger | None = None,
-    corridor_targets: Sequence[CorridorCohortTarget] = (),
-    corridor_scalar_requests: Sequence[CorridorScalarRequest] = (),
 ) -> MemberGeometryExecution:
     """Freeze each eligible non-convergence member's sole production template."""
     cohort_settled_turns: Mapping[tuple[str, str, str], SettledExitTurn] = (
@@ -2090,8 +2085,6 @@ def build_member_geometry_execution(
                     ctx,
                     allow_clearance_requirements=allow_clearance_requirements,
                     landing_deals=landing_deals,
-                    additional_targets=corridor_targets,
-                    scalar_requests=corridor_scalar_requests,
                     sizing_population=normalization_population,
                     complete_path_system_ids=complete_path_system_ids,
                 )

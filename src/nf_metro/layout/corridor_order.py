@@ -32,6 +32,7 @@ from nf_metro.layout.constants import (
     SECTION_HEADER_PROTRUSION,
 )
 from nf_metro.layout.corridor_membership import (
+    BOX_EDGES,
     Boundary,
     Box,
     CorridorEntry,
@@ -39,6 +40,7 @@ from nf_metro.layout.corridor_membership import (
     CorridorMembership,
     EdgeInput,
     Grid,
+    HeaderBox,
     Position,
     RunLegs,
     _numeric,
@@ -47,7 +49,7 @@ from nf_metro.layout.corridor_membership import (
     edge_runs,
     flat_legs,
     grid_of,
-    header_box_id,
+    header_of,
     port_run,
 )
 from nf_metro.layout.lane_plan import lane_plan_of
@@ -156,6 +158,9 @@ class Entry:
     connection, the ordinal of its leg there and the rank it stops at."""
     detour: bool = False
     """Its connection leaves a grid row and comes back to it."""
+    turn: int = 0
+    """The screen sign of the run its connection takes after this leg's run,
+    0 where that run is its last."""
 
     @property
     def line(self) -> str:
@@ -357,7 +362,10 @@ def _keep_level(
     """*runs* with a run passing beside a section (:attr:`RunLegs.passing`)
     made one with the port-level run it leaves, or returns to, where its
     strip leaves that port's level free by the clearance a lone run keeps:
-    one lateral holds both, so nothing steps aside."""
+    one lateral holds both, so nothing steps aside.  Where the route turns off
+    that level again before it reaches the port, the passing run keeps its own
+    lateral that far where both runs' strips leave one free by that
+    clearance."""
 
     def free(run: RunLegs, node: str) -> bool:
         at = coordinates.get(node)
@@ -376,6 +384,29 @@ def _keep_level(
         beside, _step, lead = out[-3:]
         legs = flat_legs((beside, lead))[0]
         out[-3:] = [replace(lead, start=beside.start, legs=legs)]
+
+    def one_lateral(a: RunLegs, b: RunLegs) -> bool:
+        lo, hi = run_interval((a, b), boxes)
+        return (a.axis, a.sign) == (b.axis, b.sign) and (
+            lo + bypass_clearance() <= hi - bypass_clearance()
+        )
+
+    for i in range(len(out) - 4, 0, -1):
+        first, _step, last = out[i : i + 3]
+        if first.passing != last.passing and one_lateral(first, last):
+            beside = first if first.passing else last
+            out[i : i + 3] = [
+                replace(
+                    beside,
+                    start=first.start,
+                    end=last.end,
+                    legs=flat_legs((first, last))[0],
+                    across=(
+                        *(turn for turn in first.across if turn[2] < 0),
+                        *(turn for turn in last.across if turn[2] > 0),
+                    ),
+                )
+            ]
     return out
 
 
@@ -508,6 +539,7 @@ def _run_entries(
                 run_start,
                 run_end,
                 detour=detour,
+                turn=runs[i + 1].sign if i + 1 < n else 0,
             )
             ordinal += 1
 
@@ -550,6 +582,8 @@ class OrderInputs:
     detours: frozenset[EdgeKey] = frozenset()
     """The connections between two sections of one grid row that lead out of
     that row and back to it."""
+    mates: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    """Per section packed into one grid cell with others, those others."""
 
 
 def order_inputs(
@@ -559,11 +593,7 @@ def order_inputs(
     stage's routing context *ctx*: the one read of node placement."""
     graph = ctx.graph
     grid = grid_of(graph)
-    runs = tuple(
-        (e, stated)
-        for e in edge_inputs(ctx, paths, grid)
-        if (stated := edge_runs(grid, e)) is not None
-    )
+    runs = tuple((e, edge_runs(grid, e)) for e in edge_inputs(ctx, paths, grid))
     graph._lanes_between = lanes_between(stated for _e, stated in runs)
     boxes = boxes_of(graph)
     nodes = {node for e, _ in runs for node in e.edge[:2]}
@@ -616,6 +646,9 @@ def order_inputs(
             for e, stated in runs
             if len(stated) > 1
             and grid.cells[e.src.section].rows[0] == grid.cells[e.tgt.section].rows[0]
+        ),
+        MappingProxyType(
+            {sid: frozenset(grid.mates(sid) - {sid}) for sid in grid.cells}
         ),
     )
 
@@ -827,15 +860,20 @@ class Rigid:
     rest: Mapping[Any, tuple[int, int]] = field(default_factory=dict)
     """The gap each lane stands in, where its runs state one, with the flank
     it rests against there (:meth:`_Seating.rests`)."""
+    turned: Mapping[tuple[Any, Any], int] = field(default_factory=dict)
+    """Per two lanes with a turn of one connection between them, the screen
+    side of the first the second lies on (:meth:`_Seating.turned_off`)."""
 
     def low(self, a: object, b: object) -> bool | None:
         """Whether lane *a* lies on the low side of lane *b* whatever the
-        votes: their usable stretches lie apart, or they stand in different
-        gaps of one strip and do not rest alike.  ``None`` where neither
-        holds."""
+        votes: their usable stretches lie apart, a connection turns from one
+        to the other, or they stand in different gaps of one strip and do not
+        rest alike.  ``None`` where none holds."""
         sa, sb = self.span.get(a), self.span.get(b)
         if sa is not None and sb is not None and not _meets(sa, sb):
             return sa < sb
+        if side := self.turned.get((a, b), 0) or -self.turned.get((b, a), 0):
+            return side > 0
         ra, rb = self.rest.get(a), self.rest.get(b)
         if ra is None or rb is None or ra[0] == rb[0] or ra[1] == rb[1]:
             return None
@@ -938,11 +976,20 @@ class _Rule:
                     item[j] = (key, line, visit)
         return [it for it in item if it is not None]
 
+    def one_junction(self, a: Entry, b: Entry) -> bool:
+        """Whether a junction joins the runs of one line's connections *a*
+        and *b*: they leave one fork, or either reaches a merge, which stands
+        on a run of its own line.  The line meets itself there whichever side
+        either run lies on, so no order of the two saves it a crossing."""
+        return (a.edge[0] == b.edge[0] and a.edge[0] in self.junctions) or any(
+            e.edge[1] in self.junctions for e in (a, b)
+        )
+
     def cooccurrences(self, item: Sequence[Item]) -> list[tuple[int, int]]:
         """The entry pairs of one strip that lie beside each other: of two
-        lines, of one line running both ways, or of one line where a detour
-        holds a lane of its own beside the other, so that nested detours
-        order by where they turn off."""
+        lines, of one line running both ways between connections no junction
+        joins, or of one line where a detour holds a lane of its own beside
+        the other, so that nested detours order by where they turn off."""
         by_strip: dict[Strip, list[int]] = defaultdict(list)
         for i, e in enumerate(self.entries):
             by_strip[e.strip].append(i)
@@ -958,11 +1005,7 @@ class _Rule:
                     and self.entries[x].line == self.entries[y].line
                     and self.entries[x].travel != self.entries[y].travel
                     and self.entries[x].edge != self.entries[y].edge
-                    and not any(
-                        node in self.junctions
-                        for e in (self.entries[x], self.entries[y])
-                        for node in e.edge[:2]
-                    )
+                    and not self.one_junction(self.entries[x], self.entries[y])
                 )
                 or (
                     x < y
@@ -1230,6 +1273,12 @@ class _Rule:
     def item_key(self, it: Item) -> tuple[Any, ...]:
         return (self.priority.get(it[1], 0), it[1], it[2])
 
+    def cycle_key(self, it: Item) -> tuple[Any, ...]:
+        """A total order of a channel's items: one line holds an item of the
+        same rank in each key of the channel."""
+        key = it[0]
+        return (*self.item_key(it), key.axis, key.low, key.high, key.travel.name)
+
     def orders(
         self,
         items: Mapping[CorridorKey, AbstractSet[Item]],
@@ -1316,6 +1365,12 @@ class _Rule:
         linked: dict[int, list[Strip]] = defaultdict(list)
         for strip in two_way:
             linked[sets.find(at[strip])].append(strip)
+        by_run = {(e.edge, e.run, e.strip): e for e in self.entries}
+        leaving: dict[Strip, list[Direction]] = defaultdict(list)
+        for (edge, run, strip), e in by_run.items():
+            back = by_run.get((edge, run + 2, strip))
+            if back is not None and back.travel != e.travel and e.turn:
+                leaving[strip].append((e if e.turn > 0 else back).key.travel)
         for strips in linked.values():
             low_travel = self._low_travel(
                 [by_strip[s] for s in strips],
@@ -1323,6 +1378,7 @@ class _Rule:
                 rels,
                 beside,
                 lambda ia, ib: rigid.low(lane[ia], lane[ib]),
+                [travel for s in strips for travel in leaving[s]],
             )
             for strip in strips:
                 low[strip] = low_travel
@@ -1335,13 +1391,17 @@ class _Rule:
         rels: Mapping[tuple[Item, Item], float],
         beside: AbstractSet[tuple[Item, Item]],
         forced_low: Callable[[Item, Item], bool | None],
+        turned_low: Sequence[Direction] = (),
     ) -> Direction:
         """The travel lying low on every strip of one set of strips a
         straight run threads: one decision, since a lane keeps its side along
         a straight.  Only a relation between two lanes whose usable stretches
         overlap counts, and two lanes the seat holds apart (:meth:`Rigid.low`)
         force it: lanes that cannot stand side by side otherwise say nothing
-        of the side either travel takes."""
+        of the side either travel takes.  A connection that passes a strip,
+        takes one run across and passes the same strip back forces it too:
+        the leg that run starts from in screen order lies low, its travel
+        given in *turned_low*."""
         keys = {key for pair in pairs for key in pair}
         first = pairs[0][0].travel
         score = 0.0
@@ -1356,6 +1416,8 @@ class _Rule:
                 forced = forced_low(ia, ib)
                 if forced is not None:
                     score += _FORCED * (1 if forced == (ia[0].travel is first) else -1)
+        for travel in turned_low:
+            score += _FORCED * (1 if travel is first else -1)
         other = next(k.travel for k in pairs[0] if k.travel is not first)
         if score:
             return first if score > 0 else other
@@ -1563,7 +1625,7 @@ def decide_orders(
         rels,
         lambda left: cycles.append(
             CorridorCrossing(
-                min(left, key=rule.item_key)[0],
+                min(left, key=rule.cycle_key)[0],
                 tuple(sorted({it[1] for it in left})),
                 None,
             )
@@ -1764,11 +1826,11 @@ class SeatGroup:
     """Blocks linked through shared stretches of strips, listed so that every
     spacing runs from an earlier block to a later one (step 6).
 
-    ``spacings`` holds ``(low, high, gap, wide)``: block ``high`` lies at
-    least ``gap`` above block ``low``, and ``wide`` where the strip has it."""
+    ``spacings`` holds ``(low, high, gap)``: block ``high`` lies at least
+    ``gap`` above block ``low``."""
 
     blocks: tuple[SeatBlock, ...]
-    spacings: tuple[tuple[int, int, float, float], ...]
+    spacings: tuple[tuple[int, int, float], ...]
     seated: tuple[tuple[int, int], ...] = ()
     """Pairs of blocks whose order the stage took from their own seats."""
     joins: tuple[tuple[int, int, float, tuple[tuple[PinLane, PinLane], ...]], ...] = ()
@@ -1779,7 +1841,7 @@ class SeatGroup:
 
     def spacings_at(
         self, lanes: Mapping[PinLane, float], pitch: float
-    ) -> Iterator[tuple[int, int, float, float]]:
+    ) -> Iterator[tuple[int, int, float]]:
         """The spacings owed against the placed *lanes*: one *pitch* between
         the blocks of a join whose offsets are long enough."""
         joined = {
@@ -1790,12 +1852,8 @@ class SeatGroup:
                 for a, b in offsets
             )
         }
-        for low, high, gap, wide in self.spacings:
-            yield (
-                (low, high, pitch, pitch)
-                if (low, high) in joined
-                else (low, high, gap, wide)
-            )
+        for low, high, gap in self.spacings:
+            yield (low, high, pitch if (low, high) in joined else gap)
 
 
 @dataclass(frozen=True)
@@ -1859,17 +1917,23 @@ def pin_at(node: str, line: str, axis: str, lanes: Mapping[PinLane, float]) -> f
 def without_headers(
     strip: Strip, boxes: Mapping[str, Box], bare: AbstractSet[str]
 ) -> Mapping[str, Box]:
-    """*boxes* as *strip* reads them: where it is open above (the band over
-    the top of the boxes), each box topped at the room its header is owed
-    there, its header box's top, or at its own edge where it is in *bare*."""
-    if strip[0] != "y" or strip[1]:
+    """*boxes* as *strip* reads them: where it is open on one side (the band
+    past the boxes of its other side), each box whose header stands on the
+    side facing the band ends at the room that header is owed there, its
+    header box's outer edge, or at its own edge where it is in *bare*."""
+    axis, low, high = strip
+    if low and high:
         return boxes
     out = dict(boxes)
-    for sid in strip[2]:
-        header = boxes.get(header_box_id(sid))
-        if sid in boxes and header is not None:
-            x0, _, x1, y1 = boxes[sid]
-            out[sid] = (x0, header[3] if sid in bare else header[1], x1, y1)
+    for sid, side in (*((s, -1) for s in high), *((s, 1) for s in low)):
+        header = header_of(boxes, sid)
+        if sid not in boxes or header is None:
+            continue
+        if (header.axis, header.side) != (axis, side):
+            continue
+        edges = list(boxes[sid])
+        edges[BOX_EDGES[axis][side > 0]] = header.edge if sid in bare else header.outer
+        out[sid] = (edges[0], edges[1], edges[2], edges[3])
     return out
 
 
@@ -1879,40 +1943,49 @@ def headers_passed_clear(
     coordinates: Mapping[str, tuple[float, float]],
     lanes: Mapping[PinLane, float],
 ) -> frozenset[str]:
-    """The boxes a run over the top of the boxes (its corridor legs
-    *members*) passes over without coming within ``EDGE_TO_BUNDLE_CLEARANCE``
-    of their header's box: a run leaving or reaching a box's top port passes
-    over the box only on the side of the port it travels, and the header owes
-    it nothing there."""
+    """The boxes a run past the outer side of the boxes (its corridor legs
+    *members*) passes without coming within ``EDGE_TO_BUNDLE_CLEARANCE`` of
+    the box of a header standing on that side: a run leaving or reaching a
+    port on that side of a box passes the box only on the side of the port it
+    travels, and the header owes it nothing there."""
     out: set[str] = set()
     for e in members:
-        if e.key.axis != "y" or e.key.low:
+        axis = e.key.axis
+        if e.key.low and e.key.high:
             continue
-        for sid in e.key.high:
-            header = boxes.get(header_box_id(sid))
+        across = "x" if axis == "y" else "y"
+        lateral, along = (1, 0) if axis == "y" else (0, 1)
+        near, far = BOX_EDGES[across]
+        faced = (*((s, -1) for s in e.key.high), *((s, 1) for s in e.key.low))
+        for sid, side in faced:
+            header = header_of(boxes, sid)
             if sid not in boxes or header is None:
                 continue
-            if header[1] >= header[3]:
+            if (header.axis, header.side) != (axis, side):
+                continue
+            if header.empty:
                 out.add(sid)
                 continue
-            x0, _, x1, _ = boxes[sid]
-            lo, hi = x0, x1
+            lo, hi = boxes[sid][near], boxes[sid][far]
+            start, stop = lo, hi
             for end, leaving in ((e.run_start, True), (e.run_end, False)):
                 if end.node is None:
                     continue
                 at = coordinates.get(end.node)
-                if at is None or abs(at[1] - header[3]) > SAME_COORD_TOLERANCE:
+                if at is None:
                     continue
-                x = lanes.get((end.node, e.line, "x"), at[0])
-                if not x0 <= x <= x1:
+                if abs(at[lateral] - header.edge) > SAME_COORD_TOLERANCE:
+                    continue
+                port = lanes.get((end.node, e.line, across), at[along])
+                if not start <= port <= stop:
                     continue
                 if (e.travel > 0) == leaving:
-                    lo = max(lo, x)
+                    lo = max(lo, port)
                 else:
-                    hi = min(hi, x)
+                    hi = min(hi, port)
             if (
-                hi < header[0] - EDGE_TO_BUNDLE_CLEARANCE
-                or lo > header[2] + EDGE_TO_BUNDLE_CLEARANCE
+                hi < header[near] - EDGE_TO_BUNDLE_CLEARANCE
+                or lo > header[far] + EDGE_TO_BUNDLE_CLEARANCE
             ):
                 out.add(sid)
     return frozenset(out)
@@ -1980,24 +2053,35 @@ def margin_interval(
     clearance: float,
     cut: bool = True,
 ) -> Interval:
-    """The stretch *lane* keeps its edge margins in.  Between two rows it is
-    the band its gap's reservation allots it: *clearance* below the boxes above
-    and ``SECTION_HEADER_PROTRUSION`` more over the boxes below, whatever
-    height their titles wrap to.  Elsewhere it is *clearance* inside the free
-    stretch, the gap its axis keeps off a box (:func:`hug_clearance`).  With
-    *cut*, its rides end short of their boxes either way, and it keeps
-    *clearance* off each box edge its walls put it past."""
+    """The stretch *lane* keeps its edge margins in.  Between two bands whose
+    boxes' headers stand across its axis it is the band its gap's reservation
+    allots it: *clearance* off the boxes either side, and
+    ``SECTION_HEADER_PROTRUSION`` more off the own edge of each box whose
+    header faces the gap, whatever height their titles wrap to.  Elsewhere it
+    is *clearance* inside the free stretch, the gap its axis keeps off a box
+    (:func:`hug_clearance`).  With *cut*, its rides end short of their boxes
+    either way, and it keeps *clearance* off each box edge its walls put it
+    past."""
     lo, hi = lane_interval(lane, boxes, lanes, axis, False)
     lo, hi = lo + clearance, hi - clearance
-    above = [s for _, low, _ in lane.strips for s in low] if axis == "y" else []
-    below = [s for _, _, high in lane.strips for s in high] if axis == "y" else []
-    if above and below:
-        lo = max(boxes[s][3] for s in above) + clearance
-        hi = (
-            min(boxes[header_box_id(s)][3] for s in below)
-            - SECTION_HEADER_PROTRUSION
-            - clearance
-        )
+    near, far = BOX_EDGES[axis]
+
+    def bound(sid: str, side: int) -> float:
+        """Where the room of *sid* ends on its *side* facing the gap."""
+        header = header_of(boxes, sid)
+        if header is not None and (header.axis, header.side) == (axis, side):
+            return header.edge + side * SECTION_HEADER_PROTRUSION
+        return boxes[sid][far if side > 0 else near]
+
+    before = [s for _, low, _ in lane.strips for s in low]
+    after = [s for _, _, high in lane.strips for s in high]
+    headed = any(
+        (header := header_of(boxes, s)) is not None and header.axis == axis
+        for s in (*before, *after)
+    )
+    if before and after and headed:
+        lo = max(bound(s, 1) for s in before) + clearance
+        hi = min(bound(s, -1) for s in after) - clearance
     if not cut:
         return lo, hi
     beside = [
@@ -2012,31 +2096,29 @@ def margin_interval(
 class GroupLimits:
     """What one placement leaves each block of a group, as the coordinate of
     the block's first lane: its pin, its walls and port cuts, its edge
-    margins, and the spacings owed to the blocks below and above it, each as
-    ``(block, least, wide)``."""
+    margins, and the distance owed to the blocks below and above it, each as
+    ``(block, distance)`` between the two blocks' first lanes."""
 
-    below: Sequence[Sequence[tuple[int, float, float]]]
-    above: Sequence[Sequence[tuple[int, float, float]]]
+    below: Sequence[Sequence[tuple[int, float]]]
+    above: Sequence[Sequence[tuple[int, float]]]
     pins: Sequence[float | None]
     wall_lo: Sequence[float]
     wall_hi: Sequence[float]
     edge_lo: Sequence[float]
     edge_hi: Sequence[float]
 
-    def laid_low(self, least: Sequence[float], wide: bool) -> list[float]:
+    def laid_low(self, least: Sequence[float]) -> list[float]:
         """The lowest layout with every block at or above *least*."""
         out: list[float] = []
         for u, pin in enumerate(self.pins):
             out.append(
                 pin
                 if pin is not None
-                else max(
-                    [least[u], *(out[v] + step[wide] for v, *step in self.below[u])]
-                )
+                else max([least[u], *(out[v] + step for v, step in self.below[u])])
             )
         return out
 
-    def laid_high(self, most: Sequence[float], wide: bool) -> list[float]:
+    def laid_high(self, most: Sequence[float]) -> list[float]:
         """The highest layout with every block at or below *most*."""
         out = [0.0] * len(self.pins)
         for u in range(len(self.pins) - 1, -1, -1):
@@ -2044,18 +2126,16 @@ class GroupLimits:
             out[u] = (
                 pin
                 if pin is not None
-                else min(
-                    [most[u], *(out[v] - step[wide] for v, *step in self.above[u])]
-                )
+                else min([most[u], *(out[v] - step for v, step in self.above[u])])
             )
         return out
 
     def band(
-        self, lows: Sequence[float], highs: Sequence[float], wide: bool
+        self, lows: Sequence[float], highs: Sequence[float]
     ) -> tuple[list[float], list[float]] | None:
         """The lowest and highest layouts between *lows* and *highs*, or
         ``None`` where no layout stands between them."""
-        least, most = self.laid_low(lows, wide), self.laid_high(highs, wide)
+        least, most = self.laid_low(lows), self.laid_high(highs)
         if any(
             lo > hi + SAME_COORD_TOLERANCE for lo, hi in zip(least, most, strict=True)
         ):
@@ -2081,11 +2161,10 @@ class GroupLimits:
         margin taken whole."""
         lows = [max(a, b) for a, b in zip(self.edge_lo, self.wall_lo, strict=True)]
         highs = [min(a, b) for a, b in zip(upper.edge_hi, upper.wall_hi, strict=True)]
+        low, high = self.laid_low(lows), upper.laid_high(highs)
         return max(
-            lo - hi
-            for lo, hi in zip(
-                self.laid_low(lows, False), upper.laid_high(highs, False), strict=True
-            )
+            max(lo, least) - min(hi, most)
+            for lo, hi, least, most in zip(low, high, lows, highs, strict=True)
         )
 
 
@@ -2102,13 +2181,13 @@ def group_limits(
     clearance = hug_clearance(axis, clearance)
     m = len(group.blocks)
     widths = [block.width_steps * pitch for block in group.blocks]
-    below: list[list[tuple[int, float, float]]] = [[] for _ in range(m)]
-    above: list[list[tuple[int, float, float]]] = [[] for _ in range(m)]
-    for low, high, gap, wide in group.spacings_at(lanes, pitch):
+    below: list[list[tuple[int, float]]] = [[] for _ in range(m)]
+    above: list[list[tuple[int, float]]] = [[] for _ in range(m)]
+    for low, high, gap in group.spacings_at(lanes, pitch):
         if low >= high:
             raise SeatError("a spacing runs against the order of its group")
-        below[high].append((low, widths[low] + gap, widths[low] + wide))
-        above[low].append((high, widths[low] + gap, widths[low] + wide))
+        below[high].append((low, widths[low] + gap))
+        above[low].append((high, widths[low] + gap))
 
     pins: list[float | None] = [None] * m
     wall_lo = [-math.inf] * m
@@ -2121,6 +2200,10 @@ def group_limits(
             if lane.pin is not None:
                 if pins[u] is None:
                     pins[u] = pin_at(lane.pin, lane.line, axis, lanes) - off
+                held = replace(lane, pin=None)
+                a, b = margin_interval(held, boxes, lanes, axis, clearance, False)
+                edge_lo[u] = max(edge_lo[u], a - off)
+                edge_hi[u] = min(edge_hi[u], b - off)
                 continue
             a, b = margin_interval(lane, boxes, lanes, axis, clearance)
             edge_lo[u] = max(edge_lo[u], a - off)
@@ -2152,12 +2235,13 @@ def gap_need(
     near, far = (0, 2) if axis == "x" else (1, 3)
 
     def side(keep_after: bool, off: float) -> SeatInputs:
-        placed = {}
+        placed: dict[str, Box] = {}
         for key, box in boxes.items():
             edges = list(box)
             if after(key) != keep_after:
                 edges[near] = edges[far] = off
-            placed[key] = (edges[0], edges[1], edges[2], edges[3])
+            moved = (edges[0], edges[1], edges[2], edges[3])
+            placed[key] = box.at(moved) if isinstance(box, HeaderBox) else moved
         return SeatInputs(
             placed,
             {
@@ -2187,36 +2271,23 @@ def place_group(
 ) -> list[tuple[SeatLane, float]]:
     """Each lane of *group* with its coordinate (steps 6 and 7).
 
-    Every block has its own seat: its pin; else *clearance* off the closed
-    side of an open stretch or off the boxes its loops round; else the
-    centre of its stretch.  A block that lies against a side is seated from
-    that side only: its seat on the other side is where the blocks beyond it
-    leave it once each stands at or past its own seat.
+    Guarantees: every pin is kept, two blocks stand at least their spacing
+    apart, and every lane keeps its edge margins (:func:`margin_interval`)
+    inside its walls and port cuts.  The corridor stage widens each gap by
+    what its groups are short of (:func:`gap_need`) before anything is
+    placed, so such a layout exists; a group that has none raises.
 
-    The legal layouts keep every pin and spacing and stand inside a band:
-    the edge margins (:func:`margin_interval`) within the walls and port
-    cuts, a block whose own stretch is narrower than its two margins keeping
-    the same margin on both sides.  Pins, spacings and the band are owed on
-    every pass: the corridor stage widens each gap by what its groups are
-    short of (:func:`gap_need`) before anything is placed, and a group no
-    layout holds raises.
-
-    The band takes the spacings at their full width where a layout holds
-    them, else at their least.
-
-    Every limit is a bound on one block or a least distance between two, so
-    the lowest and the highest legal layouts exist, and a layout that keeps
-    the spacings stays legal when each block is held between its places in
-    those two.  The group is laid once as low as it goes with every block at
-    or above its seat and once as high as it goes with every block at or
-    below it; midway between the two lays every spacing still holds, and the
-    group stands there, held between the lowest and the highest legal
-    layout.  A block neither lay moves stands at its seat, and two blocks
-    whose seats are closer than their spacing each give half of what is
-    missing, less what the band takes back."""
+    How: an unpinned block has a seat, *clearance* off the side it lies
+    against (:func:`block_side`) or the centre of its stretch.  The group is
+    laid twice, as low as its spacings let it with every block at or above
+    its seat and as high with every block at or below it, and each block
+    takes the middle of its two places: a block neither lay moved stands at
+    its seat, and two blocks whose seats are closer than their spacing each
+    give half of what is missing.  Each block is then held between its
+    places in the lowest and the highest layout the guarantees allow."""
     axis = group_axis(group)
     limits = group_limits(group, boxes, lanes, pitch, clearance)
-    held = limits.band(*limits.inner(), True) or limits.band(*limits.inner(), False)
+    held = limits.band(*limits.inner())
     if held is None:
         raise SeatError(
             f"the group of {sorted({x.line for b in group.blocks for x in b.lanes})}"
@@ -2243,19 +2314,17 @@ def place_group(
             floor[u] = (lo + hi) / 2
             ceiling[u] = (lo + hi) / 2 - width
     for ul in range(m):
-        for uh, *_step in limits.above[ul]:
+        for uh, _step in limits.above[ul]:
             if sides[ul] == 1 and sides[uh] == -1:
                 floor[ul] = ceiling[ul]
                 ceiling[uh] = floor[uh]
     least, most = held
-    low_laid, high_laid = limits.laid_low(floor, True), limits.laid_high(ceiling, True)
+    low_laid, high_laid = limits.laid_low(floor), limits.laid_high(ceiling)
     up = limits.laid_low(
-        [hi if math.isinf(f) else f for f, hi in zip(floor, high_laid, strict=True)],
-        True,
+        [hi if math.isinf(f) else f for f, hi in zip(floor, high_laid, strict=True)]
     )
     down = limits.laid_high(
-        [lo if math.isinf(c) else c for c, lo in zip(ceiling, low_laid, strict=True)],
-        True,
+        [lo if math.isinf(c) else c for c, lo in zip(ceiling, low_laid, strict=True)]
     )
     starts = [
         max(lo, min((a + b) / 2, hi))
@@ -2367,7 +2436,7 @@ def seat_faults(
             for lane, at in placed
             if lane is block.lanes[0]
         }
-        for low, high, gap, _wide in group.spacings_at(lanes, seats.pitch):
+        for low, high, gap in group.spacings_at(lanes, seats.pitch):
             lower, upper = group.blocks[low], group.blocks[high]
             got = start[id(upper)] - start[id(lower)] - lower.width_steps * seats.pitch
             if got < gap - SAME_COORD_TOLERANCE:
@@ -2525,6 +2594,17 @@ class _Seating:
         members: dict[int, list[Entry]] = defaultdict(list)
         for it in items:
             members[lane[it]].extend(lanes[it])
+        by_line: dict[tuple[str, str], list[int]] = defaultdict(list)
+        for root, es in members.items():
+            by_line[(es[0].line, es[0].key.axis)].append(root)
+        turned = {
+            (a, b): side
+            for mates in by_line.values()
+            for a, b in combinations(mates, 2)
+            for x in members[a]
+            for y in members[b]
+            if (side := self.turned_off(x, y))
+        }
         return Rigid(
             lane,
             span,
@@ -2533,26 +2613,76 @@ class _Seating:
                 for r, es in members.items()
                 if (gap := self.gap_of(es)) is not None
             },
+            turned,
         )
+
+    def turned_off(self, a: Entry, b: Entry) -> int:
+        """The screen side of *a*'s run *b*'s run lies on by the turns
+        between them: they are two runs of one connection, or runs of two
+        arms that leave one port, or reach one, as one stroke
+        (:meth:`one_stroke`), and part on the way.  A run with a length lies
+        between the two, so they are never one seat.  0 where the record
+        states no such turn."""
+        for end, step in ((0, 1), (1, -1)):
+            if a.edge[end] != b.edge[end]:
+                continue
+            arms = [self.folded[e.edge][::step] for e in (a, b)]
+            at = [
+                e.run if step > 0 else len(arm) - 1 - e.run
+                for e, arm in zip((a, b), arms, strict=True)
+            ]
+            last = min(*at, *(len(arm) - 1 for arm in arms))
+            for k in range(last + 1):
+                i, j = (k if step > 0 else len(arm) - 1 - k for arm in arms)
+                if not self.one_stroke((a.edge, i), (b.edge, j)):
+                    last = k - 1
+                    break
+            last -= (at[0] - last) % 2
+            if last < 0:
+                continue
+            sides = [
+                {step * run.sign for run in arm[last + 1 : to : 2]} or {0}
+                for arm, to in zip(arms, at, strict=True)
+            ]
+            if len(sides[0]) == len(sides[1]) == 1 and sides[0] != sides[1]:
+                (from_a,), (from_b,) = sides
+                return 1 if from_b > from_a else -1
+        return 0
+
+    def one_stroke(self, a: tuple[EdgeKey, int], b: tuple[EdgeKey, int]) -> bool:
+        """Whether runs *a* and *b*, as many turns from a port two arms share,
+        are drawn as one: they travel alike, on one stated lateral or on
+        usable stretches that meet."""
+        x, y = (self.folded[edge][run] for edge, run in (a, b))
+        if (x.axis, x.sign) != (y.axis, y.sign):
+            return False
+        if x.lateral == y.lateral:
+            return True
+        legs = [self.run_entries.get(run) for run in (a, b)]
+        return all(legs) and _meets(*(self.interval(es[0]) for es in legs if es))
 
     def split(self, legs: Sequence[Entry]) -> list[list[Entry]]:
         """Step 2: the lanes one line's overlapping *legs* in one key hold
         (:func:`share_lane`), the lane usable nearest the travel-left
-        first."""
+        first.  Two legs with a turn between them hold two."""
         spans = [self.interval(e) for e in legs]
         walls = [set(self.folded[e.edge][e.run].walls) for e in legs]
         sets = _UnionFind(len(legs))
         for i, j in combinations(range(len(legs)), 2):
             if (
-                legs[i].edge == legs[j].edge
-                or self.rests((legs[i],)) == self.rests((legs[j],))
-            ) and share_lane(
-                legs[i],
-                legs[j],
-                spans[i],
-                spans[j],
-                self.inputs.hangs,
-                walls[i] == walls[j],
+                not self.turned_off(legs[i], legs[j])
+                and (
+                    legs[i].edge == legs[j].edge
+                    or self.rests((legs[i],)) == self.rests((legs[j],))
+                )
+                and share_lane(
+                    legs[i],
+                    legs[j],
+                    spans[i],
+                    spans[j],
+                    self.inputs.hangs,
+                    walls[i] == walls[j],
+                )
             ):
                 sets.union(i, j)
         lanes: dict[int, list[int]] = defaultdict(list)
@@ -2730,13 +2860,6 @@ class _Seating:
             out[key] = [
                 [self.by_leg[(c.edge, c.leg)] for c in item.entries] for item in items
             ]
-            for item, lane in zip(items, out[key], strict=True):
-                lo, hi = reduce(_cap, (self.interval(e) for e in lane))
-                if lo > hi + SAME_COORD_TOLERANCE:
-                    raise SeatError(
-                        f"the lane of {item.line} in {key} holds legs "
-                        "whose usable stretches do not meet"
-                    )
         return out
 
     def build(self, clearance: float) -> CorridorSeats:
@@ -2847,6 +2970,18 @@ class _Seating:
         def declared(r: int) -> tuple[int, int]:
             return min((self.declared[e.edge], e.leg) for e in members_of[r])
 
+        def kept(r: int) -> Interval:
+            """Lane *r*'s usable stretch less what its rides take."""
+            lead = members_of[r][0]
+            return cut_interval(
+                spans[r],
+                {c for e in members_of[r] for c in self.rides(e)},
+                lead.line,
+                lead.key.axis,
+                self.inputs.boxes,
+                self.inputs.lanes,
+            )
+
         def laid(held: list[int]) -> tuple[Interval, Interval, list[int]] | None:
             """The stretch, the seat and the lane indices of *held* as one
             block, ``None`` where it is not one."""
@@ -2865,14 +3000,7 @@ class _Seating:
                 ):
                     return None
                 idx.append(1 + max((idx[m] for m in beside), default=-1))
-                lo, hi = cut_interval(
-                    spans[r],
-                    {c for e in members_of[r] for c in self.rides(e)},
-                    members_of[r][0].line,
-                    first.key.axis,
-                    self.inputs.boxes,
-                    self.inputs.lanes,
-                )
+                lo, hi = kept(r)
                 running = _cap(running, spans[r])
                 seat = _cap(seat, (lo - idx[n] * step, hi - idx[n] * step))
             if len(held) > 1 and (
@@ -2885,6 +3013,27 @@ class _Seating:
             ):
                 return None
             return running, seat, idx
+
+        def parted(held: list[int], stretch: Interval) -> bool:
+            """Whether *held*, a block on *stretch*, would break the channel's
+            order: the order puts between two of its lanes, beside both, a
+            lane whose usable stretch lies clear of *stretch*, so the block
+            lies whole on one side of that lane, and the lane of the two the
+            order puts on the other side can lie there."""
+            right = travel_right(members_of[held[0]][0].key)
+            for m, n in combinations(range(len(held)), 2):
+                for r in ordered[place[held[m]] + 1 : place[held[n]]]:
+                    if r in held or _meets(spans[r], stretch):
+                        continue
+                    above = stretch[0] > spans[r][1]
+                    far = kept(held[m] if above == (right > 0) else held[n])
+                    if (
+                        (far[0] < spans[r][0] if above else far[1] > spans[r][1])
+                        and self.share_stretch(members_of[held[m]], members_of[r], True)
+                        and self.share_stretch(members_of[r], members_of[held[n]], True)
+                    ):
+                        return True
+            return False
 
         pairs = sorted(
             (
@@ -2902,7 +3051,8 @@ class _Seating:
             if block_of[a] is block_of[b]:
                 continue
             joined = sorted((*block_of[a], *block_of[b]), key=place.__getitem__)
-            if laid(joined) is not None:
+            found = laid(joined)
+            if found is not None and not parted(joined, found[0]):
                 for r in joined:
                     block_of[r] = joined
         open_blocks: list[tuple[Interval, list[int], Interval, list[int]]] = []
@@ -3174,12 +3324,15 @@ class _Seating:
                     todo.append(nxt)
             return False
 
+        outside = self.outside_pins(blocks, members, spans, pinned)
         for i, j in combinations(range(n), 2):
             (ki, _bi, _), (kj, _bj, _) = blocks[i], blocks[j]
             if ki.travel == kj.travel and ki.axis == kj.axis:
                 if not self.share_stretch(members[i], members[j], True):
                     continue
-                if _meets(spans[i], spans[j]):
+                if (i, j) in outside:
+                    low = outside[(i, j)]
+                elif _meets(spans[i], spans[j]):
                     pi = self.block_place[id(blocks[i][1])]
                     pj = self.block_place[id(blocks[j][1])]
                     first, second = (i, j) if pi <= pj else (j, i)
@@ -3224,14 +3377,14 @@ class _Seating:
                 continue
             if blocks[i][0].axis != blocks[j][0].axis or not _meets(spans[i], spans[j]):
                 continue
-            side = self.turn_at_meeting(members[i], members[j])
-            if side:
+            if side := self.turn_at_meeting(members[i], members[j]):
                 low = i if side < 0 else j
-            else:
-                side = self.turn_at_meeting(members[j], members[i])
-                if not side:
-                    continue
+            elif side := self.turn_at_meeting(members[j], members[i]):
                 low = j if side < 0 else i
+            elif self.turn_past_each_other(members[i], members[j]):
+                low = min(i, j, key=lambda k: self.first_declared(members[k]))
+            else:
+                continue
             own_i, own_j = (self.own_seat(blocks[k][1], members[k]) for k in (i, j))
             if own_i is None or own_j is None:
                 continue
@@ -3261,8 +3414,9 @@ class _Seating:
                     (
                         place[a],
                         place[b],
-                        0.0 if (min(a, b), max(a, b)) in forks else gap,
-                        max(gap, self.corner_gap(members[a], members[b])),
+                        self.spacing(
+                            members[a], members[b], gap, (min(a, b), max(a, b)) in forks
+                        ),
                     )
                     for a in comp
                     for b in before[a]
@@ -3302,6 +3456,58 @@ class _Seating:
                     )
                 ),
             )
+
+    def outside_pins(
+        self,
+        blocks: Sequence[tuple[CorridorKey, SeatBlock, list[Interval]]],
+        members: Sequence[Sequence[Entry]],
+        spans: Sequence[Interval],
+        pinned: Sequence[bool],
+    ) -> dict[tuple[int, int], int]:
+        """The lower block of each pair the pins order: a free block its
+        channel orders between two pinned blocks that stand closer than the
+        room it needs lies outside both, on the side of its own seat
+        (:meth:`own_seat`).  Nothing can stand between two pins that leave it
+        no room, and no widening parts lanes pinned at placed nodes."""
+        place = [self.block_place[id(b)] for _k, b, _s in blocks]
+        widths = [b.width_steps * self.pitch for _k, b, _s in blocks]
+
+        def gap(low: int, high: int) -> float:
+            return self.gap(
+                blocks[low][1], members[low], blocks[high][1], members[high]
+            )
+
+        out: dict[tuple[int, int], int] = {}
+        for u, (key, block, _s) in enumerate(blocks):
+            if pinned[u]:
+                continue
+            mates = [
+                p
+                for p, (other, _b, _t) in enumerate(blocks)
+                if pinned[p]
+                and (other.axis, other.travel) == (key.axis, key.travel)
+                and _meets(spans[u], spans[p])
+                and self.share_stretch(members[u], members[p], True)
+            ]
+            before = [p for p in mates if place[p] < place[u]]
+            after = [p for p in mates if place[p] > place[u]]
+            if not before or not after:
+                continue
+            ends = (
+                max(before, key=place.__getitem__),
+                min(after, key=place.__getitem__),
+            )
+            low, high = sorted(ends, key=lambda p: spans[p][0])
+            room = widths[low] + gap(low, u) + widths[u] + gap(u, high)
+            if spans[high][0] - spans[low][0] >= room - SAME_COORD_TOLERANCE:
+                continue
+            seat = self.own_seat(block, members[u])
+            if seat is None:
+                continue
+            above = seat >= (spans[low][0] + spans[high][0]) / 2
+            for p in ends:
+                out[(min(u, p), max(u, p))] = p if above else u
+        return out
 
     def join(
         self,
@@ -3401,6 +3607,46 @@ class _Seating:
                     return x.run_end.side
         return 0
 
+    def turn_past_each_other(self, a: Sequence[Entry], b: Sequence[Entry]) -> bool:
+        """Whether a line of *a* and another line of *b*, travelling opposite
+        ways, turn off runs that lie beside one another at one place, or onto
+        such runs, each from the run on the far side of the other's: their
+        spans only touch there, yet by the width between those two runs each
+        passes through the other's corner."""
+
+        def past(x: Entry, y: Entry, way: int) -> bool:
+            return any(
+                p.key == q.key
+                and (
+                    self.screen_rank[(p.edge, p.leg)]
+                    - self.screen_rank[(q.edge, q.leg)]
+                )
+                * x.travel
+                * way
+                > 0
+                for p in self.run_entries.get((x.edge, x.run + way), ())
+                for q in self.run_entries.get((y.edge, y.run + way), ())
+            )
+
+        return any(
+            x.line != y.line
+            and x.travel != y.travel
+            and compare(p.pos, q.pos) == 0
+            and compare(p.pos, run_p.pos) == 0
+            and compare(q.pos, run_q.pos) == 0
+            and past(x, y, way)
+            for x in a
+            for y in b
+            for way, p, run_p, q, run_q in (
+                (-1, x.start, x.run_start, y.start, y.run_start),
+                (1, x.end, x.run_end, y.end, y.run_end),
+            )
+        )
+
+    def first_declared(self, members: Iterable[Entry]) -> int:
+        """The rank of the earliest declared connection of *members*."""
+        return min(self.declared[e.edge] for e in members)
+
     def _shared_strip(self, a: Sequence[Entry], b: Sequence[Entry]) -> Strip | None:
         """The strip where two opposite-travel blocks' legs run beside one
         another, if any."""
@@ -3446,6 +3692,28 @@ class _Seating:
                     inner = (width - offset[(a.edge, a.leg)]) + offset[(b.edge, b.leg)]
                     need = max(need, 2 * self.radius - inner)
         return need
+
+    def spacing(
+        self, a: Sequence[Entry], b: Sequence[Entry], gap: float, fork: bool
+    ) -> float:
+        """What two neighbouring blocks owe each other, by what the pair is.
+
+        Between two sections packed into one grid cell the gap has the width
+        the cell packs them at, which no widening parts: two blocks that run
+        beside one another there owe *gap*, or nothing where they are a
+        *fork* (they leave or reach one node from both sides and share no
+        stretch).  Every other pair owes its turns room as well
+        (:meth:`corner_gap`), and the corridor stage widens the gap that is
+        short of it."""
+        mates = self.inputs.mates
+        if any(
+            x.strip == y.strip
+            and any(mates.get(s, frozenset()) & set(x.key.high) for s in x.key.low)
+            for x in a
+            for y in b
+        ):
+            return 0.0 if fork else gap
+        return max(gap, self.corner_gap(a, b))
 
     def corner_gap(self, a: Sequence[Entry], b: Sequence[Entry]) -> float:
         """What two neighbouring blocks keep where the strip has it: B, and a
@@ -3604,12 +3872,15 @@ class SeatInputs:
 
 @dataclass(frozen=True)
 class CorridorRecord:
-    """The corridor stage's record: each connection's legs, every corridor's
-    order and how every leg seats (its lane, block and the group's mode);
-    the coordinates are placed per routing pass against its live boxes."""
+    """The corridor stage's record: each connection's legs and how every leg
+    seats (its lane, block and the group's mode); the coordinates are placed
+    per routing pass against its live boxes.  The seats are the one statement
+    of the order the map is drawn in: the rule's order they are built from
+    is not kept beside them."""
 
     membership: CorridorMembership
-    orders: CorridorOrders
+    crossings: tuple[CorridorCrossing, ...]
+    """Where the stage's rule crosses two lines, each at its corner."""
     seats: CorridorSeats
     runs: Mapping[EdgeKey, tuple[RunLegs, ...]]
     """Each connection's runs in travel order, its in-gap jogs folded where
@@ -3684,7 +3955,7 @@ def corridor_record(
     )
     return CorridorRecord(
         corridor_membership(ctx, paths),
-        orders,
+        orders.crossings,
         seats,
         folded,
         seat_inputs(ctx, inputs.pins),

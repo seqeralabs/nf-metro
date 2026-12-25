@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import itertools
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -46,7 +45,6 @@ from nf_metro.layout.routing.common import (
     leg_key,
     off_grid_gap_bundle_midpoint,
     packed_cell_neighbor_edges,
-    planner_owns_segment,
     planner_owns_segment_or_boundary,
     right_normal_axis_sign,
     row_local_gap_bundle_midpoint,
@@ -1108,9 +1106,7 @@ def _cohort_shifts(cohort: _Cohort) -> tuple[tuple[float, float], list[float]]:
 def _declared_htrunks(routes: list[RoutedPath]) -> list[_HTrunk]:
     """Every horizontal bypass trunk whose handler declared a :class:`TrunkSlot`.
 
-    The trunks the materialization pass owns: exempt and non-exempt alike,
-    filtered to those carrying a declared slot so an undeclared leg (which would
-    have no gap to fan into) is left to :func:`_dogleg_off_exempt_trunks`.
+    Exempt and non-exempt alike, filtered to those carrying a declared slot.
 
     Read on :func:`planner_owns_segment_or_boundary` rather than the
     segment-boundary half alone, which is the rule the guards that close on the
@@ -1232,9 +1228,8 @@ def _reconcile_moved_gap_slot(ch: _VChannel, new_x: float, graph: MetroGraph) ->
 
     A coincidence fusion snaps a vertical leg onto a shared reference X that can
     lie in a different inter-column gap than the one the handler declared.  The
-    declaration is spent for placement (:func:`_materialize_gap_slots` runs
-    earlier), but the render backstop :func:`check_gap_channels_materialized`
-    reads it: a leg whose declared gap column disagrees with the gap it occupies
+    render backstop :func:`check_gap_channels_materialized` reads the
+    declaration: a leg whose declared gap column disagrees with the gap it occupies
     reads as an undeclared channel and aborts the render.  Point the leg's slot
     at the gap the fused X falls in so the declaration matches the geometry.  A
     fused X outside every gap needs no action -- the backstop only checks in-gap
@@ -1596,9 +1591,9 @@ def _initial_fanout_descent(rp: RoutedPath) -> _VChannel | None:
 def _land_feeder_on_run(rp: RoutedPath, run: HTrunkSeg, ctx: _RoutingCtx) -> None:
     """Terminate one merge feeder on *run*, the trunk leg it converges onto.
 
-    The feeder arrives as a descent into a short tail (:func:`_route_merge_branch`)
-    whose level and length were fixed before the channel passes settled where the
-    trunk actually runs, so both need re-deriving from the settled leg:
+    The feeder arrives as a descent into a short tail whose level and length
+    were fixed before the trunk's run was settled, so both need re-deriving from
+    the settled leg:
 
     * The tail moves onto the run's own Y, so the two lines meet on one
       centreline instead of running an offset step apart.
@@ -1812,7 +1807,7 @@ def _band_order_deficits(
     past a distinctly-placed one reaches ``best``.
 
     With *ctx*, a band whose plan honours entry-port lane orders
-    (:func:`_ranked_band_order`) is scored over the orders those admit, and Ys
+    (:func:`_cheapest_band_order`) is scored over the orders those admit, and Ys
     expressing none of them are a deficit at any crossing count.  *strict*
     also counts a port-ordered slot pair realized at one Y: the coincidence
     leaves their order unstated, so only a restack expresses it.  *strict*
@@ -1864,11 +1859,11 @@ def _held_port_constraints(
     band: list[_HTrunk], slots: list[list[_HTrunk]], ctx: _RoutingCtx | None
 ) -> list[tuple[int, int]]:
     """The entry-port slot constraints *band*'s plan honours, else ``[]``."""
-    constraints = _band_port_constraints(slots, ctx, [])
+    constraints = _band_port_constraints(slots, ctx)
     if not constraints:
         return []
     span_of: _SpanOf = {id(sg): _slot_span(sg) for sg in slots}
-    return _ranked_band_order(band, slots, span_of, constraints, [])[1]
+    return _cheapest_band_order(band, slots, span_of, constraints)[1]
 
 
 def _honours_port_order(
@@ -1884,23 +1879,18 @@ def _honours_port_order(
 def _band_port_constraints(
     slots: list[list[_HTrunk]],
     ctx: _RoutingCtx | None,
-    recorded: list[tuple[int, int]],
 ) -> list[tuple[int, int]]:
     """Slot pairs ``(a, b)`` an entry port's lane order puts *a* above *b*
-    (:func:`_port_lane_order_pairs` along the band's travel), with every
-    pair the plan nests at a corner (:func:`_recorded_band_pairs`) in place
-    of any other constraint on the same two slots."""
+    (:func:`_port_lane_order_pairs` along the band's travel)."""
     if ctx is None or not ctx.station_offsets:
         return []
     travel = Direction.R if slots[0][0].sign_x > 0 else Direction.L
-    pairs = _port_lane_order_pairs(
+    return _port_lane_order_pairs(
         [sg[0].route.line_id for sg in slots],
         [_slot_entry_reach(ctx.graph, sg) for sg in slots],
         travel,
         ctx,
     )
-    held = {frozenset(pair) for pair in recorded}
-    return [pair for pair in pairs if frozenset(pair) not in held] + recorded
 
 
 def _entry_order_pair(
@@ -2051,39 +2041,6 @@ def _port_order_refused(
     return reverses_shared or (_interleaved(ported_pos) and not _interleaved(free_pos))
 
 
-def _ranked_band_order(
-    band: list[_HTrunk],
-    slots: list[list[_HTrunk]],
-    span_of: _SpanOf,
-    constraints: list[tuple[int, int]],
-    recorded: Sequence[tuple[int, int]] = (),
-) -> tuple[list[list[_HTrunk]], list[tuple[int, int]]]:
-    """The band's best top-to-bottom slot order and the constraints it honours.
-
-    The *recorded* constraints (:func:`_recorded_band_pairs`) bind: where the
-    best order (:func:`_cheapest_band_order`) breaks one, the best order
-    honouring the recorded ones alone stands, else the first order of the
-    best one's permutations that honours them.
-    """
-    order, honoured = _cheapest_band_order(band, slots, span_of, constraints)
-    if not recorded or _honours_port_order(order, slots, list(recorded)):
-        return order, honoured
-    held_order, held = _cheapest_band_order(band, slots, span_of, list(recorded))
-    if _honours_port_order(held_order, slots, list(recorded)):
-        return held_order, held
-    honouring = next(
-        (
-            list(perm)
-            for perm in itertools.permutations(order)
-            if _honours_port_order(list(perm), slots, list(recorded))
-        ),
-        None,
-    )
-    if honouring is None:
-        return order, honoured
-    return honouring, list(recorded)
-
-
 def _cheapest_band_order(
     band: list[_HTrunk],
     slots: list[list[_HTrunk]],
@@ -2093,8 +2050,8 @@ def _cheapest_band_order(
     """The band's cheapest top-to-bottom slot order and the constraints it
     honours.
 
-    Orders rank by crossings, then packed looseness, then heuristic position
-    (see :func:`_plan_trunk_band`).  The best order honouring *constraints*
+    Orders rank by crossings, then packed looseness, then heuristic position.
+    The best order honouring *constraints*
     replaces the free best unless it reverses two slots that leave one source
     station, wedges an unrelated slot between such a pair where the free order
     does not, or packs onto more tracks: each of those costs the band more
@@ -2170,12 +2127,9 @@ def _suboptimal_trunk_bands(
     """Same-direction inter-row trunk bands whose realized Y order leaves
     avoidable crossings: ``(band y, current crossings, best achievable)``.
 
-    Reconstructs the bands :func:`_materialize_trunk_slots` reorders and scores
-    each through :func:`_band_order_deficits`, the rule that pass reorders on,
-    so both read one definition of a suboptimal order.  The population here is
-    the narrower of the two -- destination-owned tails are dropped -- so every
-    band this reports is one that pass could have reordered, and an empty
-    result means every band it scores is crossing-optimal.
+    Groups declared trunks into bands and scores each through
+    :func:`_band_order_deficits`.  Destination-owned tails are dropped, and an
+    empty result means every band it scores is crossing-optimal.
     """
     destination_owned = {
         id(trunk.route)
@@ -2226,182 +2180,6 @@ def _coincident_trunk_slots(grp: list[_HTrunk]) -> list[list[_HTrunk]]:
     return slots
 
 
-def _corridor_leadout_right(chans: list[_VChannel], default: bool) -> bool:
-    """Whether a rigid bundle's deep-end horizontal legs extend rightward.
-
-    Each channel meets the inter-section trunk at its deep (``y_hi``) endpoint;
-    the leg there runs toward the trunk's continuation, so its travel direction
-    is what the deep-end crossing model must mirror.  A rightward bypass's DOWN
-    descent leads its trunk RIGHT and its UP ascent receives it from the LEFT; a
-    leftward bypass mirrors both, which a plain ``down`` discriminant cannot see.
-
-    Only a rigid bundle -- every channel one line of a single ``(source,
-    target)`` edge -- has such a trunk; a junction fan-out or merge corridor
-    diverges to different ends at its deep endpoints, where those legs are the
-    peel-offs the ``down``-keyed crossing model already orders, so they keep the
-    *default*.  Within a rigid bundle, returns the majority rightward verdict
-    over channels that have a flanking horizontal, falling back to *default*
-    when none do (a bare vertical drop carries no direction).
-    """
-    if len({(c.route.edge.source, c.route.edge.target) for c in chans}) != 1:
-        return default
-    votes: list[bool] = []
-    for ch in chans:
-        pts = ch.route.points
-        deep, far = (ch.idx + 1, ch.idx + 2) if ch.down else (ch.idx, ch.idx - 1)
-        if not 0 <= far < len(pts):
-            continue
-        dx = pts[far][0] - pts[deep][0]
-        if abs(dx) > COORD_TOLERANCE:
-            votes.append(dx > 0)
-    if not votes:
-        return default
-    return votes.count(True) >= votes.count(False)
-
-
-def _distinct_line_order(chans: list[_VChannel]) -> list[str]:
-    """Left-to-right order of the distinct lines in one gap-bundle corridor.
-
-    Channels sharing a ``line_id`` collapse to a single slot, so the order
-    is over distinct lines.  The ordering minimises crossings between each
-    line's vertical leg and the others' horizontal lead-outs.
-
-    A line's vertical leg spans the gap from the shared trunk level (near
-    the junction) down to its deepest turn-off; each channel segment turns
-    off horizontally at its deep endpoint (``y_hi``).  For a DOWN bundle
-    that lead-out extends RIGHTWARD toward the target; for an UP bundle the
-    lead-in extends LEFTWARD from the source.  When line A sits LEFT of B:
-
-    * DOWN: B's (right-placed, deeper) vertical crosses each A lead-out that
-      turns off shallower than B's deepest point.
-    * UP: A's (left-placed, deeper) vertical crosses each B lead-in (which
-      extends left under A) that attaches shallower than A's deepest point.
-
-    The pairwise comparator picks, for each pair, the side incurring fewer
-    crossings; ties keep the incoming x order.  This places a deep bypass
-    before a shallow neighbour (variant_calling: qc before main) yet still
-    puts a shallow long-reach line before a deeper multi-target fan when
-    that strictly reduces crossings (genomeassembly: hic before assemblies),
-    and mirrors the rule for UP bundles (subworkflows: the deeper
-    preprocess_reporting sits to the RIGHT).
-    """
-    cost = _line_pair_costs(chans)
-    rep_x: dict[str, float] = {}
-    for ch in chans:
-        lid = ch.route.line_id
-        rep_x[lid] = min(rep_x.get(lid, ch.x), ch.x)
-
-    def cmp(a: str, b: str) -> int:
-        # Avoid fan-side weaves first, then deep-end divergence crossings: a
-        # crossover at the divergence reads as one clean fork, while a weave
-        # at the fan reads as a tangle.
-        (aa, ca), (ab, cb) = cost(a, b), cost(b, a)
-        if aa != ab:
-            return -1 if aa < ab else 1
-        if ca != cb:
-            return -1 if ca < cb else 1
-        if rep_x[a] != rep_x[b]:
-            return -1 if rep_x[a] < rep_x[b] else 1
-        return -1 if a < b else (1 if a > b else 0)
-
-    order = sorted(rep_x, key=functools.cmp_to_key(cmp))
-    return _fork_line_order(order, chans)
-
-
-def _fork_line_order(order: list[str], chans: list[_VChannel]) -> list[str]:
-    """*order* with the lines whose every channel here leaves one station,
-    turning from its departure lane straight into the gap, in the station's
-    lane order carried round that turn (the outside lane takes the outside
-    column).  Read from the channels' own route points, so no frame sign
-    enters."""
-    forks: dict[str, dict[str, float]] = defaultdict(dict)
-    owner: dict[str, str | None] = {}
-    for ch in chans:
-        pts, lid, src = ch.route.points, ch.route.line_id, ch.route.edge.source
-        first = ch.idx == 1 and abs(pts[0][1] - pts[1][1]) <= COORD_TOLERANCE
-        owner[lid] = src if first and owner.get(lid, src) == src else None
-        if first:
-            turn = (pts[1][0] - pts[0][0]) * (pts[2][1] - pts[1][1])
-            forks[src].setdefault(lid, -pts[0][1] if turn > 0 else pts[0][1])
-    for src, lanes in forks.items():
-        mine = {lid: lane for lid, lane in lanes.items() if owner[lid] == src}
-        slots = sorted(order.index(lid) for lid in mine)
-        for slot, lid in zip(slots, sorted(mine, key=lambda k: mine[k])):
-            order[slot] = lid
-    return order
-
-
-def _line_pair_costs(chans: list[_VChannel]) -> Callable[[str, str], tuple[int, int]]:
-    """``(approach, peel)`` crossings when line *a* sits left of line *b* in one
-    gap-bundle corridor: the fan-side weave and deep-end divergence terms
-    :func:`_distinct_line_order` ranks a pair by."""
-    down = chans[0].down if chans else True
-    # The deep-end crossing model nests by the trunk's travel direction, not the
-    # vertical's: a leftward bypass leads its DOWN trunk LEFT, so the rightward
-    # default (``down``) would mirror the order and twist the bundle at the
-    # corner.  Read the leg direction from geometry; fall back to ``down`` for a
-    # bare drop with no flanking horizontal.
-    lead_right = _corridor_leadout_right(chans, down)
-
-    # Per line: the deep turn-off depths of each segment (always y_hi), the
-    # deepest reach, and the source-side approach Y of each segment (y_lo for a
-    # DOWN bundle, y_hi for UP) plus the line's vertical-span extremes for the
-    # approach-side test.
-    turns: dict[str, list[float]] = defaultdict(list)
-    deepest: dict[str, float] = {}
-    approach: dict[str, list[float]] = defaultdict(list)
-    span_lo: dict[str, float] = {}
-    span_hi: dict[str, float] = {}
-    for ch in chans:
-        lid = ch.route.line_id
-        turns[lid].append(ch.y_hi)
-        deepest[lid] = max(deepest.get(lid, ch.y_hi), ch.y_hi)
-        approach[lid].append(ch.y_lo if down else ch.y_hi)
-        span_lo[lid] = min(span_lo.get(lid, ch.y_lo), ch.y_lo)
-        span_hi[lid] = max(span_hi.get(lid, ch.y_hi), ch.y_hi)
-
-    def peel_crossings_if_left(a: str, b: str) -> int:
-        # Deep-end (divergence) crossings when a is placed LEFT of b.
-        if lead_right:
-            # b's deeper vertical crosses a's shallower right-going lead-outs.
-            return sum(1 for t in turns[a] if t < deepest[b] - COORD_TOLERANCE)
-        # Leftward: a's deeper vertical crosses b's shallower lead-outs.
-        return sum(1 for t in turns[b] if t < deepest[a] - COORD_TOLERANCE)
-
-    # The approach-weave term models a fan whose lead-ins enter from the LEFT
-    # and descend rightward (a bypass overtaking its down-turns on the right).
-    # A leftward-descending fan (source to the right of its channels) is the
-    # mirror image, where the deep-end ordering already nests the lines; the
-    # rightward-only term would mis-order it, so restrict it to fans whose
-    # source sits left of every descent channel.
-    fan_rightward = all(
-        ch.route.points and ch.route.points[0][0] <= ch.x + COORD_TOLERANCE
-        for ch in chans
-    )
-
-    def approach_crossings_if_left(a: str, b: str) -> int:
-        # Source-end (fan) crossings when a is placed LEFT of b: the RIGHT
-        # line's lead-in, extending from the shared junction past the LEFT
-        # line's vertical, pierces that vertical's span.  This is the weave a
-        # bypass makes when it descends on the far side of the fan but
-        # approaches from the bundle's near side; ordering it out avoids the
-        # tangle the deep-end-only test cannot see.
-        if not fan_rightward:
-            return 0
-        right = b  # a is LEFT, so b sits to the RIGHT
-        lo, hi = span_lo[a], span_hi[a]
-        return sum(
-            1
-            for y in approach[right]
-            if lo + COORD_TOLERANCE < y < hi - COORD_TOLERANCE
-        )
-
-    def costs(a: str, b: str) -> tuple[int, int]:
-        return approach_crossings_if_left(a, b), peel_crossings_if_left(a, b)
-
-    return costs
-
-
 def _restack_channel(
     ch: _VChannel,
     new_x: float,
@@ -2441,8 +2219,7 @@ def _restack_channel(
     # A first-segment lead-in hugging its junction is usually shorter than the
     # outer members' r_first, and resolve_curve_radii would clamp the radius to
     # the lead length, losing the bundle's shared centre.  The extra length
-    # overlaps the upstream same-line tail (re-joined by
-    # _join_fanout_upstream_tails), so it is free.
+    # overlaps the upstream same-line tail, so it is free.
     if k == 1:
         lx, ly = pts[0]
         if abs(ly - pts[1][1]) < COORD_TOLERANCE:
@@ -2487,11 +2264,6 @@ def _gap_channel_base(
 ) -> float:
     """Centred midline x for a bundle of *n* lines in gap ``(lo, lo+1)``.
 
-    This is only the initial placement during routing; the post-routing
-    :func:`_materialize_gap_slots` pass re-stacks every inter-section
-    channel into its final centred / B-separated position, so the value
-    here just needs to land the channel in the right gap.
-
     When *anchor_section_id* and *anchor_side* are given, a packed cell-mate
     of that section on *anchor_side* (see :func:`packed_cell_neighbor_edges`)
     takes priority over the column-level gap: the column edge can sit on the
@@ -2500,10 +2272,7 @@ def _gap_channel_base(
 
     A gap beyond the outermost column is bounded on one side only, and
     :func:`off_grid_gap_bundle_midpoint` seats the bundle against that one
-    edge.  :func:`_materialize_gap_slots` names each channel's gap by the
-    stricter ``require_both_columns`` reading, which reports such a gap as
-    degenerate and passes over it, so what this returns for one is the
-    channel's final position rather than an initial placement.
+    edge.
 
     A lower column ``lo`` on the grid but absent from *row* leaves the gap no
     lower edge in that row: :func:`row_local_gap_bundle_midpoint` seats the
@@ -2608,74 +2377,6 @@ def _h_segment_crosses_other_section(
     return False
 
 
-class _CorridorRun(NamedTuple):
-    """One straight leg of a route, and the band its corridor leaves it.
-
-    ``lo``/``hi`` are ``None`` for a leg that may not be reseated -- one whose
-    coordinate a plan owns, whose flanks would break, or whose boundary offers no
-    coordinate satisfying both clearances -- and for a leg in no gap at all.  It
-    takes part all the same: it occupies a stretch of its corridor, and so bounds
-    where the legs beside it may sit.
-
-    ``forward`` is whether the leg travels toward increasing coordinates, which
-    with its line identity is what says how much room it and a neighbour need.
-    """
-
-    route: RoutedPath
-    idx: int
-    axis: int
-    coordinate: float
-    run_lo: float
-    run_hi: float
-    lo: float | None
-    hi: float | None
-    forward: bool
-
-    @property
-    def movable(self) -> bool:
-        return self.lo is not None and self.hi is not None
-
-
-def _iter_axis_aligned_legs(
-    rp: RoutedPath,
-) -> Iterator[tuple[int, int, float, float, float, bool]]:
-    """``(idx, axis, coordinate, run_start, run_end, turning)`` for each straight leg.
-
-    Every axis-aligned leg is yielded: a leg that may not move occupies its
-    corridor all the same, and so bounds where the legs around it may sit.
-    *axis* is the leg's own coordinate index (``1`` for a horizontal leg's Y,
-    ``0`` for a vertical leg's X).
-
-    *turning* says the leg is interior and both its flanking legs run
-    perpendicular to it, which together are the condition for moving its
-    coordinate: the flanks then stretch along their own length and stay
-    straight.  A leg flanked by a diagonal would break that diagonal's angle,
-    and an end leg is attached to a port or station marker, so neither may
-    move.
-    """
-    pts = rp.points
-    for k in range(len(pts) - 1):
-        x0, y0 = pts[k]
-        x1, y1 = pts[k + 1]
-        along_x = abs(x1 - x0) > COORD_TOLERANCE
-        along_y = abs(y1 - y0) > COORD_TOLERANCE
-        if along_x is along_y:
-            continue
-        interior = 1 <= k <= len(pts) - 3
-        if along_x:
-            turning = interior and (
-                abs(pts[k - 1][0] - x0) <= COORD_TOLERANCE
-                and abs(pts[k + 2][0] - x1) <= COORD_TOLERANCE
-            )
-            yield k, 1, y0, x0, x1, turning
-        else:
-            turning = interior and (
-                abs(pts[k - 1][1] - y0) <= COORD_TOLERANCE
-                and abs(pts[k + 2][1] - y1) <= COORD_TOLERANCE
-            )
-            yield k, 0, x0, y0, y1, turning
-
-
 def _route_endpoint_section_ids(graph: MetroGraph, rp: RoutedPath) -> tuple[str, ...]:
     """The sections this route runs between, which span its corridor claims."""
     return section_ids_of_stations(
@@ -2686,81 +2387,6 @@ def _route_endpoint_section_ids(graph: MetroGraph, rp: RoutedPath) -> tuple[str,
             if (station := graph.stations.get(station_id)) is not None
         ),
     )
-
-
-def _corridor_run_band(
-    ctx: _RoutingCtx,
-    route: RoutedPath,
-    idx: int,
-    axis: int,
-    section_ids: tuple[str, ...],
-    coordinate: float,
-) -> tuple[float, float] | None:
-    """The band this leg must be held inside, or ``None`` where it may not move.
-
-    A claimed leg is held inside its own claim's realised band, the identity
-    the closing guard scores it against, so containment consumes the
-    reservation rather than confirming wherever the leg sits.  An unclaimed
-    leg, on the first routing pass (which publishes the ledger and so has none
-    to read) or the re-route, is held inside its gap's clearance band
-    (:func:`_segment_corridor_band`).
-    """
-    # A plan-owned leg's own coordinate is fixed, and so is the length of the
-    # leg feeding into it (the planned turn's ``minimum_runway``), which is
-    # why the leg *before* an owned one is frozen too.  The leg *after* an
-    # owned one runs on the perpendicular axis and shares only an endpoint
-    # with it, so moving that leg's own coordinate changes the owned leg's
-    # length, never the fixed coordinate itself, and needs no such freeze.
-    touches_planned_geometry = any(
-        planner_owns_segment(route, rank)
-        for rank in (idx, idx + 1)
-        if 0 <= rank < len(route.points) - 1
-    )
-    if not section_ids or touches_planned_geometry:
-        return None
-    band = _segment_corridor_band(ctx, route, idx, axis, coordinate)
-    return None if band is None else (band.lo, band.hi)
-
-
-def _corridor_runs(
-    routes: list[RoutedPath],
-    ctx: _RoutingCtx,
-    *,
-    fixed_segment_keys: frozenset[tuple[int, int]] = frozenset(),
-) -> list[_CorridorRun]:
-    """Every straight leg of every inter-section route, with the band it may hold.
-
-    Legs outside any gap, and legs nothing may reseat, are collected without a
-    band: the bundles are read off the drawn geometry, so a leg left out of the
-    reading is one whose mates could be moved off it.
-    """
-    graph = ctx.graph
-    out: list[_CorridorRun] = []
-    for rp in routes:
-        if not rp.is_inter_section:
-            continue
-        section_ids = _route_endpoint_section_ids(graph, rp)
-        for idx, axis, coordinate, start, end, turning in _iter_axis_aligned_legs(rp):
-            run_lo, run_hi = min(start, end), max(start, end)
-            band = (
-                _corridor_run_band(ctx, rp, idx, axis, section_ids, coordinate)
-                if turning and (id(rp), idx) not in fixed_segment_keys
-                else None
-            )
-            out.append(
-                _CorridorRun(
-                    rp,
-                    idx,
-                    axis,
-                    coordinate,
-                    run_lo,
-                    run_hi,
-                    band[0] if band is not None else None,
-                    band[1] if band is not None else None,
-                    end >= start,
-                )
-            )
-    return out
 
 
 def _reanchor_concentric_corner_fans(

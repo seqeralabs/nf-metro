@@ -76,8 +76,7 @@ class ReservedBand:
         lane, and clamping each in turn would seat them all on one coordinate,
         drawing co-travelling distinct lines as a single stroke and hiding one of
         them.  So the stagger is kept and the overrun is left for the closing
-        guard, which is the same choice :func:`_hold_bundle_in_claim_band` makes
-        for a bundle whose band admits no travel.  Containment of the bundle as a
+        guard.  Containment of the bundle as a
         whole belongs to the caller that knows its width; a lone run with no
         stagger goes through :meth:`hold` instead.
         """
@@ -331,10 +330,7 @@ def seat_bundle_in_corridor_clearance(
     room a peer run of the caller's own shape leaves it, which the corridor
     knows nothing of.  The two are intersected, so a bundle whose corridor and
     whose peer share no coordinate does not travel -- the same answer
-    :func:`bundle_travel` gives a bundle its own bands leave nowhere to stand,
-    and the same one
-    :func:`~nf_metro.layout.routing.normalize._hold_runs_in_corridor_clearance`
-    reaches when a peer denies a shift.
+    :func:`bundle_travel` gives a bundle its own bands leave nowhere to stand.
     """
     band = corridor_clearance_band(
         graph,
@@ -427,10 +423,8 @@ def resolved_band(lo: float, hi: float) -> ReservedBand | None:
 
     Publishing nothing is not licence to place a claimed corridor from the row or
     column edges instead.  Containment of the drawn geometry does not rest on
-    these views at all -- it is closed by
-    :func:`~nf_metro.layout.routing.normalize._hold_runs_in_corridor_clearance`,
-    which measures each leg's own gap directly -- and a conflict that survives
-    is reported by name, with both claimants and both widths, by
+    these views: a conflict that survives is reported by name, with both
+    claimants and both widths, by
     :func:`~nf_metro.layout.phases.guards.assert_reservations_are_settled`.
     """
     return ReservedBand(lo, hi) if hi >= lo - COORD_TOLERANCE else None

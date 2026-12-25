@@ -216,7 +216,9 @@ def node_lane(ctx: _RoutingCtx, node_id: str, line_id: str, axis: str) -> float 
     lane accessor, or ``None`` where the node states no lane on that axis:
     y at any node but a TOP/BOTTOM port, x at a TOP/BOTTOM port and at a fork
     junction standing below a bottom exit, which carries the exit's lanes.  A
-    TOP/BOTTOM entry is crossed where the lane plan puts the line
+    TOP/BOTTOM port of a section whose lanes run along x is crossed on the
+    section's own lane, whichever way the line travels through it; an entry of
+    any other section is crossed where the lane plan puts the line
     (:func:`_planned_entry_crossing`)."""
     graph = ctx.graph
     station = graph.stations[node_id]
@@ -231,12 +233,12 @@ def node_lane(ctx: _RoutingCtx, node_id: str, line_id: str, axis: str) -> float 
         return None if perpendicular else station.y + offset
     if port is None or not perpendicular:
         return None
-    if port.is_entry:
-        return _planned_entry_crossing(ctx, node_id, line_id, station.x)
     section = graph.section_for_port(port)
     if lanes_run_along_x(section.direction):
         frame = _section_lane_frame(graph, section, ctx.positive_fan)
         return station.x + lane_delta(frame, offset)
+    if port.is_entry:
+        return _planned_entry_crossing(ctx, node_id, line_id, station.x)
     return station.x + _perp_riser_lateral(ctx, node_id, line_id, port.side)
 
 

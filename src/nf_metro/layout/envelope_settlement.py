@@ -460,7 +460,7 @@ def widen_gaps_for_seats(graph: MetroGraph) -> None:
     boundary of its axis was measured on and, across the axes, only
     lengthens the offsets a group's joins are owed over.
     """
-    from nf_metro.layout.corridor_membership import header_box_id
+    from nf_metro.layout.corridor_membership import HeaderBox, header_box_id
     from nf_metro.layout.corridor_order import gap_need
     from nf_metro.layout.phases.junctions import junction_carrier, reanchor_junctions
 
@@ -490,10 +490,12 @@ def widen_gaps_for_seats(graph: MetroGraph) -> None:
                 continue
             apply_translation(graph, axis, ownership, amount)
             for key in filter(after, boxes):
-                edges = list(boxes[key])
+                box = boxes[key]
+                edges = list(box)
                 edges[near] += amount
                 edges[far] += amount
-                boxes[key] = (edges[0], edges[1], edges[2], edges[3])
+                carried = (edges[0], edges[1], edges[2], edges[3])
+                boxes[key] = box.at(carried) if isinstance(box, HeaderBox) else carried
             for pin in lanes:
                 if pin[2] == name and after(pin[0]):
                     lanes[pin] += amount

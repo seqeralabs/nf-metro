@@ -509,14 +509,10 @@ _GAP_ALLOCATOR_OWNS_THE_DROP_COLUMN = CompatibilityFamily(
     "A junction dropping almost straight into a same-column entry does turn, "
     "and the column it turns onto is a slot in an inter-column gap rather than "
     "a lane the exit group ladders: the handler places it one radius and one "
-    "step outward as a starting guess, and "
-    "``normalize._materialize_gap_slots`` then ranks it against every other "
-    "leg descending that gap -- a population drawn from other exit groups and "
-    "other route systems, which is why it needs every leg in the gap at once "
-    "and a single group cannot do it. An exit group can state this drop's run, "
-    "turn and runway but not its column, and a plan that states the guess "
-    "fuses the drop onto a gap-mate's stroke, so the allocator owns the column "
-    "and support is permanent."
+    "step outward, in a gap that legs from other exit groups and other route "
+    "systems also descend, a population a single group cannot see. An exit "
+    "group can state this drop's run, turn and runway but not its column, so "
+    "support is permanent."
 )
 _LANE_ORDER_CROSSES_OUTSIDE_THE_GROUP = CompatibilityFamily(
     "The station-offset allocator seats the exit port's lane order and the "

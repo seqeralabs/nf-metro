@@ -259,11 +259,6 @@ def landing_order(deal: Mapping[str, float]) -> tuple[str, ...]:
     return tuple(sorted(deal, key=deal.__getitem__))
 
 
-def landing_orders_of(deals: LandingDeals) -> dict[str, tuple[str, ...]]:
-    """Each decided port's lines in ascending landing coordinate."""
-    return {port_id: landing_order(deal) for port_id, deal in deals.items()}
-
-
 def planned_landing_orders(
     graph: MetroGraph, plan: AcceptedCorridorCohortPlan | None
 ) -> dict[str, tuple[str, ...]]:

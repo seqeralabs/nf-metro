@@ -1886,8 +1886,7 @@ through the record's draw accessors (`planned_offsets` in
 - **Not decided here**: the seat of a perpendicular entry's staircase (the
   collapsed drop where the lead-in reaches the landing column, and the single
   turn of a source standing past its channel), which reads the reserved bands
-  and the planned turn axis; and the seat anchor `_fan_has_corridor_sibling`
-  takes, a viability probe of a sibling's corridor rather than its choice.
+  and the planned turn axis.
 - **Readers**: every routing call after the stage within the pass (the
   closing `after final` validation and the placement-time probes run on a
   finished pass) and the render, which routes the settled, translated copy of
@@ -2008,43 +2007,13 @@ through the record's draw accessors (`planned_offsets` in
 - **Helpers**: `_route_edges` calls `build_convergence_plan_execution` after
   exit-turn planning and before member construction. Canonical inter-section
   templates provide the candidate trunk, approaches, joins, and continuation
-  geometry. Preliminary settlement publishes exact convergence claims to the
-  mutable member allocator. Before final route-system disposition,
-  `settle_global_convergence_execution` allocates preliminarily planned
-  convergence systems against frozen `RouteMemberGapChannel` records and
-  immutable prior convergence claims. Its channel sequence bounds a shared
-  corridor from both sides: `_pack_cotravelling_corridor_runs` holds runs that
-  co-travel one corridor at bundle pitch, `_settle_shared_trunk_channels` lanes
-  apart the ones that need clearance, and both read the separation from
-  `cotravelling_lane_clearance`, so a maximum and a minimum cannot disagree.
-  Two runs count as one bundle only on local evidence: one route system, one
-  travel direction, an overlapping span, a shared carrier junction or entry
-  port, and either one named inter-row gap or a separation already inside
-  `BUNDLE_TO_BUNDLE_CLEARANCE`. On a pass that compiles corridor cohorts the
-  compile states the same conflicts as relations on each trunk's scalar
-  request: a bundle-pitch equality to the nearest bundled member run, a
-  one-pitch separation from every same-direction distinct-line member run along
-  the trunk once one of them crowds it, and a forbidden interval around a
-  distinct line's turn-off leg across the trunk. A member run that is a lane of
-  the compile is related to the scalar as a variable, and every immutable
-  context claim drawn on the trunk's own run stands for the scalar rather than
-  an obstacle at its pre-grant coordinate, so the trunk and the members it is
-  coupled to solve in one component; a run no compile moves, or one outside
-  the `(region, orientation)` lane of the trunk's own context claims (for a
-  trunk with none, outside the one lane all its coupled runs share), stands
-  in the trunk's problem as a fixed obstacle at its compile-time coordinate,
-  even where its own component moves it. Where either side could give way the
-  members keep their coordinate and the scalar takes the grant. Where those relations
-  cover the conflict, the grant already sits where
-  `_pack_cotravelling_corridor_runs` and `_separate_distinct_cotravelling_trunks`
-  would seat it, so their re-seat is a no-op. The passes themselves do not know
-  about grants: where a relation does not cover a conflict they still move the
-  trunk, and `_assert_grants_survive_settlement` then fails the render closed
-  rather than drawing a trunk off its published grant. The relations tie a
-  trunk only to member runs; trunk-to-trunk packing and separation, which the
-  passes perform by counting already-seated trunks as neighbours, has no typed
-  relation, so a compiled round where it would move a granted trunk fails
-  closed.
+  geometry. Every member of a planned convergence is drawn on its corridor
+  record, so a plan's trunk, flank and landing coordinates are its members'
+  seats; a convergence with no member drawn on its record raises `SeamError`.
+  Preliminary and final settlement (`settle_preliminary_convergence_execution`,
+  `settle_global_convergence_execution`) move no coordinate: they reconcile
+  continuation ownership and landing handedness, and the final pass validates
+  feasibility against the frozen `RouteMemberGapChannel` records.
 - **Precondition**: The semantic route scaffold, exit-turn decisions, station
   offsets, layout coordinates, topology resolution, merge
   classification, and stable member family IDs are settled. Final global
@@ -2190,9 +2159,7 @@ They are design evidence, not part of this specification.
   plan is free to occupy, and the width the boundary is asked for is the width
   that band needs. Without it the measurement reads the departed box's edge, a
   proxy that sits behind the launch station, and states a band the plan cannot
-  reach -- the mirror of the landing case above, and the reason
-  `_route_planned_bottom_exit_right_landings` can seat its traverse in the band
-  its own reservation realises instead of at a floor the ledger disagrees with.
+  reach -- the mirror of the landing case above.
   The set is the intersection over the reservation's claims, for the same reason
   `landing_section_ids` is. Settlement is unaffected by this blocker: an anchor
   stands on the side a translation holds still, so the ownership lemma below
@@ -2440,8 +2407,7 @@ They are design evidence, not part of this specification.
   observation routed without the grant; a grant observation that also
   publishes a requirement is an invariant failure. Otherwise the observation
   is the last routing pass replayed and seated by the accepted plan, whether
-  or not envelope settlement re-routed before it (a translation, or a
-  live-derived band the ledger changes at zero translation). It is drawn
+  or not envelope settlement re-routed before it on a translation. It is drawn
   whenever it accepted a plan and published no requirement, and the published
   plan is the ledger the last settlement consumed, projected through its
   translations, carrying the accepted record. An observation that accepted no

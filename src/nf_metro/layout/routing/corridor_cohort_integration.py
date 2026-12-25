@@ -2153,9 +2153,8 @@ def _cotravelling_run_intervals(
     """Forbid a crowded scalar lane every distinct line co-travelling its span.
 
     Once a distinct line's run travelling the same way lies closer than one
-    pitch, the scalar has to clear every such run along its span by a pitch,
-    which leaves it exactly the lanes ``_separate_distinct_cotravelling_trunks``
-    chooses among.  A scalar already a pitch clear of each keeps its lane.  Only
+    pitch, the scalar has to clear every such run along its span by a pitch.
+    A scalar already a pitch clear of each keeps its lane.  Only
     a scalar whose coordinate is a Y takes part, as only those are separated.
     """
     pitch = cotravelling_lane_clearance(
@@ -2220,8 +2219,7 @@ def _scalar_bundles(
     The nearest such run is the reference and the trunk keeps the side it lies
     on, so the bundle narrows without transposing.  No relation is stated when
     the reference's pitch would put the trunk inside another lane of the bundle.
-    Only a trunk whose coordinate is a Y is bundled, as
-    ``_pack_cotravelling_corridor_runs`` packs only those.
+    Only a trunk whose coordinate is a Y is bundled.
     """
     targets_by_identity = {
         (target.member_id, target.edge_key): target for target in targets

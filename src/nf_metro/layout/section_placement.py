@@ -731,7 +731,7 @@ def _wrap_run_gaps(graph: MetroGraph) -> Iterator[_WrapRun]:
 
     An inter-section bundle that crosses grid rows into a horizontal-side
     (LEFT/RIGHT) entry port wraps through the inter-row gap as a horizontal
-    run (see ``_route_left_entry_wrap``); a TOP entry drops in via a
+    run (see the left-entry wrap); a TOP entry drops in via a
     horizontal lead-in.  ``two_leg`` marks a LEFT entry reached from its own
     side that bypasses an intervening box, and ``band_hop`` the band below
     the source row a packed fan-out junction's branch first hops.
@@ -779,22 +779,22 @@ def _wrap_run_gaps(graph: MetroGraph) -> Iterator[_WrapRun]:
         elif port.side == PortSide.RIGHT and src_row < tgt_row:
             # A multi-row RIGHT entry reached from a source above and to its
             # left runs just below the source row before descending beside the
-            # target (``_route_right_entry_wrap``).
+            # target.
             gap = (src_row, src_row + 1)
         elif port.side == PortSide.LEFT and src_row < tgt_row:
             # A multi-row LEFT entry reached from a source ABOVE runs its long
             # horizontal in the band abutting the target row
-            # (``_route_left_entry_via_gap_above``) when that band is clear.
+            # (the left entry's gap-above route) when that band is clear.
             gap = (tgt_row - 1, tgt_row)
             # A fan-out junction boxed in by a packed cell-mate can't descend at
             # its own trapped column, so its divergent branch first hops the band
             # just below the source row across to a clear column
-            # (``_route_left_entry_via_band_hop``).
+            # (the left entry's band-hop route).
             if edge.source in divergence_ids and graph.is_packed_section(src_sec.id):
                 band_hop = (src_row, src_row + 1)
         else:
             # A multi-row crossing routed around below the stack
-            # (``_route_around_section_below``) is sized by that path.
+            # (the around-section-below route) is sized by that path.
             continue
         yield _WrapRun(
             edge,

@@ -1504,7 +1504,7 @@ def _record_regions(
 ) -> tuple[
     dict[int, _RecordRegion],
     dict[int, _RecordLanes],
-    dict[int, tuple[CorridorRegion, tuple[int, int]]],
+    dict[int, tuple[tuple[CorridorRegion, ...], tuple[int, int]]],
 ]:
     """The gap each segment of a route drawn on its corridor record runs in,
     by segment rank, from the strip of the record run it draws: the topmost
@@ -1516,9 +1516,9 @@ def _record_regions(
     A run whose strips lie in no gap between adjacent rows (columns) files
     no claim of its own, but its legs are returned by segment rank beside the
     gaps, for the claim the segment files from its topology; and where every
-    strip of the run has boxes on one side only, the gap beside them, which
-    the record bounds where that claim lies in it (:func:`_record_band`), with
-    the grid columns (rows) the run's strips pass."""
+    strip of the run has boxes on one side only, the gaps beside them, with
+    the grid columns (rows) the run's strips pass.  The record bounds that
+    claim where it lies in the one gap they share (:func:`_record_band`)."""
     plan = graph._corridor_plan
     record = plan.record if plan is not None else None
     key = (route.edge.source, route.edge.target, route.line_id)
@@ -1536,7 +1536,7 @@ def _record_regions(
         )
     out: dict[int, _RecordRegion] = {}
     run_lanes: dict[int, _RecordLanes] = {}
-    open_regions: dict[int, tuple[CorridorRegion, tuple[int, int]]] = {}
+    open_regions: dict[int, tuple[tuple[CorridorRegion, ...], tuple[int, int]]] = {}
     for index, (segment, run) in enumerate(zip(segments, runs, strict=False)):
         strip = tuple(
             sorted(
@@ -1569,14 +1569,14 @@ def _record_regions(
                     graph.sections, run.axis, leg.key.low, leg.key.high, True
                 ),
                 bool(leg.key.low),
-            )
+            ): None
             for leg in run.legs
             if leg.key is not None
         }
-        region = next(iter(opened))[0] if len(opened) == 1 else None
-        if region is not None and segment.rank not in out:
+        beside = tuple(gap for gap, _low in opened if gap is not None)
+        if beside and len(beside) == len(opened) and segment.rank not in out:
             passed = [i for leg in run.legs if leg.key is not None for i in leg.span]
-            open_regions[segment.rank] = (region, (min(passed), max(passed)))
+            open_regions[segment.rank] = (beside, (min(passed), max(passed)))
     return out, run_lanes, open_regions
 
 
@@ -1596,8 +1596,9 @@ def _boxes_on_both_sides(
 ) -> bool:
     """Whether a section stands on each side of gap *region* in the grid
     columns (rows) of *span*.  A record run with no box on one side of it
-    there runs in no gap: the record's seats hold it, and the ledger files
-    nothing for it, as a claim or as a peer of one."""
+    there, in any gap its strips lie in, runs in no gap: the record's seats
+    hold it, and the ledger files nothing for it, as a claim or as a peer of
+    one, whatever gap its topology would name."""
     sides: set[bool] = set()
     for section in graph.sections.values():
         if isinstance(region, RowGapRegion):
@@ -2049,16 +2050,17 @@ def _observe_route_geometry(
                 )
             )
             opened = open_regions.get(segment.rank)
-            open_strip = (
-                record_region is None
+            open_strip = False
+            if (
+                opened is not None
                 and corridor is not None
-                and opened is not None
-                and corridor[0] == opened[0]
-            )
-            if opened is not None and open_strip:
-                passed = _passed_span(span, segment.orientation, opened[1])
-                if not _boxes_on_both_sides(graph, opened[0], passed):
+                and not isinstance(corridor[0], CanvasRegion)
+            ):
+                gaps, bands = opened
+                passed = _passed_span(span, segment.orientation, bands)
+                if not any(_boxes_on_both_sides(graph, gap, passed) for gap in gaps):
                     continue
+                open_strip = gaps == (corridor[0],)
             if corridor is None:
                 unfiled.append(
                     _UnfiledRun(

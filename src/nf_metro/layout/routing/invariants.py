@@ -2817,8 +2817,7 @@ def check_no_fused_cotravelling_lines(
     """Return co-travelling tracks of distinct lines drawn within one step.
 
     The distinct-line counterpart of
-    :func:`check_no_same_line_parallel_descents`, and the postcondition of
-    :func:`~nf_metro.layout.routing.normalize._separate_fused_cotravelling_runs`.
+    :func:`check_no_same_line_parallel_descents`.
     A reservation band names the room a corridor is left, not the lane it takes
     inside it, so independently-placed corridors crossing one boundary can each
     be held in that one band and close on each other; the two then paint one
@@ -3984,9 +3983,8 @@ def _exempt_dogleg_crossing_forced(
 ) -> bool:
     """Whether no parallel lane clears *movable* off *exempt* crossing-free.
 
-    Asks the question ``_dogleg_off_exempt_trunks`` answers when it seats the
-    trunk: seated one corridor separation below or above the exempt run (each
-    clamped to the inter-row gap), does a candidate placement avoid the run?
+    Seated one corridor separation below or above the exempt run (each clamped
+    to the inter-row gap), does a candidate placement of the trunk avoid the run?
     When both candidates cross -- the movable trunk enters the run's span from
     one side and leaves from the other -- the crossing is topological, not the
     wrong-side #702 landing the check exists to catch, so it is not flagged.
@@ -5076,8 +5074,8 @@ def _pair_corner_violation(
 class CoincidentCornerRadiusViolation:
     """Two same-line routes turning at one vertex with unequal corner radii.
 
-    Same-line legs that :func:`_coincide_same_line_tracks` has fused onto one
-    channel share the turn vertex ``corner_xy`` and continue as a single stroke,
+    Same-line legs fused onto one channel share the turn vertex ``corner_xy``
+    and continue as a single stroke,
     yet each carries its own resolved corner radius (``radius_a`` vs
     ``radius_b``).  Drawn independently the two arcs nest concentrically a few
     pixels apart -- a doubled corner where one clean turn should be.  This is the
@@ -5961,7 +5959,7 @@ def check_perp_exit_over_leadin_clears_only_spanned_sections(
 class RightEntryNeedlessDive:
     """A RIGHT entry fed from above loops below the box though a drop-in fits.
 
-    :func:`~nf_metro.layout.routing.inter_section_handlers._route_right_entry_cross_row`
+    the right-entry cross-row route
     drops straight down the source's outward side into the RIGHT port when that
     descent column is clear past the target's right edge, reserving the
     around-below loop for cases where the direct drop is obstructed.  A route
@@ -6042,12 +6040,12 @@ def check_right_entry_drop_in_when_clear(
 class RightEntryCorridorJog:
     """A RIGHT-entry feed reaches a clear descent corridor by a mid-run jog.
 
-    :func:`~nf_metro.layout.routing.inter_section_handlers._route_right_entry_wrap`
-    leads a source LEFT of a RIGHT entry straight to the descent corridor at the
-    top corner and drops in when that corridor admits a clean straight descent
+    A RIGHT-entry wrap fed from a source LEFT of the entry leads straight to the
+    descent corridor at the top corner and drops in when that corridor admits a
+    clean straight descent
     (:func:`~nf_metro.layout.routing.inter_section_handlers._right_entry_corridor_drop_in_is_clear`).
-    A route that instead steps onto the corridor X partway down the descent left
-    a visible lateral kink where a single straight run was available.
+    A route that instead steps onto the corridor X partway down the descent
+    leaves a visible lateral kink where a single straight run was available.
     """
 
     source: str
@@ -6833,11 +6831,9 @@ def check_exit_row_bypass_no_early_upstep(
 class UndeclaredGapChannel:
     """A vertical inter-section leg sits in a gap with no :class:`GapSlot`.
 
-    :func:`~nf_metro.layout.routing.normalize._materialize_gap_slots` only
-    re-stacks legs a handler declared, so an in-gap leg without a covering slot
-    is left at its raw routing X -- the overlap the materialization exists to
-    resolve.  A handler that emits a gap channel must call
-    :meth:`RoutedPath.declare_gap_slot` for it.
+    The member geometry plan and the reservation regions know a leg's gap only
+    from its slot, so an in-gap leg without one is invisible to them.  A handler
+    that emits a gap channel must call :meth:`RoutedPath.declare_gap_slot` for it.
     """
 
     line_id: str
@@ -6863,9 +6859,8 @@ def check_gap_channels_materialized(
     """Return inter-section gap channels a handler placed but did not declare.
 
     Every non-exempt inter-section route's vertical leg that lands inside an
-    inter-column gap must carry a matching :class:`GapSlot`, so
-    :func:`_materialize_gap_slots` re-stacks it concentrically.  A leg in a gap
-    with no slot of the same low column and direction escaped materialization.
+    inter-column gap must carry a matching :class:`GapSlot`.  A leg in a gap
+    with no slot of the same low column and direction is undeclared.
     """
     lookup = gap_lookup_geometry(graph)
     out: list[UndeclaredGapChannel] = []
@@ -6993,10 +6988,8 @@ def check_opposing_gap_channel_clearance(
 class UndeclaredTrunk:
     """An inter-section route's horizontal bypass trunk carries no :class:`TrunkSlot`.
 
-    :func:`~nf_metro.layout.routing.normalize._materialize_trunk_slots` only fans
-    trunks a handler declared, so an undeclared trunk is excluded from its gap's
-    band and left fused on a sibling at its raw routing Y -- the overlap the
-    materialization exists to resolve.  A handler that emits a U-shaped bypass
+    The trunk band checks group trunks by their declared gap, so an undeclared
+    trunk is left out of its gap's band.  A handler that emits a U-shaped bypass
     must route through :func:`_route_inter_section` (which calls
     :func:`_declare_trunk`) so its trunk is annotated.
     """
@@ -7018,9 +7011,8 @@ def check_trunks_declared(routes: list[RoutedPath]) -> list[UndeclaredTrunk]:
     """Return inter-section horizontal trunks a handler placed but did not declare.
 
     Every inter-section route carrying a U-shaped bypass trunk must annotate it
-    with a :class:`TrunkSlot` so :func:`_materialize_trunk_slots` can fan it into
-    its gap's concentric band.  A trunk on a route with no slot escaped the
-    declaration chokepoint and would be left at its raw Y.
+    with a :class:`TrunkSlot` naming its gap.  A trunk on a route with no slot
+    escaped the declaration chokepoint.
     """
     out: list[UndeclaredTrunk] = []
     for rp in routes:
@@ -7150,7 +7142,7 @@ def turnoff_held_depths(
         return set()
     recorded = {
         (tuple(crossing.corner.edge), frozenset(crossing.lines))
-        for crossing in record.orders.crossings
+        for crossing in record.crossings
         if crossing.corner is not None and not crossing.corner.at_start
     }
     depths = sorted(trunk.y for trunk in trunks.values())
@@ -7265,9 +7257,8 @@ def check_peeloff_concentric(
 
     Every contiguous concentric peel-off bundle - lines sharing one bypass trunk
     rising into a common LEFT entry port - owes the band
-    :class:`PeeloffBundleCrossing` describes.  That band is set up front by
-    ``_convergence_line_order`` (riser peel-x) and the lane plan's port
-    orders (port slots), so the bundle nests through
+    :class:`PeeloffBundleCrossing` describes.  That band is set up front (the
+    lane plan's port orders seat the port slots), so the bundle nests through
     the standard layout path rather than by repair here.  A port in
     *landing_orders* owes the band in the order the plan lands it.  A depth
     in the band that a turned-off line holds (:func:`turnoff_held_depths`)
@@ -8438,9 +8429,8 @@ CHECK_REGISTRY: tuple[GuardSpec, ...] = (
         narrow_reason=(
             "A corpus oracle over the turn nesting rather than a render guard: a "
             "flipped pair renders without aborting, so a novel map would fail for "
-            "a crossing that is imperfect rather than undrawable -- and the seating "
-            "comparator in `_distinct_line_order` deliberately accepts a "
-            "divergence crossover when it reads as one clean fork, so the "
+            "a crossing that is imperfect rather than undrawable -- and a divergence "
+            "crossover that reads as one clean fork is accepted, so the "
             "concentric order is not unconditional. Restricted to lines sharing "
             "one source and one turn-direction pair, the set whose turns belong "
             "to a single concentric family; promoting crossings inside a formed "

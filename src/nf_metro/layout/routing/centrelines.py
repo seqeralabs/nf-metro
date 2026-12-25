@@ -26,6 +26,7 @@ from nf_metro.layout.geometry import (
     segment_intersects_bbox,
 )
 from nf_metro.layout.pass_metrics import min_straight_edge
+from nf_metro.layout.route_plan import RouteFamilyId
 from nf_metro.layout.routing.bundle import (
     _right_normal,
     build_concentric_bundle,
@@ -299,15 +300,41 @@ def _corridor_legs(ctx: _RoutingCtx, key: _EdgeKey, i: int) -> list[int]:
     return [n for n in plan.record.run_legs(key, i) if legs[n].key is not None]
 
 
+_SINGLE_RUN_BUILDER_FAMILIES = frozenset(
+    {
+        RouteFamilyId.SAME_Y_STRAIGHT,
+        RouteFamilyId.TOP_ENTRY_L_SHAPE,
+        RouteFamilyId.BOTTOM_ENTRY_L_SHAPE,
+        RouteFamilyId.PERP_EXIT,
+        RouteFamilyId.TB_BOTTOM_EXIT,
+    }
+)
+"""Families whose builder draws a connection its record states as one run.
+The record cannot draw those yet: it states a run out of a merge junction
+along an axis the junction holds no lane on, or against the travel drawn,
+and states one run between ends on different lanes."""
+
+
 def drawn_on_record(ctx: _RoutingCtx, key: _EdgeKey) -> bool:
     """Whether connection *key* is drawn on its corridor record: the record
-    states it a turn or more, so every lateral but its ends' is the
-    record's."""
+    states it a turn or more, or one run of a family the record draws, so
+    every lateral but its ends' is the record's.  A connection inside a
+    section has no record; one between two sections that the record leaves
+    out is an error."""
     plan = ctx.graph._corridor_plan
     record = plan.record if plan is not None else None
-    if record is None or ctx.seats is None:
+    if plan is None or record is None or ctx.seats is None:
         return False
-    return len(record.runs.get(key, ())) > 1
+    runs = record.runs.get(key)
+    if runs is None:
+        graph = ctx.graph
+        if all(n in graph.ports or n in graph.junction_ids for n in key[:2]):
+            raise SeamError(f"{key} joins two sections and has no record runs")
+        return False
+    if len(runs) > 1:
+        return True
+    path = plan.paths.get(key)
+    return path is not None and path.family not in _SINGLE_RUN_BUILDER_FAMILIES
 
 
 def loops_round_box(runs: Sequence[RunLegs]) -> bool:
@@ -349,10 +376,11 @@ class SeatedRoute(NamedTuple):
 def seated_route(
     ctx: _RoutingCtx, edge: Edge, src: Station, tgt: Station
 ) -> SeatedRoute:
-    """*edge*'s line on its record's runs: it leaves *src* and lands on *tgt*
-    (a merge junction's entry port, where that port states a lane across
-    the last run) on its own track, and holds its seat on
-    every run that passes a corridor leg.  A run that stops on a merge
+    """*edge*'s line on its record's runs: it leaves *src*, where its line
+    departs from the run that brings it there (:func:`fork_departure`), and
+    lands on *tgt* (a merge junction's entry port, where that port states a
+    lane across the last run) on its own track, and holds its seat on every
+    run that passes a corridor leg.  A run that stops on a merge
     trunk's run turns onto the trunk's seat and rides it in the trunk's
     travel for two corner radii."""
     key = (edge.source, edge.target, edge.line_id)
@@ -361,9 +389,11 @@ def seated_route(
     port = ctx.merge.entry_port_for.get(edge.target)
     if port is not None and node_lane(ctx, port, edge.line_id, axes[-1]) is not None:
         tgt = ctx.graph.stations[port]
-    start = own_track(ctx, src, edge.line_id, axes[0])
-    if runs[0].level:
-        start = _level_lead_start(ctx, edge, src, runs, start)
+    start = axis_point(
+        axes[0],
+        axis_split(axes[0], own_track(ctx, src, edge.line_id, axes[0]))[0],
+        axis_split(axes[0], fork_departure(ctx, edge.line_id, src))[1],
+    )
     last = runs[-1]
     end = None if last.stop else own_track(ctx, tgt, edge.line_id, axes[-1])
     laterals: list[float] = []
@@ -432,27 +462,25 @@ def _level_lead_start(
     return axis_point(axis, axis_split(axis, start)[0], riser - sign * lead)
 
 
-def fork_departure(ctx: _RoutingCtx, edge: Edge, tgt: Station) -> _Vec:
-    """Where *edge*'s line leaves *tgt* on the last of its branches to turn
-    off, seen along the run that brings it there: *tgt* itself, unless every
-    branch opens on a level lead (:func:`_level_lead_start`) and so has left
-    that run by the furthest of the leads' starts."""
-    here = (tgt.x, tgt.y)
+def fork_departure(ctx: _RoutingCtx, line_id: str, node: Station) -> _Vec:
+    """Where *line_id* leaves the run that brings it to *node*: *node* itself,
+    or, where a branch opens on a level lead (:func:`_level_lead_start`), the
+    start of the lead furthest back along that run.  The run ends there and
+    every branch of the line starts there."""
+    here = (node.x, node.y)
     leads: list[tuple[float, _Vec]] = []
-    for branch in ctx.graph.edges_from(tgt.id):
-        if branch.line_id != edge.line_id:
-            continue
+    for branch in ctx.graph.edges_from(node.id):
         key = (branch.source, branch.target, branch.line_id)
-        if not drawn_on_record(ctx, key):
-            return here
-        run = record_runs(ctx, key)[0]
-        if not run.level:
-            return here
-        end = ctx.graph.stations[branch.target]
-        along = axis_split(run.axis, seated_route(ctx, branch, tgt, end).start)[1]
-        across = axis_split(run.axis, here)[0]
-        leads.append((along * run.sign, axis_point(run.axis, across, along)))
-    return max(leads)[1] if leads else here
+        if branch.line_id != line_id or not drawn_on_record(ctx, key):
+            continue
+        runs = record_runs(ctx, key)
+        if runs[0].level:
+            axis = runs[0].axis
+            track = own_track(ctx, node, line_id, axis)
+            lead = _level_lead_start(ctx, branch, node, runs, track)
+            across, along = axis_split(axis, here)[0], axis_split(axis, lead)[1]
+            leads.append((along * runs[0].sign, axis_point(axis, across, along)))
+    return min(leads)[1] if leads else here
 
 
 def _joins_straight(ctx: _RoutingCtx, key: _EdgeKey, last: RunLegs) -> bool:
@@ -677,54 +705,6 @@ def own_track(ctx: _RoutingCtx, node: Station, line_id: str, axis: str) -> _Vec:
     if lane is None:
         raise SeamError(f"{node.id} states no {axis} lane for {line_id}")
     return axis_point(axis, lane, axis_split(axis, (node.x, node.y))[1])
-
-
-def route_vhvh_offset(
-    edge: Edge,
-    members: Sequence[_TaperedMember],
-    *,
-    source: _Vec,
-    launch_y: float,
-    corridor_x: float,
-    target: _Vec,
-    source_offsets: Mapping[str, float],
-    target_offsets: Mapping[str, float],
-    line_order: Sequence[str],
-    base_radius: float,
-) -> RoutedPath | None:
-    """Route a vertical-horizontal-vertical-horizontal offset bundle.
-
-    This is the standard entry-wrap shape for a vertically-fed source whose
-    targets use RIGHT ports.  The first leg continues each source lane to
-    ``launch_y``; the middle vertical leg follows ``corridor_x``; the final leg
-    lands each target lane.  Per-leg offsets let both endpoint fans retain
-    their own ordering while :func:`route_offset` owns all corner radii.
-    """
-    sx, sy = source
-    tx, ty = target
-    centerline = [
-        (sx, sy),
-        (sx, launch_y),
-        (corridor_x, launch_y),
-        (corridor_x, ty),
-        (tx, ty),
-    ]
-
-    def leg_offsets(line_id: str) -> list[float]:
-        source_offset = source_offsets[line_id]
-        target_offset = target_offsets.get(line_id, 0.0)
-        return [source_offset, source_offset, source_offset, -target_offset]
-
-    return route_offset(
-        edge,
-        [
-            (member_edge, line_id, leg_offsets(line_id))
-            for member_edge, line_id, _source_offset, _target_offset in members
-        ],
-        centerline,
-        base_radius=base_radius,
-        bundle_offsets=[leg_offsets(line_id) for line_id in line_order],
-    )
 
 
 def route_tapered(

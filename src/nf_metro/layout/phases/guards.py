@@ -3027,6 +3027,14 @@ def _check_row_trunk_cy(
                 )
 
 
+def _section_crown(graph: MetroGraph, section: Section) -> float:
+    """Top Y of what ``section`` draws: the room its header takes where it
+    stands above the box (:func:`routing_common.section_header_extent`), else
+    the box's own top edge."""
+    extent = routing_common.section_header_extent(graph, section)
+    return section.bbox_y if extent is None else min(section.bbox_y, extent[2])
+
+
 def _guard_inter_section_routes_in_row_band(
     graph: MetroGraph,
     phase: str,
@@ -3037,7 +3045,9 @@ def _guard_inter_section_routes_in_row_band(
     """After routing: inter-section routes whose endpoints both sit in
     grid row R must keep all waypoint Ys within a one-row band centered
     on R, plus ``row_band_slack()`` for a clean below-row wrap channel
-    (bypass clearance + bundle nest + diagonal corner approach).
+    (bypass clearance + bundle nest + diagonal corner approach).  The band
+    runs from the top of the row's boxes and the headers standing above them
+    (:func:`_section_crown`) to the bottom of its boxes.
     """
     if offsets is None or routes is None:
         if offsets is None:
@@ -3050,7 +3060,7 @@ def _guard_inter_section_routes_in_row_band(
         if sec.bbox_h <= 0 or sec.grid_row_span != 1:
             continue
         cur = row_band.get(sec.grid_row)
-        top = sec.bbox_y
+        top = _section_crown(graph, sec)
         bot = sec.bbox_y + sec.bbox_h
         if cur is None:
             row_band[sec.grid_row] = (top, bot)
@@ -3094,17 +3104,27 @@ def _guard_topmost_row_top_entry_hugs_section(
     *,
     routes: list[RoutedPath] | None = None,
 ) -> None:
-    """After routing: a same-row inter-section route into a section in the
-    topmost grid row must hug that section's top edge, not climb into the
-    canvas-top band.
+    """After routing: a same-row inter-section route passing over the topmost
+    grid row hugs what stands beneath it.
 
-    A TOP port fed by a same-row producer routes up-and-over into the port.
-    The topmost row has no inter-row gap above it -- only the title, drawn
-    in the canvas-top padding -- so the over-the-top channel must sit a
-    route's-width above the section edge. A deeper climb drives the line
-    through the title text.
+    Nothing lies above the topmost row but the canvas-top band, so a run over
+    the row has no reason to stand off it.  Each point of the run above the
+    row's boxes climbs at most ``inter_row_edge_clearance()`` and one curve
+    radius over the highest thing the run passes over there: a section's
+    header where it stands above its box, else the box
+    (:func:`_section_crown`); a point over no section is measured from the
+    row's top edge.
+
+    Whether the run is drawn clear of the title/logo band depends on where the
+    canvas is placed, which the render decides and checks.
     """
     routes = _ensure_routes(graph, routes)
+    climb = inter_row_edge_clearance() + active_curve_radius() + GUARD_TOLERANCE
+    crowns = [
+        (s.bbox_x, s.bbox_x + s.bbox_w, s.bbox_y, _section_crown(graph, s))
+        for s in graph.sections.values()
+        if s.bbox_h > 0
+    ]
 
     for r in routes:
         src = graph.stations.get(r.edge.source)
@@ -3125,30 +3145,35 @@ def _guard_topmost_row_top_entry_hugs_section(
             continue
         if routing_common.section_lies_before(graph, "y", sec_b.grid_row):
             continue
-        tgt_port = graph.ports.get(r.edge.target)
-        if tgt_port is not None and tgt_port.side == PortSide.RIGHT:
-            # An over-the-top loop into a RIGHT entry port must climb above the
-            # section's header badge to approach from the right; the canvas
-            # grows to fit that climb below the title (_canvas_placement), so
-            # the hug limit does not apply.
-            continue
         band_top = routing_common.row_top_edge(
             graph, sec_b.grid_row, default=sec_b.bbox_y
         )
-        limit = (
-            band_top
-            - (inter_row_edge_clearance() + active_curve_radius())
-            - GUARD_TOLERANCE
-        )
-        min_y = min(y for _x, y in r.points)
-        if min_y < limit:
-            raise PhaseInvariantError(
-                f"{phase}: topmost-row route {r.edge.source!r}->{r.edge.target!r} "
-                f"line {r.line_id!r} climbs to y={min_y:.1f}, above the "
-                f"section-edge clearance limit {limit:.1f} (band top "
-                f"{band_top:.1f}); the over-the-top channel would cross the "
-                f"canvas-top title band"
+        points = r.points
+        for i, (x, y) in enumerate(points):
+            if y >= band_top:
+                continue
+            level = [
+                px
+                for px, py in points[max(0, i - 1) : i + 2]
+                if abs(py - y) <= SAME_COORD_TOLERANCE
+            ]
+            lo, hi = min(level), max(level)
+            beneath = min(
+                (
+                    crown
+                    for x0, x1, top, crown in crowns
+                    if lo <= x1 and hi >= x0 and top > y
+                ),
+                default=band_top,
             )
+            if y < beneath - climb:
+                raise PhaseInvariantError(
+                    f"{phase}: topmost-row route {r.edge.source!r}->"
+                    f"{r.edge.target!r} line {r.line_id!r} climbs to y={y:.1f} "
+                    f"at x={x:.1f}, above the clearance limit "
+                    f"{beneath - climb:.1f} over what stands beneath it "
+                    f"(top {beneath:.1f})"
+                )
 
 
 def _guard_title_band_clearance(
@@ -4106,8 +4131,8 @@ def _guard_trunk_bands_crossing_optimal(
     """After routing: every same-direction inter-row trunk band carries the
     line order that minimises crossings between its slots.
 
-    Sibling corridors sharing one inter-row gap stack in a Y order chosen by
-    :func:`_plan_trunk_band`.  When two slots are ordered so that one's
+    Sibling corridors sharing one inter-row gap stack in one Y order.  When two
+    slots are ordered so that one's
     peel-off risers needlessly cross the other's trunk leg, swapping them would
     strictly reduce crossings.  This guard fails loudly if a future change ever
     leaves a band in such an avoidable-crossing order.

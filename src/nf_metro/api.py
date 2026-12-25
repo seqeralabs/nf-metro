@@ -539,11 +539,18 @@ def render_string(
       directive to relax, rather than the render-time engine self-check it
       would otherwise raise.
     - At the map's natural (un-folded) width, a raw render-time self-check
-      can fire directly:
-      :class:`~nf_metro.layout.routing.invariants.CurveInvariantError`,
+      can fire directly: one of
+      :data:`~nf_metro.render.svg.ROUTING_ABORTS`
+      (:class:`~nf_metro.layout.routing.invariants.CurveInvariantError`,
       :class:`~nf_metro.layout.routing.convergences.ConvergenceInvariantError`,
+      :class:`~nf_metro.layout.routing.corridor_cohort_integration.CorridorCohortCompilationError`,
+      :class:`~nf_metro.layout.routing.exit_turns.ExitTurnInvariantError`,
+      :class:`~nf_metro.layout.fan_plans.FanRouteInvariantError`,
+      :class:`~nf_metro.layout.corridor_membership.RecordError`,
       :class:`~nf_metro.layout.routing.invariants.RecordRunClearanceError`,
-      :class:`~nf_metro.render.section_header.SectionHeaderClashError`,
+      :class:`~nf_metro.layout.routing.centrelines.SeamError`,
+      :class:`~nf_metro.layout.corridor_order.SeatError`,
+      :class:`~nf_metro.render.section_header.SectionHeaderClashError`),
       :class:`~nf_metro.render.section_header.SectionHeaderOverflowError`,
       :class:`~nf_metro.render.section_header.SectionHeaderBandError`, or
       :class:`~nf_metro.render.bridges.BridgeInvariantError`. These are

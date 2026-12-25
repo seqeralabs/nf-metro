@@ -224,7 +224,7 @@ class FanCorridor:
     bypass branches, so a shallower sibling shares the deepest one's band rather
     than running a few px above it (``None`` when the fan has no bypass branch).
     A corridor exists whenever either band is available.  Descent-column sharing
-    across co-descending branches runs through ``_fan_left_entry_descent_x``,
+    across co-descending branches runs through the fan's left-entry descent column,
     keyed on the fan rank.
     """
 
@@ -1100,7 +1100,7 @@ def is_far_side_around_below_left_entry(graph: MetroGraph, port: Port) -> bool:
     with an intervening section, is a reverse-flow bypass that leaves the source
     westward, drops below every box, and rises into the far-side port from its
     outward side -- a half-turn that transposes the bundle end-to-end.  Routed
-    by ``_route_left_exit_around_below_left_entry``; the destination section takes
+    by the far-side LEFT entry's loop round below; the destination section takes
     the feeder's delivered order transposed once by the lane plan
     (``build_lane_plan``) and the layout reserves left clearance for the wrap.
 
@@ -1344,11 +1344,9 @@ def _compute_junction_fan_info(
         has_wrap = False
         has_perp_entry = False
         # Source-side channels anchored NEAR the junction (no resolvable
-        # inter-column gap to centre in) keyed by their rounded X.  These are
-        # NOT touched by ``_materialize_gap_slots`` (which only re-stacks
-        # channels inside a real column gap), so two distinct lines to two
-        # distinct targets that resolve to the same near-source X overlay
-        # there; the unified fan is the only thing that separates them.
+        # inter-column gap to centre in) keyed by their rounded X.  Two
+        # distinct lines to two distinct targets that resolve to the same
+        # near-source X overlay there unless the unified fan separates them.
         near_src_channel: dict[int, set[tuple[str, str]]] = defaultdict(set)
         for edge in graph.edges_from(jid):
             tgt = graph.station_for_edge_target(edge)
@@ -1410,11 +1408,10 @@ def _compute_junction_fan_info(
             else:
                 has_lshape = True
             # A plain L-shape into an ADJACENT column gets a true inter-column
-            # gap channel that _materialize_gap_slots centres + separates, so
-            # it is not a near-source overlay.  Every other source-anchored
-            # case - a non-adjacent / same-column L-shape (near-source
-            # fallback) or a wrap (source-side V1 hugging the junction, exempt
-            # from gap-normalise) - hugs the source with no gap to normalise.
+            # gap channel, so it is not a near-source overlay.  Every other
+            # source-anchored case - a non-adjacent / same-column L-shape
+            # (near-source fallback) or a wrap (source-side V1 hugging the
+            # junction) - hugs the source with no gap channel.
             lshape_gap_channel = not is_wrap and abs(tgt_col - src_col) == 1
             if not is_bypass and not lshape_gap_channel:
                 near_src_channel[round(jst.x)].add((edge.line_id, edge.target))
@@ -1438,8 +1435,8 @@ def _compute_junction_fan_info(
         #   * near_src_collision: distinct lines to distinct targets sharing
         #     one source-hugging channel that no gap-normalise pass reaches.
         # A junction whose source-side channels are all distinct (e.g. a pure
-        # adjacent-column L-shape fan whose gap channels _materialize_gap_slots
-        # separates) needs no shared first corner.
+        # adjacent-column L-shape fan, each line in its own gap channel) needs
+        # no shared first corner.
         needs_unified = (
             (has_lshape and has_bypass)
             or (has_wrap and (has_lshape or has_bypass))
@@ -1541,7 +1538,7 @@ def _compute_fan_corridors(
     traverse (:func:`_fan_gap_branch_columns`), so a taller section in a crossed
     column drops the band below its box while an untraversed far column leaves it
     unconstrained; the lower edge stays in the junction's own column, matching
-    :func:`_route_inter_row_gap_corridor`.  ``band_y`` is ``None`` when its row is
+    the inter-row gap corridor route.  ``band_y`` is ``None`` when its row is
     bottommost, the fan is same-row or above, or the gap is too narrow for the
     bundle.  A junction with neither band gets no corridor.
 

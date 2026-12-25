@@ -151,17 +151,6 @@ def corridor_path(graph: MetroGraph, edge: Edge) -> CorridorPath:
     return plan.paths[(edge.source, edge.target, edge.line_id)]
 
 
-def require_decided(value: _T | None, edge: Edge) -> _T:
-    """*value*, the outcome of the corridor *edge*'s path decided, which a
-    decided path never leaves unresolved."""
-    if value is None:
-        raise CorridorPlanNotDecided(
-            f"{edge.source} -> {edge.target} ({edge.line_id}) is decided to take "
-            "a corridor that resolves to no route"
-        )
-    return value
-
-
 def decided_shape(
     graph: MetroGraph, edge: Edge, options: frozenset[CorridorShape]
 ) -> CorridorShape:

@@ -40,7 +40,6 @@ from nf_metro.layout.phases._common import (
 from nf_metro.layout.port_order_plan import Approach, port_travel
 from nf_metro.layout.routing.common import (
     bypass_bottom_y,
-    merge_junction_ids,
     right_normal_axis_sign,
 )
 from nf_metro.layout.routing.context import (
@@ -124,18 +123,6 @@ def _convergence_feeders(
     if bypass_count == 1 and len(source_rows) == 1 and target_row not in source_rows:
         return feeders
     return None
-
-
-def cross_row_convergence_channel_order(
-    graph: MetroGraph, port_id: str
-) -> list[str] | None:
-    """Outer-to-inner channels for a single-bypass off-row convergence."""
-    feeders = _convergence_feeders(graph, port_id)
-    if feeders is None:
-        return None
-    if sum(bypass for _, _, bypass in feeders) != 1:
-        return None
-    return [line_id for line_id, _col, _bypass in sorted(feeders, key=lambda f: f[1])]
 
 
 def _arrives_on_same_row_bypass(
@@ -264,15 +251,12 @@ def same_row_bypass_entry(graph: MetroGraph, port_id: str) -> SameRowBypassEntry
     once qualifies only when all its feeders approach from the same side --
     flat, from below, or from above -- and either all loop round the section
     or none do, since feeders arriving different ways cannot all be honoured
-    by a single lane, so such a port keeps its ordinary lane order.  A
-    merge-fed confluence is left to the routing-time band alignment that owns
-    it (see
-    :func:`_port_fed_through_merge_junction`).  Each bypass's side is the
-    approach record's (:func:`_recorded_approach`).
+    by a single lane, so such a port keeps its ordinary lane order.  Each
+    bypass's side is the approach record's (:func:`_recorded_approach`).
     """
     port_station = graph.stations[port_id]
     target_col, target_row = _resolve_section_colrow(graph, port_station)
-    if target_col is None or _port_fed_through_merge_junction(graph, port_id):
+    if target_col is None:
         return None
     sides: dict[str, set[_Approach]] = {}
     feeders: dict[str, str] = {}
@@ -335,20 +319,6 @@ def same_row_bypass_entry(graph: MetroGraph, port_id: str) -> SameRowBypassEntry
     )
     bypass_depth = {lid: d for lid, d in depth.items() if lid not in level}
     return SameRowBypassEntry(feeders, bypass_depth, descending, frozenset(u_turn))
-
-
-def _port_fed_through_merge_junction(graph: MetroGraph, port_id: str) -> bool:
-    """Whether a line reaches *port_id* through a merge (reconvergence) junction.
-
-    Such a port is a merge-fed confluence: one leg arrives through the merge
-    junction while another descends from a higher row.  The descent geometry of
-    that confluence is owned by ``_align_merge_fed_confluence_to_band`` at
-    routing time, which seats the descent onto the band's nesting order; a
-    port-offset reorder here would fight it and land the descending line on the
-    inner internal lane its outer band contradicts.
-    """
-    merges = merge_junction_ids(graph)
-    return any(edge.source in merges for edge in graph.edges_to(port_id))
 
 
 def _station_lane_frame(
