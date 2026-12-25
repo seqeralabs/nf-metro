@@ -1983,12 +1983,12 @@ def margin_interval(
     """The stretch *lane* keeps its edge margins in.  Between two rows it is
     the band its gap's reservation allots it: *clearance* below the boxes above
     and ``SECTION_HEADER_PROTRUSION`` more over the boxes below, whatever
-    height their titles wrap to.  Elsewhere it is ``EDGE_TO_BUNDLE_CLEARANCE``
-    inside the free stretch.  With *cut*, its rides end short of their boxes
-    either way, and it keeps *clearance* off each box edge its walls put it
-    past."""
+    height their titles wrap to.  Elsewhere it is *clearance* inside the free
+    stretch, the gap its axis keeps off a box (:func:`hug_clearance`).  With
+    *cut*, its rides end short of their boxes either way, and it keeps
+    *clearance* off each box edge its walls put it past."""
     lo, hi = lane_interval(lane, boxes, lanes, axis, False)
-    lo, hi = lo + EDGE_TO_BUNDLE_CLEARANCE, hi - EDGE_TO_BUNDLE_CLEARANCE
+    lo, hi = lo + clearance, hi - clearance
     above = [s for _, low, _ in lane.strips for s in low] if axis == "y" else []
     below = [s for _, _, high in lane.strips for s in high] if axis == "y" else []
     if above and below:

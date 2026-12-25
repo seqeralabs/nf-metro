@@ -1502,7 +1502,9 @@ def _strip_region(
 def _record_regions(
     graph: MetroGraph, route: RoutedPath, segments: Sequence[_AxisSegment]
 ) -> tuple[
-    dict[int, _RecordRegion], dict[int, _RecordLanes], dict[int, CorridorRegion]
+    dict[int, _RecordRegion],
+    dict[int, _RecordLanes],
+    dict[int, tuple[CorridorRegion, tuple[int, int]]],
 ]:
     """The gap each segment of a route drawn on its corridor record runs in,
     by segment rank, from the strip of the record run it draws: the topmost
@@ -1515,7 +1517,8 @@ def _record_regions(
     no claim of its own, but its legs are returned by segment rank beside the
     gaps, for the claim the segment files from its topology; and where every
     strip of the run has boxes on one side only, the gap beside them, which
-    the record bounds where that claim lies in it (:func:`_record_band`)."""
+    the record bounds where that claim lies in it (:func:`_record_band`), with
+    the grid columns (rows) the run's strips pass."""
     plan = graph._corridor_plan
     record = plan.record if plan is not None else None
     key = (route.edge.source, route.edge.target, route.line_id)
@@ -1533,7 +1536,7 @@ def _record_regions(
         )
     out: dict[int, _RecordRegion] = {}
     run_lanes: dict[int, _RecordLanes] = {}
-    open_regions: dict[int, CorridorRegion] = {}
+    open_regions: dict[int, tuple[CorridorRegion, tuple[int, int]]] = {}
     for index, (segment, run) in enumerate(zip(segments, runs, strict=False)):
         strip = tuple(
             sorted(
@@ -1572,8 +1575,46 @@ def _record_regions(
         }
         region = next(iter(opened))[0] if len(opened) == 1 else None
         if region is not None and segment.rank not in out:
-            open_regions[segment.rank] = region
+            passed = [i for leg in run.legs if leg.key is not None for i in leg.span]
+            open_regions[segment.rank] = (region, (min(passed), max(passed)))
     return out, run_lanes, open_regions
+
+
+def _passed_span(
+    span: GridSpan, orientation: CorridorOrientation, passed: tuple[int, int]
+) -> GridSpan:
+    """*span* along a run of *orientation* cut to the grid columns (rows)
+    *passed* by the run's record strips."""
+    low, high = passed
+    if orientation is CorridorOrientation.HORIZONTAL:
+        return replace(span, min_column=low, max_column=high)
+    return replace(span, min_row=low, max_row=high)
+
+
+def _boxes_on_both_sides(
+    graph: MetroGraph, region: CorridorRegion, span: GridSpan
+) -> bool:
+    """Whether a section stands on each side of gap *region* in the grid
+    columns (rows) of *span*.  A record run with no box on one side of it
+    there runs in no gap: the record's seats hold it, and the ledger files
+    nothing for it, as a claim or as a peer of one."""
+    sides: set[bool] = set()
+    for section in graph.sections.values():
+        if isinstance(region, RowGapRegion):
+            passed = _span_overlaps_section_columns(span, section)
+            start, end = section_row_span(section)
+            low, high = region.upper_row, region.lower_row
+        elif isinstance(region, ColumnGapRegion):
+            passed = _span_overlaps_section_rows(span, section)
+            start, end = section_column_span(section)
+            low, high = region.left_column, region.right_column
+        else:
+            return True
+        if passed and start <= low:
+            sides.add(False)
+        if passed and end >= high:
+            sides.add(True)
+    return len(sides) == 2
 
 
 def _record_lanes(
@@ -2007,6 +2048,17 @@ def _observe_route_geometry(
                     graph, segment, segments, span, connector_ids, member, extents
                 )
             )
+            opened = open_regions.get(segment.rank)
+            open_strip = (
+                record_region is None
+                and corridor is not None
+                and opened is not None
+                and corridor[0] == opened[0]
+            )
+            if opened is not None and open_strip:
+                passed = _passed_span(span, segment.orientation, opened[1])
+                if not _boxes_on_both_sides(graph, opened[0], passed):
+                    continue
             if corridor is None:
                 unfiled.append(
                     _UnfiledRun(
@@ -2030,9 +2082,6 @@ def _observe_route_geometry(
                 if landing_section is not None
                 and segment.end_rank + 1 == len(points) - 1
                 else ()
-            )
-            open_strip = record_region is None and region == open_regions.get(
-                segment.rank
             )
             launch_anchors = (
                 (launch_anchor,)

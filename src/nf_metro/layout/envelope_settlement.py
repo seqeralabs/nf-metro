@@ -630,6 +630,12 @@ def _settle_axis(
             deficit = -realised.capacity_slack
             if deficit <= COORD_TOLERANCE:
                 continue
+            if reservation.record_legs:
+                raise PhaseInvariantError(
+                    f"{reservation.description} is short by {deficit:g}: the "
+                    "corridor stage widens every gap for the record's seats, "
+                    "so settlement owes a record claim nothing"
+                )
             claims.append((deficit, reservation, realised.negative_blocker_ids))
         demand = _clearance_at(graph, axis, clearance).get(boundary)
         widest_claim = max(claims, key=lambda item: item[0], default=None)
