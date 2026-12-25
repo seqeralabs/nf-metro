@@ -584,15 +584,23 @@ def short_runs(
     neighbours' laterals are pinned, so the record states it as an offset.
     A run narrower than its bundle leaves no length a corner could be fitted
     to, so no pin makes it an offset.
-    Where the run's two turns are opposite, the bundle of *mates* keeps its
-    order through both, so every line's two corners nest by the bundle's
-    width between them, which the run holds besides."""
+    Where the run's two turns are opposite, the bundle keeps its order
+    through both, so every line's two corners nest by the bundle's width
+    between them, which the run holds besides.  The order is held only
+    among the *mates* that take those two turns with it: a mate whose runs
+    before, at and after this one have the route's own axes and signs.  Only
+    those count towards the width."""
     out = []
     mates = list(mates)
     for i in range(1, len(route.axes) - 1):
         run = stretch = abs(route.laterals[i + 1] - route.laterals[i - 1])
         if route.signs[i - 1] == route.signs[i + 1]:
-            across = [mate.laterals[i] for mate in mates]
+            turns = (route.axes[i - 1 : i + 2], route.signs[i - 1 : i + 2])
+            across = [route.laterals[i]] + [
+                mate.laterals[i]
+                for mate in mates
+                if (mate.axes[i - 1 : i + 2], mate.signs[i - 1 : i + 2]) == turns
+            ]
             stretch -= max(across) - min(across)
         if 0 < run and stretch < 2 * ctx.curve_radius - COORD_TOLERANCE_FINE:
             pinned = _run_pinned(ctx, key, i - 1) and _run_pinned(ctx, key, i + 1)

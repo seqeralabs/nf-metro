@@ -239,3 +239,11 @@ def test_a_route_off_its_records_runs_is_a_routing_abort() -> None:
     )
     with pytest.raises(ROUTING_ABORTS, match="for record runs"):
         _record_regions(graph, route, [])
+
+
+def test_mates_of_unequal_run_counts_refuse_as_a_routing_abort() -> None:
+    """Bundle mates whose records state different runs refuse the bundle as a
+    routing defect: the shortest-run measure counts only the mates taking a
+    run's two turns with it, so it reads no run a mate does not have."""
+    with pytest.raises(ROUTING_ABORTS, match="l4 runs xyx, l3 runs xyxyx"):
+        _drawn("tests/data/gate_witnesses/f8401189.mmd", stroke_scale=3.0)
