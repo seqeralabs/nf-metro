@@ -4,12 +4,13 @@ from pathlib import Path
 
 import pytest
 
+from nf_metro.layout.constants import SECTION_HEADER_PROTRUSION
 from nf_metro.layout.engine import compute_layout
+from nf_metro.layout.pass_metrics import bypass_clearance
 from nf_metro.layout.routing.common import apply_route_offsets, column_gap_edges
 from nf_metro.layout.routing.core import route_edges
 from nf_metro.layout.routing.invariants import check_packed_cell_same_line_handoff
 from nf_metro.layout.routing.offsets import compute_station_offsets
-from nf_metro.layout.section_placement import _inter_row_routing_minimums
 from nf_metro.parser.mermaid import parse_metro_mermaid
 
 TOPOLOGY = (
@@ -56,13 +57,14 @@ def test_far_packed_cell_branch_reuses_near_sibling_corridor() -> None:
     ]
     qc_section = graph.sections["qc"]
 
-    assert [c for p in annotation[:3] for c in p] == pytest.approx(
-        [c for p in qc[:3] for c in p]
+    assert [c for p in annotation[:2] for c in p] == pytest.approx(
+        [c for p in qc[:2] for c in p]
     )
-    assert annotation[3] == pytest.approx(qc[3])
+    assert annotation[2][0] == pytest.approx(qc[2][0])
+    assert annotation[2][1] > qc[2][1]
     gap_left, gap_right = column_gap_edges(graph, 1, 2, row=0)
-    assert gap_left <= min(qc[3][0], annotation[3][0])
-    assert max(qc[3][0], annotation[3][0]) <= gap_right
+    assert gap_left <= qc[3][0] <= gap_right
+    assert annotation[3][0] < graph.sections["annot"].bbox_x
     assert min(y for _x, y in annotation) >= (
         graph.stations["annot__entry_left"].y - 0.1
     )
@@ -129,11 +131,23 @@ def test_top_row_boxes_share_one_header_line() -> None:
 
 
 def test_lower_row_closes_only_to_its_overlapping_upper_sections() -> None:
-    graph, _routes, _routed_paths, _offsets = _routed()
+    """The gap under Input QC holds the runs passing through it and no more:
+    the first a clearance below the box, the last a header and a clearance
+    above the next row's."""
+    graph, routes, _routed_paths, _offsets = _routed()
     qc = graph.sections["qc"]
     scaffold = graph.sections["scaffold"]
-    required = _inter_row_routing_minimums(graph)[(0, 1)]
+    bottom, top = qc.bbox_y + qc.bbox_h, scaffold.bbox_y
 
-    actual = scaffold.bbox_y - (qc.bbox_y + qc.bbox_h)
+    levels = [
+        a[1]
+        for (_source, target, _line), points in routes.items()
+        if target in graph.ports
+        for a, b in zip(points, points[1:])
+        if a[1] == pytest.approx(b[1]) and bottom < a[1] < top
+    ]
 
-    assert actual == pytest.approx(required)
+    assert min(levels) - bottom == pytest.approx(bypass_clearance())
+    assert top - max(levels) == pytest.approx(
+        SECTION_HEADER_PROTRUSION + bypass_clearance()
+    )

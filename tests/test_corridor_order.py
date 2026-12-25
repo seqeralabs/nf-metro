@@ -1,29 +1,30 @@
-"""The corridor order census: the order rule on each curated map's drawn
-routes, against the drawn order, and the corridor order record against it.
+"""The corridor record against the drawing.
 
-:mod:`corridor_order_reference` evaluates the rule on the drawn legs (keyed
-by the corridor membership's whole-strip keys), the drawn turns and the drawn
-node positions.  Per map, every co-occurring pair whose rule relation differs
-from its drawn relation is a row of ``RATCHET``, with the map's crossing
-count, drawn and under the rule, by one evaluator.  The record, built from
-the corridor stage's stated inputs, states the same rows.
+:mod:`corridor_drawn_order` reads the legs a render draws (keyed by the
+corridor membership's whole-strip keys) and which of two legs running beside
+one another is drawn on the other's travel-right.  The record's seats, built
+from the corridor stage's stated inputs, are what the drawing is seated from:
+the relation they give every such pair is the drawn one.  How many crossings
+a map may draw is held per map by ``test_drawn_crossings.py``.
 """
 
 from __future__ import annotations
 
 import ast
-import re
 from collections import defaultdict
-from functools import cache
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
-import corridor_order_reference as reference
+import corridor_drawn_order as drawn_order
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
+from nf_metro.layout.corridor_membership import flat_legs
 from nf_metro.layout.corridor_order import (
+    CorridorCrossing,
     CorridorOrders,
-    screen_ranks,
+    corridor_seats,
     travel_right,
 )
 
@@ -35,138 +36,122 @@ CURATED = tuple(
     for p in sorted([*EXAMPLES.rglob("*.mmd"), *FIXTURES.rglob("*.mmd")])
     if "invalid" not in p.parts and not p.stem.startswith("seed_")
 )
-RATCHET = ROOT / "tests" / "data" / "corridor_order_ratchet.txt"
-UNSTATED = {
-    "examples/topologies/same_line_fan_distinct_descent.mmd": "a route pass "
-    "moves a fan branch's traverse off its decided gap, so the record and the "
-    "drawing hold different corridors (#2094 A4)",
-}
-"""Maps whose drawn corridors the corridor membership does not state, by why
-and by the #2094 step that owns the decision: the record orders other
-corridors than the drawing holds."""
 
 
-def _rel(path: Path) -> str:
-    return str(path.relative_to(ROOT))
-
-
-@cache
-def _ratchet() -> dict[str, frozenset[str]]:
-    """Per map, the census rows: ``order <strip> <line>:<travel> <line>:<travel>``
-    and ``crossings <drawn> -> <rule>``."""
-    out: dict[str, set[str]] = defaultdict(set)
-    for line in RATCHET.read_text().splitlines():
-        body = line.split("#", 1)[0].strip()
-        if body:
-            rel, row = re.split(r"\s+", body, maxsplit=1)
-            out[rel].add(row)
-    return {rel: frozenset(rows) for rel, rows in out.items()}
-
-
-def _census(
+def _drawn(
     path: Path,
-) -> tuple[list[reference.Entry], reference.Result] | None:
+) -> tuple[list[drawn_order.Entry], dict[tuple[int, int], int]] | None:
+    """The drawn corridor legs of the map at *path* and the drawn relation of
+    each two that run beside one another, or ``None`` where it renders no
+    corridor plan."""
     observed = corpus_observed_render(path)
     found = CORRIDOR_REDECISIONS[path]
     if observed is None or found.plan is None:
         return None
     plan = observed.plan
-    graph = plan.graph
-    entries = reference.drawn_entries(graph, plan, set(found.plan.paths))
-    priority = {lid: i for i, lid in enumerate(graph.lines)}
-    ranks = reference.section_ranks(graph)
-
-    def rank_of(edge: reference.EdgeKey) -> int:
-        return ranks.get(reference.source_section(graph, edge[0]) or "", len(ranks))
-
-    return entries, reference.evaluate(entries, priority, rank_of)
+    entries = drawn_order.drawn_entries(plan.graph, plan, set(found.plan.paths))
+    return entries, drawn_order.drawn_relations(entries)
 
 
-def _rows(
-    entries: list[reference.Entry],
-    relations: dict[tuple[int, int], tuple[int, int]],
-    drawn_crossings: int,
-    crossings: int,
-) -> frozenset[str]:
-    rows = {
-        f"order {a.strip} {a.line}:{a.travel:+d} {b.line}:{b.travel:+d}"
-        for (x, y), (rule, drawn) in relations.items()
-        if rule != drawn
-        for a, b in [(entries[x], entries[y])]
-    }
-    if rows:
-        rows.add(f"crossings {drawn_crossings} -> {crossings}")
-    return frozenset(rows)
+def _nth(legs: Iterable[tuple[Any, Any, int]]) -> dict[tuple[Any, Any, int], int]:
+    """Per ``(edge, key, leg)``, the leg's place among its connection's legs
+    in that key."""
+    seen: dict[tuple[Any, Any], int] = defaultdict(int)
+    out: dict[tuple[Any, Any, int], int] = {}
+    for edge, key, leg in sorted(legs, key=lambda found: (found[0], found[2])):
+        out[(edge, key, leg)] = seen[(edge, key)]
+        seen[(edge, key)] += 1
+    return out
 
 
-def reference_rows(path: Path) -> frozenset[str] | None:
-    """The census rows of the map at *path*, or ``None`` where it renders no
-    corridor plan."""
-    census = _census(path)
-    if census is None:
+def record_seats(
+    path: Path, orders: CorridorOrders | None = None
+) -> tuple[tuple[CorridorCrossing, ...], Mapping[tuple[Any, int], float]] | None:
+    """What the corridor record of the map at *path* states: its crossings
+    and every leg's seat, placed as the last routing pass placed them.  With
+    *orders*, the record the stage seats from them in the place of its
+    rule's."""
+    if corpus_observed_render(path) is None:
         return None
-    entries, result = census
-    return _rows(entries, result.pairs, result.drawn_crossings, result.rule_crossings)
+    record = CORRIDOR_REDECISIONS[path].record
+    placement = CORRIDOR_REDECISIONS[path].placement
+    if record is None or placement is None:
+        return None
+    crossings = record.crossings
+    groups = record.seats
+    if orders is not None:
+        inputs = CORRIDOR_REDECISIONS[path].order_inputs
+        assert inputs is not None
+        crossings = orders.crossings
+        groups = corridor_seats(
+            inputs,
+            orders,
+            pitch=groups.pitch,
+            radius=groups.radius,
+            clearance=groups.clearance,
+        )
+    return crossings, groups.seats(placement.boxes, placement.lanes)
 
 
 def record_rows(
     path: Path, orders: CorridorOrders | None = None
 ) -> frozenset[str] | None:
-    """The census rows the corridor order record (or *orders* in its place)
-    states for the map at *path*: its relation of each drawn co-occurrence,
-    against the drawn one, and its own crossings."""
-    census = _census(path)
-    if census is None:
+    """A row for every two legs drawn beside one another whose order the
+    corridor record of the map at *path* (the record seated from *orders*,
+    given them) states otherwise than drawn:
+    ``order <strip> <line>:<travel> <line>:<travel>``.
+
+    A drawn leg is the record's leg of the same connection and key, in turn."""
+    found = _drawn(path)
+    stated = record_seats(path, orders)
+    record = CORRIDOR_REDECISIONS[path].record
+    if found is None or stated is None or record is None:
         return None
-    entries, result = census
-    found = CORRIDOR_REDECISIONS[path]
-    orders = orders or found.orders
-    assert found.membership is not None and orders is not None
-    ordinal: dict[tuple[reference.EdgeKey, int], int] = {}
-    for edge, legs in found.membership.legs.items():
-        keyed = [i for i, leg in enumerate(legs) if leg.key is not None]
-        ordinal.update({(edge, leg): n for n, leg in enumerate(keyed)})
-    place = {
-        (entry.edge, ordinal[(entry.edge, entry.leg)]): (key, n)
-        for key, items in orders.orders.items()
-        for n, item in enumerate(items)
-        for entry in item.entries
+    entries, drawn_relations = found
+    _crossings, seats = stated
+    keyed = {
+        (edge, key, leg): seats[(edge, leg)]
+        for edge, leg in seats
+        for key in [flat_legs(record.runs[edge])[0][leg].key]
+        if key is not None
     }
-    ranks = screen_ranks(orders.orders, orders.low_travel)
-    relations: dict[tuple[int, int], tuple[int, int]] = {}
-    for (x, y), (_rule, drawn) in result.pairs.items():
-        a = place.get((entries[x].edge, entries[x].ordinal))
-        b = place.get((entries[y].edge, entries[y].ordinal))
-        if a is None or b is None:
-            relations[(x, y)] = (0, drawn)
-            continue
-        d = (ranks[a] - ranks[b]) * travel_right(a[0])
-        relations[(x, y)] = ((d > 0) - (d < 0), drawn)
-    corners = sum(1 for c in orders.crossings if c.corner is not None)
-    return _rows(entries, relations, result.drawn_crossings, corners)
+    turn = _nth(keyed)
+    place = {
+        (edge, (key.axis, key.low, key.high, int(key.travel.sign)), turn[ref]): (
+            key,
+            keyed[ref],
+        )
+        for ref in keyed
+        for edge, key, _leg in [ref]
+    }
+    drawn_turn = _nth((e.edge, e.key, e.ordinal) for e in entries)
+    rows: set[str] = set()
+    for (x, y), drawn in drawn_relations.items():
+        first, second = entries[x], entries[y]
+        a, b = (
+            place.get((e.edge, e.key, drawn_turn[(e.edge, e.key, e.ordinal)]))
+            for e in (first, second)
+        )
+        stated_relation = 0
+        if a is not None and b is not None:
+            d = (a[1] - b[1]) * travel_right(a[0])
+            stated_relation = (d > 0) - (d < 0)
+        if stated_relation != drawn:
+            rows.add(
+                f"order {first.strip} {first.line}:{first.travel:+d} "
+                f"{second.line}:{second.travel:+d}"
+            )
+    return frozenset(rows)
 
 
 @corpus_check(CURATED)
-def test_the_rule_differs_from_the_drawn_order_only_on_the_ratchet(
-    path: Path,
-) -> None:
-    rows = reference_rows(path)
-    if rows is None:
-        pytest.skip("no corridor plan rendered")
-    assert sorted(rows) == sorted(_ratchet().get(_rel(path), frozenset()))
-
-
-@corpus_check(
-    pytest.param(p, marks=pytest.mark.xfail(strict=True, reason=UNSTATED[rel]))
-    if (rel := _rel(p)) in UNSTATED
-    else p
-    for p in CURATED
-)
-def test_the_record_states_the_ratchet(path: Path) -> None:
+def test_the_record_orders_every_pair_as_drawn(path: Path) -> None:
+    """The drawing is seated from the record, so the two state one order:
+    no pair is ordered otherwise by the record than drawn."""
     rows = record_rows(path)
     if rows is None:
         pytest.skip("no corridor plan rendered")
-    assert sorted(rows) == sorted(_ratchet().get(_rel(path), frozenset()))
+    assert sorted(rows) == []
 
 
 def test_the_record_reads_no_drawn_geometry() -> None:

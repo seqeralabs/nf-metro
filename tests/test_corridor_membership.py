@@ -88,6 +88,32 @@ def _edge(edge: EdgeKey) -> str:
     return "|".join(edge)
 
 
+# ---- the run templates
+
+
+def test_no_run_template_is_the_mirror_image_of_another() -> None:
+    """The lookup mirrors a stated template to the sides it does not name, so
+    an entry equal to another's mirror image is a second owner of one rule."""
+    stated = membership_module._TEMPLATES
+    copies = []
+    for key, pattern in stated.items():
+        if not isinstance(pattern, str):
+            continue
+        for mirror in ("x", "y", "xy"):
+            text: str | None = pattern
+            image: tuple[Any, ...] = key
+            for axis in mirror:
+                text = text and membership_module._mirrored(text, axis)
+                names = {
+                    **membership_module._MIRRORED_NAMES[axis],
+                    **membership_module._MIRRORED_SIDES[axis],
+                }
+                image = tuple(names.get(part, part) for part in image)
+            if text is not None and image != key and stated.get(image) == text:
+                copies.append((key, mirror, image))
+    assert not copies
+
+
 # ---- the census
 
 
@@ -417,9 +443,9 @@ WITNESSES = [
         TOPOLOGIES / "manual_rl_row_nonconsumer_bypass.mmd",
         "__junction_consensus__exit_left|reporting__entry_right|rna",
         [
+            ((_Y, ("variant_calling",), (), -1), (2, 2)),
             ((_X, ("realign",), ("consensus",), 1), (1, 1)),
             ((_X, ("realign",), (), 1), (2, 2)),
-            ((_Y, ("variant_calling",), (), -1), (2, 2)),
             ((_Y, ("realign",), (), -1), (1, 1)),
             ((_X, (), ("realign",), -1), (2, 2)),
             ((_X, ("reporting",), ("realign",), -1), (1, 1)),
@@ -460,6 +486,39 @@ def test_a_witness_records_its_drawn_gaps_and_bands(
 
 def test_the_published_riboseq_map_is_recorded_as_drawn() -> None:
     assert _clean(EXAMPLES / "riboseq_metro.mmd")
+
+
+def test_a_jog_between_overlapping_columns_is_named_by_the_boxes_it_passes() -> None:
+    """Two columns whose boxes overlap leave no free gap between them: a jog
+    there is drawn under one column's box and over the other's, and is named
+    by both strips.  The same jog drawn through a box is in no strip."""
+    path = TOPOLOGIES / "stacked_top_entry_flanked_riser.mmd"
+    edge = ("c__exit_right", "d__entry_left", "side")
+    assert _clean(path)
+    observed = corpus_observed_render(path)
+    assert observed is not None
+    dm = oracle.drawn_map(observed.plan.graph, observed.plan)
+    grid = oracle.Grid(dm)
+    poly = next(points for key, points in dm.routes if key == edge)
+    ends = [
+        oracle._port_of(dm, grid, node, at)
+        for node, at in ((edge[0], poly[0]), (edge[1], poly[-1]))
+    ]
+    jog = [run for run in oracle.edge_runs(grid, poly, *ends) if run.axis == _Y][1]
+    assert [(leg.key, leg.span) for leg in jog.legs] == [
+        ((_Y, ("d",), (), -1), (1, 1)),
+        ((_Y, ("b",), ("c",), -1), (0, 0)),
+    ]
+    low, high = grid.box["d"][_Y]
+    assert not low < jog.c < high
+    through = (low + high) / 2
+    planted = [(x, through if y == jog.c else y) for x, y in poly]
+    struck = next(
+        run
+        for run in oracle.edge_runs(grid, planted, *ends)
+        if run.axis == _Y and run.c == through
+    )
+    assert [leg.kind for leg in struck.legs] == ["inside"]
 
 
 # ---- mutants of the record: each makes a clean witness's census fail

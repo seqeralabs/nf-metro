@@ -19,7 +19,6 @@ import pytest
 from conftest import (
     LANE_REACH_ABORT,
     LANE_REACH_STEMS,
-    RIGHT_ENTRY_WRAP_LANE_ABORT,
     content_corpus,
 )
 from corpus_sweep import corpus_check
@@ -118,8 +117,9 @@ STRESS_MAPS: tuple[object, ...] = (
     ("f8401830.mmd", {}),
     ("f8402199.mmd", {}),
     ("f8402349.mmd", {}),
+    ("f8403686.mmd", {}),
     ("f8403899.mmd", {}),
-    pytest.param("f8404507.mmd", {}, marks=RIGHT_ENTRY_WRAP_LANE_ABORT),
+    ("f8404507.mmd", {}),
     ("f8404589.mmd", {}),
     ("f8404703.mmd", {}),
     ("f8500171.mmd", {}),

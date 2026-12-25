@@ -389,7 +389,6 @@ def test_peeloff_snapshot_leaves_the_live_routes_untouched(
             for route in (
                 *(candidate.route for candidate in candidates),
                 *(candidate.route for candidate in context_candidates),
-                *(target.route for target in kwargs.get("additional_targets", ())),
                 *kwargs.get("sizing_population", ()),
             )
         }

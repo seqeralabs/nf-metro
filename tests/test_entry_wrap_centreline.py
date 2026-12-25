@@ -1,8 +1,7 @@
 """The entry-wrap family is built via a centreline + builder.
 
-``_route_left_entry_wrap``, ``_route_right_entry_wrap`` (its cross-row branch),
-and ``_build_right_entry_wrap_route`` (the shared body of the gap-above and
-around-below RIGHT-entry wraps) each describe their R-D-L-D-R / R-D-R-D-L loop
+The left-entry wrap and the RIGHT-entry wraps (cross-row, gap-above and
+around-below) each describe their R-D-L-D-R / R-D-R-D-L loop
 as a centreline and fan it with the bundle builder, rather than assembling
 per-line ``points`` / ``curve_radii`` by hand.  Each declares the co-travelling
 bundle via ``bundle_offsets``, so the builder anchors every corner on the

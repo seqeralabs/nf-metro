@@ -157,7 +157,7 @@ def test_default_bottom_legend_clears_a_wrapped_header():
     polylines = [S.apply_route_offsets(route, offsets) for route in routes]
     theme = resolve_theme(graph)
     header_placements = resolve_all_section_headers(
-        graph, theme.section_label_font_size, polylines, theme.title_font_size
+        graph, theme.section_label_font_size, polylines
     )
     max_x, max_y = S._compute_canvas_bounds(graph, routes, False, header_placements)
     lx, ly, lw, lh, show = S._position_legend(

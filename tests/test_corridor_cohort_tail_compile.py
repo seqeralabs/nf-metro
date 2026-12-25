@@ -679,9 +679,7 @@ def test_exit_turn_gap_allocation_pass_compiles_no_corridor_cohorts(
             (
                 bool(kwargs["pending_exit_turn_plan_ids"]),
                 bool(kwargs["settled_exit_turn_plan_ids"]),
-                kwargs["corridor_cohort_ledger"] is not None
-                or bool(kwargs["corridor_targets"])
-                or bool(kwargs["corridor_scalar_requests"]),
+                kwargs["corridor_cohort_ledger"] is not None,
             )
         )
         return real_execution(*args, **kwargs)

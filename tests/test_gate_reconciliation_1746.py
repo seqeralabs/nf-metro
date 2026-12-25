@@ -580,24 +580,14 @@ def test_short_same_destination_overlap_settles_as_one_planned_cohort(
     )
 
 
-def test_same_row_short_overlap_settles_every_route_system_owner(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Two same-row convergences each publish a requirement, and one move pays both.
+def test_same_row_short_overlaps_each_get_their_corner_runway() -> None:
+    """Two same-row convergences each turn in on a full corner runway.
 
-    Doubling the fixture gives one row boundary two route systems, each owing
-    its own target box a corner runway.  Both requirements have to be measured
-    on the live boxes, and the single translation the boundary allows has to be
-    the larger of what they ask -- here the same amount, since the copies are
-    congruent.
+    Doubling the fixture gives one row boundary two route systems.  The gaps
+    are widened for the record's seats before anything is drawn, so neither
+    system is left asking for clearance, and the two copies, being congruent,
+    are drawn alike.
     """
-    measured = _recorded_clearance_measurements(monkeypatch)
-    # The relocation puts both target boxes a chosen distance short of the
-    # runway their corner needs above the source row, so the deficit is a
-    # multiple of the settlement quantum rather than the ledger's 2px floor,
-    # where any smaller measurement would settle to the same coordinate.
-    expected_deficit = 10.0
-    relocated_y = 363.591
     path = TOPOLOGIES / "same_destination_short_overlap.mmd"
     header, body = path.read_text().split("graph LR", maxsplit=1)
     replacements = {
@@ -649,66 +639,36 @@ def test_same_row_short_overlap_settles_every_route_system_owner(
                 )
             ]
         )
-        source_bottom = max(
-            graph.sections[section_id].bbox_y + graph.sections[section_id].bbox_h
-            for section_id in ("source", "second_source")
-        )
-        for section_id in ("target", "second_target"):
-            section = graph.sections[section_id]
-            delta = relocated_y - section.bbox_y
-            section.bbox_y += delta
-            for station_id in section.station_ids:
-                graph.stations[station_id].y += delta
-        baseline = {
-            section_id: graph.sections[section_id].bbox_y
-            for section_id in ("target", "second_target")
-        }
         observed = build_observed_render_plan(graph, resolve_theme(graph))
 
-    requirements, demands = measured[0]
-
-    assert len({requirement.owner_id for requirement in requirements}) == 2
-    assert sorted(requirement.positive_section_ids for requirement in requirements) == [
-        ("second_target",),
-        ("target",),
-    ]
-    assert {requirement.negative_section_ids for requirement in requirements} == {
-        ("second_source", "source")
-    }
-    assert relocated_y == pytest.approx(
-        source_bottom + requirements[0].required - expected_deficit
-    )
-    assert len({requirement.required for requirement in requirements}) == 1
-    assert [demand.deficit for demand in demands] == [
-        pytest.approx(expected_deficit),
-        pytest.approx(expected_deficit),
-    ]
     assert observed.route_plan.boundary_clearance_requirements == ()
-    assert len(observed.route_plan.boundary_clearance_owner_ids) == 2
-    assert {
-        section_id: observed.plan.graph.sections[section_id].bbox_y
-        for section_id in baseline
-    } == pytest.approx(
-        {section_id: y + expected_deficit for section_id, y in baseline.items()}
-    )
+    drawn = observed.plan.graph
+    copies = []
     for section_id, line_ids in (
         ("target", ("assembly", "audit")),
         ("second_target", ("second_assembly", "second_audit")),
     ):
-        target_id = observed.plan.graph.sections[section_id].entry_ports[0]
+        box = drawn.sections[section_id]
         destination = {
-            route.line_id: route
+            route.line_id: route.points
             for route in observed.plan.routes
-            if route.edge.target == target_id
+            if route.edge.target == box.entry_ports[0]
         }
-        assert destination[line_ids[0]].points[1][0] == pytest.approx(
-            destination[line_ids[1]].points[1][0] + 4.0
-        )
+        assert set(destination) == set(line_ids)
+        columns = []
+        for line_id in line_ids:
+            (start_x, start_y), (end_x, end_y), (port_x, _) = destination[line_id][-3:]
+            assert start_x == pytest.approx(end_x)
+            assert abs(end_y - start_y) >= 2 * CURVE_RADIUS
+            assert port_x - end_x >= CURVE_RADIUS
+            columns.append(box.bbox_x - end_x)
+        assert columns[0] > columns[1]
+        copies.append(columns)
+    assert copies[0] == pytest.approx(copies[1])
     observed_routes = list(observed.plan.routes)
     assert (
         check_route_segment_crossings(
-            observed.plan.graph,
-            (dict(observed.plan.station_offsets), observed_routes),
+            drawn, (dict(observed.plan.station_offsets), observed_routes)
         )
         == []
     )

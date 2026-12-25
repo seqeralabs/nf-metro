@@ -125,15 +125,13 @@ def _with_crossings(case: _Case, rewrite: Callable[[Any], Any | None]) -> Any:
     record = plan.record
     crossings = tuple(
         kept
-        for kept in (rewrite(crossing) for crossing in record.orders.crossings)
+        for kept in (rewrite(crossing) for crossing in record.crossings)
         if kept is not None
     )
     graph = copy.copy(case.graph)
     graph._corridor_plan = dataclasses.replace(
         plan,
-        record=dataclasses.replace(
-            record, orders=dataclasses.replace(record.orders, crossings=crossings)
-        ),
+        record=dataclasses.replace(record, crossings=crossings),
     )
     return graph
 

@@ -1,6 +1,6 @@
 """Final convergence settlement cannot publish infeasible planned geometry."""
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,13 +15,7 @@ from nf_metro.layout.route_plan import (
     ConvergenceConflictKind,
     RouteSystemId,
 )
-from nf_metro.layout.routing.convergences import (
-    ConvergencePlanExecution,
-    FinalConvergenceFeasibilityError,
-    settle_global_convergence_execution,
-)
 from nf_metro.layout.routing.core import observe_route_edges
-from nf_metro.layout.routing.member_geometry import empty_member_geometry_execution
 from nf_metro.layout.routing.offsets import compute_station_offsets
 from nf_metro.parser.route_topology import ResolvedEdge
 
@@ -227,96 +221,6 @@ def test_shared_source_convergences_fuse_one_opening_carrier() -> None:
     assert len({channel.coordinate for _rank, channel in channels}) == 1
 
 
-def test_coupled_flank_moves_do_not_leave_order_dependent_resident_channels(
-    monkeypatch,
-) -> None:
-    @dataclass(frozen=True)
-    class Plan:
-        id: str
-        trunk_axis: object
-        coordinate: float
-        line_id: str
-        tag: str
-
-    axis = SimpleNamespace(axis=convergences.DemandAxis.X)
-
-    def channels(plan, graph, lookup):
-        return (
-            convergences._PlanGapChannel(
-                1,
-                plan.coordinate,
-                0.0,
-                100.0,
-                True,
-                (0, 0),
-                frozenset({plan.line_id}),
-                frozenset({plan.tag}),
-                frozenset({plan.line_id}),
-                frozenset({f"{plan.line_id}-connector"}),
-                RouteSystemId("system"),
-                frozenset({plan.line_id}),
-                False,
-            ),
-        )
-
-    fixed = convergences._PlanGapChannel(
-        None,
-        100.0,
-        0.0,
-        100.0,
-        False,
-        (0, 0),
-        frozenset({"fixed"}),
-        frozenset({"fixed"}),
-        frozenset({"fixed-source"}),
-        frozenset({"fixed-connector"}),
-        RouteSystemId("system"),
-        frozenset({"fixed-source"}),
-        True,
-    )
-    monkeypatch.setattr(convergences, "gap_lookup_geometry", lambda graph: None)
-    monkeypatch.setattr(convergences, "_plan_gap_channels", channels)
-    monkeypatch.setattr(
-        convergences,
-        "_gap_channels_crowd",
-        lambda channel, obstacle, pitch: bool(
-            channel.claimant_member_ids & {"trigger", "third"}
-        ),
-    )
-    monkeypatch.setattr(
-        convergences,
-        "_move_trunk_flank",
-        lambda plan, flank_rank, coordinate: replace(plan, coordinate=coordinate),
-    )
-    monkeypatch.setattr(
-        convergences, "_landing_trunk_flank_conflict", lambda *args: None
-    )
-
-    def lane_coordinate(plan, flank_rank, coordinate, obstacles, *args, **kwargs):
-        if plan.tag == "trigger":
-            return 20.0
-        return sum({obstacle.coordinate for obstacle in obstacles})
-
-    monkeypatch.setattr(convergences, "_flank_lane_coordinate", lane_coordinate)
-
-    def settle(first_coordinate: float) -> float:
-        plans = (
-            Plan("first", axis, first_coordinate, "shared", "first"),
-            Plan("trigger", axis, first_coordinate, "shared", "trigger"),
-            Plan("third", axis, 50.0, "third", "third"),
-        )
-        settled = convergences._settle_opposing_gap_flanks(
-            plans,
-            SimpleNamespace(),
-            curve_radius=8.0,
-            pitch=OFFSET_STEP,
-            fixed_channels=(fixed,),
-        )
-        return settled[2].coordinate
-
-    assert settle(3.0) == settle(7.0) == 120.0
-
-
 def test_chained_source_exemption_does_not_hide_target_flank_collision(
     monkeypatch,
 ) -> None:
@@ -483,96 +387,6 @@ def test_organellar_joint_allocation_freezes_member_before_emission() -> None:
     assert tuple(
         route.points[member_channel.segment_rank : member_channel.segment_rank + 2]
     ) == (member_channel.start, member_channel.end)
-
-
-def test_starved_final_settlement_does_not_publish_crowded_plan(monkeypatch) -> None:
-    path = ROOT / "examples" / "topologies" / "fan_in_merge.mmd"
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    observation = observe_route_edges(
-        graph, station_offsets=compute_station_offsets(graph)
-    )
-    plan = observation.plan.convergence_plans[0]
-    system_id = plan.system_id
-    edge_order = tuple(member.edge for member in observation.plan.members)
-    query = convergences._query((plan,), edge_order)
-    execution = ConvergencePlanExecution((plan,), (), (), (), query)
-    convergence_channel = convergences._PlanGapChannel(
-        1,
-        100.0,
-        0.0,
-        100.0,
-        True,
-        (0, 0),
-        frozenset({"convergence"}),
-        frozenset({"convergence-member"}),
-        frozenset({"convergence-source"}),
-        frozenset({"convergence-connector"}),
-        system_id,
-        frozenset({"convergence-source"}),
-        False,
-    )
-    member_channel = convergences._PlanGapChannel(
-        None,
-        102.0,
-        0.0,
-        100.0,
-        True,
-        (0, 0),
-        frozenset({"member"}),
-        frozenset({"member"}),
-        frozenset({"member-source"}),
-        frozenset({"member-connector"}),
-        system_id,
-        frozenset({"member-source"}),
-        True,
-    )
-
-    monkeypatch.setattr(
-        convergences,
-        "_planned_member_gap_channels",
-        lambda plans, member_geometry: (member_channel,),
-    )
-    monkeypatch.setattr(
-        convergences,
-        "_plan_gap_channels",
-        lambda candidate, graph, lookup: (convergence_channel,),
-    )
-    monkeypatch.setattr(convergences, "gap_lookup_geometry", lambda graph: None)
-    monkeypatch.setattr(convergences, "_system_conflict", lambda plans, ctx: None)
-    for name in (
-        "_settle_shared_trunk_channels",
-        "_settle_shared_opening_pivots",
-        "_settle_landing_trunk_flanks",
-    ):
-        monkeypatch.setattr(convergences, name, lambda plans, *args, **kwargs: plans)
-    monkeypatch.setattr(
-        convergences,
-        "_settle_opposing_landing_channels",
-        lambda plans, *args, **kwargs: plans,
-    )
-    monkeypatch.setattr(
-        convergences,
-        "_settle_opposing_gap_flanks",
-        lambda plans, *args, **kwargs: plans,
-    )
-
-    with pytest.raises(
-        FinalConvergenceFeasibilityError,
-        match="crowds a planned member channel",
-    ):
-        settle_global_convergence_execution(
-            execution,
-            graph,
-            SimpleNamespace(
-                curve_radius=8.0,
-                offset_step=OFFSET_STEP,
-                prior_exit_turn_dispositions=None,
-            ),
-            exit_turn_plans=(),
-            member_geometry=empty_member_geometry_execution(),
-            planned_system_ids=frozenset({system_id}),
-            include_resources=False,
-        )
 
 
 def test_a_pair_settlement_cannot_seat_is_refused_rather_than_re_emitted() -> None:

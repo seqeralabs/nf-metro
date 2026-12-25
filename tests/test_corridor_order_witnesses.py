@@ -1,8 +1,8 @@
 """Witnesses and mutants of the corridor order record, and its turns.
 
-A map witness is a curated map whose record states the census rows and
+A map witness is a curated map whose record orders every pair as drawn and
 whose record a mutant of one rule element (``corridor_order_mutants``) makes
-state other rows.  Each witness's record inputs, read at its corridor
+order a pair otherwise.  Each witness's record inputs, read at its corridor
 stage, are turned through the quarter turns and mirrors of the lane plan's
 rotation tests: under a turn the record turns with them, and under a mirror
 every chain's relation reverses.  The corridor stage itself is not rebuilt
@@ -12,6 +12,9 @@ Rule elements no clean curated map decides alone are witnessed on data.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import replace
@@ -21,7 +24,7 @@ from typing import Any
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS
 from corridor_order_mutants import MUTANTS
-from test_corridor_order import ROOT, _ratchet, _rel, record_rows
+from test_corridor_order import ROOT, record_rows, record_seats
 from test_lane_plan import LANE_TURN_EXCEPTIONS, ORDER_TURN_EXCEPTIONS, TURNS, _Turn
 
 import nf_metro.layout.corridor_order as order_module
@@ -29,9 +32,11 @@ from nf_metro.layout.corridor_membership import (
     Box,
     CorridorKey,
     End,
+    HeaderBox,
     Leg,
     Position,
     RunLegs,
+    header_box_id,
 )
 from nf_metro.layout.corridor_order import (
     CorridorOrders,
@@ -39,12 +44,15 @@ from nf_metro.layout.corridor_order import (
     LegEnd,
     OrderInputs,
     PinLane,
+    SeatError,
     Vote,
     VoteKind,
     _Rule,
     corridor_entries,
+    headers_passed_clear,
     orders_of,
     turn_together_of,
+    without_headers,
 )
 from nf_metro.layout.corridor_order import End as OrderEnd
 from nf_metro.layout.routing.common import Direction
@@ -73,18 +81,24 @@ WITNESSES = {
     "V3": [
         TOPOLOGIES / "stacked_right_ports_coincident.mmd",
         EXAMPLES / "longread_variant_calling.mmd",
+        TOPOLOGIES / "corridor_narrow_gap_fallback.mmd",
+        FIXTURES / "opposing_entry_partial_port_line.mmd",
+        FIXTURES / "regressions" / "cohort_reverse_frame_seating.mmd",
     ],
     "V3c": [TOPOLOGIES / "dogleg_exempt_distinct.mmd"],
     "V3m": [
-        FIXTURES / "opposing_entry_partial_port_line.mmd",
+        FIXTURES
+        / "run_patterns"
+        / "fork_top_exit_to_right_entries_below_and_level.mmd",
         ROOT / "tests" / "data" / "canvas_placement" / "f8500191.mmd",
+        FIXTURES / "curve_invariant_repros" / "rl_return_row_convergence.mmd",
     ],
     "T1": [
-        FIXTURES / "regressions" / "cohort_reverse_frame_seating.mmd",
+        TOPOLOGIES / "member_channel_runway_candidate_outside_band.mmd",
         TOPOLOGIES / "exit_run_three_drop_columns.mmd",
     ],
     "T2": [TOPOLOGIES / "convergence_fold_diamond.mmd"],
-    "T4": [TOPOLOGIES / "corridor_narrow_gap_fallback.mmd"],
+    "T4": [FIXTURES / "regressions" / "cross_column_perp_entry_overflow.mmd"],
     "chain-carry": [FIXTURES / "regressions" / "entry_trunk_row_bow.mmd"],
     "block-side": [TOPOLOGIES / "merge_offrow_continuation.mmd"],
     "items-overlap": [
@@ -92,9 +106,6 @@ WITNESSES = {
     ],
     "position-coordinate": [
         FIXTURES / "regressions" / "entry_slot_overlay_from_exit_forward.mmd"
-    ],
-    "chain-weight": [
-        FIXTURES / "curve_invariant_repros" / "rl_return_row_convergence.mmd"
     ],
 }
 """Per mutant, maps whose record it changes: the gate's per-orientation map
@@ -117,14 +128,17 @@ def _inputs(path: Path) -> OrderInputs:
     ids=lambda v: v if isinstance(v, str) else v.stem,
 )
 def test_a_mutant_changes_its_witness_record(name: str, path: Path) -> None:
-    """The witness's record states the census rows, and the mutant's does
-    not."""
+    """The witness's record orders every pair as drawn, and the record
+    seated from the mutant's orders is another, or cannot be seated."""
     inputs = _inputs(path)
-    want = _ratchet().get(_rel(path), frozenset())
-    assert record_rows(path) == want
+    assert record_rows(path) == frozenset()
     with MUTANTS[name]():
         mutant = orders_of(inputs)
-    assert record_rows(path, mutant) != want
+    try:
+        stated = record_seats(path, mutant)
+    except SeatError:
+        return
+    assert stated != record_seats(path)
 
 
 def test_the_straight_on_key_change_carries_a_chain() -> None:
@@ -134,8 +148,9 @@ def test_the_straight_on_key_change_carries_a_chain() -> None:
         _inputs(FIXTURES / "regressions" / "entry_trunk_row_bow.mmd")
     )
     rule = _Rule(entries, {}, lambda _edge: 0, lambda *_args: 0)
-    cos = rule.cooccurrences()
-    chains = rule.chains(cos, rule.items())
+    items = rule.items()
+    cos = rule.cooccurrences(items)
+    chains = rule.chains(cos, items)
     by_end = {(e.edge, e.leg, at): e for e in entries for at in (True, False)}
     straight = [
         corner
@@ -144,6 +159,38 @@ def test_the_straight_on_key_change_carries_a_chain() -> None:
         and (end.start if corner.at_start else end.end).side == 0
     ]
     assert straight
+
+
+def test_a_cycle_crossing_does_not_depend_on_the_hash_seed() -> None:
+    """A cycle break is recorded under one key of its channel whatever order
+    a set of its items iterates in."""
+    path = TOPOLOGIES / "convergent_offrow_exit_climb.mmd"
+    script = (
+        "import warnings; warnings.simplefilter('ignore')\n"
+        "from nf_metro.parser.mermaid import parse_metro_mermaid\n"
+        "from nf_metro.layout.engine import compute_layout\n"
+        "from pathlib import Path\n"
+        f"g = parse_metro_mermaid(Path({str(path)!r}).read_text())\n"
+        "compute_layout(g)\n"
+        "cycles = [c for c in g._corridor_plan.record.crossings if c.corner is None]\n"
+        "assert cycles\n"
+        "print(repr(cycles))\n"
+    )
+    outputs = set()
+    for seed in ("0", "1", "3"):
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={
+                **os.environ,
+                "PYTHONHASHSEED": seed,
+                "PYTHONPATH": str(ROOT / "src"),
+            },
+        )
+        outputs.add(result.stdout)
+    assert len(outputs) == 1
 
 
 # ---- turns of the record's inputs
@@ -231,19 +278,29 @@ class _GridTurn:
             )
             for leg in run.legs
         )
-        return RunLegs(
-            self.run_axis(run.axis),
-            self.position(run.lateral, lateral),
-            self.position(run.start, along),
-            self.position(run.end, along),
-            run.sign * self.image[along][1],
-            legs,
-            run.stop,
+        side = self.image[lateral][1]
+        return replace(
+            run,
+            axis=self.run_axis(run.axis),
+            lateral=self.position(run.lateral, lateral),
+            start=self.position(run.start, along),
+            end=self.position(run.end, along),
+            sign=run.sign * self.image[along][1],
+            legs=legs,
+            rests=run.rests * side,
+            across=tuple((sid, at * side, step) for sid, at, step in run.across),
         )
 
     def box(self, box: Box) -> Box:
+        """A header box turns with the side of its section it stands on."""
         (ax, ay), (bx, by) = self.turn.vec(*box[:2]), self.turn.vec(*box[2:])
-        return (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
+        turned = (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
+        if not isinstance(box, HeaderBox):
+            return turned
+        lateral = "X" if box.axis == "x" else "Y"
+        return HeaderBox(
+            turned, self.run_axis(box.axis), box.side * self.image[lateral][1]
+        )
 
     def lanes(self, lanes: Mapping[PinLane, float]) -> dict[PinLane, float]:
         """A pinned lane is a coordinate on its run's lateral axis, so it turns
@@ -296,8 +353,8 @@ def _decisions(inputs: OrderInputs) -> dict[tuple[Any, ...], int]:
         inputs.source_rank.__getitem__,
         turn_together_of(inputs.node_orders),
     )
-    cos = rule.cooccurrences()
     items = rule.items()
+    cos = rule.cooccurrences(items)
     chains = rule.chains(cos, items)
     decision, _margin = rule.decide(chains.root, rule.votes(cos, chains.linked, items))
 
@@ -371,6 +428,32 @@ def test_a_turned_witness_turns_its_record(path: Path, turn: _Turn) -> None:
         assert _record(orders_of(image)) == _turned_record(orders_of(inputs), grid)
 
 
+@pytest.mark.parametrize("turn", TURNS, ids=lambda t: t.name)
+def test_a_turned_header_is_read_on_the_side_it_stands(turn: _Turn) -> None:
+    """A strip open past a box ends at that box's header, or at its own edge
+    where the header owes nothing, on whichever side and axis a turn stands
+    the header; and a run passes clear of the headers it did before."""
+    inputs = _inputs(EXAMPLES / "longread_variant_calling.mmd")
+    grid = _GridTurn(turn, _sizes(inputs))
+    image = grid.inputs(inputs)
+    read = 0
+    for sid in sorted(s for s in inputs.boxes if header_box_id(s) in inputs.boxes):
+        key = grid.key(CorridorKey("y", (), (sid,), Direction.R))
+        for bare in (frozenset[str](), frozenset({sid})):
+            plain = without_headers(("y", (), (sid,)), inputs.boxes, bare)[sid]
+            turned = without_headers((key.axis, key.low, key.high), image.boxes, bare)[
+                sid
+            ]
+            assert turned == pytest.approx(grid.box(plain))
+            read += plain != inputs.boxes[sid]
+    assert read
+    assert headers_passed_clear(
+        corridor_entries(image), image.boxes, image.coordinates, image.lanes
+    ) == headers_passed_clear(
+        corridor_entries(inputs), inputs.boxes, inputs.coordinates, inputs.lanes
+    )
+
+
 # ---- data witnesses: the tiers, items, cycle break and position model
 
 
@@ -430,6 +513,22 @@ def test_a_line_holds_one_lane_where_its_entries_overlap() -> None:
             (_KEY, "a", 0),
             (_KEY, "a", 0),
         ]
+
+
+def test_a_tie_of_every_tier_goes_by_declaration_order() -> None:
+    """Two lines sharing a corridor with no vote between them lie in the
+    order they are declared in."""
+    entries = [_entry("a", 0, 3), _entry("b", 0, 3)]
+
+    def order() -> list[str]:
+        found = order_module.decide_orders(
+            entries, {"b": 0, "a": 1}, lambda _e: 0, None
+        )  # type: ignore[arg-type]
+        return [item.line for item in found.orders[_KEY]]
+
+    assert order() == ["b", "a"]
+    with MUTANTS["T4"]():
+        assert order() == ["a", "b"]
 
 
 def test_a_cycle_breaks_at_its_lightest_relation() -> None:

@@ -4,8 +4,8 @@ Each is a context that changes one element of
 :mod:`nf_metro.layout.corridor_order`: a vote kind's sign, a tier,
 the chain links, the block side, the items, the position model or the
 merge's weights and their count per chain.  ``test_corridor_order_witnesses``
-shows each one makes a clean witness map's record state other rows than the
-census.
+shows each one makes a witness map's record state another order than the map
+draws.
 """
 
 from __future__ import annotations

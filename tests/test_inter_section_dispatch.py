@@ -401,8 +401,8 @@ def test_a_bottom_exit_junctions_merge_trunk_routes_as_the_merge_trunk(
 
 
 def test_merge_entry_around_below_route_is_in_table() -> None:
-    assert H._route_merge_entry_around_below in {
-        rule.route for rule in H._INTER_SECTION_RULES
+    assert RouteFamilyId.MERGE_ENTRY_AROUND_BELOW in {
+        rule.family_id for rule in H._INTER_SECTION_RULES
     }
 
 

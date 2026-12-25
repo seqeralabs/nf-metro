@@ -316,21 +316,7 @@ ALL_FIXTURES = _discover_fixtures()
 
 def _y_spacing_55_fixtures() -> list[Any]:
     """``ALL_FIXTURES`` for a check laid out at ``y_spacing=55``."""
-    return [
-        pytest.param(
-            name,
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=ValueError,
-                reason="#2218: at y_spacing=55 this map's routing raises 'one "
-                "coincidence group contains conflicting planned axes', which "
-                "its layout's label probe surfaces",
-            ),
-        )
-        if name == "genomeassembly_staggered.mmd"
-        else name
-        for name in ALL_FIXTURES
-    ]
+    return list(ALL_FIXTURES)
 
 
 _FEATURE_MANIFEST = json.loads(
@@ -9418,17 +9404,20 @@ def test_inter_section_route_y_stays_within_row_band(fixture):
     Catches the variantbenchmarking case (issue #317) where 3-4 and 4-5
     inter-section bands dipped 250+ px through the lower-row Y band.
     """
+    from nf_metro.layout.phases.guards import _section_crown
+
     graph = _layout(fixture)
     offsets = compute_station_offsets(graph)
     routes = route_edges(graph, station_offsets=offsets)
 
-    # Compute Y bounds per grid row from rowspan=1 sections.
+    # Y bounds per grid row from rowspan=1 sections: each box and the header
+    # standing above it.
     row_band: dict[int, tuple[float, float]] = {}
     for sec in graph.sections.values():
         if sec.bbox_h <= 0 or sec.grid_row_span != 1:
             continue
         cur = row_band.get(sec.grid_row)
-        top = sec.bbox_y
+        top = _section_crown(graph, sec)
         bot = sec.bbox_y + sec.bbox_h
         if cur is None:
             row_band[sec.grid_row] = (top, bot)
@@ -11803,3 +11792,25 @@ def test_half_grid_stations_straddle_in_pairs(fixture):
                 f"anchor y={anchor:.1f}, with nothing at the mirrored slot "
                 f"y={2 * anchor - st.y:.1f} to straddle it"
             )
+
+
+def test_a_route_turning_back_in_one_strip_crosses_the_way_its_run_states():
+    """A route that passes a strip, takes one run across and passes the same
+    strip back is seated with the leg that run starts from on the side the
+    run leaves.  At ``y_spacing=55`` the raw assembly's feeder of genome
+    statistics goes round below: it descends left of the section, runs right
+    beneath it and rises into its entry, all in the one strip."""
+    graph = _layout("genomeassembly_staggered.mmd", y_spacing=55.0, _cache=False)
+    routes = route_edges(graph, station_offsets=compute_station_offsets(graph))
+    (feeder,) = (
+        route
+        for route in routes
+        if route.edge.source == "__junction_raw_asm__exit_right"
+        and "genome_statistics" in route.edge.target
+    )
+    descent, riser = (
+        a[0]
+        for a, b in zip(feeder.points, feeder.points[1:], strict=False)
+        if a[0] == b[0] and a[1] != b[1]
+    )
+    assert descent < riser

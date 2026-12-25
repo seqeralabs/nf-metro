@@ -87,7 +87,7 @@ def test_a_port_whose_lanes_do_not_stack_on_y_decides_no_order(side, direction):
     band = [_trunk("a", "sa", PORT), _trunk("b", "sb", PORT)]
     ctx = _ctx(graph, {"a": 4.0, "b": -4.0})
 
-    assert _band_port_constraints(_coincident_trunk_slots(band), ctx, []) == []
+    assert _band_port_constraints(_coincident_trunk_slots(band), ctx) == []
 
 
 def test_port_ordered_slots_at_one_y_are_a_restack_deficit_only_when_strict():

@@ -1,0 +1,137 @@
+"""Two runs of one line with a turn between them hold two lanes, in the order
+the turn states."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from nf_metro.api import prepare_graph, resolve_theme
+from nf_metro.layout import corridor_membership as membership
+from nf_metro.layout.corridor_order import _Seating
+from nf_metro.parser.model import PortSide
+from nf_metro.render.svg import build_render_plan
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "run_patterns"
+FORKS = (
+    "fork_top_exit_to_right_entries_below_and_level",
+    "fork_bottom_exit_to_bottom_and_right_entries",
+    "fork_top_exit_to_top_and_right_entries",
+    "fork_top_exit_to_left_entry_above_and_right_below",
+)
+
+
+def _arm(*runs: tuple[str, int, int]) -> list[SimpleNamespace]:
+    return [SimpleNamespace(axis=a, lateral=("gap", at), sign=s) for a, at, s in runs]
+
+
+OUT, OVER = ("x", 0, -1), ("y", 0, 1)
+SHORT = _arm(OUT, OVER, ("x", 3, 1), ("y", 5, -1))
+DOWN = _arm(OUT, OVER, ("x", 1, 1), ("y", 1, 1), ("x", 2, 1), ("y", 6, -1))
+UP = _arm(OUT, OVER, ("x", 1, -1), ("y", 2, 1), ("x", 4, 1))
+APART = _arm(OUT, ("y", 7, 1), ("x", 1, 1), ("y", 1, 1))
+
+
+def _seating(folded, spans=None) -> _Seating:
+    """The seat stage over stated runs alone, each run's usable stretch taken
+    from *spans*."""
+    seating = object.__new__(_Seating)
+    seating.folded = folded
+    seating.run_entries = {run: [run] for run in spans or {}}
+    seating.interval = (spans or {}).__getitem__
+    return seating
+
+
+def _side(arms, a, b, spans=None) -> int:
+    folded = {("s", name, "l"): runs for name, runs in arms.items()}
+    held = {
+        (("s", name, "l"), run): span for (name, run), span in (spans or {}).items()
+    }
+    first, second = (
+        SimpleNamespace(edge=("s", name, "l"), run=run) for name, run in (a, b)
+    )
+    return _seating(folded, held).turned_off(first, second)
+
+
+@pytest.mark.parametrize(
+    ("arms", "a", "b", "side"),
+    [
+        pytest.param({"t": DOWN}, ("t", 1), ("t", 3), 1, id="one-connection"),
+        pytest.param({"t": DOWN, "u": SHORT}, ("u", 1), ("t", 3), 1, id="sibling"),
+        pytest.param({"t": UP, "u": SHORT}, ("u", 1), ("t", 3), -1, id="sibling-up"),
+        pytest.param({"t": DOWN, "u": UP}, ("u", 3), ("t", 3), 1, id="parted"),
+        pytest.param({"t": DOWN, "u": SHORT}, ("u", 1), ("t", 1), 0, id="shared-run"),
+        pytest.param({"t": APART, "u": SHORT}, ("u", 1), ("t", 3), 0, id="never-one"),
+    ],
+)
+def test_the_turn_between_two_runs_states_their_order(arms, a, b, side) -> None:
+    assert (_side(arms, a, b), _side(arms, b, a)) == (side, -side)
+
+
+def test_arms_that_join_state_the_order_from_the_run_they_end_on() -> None:
+    long = _arm(("y", 1, 1), ("x", 1, 1), ("y", 4, 1), ("x", 6, 1))
+    short = _arm(("y", 4, 1), ("x", 6, 1))
+    folded = {("s", "t", "l"): long, ("q", "t", "l"): short}
+    early = SimpleNamespace(edge=("s", "t", "l"), run=0)
+    joined = SimpleNamespace(edge=("q", "t", "l"), run=0)
+    seating = _seating(folded)
+    assert seating.turned_off(early, joined) == 1
+    assert seating.turned_off(joined, early) == -1
+
+
+@pytest.mark.parametrize(("pinned", "side"), [(120, 1), (300, 0)])
+def test_a_run_on_its_ports_level_is_one_stroke_where_the_stretches_meet(
+    pinned, side
+) -> None:
+    """The arms' first level runs state two laterals; they can hold one lane
+    only where the pinned level lies in the other's stretch."""
+    spans = {("u", 1): (pinned, pinned), ("t", 1): (0, 194)}
+    assert _side({"t": APART, "u": SHORT}, ("u", 1), ("t", 3), spans) == side
+
+
+@pytest.mark.parametrize("name", FORKS)
+def test_a_forks_arms_draw_every_run_they_record(name) -> None:
+    path = FIXTURES / f"{name}.mmd"
+    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+    plan = build_render_plan(graph, resolve_theme(graph))
+    arms = [
+        points
+        for route, points in zip(plan.routes, plan.route_polylines, strict=True)
+        if route.edge.source.startswith("__junction")
+    ]
+    assert len(arms) == 2
+    for points in arms:
+        assert all(
+            (x0 == x1) != (y0 == y1)
+            for (x0, y0), (x1, y1) in zip(points, points[1:], strict=False)
+        )
+
+
+@pytest.mark.parametrize(
+    ("side", "target_row", "pattern"),
+    [
+        (PortSide.TOP, 2, "x#S y<S x>S y>S x>T y#T"),
+        (PortSide.TOP, 1, "x#S y<S x>T y#T"),
+        (PortSide.TOP, 0, "x#S y<S x>T y#T"),
+        (PortSide.BOTTOM, 0, "x#S y>S x>S y<S x>T y#T"),
+        (PortSide.BOTTOM, 1, "x#S y>S x>T y#T"),
+        (PortSide.BOTTOM, 2, "x#S y>S x>T y#T"),
+    ],
+)
+def test_a_staged_wrap_crosses_back_only_to_a_row_behind_its_exit(
+    side, target_row, pattern
+) -> None:
+    cells = {
+        "s": SimpleNamespace(rows=(1, 1)),
+        "t": SimpleNamespace(rows=(target_row, target_row)),
+    }
+    runs = SimpleNamespace(
+        grid=SimpleNamespace(cells=cells),
+        e=SimpleNamespace(
+            src=SimpleNamespace(section="s", side=side),
+            tgt=SimpleNamespace(section="t", side=PortSide.RIGHT),
+        ),
+    )
+    assert membership._staged_wrap_out(runs) == pattern

@@ -6,7 +6,6 @@ import pytest
 
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import (
-    OffsetRegime,
     compute_station_offsets,
     route_edges,
 )
@@ -324,99 +323,6 @@ def test_l_shape_route_quadrant_symmetry():
     assert rd.curve_radii == lu.curve_radii
 
 
-def test_around_section_below_dispatched_for_cross_row_left_entry():
-    """The around-section-below handler must fire for a LEFT entry port
-    reached from an opposite-row source when the short band-above-target
-    approach is unusable because its descent would cut through a section.
-
-    A source stacked above a *wider* neighbour cannot drop into the band
-    abutting the target (the lead-out channel lands in the neighbour's
-    bbox), so ``_left_entry_gap_above_is_clear`` defers and the feed loops
-    around below the whole stack instead.
-    """
-    import nf_metro.layout.routing.inter_section_handlers as ish
-
-    fixture = Path(__file__).parent.parent / "examples" / "topologies"
-    fixture = fixture / "corridor_narrow_gap_fallback.mmd"
-    graph = parse_metro_mermaid(fixture.read_text())
-    compute_layout(graph)
-
-    real = ish._route_around_section_below
-    captured: list = []
-
-    def hook(edge, src, tgt, entry_port, i, n, ctx):
-        result = real(edge, src, tgt, entry_port, i, n, ctx)
-        captured.append(result)
-        return result
-
-    ish._route_around_section_below = hook
-    try:
-        route_edges(graph)
-    finally:
-        ish._route_around_section_below = real
-
-    assert captured, "_route_around_section_below was not dispatched"
-    for r in captured:
-        # 6-point R-D-L-U-R shape.
-        assert len(r.points) == 6, f"expected 6 points, got {r.points}"
-        # All four corners concentric with the same radius (CW loop).
-        assert r.curve_radii is not None and len(r.curve_radii) == 4
-        assert len(set(r.curve_radii)) == 1, (
-            f"around-section corners must share one radius (CW loop); "
-            f"got {r.curve_radii}"
-        )
-
-
-@pytest.mark.parametrize(
-    ("fixture", "handler"),
-    [
-        ("around_section_below.mmd", "_route_left_entry_via_gap_above"),
-        ("around_below_ep_col_gt0.mmd", "_route_left_entry_via_gap_above"),
-        ("self_crossing_bridge.mmd", "_route_left_entry_via_gap_above"),
-        ("corridor_narrow_gap_fallback.mmd", "_route_around_section_below"),
-        ("genomic_pipeline.mmd", "_route_inter_row_gap_corridor"),
-    ],
-)
-def test_around_and_corridor_routes_built_from_centreline(fixture, handler):
-    """The gap-above, around-below and inter-row-corridor handlers route via
-    the centreline builder, so each is a 6-point loop with concentric, derived
-    corner radii (never hand-rolled) and route_edges' always-on curve
-    invariants stay green.
-    """
-    import nf_metro.layout.routing.inter_section_handlers as ish
-
-    root = Path(__file__).parent.parent / "examples"
-    candidate = root / "topologies" / fixture
-    path = candidate if candidate.exists() else root / fixture
-    graph = parse_metro_mermaid(path.read_text())
-    compute_layout(graph)
-
-    real = getattr(ish, handler)
-    captured: list = []
-
-    def hook(*args):
-        result = real(*args)
-        captured.append(result)
-        return result
-
-    setattr(ish, handler, hook)
-    try:
-        # route_edges runs assert_render_curve_invariants on its output; a flip
-        # or non-concentric corner from these handlers would raise here.
-        route_edges(graph)
-    finally:
-        setattr(ish, handler, real)
-
-    assert captured, f"{handler} was not dispatched for {fixture}"
-    for r in captured:
-        assert len(r.points) == 6, f"expected a 6-point loop, got {r.points}"
-        assert r.curve_radii is not None and len(r.curve_radii) == 4, (
-            f"expected 4 derived corner radii, got {r.curve_radii}"
-        )
-        assert all(c > 0 for c in r.curve_radii)
-        assert r.offset_regime is OffsetRegime.BAKED
-
-
 @pytest.mark.parametrize(
     "fixture",
     [
@@ -432,9 +338,9 @@ def test_left_entry_from_above_avoids_canvas_bottom_dive(fixture):
     the target takes the short inter-row approach, not a canvas-bottom wrap.
 
     Its inter-section feed must never descend below the target section's own
-    bottom edge -- the mirror of the RIGHT ``_route_right_entry_via_gap_above``
-    path -- rather than looping around below the whole stack and running the
-    full width back into the port.
+    bottom edge, as the RIGHT entry's band-above approach does not, rather
+    than looping around below the whole stack and running the full width back
+    into the port.
     """
     from nf_metro.parser.model import PortSide
 

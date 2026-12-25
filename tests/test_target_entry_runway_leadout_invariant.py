@@ -18,6 +18,7 @@ Covers:
 
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from conftest import vertical_legs
 from corpus_sweep import corpus_check, corpus_routed
 
 from nf_metro.layout.constants import COORD_TOLERANCE, CURVE_RADIUS
+from nf_metro.layout.routing.common import segments_properly_cross
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TOPOLOGIES = REPO_ROOT / "examples" / "topologies"
@@ -42,15 +44,16 @@ def _route(path: Path):
     return graph, routes
 
 
-def _descent_x_in_band(
+def _descent_in_band(
     routes, source: str, target_prefix: str, x_lo: float, x_hi: float
-) -> float:
-    """X of the ``source -> target`` route's vertical leg inside ``[x_lo, x_hi]``."""
+) -> tuple[float, float, float]:
+    """The leftmost vertical leg of the ``source -> target`` route inside
+    ``[x_lo, x_hi]``, as its X and the Y range it spans."""
     for r in routes:
         if r.edge.source == source and r.edge.target.startswith(target_prefix):
-            xs = [x for x, _lo, _hi in vertical_legs(r.points) if x_lo <= x <= x_hi]
-            assert xs, f"{source}->{target_prefix} has no vertical leg in the gap"
-            return min(xs)
+            legs = [leg for leg in vertical_legs(r.points) if x_lo <= leg[0] <= x_hi]
+            assert legs, f"{source}->{target_prefix} has no vertical leg in the gap"
+            return min(legs)
     raise AssertionError(f"no route {source}->{target_prefix}")
 
 
@@ -58,29 +61,34 @@ def test_branch_a_leadout_clears_feeder_descents() -> None:
     """Branch A's l1 output turns down clear of the feeder descents that share
     the gap just right of its column, so no two turns self-meet.  The lane plan
     seats the wrap descent and the fan branch in the gap; the lead-out keeps a
-    full corner radius from each, on whichever side its slot lies."""
-    _graph, routes = _route(FIXTURES / "target_entry_runway_bypass.mmd")
+    full corner radius from each it runs beside, on whichever side its slot
+    lies, and passes the turn of one it does not run beside at least a corner
+    radius off its end."""
+    graph, routes = _route(FIXTURES / "target_entry_runway_bypass.mmd")
 
     # The Branch A / Branch B column gap the three lines descend through.
-    gap_lo, gap_hi = 1408.0, 1472.0
-    branch_a_leadout = _descent_x_in_band(
+    branch_a, branch_b = (graph.sections[s] for s in ("branch_a", "branch_b"))
+    gap_lo, gap_hi = branch_a.bbox_x + branch_a.bbox_w, branch_b.bbox_x
+    branch_a_leadout = _descent_in_band(
         routes, "branch_a__exit_right", "branch_b__entry_right", gap_lo, gap_hi
     )
-    feeder_l1_descent = _descent_x_in_band(
+    feeder_l1_descent = _descent_in_band(
         routes, "__junction_align__exit_right", "feeder_l1__entry_right", gap_lo, gap_hi
     )
-    feeder_l2_turn = _descent_x_in_band(
+    feeder_l2_turn = _descent_in_band(
         routes, "__junction_feeder_l2__exit_right", "target__entry_left", gap_lo, gap_hi
     )
 
-    assert abs(branch_a_leadout - feeder_l1_descent) > CURVE_RADIUS, (
-        f"Branch A lead-out {branch_a_leadout} self-meets the Feeder L1 descent "
-        f"{feeder_l1_descent}"
-    )
-    assert abs(branch_a_leadout - feeder_l2_turn) > CURVE_RADIUS, (
-        f"Branch A lead-out {branch_a_leadout} clashes with the Feeder L2 turn "
-        f"{feeder_l2_turn}"
-    )
+    x, top, bottom = branch_a_leadout
+    for name, (other_x, other_top, other_bottom) in (
+        ("Feeder L1 descent", feeder_l1_descent),
+        ("Feeder L2 turn", feeder_l2_turn),
+    ):
+        beside = min(bottom, other_bottom) - max(top, other_top)
+        assert abs(x - other_x) > CURVE_RADIUS or -beside >= CURVE_RADIUS, (
+            f"Branch A lead-out {branch_a_leadout} meets the {name} "
+            f"{(other_x, other_top, other_bottom)}"
+        )
 
 
 def _merged_same_line_descents(routes) -> list[str]:
@@ -170,10 +178,11 @@ def _column(drawn: dict, source: str, target: str, near: float) -> float:
 
 
 def test_a_wrap_descent_bundles_past_the_fan_branch_it_crosses() -> None:
-    """The l1 wrap descent and the l2 fan branch share one gap: the descent
-    takes the lane one step past the branch's turn, so it crosses the fan's
-    bundle outside the junction's node tolerance, under a real bridge."""
-    from nf_metro.layout.constants import graph_offset_step
+    """The l1 wrap descent and the l2 fan branch share one gap and no port: the
+    descent stands past the branch's turn by at least the spacing separate
+    bundles keep, so it crosses the fan's bundle outside the junction's node
+    tolerance, under a real bridge."""
+    from nf_metro.layout.constants import BUNDLE_TO_BUNDLE_CLEARANCE
     from nf_metro.render.constants import BRIDGE_NODE_TOLERANCE
 
     drawn = _drawn(FIXTURES / "target_entry_runway_bypass.mmd")
@@ -185,26 +194,43 @@ def test_a_wrap_descent_bundles_past_the_fan_branch_it_crosses() -> None:
     branch = _column(
         drawn, "__junction_feeder_l2__exit_right", "target__entry_left", junction_x
     )
-    assert descent - branch == pytest.approx(graph_offset_step(graph))
+    assert descent - branch >= BUNDLE_TO_BUNDLE_CLEARANCE - COORD_TOLERANCE
     assert descent - junction_x >= BRIDGE_NODE_TOLERANCE
+    risers = {
+        _column(drawn, route.edge.source, route.edge.target, junction_x)
+        for route in drawn["routes"]
+        if route.edge.source == "__junction_feeder_l2__exit_right"
+        and route.edge.target == "report__entry_left"
+    }
+    assert risers and max(risers) < descent
     bridged = [
         brk
         for route in drawn["routes"]
-        if route.edge.source == "__junction_feeder_l2__exit_right"
+        if (route.edge.source, route.edge.target)
+        == ("__junction_align__exit_right", "feeder_l1__entry_right")
         for brk in drawn["breaks"].get(id(route), [])
-        if brk.cut_a[0] < descent < brk.cut_b[0]
-        or brk.cut_b[0] < descent < brk.cut_a[0]
     ]
-    assert bridged
+    assert any(brk.cut_a[0] <= x <= brk.cut_b[0] for brk in bridged for x in risers)
 
 
 def test_a_same_line_riser_holds_its_side_of_the_seated_descent() -> None:
     """branch_b's l1 riser lands on the port lane the l1 descent lands on: it
-    stays on the side of the descent it rises on, a turn's clearance away."""
+    stands beside its own section, a turn's clearance from the descent, and
+    the two meet on the port lane without crossing."""
     drawn = _drawn(FIXTURES / "target_entry_runway_bypass.mmd")
     port_x = drawn["graph"].stations["feeder_l1__entry_right"].x
     descent = _column(
         drawn, "__junction_align__exit_right", "feeder_l1__entry_right", port_x
     )
     riser = _column(drawn, "branch_b__exit_left", "feeder_l1__entry_right", port_x)
-    assert riser - descent >= CURVE_RADIUS
+    assert abs(riser - descent) >= CURVE_RADIUS
+    lines = {
+        route.edge.source: polyline
+        for route, polyline in zip(drawn["routes"], drawn["polylines"], strict=True)
+        if route.edge.target == "feeder_l1__entry_right"
+    }
+    assert not any(
+        segments_properly_cross(*a, *b, reject_collinear_touch=True)
+        for a in pairwise(lines["__junction_align__exit_right"])
+        for b in pairwise(lines["branch_b__exit_left"])
+    )

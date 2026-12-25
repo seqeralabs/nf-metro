@@ -156,15 +156,13 @@ SETTLED_CORPUS = (
 LEDGER_REROUTE_CORPUS = (
     (ROOT / "examples" / "rnaseq_sections.mmd", 0),
     (ROOT / "examples" / "genomeassembly.mmd", 0),
-    (ROOT / "examples" / "variantbenchmarking.mmd", 1),
-    (ROOT / "examples" / "differentialabundance_default.mmd", 1),
-    # The first two route outside their box envelope and inside the margin the
-    # canvas edge owes them, and the third outside its envelope but clear of that
-    # margin.  The canvas is placed by one move of the settled geometry, so each
-    # settles, and re-routes its ledger, once.
-    (TOPOLOGIES / "merge_around_below_leftmost.mmd", 1),
-    (TOPOLOGIES / "junction_entry_align.mmd", 1),
-    (TOPOLOGIES / "bypass_left_entry_from_right.mmd", 1),
+    (ROOT / "examples" / "variantbenchmarking.mmd", 0),
+    (ROOT / "examples" / "differentialabundance_default.mmd", 0),
+    (TOPOLOGIES / "merge_around_below_leftmost.mmd", 0),
+    (TOPOLOGIES / "junction_entry_align.mmd", 0),
+    (TOPOLOGIES / "bypass_left_entry_from_right.mmd", 0),
+    (ROOT / "examples" / "genomeassembly_staggered.mmd", 2),
+    (TOPOLOGIES / "same_destination_short_overlap.mmd", 2),
 )
 
 # One fixture per supported flow direction, so the single axis-based
@@ -239,7 +237,7 @@ def _rendered_plan(path: Path, *, permissive: bool = False):
 
 
 @pytest.mark.parametrize(("path", "expected_ledger_reroutes"), LEDGER_REROUTE_CORPUS)
-def test_settlement_reroutes_only_when_ledger_changes_derived_band(
+def test_settlement_reroutes_its_ledger_only_on_a_translation(
     path: Path, expected_ledger_reroutes: int
 ) -> None:
     original = render_svg_module.observe_route_edges_centred

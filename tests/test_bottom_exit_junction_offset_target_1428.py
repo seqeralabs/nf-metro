@@ -2,7 +2,7 @@
 intervening section.
 
 A section's ``exit: bottom`` that fans to several targets in the row below is
-routed by ``_route_bottom_exit_junction``.  A target one or more columns past a
+routed by the bottom-exit junction route.  A target one or more columns past a
 same-row neighbour is reached over the clear inter-row gap, so its horizontal
 leg never cuts through the neighbour's interior.
 """

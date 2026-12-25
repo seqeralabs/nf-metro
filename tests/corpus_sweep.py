@@ -40,7 +40,9 @@ from nf_metro.layout.corridor_membership import (
 )
 from nf_metro.layout.corridor_order import (
     CorridorOrders,
+    CorridorRecord,
     OrderInputs,
+    SeatInputs,
     order_inputs,
     orders_of,
 )
@@ -445,6 +447,10 @@ class CorridorRedecisions:
     ``order_inputs``."""
     stage: tuple[Any, Any] | None = None
     """The last corridor stage's routing context and the paths it decided."""
+    record: CorridorRecord | None = None
+    """The corridor record the layout sealed."""
+    placement: SeatInputs | None = None
+    """The placement the last routing pass seated the record against."""
 
 
 CORRIDOR_REDECISIONS: dict[Path, CorridorRedecisions] = register_cache({})
@@ -478,7 +484,14 @@ def _redeciding_corridor_paths(found: CorridorRedecisions) -> Iterator[None]:
             ] + ["|".join(key) for key in plan.paths.keys() - again.keys()]
         return ctx
 
+    place = CorridorRecord.place
+
+    def placed(record: CorridorRecord, inputs: SeatInputs) -> Any:
+        found.placement = inputs
+        return place(record, inputs)
+
     with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(CorridorRecord, "place", placed)
         mp.setattr(routing_core, "build_active_routing_context", build)
         mp.setattr(inter_section_handlers, "corridor_paths", decide)
         yield
@@ -498,6 +511,8 @@ def corpus_observed_render(path: Path) -> ObservedRenderPlan | None:
         with warnings.catch_warnings(), _redeciding_corridor_paths(found):
             warnings.simplefilter("ignore")
             graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+            if graph._corridor_plan is not None:
+                found.record = graph._corridor_plan.record
             return build_observed_render_plan(graph, resolve_theme(graph))
     except Exception:  # noqa: BLE001 - a map that cannot render has no plan
         return None

@@ -191,7 +191,6 @@ def _variant_probe_aborts() -> dict[tuple[str, str], tuple[type[BaseException], 
     from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 
     fan = (FanRouteInvariantError, "planned fan fan-plan|")
-    member = (RuntimeError, "member geometry plan route-member-geometry|")
     exit_turn = (ExitTurnInvariantError, "exit-turn plan exit-turn-plan|")
     topologies = "examples/topologies"
     multiline = f"{topologies}/bottom_exit_stacked_right_entry_multiline_branch.mmd"
@@ -209,17 +208,9 @@ def _variant_probe_aborts() -> dict[tuple[str, str], tuple[type[BaseException], 
         (f"{topologies}/stacked_split_left_entry_drop.mmd", "leaf:source"): fan,
         (f"{topologies}/tb_bottom_exit_bundle_jog.mmd", "leaf:up"): fan,
         (f"{topologies}/tb_right_entry_stack.mmd", "leaf:upper"): fan,
-        (f"{topologies}/bottom_exit_stacked_right_entry_fan.mmd", "m0"): fan,
-        (multiline, "r180"): fan,
-        (multiline, "r270"): member,
-        (multiline, "m0"): fan,
-        (multiline, "m90"): member,
-        (multiline, "m180"): fan,
         (f"{topologies}/bt_perp_left_entry_right_exit.mmd", "r180"): fan,
-        (f"{topologies}/orbit_perp_exit_back_row_entry.mmd", "r270"): exit_turn,
-        (f"{topologies}/orbit_perp_exit_back_row_entry.mmd", "m90"): exit_turn,
-        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "r90"): fan,
-        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "m270"): fan,
+        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "r90"): exit_turn,
+        (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "m270"): exit_turn,
     }
 
 
@@ -463,16 +454,6 @@ def known_curve_abort(*issues: str, reason: str) -> pytest.MarkDecorator:
         strict=True,
         reason=f"{', '.join(issues)}: {reason}",
     )
-
-
-# tests/data/canvas_placement/f8404507.mmd's render abort.
-RIGHT_ENTRY_WRAP_LANE_ABORT = known_curve_abort(
-    "#2094",
-    reason="the right-entry wraps into sec2__entry_right pick their descent "
-    "channels from each source bundle's fan rank, not the entry's planned "
-    "lane, so l3's wrap from sec0's junction lands on l1's channel and fuses "
-    "with it",
-)
 
 
 # Fixtures whose render aborts on a tracked curve defect, keyed by path from the

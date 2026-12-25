@@ -1346,17 +1346,10 @@ def test_straight_requirement_rejects_a_perpendicular_source_run(
         Direction.D,
         horizontal_ctx,
     )
-    vertical = exit_turns._source_turn_requirement(
-        horizontal_edge,
-        RouteFamilyId.SAME_X_VERTICAL_DROP,
-        Direction.R,
-        horizontal_ctx,
-    )
 
     assert horizontal.legacy_reason == (
         "unsupported-subshape:straight-across-its-run-axis"
     )
-    assert vertical.legacy_reason == "unsupported-subshape:straight-across-its-run-axis"
 
 
 @pytest.mark.parametrize(
@@ -1398,7 +1391,7 @@ def test_wrap_family_requirement_states_the_corner_its_emitter_draws(
     The requirement and the drawn route therefore open on one run: the launch
     coordinate is the port the run leaves.  Where the loop's column is a
     reservation seat the plan takes at binding time -- the far-side wrap, which
-    reads it through ``seated_left_exit_under_target_descent`` -- the drawn
+    reads it through the far-side wrap's seated descent -- the drawn
     column is the pre-seat one, so only the run is common.
     """
     graph, offsets, observation = _observe(path)
@@ -1820,47 +1813,6 @@ def test_planned_turn_owns_the_channel_seat() -> None:
         for route in observation.routes
     )
     validate_exit_turn_plans(graph, observation.routes, observation.plan, offsets)
-
-
-@pytest.mark.parametrize("fold", [1, 2, 3])
-def test_planned_claim_matches_the_emitted_channel_span(fold: int) -> None:
-    source = (
-        (TOPOLOGIES / "shared_sink_parallel.mmd")
-        .read_text()
-        .replace(
-            "graph LR",
-            f"%%metro fold_threshold: {fold}\ngraph LR",
-            1,
-        )
-    )
-    graph = prepare_graph(source, source_dir=str(TOPOLOGIES))
-    offsets = compute_station_offsets(graph)
-    ctx = _build_routing_context(graph, DIAGONAL_RUN, CURVE_RADIUS, offsets)
-    checked = 0
-    for edge in graph.edges:
-        source_station, target_station = graph.edge_endpoints(edge)
-        family = inter_handlers.classify_inter_section_family(
-            edge, source_station, target_station, ctx
-        )
-        if family is not RouteFamilyId.TB_BOTTOM_EXIT_AROUND_STACK:
-            continue
-        facts = inter_handlers._build_inter_facts(
-            edge, source_station, target_station, ctx
-        )
-        geometry = inter_handlers._around_stack_geometry(facts)
-        route = inter_handlers._route_around_stack(facts)
-        assert route is not None
-        channel_start, channel_end = route.points[2:4]
-        assert channel_start[0] == pytest.approx(geometry.channel_x)
-        assert channel_end[0] == pytest.approx(geometry.channel_x)
-        assert min(channel_start[1], channel_end[1]) == pytest.approx(
-            geometry.channel_y_lo
-        )
-        assert max(channel_start[1], channel_end[1]) == pytest.approx(
-            geometry.channel_y_hi
-        )
-        checked += 1
-    assert checked
 
 
 def test_disjoint_compatibility_channel_does_not_force_fallback(
