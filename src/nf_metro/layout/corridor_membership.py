@@ -1155,11 +1155,14 @@ def _own_track_u(r: _Runs) -> str:
 
 def _top_exit_turn_in(r: _Runs) -> str:
     """A top exit's fork turns straight into a side entry standing above its
-    row; any other it reaches over the top of its source."""
+    row that faces it; any other it reaches over the top of its source, on
+    the entry's own side of the target."""
     s, t = (r.grid.cells[x.section] for x in (r.e.src, r.e.tgt))
-    if t.rows[1] < s.rows[0]:
+    left = r.e.tgt.side is PortSide.LEFT
+    faces = s.cols[1] < t.cols[0] if left else s.cols[0] > t.cols[1]
+    if faces and t.rows[1] < s.rows[0]:
         return "x#S y#T"
-    return f"x#S y<S {'x<T' if r.e.tgt.side is PortSide.LEFT else 'x>T'} y#T"
+    return f"x#S y<S {'x<T' if left else 'x>T'} y#T"
 
 
 def _level_ports(r: _Runs) -> str:
