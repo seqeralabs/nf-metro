@@ -26,7 +26,6 @@ from nf_metro.layout.phases.junctions import _resolve_source_xy
 from nf_metro.layout.port_order_plan import SideRule, port_travel
 from nf_metro.layout.route_topology import divergence_junction_exit_ports
 from nf_metro.layout.routing.common import right_normal_axis_sign
-from nf_metro.layout.routing.invariants import CurveInvariantError
 from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.trailing_exits import stack_diverted_junction_branches
 from nf_metro.parser.model import PortSide
@@ -361,25 +360,12 @@ def test_sibling_leaving_the_column_clears_the_stack() -> None:
     assert not violations, [violation.message for violation in violations]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=CurveInvariantError,
-    reason=(
-        "#2135 step S4: several diverting branches of one fork share one "
-        "slotted band, as LR siblings do. Until then neither branch diverts "
-        "and both straight drops run down the column's one centre X, so l1 "
-        "and l4 overlay each other on one vertical channel"
-    ),
-)
 def test_two_branches_past_the_stack_render() -> None:
+    """Both branches dropping past the stack are drawn, l1 and l4 on lanes of
+    their own: the render's curve check refuses a collinear overlay."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        try:
-            render_string(_TWO_BRANCHES_PAST_THE_STACK)
-        except CurveInvariantError as error:
-            assert "collinear overlay: line 'l1'" in str(error)
-            assert "line 'l4'" in str(error)
-            raise
+        assert render_string(_TWO_BRANCHES_PAST_THE_STACK)
 
 
 _ADJACENT_ROW_TRAILING_EXIT = """\

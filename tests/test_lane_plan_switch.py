@@ -878,11 +878,9 @@ DRAW_ABORTS: dict[str, Abort] = {
     "tests/fixtures/hash_seed_determinism/seed_15.mmd": _DEFECTIVE_CURVES,
     "tests/fixtures/hash_seed_determinism/seed_41.mmd": _DEFECTIVE_CURVES,
     "tests/fixtures/hash_seed_determinism/seed_77.mmd": _DEFECTIVE_CURVES,
-    f"{_REGRESSIONS}/cohort_grant_beside_seated_runs.mmd": _DEFECTIVE_CURVES,
     f"{_REGRESSIONS}/cohort_line_split_branches.mmd": _DEFECTIVE_CURVES,
     f"{_REGRESSIONS}/departure_order_fork_port_stop_tb.mmd": _DEFECTIVE_CURVES,
     f"{_REGRESSIONS}/perp_entry_column_feeder_conflict.mmd": _DEFECTIVE_CURVES,
-    f"{_REGRESSIONS}/perp_entry_column_opposite_side_fan.mmd": _DEFECTIVE_CURVES,
 }
 assert set(CURVE_ABORT_FIXTURES) <= set(DRAW_ABORTS)
 

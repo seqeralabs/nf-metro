@@ -21,7 +21,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from nf_metro import render_string
-from nf_metro.layout.routing.invariants import CurveInvariantError
 
 # nf-core/riboseq with a grid partition (row cuts after preprocessing/alignment,
 # novel_transcripts, and the orf_calling/psite/te_gene band) that seats a
@@ -35,21 +34,7 @@ RIBOSEQ_BAND_HOP = (
 
 
 def test_band_hop_drop_at_junction_column_no_bare_assert() -> None:
-    """A zero-length band-hop seam leg resolves to a turn-less seam, no bare assert.
-
-    This fixture pins seam construction. The member geometry emission check
-    and the curve invariant that guard the routes are both downstream of it, so
-    reaching either proves the seam was built without the assert: bypass
-    nesting lifting a member-plan-owned leg (or, past it, an unrelated
-    fan-overlay curve defect) aborts this fixture there, and that abort is
-    accepted. What must never recur is the bare ``AssertionError`` from reading
-    a heading off the zero-length run leg.
-    """
-    try:
-        svg = render_string(RIBOSEQ_BAND_HOP)
-    except CurveInvariantError:
-        return
-    except RuntimeError as error:
-        assert "owned segment" in str(error), error
-        return
+    """A zero-length band-hop seam leg resolves to a turn-less seam, no bare
+    assert, and the map renders whole."""
+    svg = render_string(RIBOSEQ_BAND_HOP)
     assert svg.startswith("<")

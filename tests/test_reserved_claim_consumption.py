@@ -39,6 +39,7 @@ from nf_metro.layout.route_reservations import (
     RowGapRegion,
     drawn_corridor_containment,
 )
+from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 from nf_metro.render.svg import ObservedRenderPlan, build_observed_render_plan
 
 _ROOT = Path(__file__).parents[1]
@@ -60,7 +61,14 @@ _CORPUS = _corpus()
 # cannot quietly absorb a new one.
 # Maps pinned to the abort each raises here, so a change of failure is a named
 # one.
-PINNED_ABORTS: dict[str, tuple[type[Exception], str]] = {}
+PINNED_ABORTS: dict[str, tuple[type[Exception], str]] = {
+    # The exit-turn planner's plan for sec0's TOP exit fan does not keep the
+    # source lanes the drawing compacts.
+    "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
+        ExitTurnInvariantError,
+        "source lane compaction was not preserved",
+    ),
+}
 
 KNOWN_NOT_RENDERING = frozenset(
     {

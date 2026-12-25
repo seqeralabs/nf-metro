@@ -177,6 +177,10 @@ def _probe_layout_aborts() -> dict[str, tuple[type[BaseException], str]]:
             ExitTurnInvariantError,
             "exit-turn plan exit-turn-plan|",
         ),
+        "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
+            ExitTurnInvariantError,
+            "exit-turn plan exit-turn-plan|",
+        ),
     }
 
 
@@ -431,6 +435,12 @@ def diff_station_coords(before: Coords, after: Coords, tol: float = 1e-6) -> lis
 # --- Parse/layout helpers ---
 
 
+def _exit_turn_error() -> type[Exception]:
+    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
+
+    return ExitTurnInvariantError
+
+
 def known_curve_abort(*issues: str, reason: str) -> pytest.MarkDecorator:
     """Strict xfail for a map whose render aborts on a tracked curve defect."""
     from nf_metro.layout.routing.invariants import CurveInvariantError
@@ -459,25 +469,12 @@ CURVE_ABORT_FIXTURES: dict[str, pytest.MarkDecorator] = {
         )
     ),
     "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd": (
-        known_curve_abort(
-            "#2124",
-            "#2148",
-            "#2125",
-            "#2127",
-            reason="sec0's RL TOP exit seats its lines in LR order; sec2's "
-            "BOTTOM entry crosses l1 and l4 in its own turn and overlays l0 and "
-            "l4 on its drop; __junction_sec0__exit_top's fan corners into sec1 are "
-            "non-concentric; s1n2->s1n3 lays l1 on l2's lane",
-        )
-    ),
-    "tests/fixtures/regressions/cohort_grant_beside_seated_runs.mmd": (
-        known_curve_abort(
-            "#2149",
-            "#2155",
-            reason="__junction_sec2__exit_bottom's LEFT-entry corner into sec3 "
-            "pinches l0 and l1 through non-concentric arc centres; l0 and l4 "
-            "overlay on one descent channel; l3's turn into "
-            "__merge_sec3__entry_left__l3 rounds to radius 1 of the 10 requested",
+        pytest.mark.xfail(
+            raises=_exit_turn_error(),
+            strict=True,
+            reason="#2148: the exit-turn planner's plan for sec0's RL TOP exit "
+            "differs from the drawn turn, ahead of the curve defects #2124, "
+            "#2125 and #2127 its drawing shows",
         )
     ),
 }

@@ -784,6 +784,9 @@ _PLAN_COVERAGE_ABORTS = {
     # seed_41 aborts in its convergence plan; test_hash_seed_determinism.py
     # pins that abort with its defect classes.
     FROZEN / "seed_41.mmd",
+    # Aborts in production in its exit-turn plan; test_known_curve_aborts.py
+    # pins that abort.
+    ROOT / "tests/fixtures/regressions/perp_entry_column_opposite_side_fan.mmd",
 }
 
 

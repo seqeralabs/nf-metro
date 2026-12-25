@@ -36,6 +36,7 @@ from nf_metro.render.bridges import (
     _same_line_is_fan,
     _segment_containing,
     _segment_intersection,
+    _uniform_gaps,
     compute_bridges,
 )
 from nf_metro.render.constants import BRIDGE_JOIN_TOLERANCE
@@ -50,7 +51,6 @@ from nf_metro.themes import DEFAULT_DARK_THEME
 
 EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
 TOPOLOGIES_DIR = EXAMPLES_DIR / "topologies"
-SEED_72 = Path(__file__).parent / "fixtures" / "hash_seed_determinism" / "seed_72.mmd"
 
 # Fixtures with at least one bridged crossing: the two crossing bundles share
 # a colour, so a gap is needed to show which passes over.
@@ -134,8 +134,10 @@ def test_bridge_span_lies_on_under_segment(path):
                 assert _perp_distance(pt, a, b) <= 1.0
 
 
-def test_seed72_straight_endpoint_bridges_keep_the_full_gap() -> None:
-    graph = parse_metro_mermaid(SEED_72.read_text())
+def test_computing_bridges_leaves_the_routes_untouched() -> None:
+    path = EXAMPLES_DIR / "genomic_pipeline.mmd"
+    graph = parse_metro_mermaid(path.read_text())
+    graph.source_dir = str(path.parent)
     compute_layout(graph)
     offsets = compute_station_offsets(graph)
     line_priority = {line_id: index for index, line_id in enumerate(graph.lines)}
@@ -144,24 +146,9 @@ def test_seed72_straight_endpoint_bridges_keep_the_full_gap() -> None:
         key=lambda route: -line_priority.get(route.line_id, -1),
     )
     polylines = [apply_route_offsets(route, offsets) for route in routes]
-    geometry_and_ownership = tuple(
-        (
-            tuple(route.points),
-            route.curve_radii,
-            route.route_system_id,
-            route.emission_member_id,
-            route.route_plan_ids,
-            route.route_system_owned_segment_ranks,
-        )
-        for route in routes
-    )
-    decision_fingerprint = _route_decision_fingerprint(routes)
 
-    bridges = compute_bridges(graph, routes, polylines, curve_radius=CURVE_RADIUS)
-
-    assert _route_decision_fingerprint(routes) == decision_fingerprint
-    assert (
-        tuple(
+    def geometry_and_ownership() -> tuple:
+        return tuple(
             (
                 tuple(route.points),
                 route.curve_radii,
@@ -172,54 +159,69 @@ def test_seed72_straight_endpoint_bridges_keep_the_full_gap() -> None:
             )
             for route in routes
         )
-        == geometry_and_ownership
-    )
-    # The l0/l3 pair leaves __junction_s2__exit_right on a bare two-point
-    # run (540 -> 602): neither end is a smoothed corner, so no corner
-    # clearance narrows the gap.
-    # One l0 descent crosses the run, at x=568, so the over bundle has zero
-    # span and the gap is BRIDGE_GAP_HALF either side of that descent.
-    for line_id, y in (("l0", 324.0), ("l3", 328.0)):
-        route = next(
-            route
-            for route in routes
-            if route.edge.source == "__junction_s2__exit_right"
-            and route.edge.target == "s5__entry_left"
-            and route.line_id == line_id
-        )
-        assert bridges[id(route)] == [
-            BridgeBreak(
-                seg_index=0,
-                cut_a=(562.0, y),
-                cut_b=(574.0, y),
-            )
-        ]
+
+    before = geometry_and_ownership()
+    decision_fingerprint = _route_decision_fingerprint(routes)
+
+    bridges = compute_bridges(graph, routes, polylines, curve_radius=CURVE_RADIUS)
+
+    assert bridges
+    assert _route_decision_fingerprint(routes) == decision_fingerprint
+    assert geometry_and_ownership() == before
 
 
-def test_straight_run_start_keeps_the_full_gap_against_a_clamped_corner() -> None:
-    """``lower``'s approach run leaves the s3 exit port (617 -> 655.3 at y=517.6)
-    and is crossed by two descents, at x=637 and x=641.  Its right end is a
-    smoothed corner, whose clearance stops the gap at 639.3; its left end is the
-    exit port, a straight run start that imposes no clearance, so the gap keeps
-    the full BRIDGE_GAP_HALF below the leftmost descent rather than being
-    pulled in to match the clamped side."""
-    _graph, routes, polylines, bridges = _bridges(
-        TOPOLOGIES_DIR / "same_destination_vertical_convergence.mmd"
+def test_a_bare_two_point_run_keeps_the_full_gap_at_both_ends() -> None:
+    """Two under-lines on bare two-point runs (560 -> 576) crossed by one
+    descent at x=568, 8 px from either end: neither end is a smoothed corner,
+    so no corner clearance narrows the gap, and the over bundle has zero span,
+    so the gap is BRIDGE_GAP_HALF either side of the descent on both lines."""
+    runs = [[(560.0, y), (576.0, y)] for y in (324.0, 328.0)]
+
+    gaps = _uniform_gaps(
+        [0, 1],
+        {0: 0, 1: 0},
+        runs,
+        [None, None],
+        [(568.0, 324.0), (568.0, 328.0)],
+        CURVE_RADIUS,
+        BRIDGE_GAP_HALF,
     )
-    route, points = next(
-        (route, points)
-        for route, points in zip(routes, polylines, strict=True)
-        if route.edge.source == "s3__exit_right"
-        and route.edge.target == "target__entry_left"
-    )
-    assert points[:2] == [(617.0, 517.6), (655.3, 517.6)]
-    assert bridges[id(route)] == [
-        BridgeBreak(
-            seg_index=0,
-            cut_a=(637.0 - BRIDGE_GAP_HALF, 517.6),
-            cut_b=(639.3, 517.6),
-        )
+
+    assert gaps == [
+        (index, 0, ((568.0 - BRIDGE_GAP_HALF, y), (568.0 + BRIDGE_GAP_HALF, y)))
+        for index, y in enumerate((324.0, 328.0))
     ]
+
+
+@pytest.mark.parametrize("reversed_run", [False, True], ids=["forward", "reversed"])
+def test_straight_run_start_keeps_the_full_gap_against_a_clamped_corner(
+    reversed_run: bool,
+) -> None:
+    """A run leaving an exit port (617 -> 655.3 at y=517.6) and turning at
+    655.3 is crossed by two descents, at x=637 and x=641.  The smoothed corner's
+    clearance stops the gap at 639.3; the port end is a straight run start that
+    imposes no clearance, so the gap keeps the full BRIDGE_GAP_HALF below the
+    leftmost descent rather than being pulled in to match the clamped side.
+    The gap is the same whichever way the run is drawn."""
+    run = [(617.0, 517.6), (655.3, 517.6), (655.3, 124.0)]
+    seg = 0
+    cut = ((637.0 - BRIDGE_GAP_HALF, 517.6), (639.3, 517.6))
+    if reversed_run:
+        run.reverse()
+        seg = 1
+        cut = (cut[1], cut[0])
+
+    gaps = _uniform_gaps(
+        [0],
+        {0: seg},
+        [run],
+        [[CURVE_RADIUS + 4.0]],
+        [(637.0, 517.6), (641.0, 517.6)],
+        CURVE_RADIUS,
+        BRIDGE_GAP_HALF,
+    )
+
+    assert gaps == [(0, seg, cut)]
 
 
 def test_bridge_gap_cannot_invade_horizontal_to_diagonal_curve() -> None:
