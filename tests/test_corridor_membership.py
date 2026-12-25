@@ -57,19 +57,10 @@ CURATED = tuple(
 )
 RATCHET = ROOT / "tests" / "data" / "corridor_membership_ratchet.txt"
 UNRESOLVED = {
-    "examples/topologies/bypass_left_entry_colspan_intervener.mmd": "the "
-    "channel above the bottom-row target's row is drawn above the "
-    "column-spanning box of the row before it, which the target stands "
-    "level with, a gap no predicate decides: for the row stacking (#2094 "
-    "7rp-8)",
     "examples/topologies/left_exit_sink_below.mmd": "the left-exit drop's "
     "lead passes under a shorter row-mate of its tall source, a level no "
     "predicate decides: for the corridor choice from structure (#2094 "
     "7rp-7)",
-    "examples/topologies/same_line_fan_distinct_descent.mmd": "the route "
-    "pass _bundle_divergent_distinct_traverses moves a fan branch's "
-    "traverse from its decided gap onto a sibling line's, a row gap higher: "
-    "goes with that pass (#2094 A4, mirrored passes)",
 }
 """Maps whose drawn routes the record does not state, by why and by the
 #2094 step that owns the decision."""
