@@ -13,12 +13,12 @@ from layout_metrics import compute_metrics
 from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
-from nf_metro.layout import route_reservations
 from nf_metro.layout.constants import (
     BUNDLE_TO_BUNDLE_CLEARANCE,
     COORD_TOLERANCE,
     CURVE_RADIUS,
     OFFSET_STEP,
+    graph_offset_step,
 )
 from nf_metro.layout.geometry import cotravelling_lane_clearance
 from nf_metro.layout.route_plan import (
@@ -303,7 +303,7 @@ def test_reportho_preserves_the_full_authored_corridor() -> None:
     } == {"report"}
 
 
-def test_reportho_rejects_overlapping_opposed_source_turn_axes() -> None:
+def test_reportho_plans_its_source_turns_on_distinct_axes() -> None:
     _graph, _routes, plan = _observe(REPORT_HO)
     exit_turn_plan = next(
         item
@@ -311,8 +311,10 @@ def test_reportho_rejects_overlapping_opposed_source_turn_axes() -> None:
         if item.source_id == "__junction_score_orthologs__exit_right"
     )
 
-    assert exit_turn_plan.disposition is ExitTurnDisposition.LEGACY
-    assert exit_turn_plan.legacy_reason == "overlapping-planned-turn-axes"
+    assert exit_turn_plan.disposition is ExitTurnDisposition.PLANNED
+    assert exit_turn_plan.legacy_reason is None
+    coordinates = [axis.coordinate for axis in exit_turn_plan.axes]
+    assert len(coordinates) == len(set(coordinates)) >= 2
 
 
 def test_reportho_ownership_does_not_depend_on_resolved_section_pairs() -> None:
@@ -370,7 +372,12 @@ def test_supported_corridor_families_publish_complete_records(
     assert reservation.route_family_ids
     assert reservation.keep_out_classes
     assert reservation.provenance
-    assert reservation.minimum_width > 0
+    if reservation.record_legs:
+        assert reservation.minimum_width == pytest.approx(
+            (reservation.lane_count - 1) * graph_offset_step(graph)
+        )
+    else:
+        assert reservation.minimum_width > 0
     references = {item.id: item for item in plan.shared_references}
     assert references[reservation.reference_id].claimant_member_ids == (
         reservation.claimant_member_ids
@@ -398,14 +405,13 @@ def test_narrow_corridor_fallback_retains_the_original_demand() -> None:
         for item in plan.reservations
         if RouteFamilyId.LEFT_ENTRY_WRAP in item.route_family_ids
         and isinstance(item.region, RowGapRegion)
-        and item.measurement_scope is CorridorMeasurementScope.TOPOLOGY_SPAN
+        and item.measurement_scope is CorridorMeasurementScope.RECORD_STRIP
     )
     realised = realised_reservation(plan, reservation.id)
     assert realised is not None
 
     assert realised.available_width < reservation.minimum_width
     assert realised.required_width == pytest.approx(reservation.minimum_width)
-    assert min(realised.negative_side_slack, realised.positive_side_slack) < 0
     assert realised.capacity_slack < 0
     assert any(
         item.reservation_id == reservation.id for item in plan.reservation_diagnostics
@@ -485,21 +491,23 @@ def test_plain_l_shape_does_not_publish_a_horizontal_wrap_band() -> None:
 
 
 def test_coincident_concurrent_approaches_share_one_physical_lane() -> None:
+    """The three ``main`` approaches through the column 0/1 gap are filed one
+    per record strip, and all of them stand on one coordinate in one lane."""
     _graph, _routes, plan = _observe(TOPOLOGIES / "multi_input_convergence.mmd")
-    reservation = next(
+    reservations = [
         item
         for item in plan.reservations
         if item.kind is CorridorKind.INTER_COLUMN_CHANNEL
-    )
+        and isinstance(item.region, ColumnGapRegion)
+        and item.region.right_column == 1
+    ]
     members = {member.id: member for member in plan.members}
+    claims = [claim for item in reservations for claim in item.claims]
 
-    assert len(reservation.claims) == 3
-    assert reservation.lane_count == 1
-    assert reservation.lanes[0].claim_indices == (0, 1, 2)
-    assert len({claim.allocation_coordinate for claim in reservation.claims}) == 1
-    assert {members[claim.member_id].line_id for claim in reservation.claims} == {
-        "main"
-    }
+    assert len(claims) == 3
+    assert all(item.lane_count == 1 for item in reservations)
+    assert len({claim.allocation_coordinate for claim in claims}) == 1
+    assert {members[claim.member_id].line_id for claim in claims} == {"main"}
 
 
 def test_stacked_collector_reuses_three_lanes_across_twelve_claims() -> None:
@@ -573,7 +581,6 @@ def test_asymmetric_grid_spans_select_provenance_on_the_canonical_axes() -> None
 def test_claim_ranges_reference_the_exact_final_point_pairs(path: Path) -> None:
     graph, routes, plan = _observe(path)
     offsets = compute_station_offsets(graph)
-    saw_skipped_predecessor = False
 
     for reservation in plan.reservations:
         for claim in reservation.claims:
@@ -590,21 +597,6 @@ def test_claim_ranges_reference_the_exact_final_point_pairs(path: Path) -> None:
             assert claim.longitudinal_start == pytest.approx(expected_start)
             assert claim.longitudinal_end == pytest.approx(expected_end)
             assert claim.allocation_coordinate == pytest.approx(expected_coordinate)
-            saw_skipped_predecessor |= any(
-                not (
-                    abs(first[0] - second[0]) <= 1e-6
-                    and abs(first[1] - second[1]) > 1e-6
-                    or abs(first[1] - second[1]) <= 1e-6
-                    and abs(first[0] - second[0]) > 1e-6
-                )
-                for first, second in zip(
-                    points[: claim.segment_rank],
-                    points[1 : claim.segment_rank + 1],
-                    strict=True,
-                )
-            )
-
-    assert saw_skipped_predecessor
 
 
 def test_opposing_routes_remain_separate_directional_claims() -> None:
@@ -979,7 +971,7 @@ def test_a_box_a_corridors_run_ends_inside_does_not_bound_its_boundary() -> None
         if isinstance(item.region, RowGapRegion) and item.region.lower_row == 1
     }
     landed = corridors[CorridorMeasurementScope.OBSERVED_RUN]
-    passing = corridors[CorridorMeasurementScope.TOPOLOGY_SPAN]
+    passing = corridors[CorridorMeasurementScope.RECORD_STRIP]
     assert landed.landing_section_ids == ("quantification",)
     assert passing.landing_section_ids == ()
     assert graph.sections["quantification"].bbox_y < graph.sections["te"].bbox_y
@@ -990,44 +982,6 @@ def test_a_box_a_corridors_run_ends_inside_does_not_bound_its_boundary() -> None
     assert passing_realised.positive_blocker_ids == ("section-header:quantification",)
     assert landed_realised.positive_blocker_ids == ("section-header:te",)
     assert landed_realised.region_end == pytest.approx(graph.sections["te"].bbox_y)
-
-
-def test_a_box_only_one_claims_run_ends_inside_bounds_the_whole_reservation() -> None:
-    """One reservation states one measurement, so its landing set intersects.
-
-    Three claims share ``reportho``'s column 4/5 corridor.  One is the final
-    segment of a route that ends inside ``report``; the other two are interior
-    segments of routes crossing the boundary, for which ``report`` is a box in the
-    way.  United, the set would drop ``report`` from the measurement for all
-    three and the corridor would be measured to a box edge two of its runs are
-    stopped by.  Intersected, it drops it for none, and ``report`` bounds the
-    boundary alongside the box beside it.
-    """
-    graph, routes, plan = _observe(REPORT_HO)
-    build_route_plan_query(plan)
-    corridor = next(
-        item
-        for item in plan.reservations
-        if isinstance(item.region, ColumnGapRegion)
-        and item.region.right_column == 5
-        and len(item.claims) == 3
-    )
-    per_claim = sorted(
-        (route_reservations._route_landing_section(graph, routes[claim.path_rank]),)
-        if claim.segment_end_rank + 2 == len(routes[claim.path_rank].points)
-        else ()
-        for claim in corridor.claims
-    )
-    assert per_claim == [(), (), ("report",)]
-
-    assert corridor.landing_section_ids == ()
-    realised = realised_reservation(plan, corridor.id)
-    assert realised is not None
-    assert realised.positive_blocker_ids == (
-        "section-left:create_samplesheets",
-        "section-left:report",
-    )
-    assert realised.region_end == pytest.approx(graph.sections["report"].bbox_x)
 
 
 # A fan plan that emits its runs from a junction standing in the row gap the

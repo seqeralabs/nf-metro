@@ -2244,3 +2244,28 @@ def test_a_user_theme_past_every_built_in_widens_the_canvas_clearance() -> None:
         assert canvas_edge_clearance() == pytest.approx(8.0 + 6.0 / 2)
         with metrics_context(stroke_scale=2.0):
             assert canvas_edge_clearance() == pytest.approx(8.0 + 6.0)
+
+
+def test_settlement_never_pays_a_record_claim() -> None:
+    """A record claim short of its width is a corridor-stage failure, not a
+    deficit settlement may translate a boundary to cover: planting a shortfall
+    on one raises instead of widening the gap."""
+    graph, plan = _observe(TOPOLOGIES / "convergence_fold_diamond.mmd")
+    record = next(
+        item
+        for item in plan.reservations
+        if isinstance(item.region, RowGapRegion) and item.record_legs
+    )
+    realised = realise_reservation(graph, record)
+    assert realised is not None and realised.capacity_slack >= 0.0
+    owed = realised.capacity_slack + 4.0
+    short = replace(
+        record,
+        negative_side_clearance=record.negative_side_clearance + owed,
+        minimum_width=record.minimum_width + owed,
+    )
+
+    with pytest.raises(PhaseInvariantError, match="owes a record claim nothing"):
+        envelope_settlement._settle_axis(
+            graph, plan, (short,), envelope_settlement.ROW_AXIS
+        )
