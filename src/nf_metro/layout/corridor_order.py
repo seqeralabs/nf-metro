@@ -52,6 +52,7 @@ from nf_metro.layout.corridor_membership import (
     header_of,
     port_run,
 )
+from nf_metro.layout.geometry import cotravelling_lane_clearance
 from nf_metro.layout.lane_plan import lane_plan_of
 from nf_metro.layout.pass_metrics import bypass_clearance
 from nf_metro.layout.port_order_plan import merge_relations
@@ -3795,9 +3796,11 @@ class _Seating:
         high: SeatBlock,
         high_members: Sequence[Entry],
     ) -> float:
-        """B between two neighbouring blocks, or more where one line's leg in
-        one joins a straight its leg in the other leaves after it (H1): their
-        corners then need 2 x the curve radius."""
+        """B between two neighbouring blocks, or more where one line runs both
+        ways in them: its return leg clears the turn it came out of
+        (:func:`~nf_metro.layout.geometry.cotravelling_lane_clearance`), and
+        where a leg in one joins a straight its leg in the other leaves after
+        it (H1) their corners need 2 x the curve radius."""
         need = BUNDLE_TO_BUNDLE_CLEARANCE
         if low.right == high.right:
             if {e.line for e in low_members} & {e.line for e in high_members}:
@@ -3810,13 +3813,16 @@ class _Seating:
             for ref in lane.legs
         }
         width = low.width_steps * self.pitch
+        own_return = cotravelling_lane_clearance(
+            same_line=True, counter_running=True, curve_radius=self.radius
+        )
         for a in low_members:
             for b in high_members:
                 if a.line != b.line or a.edge == b.edge:
                     continue
-                if self.runway_binds(a, b, 1) or self.runway_binds(b, a, -1):
-                    inner = (width - offset[(a.edge, a.leg)]) + offset[(b.edge, b.leg)]
-                    need = max(need, 2 * self.radius - inner)
+                binds = self.runway_binds(a, b, 1) or self.runway_binds(b, a, -1)
+                inner = (width - offset[(a.edge, a.leg)]) + offset[(b.edge, b.leg)]
+                need = max(need, (2 * self.radius if binds else own_return) - inner)
         return need
 
     def spacing(

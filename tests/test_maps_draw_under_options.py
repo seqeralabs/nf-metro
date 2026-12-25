@@ -76,3 +76,28 @@ def test_a_run_of_exactly_two_corners_is_long_enough(stroke_scale: float) -> Non
     """A jog the seats give two corner radii draws, whatever the last binary
     digit of its length."""
     _drawn("tests/data/canvas_placement/f8401369.mmd", stroke_scale=stroke_scale)
+
+
+@pytest.mark.parametrize("stroke_scale", [1.5, 3.0])
+def test_a_lines_return_leg_clears_the_turn_it_came_out_of(
+    stroke_scale: float,
+) -> None:
+    """``assemblies`` climbs to one section beside its own descent to the
+    next, and the two stand a corner radius apart."""
+    _graph, drawn = _drawn("examples/genomeassembly.mmd", stroke_scale=stroke_scale)
+    climb = drawn[
+        (
+            "__junction_raw_asm__exit_right",
+            "__merge_scaffolding__entry_left__assemblies",
+            "assemblies",
+        )
+    ][-2][0]
+    descents = [
+        points[1][0]
+        for (source, target, line), points in drawn.items()
+        if source == "__junction_polishing__exit_right"
+        and target.startswith("__merge_genome_statistics")
+        and line == "assemblies"
+    ]
+    assert descents
+    assert all(abs(climb - x) >= 10.0 * stroke_scale for x in descents)
