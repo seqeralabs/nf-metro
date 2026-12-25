@@ -219,9 +219,8 @@ class FanCorridor:
     below-row bypass band: the deepest ``bypass_bottom_y`` across the fan's
     bypass branches, so a shallower sibling shares the deepest one's band rather
     than running a few px above it (``None`` when the fan has no bypass branch).
-    A corridor exists whenever either band is available.  Descent-column sharing
-    across co-descending branches runs through the fan's left-entry descent column,
-    keyed on the fan rank.
+    A corridor exists whenever either band is available.  Co-descending branches
+    share the fan's left-entry descent column, keyed on the fan rank.
     """
 
     band_y: float | None = None
@@ -1352,7 +1351,7 @@ def _compute_junction_fan_info(
         # leave the wrap routes free to pick a different corner X than
         # the bypass routes.
         # The cross-row bypass clause below is scoped to multi-line junctions:
-        # it newly classifies a cross-row sibling as a bypass so distinct lines
+        # it classifies a cross-row sibling as a bypass so distinct lines
         # peeling to different targets share one fan corner.  A single-line
         # fan-out shares one lane already, so a single-line junction keeps the
         # same-row-only classification and leaves its merge feeders alone.
@@ -1438,8 +1437,8 @@ def _compute_junction_fan_info(
                 outgoing.append(edge)
 
         # A near-source channel shared by 2+ distinct lines headed to 2+
-        # distinct targets overlays those lines (no gap-normalise pass
-        # reaches it); the unified fan gives each line its own slot.
+        # distinct targets overlays those lines (it lies outside every
+        # inter-column gap); the unified fan gives each line its own slot.
         near_src_collision = any(
             len({lid for lid, _ in members}) >= 2 and len({t for _, t in members}) >= 2
             for members in near_src_channel.values()
@@ -1452,7 +1451,7 @@ def _compute_junction_fan_info(
         #   * perp-entry + anything else: a TOP/BOTTOM entry shares its
         #     gap-branch band with the others, so it needs the same corner.
         #   * near_src_collision: distinct lines to distinct targets sharing
-        #     one source-hugging channel that no gap-normalise pass reaches.
+        #     one source-hugging channel outside every inter-column gap.
         # A junction whose source-side channels are all distinct (e.g. a pure
         # adjacent-column L-shape fan, each line in its own gap channel) needs
         # no shared first corner.

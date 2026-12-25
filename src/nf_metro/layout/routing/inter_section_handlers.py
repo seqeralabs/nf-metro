@@ -1028,8 +1028,7 @@ def _right_entry_cross_row_fan(
 
 
 def _right_entry_cross_row_shape(f: _InterFacts) -> CorridorShape:
-    """The corridor a RIGHT entry fed from a row above takes (see
-    the right-entry cross-row route)."""
+    """The corridor a RIGHT entry fed from a row above takes."""
     edge, src, tgt, ctx, graph = f.edge, f.src, f.tgt, f.ctx, f.graph
     if f.is_left_fed and _left_exit_right_entry_step_is_clear(
         graph, edge, src, tgt, ctx

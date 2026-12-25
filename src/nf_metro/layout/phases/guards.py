@@ -4164,9 +4164,9 @@ def _guard_inter_section_descent_edge_clearance(
     with a port at one of the route's endpoints (a port-to-port drop).
     When the channel instead lands within ``EDGE_TO_BUNDLE_CLEARANCE`` of
     a section edge, on the interior side, with no endpoint port at that
-    X, the lines visibly cross the border.  The channel-x selection
-    in :func:`_route_l_shape` pushes such channels outward; this guard
-    fails loudly if a future change lets one creep back against an edge.
+    X, the lines visibly cross the border.  Channel placement keeps such
+    channels off the edge; this guard fails loudly if a future change lets
+    one creep back against it.
     """
     routes = _ensure_routes(graph, routes)
 

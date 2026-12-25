@@ -74,10 +74,10 @@ Pos: TypeAlias = tuple[int, float | None, int | None]
 """An end's place along a strip: rank, node coordinate, packed mate rank."""
 
 Interval: TypeAlias = tuple[float, float]
+"""A closed stretch of one lateral axis; an open side is infinite."""
 PinLane: TypeAlias = tuple[str, str, str]
 """A pin node, a line and the axis of a run across which the line's lane
 there is read."""
-"""A closed stretch of one lateral axis; an open side is infinite."""
 
 
 @dataclass(frozen=True)
@@ -1294,8 +1294,7 @@ class _Rule:
         one weighted merge of each channel's lanes, a lane being the items
         *rigid* holds as one and a channel the lanes of keys sharing one;
         two lanes of one key whose usable stretches lie apart take the order
-        those force.  Per
-        two-way strip, its low side's travel."""
+        those force.  Per two-way strip, its low side's travel."""
         lane = {it: rigid.lane.get(it, it) for its in items.values() for it in its}
         lanes = sorted(
             set(lane.values()),
@@ -1784,8 +1783,8 @@ LaneRef: TypeAlias = "tuple[EdgeKey, int]"
 @dataclass(frozen=True)
 class SeatLane:
     """One lane of a channel: one line's legs that hold one lateral across
-    the channel's keys (step 2), with the strips and the pinned end that
-    bound it and its index in its block (step 4)."""
+    the channel's keys, with the strips and the pinned end that bound it
+    and its index in its block."""
 
     line: str
     legs: tuple[LaneRef, ...]
@@ -1803,7 +1802,7 @@ class SeatLane:
 
 @dataclass(frozen=True)
 class SeatBlock:
-    """Lanes of one channel and travel laid at one pitch (step 5).
+    """Lanes of one channel and travel laid at one pitch.
 
     ``right`` is the screen sign of the block's travel-right side; ``hug`` the
     screen side of the boxes its runs round where every run is a loop, else
@@ -1827,7 +1826,7 @@ class SeatBlock:
 @dataclass(frozen=True)
 class SeatGroup:
     """Blocks linked through shared stretches of strips, listed so that every
-    spacing runs from an earlier block to a later one (step 6).
+    spacing runs from an earlier block to a later one.
 
     ``spacings`` holds ``(low, high, gap)``: block ``high`` lies at least
     ``gap`` above block ``low``."""
@@ -2286,7 +2285,7 @@ def place_group(
     pitch: float,
     clearance: float,
 ) -> list[tuple[SeatLane, float]]:
-    """Each lane of *group* with its coordinate (steps 6 and 7).
+    """Each lane of *group* with its coordinate.
 
     Guarantees: every pin is kept, two blocks stand at least their spacing
     apart, and every lane keeps its edge margins (:func:`margin_interval`)
@@ -2690,9 +2689,9 @@ class _Seating:
         return all(legs) and _meets(*(self.reach(es[0]) for es in legs if es))
 
     def split(self, legs: Sequence[Entry]) -> list[list[Entry]]:
-        """Step 2: the lanes one line's overlapping *legs* in one key hold
-        (:func:`share_lane`), the lane usable nearest the travel-left
-        first.  Two legs with a turn between them hold two."""
+        """The lanes one line's overlapping *legs* in one key hold
+        (:func:`share_lane`), the lane usable nearest the travel-left first.
+        Two legs with a turn between them hold two."""
         spans = [self.reach(e) for e in legs]
         walls = [set(self.folded[e.edge][e.run].walls) for e in legs]
         sets = _UnionFind(len(legs))
@@ -2726,7 +2725,7 @@ class _Seating:
         ]
 
     def interval(self, e: Entry) -> Interval:
-        """Step 1: *e*'s usable stretch at the corridor stage."""
+        """*e*'s usable stretch at the corridor stage."""
         ref = (e.edge, e.leg)
         if ref not in self._interval:
             at = self.free(e)
@@ -3004,8 +3003,8 @@ class _Seating:
         root: Sequence[int],
         members_of: Mapping[int, list[Entry]],
     ) -> list[int]:
-        """Step 3: the channel's lanes travel-left to travel-right: its
-        keys' orders, each a projection of the channel's one order."""
+        """The channel's lanes travel-left to travel-right: its keys'
+        orders, each a projection of the channel's one order."""
         succ: dict[int, set[int]] = {r: set() for r in lanes}
         for key, lanes_k in key_lanes.items():
             if root[index[(key, 0)]] not in succ:
@@ -3027,7 +3026,7 @@ class _Seating:
     def channel_blocks(
         self, ordered: list[int], members_of: Mapping[int, list[Entry]]
     ) -> Iterator[tuple[CorridorKey, SeatBlock, Interval]]:
-        """Steps 4 and 5: the channel's blocks, each lane at its index.
+        """The channel's blocks, each lane at its index.
 
         Two lanes may lie in one block (:meth:`belong`) by a statement about
         the two alone.  Each such pair has a strength (:meth:`together`): a
@@ -3375,8 +3374,8 @@ class _Seating:
     def groups(
         self, blocks: list[tuple[CorridorKey, SeatBlock, Interval]]
     ) -> Iterator[SeatGroup]:
-        """Step 6: blocks sharing a stretch of a strip, ordered across it,
-        with the spacing each pair of neighbours needs."""
+        """Blocks sharing a stretch of a strip, ordered across it, with the
+        spacing each pair of neighbours needs."""
         n = len(blocks)
         members = [self.block_members[id(b)] for _k, b, _s in blocks]
         spans = [s for _k, _b, s in blocks]
@@ -3811,7 +3810,7 @@ class _Seating:
         ways in them: its return leg clears the turn it came out of
         (:func:`~nf_metro.layout.geometry.cotravelling_lane_clearance`), and
         where a leg in one joins a straight its leg in the other leaves after
-        it (H1) their corners need 2 x the curve radius."""
+        it their corners need 2 x the curve radius."""
         need = BUNDLE_TO_BUNDLE_CLEARANCE
         if low.right == high.right:
             if {e.line for e in low_members} & {e.line for e in high_members}:
@@ -3975,7 +3974,7 @@ def share_lane(
     hangs: Mapping[str, str] = MappingProxyType({}),
     walled_alike: bool = True,
 ) -> bool:
-    """Step 2: whether two legs of one line in one key share a lane: one
+    """Whether two legs of one line in one key share a lane: one
     connection's, or legs that do not part again (:func:`parts`), neither a
     detour the other leads out (:func:`detours_short_of`), with equal
     usable stretches bounded by the same turns' boxes (*walled_alike*), or
@@ -4066,10 +4065,8 @@ class SeatInputs:
 @dataclass(frozen=True)
 class CorridorRecord:
     """The corridor stage's record: each connection's legs and how every leg
-    seats (its lane, block and the group's mode); the coordinates are placed
-    per routing pass against its live boxes.  The seats are the one statement
-    of the order the map is drawn in: the rule's order they are built from
-    is not kept beside them."""
+    seats (its lane and block); the coordinates are placed per routing pass
+    against its live boxes."""
 
     membership: CorridorMembership
     crossings: tuple[CorridorCrossing, ...]

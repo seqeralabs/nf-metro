@@ -609,10 +609,10 @@ def turn_shift(
 def widest_coincident_radius(radii: Iterable[float]) -> float:
     """The outermost of several corner radii meeting at one shared vertex.
 
-    Same-line legs a coincidence pass fuses onto one channel each arrive with
-    the radius their own handler produced; where they share a turn vertex the
-    fused stroke must draw the widest so it nests outside any concentric bundle
-    sharing that corner.  Selecting among radii the helper family already
+    Same-line legs fused onto one channel each arrive with the radius their
+    own handler produced; where they share a turn vertex the fused stroke must
+    draw the widest so it nests outside any concentric bundle sharing that
+    corner.  Selecting among radii the helper family already
     produced keeps corner sizing centralised in this module rather than
     scattered as inline arithmetic at the fusion site.
     """

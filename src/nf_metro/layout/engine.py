@@ -330,8 +330,7 @@ def _far_side_wrap_left_clearances(graph: MetroGraph) -> dict[str, float]:
     """Left clearance each section needs for an around-below far-side LEFT entry.
 
     Such a section is fed by a bundle that rises in a channel a bundle-width plus
-    a curve radius left of its box (see
-    the far-side LEFT entry's loop round below).  Reserving that width as extra
+    a curve radius left of its box.  Reserving that width as extra
     left extent lets the Stage 1.5 overshoot adjustment keep the wrap clear of
     the canvas edge.  ``EDGE_TO_BUNDLE_CLEARANCE`` bounds the ascent channel's own
     edge clearance, so the sum is a safe upper bound on the wrap's reach.

@@ -600,15 +600,14 @@ def _seat_port_approaches_on_trunk_flank(
 
     A feeder that climbs or drops into the entry port beside the trunk's own
     final approach is one line arriving twice.
-    :func:`normalize._convergent_port_groups` fuses such same-line approaches
-    after emission, but it cannot move a column a plan owns, and the landing
-    states the feeder's opening column from this trial geometry.  Seating the
-    feeder here, with the same grouping and reference, makes the plan state the
-    fused column.  Only the feeders move: the trunk axis has already been read
-    off its route, so a group holding the trunk fuses onto its flank.  With
-    no trunk (a shared-terminal convergence, whose carrier is read off the
-    approaches afterwards) every group fuses onto the reference the
-    post-emission pass would pick.
+    :func:`normalize._convergent_port_groups` groups such same-line approaches
+    and picks each group's reference column.  The landing states the feeder's
+    opening column from this trial geometry, so seating the feeder here makes
+    the plan state the fused column.  Only the feeders move: the trunk axis has
+    already been read off its route, so a group holding the trunk fuses onto
+    its flank.  With no trunk (a shared-terminal convergence, whose carrier is
+    read off the approaches afterwards) every group fuses onto the reference
+    the grouping picks.
     """
     from nf_metro.layout.routing.normalize import (
         _convergent_port_groups,
@@ -704,12 +703,12 @@ def _shared_terminal_axis(
     across, along = (1, 0) if axis is DemandAxis.X else (0, 1)
     lead_ends = _record_lead_ends(ctx, carrier)
     source_endpoint = carrier.points[0][along] if lead_ends is None else lead_ends[0]
-    # A flank other members travel too is a column the fan-out coincidence pass
-    # settles for the whole line, out of geometry that is complete only once
-    # every route is placed.  Stating it from the carrier's trial approach pins
-    # the carrier to the trial column while its co-travellers settle on the
-    # pass's, and the line draws as two parallel tracks.  What the members do
-    # share outright is the run they converge on, so the axis states that alone.
+    # A flank other members travel too is a column settled for the whole line,
+    # out of geometry that is complete only once every route is placed.  Stating
+    # it from the carrier's trial approach pins the carrier to the trial column
+    # while its co-travellers settle elsewhere, and the line draws as two
+    # parallel tracks.  What the members do share outright is the run they
+    # converge on, so the axis states that alone.
     flank = (
         predecessor[across]
         if predecessor is not None
