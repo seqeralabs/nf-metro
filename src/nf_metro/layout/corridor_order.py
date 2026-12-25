@@ -3390,6 +3390,7 @@ class _Seating:
             sets.union(i, j)
             high = j if low == i else i
             before[low].add(high)
+        jogs = self.jog_pairs(members, pinned, below, sets, before)
         # A declaration tie speaks only for a pair the statements leave
         # unordered: two blocks ordered through a third are not tied.
         for i, j, earlier in ties:
@@ -3451,8 +3452,14 @@ class _Seating:
                     (
                         place[a],
                         place[b],
-                        self.spacing(
-                            members[a], members[b], gap, (min(a, b), max(a, b)) in forks
+                        max(
+                            self.spacing(
+                                members[a],
+                                members[b],
+                                gap,
+                                (min(a, b), max(a, b)) in forks,
+                            ),
+                            jogs.get((a, b), 0.0),
                         ),
                     )
                     for a in comp
@@ -3692,6 +3699,50 @@ class _Seating:
                 if x.strip == y.strip and entries_overlap(x, y, False):
                     return x.strip
         return None
+
+    def jog_pairs(
+        self,
+        members: Sequence[Sequence[Entry]],
+        pinned: Sequence[bool],
+        below: Callable[[int, int], bool],
+        sets: _UnionFind,
+        before: Mapping[int, set[int]],
+    ) -> dict[tuple[int, int], float]:
+        """The spacing of each two blocks a jog (:meth:`jog`) stands apart,
+        stated in *sets* and *before* with the block the jog travels from a
+        lower coordinate first.  Two pinned blocks state nothing, nor does a
+        pair the statements so far (*below*) order the other way."""
+        out: dict[tuple[int, int], float] = {}
+        for i, j in product(range(len(members)), repeat=2):
+            if pinned[i] and pinned[j]:
+                continue
+            turn = self.jog(members[i], members[j])
+            low, high = (i, j) if turn > 0 else (j, i)
+            if not turn or below(high, low):
+                continue
+            out[(low, high)] = 2 * self.radius
+            sets.union(low, high)
+            before[low].add(high)
+        return out
+
+    def jog(self, a: Sequence[Entry], b: Sequence[Entry]) -> int:
+        """The screen sign of the run that carries one connection from a
+        leg of *a* to its leg of *b* two runs on, both in one gap or band,
+        0 where no such pair: the two legs stand that run apart, no box
+        between them, and the run holds both its corners (2 x the curve
+        radius) besides the bundle it carries."""
+        return next(
+            (
+                x.turn
+                for x in a
+                for y in b
+                if x.edge == y.edge
+                and y.run == x.run + 2
+                and self.folded[x.edge][x.run].lateral
+                == self.folded[y.edge][y.run].lateral
+            ),
+            0,
+        )
 
     @staticmethod
     def beside(a: Sequence[Entry], b: Sequence[Entry]) -> bool:

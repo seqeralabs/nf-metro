@@ -22,7 +22,7 @@ import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
 from nf_metro.api import prepare_graph, resolve_theme
-from nf_metro.layout.constants import BUNDLE_TO_BUNDLE_CLEARANCE
+from nf_metro.layout.constants import BUNDLE_TO_BUNDLE_CLEARANCE, CURVE_RADIUS
 from nf_metro.layout.corridor_membership import flat_legs
 from nf_metro.layout.corridor_order import (
     CorridorCrossing,
@@ -210,3 +210,29 @@ def test_two_walled_blocks_stand_in_the_order_that_leaves_them_room() -> None:
     )[0]
     rnaseq = descents("__junction_alignment__exit_right", "te__entry_left")[-1]
     assert riboseq - rnaseq >= BUNDLE_TO_BUNDLE_CLEARANCE
+
+
+@pytest.mark.parametrize("angle", [-45.0, 45.0])
+@pytest.mark.parametrize(
+    "name",
+    ["stacked_top_entry_flanked_riser", "stacked_top_entry_flanked_riser_crossline"],
+)
+def test_a_jog_inside_one_gap_holds_both_its_corners(name: str, angle: float) -> None:
+    """A slanted label widens ``c`` until the riser off its right side stands
+    right of the riser into ``d``, both in the one column gap: the connection
+    jogs back between them, and that jog is two corner radii long."""
+    path = EXAMPLES / "topologies" / f"{name}.mmd"
+    graph = prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"label_angle": angle},
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    (route,) = (
+        r
+        for r in plan.routes
+        if r.edge.source == "c__exit_right" and r.edge.target == "d__entry_left"
+    )
+    risers = [a[0] for a, b in pairwise(route.points) if a[0] == b[0]]
+    assert len(risers) == 2
+    assert abs(risers[0] - risers[1]) >= 2 * CURVE_RADIUS
