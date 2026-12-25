@@ -101,3 +101,17 @@ def test_a_lines_return_leg_clears_the_turn_it_came_out_of(
     ]
     assert descents
     assert all(abs(climb - x) >= 10.0 * stroke_scale for x in descents)
+
+
+@pytest.mark.parametrize("stroke_scale", [1.0, 2.0, 3.0])
+def test_a_drop_beside_a_wall_leaves_room_for_the_corner_into_it(
+    stroke_scale: float,
+) -> None:
+    """The branch turns out of its section's side into its drop on a full
+    corner, so the drop stands at least that corner's radius off the side."""
+    graph, drawn = _drawn(
+        "examples/topologies/straight_drop_below.mmd", stroke_scale=stroke_scale
+    )
+    wall = graph.sections["top"].bbox_x + graph.sections["top"].bbox_w
+    drop = drawn[("__junction_top__exit_right", "bottom__entry_top", "branch")]
+    assert drop[1][0] - wall >= max(16.0, 10.0 * stroke_scale)

@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from nf_metro.layout.constants import (
-    EDGE_TO_BUNDLE_CLEARANCE,
-    JUNCTION_MARGIN,
-)
+from nf_metro.layout.constants import JUNCTION_MARGIN
 from nf_metro.layout.geometry import sections_share_a_column
+from nf_metro.layout.pass_metrics import column_edge_clearance
 from nf_metro.layout.routing.common import is_trailing_exit
 from nf_metro.parser.model import LineSpread, MetroGraph, Port, PortSide, Station
 from nf_metro.parser.route_topology import build_route_topology_query
@@ -63,7 +61,7 @@ def _flow_side_junction_margin(
     junction's column has from it.  Where a branch drops straight down that
     column (:func:`_drops_down_the_junction_column`) the column is a channel
     running the inter-column gap, and a channel in a gap owes
-    ``EDGE_TO_BUNDLE_CLEARANCE`` from the edges bounding it -- more than the
+    :func:`column_edge_clearance` from the edges bounding it -- more than the
     curve runway *baseline* covers.  Every other branch turns a corner a
     runway past the junction, which leaves the channel a whole radius clear of
     the wall on the baseline; widening there would buy nothing and spend the
@@ -71,7 +69,7 @@ def _flow_side_junction_margin(
     """
     if not _drops_down_the_junction_column(graph, jid, exit_port_id):
         return baseline
-    return max(baseline, EDGE_TO_BUNDLE_CLEARANCE)
+    return max(baseline, column_edge_clearance())
 
 
 def _divergence_junction_xy(

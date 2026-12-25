@@ -62,11 +62,13 @@ from typing import TYPE_CHECKING, Iterator, NamedTuple
 
 from nf_metro.layout.constants import (
     CLEARANCE_FLOOR_LINE_WIDTH,
+    COORD_TOLERANCE,
     CURVE_RADIUS,
     DEFAULT_LINE_WIDTH,
     DIAGONAL_LABEL_OFFSET,
     DIAGONAL_RUN,
     DIRECTIONAL_MARKER_HALF_EXTENT,
+    EDGE_TO_BUNDLE_CLEARANCE,
     FONT_HEIGHT,
     ICON_HALF_HEIGHT,
     INTER_ROW_EDGE_CLEARANCE,
@@ -407,6 +409,20 @@ def inter_row_edge_clearance(radius: float | None = None) -> float:
     if radius is None:
         radius = active_curve_radius()
     return max(INTER_ROW_EDGE_CLEARANCE, 2 * radius)
+
+
+def column_edge_clearance(radius: float | None = None) -> float:
+    """Minimum distance between a run down a section's side and that side, at
+    *radius* (the active one when omitted).
+
+    :data:`~nf_metro.layout.constants.EDGE_TO_BUNDLE_CLEARANCE` is the visual
+    floor; a line leaving a port on the side turns into the run within this
+    distance, so it holds that corner's radius and more, or the run would
+    start on the wall.
+    """
+    if radius is None:
+        radius = active_curve_radius()
+    return max(EDGE_TO_BUNDLE_CLEARANCE, radius + COORD_TOLERANCE)
 
 
 def bypass_clearance() -> float:

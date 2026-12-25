@@ -54,7 +54,7 @@ from nf_metro.layout.corridor_membership import (
 )
 from nf_metro.layout.geometry import cotravelling_lane_clearance
 from nf_metro.layout.lane_plan import lane_plan_of
-from nf_metro.layout.pass_metrics import bypass_clearance
+from nf_metro.layout.pass_metrics import bypass_clearance, column_edge_clearance
 from nf_metro.layout.port_order_plan import merge_relations
 from nf_metro.layout.routing.common import Direction
 from nf_metro.parser.model import FORK_JUNCTION_PREFIX
@@ -2458,7 +2458,7 @@ def hug_clearance(axis: str, clearance: float) -> float:
     """The gap a lane keeps off a box beside a strip of lateral *axis*:
     *clearance* for a horizontal run, the vertical corridor's own for one
     running down a side."""
-    return clearance if axis == "y" else EDGE_TO_BUNDLE_CLEARANCE
+    return clearance if axis == "y" else column_edge_clearance()
 
 
 def _holds_anchor(

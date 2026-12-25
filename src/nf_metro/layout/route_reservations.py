@@ -15,7 +15,6 @@ from nf_metro.layout.constants import (
     CANVAS_EDGE_CLEARANCE,
     COORD_TOLERANCE,
     COORD_TOLERANCE_FINE,
-    EDGE_TO_BUNDLE_CLEARANCE,
     SAME_COORD_TOLERANCE,
     SECTION_HEADER_ROUTE_CLEARANCE,
 )
@@ -30,6 +29,7 @@ from nf_metro.layout.geometry import (
 from nf_metro.layout.pass_metrics import (
     active_curve_radius,
     canvas_edge_clearance,
+    column_edge_clearance,
     inter_row_edge_clearance,
     inter_row_header_clearance,
 )
@@ -1142,13 +1142,13 @@ def canvas_corridor_clearance_band(
         return GapCorridorBand(
             None,
             -math.inf,
-            min(section.bbox_x for section in sections) - EDGE_TO_BUNDLE_CLEARANCE,
+            min(section.bbox_x for section in sections) - column_edge_clearance(),
         )
     if coordinate > extents.right:
         return GapCorridorBand(
             None,
             max(section.bbox_x + section.bbox_w for section in sections)
-            + EDGE_TO_BUNDLE_CLEARANCE,
+            + column_edge_clearance(),
             math.inf,
         )
     return None
@@ -2329,7 +2329,7 @@ def _clearances(
     if isinstance(region, CanvasRegion) and region.side is CanvasSide.LEFT:
         return (
             canvas_edge_clearance(),
-            EDGE_TO_BUNDLE_CLEARANCE,
+            column_edge_clearance(radius),
             (
                 KeepOutClass.CANVAS,
                 KeepOutClass.SECTION,
@@ -2339,7 +2339,7 @@ def _clearances(
         )
     if isinstance(region, CanvasRegion):
         return (
-            EDGE_TO_BUNDLE_CLEARANCE,
+            column_edge_clearance(radius),
             canvas_edge_clearance(),
             (
                 KeepOutClass.SECTION,
@@ -2349,8 +2349,8 @@ def _clearances(
             ),
         )
     return (
-        EDGE_TO_BUNDLE_CLEARANCE,
-        EDGE_TO_BUNDLE_CLEARANCE,
+        column_edge_clearance(radius),
+        column_edge_clearance(radius),
         (
             KeepOutClass.SECTION,
             KeepOutClass.LABEL,
@@ -3057,7 +3057,7 @@ def _canvas_region_measurement(
         CanvasSide.LEFT: SECTION_LEFT_BLOCKER,
     }[region.side]
     box_clearance = (
-        inter_row_edge_clearance() if allocates_y else EDGE_TO_BUNDLE_CLEARANCE
+        inter_row_edge_clearance() if allocates_y else column_edge_clearance()
     )
 
     candidates: list[_ContentBoundary] = []
