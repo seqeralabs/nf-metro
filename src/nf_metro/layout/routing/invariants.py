@@ -8681,6 +8681,172 @@ def check_record_run_clearance(
     return out
 
 
+@dataclass(frozen=True)
+class RecordCornerSpread:
+    """Two record routes turning together whose drawn arcs have two centres."""
+
+    edges: tuple[tuple[str, str, str], tuple[str, str, str]]
+    corners: tuple[tuple[float, float], tuple[float, float]]
+    offset: float
+    spread: float
+
+    def message(self) -> str:
+        (a_source, a_target, a_line), (b_source, b_target, b_line) = self.edges
+        return (
+            f"non-concentric record corner: {a_source}->{a_target} line "
+            f"{a_line!r} at {self.corners[0]} and {b_source}->{b_target} line "
+            f"{b_line!r} at {self.corners[1]}, {self.offset:g}px apart on both "
+            f"legs, draw arcs whose centres stand {self.spread:.2f}px apart"
+        )
+
+
+class _DrawnCorner(NamedTuple):
+    route: int
+    edge: tuple[str, str, str]
+    corner: tuple[float, float]
+    incoming: tuple[float, float]
+    outgoing: tuple[float, float]
+    centre: tuple[float, float]
+    incoming_span: tuple[float, float]
+    outgoing_span: tuple[float, float]
+
+
+def _drawn_unit(
+    start: tuple[float, float], end: tuple[float, float]
+) -> tuple[float, float] | None:
+    length = math.hypot(end[0] - start[0], end[1] - start[1])
+    if length < 1e-9:
+        return None
+    return ((end[0] - start[0]) / length, (end[1] - start[1]) / length)
+
+
+def _drawn_arc_centre(
+    before: tuple[float, float],
+    incoming: tuple[float, float],
+    after: tuple[float, float],
+    outgoing: tuple[float, float],
+) -> tuple[float, float] | None:
+    """Where the normals to the legs at the drawn tangent points meet."""
+    turn = incoming[0] * outgoing[1] - incoming[1] * outgoing[0]
+    if abs(turn) < 1e-9:
+        return None
+    side = 1.0 if turn > 0 else -1.0
+    n_in = (-incoming[1] * side, incoming[0] * side)
+    n_out = (-outgoing[1] * side, outgoing[0] * side)
+    det = n_out[0] * n_in[1] - n_in[0] * n_out[1]
+    if abs(det) < 1e-12:
+        return None
+    gap_x, gap_y = after[0] - before[0], after[1] - before[1]
+    along = (n_out[0] * gap_y - gap_x * n_out[1]) / det
+    return (before[0] + along * n_in[0], before[1] + along * n_in[1])
+
+
+def check_record_corner_concentricity(
+    graph: MetroGraph,
+    routes: Sequence[RoutedPath],
+    polylines: Sequence[Sequence[tuple[float, float]]],
+    curve_radii: Sequence[Sequence[float] | None],
+    curve_radius: float,
+) -> list[RecordCornerSpread]:
+    """Record-route corners that turn together but are drawn off one centre.
+
+    Each arc centre is found from the drawn stroke alone: where the normals to
+    the two legs at its drawn tangent points meet.  Two corners of different
+    routes, both drawn on their corridor record, turn together when their
+    incoming legs run the same way, their outgoing legs run the same way, the
+    legs overlap on both sides of the corner, and one route stands the same
+    signed distance from the other on both legs (a lane that changes sides at
+    the corner is a crossing, not a nested pair).  Such a pair is a parallel
+    offset of one stroke, so its arcs share a centre.
+    """
+    from nf_metro.layout.routing.corners import curve_tangents, resolve_curve_radii
+
+    plan = graph._corridor_plan
+    record = plan.record if plan is not None else None
+    if record is None:
+        return []
+    tol = 0.5
+    by_turn: defaultdict[tuple[float, ...], list[_DrawnCorner]] = defaultdict(list)
+    for index, (route, polyline, radii) in enumerate(
+        zip(routes, polylines, curve_radii, strict=True)
+    ):
+        edge = (route.edge.source, route.edge.target, route.line_id)
+        if len(record.runs.get(edge, ())) < 2:
+            continue
+        points = [(float(x), float(y)) for x, y in polyline]
+        resolved = resolve_curve_radii(
+            points,
+            None if radii is None else list(radii),
+            default_radius=curve_radius,
+        )
+        for rank, tangent in enumerate(curve_tangents(points, resolved), start=1):
+            if not tangent.curved:
+                continue
+            incoming = _drawn_unit(points[rank - 1], points[rank])
+            outgoing = _drawn_unit(points[rank], points[rank + 1])
+            if incoming is None or outgoing is None:
+                continue
+            centre = _drawn_arc_centre(
+                tangent.before, incoming, tangent.after, outgoing
+            )
+            if centre is None:
+                continue
+
+            def span(
+                far: tuple[float, float], axis: tuple[float, float]
+            ) -> tuple[float, float]:
+                ends = (
+                    far[0] * axis[0] + far[1] * axis[1],
+                    tangent.corner[0] * axis[0] + tangent.corner[1] * axis[1],
+                )
+                return (min(ends), max(ends))
+
+            by_turn[tuple(round(value, 6) for value in (*incoming, *outgoing))].append(
+                _DrawnCorner(
+                    index,
+                    edge,
+                    tangent.corner,
+                    incoming,
+                    outgoing,
+                    centre,
+                    span(points[rank - 1], incoming),
+                    span(points[rank + 1], outgoing),
+                )
+            )
+
+    out: list[RecordCornerSpread] = []
+    for corners in by_turn.values():
+        for position, a in enumerate(corners):
+            for b in corners[position + 1 :]:
+                if a.route == b.route:
+                    continue
+                dx, dy = b.corner[0] - a.corner[0], b.corner[1] - a.corner[1]
+                incoming_offset = a.incoming[0] * dy - a.incoming[1] * dx
+                outgoing_offset = a.outgoing[0] * dy - a.outgoing[1] * dx
+                if (
+                    abs(incoming_offset) <= tol
+                    or abs(incoming_offset - outgoing_offset) > tol
+                    or min(a.incoming_span[1], b.incoming_span[1])
+                    <= max(a.incoming_span[0], b.incoming_span[0])
+                    or min(a.outgoing_span[1], b.outgoing_span[1])
+                    <= max(a.outgoing_span[0], b.outgoing_span[0])
+                ):
+                    continue
+                spread = math.hypot(
+                    a.centre[0] - b.centre[0], a.centre[1] - b.centre[1]
+                )
+                if spread > tol:
+                    out.append(
+                        RecordCornerSpread(
+                            (a.edge, b.edge),
+                            (a.corner, b.corner),
+                            abs(incoming_offset),
+                            spread,
+                        )
+                    )
+    return out
+
+
 __all__ = [
     "CHECK_REGISTRY",
     "GuardSpec",

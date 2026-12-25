@@ -141,6 +141,7 @@ from nf_metro.layout.routing.invariants import (
     CurveInvariantError,
     RecordRunClearanceError,
     assert_render_curve_invariants,
+    check_record_corner_concentricity,
     check_record_run_clearance,
 )
 from nf_metro.layout.routing.landing_deal import planned_landing_orders
@@ -2855,6 +2856,14 @@ def _build_render_plan_scaled(
             header_placements,
         )
         call_guard(
+            _guard_record_corners_are_concentric,
+            graph,
+            routes,
+            route_polylines,
+            route_curve_radii,
+            radius,
+        )
+        call_guard(
             _guard_section_headers_hold_the_reserved_band,
             graph,
             header_placements,
@@ -4011,6 +4020,22 @@ def _guard_record_runs_keep_their_clearance(
     )
     if found:
         raise RecordRunClearanceError("; ".join(item.message() for item in found))
+
+
+def _guard_record_corners_are_concentric(
+    graph: MetroGraph,
+    routes: list[RoutedPath],
+    polylines: list[list[tuple[float, float]]],
+    curve_radii: list[list[float] | None],
+    curve_radius: float,
+) -> None:
+    """Fail loudly if two record routes turning together draw arcs about two
+    centres."""
+    found = check_record_corner_concentricity(
+        graph, routes, polylines, curve_radii, curve_radius
+    )
+    if found:
+        raise CurveInvariantError("; ".join(item.message() for item in found))
 
 
 def _guard_section_headers_fit_box_width(
