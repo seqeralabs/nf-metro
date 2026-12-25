@@ -3791,10 +3791,30 @@ class _Seating:
         such blocks owe *gap*, or nothing where they are a *fork* (they
         leave or reach one node from both sides and share no stretch).
         Every other pair owes its turns room as well (:meth:`corner_gap`),
-        and the corridor stage widens the gap that is short of it."""
+        and the corridor stage widens the gap that is short of it; the two
+        sides of a fork that are one fan (:meth:`one_fan`) owe nothing in any
+        strip, since they turn in one column."""
         if self.walled(a) and self.walled(b):
             return 0.0 if fork else gap
+        if fork and self.one_fan(a, b):
+            return 0.0
         return max(gap, self.corner_gap(a, b))
+
+    def one_fan(self, a: Sequence[Entry], b: Sequence[Entry]) -> bool:
+        """Whether every run of *a* and *b* is the riser an arm of one fork
+        turns off that fork's lead into, in the gap the fan turns in
+        (:attr:`EdgeInput.turn`), those of *a* to one side of the lead and
+        those of *b* to the other, and no line has a riser on both sides: no
+        corner of the one then meets a corner of the other."""
+        turns = {e.edge: e.turn for e, _ in self.inputs.runs}
+        if not {x.key.travel for x in a}.isdisjoint(y.key.travel for y in b):
+            return False
+        if not {x.line for x in a}.isdisjoint(y.line for y in b):
+            return False
+        return len({x.edge[0] for x in (*a, *b)}) == 1 and all(
+            x.run <= 1 and self.folded[x.edge][x.run].lateral == ("gap", turns[x.edge])
+            for x in (*a, *b)
+        )
 
     def walled(self, members: Sequence[Entry]) -> bool:
         """Whether a block has a leg in a strip no grid boundary parts

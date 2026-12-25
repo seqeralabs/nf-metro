@@ -63,3 +63,33 @@ def test_a_fork_of_one_line_turns_beside_its_source() -> None:
     assert set(risers.values()) == {("gap", 2)}, risers
     (edge,) = risers
     assert edge[2] == "main"
+
+
+@pytest.mark.parametrize(
+    "stem",
+    [
+        "bypass_split_lr_fan_beyond",
+        "bypass_split_lr_fan_top_beyond",
+        "bypass_split_lr_fan_top_under",
+        "bypass_split_lr_fan_target_before",
+    ],
+)
+def test_the_two_sides_of_a_fan_owe_each_other_no_spacing(stem: str) -> None:
+    record = _record(CANVAS_DATA / f"{stem}.mmd")
+    risers = _fork_risers(record)
+    found = 0
+    for group in record.seats.groups:
+        fan = [
+            n
+            for n, block in enumerate(group.blocks)
+            if any(
+                edge in risers and leg in record.run_legs(edge, 1)
+                for lane in block.lanes
+                for edge, leg in lane.legs
+            )
+        ]
+        for low, high, owed in group.spacings:
+            if low in fan and high in fan:
+                found += 1
+                assert owed == 0.0, (low, high, owed)
+    assert found == 1
