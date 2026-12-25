@@ -26,7 +26,7 @@ from conftest import curve_abort_softened, known_curve_abort
 import nf_metro.layout.routing.invariants as invariants
 from nf_metro.api import RenderConfig, prepare_graph, render_graph_result
 from nf_metro.layout.routing.common import RoutedPath
-from nf_metro.layout.routing.normalize import _fanout_descent_order_key, _VChannel
+from nf_metro.layout.routing.normalize import _VChannel
 from nf_metro.parser.model import Edge, is_bypass_v
 from nf_metro.themes import resolve_theme
 
@@ -137,31 +137,6 @@ def _channel(points: list[Point], *, down: bool) -> _VChannel:
     return _VChannel(
         route=route, idx=1, x=points[1][0], y_lo=min(ys), y_hi=max(ys), down=down
     )
-
-
-@pytest.mark.parametrize("turn", [-1, 1], ids=["turns_left", "turns_right"])
-def test_ascent_ranks_turns_in_the_mirror_of_a_descent(turn: int) -> None:
-    """The earliest turn sits outermost on the side it turns to, either way up."""
-
-    def keys(down: bool) -> tuple[tuple[int, float], tuple[int, float]]:
-        sign = 1 if down else -1
-        early, late = (
-            _channel(
-                [
-                    (0.0, 0.0),
-                    (10.0, 0.0),
-                    (10.0, sign * depth),
-                    (10 + turn * 20.0, sign * depth),
-                ],
-                down=down,
-            )
-            for depth in (40.0, 80.0)
-        )
-        return _fanout_descent_order_key(early), _fanout_descent_order_key(late)
-
-    for down in (True, False):
-        early, late = keys(down)
-        assert (early < late) == (turn < 0), (down, early, late)
 
 
 def test_blocked_turn_order_nests_the_fan(

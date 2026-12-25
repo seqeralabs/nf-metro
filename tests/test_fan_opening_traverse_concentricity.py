@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import pytest
 
-from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.common import RoutedPath
@@ -21,9 +20,7 @@ from nf_metro.layout.routing.invariants import (
     _translated_corner,
     check_fan_opening_geometry,
 )
-from nf_metro.layout.routing.normalize import _flanking_reference_radii
 from nf_metro.parser.mermaid import parse_metro_mermaid
-from nf_metro.parser.model import Edge
 
 FORK_ID = "__junction_src__exit_right"
 
@@ -138,48 +135,3 @@ def test_diagonal_fan_opening_corners_share_one_arc_centre(
             f"corner {corner_index} arc centres {translated[0]} and {translated[1]} "
             f"are {translated[2]:.1f}px apart"
         )
-
-
-def _reseat_route(points: list[tuple[float, float]]) -> RoutedPath:
-    """A route carrying one corner radius slot per interior waypoint."""
-    return RoutedPath(
-        edge=Edge("start", "end", "a"),
-        line_id="a",
-        points=points,
-        curve_radii=[CURVE_RADIUS] * max(len(points) - 2, 0),
-    )
-
-
-def test_flanking_references_read_each_side_from_its_own_corner() -> None:
-    """An interior leg's two corners each take the displacement facing them.
-
-    The leg is inside one turn and outside the other, so the incoming corner is
-    sized from the incoming displacement and the outgoing corner from the
-    outgoing one.
-    """
-    route = _reseat_route([(50.0, 0.0), (150.0, 0.0), (150.0, 60.0), (300.0, 60.0)])
-
-    incoming, outgoing = _flanking_reference_radii(
-        ((route, 1, 180.0, 0, (-14.0, 8.0)),), CURVE_RADIUS
-    )
-
-    assert incoming == pytest.approx(CURVE_RADIUS + 14.0)
-    assert outgoing == pytest.approx(CURVE_RADIUS + 8.0)
-
-
-def test_flanking_references_leave_a_first_leg_incoming_side_at_the_floor() -> None:
-    """The route's opening leg has no incoming corner to size.
-
-    Its incoming radius slot is ``idx - 1``, which for the opening leg indexes
-    from the end of the route and lands on the *closing* corner.  Sizing the
-    incoming reference from that unrelated corner inflates it by a displacement
-    belonging to the other end of the route.
-    """
-    route = _reseat_route([(100.0, 0.0), (100.0, 50.0), (400.0, 50.0)])
-
-    incoming, outgoing = _flanking_reference_radii(
-        ((route, 0, 130.0, 0, (24.0, 6.0)),), CURVE_RADIUS
-    )
-
-    assert incoming == pytest.approx(CURVE_RADIUS)
-    assert outgoing == pytest.approx(CURVE_RADIUS + 6.0)

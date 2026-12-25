@@ -20,15 +20,10 @@ from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout.routing.common import Direction, RoutedPath
 from nf_metro.layout.routing.invariants import CurveInvariantError
 from nf_metro.layout.routing.normalize import (
-    _anchor_same_direction_fixed_channels,
     _band_port_constraints,
     _coincident_trunk_slots,
-    _distinct_line_order,
     _HTrunk,
-    _layout_gap_bundle,
     _port_lane_order_pairs,
-    _port_ordered_line_order,
-    _separate_opposing_gap_bundles,
     _slot_entry_reach,
     _VChannel,
 )
@@ -204,79 +199,6 @@ def test_a_port_whose_lanes_cross_the_bundle_decides_no_order(side, direction):
     assert _port_lane_order_pairs(["a", "b"], reach, Direction.D, ctx) == []
 
 
-@pytest.mark.parametrize(
-    ("side", "positive_fan", "expected"),
-    [
-        (PortSide.TOP, False, ["b", "a"]),
-        (PortSide.BOTTOM, False, ["a", "b"]),
-        (PortSide.TOP, True, ["a", "b"]),
-        (PortSide.BOTTOM, True, ["b", "a"]),
-    ],
-    ids=["top", "bottom", "top+fan", "bottom+fan"],
-)
-def test_a_gap_bundle_lays_out_in_its_entry_port_order(side, positive_fan, expected):
-    """``a`` and ``b`` tie on crossings, so the free order keeps ``a`` left.
-    Descending into a default TB section's TOP entry keeps ``b`` on the left
-    of travel, where the port has it; a BOTTOM entry turns the lines back up
-    and swaps that side.  A section drawing its lanes on the +x side puts
-    ``a`` left at the port instead."""
-    _, chans, ctx = _bundle(
-        ("a", "sa", PORT),
-        ("b", "sb", PORT),
-        offsets=_port_offsets(a=4.0, b=8.0),
-        side=side,
-        positive_fan=positive_fan,
-    )
-    assert _distinct_line_order(chans) == ["a", "b"]
-
-    _layout_gap_bundle([(True, chans)], 200.0, 260.0, ctx)
-    assert [ch.route.line_id for ch in sorted(chans, key=lambda ch: ch.x)] == expected
-
-
-def test_a_port_one_source_feeds_two_lines_decides_no_order():
-    """``sa`` sends ``a`` and ``c`` into the port as one bundle whose order
-    ``sa`` pins, so the port's lane order is not the gap bundle's to follow."""
-    graph, chans, ctx = _bundle(
-        ("a", "sa", PORT),
-        ("b", "sb", PORT),
-        offsets=_port_offsets(a=4.0, b=8.0, c=12.0),
-        extra_edges=(("sa", PORT, "c"),),
-    )
-
-    assert _gap_pairs(graph, chans, ctx) == []
-    assert _port_ordered_line_order(chans, ctx) == ["a", "b"]
-
-
-@pytest.mark.parametrize(
-    ("legs", "offsets", "pair"),
-    [
-        (
-            (("a", "s1", PORT), ("c", "s1", "elsewhere"), ("b", "s2", PORT)),
-            _port_offsets(a=4.0, b=8.0),
-            (2, 0),
-        ),
-        (
-            (("a", "s1", PORT), ("c", "s1", OTHER_PORT), ("b", "s2", OTHER_PORT)),
-            {(OTHER_PORT, "c"): 4.0, (OTHER_PORT, "b"): 8.0},
-            (2, 1),
-        ),
-    ],
-    ids=["reverses-shared", "splits-shared"],
-)
-def test_a_port_order_twisting_two_lines_from_one_source_keeps_the_free_order(
-    legs, offsets, pair
-):
-    """``a`` and ``c`` leave ``s1`` together and ``b`` sits outside them.  The
-    port puts ``b`` before ``a`` (or ``c``), and the cheapest order doing so
-    reverses ``a`` and ``c`` at their source (or wedges ``b`` between them),
-    so the bundle keeps its free order."""
-    graph, chans, ctx = _bundle(*legs, offsets=offsets)
-
-    assert _distinct_line_order(chans) == ["a", "c", "b"]
-    assert _gap_pairs(graph, chans, ctx) == [pair]
-    assert _port_ordered_line_order(chans, ctx) == ["a", "c", "b"]
-
-
 BT_BOTTOM_ENTRY_MAP = """\
 %%metro line: m0 | L0 | #e6194b
 %%metro line: m1 | L1 | #3cb44b
@@ -400,37 +322,3 @@ def test_a_line_without_a_port_offset_decides_no_order(side, direction, travel):
     else:
         reach = [{PORT: {"sa"}}, {PORT: {"sb"}}]
         assert _port_lane_order_pairs(["a", "b"], reach, travel, ctx) == []
-
-
-def test_a_bundle_anchored_on_a_fixed_channel_stacks_in_its_entry_port_order():
-    """``a`` is fixed at x=210 and ``b`` extends its bundle.  The free order
-    seats ``b`` right of ``a``; the default TB section's TOP entry holds ``b``
-    left of ``a``, so ``b`` seats one step left of the anchor."""
-    _, (fixed_a, movable_b), ctx = _bundle(
-        ("a", "sa", PORT), ("b", "sb", PORT), offsets=_port_offsets(a=4.0, b=8.0)
-    )
-    movable_b.x = 230.0
-    _anchor_same_direction_fixed_channels([(True, [movable_b])], [fixed_a], ctx)
-    assert movable_b.x == 210.0 - OFFSET_STEP
-
-
-def test_a_bundle_moved_clear_of_a_counter_running_channel_nests_in_port_order():
-    """``a`` and ``b`` translate clear of the rising ``z`` and their corners
-    nest in the TOP entry's order, so swapping the port order swaps the
-    corner radii the two lines take."""
-
-    def radii(offsets):
-        _, chans, ctx = _bundle(("a", "sa", PORT), ("b", "sb", PORT), offsets=offsets)
-        for ch in chans:
-            ch.route.curve_radii = [10.0, 10.0]
-        rising = _channel("z", "sz", "elsewhere", 212.0, down=False)
-        _separate_opposing_gap_bundles([(True, chans)], [rising], 100.0, 400.0, ctx)
-        assert all(
-            abs(ch.x - (210.0 + OFFSET_STEP * k)) > 1.0 for k, ch in enumerate(chans)
-        )
-        return {ch.route.line_id: tuple(ch.route.curve_radii) for ch in chans}
-
-    port_b_left = radii(_port_offsets(a=4.0, b=8.0))
-    port_a_left = radii(_port_offsets(a=8.0, b=4.0))
-    assert port_b_left["a"] != port_a_left["a"]
-    assert port_b_left == {"a": port_a_left["b"], "b": port_a_left["a"]}

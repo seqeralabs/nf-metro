@@ -3638,7 +3638,7 @@ def pin_lanes(ctx: _RoutingCtx, pins: Iterable[str]) -> dict[PinLane, float]:
 
     graph = ctx.graph
     out: dict[PinLane, float] = {}
-    for node in pins:
+    for node in sorted(pins):
         if node not in graph.stations:
             continue
         lane_node = ctx.merge.entry_port_for.get(node, node)
