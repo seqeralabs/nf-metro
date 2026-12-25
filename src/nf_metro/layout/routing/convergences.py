@@ -1379,7 +1379,6 @@ def _turn_crosses_shared_run(
 
 def _landing_cross_segment(
     landing: ConvergenceLanding,
-    graph: MetroGraph,
 ) -> tuple[tuple[float, float], tuple[float, float]] | None:
     if landing.corner_handedness is None:
         return None
@@ -1420,7 +1419,7 @@ def _opposing_landing_approaches(
         (plan, landing, segment, _direction(*segment))
         for plan in plans
         for landing in plan.landings
-        if (segment := _landing_cross_segment(landing, graph)) is not None
+        if (segment := _landing_cross_segment(landing)) is not None
     )
     for rank, (first_plan, first, first_segment, first_direction) in enumerate(
         landing_crosses
@@ -1973,7 +1972,7 @@ def _landing_trunk_flank_candidates(
     """Landing/flank pairs close enough to need one ownership decision."""
     for landing_plan in plans:
         for landing in landing_plan.landings:
-            landing_segment = _landing_cross_segment(landing, graph)
+            landing_segment = _landing_cross_segment(landing)
             if landing_segment is None:
                 continue
             for trunk_plan in plans:
@@ -2453,7 +2452,6 @@ def build_convergence_plan_execution(
     exit_turn_plans: tuple[ExitTurnPlan, ...],
     fan_plans: tuple[FanPlan, ...],
     member_geometry: MemberGeometryExecution,
-    include_resources: bool = True,
     allow_clearance_requirements: bool = False,
 ) -> ConvergencePlanExecution:
     """Plan every semantic convergence atomically by route system."""
@@ -2550,13 +2548,10 @@ def build_convergence_plan_execution(
                 )
         plans.extend(system_plans)
     frozen_plans = tuple(plans)
-    references, demands = (
-        _resources(graph, frozen_plans) if include_resources else ((), ())
-    )
     return ConvergencePlanExecution(
         frozen_plans,
-        references,
-        demands,
+        (),
+        (),
         tuple(diagnostics),
         _query(frozen_plans, tuple(clearance_requirements)),
         tuple(clearance_requirements),
@@ -2582,7 +2577,6 @@ def _settle_convergence_execution(
     *,
     planned_system_ids: frozenset[RouteSystemId],
     member_geometry: MemberGeometryExecution | None = None,
-    include_resources: bool = False,
     allow_clearance_requirements: bool = False,
 ) -> ConvergencePlanExecution:
     """Settle the eligible owners of *planned_system_ids* back into *execution*.
@@ -2615,11 +2609,10 @@ def _settle_convergence_execution(
         )
     settled_by_id = {plan.id: plan for plan in settled}
     plans = tuple(settled_by_id.get(plan.id, plan) for plan in execution.plans)
-    references, demands = _resources(graph, plans) if include_resources else ((), ())
     return ConvergencePlanExecution(
         plans,
-        references,
-        demands,
+        (),
+        (),
         execution.diagnostics,
         _query(plans, clearance_requirements),
         clearance_requirements,
@@ -2633,7 +2626,6 @@ def settle_global_convergence_execution(
     *,
     member_geometry: MemberGeometryExecution,
     planned_system_ids: frozenset[RouteSystemId],
-    include_resources: bool,
     allow_clearance_requirements: bool = False,
 ) -> ConvergencePlanExecution:
     """Settle post-member eligible owners before final atomic disposition."""
@@ -2643,7 +2635,6 @@ def settle_global_convergence_execution(
         ctx,
         planned_system_ids=planned_system_ids,
         member_geometry=member_geometry,
-        include_resources=include_resources,
         allow_clearance_requirements=allow_clearance_requirements,
     )
 
@@ -2764,9 +2755,9 @@ def _route_covers_segment(
 
 
 def _trunk_segments(
-    axis: ConvergenceTrunkAxis, *, coordinate: float | None = None
+    axis: ConvergenceTrunkAxis,
 ) -> tuple[tuple[tuple[float, float], tuple[float, float]], ...]:
-    lateral_coordinate = axis.coordinate if coordinate is None else coordinate
+    lateral_coordinate = axis.coordinate
     source_longitudinal, target_longitudinal = (
         (axis.extent_start, axis.extent_end)
         if axis.direction in {Direction.R, Direction.D}
@@ -3127,7 +3118,6 @@ def consume_convergence_route(route: RoutedPath, ctx: _RoutingCtx) -> None:
             route,
             landing.opening_turn_coordinate,
             ctx.graph,
-            planned=True,
             # The trunk member's every run and both endpoints are stated by the
             # plan, and the seat below puts each on the coordinate it names.
             carry_tail=plan.primary_trunk_member_id != membership.member_id,

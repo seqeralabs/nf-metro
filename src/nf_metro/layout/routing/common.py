@@ -2446,8 +2446,6 @@ class ExemptDoglegLanes(NamedTuple):
     admits it.
     """
 
-    below_y: float
-    above_y: float
     below_ok: bool
     above_ok: bool
     below_crossing: tuple[float, float] | None
@@ -2484,8 +2482,6 @@ def exempt_dogleg_lanes(
         above, movable.xa, movable.xb, movable.before_y, movable.after_y
     )
     return ExemptDoglegLanes(
-        below_y=below,
-        above_y=above,
         below_ok=below_ok,
         above_ok=above_ok,
         below_crossing=trunk_segments_cross(below_seg, exempt),

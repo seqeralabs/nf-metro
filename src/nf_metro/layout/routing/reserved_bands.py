@@ -240,9 +240,6 @@ class ReservedCorridors:
     row_bands_by_edge: Mapping[EdgeKey, tuple[ReservedBand, ...]] = field(
         default_factory=dict
     )
-    column_bands_by_edge: Mapping[EdgeKey, tuple[ReservedBand, ...]] = field(
-        default_factory=dict
-    )
 
     def for_segment(
         self, source: str, target: str, line_id: str, rank: int
@@ -256,12 +253,6 @@ class ReservedCorridors:
         """The edge's row-gap band, when it claims exactly one row corridor."""
         bands = self.row_bands_by_edge.get((source, target, line_id), ())
         return bands[0] if len(bands) == 1 else None
-
-    def claimed_column_bands(
-        self, source: str, target: str, line_id: str
-    ) -> tuple[ReservedBand, ...]:
-        """Every distinct column-gap band claimed by one emitted edge."""
-        return self.column_bands_by_edge.get((source, target, line_id), ())
 
 
 def bundle_travel(
@@ -317,7 +308,6 @@ def seat_bundle_in_corridor_clearance(
     lanes: Sequence[float],
     run_start: float,
     run_end: float,
-    clear_of: ReservedBand | None = None,
 ) -> float:
     """The travel that seats a whole bundle inside its corridor's clearance.
 
@@ -325,12 +315,6 @@ def seat_bundle_in_corridor_clearance(
     says where one lane may run, and a bundle satisfies it only when its
     outermost lanes both stand inside, so the stagger is carried rather than
     collapsed onto the band's edge.
-
-    *clear_of* is a second band the seated bundle has to stand in as well: the
-    room a peer run of the caller's own shape leaves it, which the corridor
-    knows nothing of.  The two are intersected, so a bundle whose corridor and
-    whose peer share no coordinate does not travel -- the same answer
-    :func:`bundle_travel` gives a bundle its own bands leave nowhere to stand.
     """
     band = corridor_clearance_band(
         graph,
@@ -342,10 +326,7 @@ def seat_bundle_in_corridor_clearance(
     )
     if band is None:
         return 0.0
-    lo, hi = band.lo, band.hi
-    if clear_of is not None:
-        lo, hi = max(lo, clear_of.lo), min(hi, clear_of.hi)
-    seat = resolved_band(lo, hi)
+    seat = resolved_band(band.lo, band.hi)
     if seat is None:
         return 0.0
     return bundle_travel([(seat, item) for item in lanes])
@@ -466,7 +447,6 @@ class _ClaimViews:
 
     per_claim: dict[ClaimSegmentKey, ReservedBand]
     row_bands_by_edge: dict[EdgeKey, tuple[ReservedBand, ...]]
-    column_bands_by_edge: dict[EdgeKey, tuple[ReservedBand, ...]]
 
 
 def _claim_views(
@@ -481,8 +461,8 @@ def _claim_views(
     pair publishes.  A declared gap channel publishes its observed allocation
     coordinate: gap materialisation chooses an exact lane, while the enclosing
     clearance band permits many positions and cannot replay that choice.  The
-    per-edge views retain each reservation's full clearance band for consumers
-    that place geometry without a segment claim.
+    per-edge row view retains each row reservation's full clearance band for
+    consumers that place geometry without a segment claim.
     """
     from nf_metro.layout.route_plan import DemandAxis
     from nf_metro.layout.route_reservations import (
@@ -496,7 +476,6 @@ def _claim_views(
     # Keyed by the band quantised to the comparison tolerance, so two
     # reservations describing one corridor alike collapse to a single band.
     row_by_edge: dict[EdgeKey, dict[tuple[int, int], tuple[float, float]]] = {}
-    column_by_edge: dict[EdgeKey, dict[tuple[int, int], tuple[float, float]]] = {}
     for reservation, lo, hi in measured:
         is_row = isinstance(reservation.region, RowGapRegion)
         allocation_axis = DemandAxis.Y if is_row else DemandAxis.X
@@ -504,8 +483,8 @@ def _claim_views(
         for claim in reservation.claims:
             edge = edge_by_member[claim.member_id]
             edge_key = (edge.source, edge.target, edge.line_id)
-            bands_by_edge = row_by_edge if is_row else column_by_edge
-            bands_by_edge.setdefault(edge_key, {}).setdefault(band_key, (lo, hi))
+            if is_row:
+                row_by_edge.setdefault(edge_key, {}).setdefault(band_key, (lo, hi))
             allocation = (
                 project_reservation_coordinate(
                     claim.allocation_coordinate,
@@ -556,15 +535,7 @@ def _claim_views(
         )
         for edge_key, bands in row_by_edge.items()
     }
-    column_bands = {
-        edge_key: tuple(
-            band
-            for lo, hi in bands.values()
-            if (band := resolved_band(lo, hi)) is not None
-        )
-        for edge_key, bands in column_by_edge.items()
-    }
-    return _ClaimViews(per_claim, row_bands, column_bands)
+    return _ClaimViews(per_claim, row_bands)
 
 
 def build_reserved_corridors(
@@ -599,5 +570,4 @@ def build_reserved_corridors(
         ),
         views.per_claim,
         views.row_bands_by_edge,
-        views.column_bands_by_edge,
     )

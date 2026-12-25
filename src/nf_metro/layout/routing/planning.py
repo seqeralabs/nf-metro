@@ -365,7 +365,6 @@ def prepare_route_system_planning(
             exit_turn_plans=exit_turns.plans,
             fan_plans=graph.fan_plans,
             member_geometry=empty_member_geometry_execution(),
-            include_resources=False,
             allow_clearance_requirements=(allow_convergence_clearance_requirements),
         )
         ctx.convergences = convergences.query
@@ -511,7 +510,6 @@ def prepare_route_system_planning(
         ctx,
         member_geometry=member_geometry,
         planned_system_ids=allocation_planned_ids,
-        include_resources=False,
         allow_clearance_requirements=allow_convergence_clearance_requirements,
     )
     ctx.convergences = convergences.query

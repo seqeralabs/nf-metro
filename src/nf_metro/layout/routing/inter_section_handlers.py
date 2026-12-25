@@ -2315,7 +2315,6 @@ class _AroundStackGeometry:
     seam: _SourceSeam
     cross_lo: float
     cross_hi: float
-    channel_direction: Direction
 
 
 def _around_stack_geometry(
@@ -2451,7 +2450,6 @@ def _around_stack_geometry(
         _SourceSeam(run_direction, turn_direction, sy, channel_y_start),
         min(source_x, channel_x),
         max(source_x, channel_x),
-        channel_direction,
     )
 
 
@@ -2607,7 +2605,7 @@ def _route_bottom_exit_junction_via_gap(
     ep_col, ep_row = f.section_colrow(entry)
     if ep_col is None or ep_row is None:
         return None
-    corner_x = _corridor_descent_x(ctx, ep_col, ep_row, 0.0)
+    corner_x = _corridor_descent_x(ctx, ep_col, ep_row)
     if corner_x is None:
         return None
     vx, hy = geometry.vx, geometry.hy
@@ -2632,7 +2630,7 @@ def _route_bottom_exit_junction_via_gap(
         # and hugs the far edges of the sections between it and the target.
         if _recorded_side(ctx.graph, edge) == ("above" if bottom else "below"):
             assert exit_col is not None
-            drop_x = _corridor_descent_x(ctx, exit_col + 1, ep_row, 0.0)
+            drop_x = _corridor_descent_x(ctx, exit_col + 1, ep_row)
             assert drop_x is not None
             far_y = (min if bottom else max)(
                 header_corridor_y(
@@ -2744,7 +2742,7 @@ def _merge_trunk_lacks_left_channel(f: _InterFacts) -> bool:
     return (
         ep_col is None
         or ep_row is None
-        or _corridor_descent_x(f.ctx, ep_col, ep_row, 0.0) is None
+        or _corridor_descent_x(f.ctx, ep_col, ep_row) is None
     )
 
 
@@ -3876,7 +3874,6 @@ def _route_on_record(
         src,
         tgt,
         base_radius=record_corner_base(ctx, edge, src, tgt),
-        min_radius=COORD_TOLERANCE,
         normalize_exempt=loops_round_box(runs),
     )
     if route is None:
@@ -3962,32 +3959,18 @@ def _route_tapered_l_shape(
     tgt: Station,
     n: int,
     ctx: _RoutingCtx,
-    mid_x: float | None = None,
 ) -> RoutedPath | None:
     """L-shape on a planner-placed channel: centreline + tapering fan.
 
     One H -> V -> H centreline.  The source fan (an exit port / merge junction)
     and the target entry trunk can have different spreads, so the bundle tapers
     (each line lands on its own offset at both ends).  A vertical leg shorter
-    than its two corners shrinks the base radius to fit.
-
-    *mid_x* pins the vertical channel; when omitted it falls to the
-    gap-centred default (:func:`_l_shape_mid_x`).
+    than its two corners shrinks the base radius to fit.  The vertical channel
+    is the gap-centred default (:func:`_l_shape_mid_x`).
     """
     sy, ty = src.y, tgt.y
-    if mid_x is None:
-        mid_x = _l_shape_mid_x(edge, src, tgt, n, ctx)
-
-    route = route_hvh_tapered(
-        ctx,
-        edge,
-        src,
-        tgt,
-        mid_x,
-        base_radius=ctx.curve_radius,
-        min_radius=COORD_TOLERANCE,
-        fit_segment=True,
-    )
+    mid_x = _l_shape_mid_x(edge, src, tgt, n, ctx)
+    route = route_hvh_tapered(ctx, edge, src, tgt, mid_x, base_radius=ctx.curve_radius)
     _declare_channel(route, ctx, mid_x, vertical_direction(ty - sy))
     return route
 
@@ -6013,39 +5996,20 @@ def _left_exit_left_entry_drop_column(
     return channel_x + seat, [lane + seat for lane in lanes]
 
 
-def _left_entry_descent_x(
-    ctx: _RoutingCtx, anchor_x: float, n_outer: int, signed_delta: float = 0.0
-) -> float:
+def _left_entry_descent_x(ctx: _RoutingCtx, anchor_x: float, n_outer: int) -> float:
     """Descent-channel X for a LEFT-entry bundle, left of *anchor_x*.
 
     Places the bundle ``base_gap`` (curve radius + one offset step) left of
     *anchor_x*, bumping further when that gap would bring the bundle's
-    innermost line within ``SECTION_ROUTE_CLEARANCE`` of the edge.  Callers
-    pass the per-line stagger as *signed_delta* (``+delta`` when the channel
-    sits on the bundle's right, ``-delta`` when on its left) to keep the
-    concentric-corner handedness local to each handler.
+    innermost line within ``SECTION_ROUTE_CLEARANCE`` of the edge.
     """
-    return _left_descent_x(
-        ctx.curve_radius, ctx.offset_step, anchor_x, n_outer, signed_delta
-    )
-
-
-def _left_descent_x(
-    curve_radius: float,
-    offset_step: float,
-    anchor_x: float,
-    n_outer: int,
-    signed_delta: float = 0.0,
-) -> float:
-    base_gap = curve_radius + offset_step
-    max_delta = (n_outer - 1) * offset_step / 2
+    base_gap = ctx.curve_radius + ctx.offset_step
+    max_delta = (n_outer - 1) * ctx.offset_step / 2
     extra_clearance = max(0.0, SECTION_ROUTE_CLEARANCE - (base_gap - max_delta))
-    return anchor_x - base_gap - extra_clearance + signed_delta
+    return anchor_x - base_gap - extra_clearance
 
 
-def _right_entry_descent_x(
-    ctx: _RoutingCtx, anchor_x: float, n_outer: int, signed_delta: float = 0.0
-) -> float:
+def _right_entry_descent_x(ctx: _RoutingCtx, anchor_x: float, n_outer: int) -> float:
     """Descent-channel X for a RIGHT-entry bundle, right of *anchor_x*.
 
     The mirror of :func:`_left_entry_descent_x`: places the bundle ``base_gap``
@@ -6055,7 +6019,7 @@ def _right_entry_descent_x(
     base_gap = ctx.curve_radius + ctx.offset_step
     max_delta = (n_outer - 1) * ctx.offset_step / 2
     extra_clearance = max(0.0, SECTION_ROUTE_CLEARANCE - (base_gap - max_delta))
-    return anchor_x + base_gap + extra_clearance + signed_delta
+    return anchor_x + base_gap + extra_clearance
 
 
 def _v1_corner_x(ctx: _RoutingCtx, src: Station, sx: float, corner_x: float) -> float:
@@ -6354,8 +6318,6 @@ def _wrap_fan_geometry(
     i: int,
     n: int,
     vertical: Direction,
-    *,
-    include_fan: bool = True,
 ) -> tuple[tuple[int, int] | None, int, float, float]:
     """Resolve an entry-wrap's bundle stagger and source-side first corner.
 
@@ -6367,11 +6329,7 @@ def _wrap_fan_geometry(
     lateral offset, and the first-corner X (lead-in right of the source, clear
     of its edge).
     """
-    fan = (
-        ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
-        if include_fan
-        else None
-    )
+    fan = ctx.junction_fan_info.get((edge.source, edge.target, edge.line_id))
     pos_i, pos_n = fan if fan is not None else (i, n)
     delta = l_shape_stagger(pos_i, pos_n, vertical, ctx.offset_step)
     resolve = _fan_corner_x if fan is not None else _fan_stand_off_x
@@ -6379,9 +6337,7 @@ def _wrap_fan_geometry(
     return fan, pos_n, delta, corner_x
 
 
-def _corridor_descent_x(
-    ctx: _RoutingCtx, ep_col: int, ep_row: int, delta: float
-) -> float | None:
+def _corridor_descent_x(ctx: _RoutingCtx, ep_col: int, ep_row: int) -> float | None:
     """X of the inter-column channel just LEFT of the target column.
 
     The corridor descends the clear gap between ``ep_col - 1`` and
@@ -6394,16 +6350,11 @@ def _corridor_descent_x(
     gap_left, gap_right = column_gap_edges(ctx.graph, ep_col - 1, ep_col, row=ep_row)
     if gap_right <= gap_left:
         return None
-    # +delta (not -delta): the L->D corner into this channel is concentric
-    # only when vx + r is constant across the bundle.  r_inner shrinks for
-    # the +delta (rightmost) line, so that line must sit at the LARGER vx;
-    # the opposite sign delaminates the descent corner.
     return centre_inter_column_channel(
         ctx.graph,
         ep_col - 1,
         ep_col,
         row=ep_row,
-        offset=delta,
         reserved=ctx.reserved_bands.columns,
     )
 
@@ -6432,7 +6383,7 @@ def _corridor_is_viable(ctx: _RoutingCtx, src: Station, entry_port: Station) -> 
         return False
     if ep_row <= src_row:
         return False
-    return _corridor_descent_x(ctx, ep_col, ep_row, 0.0) is not None
+    return _corridor_descent_x(ctx, ep_col, ep_row) is not None
 
 
 def _descent_rightward_clearable_pierce(
@@ -6461,8 +6412,6 @@ def _around_below_descent(
     i: int,
     n: int,
     channel_y: float | None,
-    *,
-    include_fan: bool = True,
 ) -> tuple[int, float, float, float, int | None]:
     """The fan size, member delta, V1 descent X and traverse Y of a loop
     below the target row (:func:`_below_shape`), with the entry's grid
@@ -6471,15 +6420,7 @@ def _around_below_descent(
     # junction (junction_fan_info pivots all outgoing edges through one shared
     # corner; merge-branch edges are excluded, so for the merge case the fan is
     # typically absent and the edge's own bundle position is used).
-    _fan, pos_n, delta, corner_x = _wrap_fan_geometry(
-        ctx,
-        edge,
-        src,
-        i,
-        n,
-        Direction.D,
-        include_fan=include_fan,
-    )
+    _fan, pos_n, delta, corner_x = _wrap_fan_geometry(ctx, edge, src, i, n, Direction.D)
 
     # Bypass Y below all sections in the column range so the route
     # clears every intervening section (cross_row=True).

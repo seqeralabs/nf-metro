@@ -236,23 +236,19 @@ def route_offset(
     *,
     base_radius: float,
     min_radius: float | None = None,
-    bundle_offsets: Sequence[Sequence[float]] | None = None,
     normalize_exempt: bool = True,
 ) -> RoutedPath | None:
     """Fan per-leg-offset *members* along *centerline* and return *edge*'s line.
 
     The offset-bundle analogue of :func:`route_along`: the seam between a
     handler's centreline and :func:`build_offset_bundle` for a staircase that
-    fans by a different amount on more than two legs.  A handler routing its
-    siblings one at a time passes the full bundle's per-leg offsets as
-    *bundle_offsets* so the lone member anchors against the whole spread.
+    fans by a different amount on more than two legs.
     """
     routes = build_offset_bundle(
         members,
         centerline,
         base_radius,
         min_radius=min_radius,
-        bundle_offsets=bundle_offsets,
         normalize_exempt=normalize_exempt,
     )
     return next((r for r in routes if r.line_id == edge.line_id), None)
@@ -684,7 +680,6 @@ def route_seated(
     tgt: Station,
     *,
     base_radius: float,
-    min_radius: float | None = None,
     normalize_exempt: bool = True,
 ) -> RoutedPath | None:
     """Route *edge*'s bundle on its record and return *edge*'s line.
@@ -723,7 +718,7 @@ def route_seated(
         leg_offsets,
         centreline,
         base_radius=base_radius,
-        min_radius=min_radius,
+        min_radius=COORD_TOLERANCE,
         normalize_exempt=normalize_exempt,
     )
 
@@ -835,26 +830,23 @@ def route_hvh_tapered(
     channel_x: float,
     *,
     base_radius: float,
-    min_radius: float | None = None,
-    fit_segment: bool = False,
 ) -> RoutedPath | None:
     """Route a horizontal -> vertical -> horizontal bundle through *channel_x*.
 
     The shared template for an inter-section L-shape: gather the co-travelling
     bundle, lay its centreline out of the source port, down the channel at
     *channel_x*, and into the target port, and taper each line to its own offset
-    at both ends (the vertical leg is the transition).  With *fit_segment* the
-    base radius shrinks to fit a vertical leg shorter than its two corners.
+    at both ends (the vertical leg is the transition).  The base radius
+    shrinks to fit a vertical leg shorter than its two corners.
     Opposing horizontal legs form a half-turn, so the target screen-normal is
     opposite the path-normal used to carry bundle order through the corners.
     """
     members, src_center, tgt_center = gather_tapered_bundle(ctx, edge)
     sy_c = src.y + src_center
     ty_c = tgt.y + tgt_center
-    if fit_segment:
-        seg = abs(ty_c - sy_c)
-        if seg > 0 and 2 * base_radius > seg:
-            base_radius = seg / 2
+    seg = abs(ty_c - sy_c)
+    if seg > 0 and 2 * base_radius > seg:
+        base_radius = seg / 2
     centerline = [
         (src.x, sy_c),
         (channel_x, sy_c),
@@ -881,7 +873,7 @@ def route_hvh_tapered(
         centerline,
         transition_leg=transition_leg,
         base_radius=base_radius,
-        min_radius=min_radius,
+        min_radius=COORD_TOLERANCE,
     )
     if route is not None and reversed_route:
         route.points.reverse()

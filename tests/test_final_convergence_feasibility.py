@@ -253,7 +253,7 @@ def test_chained_source_exemption_does_not_hide_target_flank_collision(
     monkeypatch.setattr(
         convergences,
         "_landing_cross_segment",
-        lambda candidate, graph: (
+        lambda candidate: (
             (target_flank[1], target_flank[0]) if candidate is landing else None
         ),
     )

@@ -352,7 +352,6 @@ def _record_stated_corners(
         src,
         tgt,
         base_radius=record_corner_base(ctx, edge, src, tgt),
-        min_radius=COORD_TOLERANCE,
     )
     if seated is None or seated.curve_radii is None:
         raise ExitTurnInvariantError(
@@ -1265,7 +1264,6 @@ def _seat_merge_feeder_opening(
     coordinate: float,
     graph: MetroGraph,
     *,
-    planned: bool = False,
     carry_tail: bool = True,
 ) -> None:
     """Seat a merge feeder's opening turn on its planned shared axis.
@@ -1275,9 +1273,7 @@ def _seat_merge_feeder_opening(
     plan states the rest of the run independently passes ``False``: carrying the
     tail there would slide geometry the plan has already positioned.
     """
-    channel = (
-        _opening_fanout_descent(route) if planned else _initial_fanout_descent(route)
-    )
+    channel = _opening_fanout_descent(route)
     if channel is None:
         return
     delta = coordinate - channel.x
@@ -1377,15 +1373,16 @@ def _unify_coincident_corner_radii(
                 route.record_concentric_corner(radius_index, 0.0, reference)
 
 
-def _band_clusters(chans: list[_VChannel], band: float) -> list[list[_VChannel]]:
-    """Group X-sorted channels, breaking wherever a left-neighbour gap exceeds *band*.
+def _band_clusters(chans: list[_VChannel]) -> list[list[_VChannel]]:
+    """Group X-sorted channels, breaking wherever a left-neighbour gap exceeds
+    :data:`EDGE_TO_BUNDLE_CLEARANCE`.
 
-    Channels closer than *band* share a cluster; a wider gap starts a new one,
+    Channels closer than that share a cluster; a wider gap starts a new one,
     so widely-separated descents stay distinct corridors.
     """
     clusters: list[list[_VChannel]] = []
     for ch in sorted(chans, key=lambda c: c.x):
-        if clusters and ch.x - clusters[-1][-1].x <= band:
+        if clusters and ch.x - clusters[-1][-1].x <= EDGE_TO_BUNDLE_CLEARANCE:
             clusters[-1].append(ch)
         else:
             clusters.append([ch])
@@ -1433,7 +1430,7 @@ def _convergent_port_groups(
         if len(chans) < 2:
             continue
         ex = chans[0].route.points[-1][0]
-        for cluster in _band_clusters(chans, EDGE_TO_BUNDLE_CLEARANCE):
+        for cluster in _band_clusters(chans):
             if len(cluster) < 2:
                 continue
             ref_x = min(cluster, key=lambda c: abs(c.x - ex)).x

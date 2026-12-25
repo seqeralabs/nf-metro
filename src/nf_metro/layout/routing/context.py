@@ -35,7 +35,6 @@ from nf_metro.layout.route_topology import (
     divergence_junction_sources,
     fanout_junction_ids,
     fork_join_stations,
-    merge_fanout_junction_ids,
 )
 from nf_metro.layout.routing.common import (
     EXIT_SIDE_DIRECTION,
@@ -55,10 +54,7 @@ from nf_metro.layout.routing.common import (
     vertical_flow_sections,
 )
 from nf_metro.layout.routing.reserved_bands import ReservedCorridors
-from nf_metro.layout.routing.reversal import (
-    detect_reversed_sections,
-    tb_positive_fan_sections,
-)
+from nf_metro.layout.routing.reversal import tb_positive_fan_sections
 from nf_metro.layout.settlement_demand import BoundaryClearanceRequirement
 from nf_metro.layout.trailing_exits import stack_diverted_junction_branches
 from nf_metro.parser.model import (
@@ -75,7 +71,6 @@ from nf_metro.parser.route_topology import (
 )
 
 if TYPE_CHECKING:
-    from nf_metro.layout.corridor_order import PinLane
     from nf_metro.layout.route_plan import ExitTurnPlanId
     from nf_metro.layout.routing.co_row import CoRowDiagonalGroup
     from nf_metro.layout.routing.convergences import ConvergencePlanExecutionQuery
@@ -252,7 +247,6 @@ class _RoutingCtx:
     fork_targets: dict[str, set[str]]
     join_sources: dict[str, set[str]]
     tb_sections: set[str]
-    reversed_sections: set[str]
     positive_fan: set[str]
     bundle_info: dict[_EdgeKey, tuple[int, int]]
     bypass_gap_idx: dict[_EdgeKey, tuple[int, int, int, int]]
@@ -277,9 +271,6 @@ class _RoutingCtx:
     seats: Mapping[tuple[_EdgeKey, int], float] | None = None
     """Every corridor leg's seat against this pass's placement, where the
     corridor stage has decided its record."""
-    seat_lanes: Mapping[PinLane, float] | None = None
-    """The lanes at the record's pin nodes that :attr:`seats` were placed
-    against (:func:`~nf_metro.layout.corridor_order.seat_inputs`)."""
     co_row_diagonal_groups: Mapping[_EdgeKey, CoRowDiagonalGroup] = field(
         default_factory=dict
     )
@@ -290,7 +281,6 @@ class _RoutingCtx:
     junction_fan_info: dict[_EdgeKey, tuple[int, int]] = field(default_factory=dict)
     fan_corridors: dict[str, FanCorridor] = field(default_factory=dict)
     section_trunk_y: dict[str, float] = field(default_factory=dict)
-    merge_fanouts: set[str] = field(default_factory=set)
     merge: _MergeRouting = field(
         default_factory=lambda: _MergeRouting(
             junctions=set(),
@@ -485,7 +475,6 @@ def _build_routing_context(
     fork_join = fork_join_stations(graph)
 
     tb_sections = vertical_flow_sections(graph)
-    reversed_sections = detect_reversed_sections(graph)
     positive_fan = tb_positive_fan_sections(graph)
 
     # Merge routing classification
@@ -549,7 +538,6 @@ def _build_routing_context(
         fork_targets=fork_join.targets,
         join_sources=fork_join.sources,
         tb_sections=tb_sections,
-        reversed_sections=reversed_sections,
         positive_fan=positive_fan,
         bundle_info=bundle_info,
         bypass_gap_idx=bypass_gap_idx,
@@ -563,11 +551,8 @@ def _build_routing_context(
         skip_edges=merge.skip_edges,
         section_trunk_y=section_trunk_y,
         merge=merge,
-        merge_fanouts=set(merge_fanout_junction_ids(graph, topology, merge.junctions)),
     )
-    placed = _placed_seats(ctx)
-    if placed is not None:
-        ctx.seat_lanes, ctx.seats = placed
+    ctx.seats = _placed_seats(ctx)
     return ctx
 
 
@@ -664,11 +649,9 @@ def _builder_seat_faults(
     return found
 
 
-def _placed_seats(
-    ctx: _RoutingCtx,
-) -> tuple[Mapping[PinLane, float], Mapping[tuple[_EdgeKey, int], float]] | None:
-    """The pin lanes of *ctx*'s placement and the record's seats against
-    them, or ``None`` before the corridor stage decides one."""
+def _placed_seats(ctx: _RoutingCtx) -> Mapping[tuple[_EdgeKey, int], float] | None:
+    """The record's seats against *ctx*'s placement, or ``None`` before the
+    corridor stage decides one."""
     from nf_metro.layout.corridor_order import seat_inputs
 
     plan = ctx.graph._corridor_plan
@@ -676,7 +659,7 @@ def _placed_seats(
         return None
     record = plan.record
     inputs = seat_inputs(ctx, {node for node, _, _ in record.stage.lanes})
-    return inputs.lanes, record.place(inputs)
+    return record.place(inputs)
 
 
 def compute_junction_fan_info(graph: MetroGraph) -> dict[_EdgeKey, tuple[int, int]]:

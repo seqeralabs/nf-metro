@@ -245,7 +245,6 @@ def _synthetic(
         offset_step=4.0,
         curve_radius=CURVE_RADIUS,
         station_offsets={("entry", "a"): 0.0, ("entry", "b"): 4.0},
-        reversed_sections=set(),
         reserved_bands=ReservedCorridors(),
     )
     return graph, routes, ctx

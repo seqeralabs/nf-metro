@@ -769,7 +769,6 @@ def _compile_corridor_cohorts(
     *,
     allow_clearance_requirements: bool,
     sizing_population: Sequence[RoutedPath] = (),
-    complete_path_system_ids: frozenset[RouteSystemId] = frozenset(),
     landing_deals: LandingDeals = MappingProxyType({}),
 ) -> tuple[
     CorridorCohortPlan | None,
@@ -2086,7 +2085,6 @@ def build_member_geometry_execution(
                     allow_clearance_requirements=allow_clearance_requirements,
                     landing_deals=landing_deals,
                     sizing_population=normalization_population,
-                    complete_path_system_ids=complete_path_system_ids,
                 )
             )
             _validate_corridor_cohort_outcome(corridor_cohorts, corridor_requirements)
