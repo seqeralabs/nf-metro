@@ -66,7 +66,7 @@ TOPOLOGIES = ROOT / "examples" / "topologies"
 GUIDE = ROOT / "examples" / "guide"
 FROZEN = ROOT / "tests" / "fixtures" / "hash_seed_determinism"
 STAGGERED_ASSEMBLY = ROOT / "examples" / "genomeassembly_staggered.mmd"
-SEED_15_ABORT = "collinear overlay: line 'l0'"
+SEED_15_ABORT = r"bundle order \(line crosses its bundle-mate\)"
 
 
 def _observe(path: Path):
@@ -389,8 +389,8 @@ def test_multiple_lines_share_the_target_entry_bundle_order() -> None:
 def test_frozen_recovery_seeds_have_complete_planned_convergences(name: str) -> None:
     graph, offsets, observed = _observe(FROZEN / name)
     if name == "seed_15.mmd":
-        # seed_15's convergences plan; its render aborts on two lines sharing
-        # one channel.
+        # seed_15's convergences plan; its render aborts on a line crossing
+        # its bundle-mate.
         with pytest.raises(CurveInvariantError, match=SEED_15_ABORT):
             render_string((FROZEN / name).read_text(), source_dir=str(FROZEN))
 

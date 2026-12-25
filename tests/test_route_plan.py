@@ -71,7 +71,7 @@ from nf_metro.render.svg import build_render_plan, emit_render_plan
 ROOT = Path(__file__).parents[1]
 EXAMPLES = ROOT / "examples"
 FROZEN = ROOT / "tests" / "fixtures" / "hash_seed_determinism"
-SEED_15_ABORT = "collinear overlay: line 'l0'"
+SEED_15_ABORT = r"bundle order \(line crosses its bundle-mate\)"
 ROUTABLE_CORPUS = tuple(
     path
     for base in (ROOT / "examples", ROOT / "tests" / "fixtures")
@@ -725,7 +725,7 @@ def test_invalid_caller_line_order_is_not_recorded_as_typed_provenance() -> None
 def test_frozen_sources_have_canonical_plan_serialisation(name: str) -> None:
     _graph, _routes, plan = _observe(FROZEN / name)
     if name == "seed_15.mmd":
-        # seed_15 plans; its render aborts on two lines sharing one channel.
+        # seed_15 plans; its render aborts on a line crossing its bundle-mate.
         with pytest.raises(CurveInvariantError, match=SEED_15_ABORT):
             render_string((FROZEN / name).read_text(), source_dir=str(FROZEN))
 
