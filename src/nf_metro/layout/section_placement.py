@@ -1642,7 +1642,8 @@ def _apply_column_gap_deficits(
     among row-overlapping section pairs (measured from ``right_extent`` of a
     left-column section to ``left_extent`` of a right-column section) and, if
     it falls short of the pair's :func:`_column_pair_min_gap`, ``shift`` all
-    sections in columns ``> col`` rightward by the deficit.
+    sections in columns ``> col`` rightward by the deficit.  Where no section
+    starts in ``col``, the left column is the nearest one before it that has one.
 
     The extent readers and ``shift`` abstract over the coordinate space:
     ``offset_x``-relative before Stage 2.1, absolute global coordinates after.
@@ -1664,8 +1665,11 @@ def _apply_column_gap_deficits(
     ) | _fan_perp_entry_turn_gap_pairs(graph, col_assign, col_sections)
 
     for col in range(min_col, max_col):
-        left_secs = col_sections.get(col, [])
         right_secs = col_sections.get(col + 1, [])
+        left_secs = next(
+            (col_sections[c] for c in range(col, min_col - 1, -1) if c in col_sections),
+            [],
+        )
         if not left_secs or not right_secs:
             continue
 

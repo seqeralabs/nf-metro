@@ -173,3 +173,21 @@ def test_packed_members_keep_the_gap_adjacent_columns_keep(name, section_x_gap):
         secs = sorted((g.sections[m] for m in members), key=_left)
         for upstream, downstream in zip(secs, secs[1:]):
             assert _left(downstream) - _right(upstream) >= min_inter_section_gap()
+
+
+@pytest.mark.parametrize("name", ["merge_right_entry", "merge_leftmost_sink_branch"])
+def test_sections_keep_the_column_gap_across_an_empty_column(name):
+    """Row neighbours whose columns have an empty one between them stand as far
+    apart as neighbours in adjacent columns, whatever ``section_x_gap`` says."""
+    path = TOPO_DIR / f"{name}.mmd"
+    g = prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"section_x_gap": 0.0},
+    )
+    build_render_plan(g, resolve_theme(g))
+    rows = {s.grid_row for s in g.sections.values()}
+    for row in rows:
+        secs = sorted((s for s in g.sections.values() if s.grid_row == row), key=_left)
+        for upstream, downstream in zip(secs, secs[1:]):
+            assert _left(downstream) - _right(upstream) >= min_inter_section_gap()
