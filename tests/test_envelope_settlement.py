@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import warnings
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from typing import NamedTuple
 from unittest import mock
 
 import pytest
@@ -34,7 +37,11 @@ from nf_metro.layout.envelope_settlement import (
     settle_route_envelopes,
 )
 from nf_metro.layout.geometry import cotravelling_lane_clearance, shift_section
-from nf_metro.layout.pass_metrics import canvas_edge_clearance, metrics_context
+from nf_metro.layout.pass_metrics import (
+    canvas_edge_clearance,
+    graph_layout_context,
+    metrics_context,
+)
 from nf_metro.layout.phases.bbox import measure_row_gap_clearance
 from nf_metro.layout.phases.guards import (
     LayoutInvariantError,
@@ -82,10 +89,29 @@ REGRESSIONS = ROOT / "tests" / "fixtures" / "regressions"
 CANVAS_DATA = ROOT / "tests" / "data" / "canvas_placement"
 ORGANELLAR = ROOT / "tests" / "fixtures" / "genomeassembly_organellar.mmd"
 
+
+class DrawnMap(NamedTuple):
+    """A map and the layout options it is drawn under."""
+
+    path: Path
+    options: Mapping[str, object]
+
+    @property
+    def name(self) -> str:
+        settings = ",".join(f"{key}={value}" for key, value in self.options.items())
+        return f"{self.path.name}[{settings}]"
+
+
+MapSource = Path | DrawnMap
+
 # A map whose observed ledger starves a corridor filed outside the corridor
-# record: its row 1/2 bypass band is 2px short, so settlement has real work to
-# do on the layout as it stands.
-BYPASS_BAND_DEFICIT = CANVAS_DATA / "bypass_split_rl_fan_beyond.mmd"
+# record: drawn at three times the stroke weight, its row 1/2 bypass band is 2px
+# short, so settlement has real work to do on the layout as it stands.
+BYPASS_BAND_DEFICIT = DrawnMap(ORGANELLAR, {"stroke_scale": 3.0})
+
+# A split bypass whose row 1/2 band and column 2/3 channel are both filed
+# outside the corridor record, so each can be starved for settlement to restore.
+COLUMN_DEFICIT = CANVAS_DATA / "bypass_split_rl_fan_target_before.mmd"
 
 # A map whose convergence owes row boundary 4 a same-destination corner runway
 # that the box above it leaves short, and whose ``scaffolding`` section
@@ -116,26 +142,32 @@ SEATED_CORPUS = (
 SETTLEMENT_CORPUS = DEFICIT_CORPUS + SEATED_CORPUS
 
 # Real plans whose settlement translates, each named by the demand it pays.  A
-# natural witness is the layout as it stands; a starved one has a boundary
-# narrowed until the tightest corridor filed against it is short by
-# ``STARVED_BY``.  Only a boundary holding no record claim is starved: the
+# natural witness is the layout as it stands; a starved one has each boundary it
+# names narrowed, in order, until the tightest corridor filed against it is short
+# by ``STARVED_BY``.  Only a boundary holding no record claim is starved: the
 # corridor stage owns every record claim's width, and settlement refuses a
 # record claim that is short.
 #
-# ``column``: the bypass map's column 1/2 channel, the column phase translating
-# after the row phase has translated too.  ``shared-boundary``: two corridors in
-# one row gap, starved together.  ``straddled``: a row 1/2 boundary two sections
-# straddle.  ``corner-runway``: the convergence clearance requirement, which
-# names no corridor.
-SETTLING_WITNESSES = {
-    "bypass-band": (BYPASS_BAND_DEFICIT, None),
-    "column": (BYPASS_BAND_DEFICIT, (SettlementAxis.COLUMN, 2)),
+# ``column``: the split bypass's column 2/3 channel, starved with its row 1/2
+# band so that the column phase translates after the row phase has translated
+# too.  ``shared-boundary``: two corridors in one row gap, starved
+# together.  ``straddled``: a row 1/2 boundary two sections straddle.
+# ``corner-runway``: the convergence clearance requirement, which names no
+# corridor.
+SETTLING_WITNESSES: dict[
+    str, tuple[MapSource, tuple[tuple[SettlementAxis, int], ...]]
+] = {
+    "bypass-band": (BYPASS_BAND_DEFICIT, ()),
+    "column": (
+        COLUMN_DEFICIT,
+        ((SettlementAxis.ROW, 2), (SettlementAxis.COLUMN, 3)),
+    ),
     "shared-boundary": (
         TOPOLOGIES / "reversed_section_junction_reseat.mmd",
-        (SettlementAxis.ROW, 1),
+        ((SettlementAxis.ROW, 1),),
     ),
-    "straddled": (ORGANELLAR, (SettlementAxis.ROW, 2)),
-    "corner-runway": (SHORT_OVERLAP, None),
+    "straddled": (ORGANELLAR, ((SettlementAxis.ROW, 2),)),
+    "corner-runway": (SHORT_OVERLAP, ()),
 }
 
 # The witnesses whose every translation is driven by a corridor claim.
@@ -225,23 +257,47 @@ DIRECTION_DEFICIT_CORPUS = {
 }
 
 
-def _observe_drawn(path: Path):
+_metric_scope = ExitStack()
+
+
+@pytest.fixture(autouse=True)
+def _release_metric_scope() -> Iterator[None]:
+    yield
+    _metric_scope.close()
+
+
+def _laid(source: MapSource):
+    """*source* parsed and laid out, under its drawing options where it names any.
+
+    The metrics it was laid out with stay bound until the test ends, as a render
+    binds them around every stage: a corridor measured under other metrics is
+    measured against keep-outs the map was never laid out to clear.
+    """
+    path, options = source if isinstance(source, DrawnMap) else (source, None)
+    graph = prepare_graph(
+        path.read_text(), source_dir=str(path.parent), layout_options=options
+    )
+    _metric_scope.enter_context(graph_layout_context(graph))
+    return graph
+
+
+def _observe_drawn(path: MapSource):
     """*path*'s graph and plan, plus the polylines its observation would draw."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+        graph = _laid(path)
         offsets = compute_station_offsets(graph)
         observation = observe_route_edges(graph, station_offsets=offsets)
     polylines = [apply_route_offsets(route, offsets) for route in observation.routes]
     return graph, observation.plan, polylines
 
 
-def _observe(path: Path):
+def _observe(path: MapSource):
     graph, plan, _polylines = _observe_drawn(path)
     return graph, plan
 
 
-def _observe_moved(path: Path, delta: float):
+def _observe_moved(path: MapSource, delta: float):
     """*path* laid out, moved bodily by *delta* on both axes, then routed.
 
     Every section moves by the one amount, so no pair of boxes changes its
@@ -253,7 +309,7 @@ def _observe_moved(path: Path, delta: float):
     """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+        graph = _laid(path)
         for section in graph.sections.values():
             shift_section(graph, section, dx=delta, dy=delta)
         reanchor_junctions(graph)
@@ -298,14 +354,14 @@ def _witness(name: str):
     path, starved = SETTLING_WITNESSES[name]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+        graph = _laid(path)
         plan = observe_route_edges(
             graph,
             station_offsets=compute_station_offsets(graph),
             allow_convergence_clearance_requirements=True,
         ).plan
-    if starved is not None:
-        _starve(graph, plan, *starved)
+    for axis, boundary in starved:
+        _starve(graph, plan, axis, boundary)
     clearance = partial(
         measure_boundary_clearance_requirements,
         requirements=plan.boundary_clearance_requirements,
@@ -328,17 +384,17 @@ def _allocations(graph, plan) -> dict[tuple[SettlementAxis, int], float]:
     }
 
 
-def _rendered_plan(path: Path, *, permissive: bool = False):
+def _rendered_plan(path: MapSource, *, permissive: bool = False):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+        graph = _laid(path)
         graph.permissive = permissive
         return build_observed_render_plan(graph, resolve_theme(graph))
 
 
 @pytest.mark.parametrize(("path", "expected_ledger_reroutes"), LEDGER_REROUTE_CORPUS)
 def test_settlement_reroutes_its_ledger_only_on_a_translation(
-    path: Path, expected_ledger_reroutes: int
+    path: MapSource, expected_ledger_reroutes: int
 ) -> None:
     original = render_svg_module.observe_route_edges_centred
     ledger_reroutes = 0
@@ -359,11 +415,11 @@ def test_settlement_reroutes_its_ledger_only_on_a_translation(
     assert ledger_reroutes == expected_ledger_reroutes
 
 
-def _settled(path: Path):
+def _settled(path: MapSource):
     """The geometry a render of *path* draws, and the plan drawn on it."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+        graph = _laid(path)
         graph.permissive = True
         theme = resolve_theme(graph)
         route_plan = build_observed_render_plan(graph, theme).route_plan
@@ -484,7 +540,7 @@ def test_a_gap_is_its_width_not_the_coordinates_it_lies_between() -> None:
 @pytest.mark.parametrize("delta", ORIGIN_OFFSETS)
 @pytest.mark.parametrize("path", ORIGIN_CORPUS, ids=lambda item: item.name)
 def test_the_allocation_is_a_function_of_the_deficit_not_the_canvas_origin(
-    path: Path, delta: float
+    path: MapSource, delta: float
 ) -> None:
     """One map at two canvas origins allocates its boundaries identically.
 
@@ -547,7 +603,7 @@ def test_settlement_meets_the_demands_it_was_handed(name: str) -> None:
 
 
 @pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
-def test_the_rerouted_ledger_is_also_free_of_deficits(path: Path) -> None:
+def test_the_rerouted_ledger_is_also_free_of_deficits(path: MapSource) -> None:
     """A separate, weaker statement than the contract above: the claims the
     settled geometry goes on to publish are satisfied too."""
     observed = _rendered_plan(path)
@@ -693,7 +749,7 @@ LEMMA_TRANSLATION = 8.0
 
 @pytest.mark.parametrize("path", LEMMA_CORPUS.values(), ids=tuple(LEMMA_CORPUS))
 def test_a_boundary_translation_widens_its_corridor_by_exactly_its_amount(
-    path: Path,
+    path: MapSource,
 ) -> None:
     """Why widening a boundary can never fail, whatever the author pinned.
 
@@ -796,7 +852,9 @@ def _sections_wholly_after(graph, axis, boundary: int) -> set[str]:
 
 
 @pytest.mark.parametrize("path", LEMMA_CORPUS.values(), ids=tuple(LEMMA_CORPUS))
-def test_each_corridor_blocker_lies_wholly_on_the_side_it_bounds(path: Path) -> None:
+def test_each_corridor_blocker_lies_wholly_on_the_side_it_bounds(
+    path: MapSource,
+) -> None:
     """A boundary is bounded by boxes that clear it, never by ones occupying it.
 
     The two sets are re-derived here from the grid indices alone rather than read
@@ -927,7 +985,7 @@ def test_a_boundary_is_charged_for_the_unfiled_leg_drawn_in_it() -> None:
 
 
 @pytest.mark.parametrize("path", LEMMA_CORPUS.values(), ids=tuple(LEMMA_CORPUS))
-def test_settlement_never_declines_a_demand_or_raises(path: Path) -> None:
+def test_settlement_never_declines_a_demand_or_raises(path: MapSource) -> None:
     """The ratchet on the lemma: an unmet demand or a stage failure would mean
     an arrangement settlement cannot widen, which the ownership rule forbids."""
     graph, plan = _observe(path)
@@ -1024,7 +1082,7 @@ def test_reportho_report_trunk_keeps_its_authored_inter_row_corridor() -> None:
 
 
 @pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
-def test_settlement_run_twice_is_an_exact_geometry_no_op(path: Path) -> None:
+def test_settlement_run_twice_is_an_exact_geometry_no_op(path: MapSource) -> None:
     """Settlement reaches a fixpoint in one directional pass."""
     graph, plan = _observe(path)
     settle_route_envelopes(graph, plan)
@@ -1035,7 +1093,9 @@ def test_settlement_run_twice_is_an_exact_geometry_no_op(path: Path) -> None:
 
 
 @pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
-def test_the_whole_route_settle_route_pipeline_reaches_a_fixpoint(path: Path) -> None:
+def test_the_whole_route_settle_route_pipeline_reaches_a_fixpoint(
+    path: MapSource,
+) -> None:
     """Re-running the render's own geometry steps on their output changes nothing.
 
     Running settlement twice against one ledger only shows that the sweep has no
@@ -1046,7 +1106,7 @@ def test_the_whole_route_settle_route_pipeline_reaches_a_fixpoint(path: Path) ->
     """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+        graph = _laid(path)
         graph.permissive = True
         theme = resolve_theme(graph)
         once = _settled_render_graph(graph, theme)
@@ -1064,7 +1124,7 @@ def test_settlement_leaves_a_deficit_free_layout_untouched(path: Path) -> None:
 
 
 @pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
-def test_settlement_never_narrows_a_row_or_column_gap(path: Path) -> None:
+def test_settlement_never_narrows_a_row_or_column_gap(path: MapSource) -> None:
     graph, plan = _observe(path)
     before_rows, before_columns = _row_gaps(graph), _column_gaps(graph)
     settle_route_envelopes(graph, plan)
@@ -1198,7 +1258,7 @@ def test_settlement_rejects_a_translation_that_narrows_a_separation() -> None:
 
 
 @pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
-def test_the_column_phase_never_narrows_a_row_corridor(path: Path) -> None:
+def test_the_column_phase_never_narrows_a_row_corridor(path: MapSource) -> None:
     """Why the row phase needs no recheck after the columns settle.
 
     A column translation writes only x, so it cannot move an edge a row corridor
@@ -1253,7 +1313,7 @@ def test_a_column_phase_that_narrows_a_row_corridor_is_rejected() -> None:
 
 
 @pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
-def test_settlement_preserves_frozen_local_geometry(path: Path) -> None:
+def test_settlement_preserves_frozen_local_geometry(path: MapSource) -> None:
     """Only whole-row and whole-column offsets move; nothing moves inside a
     section, and no bbox is resized."""
     graph, plan = _observe(path)
@@ -1507,7 +1567,7 @@ def test_shared_settlement_candidates_are_not_short_of_corridor(path: Path) -> N
 
 
 @pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
-def test_a_failed_settlement_leaves_the_graph_as_it_found_it(path: Path) -> None:
+def test_a_failed_settlement_leaves_the_graph_as_it_found_it(path: MapSource) -> None:
     """Settlement writes many sections in sequence; a failure rolls all of it
     back rather than leaving a part-translated graph."""
     graph, plan = _observe(path)
@@ -1548,7 +1608,7 @@ def test_settlement_rolls_back_a_failure_that_lands_mid_translation(
 @pytest.mark.parametrize(
     "path", SETTLEMENT_CORPUS + SETTLED_CORPUS, ids=lambda item: item.name
 )
-def test_one_pass_settles_everything_one_ledger_asks_for(path: Path) -> None:
+def test_one_pass_settles_everything_one_ledger_asks_for(path: MapSource) -> None:
     """Settlement allocates against fixed demand, so it needs no second pass.
 
     A second productive pass against the same ledger would mean the first left
@@ -1999,7 +2059,7 @@ def test_an_unmet_handed_demand_fails_the_strict_path() -> None:
 
 @pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
 def test_a_reserved_inter_row_corridor_never_forces_the_router_to_improvise(
-    path: Path,
+    path: MapSource,
 ) -> None:
     """The router's narrow-band fallback biases a run against the header badge
     it cannot clear.  A corridor that owns a reservation must never leave the
@@ -2213,18 +2273,17 @@ def test_a_boundary_owing_both_demands_is_widened_once_by_the_larger() -> None:
     A corridor deficit and a clearance deficit at the same boundary are paid by
     the same move, so the amount is the maximum of the two and never their sum --
     which is what makes settlement the single owner rather than one more owner.
+    The witness's starved boundary has boxes facing across it, so the clearance
+    stated there is one they can owe.
     """
-    path = BYPASS_BAND_DEFICIT
+    _path, ((axis, boundary),) = SETTLING_WITNESSES["shared-boundary"]
+    assert axis is SettlementAxis.ROW
 
     def settle_with(extra: float | None):
-        graph, plan = _observe(path)
+        graph, plan, _clearance_owed = _witness("shared-boundary")
+        assert _facing_across_row_boundary(graph, boundary)
         clearance = None
         if extra is not None:
-            boundary = min(
-                item.region.lower_row
-                for item in plan.reservations
-                if isinstance(item.region, RowGapRegion)
-            )
             # Measured against live geometry, like the real one, so paying it
             # closes it rather than restating a figure the sweep cannot satisfy.
             wanted = _row_boundary_clearance(graph, boundary) + extra
@@ -2250,6 +2309,7 @@ def test_a_boundary_owing_both_demands_is_widened_once_by_the_larger() -> None:
         return min(settlement.translations, key=lambda item: item.boundary)
 
     corridor_only = at_lowest_boundary(settle_with(None))
+    assert corridor_only.boundary == boundary
     corridor_deficit = corridor_only.amount
 
     # A clearance demand smaller than the corridor's changes nothing.
