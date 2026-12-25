@@ -8246,283 +8246,6 @@ def check_bypass_is_one_whole_lane_detour(
     return violations + _unshared_loops(graph, legs)
 
 
-def _summarise(label: str, violations: Sequence[_HasMessage], out: list[str]) -> None:
-    """Append one ``[label] first-message (+N more)`` line when non-empty."""
-    if not violations:
-        return
-    extra = f" (+{len(violations) - 1} more)" if len(violations) > 1 else ""
-    out.append(f"[{label}] {violations[0].message()}{extra}")
-
-
-_EDGE_FIELDS = ("edge", "edge_a", "edge_b")
-_EDGE_FIELD_PAIRS = (("source", "target"), ("edge_source", "edge_target"))
-
-
-def _violation_edges(violation: _HasMessage) -> set[tuple[str, str]]:
-    """The ``(source, target)`` edges a violation names in its fields."""
-    edges: set[tuple[str, str]] = set()
-    for name in _EDGE_FIELDS:
-        if hasattr(violation, name):
-            source, target = getattr(violation, name)
-            edges.add((source, target))
-    for src, tgt in _EDGE_FIELD_PAIRS:
-        if hasattr(violation, src) and hasattr(violation, tgt):
-            edges.add((getattr(violation, src), getattr(violation, tgt)))
-    return edges
-
-
-def _bridged_lead_in_ports(violation: _HasMessage, bridged_ports: set[str]) -> set[str]:
-    """The bridged ports *violation*'s edges lead into, when every edge does.
-
-    Empty otherwise.  A violation naming no edge is never on the bridge: it
-    cannot be pinned to the best-effort lead-in, so it keeps its hard abort.
-    """
-    targets = {target for _source, target in _violation_edges(violation)}
-    return targets if targets and targets <= bridged_ports else set()
-
-
-def _check_spec(
-    fn: Callable[..., Any],
-    tier: str,
-    *,
-    issue_pin: tuple[str, ...] = (),
-    narrow_reason: str | None = None,
-) -> GuardSpec:
-    """Build a :class:`GuardSpec` for a routing ``check_*`` invariant.
-
-    ``needs`` is read from the function signature, so the classification stays
-    correct if a check gains or drops an input.  Unlike a guard -- which always
-    takes ``(graph, phase)`` positionally and lists only the *extra* keyword
-    inputs in ``needs`` -- a check has no universal first argument, so ``needs``
-    is its full input set (the subset of ``graph`` / ``routes`` / ``offsets``).
-    A check is therefore dispatched by passing every ``needs`` entry as a
-    keyword (see ``scripts/guard_cost_audit.py``).
-    """
-    params = set(inspect.signature(fn).parameters)
-    return GuardSpec(
-        fn=fn,
-        tier=tier,
-        needs=frozenset(params & {"graph", "routes", "offsets"}),
-        issue_pin=issue_pin,
-        narrow_reason=narrow_reason,
-    )
-
-
-# The routing invariants, classified with the same schema as the guard
-# registry (``phases/guards.py``).  Unlike ``_guard_*`` these return violation
-# lists rather than raising, so this is a *classification* registry, not a
-# routing pipeline; the runtime chokepoint is :func:`assert_render_curve_invariants`.
-#
-# Tier A == already always-on: run on every render via that chokepoint.
-# Tier B == validate-only: invoked by a ``_guard_*`` wrapper, so they reach
-# the canvas only under ``compute_layout(validate=True)``.  See
-# ``docs/dev/guard_tiers.md``.
-CHECK_REGISTRY: tuple[GuardSpec, ...] = (
-    # --- Tier A: the always-on render chokepoint set (in chokepoint order) ---
-    _check_spec(check_bundle_order_preserved, "A"),
-    _check_spec(check_concentric_bundle_corners, "A"),
-    _check_spec(check_standard_source_bundle_corner_inputs, "A"),
-    _check_spec(check_coincident_corner_radii, "A"),
-    _check_spec(check_collinear_distinct_lines, "A"),
-    _check_spec(check_no_same_line_parallel_descents, "A"),
-    _check_spec(
-        check_no_fused_cotravelling_lines,
-        "A",
-        issue_pin=("#1660",),
-        narrow_reason=(
-            "Reported only where at least one of the two tracks can be "
-            "re-seated. Two plan-owned tracks hold the coordinate their plans "
-            "state, which nothing on the render path may move, so reporting "
-            "them would abort every render carrying a defect this chokepoint "
-            "cannot get repaired -- that belongs to the plan, not here."
-        ),
-    ),
-    _check_spec(check_packed_cell_same_line_handoff, "A"),
-    _check_spec(check_no_riser_hugs_section_edge, "A"),
-    _check_spec(check_stacked_right_ports_bow_out, "A"),
-    _check_spec(check_merge_branches_meet_trunk, "A"),
-    _check_spec(check_no_hanging_routes, "A"),
-    _check_spec(check_deferred_offsets_apply_laterally, "A"),
-    _check_spec(check_bottom_row_climb_stays_at_row_level, "A"),
-    _check_spec(check_bottom_row_climb_run_on_source_track, "A"),
-    _check_spec(check_exit_row_bypass_no_early_upstep, "A"),
-    _check_spec(check_gap_channels_materialized, "A"),
-    _check_spec(check_opposing_gap_channel_clearance, "A"),
-    _check_spec(check_trunks_declared, "A"),
-    _check_spec(check_peeloff_concentric, "A"),
-    _check_spec(check_opposing_entry_confluence_order, "A"),
-    _check_spec(
-        check_same_destination_approach_bundle,
-        "A",
-        issue_pin=("#1746",),
-        narrow_reason=(
-            "Restricted to complete side-entry groups with one route per line, "
-            "one direction triple, a common destination suffix and vertical "
-            "run, and nearby channels in one column gap. Planned, obstructed, "
-            "rail, partial and counter-running groups remain outside the guard."
-        ),
-    ),
-    _check_spec(check_fan_opening_geometry, "A"),
-    _check_spec(check_planned_fan_landing_radius, "A"),
-    _check_spec(check_orthogonal_turns_form_curves, "A"),
-    _check_spec(check_merge_fanout_pivots_shared, "A"),
-    _check_spec(check_port_corner_within_bbox, "A"),
-    # --- Tier B: invoked only by a validate-path ``_guard_*`` wrapper ---
-    _check_spec(check_tb_exit_corner_preserves_column_order, "B"),
-    _check_spec(
-        check_stacked_split_no_line_recrossing,
-        "B",
-        issue_pin=("#1720",),
-        narrow_reason=(
-            "Scoped to repeated crossings by a distinct-line pair inside a "
-            "horizontal split consumer fed by one direct stacked same-side "
-            "half-turn. A single weave can be required elsewhere, but the "
-            "second crossing in this topology only restores the original order."
-        ),
-    ),
-    _check_spec(check_fan_merge_no_partition_crossing, "B"),
-    _check_spec(check_fanout_tail_join, "B"),
-    _check_spec(check_fanout_lane_continuity, "B"),
-    _check_spec(check_merge_port_approach_side, "B"),
-    _check_spec(check_convergence_shallow_feeder_concentric, "B"),
-    _check_spec(
-        check_station_bundle_contiguous_at_fan_port,
-        "B",
-        issue_pin=("#1476", "#1480"),
-        narrow_reason=(
-            "Restricted to a multi-line station sharing its base Y with a "
-            "strictly-wider fan-in/fan-out port it borders -- the only place "
-            "the port's spread slots can leak into a station's bundle. A "
-            "single-line station stays contiguous at any offset, and a station "
-            "not on a fan port's row keeps its own bundle ordering, so neither "
-            "is a false positive."
-        ),
-    ),
-    _check_spec(check_merge_port_outgoing_side_preserved, "B"),
-    _check_spec(check_exit_inherits_entry_bundle_order, "B"),
-    _check_spec(check_partial_branch_offset_gaps, "B"),
-    _check_spec(check_no_split_same_line_fanout_descents, "B"),
-    _check_spec(check_no_distinct_line_fanout_crossing, "B"),
-    _check_spec(
-        check_trunk_continuation_drops_straight,
-        "B",
-        issue_pin=("#929",),
-        narrow_reason=(
-            "Scoped to TB sections, the only axis that draws its lane reversed "
-            "against a per-station bundle max; LR/RL draw the lane un-reversed "
-            "and keep a fan-out continuation on the trunk via base priority."
-        ),
-    ),
-    _check_spec(check_no_dogleg_crosses_exempt_trunk, "B"),
-    _check_spec(check_stacked_elbow_clearance, "B"),
-    _check_spec(check_perp_entry_boundary_consistent, "B"),
-    _check_spec(check_perp_exit_over_leadin_clears_only_spanned_sections, "B"),
-    _check_spec(check_right_entry_drop_in_when_clear, "B"),
-    _check_spec(check_right_entry_corridor_descent_no_jog, "B"),
-    # --- Tier C: test-only oracles, run from the test suite, not the runtime ---
-    _check_spec(check_seam_approach_equals_departure, "C"),
-    _check_spec(check_seam_segments_meet_at_port, "C"),
-    _check_spec(
-        check_diamond_fan_in_diverges_together,
-        "C",
-        issue_pin=("#1596", "#1413"),
-        narrow_reason=(
-            "A corpus oracle over the seating rather than a render guard: it "
-            "measures how *well* a fan is proportioned, not whether the geometry "
-            "is drawable, so a novel map whose branches seat unevenly for a "
-            "reason nothing here models would abort rather than render "
-            "imperfectly. Restricted to `diamond_style: symmetric` peeled "
-            "branches sharing two non-port hubs, the only set whose divergence "
-            "seats are reserved in one column gap and so are comparable."
-        ),
-    ),
-    _check_spec(
-        check_shared_run_turn_preserves_bundle_order,
-        "C",
-        issue_pin=("#1594", "#1443"),
-        narrow_reason=(
-            "A corpus oracle over the turn nesting rather than a render guard: a "
-            "flipped pair renders without aborting, so a novel map would fail for "
-            "a crossing that is imperfect rather than undrawable -- and a divergence "
-            "crossover that reads as one clean fork is accepted, so the "
-            "concentric order is not unconditional. Restricted to lines sharing "
-            "one source and one turn-direction pair, the set whose turns belong "
-            "to a single concentric family; promoting crossings inside a formed "
-            "curve to a hard error is #1443's call to make."
-        ),
-    ),
-    _check_spec(
-        check_merge_feeders_land_on_trunk,
-        "C",
-        issue_pin=("#1597",),
-        narrow_reason=(
-            "An exact-coincidence oracle over the corpus rather than a render "
-            "guard: the convergence emitter establishes the property by "
-            "construction for the branch-feeder family, so on the render path "
-            "the check could only fire for a feeder some other handler shaped, "
-            "aborting a map that is imperfect rather than broken. "
-            "`check_merge_branches_meet_trunk` is the always-on Tier-A member "
-            "that covers the same structure at hang scale."
-        ),
-    ),
-    _check_spec(
-        check_bundle_corner_radius_floor,
-        "C",
-        issue_pin=("#1958", "#1961"),
-        narrow_reason=(
-            "A corpus oracle over bundle radius sizing rather than a render "
-            "guard: an off-floor arc renders without aborting, so a novel map "
-            "whose bundle sizes tightly for a reason nothing here models would "
-            "abort rather than render imperfectly. Restricted to the cross-edge "
-            "fans of corners that turn together and share an arc centre -- the "
-            "sets whose innermost lane must seat at the corner radius -- with "
-            "runway-clamped corners excluded."
-        ),
-    ),
-    _check_spec(
-        check_merge_confluence_band_order,
-        "C",
-        issue_pin=("#1835",),
-        narrow_reason=(
-            "A corpus oracle over the confluence nesting rather than a render "
-            "guard: a crossed pair renders without aborting. Restricted to "
-            "distinct lines whose peel-off tails co-travel one band into one "
-            "descent corridor reaching a common side entry port, resolving merge "
-            "chains. A pair whose two descents are both plan-owned is excluded: "
-            "nothing on the render path may move either, so the crossing belongs "
-            "to the plan, exactly as `check_no_fused_cotravelling_lines` reasons."
-        ),
-    ),
-    _check_spec(
-        check_cross_edge_corners_concentric,
-        "C",
-        issue_pin=("#2165",),
-        narrow_reason=(
-            "A corpus oracle over corner nesting rather than a render guard: a "
-            "non-nested pair renders without aborting, and failing repository "
-            "maps are held by a ratchet, so a render guard would abort maps "
-            "that are imperfect rather than undrawable. Restricted to distinct "
-            "lines whose corners turn together a whole one to three lanes "
-            "apart, every leg longer than that gap."
-        ),
-    ),
-    _check_spec(
-        check_bypass_is_one_whole_lane_detour,
-        "C",
-        issue_pin=("#2140", "#2219"),
-        narrow_reason=(
-            "A corpus oracle over the drawn bypass rather than a render guard: "
-            "the defects it names render without aborting, so a novel map would "
-            "abort for a bypass that is imperfect rather than undrawable. "
-            "Reported per clause against the "
-            "witness list in `tests/test_bypass_detour_oracle_2140.py`, and "
-            "restricted to legs drawn inside one section, measured on the lane "
-            "axis of that section."
-        ),
-    ),
-)
-
-
 class RecordRunClearanceError(RuntimeError):
     """A run drawn on its corridor record stands closer to a section box or
     header than the clearance its axis owes."""
@@ -8850,6 +8573,289 @@ def check_record_corner_concentricity(
                         )
                     )
     return out
+
+
+def _summarise(label: str, violations: Sequence[_HasMessage], out: list[str]) -> None:
+    """Append one ``[label] first-message (+N more)`` line when non-empty."""
+    if not violations:
+        return
+    extra = f" (+{len(violations) - 1} more)" if len(violations) > 1 else ""
+    out.append(f"[{label}] {violations[0].message()}{extra}")
+
+
+_EDGE_FIELDS = ("edge", "edge_a", "edge_b")
+_EDGE_FIELD_PAIRS = (("source", "target"), ("edge_source", "edge_target"))
+
+
+def _violation_edges(violation: _HasMessage) -> set[tuple[str, str]]:
+    """The ``(source, target)`` edges a violation names in its fields."""
+    edges: set[tuple[str, str]] = set()
+    for name in _EDGE_FIELDS:
+        if hasattr(violation, name):
+            source, target = getattr(violation, name)
+            edges.add((source, target))
+    for src, tgt in _EDGE_FIELD_PAIRS:
+        if hasattr(violation, src) and hasattr(violation, tgt):
+            edges.add((getattr(violation, src), getattr(violation, tgt)))
+    return edges
+
+
+def _bridged_lead_in_ports(violation: _HasMessage, bridged_ports: set[str]) -> set[str]:
+    """The bridged ports *violation*'s edges lead into, when every edge does.
+
+    Empty otherwise.  A violation naming no edge is never on the bridge: it
+    cannot be pinned to the best-effort lead-in, so it keeps its hard abort.
+    """
+    targets = {target for _source, target in _violation_edges(violation)}
+    return targets if targets and targets <= bridged_ports else set()
+
+
+def _check_spec(
+    fn: Callable[..., Any],
+    tier: str,
+    *,
+    issue_pin: tuple[str, ...] = (),
+    narrow_reason: str | None = None,
+) -> GuardSpec:
+    """Build a :class:`GuardSpec` for a routing ``check_*`` invariant.
+
+    ``needs`` is read from the function signature, so the classification stays
+    correct if a check gains or drops an input.  Unlike a guard -- which always
+    takes ``(graph, phase)`` positionally and lists only the *extra* keyword
+    inputs in ``needs`` -- a check has no universal first argument, so ``needs``
+    is the subset of ``graph`` / ``routes`` / ``offsets`` it takes.  A check
+    that requires nothing else is dispatched by passing every ``needs`` entry
+    as a keyword (see ``scripts/guard_cost_audit.py``); the render plan's
+    checks also require the drawn geometry, which only the render plan holds.
+    """
+    params = set(inspect.signature(fn).parameters)
+    return GuardSpec(
+        fn=fn,
+        tier=tier,
+        needs=frozenset(params & {"graph", "routes", "offsets"}),
+        issue_pin=issue_pin,
+        narrow_reason=narrow_reason,
+    )
+
+
+# The routing invariants, classified with the same schema as the guard
+# registry (``phases/guards.py``).  Unlike ``_guard_*`` these return violation
+# lists rather than raising, so this is a *classification* registry, not a
+# routing pipeline; the runtime chokepoint is :func:`assert_render_curve_invariants`.
+#
+# Tier A == always-on: run on every render, through that chokepoint or through
+# a render-plan guard on the drawn geometry (``render/svg.py``), which holds
+# the drawn polylines, corner radii and header keepouts the chokepoint lacks.
+# Tier B == validate-only: invoked by a ``_guard_*`` wrapper, so they reach
+# the canvas only under ``compute_layout(validate=True)``.  See
+# ``docs/dev/guard_tiers.md``.
+CHECK_REGISTRY: tuple[GuardSpec, ...] = (
+    # --- Tier A: the always-on render chokepoint set (in chokepoint order) ---
+    _check_spec(check_bundle_order_preserved, "A"),
+    _check_spec(check_concentric_bundle_corners, "A"),
+    _check_spec(check_standard_source_bundle_corner_inputs, "A"),
+    _check_spec(check_coincident_corner_radii, "A"),
+    _check_spec(check_collinear_distinct_lines, "A"),
+    _check_spec(check_no_same_line_parallel_descents, "A"),
+    _check_spec(
+        check_no_fused_cotravelling_lines,
+        "A",
+        issue_pin=("#1660",),
+        narrow_reason=(
+            "Reported only where at least one of the two tracks can be "
+            "re-seated. Two plan-owned tracks hold the coordinate their plans "
+            "state, which nothing on the render path may move, so reporting "
+            "them would abort every render carrying a defect this chokepoint "
+            "cannot get repaired -- that belongs to the plan, not here."
+        ),
+    ),
+    _check_spec(check_packed_cell_same_line_handoff, "A"),
+    _check_spec(check_no_riser_hugs_section_edge, "A"),
+    _check_spec(check_stacked_right_ports_bow_out, "A"),
+    _check_spec(check_merge_branches_meet_trunk, "A"),
+    _check_spec(check_no_hanging_routes, "A"),
+    _check_spec(check_deferred_offsets_apply_laterally, "A"),
+    _check_spec(check_bottom_row_climb_stays_at_row_level, "A"),
+    _check_spec(check_bottom_row_climb_run_on_source_track, "A"),
+    _check_spec(check_exit_row_bypass_no_early_upstep, "A"),
+    _check_spec(check_gap_channels_materialized, "A"),
+    _check_spec(check_opposing_gap_channel_clearance, "A"),
+    _check_spec(check_trunks_declared, "A"),
+    _check_spec(check_peeloff_concentric, "A"),
+    _check_spec(check_opposing_entry_confluence_order, "A"),
+    _check_spec(
+        check_same_destination_approach_bundle,
+        "A",
+        issue_pin=("#1746",),
+        narrow_reason=(
+            "Restricted to complete side-entry groups with one route per line, "
+            "one direction triple, a common destination suffix and vertical "
+            "run, and nearby channels in one column gap. Planned, obstructed, "
+            "rail, partial and counter-running groups remain outside the guard."
+        ),
+    ),
+    _check_spec(check_fan_opening_geometry, "A"),
+    _check_spec(check_planned_fan_landing_radius, "A"),
+    _check_spec(check_orthogonal_turns_form_curves, "A"),
+    _check_spec(check_merge_fanout_pivots_shared, "A"),
+    _check_spec(check_port_corner_within_bbox, "A"),
+    # --- Tier A: the render plan's guards on the drawn geometry ---
+    _check_spec(check_record_run_clearance, "A"),
+    _check_spec(check_record_corner_concentricity, "A"),
+    # --- Tier B: invoked only by a validate-path ``_guard_*`` wrapper ---
+    _check_spec(check_tb_exit_corner_preserves_column_order, "B"),
+    _check_spec(
+        check_stacked_split_no_line_recrossing,
+        "B",
+        issue_pin=("#1720",),
+        narrow_reason=(
+            "Scoped to repeated crossings by a distinct-line pair inside a "
+            "horizontal split consumer fed by one direct stacked same-side "
+            "half-turn. A single weave can be required elsewhere, but the "
+            "second crossing in this topology only restores the original order."
+        ),
+    ),
+    _check_spec(check_fan_merge_no_partition_crossing, "B"),
+    _check_spec(check_fanout_tail_join, "B"),
+    _check_spec(check_fanout_lane_continuity, "B"),
+    _check_spec(check_merge_port_approach_side, "B"),
+    _check_spec(check_convergence_shallow_feeder_concentric, "B"),
+    _check_spec(
+        check_station_bundle_contiguous_at_fan_port,
+        "B",
+        issue_pin=("#1476", "#1480"),
+        narrow_reason=(
+            "Restricted to a multi-line station sharing its base Y with a "
+            "strictly-wider fan-in/fan-out port it borders -- the only place "
+            "the port's spread slots can leak into a station's bundle. A "
+            "single-line station stays contiguous at any offset, and a station "
+            "not on a fan port's row keeps its own bundle ordering, so neither "
+            "is a false positive."
+        ),
+    ),
+    _check_spec(check_merge_port_outgoing_side_preserved, "B"),
+    _check_spec(check_exit_inherits_entry_bundle_order, "B"),
+    _check_spec(check_partial_branch_offset_gaps, "B"),
+    _check_spec(check_no_split_same_line_fanout_descents, "B"),
+    _check_spec(check_no_distinct_line_fanout_crossing, "B"),
+    _check_spec(
+        check_trunk_continuation_drops_straight,
+        "B",
+        issue_pin=("#929",),
+        narrow_reason=(
+            "Scoped to TB sections, the only axis that draws its lane reversed "
+            "against a per-station bundle max; LR/RL draw the lane un-reversed "
+            "and keep a fan-out continuation on the trunk via base priority."
+        ),
+    ),
+    _check_spec(check_no_dogleg_crosses_exempt_trunk, "B"),
+    _check_spec(check_stacked_elbow_clearance, "B"),
+    _check_spec(check_perp_entry_boundary_consistent, "B"),
+    _check_spec(check_perp_exit_over_leadin_clears_only_spanned_sections, "B"),
+    _check_spec(check_right_entry_drop_in_when_clear, "B"),
+    _check_spec(check_right_entry_corridor_descent_no_jog, "B"),
+    # --- Tier C: test-only oracles, run from the test suite, not the runtime ---
+    _check_spec(check_seam_approach_equals_departure, "C"),
+    _check_spec(check_seam_segments_meet_at_port, "C"),
+    _check_spec(
+        check_diamond_fan_in_diverges_together,
+        "C",
+        issue_pin=("#1596", "#1413"),
+        narrow_reason=(
+            "A corpus oracle over the seating rather than a render guard: it "
+            "measures how *well* a fan is proportioned, not whether the geometry "
+            "is drawable, so a novel map whose branches seat unevenly for a "
+            "reason nothing here models would abort rather than render "
+            "imperfectly. Restricted to `diamond_style: symmetric` peeled "
+            "branches sharing two non-port hubs, the only set whose divergence "
+            "seats are reserved in one column gap and so are comparable."
+        ),
+    ),
+    _check_spec(
+        check_shared_run_turn_preserves_bundle_order,
+        "C",
+        issue_pin=("#1594", "#1443"),
+        narrow_reason=(
+            "A corpus oracle over the turn nesting rather than a render guard: a "
+            "flipped pair renders without aborting, so a novel map would fail for "
+            "a crossing that is imperfect rather than undrawable -- and a divergence "
+            "crossover that reads as one clean fork is accepted, so the "
+            "concentric order is not unconditional. Restricted to lines sharing "
+            "one source and one turn-direction pair, the set whose turns belong "
+            "to a single concentric family; promoting crossings inside a formed "
+            "curve to a hard error is #1443's call to make."
+        ),
+    ),
+    _check_spec(
+        check_merge_feeders_land_on_trunk,
+        "C",
+        issue_pin=("#1597",),
+        narrow_reason=(
+            "An exact-coincidence oracle over the corpus rather than a render "
+            "guard: the convergence emitter establishes the property by "
+            "construction for the branch-feeder family, so on the render path "
+            "the check could only fire for a feeder some other handler shaped, "
+            "aborting a map that is imperfect rather than broken. "
+            "`check_merge_branches_meet_trunk` is the always-on Tier-A member "
+            "that covers the same structure at hang scale."
+        ),
+    ),
+    _check_spec(
+        check_bundle_corner_radius_floor,
+        "C",
+        issue_pin=("#1958", "#1961"),
+        narrow_reason=(
+            "A corpus oracle over bundle radius sizing rather than a render "
+            "guard: an off-floor arc renders without aborting, so a novel map "
+            "whose bundle sizes tightly for a reason nothing here models would "
+            "abort rather than render imperfectly. Restricted to the cross-edge "
+            "fans of corners that turn together and share an arc centre -- the "
+            "sets whose innermost lane must seat at the corner radius -- with "
+            "runway-clamped corners excluded."
+        ),
+    ),
+    _check_spec(
+        check_merge_confluence_band_order,
+        "C",
+        issue_pin=("#1835",),
+        narrow_reason=(
+            "A corpus oracle over the confluence nesting rather than a render "
+            "guard: a crossed pair renders without aborting. Restricted to "
+            "distinct lines whose peel-off tails co-travel one band into one "
+            "descent corridor reaching a common side entry port, resolving merge "
+            "chains. A pair whose two descents are both plan-owned is excluded: "
+            "nothing on the render path may move either, so the crossing belongs "
+            "to the plan, exactly as `check_no_fused_cotravelling_lines` reasons."
+        ),
+    ),
+    _check_spec(
+        check_cross_edge_corners_concentric,
+        "C",
+        issue_pin=("#2165",),
+        narrow_reason=(
+            "A corpus oracle over corner nesting rather than a render guard: a "
+            "non-nested pair renders without aborting, and failing repository "
+            "maps are held by a ratchet, so a render guard would abort maps "
+            "that are imperfect rather than undrawable. Restricted to distinct "
+            "lines whose corners turn together a whole one to three lanes "
+            "apart, every leg longer than that gap."
+        ),
+    ),
+    _check_spec(
+        check_bypass_is_one_whole_lane_detour,
+        "C",
+        issue_pin=("#2140", "#2219"),
+        narrow_reason=(
+            "A corpus oracle over the drawn bypass rather than a render guard: "
+            "the defects it names render without aborting, so a novel map would "
+            "abort for a bypass that is imperfect rather than undrawable. "
+            "Reported per clause against the "
+            "witness list in `tests/test_bypass_detour_oracle_2140.py`, and "
+            "restricted to legs drawn inside one section, measured on the lane "
+            "axis of that section."
+        ),
+    ),
+)
 
 
 __all__ = [
