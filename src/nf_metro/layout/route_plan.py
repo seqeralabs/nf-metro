@@ -270,10 +270,10 @@ class RouteMemberGapChannel:
 
 @dataclass(frozen=True, slots=True)
 class RouteMemberGeometryPlan:
-    """Pre-normalization template with immutable declared channel ownership.
+    """Member emission template with immutable declared channel ownership.
 
-    ``points`` and ``curve_radii`` seed production emission. Downstream global
-    normalization may adjust geometry outside :attr:`owned_segment_ranks`.
+    ``points`` and ``curve_radii`` seed production emission. The post-emission
+    passes may adjust geometry outside :attr:`owned_segment_ranks`.
     ``gap_channels`` are the exact geometry this plan owns through those passes.
     """
 

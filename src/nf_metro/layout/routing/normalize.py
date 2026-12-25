@@ -189,8 +189,7 @@ def _locate_slot_channel_with_slot(
     The leg is the route segment running ``slot.direction`` whose x sits inside
     the gap ``slot`` names; a handler declares at most one slot per physical
     leg, so direction plus gap membership identifies it uniquely.  Returns
-    ``None`` when no segment matches (the leg was nudged out of the gap, so the
-    materialization leaves it where the handler placed it).
+    ``None`` when no segment matches (the leg stands outside the gap).
 
     A declared row whose inter-column gap holds no section on the far side
     measures zero width, so no x can sit inside it and the bracket test can
@@ -1226,8 +1225,8 @@ class _Coincidence(NamedTuple):
 def _reconcile_moved_gap_slot(ch: _VChannel, new_x: float, graph: MetroGraph) -> None:
     """Retarget a fused leg's :class:`GapSlot` to the gap it lands in.
 
-    A coincidence fusion snaps a vertical leg onto a shared reference X that can
-    lie in a different inter-column gap than the one the handler declared.  The
+    Seating a vertical leg on a shared reference X can land it in a different
+    inter-column gap than the one the handler declared.  The
     render backstop :func:`check_gap_channels_materialized` reads the
     declaration: a leg whose declared gap column disagrees with the gap it occupies
     reads as an undeclared channel and aborts the render.  Point the leg's slot
@@ -2058,7 +2057,7 @@ def _cheapest_band_order(
     than the port order it buys.
     """
     heuristic = _heuristic_slot_order(slots)
-    # `_restack_trunk_band` lays slot 0 at the channel-interior extreme: the
+    # Slot 0 is the channel-interior extreme: the
     # BOTTOM (largest y) for a downward dip, the TOP for an upward dip.  Score
     # crossings in top-to-bottom space, then convert the winner back to slots.
     dips = band[0].dips_down

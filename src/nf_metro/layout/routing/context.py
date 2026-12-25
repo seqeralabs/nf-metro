@@ -216,8 +216,7 @@ class FanCorridor:
     junction's row, while a bypass branch runs lower, below the sections its
     U-shape clears.  The corridor models that band CHOICE -- it owns one band per
     kind, computed once per fanning junction and cached on the routing context,
-    so every branch of a kind shares one reference instead of each sizing its own
-    and leaving the normalize stack to reconcile them.
+    so every branch of a kind shares one reference instead of each sizing its own.
 
     ``band_y`` is the inter-row-gap band (``None`` when the in-column gap below
     the junction is too narrow to hold the fan bundle).  ``bypass_band_y`` is the
@@ -1374,9 +1373,8 @@ def _compute_junction_fan_info(
         # The cross-row bypass clause below is scoped to multi-line junctions:
         # it newly classifies a cross-row sibling as a bypass so distinct lines
         # peeling to different targets share one fan corner.  A single-line
-        # fan-out is fused by the coincidence pass, so applying it there would
-        # only reroute it identically (or, worse, perturb a merge feeder), so a
-        # single-line junction keeps the same-row-only classification main uses.
+        # fan-out shares one lane already, so a single-line junction keeps the
+        # same-row-only classification and leaves its merge feeders alone.
         multi_line = len({e.line_id for e in graph.edges_from(jid)}) >= 2
         outgoing: list[Edge] = []
         has_lshape = False

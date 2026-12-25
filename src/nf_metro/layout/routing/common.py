@@ -450,8 +450,8 @@ def inter_row_gap_upper_row(graph: MetroGraph, y: float) -> int | None:
     Returns the upper of the two rows bounding the gap whose
     ``[row_bottom, next_row_top]`` band holds *y*; ``None`` when *y* falls in no
     gap (e.g. a deep dive below every row).  A handler declares this row-pair
-    identity on a :class:`TrunkSlot` so the materialization pass groups trunks
-    by gap without re-deriving it from their Ys.
+    identity on a :class:`TrunkSlot` so the trunk band checks group trunks by
+    gap without re-deriving it from their Ys.
     """
     for upper, top, bottom in iter_inter_row_gaps(graph):
         if top - COORD_TOLERANCE <= y <= bottom + COORD_TOLERANCE:
@@ -890,10 +890,10 @@ class GapSlot:
 
     A handler declares *where* a vertical run intends to sit -- which line of
     which bundle, in which inter-column corridor, travelling which way -- without
-    committing to a concrete X coordinate.  A single materialization pass later
-    resolves the slot to final geometry, replacing the compute-then-renormalize
-    chain in which handlers emit ``_get_offset`` Xs that a post-pass discards and
-    re-derives.
+    committing to a concrete X coordinate.  The slot names the leg's gap for
+    the member geometry plan, the reservation regions and
+    :func:`~nf_metro.layout.routing.invariants.check_gap_channels_materialized`;
+    the leg's X is its own.
 
     The corridor is the inter-column gap bounded by the adjacent grid columns
     ``gap_lo_col`` and ``gap_hi_col`` (``gap_hi_col == gap_lo_col + 1``); the run
@@ -929,8 +929,8 @@ class TrunkSlot:
     cross-row dive that clears every row and so sits in no single inter-row gap.
     A present-but-``None`` slot thus distinguishes a trunk in no gap from a route
     with no trunk at all (``trunk_slot is None``).  The trunk's traversal
-    direction and its rank within the band are read from the routed geometry at
-    materialization, so they are not declared here.
+    direction and its rank within the band are read from the routed geometry by
+    the band checks, so they are not declared here.
     """
 
     gap_upper_row: int | None
@@ -1790,21 +1790,18 @@ def feasible_same_destination_approach_proposals(
     slots: Mapping[str, PeeloffSlot],
     *,
     movable_route_ids: frozenset[int] | None = None,
-    segment_move_is_blocked: Callable[[RoutedPath, int, float], bool] | None = None,
     replannable_exit_turn_plan_ids: frozenset[str] = frozenset(),
 ) -> tuple[SameDestinationApproachProposal, ...] | None:
     """Return an atomic tail move when it introduces no ownership or geometry defect."""
     proposals: list[SameDestinationApproachProposal] = []
     proposed_points: dict[int, Sequence[tuple[float, float]]] = {}
 
-    def tail_segment_is_held(
-        route: RoutedPath, segment_rank: int, target_x: float
-    ) -> bool:
+    def tail_segment_is_held(route: RoutedPath, segment_rank: int) -> bool:
         """Whether some frozen decision forbids moving this tail's riser.
 
         Held by the caller's own movable set, by an exit-turn plan that no
-        replan may disturb, by the route system's segment ownership, by a
-        reservation, or by the caller's own veto.
+        replan may disturb, by the route system's segment ownership, or by a
+        reservation.
         """
         return (
             (movable_route_ids is not None and id(route) not in movable_route_ids)
@@ -1819,17 +1816,13 @@ def feasible_same_destination_approach_proposals(
             )
             or route_system_owns_segment_boundary(route, segment_rank)
             or bool(route.route_reservation_ids)
-            or (
-                segment_move_is_blocked is not None
-                and segment_move_is_blocked(route, segment_rank, target_x)
-            )
         )
 
     for route, tail in bundle.entries:
         segment_rank = len(route.points) - 3
         target_x = slots[route.line_id].peel_x
         moves = abs(tail.peel_x - target_x) > COORD_TOLERANCE
-        if moves and tail_segment_is_held(route, segment_rank, target_x):
+        if moves and tail_segment_is_held(route, segment_rank):
             return None
         own_sections = {
             graph.section_for_station(route.edge.source),

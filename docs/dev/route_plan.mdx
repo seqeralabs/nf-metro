@@ -71,7 +71,7 @@ Rail members record the rail family at the rail call.
 Whole-graph rail mode freezes the same canonical system and member execution before invoking the direct rail geometry owner, then attributes and validates each returned path against that execution.
 A covered member has no independent emitted path.
 TB, entry-runway and general local handlers apply only when no inter-section family is relevant.
-After all normalization passes, the observer binds every member to the final route list.
+After the post-emission passes, the observer binds every member to the final route list.
 
 Reservation publication closes the attribution loop.
 The observer first publishes member-geometry plan IDs with the system and member bindings.
@@ -112,15 +112,14 @@ An unsupported group produces a deterministic diagnostic and makes the route sys
 
 Supported handlers consume the committed assignment during planning.
 They may build the rest of the path with their established family logic, but the source-side turn is seated on the planned axis.
-When a turn competes for a row or column gap, its provisional axis takes part in the same allocation as member channels.
-The settled axis and signed corner offset return to the exit-turn planner before it publishes the complete plan.
+When a turn shares a row or column gap with other routes, it is drawn on its corridor-record seat.
+The axis and signed corner offset read from where it is drawn return to the exit-turn planner before it publishes the complete plan.
 The planner owns axes and transition requirements, and templates only realize those decisions as points and radii.
 Lanes are the lane plan's: the planner reads each source lane from the record at the exit port and never writes a station offset.
 Its published nest order (`ExitTurnPlan.nest_order`) is the order the two start legs of one planned plan nest in where they share a trunk slot; every other pair at a trunk anchor's corner nests by its lanes in the lane plan, on a horizontal run, a line whose run carries on level through the node meeting a leaving leg beyond, and a joining leg before, every line whose run ends there.
 
 Every downstream route-mutating pass is ratcheted against a snapshot of the owned segments and transitions.
-The general gap materializer treats a settled planned turn as validation-only.
-It verifies the declared seat and derives the expected radius with `concentric_corner_radius_at`.
+`assert_planned_exit_turn_radii` checks a settled planned turn's declared seat and derives the expected radius with `concentric_corner_radius_at`.
 Moving, dropping or replacing one raises an invariant error naming its route system and connectors.
 A lane transition must preserve every pairwise source-lane order at its target, and planning fails if it cannot.
 The final runtime check uses the geometry the renderer draws, verifies structural anchors and runway, and confirms that each assignment was consumed once.
@@ -132,17 +131,18 @@ Member geometry planning sits between preliminary route-system disposition and f
 The member planner then walks the scaffold's canonical edge order and calls exactly that family.
 It appends each provisional result to the planning context.
 Later templates then see the same already-built siblings that production order exposes.
-It then materializes all candidate gap and trunk slots together, freezes the results, and removes the provisional paths from the context.
+A route drawn on its corridor record declares the gap slot of each vertical run the record seats.
+The planner then freezes the results and removes the provisional paths from the context.
 
 Each `RouteMemberGeometryPlan` has a content-derived identity joining its route system, emission member and family.
-It records the pre-normalization polyline and curve radii, gap and trunk slots, offset regime, normalization exemption, exit-turn and fan references, member-exact consumed reservation IDs, and every vertical gap channel by segment rank, grid gap, row, direction and exact coordinates.
+It records the emitted polyline and curve radii, gap and trunk slots, offset regime, normalization exemption, exit-turn and fan references, member-exact consumed reservation IDs, and every vertical gap channel by segment rank, grid gap, row, direction and exact coordinates.
 The declared gap-channel segments are immutable ownership.
-Other seed points and radii may take part in the documented global normalization passes.
+Other seed points and radii of a route not drawn on its record may take part in the corner passes after emission.
 
-The first observation pass builds templates against ordinary gap allocation.
+The first observation pass builds templates with no reservation ledger.
 After corridor settlement, each re-route receives the realized reservation ledger and rebuilds its templates once against those fixed bands.
 That is reservation consumption rather than a fixed-point search.
-One routing pass materializes one set of gap slots, and production reuses those exact coordinates.
+One routing pass places one set of seats, and production reuses those exact coordinates.
 
 After exit-turn and convergence settlement, the final member-planning pass reconstructs every owned route in canonical order.
 Same-line members that turn at one coincident vertex receive one clamp-safe reference radius and matching concentric inputs before member plans and route-system templates are published.
@@ -191,7 +191,7 @@ A final feasibility gate rejects unresolved same-line ambiguity, distinct-line c
 The established route families remain the emitters.
 The planner exercises those templates before emission to freeze their exact decisions.
 During emission, a feeder consumes its landing, and a covered continuation is skipped with its named carrier.
-Gap and coincidence passes exclude plan-owned trunks and joins, and no post-emission pass reconstructs either decision.
+No post-emission pass moves a plan-owned trunk or join or reconstructs either decision.
 
 The final convergence guard checks every feeder join, the complete trunk axis, flanks and terminal caps, emitted and covered continuation endpoints, and each endpoint owner.
 A mismatch reports the route system, connector, member, planned point and emitted point.
@@ -437,23 +437,20 @@ Only the path that adopts the compiling observation publishes the record; a plan
 A convergence trunk and the member runs it is coupled to are one decision, so the compile seats them in one component.
 A trunk held on its bundle is an equality with the run's lane, a trunk crowded by a distinct line's run is separated from that run's lane by a pitch, and an immutable context claim drawn on the trunk's own run is the trunk's scalar inside that problem rather than an obstacle where the trunk stood before the solve.
 
-The compile reads copies of its target routes seated by the post-emission trunk chain, in the order it runs after emission: `_materialize_trunk_slots` restacks the trunk bands, `_reconcile_port_peeloff_risers` seats each peel-off riser on the slot its port's decided landing order gives it (or, at a port the plan decided no order for, the slot its settled trunk depth earns), and `_coincide_same_line_fanout_traverses` and `_bundle_divergent_distinct_traverses` fuse and nest the fan-out traverses.
-The copies then pass through the post-emission corridor rules, `_separate_fused_cotravelling_runs`, `_align_merge_fed_confluence_to_band` and `_hold_runs_in_corridor_clearance`, so the corridor runs and confluence descents the plan accepts agree with the ones drawn.
-The restack, the traverse passes and the confluence alignment run with each mutable target's copy owning the segment ranks the freeze will own, the ownership those passes read after emission; immutable copies and the routes a scalar request's control recipe names also own every rank during the restack and the traverse passes, and stay where they stand.
-The separation and the hold keep the recipe-named routes and any copy a second `_materialize_trunk_slots` pass would restack where they stand, and the separation is skipped when the compile carries scalar requests, whose grant is drawn.
-The snapshot predicts those passes from their input rather than reaching a fixpoint of them, so its agreement with the drawn geometry is measured, not guaranteed by construction.
+The compile reads copies of its target routes as emission draws them (`_post_emission_seated_snapshot`).
+Every corridor run already stands on its corridor-record seat and no post-emission pass moves one, so the corridor runs and confluence descents the plan accepts are the ones drawn.
 No live route moves before a plan is published, and every patch names its live route.
 
-Each settle call that compiles decides every entry port's landing order once, before the in-plan reconcile, with `bundle_landing_deals` (`routing/landing_deal.py`).
+Each settle call that compiles decides every entry port's landing order once, with `bundle_landing_deals` (`routing/landing_deal.py`).
 Concentric turns keep each line on its own side of travel, so the order of a bundle's lines across travel where it leaves its source is their order where it lands: per source, that order is dealt over the source's own landing slots, which permutes the slots and never changes the set.
 The exit order comes from the emitter's own placement: the source's offsets, `_perp_riser_lateral` for a TOP/BOTTOM exit of a horizontal-flow section, and a junction source's own offsets.
 Each source is dealt over its own slots, so the order between a port's sources is the port's own lane order, which holds only while no source's lines straddle another's.
 A port the deal cannot order is refused, once, with its reason: a line arriving from two sources, sources whose lines interleave in the port's lane order, a junction chain with more than one upstream, a root that is not an exit, members turning differently (`leg_direction_sequence`), members leaving against their exit side's or landing against their entry side's direction of travel, a deferred-offset member, a split landing, a tie at the exit, and a deal that would move an immutable member.
-The decided landing is each target's `endpoint_lane_coordinate`, and the in-plan and snapshot reconciles deal the port's risers in that order, rank and port Y alike, so the order the plan lands is the order the drawing rises in.
-After emission, the riser reconcile, the merge-fed confluence alignment and the render-time peel-off curve check read each port's order from the accepted plan's endpoint landings (`planned_landing_orders`), not from the deal.
+The decided landing is each mutable target's `endpoint_lane_coordinate`; a route drawn on its corridor record is a fixed target, since the record owns its seats.
+The render-time peel-off curve check reads each port's order from the accepted plan's endpoint landings (`planned_landing_orders`), not from the deal.
 There a port counts as decided when the plan lands every edge entering it exactly once, all on one axis, and no line enters it from two sources; its order is then its lines in ascending landed coordinate.
 Every other port keeps its trunk-depth order.
-The two decided sets can differ: a port the deal decided but the plan does not land whole takes the trunk-depth order after emission, and a port the deal refused but the plan lands whole takes the port's own lane order there.
+The two decided sets can differ: a port the deal decided but the plan does not land whole takes the trunk-depth order at that check, and a port the deal refused but the plan lands whole takes the port's own lane order there.
 Whether the two agree on a corpus is measured by comparing them port by port, not guaranteed by construction.
 
 Two lanes whose neighbouring claims at one end of their run lie in one physical group turn together at that corner, so each keeps the side of travel it held on the run it turns from.
@@ -575,7 +572,7 @@ A claimed corridor therefore cannot reach the narrow-gap fallback.
 
 Only the settled re-route consumes a ledger, because it is the only routing pass with one to consume.
 The first pass publishes it.
-A corridor whose Y is fixed by something other than this helper, such as a fan's shared corridor band, a bundle restack, or a handler clamping the channel between its endpoints, still lands where that owner puts it.
+A corridor whose Y is fixed by something other than this helper, such as a corridor-record seat, a fan's shared corridor band, or a handler clamping the channel between its endpoints, lands where that owner puts it.
 
 A section spanning across a boundary occupies that boundary rather than bounding either side of it.
 Its far edge lies beyond the boundary and its near edge before it.
@@ -606,7 +603,7 @@ The pairs it compared were one stroke branching to several destinations, separat
 `UNOWNED_MEMBER_CORRIDOR` and `UNOWNED_MEMBER_GROUP` called an edge unowned when no convergence plan listed it, which `build_route_system_emission_execution(require_member_geometry=True)` rules out by requiring every member of a planned system to hold exactly one geometry decision.
 
 The four surviving conditions are `SHARED_TRUNK_CHANNEL`, `SHARED_APPROACH_CHANNEL`, `OPPOSING_OPENING_CHANNEL` and `NO_APPROACH_SETTLEMENT_ROOM`.
-Each names two runs of one line that the settlement passes could seat no lane between.
+Each names two runs of one line drawn with no lane between them.
 They are feasibility conditions rather than compatibility families.
 The established templates draw the same two runs in the same gap.
 Reaching one states that the map has no room rather than that the planner declined a decision.
@@ -614,24 +611,12 @@ Reaching one states that the map has no room rather than that the planner declin
 Making the room takes a boundary grant that widens the gap between those runs, and no planning decision can supply that.
 Historical population and grant totals from the measurement program are recorded in the [envelope settlement design record](/nf-metro/dev/layout_settlement_design_record/).
 
-`merge_around_below_leftmost` motivates the shared-channel decision that follows.
-Its route system converges twice, and each convergence reads its trunk coordinate off a trial route taken with no knowledge of its sibling.
-Both therefore propose the same lane of one inter-row channel.
-`SHARED_TRUNK_CHANNEL` names what would otherwise be missing: one shared channel decision.
-
-`_settle_shared_trunk_channels` makes it.
-The route system, rather than either plan, assigns each trunk a lane by `cotravelling_lane_clearance`: a full turn radius between a line and its own return leg, and nothing at all between two runs going the same way, which stay one fused stroke.
-That one rule lanes both channels a trunk shares, meaning the channel its central run travels and the channel its flanks turn out into.
-`ConvergenceTrunkAxis.claimant_member_ids` names the members that travel a trunk, its trunk member and every feeder that lands on it.
-Settlement therefore projects the lane through the translations those members took.
-
-The lane needs room, and the room arrives through the ledger the first routing pass already publishes rather than through a demand of its own.
-A lane is a drawn stroke.
-The boundary carrying it is charged as a peer of the claim beside it, and the reservation's `minimum_width` states the pair.
-On this fixture that is 26 negative + 0 bundle + 11 peer + 52 positive = 89px against a 78px gap, realized at required 89.00 against available 89.00, with the two trunks on 196 and 207.
-The planner makes the decision on the first pass.
-Settlement therefore realizes a demand against a plan that already exists, and the disposition does not change across the sweep.
-A lane is measured from the trunk that arrived first rather than from a boundary edge, and widening the boundary does not move it.
+`merge_around_below_leftmost` shows where the shared-channel decision lives.
+Its route system converges twice, and both trunks travel one inter-row channel.
+Both trunks are runs of one corridor in the corridor record, which orders them and seats each on its own block of lanes at pitch, so neither convergence plan proposes a lane its sibling holds: each reads its trunk's coordinate from its members' seats.
+Two neighbouring blocks owe each other a spacing stated by what the pair is (`spacing` in `layout/corridor_order.py`): `BUNDLE_TO_BUNDLE_CLEARANCE`, a corner radius more where one crosses or meets the other's turn, and the least spacing where both stand in a strip no grid boundary parts, which no widening can move apart.
+The room is owed before anything routes: `widen_gaps_for_seats` (`layout/envelope_settlement.py`) widens each row and column gap, once per boundary in grid order, by the width `gap_need` reads it short of for the seats.
+`SHARED_TRUNK_CHANNEL` stays as a feasibility condition: two trunks the seats leave inside one turn radius of each other are refused, never re-seated.
 
 A grant widens _and_ re-derives the junctions the widened sections carry.
 `settle_route_envelopes` translates the whole row or column, and `_resettle` in `render/svg.py` calls `reanchor_junctions` before it observes the routes again.
@@ -652,24 +637,24 @@ The query layer rejects records whose claims disagree with final emission bindin
 Each owner below decides one thing.
 The lane plan and port-order plan are sealed on the graph before routing; the routing planners and post-routing corridor observation publish into the same reference and demand ledger:
 
-| Owner                   | Status      | Decision it owns                                                                                                        |
-| ----------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Lane plan               | Implemented | Every in-section lane, perpendicular port offsets, and the legs landing in each inter-column gap                        |
-| Port-order plan         | Implemented | Every port's line order and each entry's same-band approach                                                             |
-| Exit-turn planner       | Implemented | Shared exit-bundle turn axes, curve runways, fixed perpendicular axes, and transitions                                  |
-| Fan planner             | Implemented | Fan and diamond centerlines, established straight tracks, branch slots, and hand-offs                                   |
-| Convergence planner     | Implemented | Convergence trunk extent, feeder landing sequence, approach space, and terminal owner                                   |
-| Member geometry planner | Implemented | Immutable per-member production templates, family identity, materialized slots, and frozen non-convergence gap channels |
-| Landing deal            | Implemented | Which line takes which landing slot at an entry port, from the bundle's order where it leaves its source                |
-| Corridor-cohort compile | Implemented | Corridor lane seating and aperture demands per cohort, compiled by the observation against a settled ledger             |
-| Route-system executor   | Implemented | One atomic disposition, canonical member order, exact planned template reuse, and attribution                           |
-| Envelope settlement     | Implemented | Final row and column allocation through monotone reservation settlement                                                 |
+| Owner                   | Status      | Decision it owns                                                                                                    |
+| ----------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------- |
+| Lane plan               | Implemented | Every in-section lane, perpendicular port offsets, and the legs landing in each inter-column gap                    |
+| Port-order plan         | Implemented | Every port's line order and each entry's same-band approach                                                         |
+| Exit-turn planner       | Implemented | Shared exit-bundle turn axes, curve runways, fixed perpendicular axes, and transitions                              |
+| Fan planner             | Implemented | Fan and diamond centerlines, established straight tracks, branch slots, and hand-offs                               |
+| Convergence planner     | Implemented | Convergence trunk extent, feeder landing sequence, approach space, and terminal owner                               |
+| Member geometry planner | Implemented | Immutable per-member production templates, family identity, declared slots, and frozen non-convergence gap channels |
+| Landing deal            | Implemented | Which line takes which landing slot at an entry port, from the bundle's order where it leaves its source            |
+| Corridor-cohort compile | Implemented | Corridor lane seating and aperture demands per cohort, compiled by the observation against a settled ledger         |
+| Route-system executor   | Implemented | One atomic disposition, canonical member order, exact planned template reuse, and attribution                       |
+| Envelope settlement     | Implemented | Final row and column allocation through monotone reservation settlement                                             |
 
 Each planner migrates a complete semantic group.
 The route-system executor then chooses one decisive owner for the whole connected system.
 A planned convergence owns its complete system even when a lower-level exit or fan record describes geometry displaced by that convergence decision.
 Without a convergence, a completely planned fan owns the system, and failing that, the exit-turn and fan dispositions decide it.
-No planner may publish a partial demand and ask a later normalization pass to recover missing ownership.
+No planner may publish a partial demand and ask a later pass to recover missing ownership.
 
 Two kinds of legacy component sit beside these owners.
 An exit-turn, fan or convergence group its planner declines carries a `LEGACY` verdict, which names the reason and selects no emitter: another owner takes the system, or it fails closed.
@@ -677,7 +662,7 @@ A corridor-cohort component whose problem the compile cannot own carries `LEGACY
 Each is legacy machinery with a removing step in #2094.
 
 Declined child-planner verdicts remain explicit diagnostics on the final system decision.
-They neither select an emitter nor permit a normalization pass to reconstruct plan-owned geometry.
+They neither select an emitter nor permit a later pass to reconstruct plan-owned geometry.
 Production requires one complete geometry owner.
 The complete production handler and pass ownership inventory is in [route emission inventory](/nf-metro/dev/route_emission_inventory/).
 

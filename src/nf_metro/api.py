@@ -453,9 +453,15 @@ def prepare_graph(
       :class:`~nf_metro.layout.PhaseInvariantError` (not a ``ValueError``;
       indicates a problem in the layout engine's own intermediate state
       rather than the input).
+    - The corridor record that closes layout failing to state a
+      connection's legs or seats:
+      :class:`~nf_metro.layout.corridor_membership.RecordError` or
+      :class:`~nf_metro.layout.corridor_order.SeatError` (neither a
+      ``ValueError`` nor an :class:`~nf_metro.NfMetroError`; a defect in
+      the engine, never downgraded under ``graph.permissive``).
 
     This function only parses and lays out the graph; it never draws it, so
-    it cannot raise the render-time self-checks described in
+    it raises no other render-time self-check described in
     :func:`render_string`'s docstring.
 
     When ``graph.permissive`` is set (``%%metro permissive: true`` or
