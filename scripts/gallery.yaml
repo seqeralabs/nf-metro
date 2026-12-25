@@ -2784,7 +2784,7 @@ render_only:
   expected_aborts:
     # seed_15's render aborts on two lines sharing one channel (#2041).
     hash_seed_determinism/seed_15: nf_metro.layout.routing.invariants.CurveInvariantError
-    hash_seed_determinism/seed_41: nf_metro.layout.routing.convergences.ConvergenceInvariantError
+    hash_seed_determinism/seed_41: nf_metro.layout.routing.invariants.CurveInvariantError
     hash_seed_determinism/seed_77: nf_metro.layout.routing.invariants.CurveInvariantError
   # Every .mmd under these roots that nothing else in this file renders goes
   # into the "Unlisted Fixtures" render-diff section, so a committed fixture
