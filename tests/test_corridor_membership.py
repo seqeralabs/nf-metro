@@ -34,7 +34,9 @@ import corridor_membership_oracle as oracle
 import pytest
 from corpus_sweep import CORRIDOR_REDECISIONS, corpus_check, corpus_observed_render
 
+from nf_metro.api import prepare_graph, resolve_theme
 from nf_metro.layout import corridor_membership as membership_module
+from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.corridor_membership import (
     CorridorKey,
     CorridorMembership,
@@ -42,7 +44,7 @@ from nf_metro.layout.corridor_membership import (
     corridor_membership,
 )
 from nf_metro.layout.routing.common import Direction
-from nf_metro.render.svg import ObservedRenderPlan
+from nf_metro.render.svg import ObservedRenderPlan, build_render_plan
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
@@ -486,6 +488,29 @@ def test_a_witness_records_its_drawn_gaps_and_bands(
 
 def test_the_published_riboseq_map_is_recorded_as_drawn() -> None:
     assert _clean(EXAMPLES / "riboseq_metro.mmd")
+
+
+def test_facing_ports_on_one_x_are_joined_by_a_riser_between_their_columns() -> None:
+    """With no gap between their columns a right exit and the left entry a row
+    below stand on one x.  The record states the riser of any other such pair,
+    so the gap opens to hold it and both its corners draw at full radius."""
+    path = TOPOLOGIES / "corridor_fed_trunk_output_spur.mmd"
+    graph = prepare_graph(
+        path.read_text(),
+        source_dir=str(path.parent),
+        layout_options={"section_x_gap": 0.0},
+    )
+    plan = build_render_plan(graph, resolve_theme(graph))
+    edge = ("corr_sec__exit_right", "main_sec__entry_left", "l1")
+    drawn = next(
+        i
+        for i, r in enumerate(plan.routes)
+        if (r.edge.source, r.edge.target, r.line_id) == edge
+    )
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = plan.route_polylines[drawn]
+    assert x0 < x1 == x2 < x3
+    assert y0 == y1 < y2 == y3
+    assert plan.route_curve_radii[drawn] == (CURVE_RADIUS, CURVE_RADIUS)
 
 
 def test_a_jog_between_overlapping_columns_is_named_by_the_boxes_it_passes() -> None:

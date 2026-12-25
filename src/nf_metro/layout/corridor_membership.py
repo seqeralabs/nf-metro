@@ -1238,7 +1238,10 @@ _V = CorridorLevel
 _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
     {
         (_F.SAME_Y_STRAIGHT, _ANY, _ANY, None, None): _straight,
-        (_F.STANDARD_L_SHAPE, _ANY, _ANY, _R, _L): "y#S x>S y#T",
+        **{
+            (family, _ANY, _ANY, _R, _L): "y#S x>S y#T"
+            for family in (_F.STANDARD_L_SHAPE, _F.SAME_X_VERTICAL_DROP)
+        },
         **{
             (family, _ANY, _ANY, side, side): _outermost_drop
             for family in (_F.STANDARD_L_SHAPE, _F.BYPASS_L_SHAPE, _F.MERGE_ENTRY)
