@@ -42,7 +42,6 @@ from nf_metro.layout.corridor_plan import (
     CorridorShape,
     corridor_path,
     decided_level,
-    decided_rise_direction,
     decided_shape,
     turns_at_fan_corner,
 )
@@ -67,7 +66,6 @@ from nf_metro.layout.pass_metrics import (
     graph_radius_context,
     inter_row_edge_clearance,
     inter_row_header_clearance,
-    merge_route_margin,
 )
 from nf_metro.layout.phases._common import _content_station_ys
 from nf_metro.layout.routing.bundle import build_tapered_bundle
@@ -1070,10 +1068,6 @@ def _right_entry_wrap_shape(f: _InterFacts) -> CorridorShape | None:
     return CorridorShape.STAGED_WRAP
 
 
-BELOW_SHAPES = frozenset({CorridorShape.BELOW, CorridorShape.BELOW_PAST_STACK})
-"""The corridors a loop below the target row takes."""
-
-
 def _left_entry_shape(f: _InterFacts) -> CorridorShape:
     """The corridor a cross-row LEFT-entry feed takes: one of
     :func:`_left_entry_kind`'s, else a loop below the whole target row
@@ -1456,33 +1450,11 @@ def merge_landing_room(
     return tuple(room)
 
 
-def _route_perpendicular_entry_stair(
-    edge: Edge, src: Station, entry_port: Station, n: int, ctx: _RoutingCtx
-) -> RoutedPath | None:
-    """Feed a merge whose entry port sits on a TOP or BOTTOM section edge.
-
-    The same staircase the direct feeders of that port take, so a merged feeder
-    and an unmerged one reach the port down one column through one inter-row
-    channel rather than along two different shapes.
-
-    The channel is pinned to the gap touching the port's own edge.  A merge
-    feeder starts at a junction, which stands off the section grid and so names
-    no row of its own; left to derive the channel from its source the staircase
-    would traverse the gap under the feeder's origin and then run the shared
-    column the whole way down, through every box between.
-    """
-    channel = _perpendicular_entry_stair_channel(ctx, entry_port)
-    if channel is None:
-        return None
-    side, channel_y = channel
-    return _route_entry_l_shape(edge, src, entry_port, n, ctx, side, channel_y)
-
-
 def _perpendicular_entry_stair_channel(
     ctx: _RoutingCtx, entry_port: Station
 ) -> tuple[PortSide, float] | None:
     """The side of a merge's TOP or BOTTOM entry port and the channel its
-    staircase is pinned to (:func:`_route_perpendicular_entry_stair`)."""
+    staircase is pinned to: the gap touching the port's own edge."""
     port = ctx.graph.ports.get(entry_port.id)
     assert port is not None and port.side in (PortSide.TOP, PortSide.BOTTOM)
     tgt_sec = resolve_section(ctx.graph, entry_port)
@@ -2700,75 +2672,6 @@ def _route_bottom_exit_junction_via_gap(
     return route
 
 
-def _merge_branch_lead_x(
-    src: Station, ctx: _RoutingCtx, src_col: int, edge: Edge
-) -> float:
-    """Return the riser column a merge feeder *edge* leaving *src* descends in.
-
-    A feeder sharing its source column and line with the merge trunk descends in
-    the trunk's own gap channel, so the two same-line descents are one run rather
-    than two a few pixels apart.  Otherwise the column sits past the feeder's
-    section edge, one offset step further out for every other line at *src*
-    that turns the same way and lies inside *edge*'s line by the planned
-    offsets, so the branch's corner nests outside theirs at full radius.
-    """
-    trunk_x = _merge_trunk_descent_x(ctx, edge, src_col)
-    if trunk_x is not None:
-        return trunk_x
-    graph = ctx.graph
-    left_edge = col_left_edge(graph, src_col)
-    right_edge = col_right_edge(graph, src_col)
-    if src.x >= (left_edge + right_edge) / 2:
-        sign, x = 1.0, max(right_edge + merge_route_margin(), src.x + ctx.curve_radius)
-    else:
-        sign, x = -1.0, min(left_edge - merge_route_margin(), src.x - ctx.curve_radius)
-    offsets = ctx.station_offsets or {}
-    mine = offsets.get((src.id, edge.line_id))
-    if mine is None:
-        return x
-    turn = -1.0 if decided_rise_direction(graph, edge) is Direction.U else 1.0
-    inner = {
-        other.line_id
-        for other in graph.edges_from(src.id)
-        if other.line_id != edge.line_id
-        and (graph.stations[other.target].y - src.y) * turn > 0
-        and (offsets.get((src.id, other.line_id), mine) - mine) * turn > 0
-    }
-    return x + sign * len(inner) * ctx.offset_step
-
-
-def _merge_trunk_descent_x(ctx: _RoutingCtx, edge: Edge, src_col: int) -> float | None:
-    """The gap channel the merge trunk into *edge*'s target descends in, when
-    the trunk leaves the same source column: the channel its bypass drops
-    through, or the descent of the loop it wraps under the target with.
-
-    The trunk is read on *edge*'s own line when it carries it, else on the
-    first line it does carry: every line of the trunk descends in one channel.
-    """
-    trunk_source = ctx.merge.trunk_source.get(edge.target)
-    if trunk_source is None:
-        return None
-    trunk_edge = next(
-        (
-            found
-            for line_id in (edge.line_id, *ctx.graph.lines)
-            if (found := ctx.edge_by_key.get((trunk_source, edge.target, line_id)))
-            is not None
-        ),
-        None,
-    )
-    if trunk_edge is None:
-        return None
-    trunk_src, trunk_tgt = ctx.graph.edge_endpoints(trunk_edge)
-    facts = _build_inter_facts(trunk_edge, trunk_src, trunk_tgt, ctx)
-    if facts.src_col != src_col or not facts.is_merge_trunk:
-        return None
-    shape = facts.merge_trunk_shape
-    if shape.around_below:
-        return _merge_trunk_around_below_geometry(facts, shape).descent_x
-    return _bypass_geometry(facts, shape).gap1_x
-
-
 def _would_route_around_section_below(edge: Edge, ctx: _RoutingCtx) -> bool:
     """Whether *edge* dispatches to the around-section-below route.
 
@@ -2919,120 +2822,12 @@ def _merge_trunk_u_shape(f: _InterFacts) -> _MergeTrunkShape:
     )
 
 
-def _route_merge_trunk(
-    f: _InterFacts, shape: _MergeTrunkShape | None = None
-) -> RoutedPath:
-    """Full U-shape bypass for the trunk carrier, ending at the entry port."""
-    shape = shape or f.merge_trunk_shape
-    assert not shape.around_below
-    if _merge_trunk_enters_perpendicular(f.ctx, f.edge):
-        assert shape.entry_port is not None
-        stair = _route_perpendicular_entry_stair(
-            f.edge, f.src, shape.entry_port, f.n, f.ctx
-        )
-        assert stair is not None
-        return stair
-    return _route_bypass(f, _bypass_geometry(f, shape))
-
-
 def _merge_trunk_enters_perpendicular(ctx: _RoutingCtx, edge: Edge) -> bool:
     """Whether merge trunk *edge* lands on a TOP/BOTTOM entry port, so takes
     the port's feeders' staircase along the gap on the port's side (a U-shaped
     bypass would reach the port from beyond the section and run back)."""
     port = ctx.graph.ports.get(ctx.merge.entry_port_for.get(edge.target, ""))
     return port is not None and port.side in (PortSide.TOP, PortSide.BOTTOM)
-
-
-def _merge_trunk_around_below_geometry(
-    f: _InterFacts, shape: _MergeTrunkShape
-) -> _EntryWrapGeometry:
-    """Resolve the around-below seam shared by trunk planning and emission."""
-    assert shape.around_below and shape.entry_port is not None
-    geometry = _around_section_below_geometry(
-        f.ctx,
-        f.edge,
-        f.src,
-        shape.entry_port,
-        f.i,
-        f.n,
-        shape.around_below_channel_y,
-    )
-    sibling_flanks: list[float] = []
-    for sibling in f.ctx.graph.edges_from(f.edge.source):
-        if sibling.target == f.edge.target or sibling.line_id != f.edge.line_id:
-            continue
-        trunk_source = f.ctx.merge.trunk_source.get(sibling.target)
-        trunk_edge = f.ctx.edge_by_key.get(
-            (trunk_source or "", sibling.target, sibling.line_id)
-        )
-        if trunk_edge is None:
-            continue
-        trunk_src, trunk_tgt = f.ctx.graph.edge_endpoints(trunk_edge)
-        trunk_facts = _build_inter_facts(trunk_edge, trunk_src, trunk_tgt, f.ctx)
-        trunk_shape = trunk_facts.merge_trunk_shape
-        if trunk_shape.around_below:
-            continue
-        trunk_route = _route_merge_trunk(trunk_facts, trunk_shape)
-        flank_xs = tuple(
-            start[0]
-            for start, end in zip(trunk_route.points, trunk_route.points[1:])
-            if abs(start[0] - end[0]) <= COORD_TOLERANCE
-            and abs(start[1] - end[1]) > COORD_TOLERANCE
-        )
-        if flank_xs:
-            target_x = f.ctx.graph.stations[sibling.target].x
-            sibling_flanks.append(min(flank_xs, key=lambda x: abs(x - target_x)))
-    descent_x = _merge_trunk_rise_on_feeder(f, geometry, shape.entry_port)
-    if not sibling_flanks and descent_x == geometry.descent_x:
-        return geometry
-    corner_x = max(
-        geometry.corner_x,
-        max(sibling_flanks, default=-inf)
-        + cotravelling_lane_clearance(
-            same_line=True,
-            counter_running=True,
-            curve_radius=f.ctx.curve_radius,
-        ),
-    )
-    return _entry_wrap_record(
-        f.ctx,
-        f.edge,
-        f.src,
-        pos_n=geometry.pos_n,
-        delta=geometry.delta,
-        corner_x=corner_x,
-        channel_y=geometry.channel_y,
-        descent_x=descent_x,
-    )
-
-
-def _merge_trunk_rise_on_feeder(
-    f: _InterFacts, geometry: _EntryWrapGeometry, entry: Station
-) -> float:
-    """Centreline column of the trunk's rise into *entry*.
-
-    A branch feeder of the same merge whose descent stands within a radius of
-    the trunk's rise converges on the trunk's corner.  The feeder's column is
-    fixed by its own exit turn, so the trunk rises on it and the two lines read
-    as one stroke.
-    """
-    ctx = f.ctx
-    shift = geometry.delta * right_normal_axis_sign(
-        vertical_direction(entry.y - geometry.channel_y)
-    )
-    drawn = geometry.descent_x - shift
-    for feeder in ctx.graph.edges_to(f.edge.target):
-        source = ctx.graph.stations[feeder.source]
-        column = f.section_colrow(source)[0]
-        key = (feeder.source, feeder.target, feeder.line_id)
-        if feeder.line_id != f.edge.line_id or key not in ctx.merge.branch_edges:
-            continue
-        assert column is not None
-        lead_x = _merge_branch_lead_x(source, ctx, column, feeder)
-        lead_x += _get_offset(ctx, feeder.target, feeder.line_id)
-        if abs(drawn - lead_x) < ctx.curve_radius:
-            return lead_x + shift
-    return geometry.descent_x
 
 
 def _bottom_row_climb_corridor_clear(
@@ -6584,108 +6379,6 @@ def _wrap_fan_geometry(
     return fan, pos_n, delta, corner_x
 
 
-def _entry_wrap_run_displacement(
-    delta: float, corner_x: float, descent_x: float
-) -> float:
-    """Signed Y an entry-wrap member sits off its centreline along the
-    horizontal channel run.
-
-    The loop's member carries ``-delta`` on the bundle's right-hand normal, so
-    which side of the centreline it draws on depends on which way the traverse
-    travels.
-    """
-    run = Direction.R if descent_x >= corner_x else Direction.L
-    return -delta * right_normal_axis_sign(run)
-
-
-@dataclass(frozen=True, slots=True)
-class _EntryWrapGeometry:
-    pos_n: int
-    delta: float
-    corner_x: float
-    channel_y: float
-    descent_x: float
-    seam: _SourceSeam
-
-
-def _entry_wrap_record(
-    ctx: _RoutingCtx,
-    edge: Edge,
-    src: Station,
-    *,
-    pos_n: int,
-    delta: float,
-    corner_x: float,
-    channel_y: float,
-    descent_x: float,
-) -> _EntryWrapGeometry:
-    """Complete an entry-wrap record from the channels its leaf resolved.
-
-    The loop leaves the source horizontally at the line's own station lateral
-    and turns into the corner column, so ``launch_coordinate`` is the source X.
-    ``corner_x`` places the bundle's centreline; the member draws its turn one
-    stagger off that on the turn leg's normal, which is the column
-    ``axis_coordinate`` names.
-    """
-    from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
-
-    src_off = _get_offset(ctx, edge.source, edge.line_id)
-    try:
-        turn_direction = _leg_direction(
-            (src.x, src.y + src_off + delta), (src.x, channel_y)
-        )
-    except ExitTurnInvariantError as e:
-        raise ExitTurnInvariantError(
-            f"{e} [entry-wrap drop for source {edge.source!r} line {edge.line_id!r}]"
-        ) from e
-    run_direction = segment_direction((src.x, src.y), (corner_x, src.y))
-    if run_direction is None:
-        # The corner sits on the source's own column, so there is no lead-out
-        # run before the turn: the branch drops straight down the junction
-        # column.  A centreline that never turns states only the drop it opens
-        # on (the coincident-column bottom-exit seam does the same).
-        seam = _SourceSeam(turn_direction, None, None, None)
-    else:
-        seam = _SourceSeam(
-            run_direction,
-            turn_direction,
-            src.x,
-            corner_x - delta * right_normal_axis_sign(turn_direction),
-        )
-    return _EntryWrapGeometry(pos_n, delta, corner_x, channel_y, descent_x, seam)
-
-
-def _has_bypass_sibling_to_same_entry(
-    edge: Edge,
-    entry_port: Station,
-    ctx: _RoutingCtx,
-) -> bool:
-    """Detect whether a sibling merge trunk's bypass shares the V_up gap.
-
-    Mirrors :func:`_has_around_section_sibling` (which lives on the
-    trunk side and answers "is there an around-route sharing my gap?").
-    Used by the around-section-below route to decide whether the
-    V_up channel shares its gap with a bypass bundle (in which case
-    the around-route is bundle index 1 in the symmetric layout) or
-    has the gap to itself (bundle index 0 of 1).
-    """
-    if entry_port is None:
-        return False
-    ep_id = entry_port.id
-    # Walk back from the entry port through the merge-junction graph
-    # to find the merge junction this entry_port serves.
-    for mj_id, mapped_ep in ctx.merge.entry_port_for.items():
-        if mapped_ep != ep_id:
-            continue
-        # mj_id is a merge junction whose entry_port is ours.  Check
-        # whether the trunk source feeding it routes via bypass.
-        trunk_src = ctx.merge.trunk_source.get(mj_id)
-        if trunk_src is None or trunk_src == edge.source:
-            continue
-        return True
-    return False
-
-
 def _corridor_descent_x(
     ctx: _RoutingCtx, ep_col: int, ep_row: int, delta: float
 ) -> float | None:
@@ -6772,8 +6465,8 @@ def _around_below_descent(
     include_fan: bool = True,
 ) -> tuple[int, float, float, float, int | None]:
     """The fan size, member delta, V1 descent X and traverse Y of a loop
-    below the target row (:func:`_around_section_below_geometry`), with the
-    entry's grid column."""
+    below the target row (:func:`_below_shape`), with the entry's grid
+    column."""
     # The route shares its first corner with any sibling routes from the same
     # junction (junction_fan_info pivots all outgoing edges through one shared
     # corner; merge-branch edges are excluded, so for the merge case the fan is
@@ -6835,92 +6528,6 @@ def _below_shape(
     if _descent_rightward_clearable_pierce(ctx, corner_x, src.y, by, exclude):
         return CorridorShape.BELOW_PAST_STACK
     return CorridorShape.BELOW
-
-
-def _around_section_below_geometry(
-    ctx: _RoutingCtx,
-    edge: Edge,
-    src: Station,
-    entry_port: Station,
-    i: int,
-    n: int,
-    channel_y: float | None = None,
-    *,
-    include_fan: bool = True,
-) -> _EntryWrapGeometry:
-    """Resolve the seam shared by around-below planning and emission.
-
-    See the around-section-below route for the shape this describes and
-    for what *channel_y* overrides.
-    """
-    sy = src.y
-    ex = entry_port.x
-    pos_n, delta, corner_x, by, ep_col = _around_below_descent(
-        ctx, edge, src, entry_port, i, n, channel_y, include_fan=include_fan
-    )
-
-    # Vertical V_up channel sits just left of the target section's bbox.
-    ep_section = (
-        ctx.graph.sections.get(entry_port.section_id) if entry_port.section_id else None
-    )
-    if ep_section and ep_section.bbox_w > 0:
-        section_left = ep_section.bbox_x
-    else:
-        section_left = ex
-
-    # V_up X: position the bundle centre within the inter-column gap just
-    # left of the target section, using the principled symmetric placement.
-    # When a sibling merge-trunk bypass shares this gap, we're bundle 1
-    # (rightmost); else we're the sole bundle.
-    paired_with_bypass = _has_bypass_sibling_to_same_entry(edge, entry_port, ctx)
-    if ep_col is not None and ep_col > 0:
-        gap_left, gap_right = column_gap_edges(ctx.graph, ep_col - 1, ep_col)
-        bw = bundle_width(pos_n, ctx.offset_step)
-        widths = [bw, bw] if paired_with_bypass else [bw]
-        bundle_idx = 1 if paired_with_bypass else 0
-        vx = symmetric_bundle_midpoint(gap_left, gap_right, widths, bundle_idx)
-        # Sanity floor: keep the V_up clear of the target section's left
-        # edge when the gap is too narrow for full symmetric placement.
-        vx = min(vx, _left_entry_descent_x(ctx, section_left, pos_n))
-    else:
-        # Fallback for degenerate cases without column info: anchored to the
-        # target section's left edge.
-        vx = _left_entry_descent_x(ctx, section_left, pos_n)
-
-    # The V1 channel descends from the source row to the bypass bottom.  When
-    # it would cut THROUGH a section stacked below the source (one wider than
-    # the source, so its box spans the channel), divert the bundle's channel
-    # clear of it.  A channel that merely runs near a box edge is left
-    # untouched.  The clearance steps past the box far enough to also miss any
-    # LEFT-entry wrap hugging that section's right edge (box_right +
-    # curve_radius), so a line the descent shares with such a wrap reads as a
-    # distinct corridor, not two near-parallel tracks.
-    exclude = {src.section_id} if src.section_id else set[str]()
-    if decided_shape(ctx.graph, edge, BELOW_SHAPES) is CorridorShape.BELOW_PAST_STACK:
-        clearance = (
-            SECTION_ROUTE_CLEARANCE + ctx.curve_radius + EDGE_TO_BUNDLE_CLEARANCE
-        )
-        corner_x = _clear_channel_x_in_band(
-            ctx.graph, corner_x, sy, by, clearance, exclude, bound_left=corner_x
-        )
-
-    if channel_y is not None:
-        # ``by`` holds the level the branch feeders drop onto and the gap was
-        # reserved to hold, but the wrap's channel Y is the bundle centreline,
-        # which this member draws ``delta`` off.  Seat the
-        # centreline the other way so the trunk's own track lands on that level.
-        by -= _entry_wrap_run_displacement(delta, corner_x, vx)
-
-    return _entry_wrap_record(
-        ctx,
-        edge,
-        src,
-        pos_n=pos_n,
-        delta=delta,
-        corner_x=corner_x,
-        channel_y=by,
-        descent_x=vx,
-    )
 
 
 def _gap_above_channel_y(ctx: _RoutingCtx, tgt_row: int) -> float:

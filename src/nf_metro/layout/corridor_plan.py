@@ -169,15 +169,6 @@ def decided_level(graph: MetroGraph, edge: Edge) -> CorridorLevel | None:
     return corridor_path(graph, edge).level
 
 
-def decided_rise_direction(graph: MetroGraph, edge: Edge) -> Direction:
-    """The vertical travel *edge*'s path reaches its channel by: up for a
-    rise, else down."""
-    from nf_metro.layout.routing.common import Direction
-
-    rises = corridor_path(graph, edge).level is CorridorLevel.RISE
-    return Direction.U if rises else Direction.D
-
-
 def turns_at_fan_corner(graph: MetroGraph, edge: Edge, travel: Direction) -> bool:
     """Whether junction-fan branch *edge* turns, travelling *travel*, through
     its fan's shared corner column rather than beside its source."""

@@ -1877,9 +1877,8 @@ through the record's draw accessors (`planned_offsets` in
   column gap by what the record's seat groups are short of in it
   (`widen_gaps_for_seats`, `layout/envelope_settlement.py`), its one write to
   the placement.
-  `CorridorPlan`, `corridor_path`, `decided_shape`, `decided_level`,
-  `decided_rise_direction` and `turns_at_fan_corner`
-  live in `layout/corridor_plan.py`; `start_corridor_plan` clears the previous
+  `CorridorPlan`, `corridor_path`, `decided_shape`, `decided_level`
+  and `turns_at_fan_corner` live in `layout/corridor_plan.py`; `start_corridor_plan` clears the previous
   pass's plan at the top of `_layout_once`.
 - **Precondition**: Placement is complete: no station, port, junction or box
   moves after it within the pass but by the stage's own gap widening, a
@@ -1891,9 +1890,8 @@ through the record's draw accessors (`planned_offsets` in
   of the graph.  `classify_inter_section_family` returns the recorded family;
   every handler and planner that reaches one of the choices reads the recorded
   shape, and one reading a path that names no option of its choice fails
-  closed.  Every handler that draws a level reads it with `decided_level`, and
-  the exit-turn plan reads a merge branch's first vertical travel with
-  `decided_rise_direction`; none measures the channel again to choose one.  A
+  closed.  Every handler that draws a level reads it with `decided_level`;
+  none measures the channel again to choose one.  A
   packed-cell hand-over holds no level of its own: it reads its carrier's.  `corridor_path` raises `CorridorPlanNotDecided` before the
   decision, and `try_route_edges` (the routing call of every probe that
   tolerates a routing failure) re-raises it.
