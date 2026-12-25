@@ -2185,6 +2185,59 @@ def test_no_solver_owner_contains_opposite_running_claims(
 # --- Endpoint cohort lane ranks over fixed members ---
 
 
+def test_a_cross_line_footprint_order_binds_only_carriers_sharing_a_region(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lead leaving its carrier orders another line's carrier it passes
+    beside only where the two carriers share a corridor region: carriers in
+    disjoint regions never stand side by side, so no order binds them, while
+    the lead's own endpoint order stands.
+
+    The order is read from the movable re-compile of
+    ``longread_variant_calling``, and the same inputs are built again with one
+    of its two carriers in a region of its own."""
+    real_model = cci._member_footprint_model
+    built: list[tuple[tuple, object]] = []
+
+    def capture(*args):
+        model = real_model(*args)
+        built.append((args, model))
+        return model
+
+    monkeypatch.setattr(cci, "_member_footprint_model", capture)
+    _also_compile_record_runs_movable(monkeypatch)
+    _render("examples/longread_variant_calling.mmd")
+    found = [
+        (args, order, model)
+        for args, model in built
+        for order in model.orders
+        if order.owner_id.startswith("member-footprint-order|")
+    ]
+    assert found
+    (claims, *rest), order, model = found[0]
+    variables = {item.variable_id: item for item in model.variables}
+    moved = variables[order.participant_variable_ids[0]]
+    segment = (moved.member_id, moved.edge_key, moved.segment_rank)
+    apart = RowGapRegion(1000, 1001)
+    assert all(apart not in order_item.regions for order_item in model.orders)
+    separated = tuple(
+        replace(claim, ledger=replace(claim.ledger, region=apart))
+        if (claim.ledger.member_id, claim.target.edge_key, claim.ledger.segment_rank)
+        == segment
+        else claim
+        for claim in claims
+    )
+    rebuilt = {item.owner_id for item in real_model(separated, *rest).orders}
+    original = {item.owner_id for item in model.orders}
+    (lead,) = (
+        witness
+        for witness in order.witness_ids
+        if f"member-footprint-endpoint-order|{witness}" in original
+    )
+    assert order.owner_id not in rebuilt
+    assert f"member-footprint-endpoint-order|{lead}" in rebuilt
+
+
 def _entry_cohort_claim(
     *,
     claim_id: str,
