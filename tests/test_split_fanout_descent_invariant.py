@@ -13,10 +13,13 @@ Covers:
   check on the drawn routes.
 * Meaningfulness: a branch planted one pitch off its fused descent fires the
   checker on the reported fixture, so the invariant genuinely encodes the bug.
+* Two branches: descents whose authored edges share no source station and no
+  target section are two branches; sharing either makes them one split.
 """
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 from nf_metro.layout.constants import OFFSET_STEP
@@ -66,6 +69,83 @@ def test_checker_fires_on_a_planted_split_descent() -> None:
     _shift_vertical(far, 1, OFFSET_STEP)
     violations = check_no_split_same_line_fanout_descents(graph, routes, offsets)
     assert violations, "a planted split fan-out descent went unreported"
+
+
+REJOINING_PAIR = (
+    REPO_ROOT
+    / "tests"
+    / "fixtures"
+    / "regressions"
+    / ("departure_order_rejoining_pair.mmd")
+)
+
+
+def _rejoining_pair_sec2_branch(routes):
+    (branch,) = [
+        route
+        for route in routes
+        if route.edge.target == "sec2__entry_left"
+        and route.line_id == "l1"
+        and route.edge.source.startswith("__junction")
+    ]
+    return branch
+
+
+def test_descents_from_distinct_stations_to_distinct_sections_are_two_branches() -> (
+    None
+):
+    """``departure_order_rejoining_pair``'s two ``l1`` descents leave one
+    junction at distinct Xs, but their authored edges start at different
+    stations and feed different sections: two branches, not a split."""
+    graph, routes, offsets = _route(REJOINING_PAIR)
+    assert not check_no_split_same_line_fanout_descents(graph, routes, offsets)
+
+
+def test_descents_feeding_one_section_are_a_split(monkeypatch) -> None:
+    """The same drawing, with the sec2 branch's authored edges feeding sec1,
+    is one fan-out split early."""
+    from nf_metro.parser import route_topology
+
+    graph, routes, offsets = _route(REJOINING_PAIR)
+    authored = route_topology.RouteTopologyQuery.connector
+
+    def into_sec1(self, connector_id):
+        connector = authored(self, connector_id)
+        if connector.target_section != "sec2":
+            return connector
+        return dataclasses.replace(connector, target_section="sec1")
+
+    monkeypatch.setattr(route_topology.RouteTopologyQuery, "connector", into_sec1)
+    assert check_no_split_same_line_fanout_descents(graph, routes, offsets)
+
+
+def test_descents_from_one_station_are_a_split(monkeypatch) -> None:
+    """The same drawing, with both branches' authored edges leaving one
+    station, is one fan-out split early."""
+    from nf_metro.parser import route_topology
+
+    graph, routes, offsets = _route(REJOINING_PAIR)
+    authored = route_topology.RouteTopologyQuery.connector
+
+    def one_source(self, connector_id):
+        return dataclasses.replace(authored(self, connector_id), source="shared")
+
+    monkeypatch.setattr(route_topology.RouteTopologyQuery, "connector", one_source)
+    assert check_no_split_same_line_fanout_descents(graph, routes, offsets)
+
+
+def test_a_repeated_vertex_does_not_hide_a_branch() -> None:
+    """A zero-length leg ahead of a descent leaves it the same descent: the
+    sec2 branch retargeted at sec1 behind a doubled lead-in point is a split."""
+    graph, routes, offsets = _route(REJOINING_PAIR)
+    branch = _rejoining_pair_sec2_branch(routes)
+    branch.edge = dataclasses.replace(branch.edge, target="sec1__entry_left")
+    points = list(branch.points)
+    lead = (points[0][0] + 20, points[0][1])
+    points[1:1] = [lead, lead]
+    branch.points = points
+    branch.curve_radii = None
+    assert check_no_split_same_line_fanout_descents(graph, routes, offsets)
 
 
 def _opening_descents(routes) -> list[tuple[str, str, float]]:
