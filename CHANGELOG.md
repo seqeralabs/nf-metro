@@ -61,6 +61,10 @@ history.
   The CLI and `validate` report it as an ordinary error, and permissive mode
   downgrades one raised during layout to a warning.
 
+### Fixed
+
+- SVG files and SVG data URIs work as a logo; they crashed the render before.
+
 ---
 
 ## [3.3.0] — 2026-12-03
