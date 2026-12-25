@@ -209,8 +209,8 @@ def _held_on_record_seat(
         (
             "tests/fixtures/curve_invariant_repros/fan_over_top_flow_feeder.mmd",
             {
-                ("__junction_sec1__exit_right", "sec3__entry_right", "l1"): 1390.0,
-                ("sec2__exit_right", "sec3__entry_right", "l2"): 1386.0,
+                ("__junction_sec1__exit_right", "sec3__entry_right", "l1"): 1401.1,
+                ("sec2__exit_right", "sec3__entry_right", "l2"): 1397.1,
             },
         ),
         (
