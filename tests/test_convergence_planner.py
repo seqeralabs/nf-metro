@@ -11,6 +11,7 @@ import pytest
 from corpus_sweep import corpus_check, corpus_observed
 
 import nf_metro.layout.routing.convergences as convergence_routing
+import nf_metro.layout.routing.normalize as routing_normalize
 from nf_metro.api import prepare_graph, render_string
 from nf_metro.layout.constants import CURVE_RADIUS
 from nf_metro.layout.geometry import point_to_polyline_distance
@@ -244,9 +245,11 @@ def test_planned_convergence_publishes_trunk_and_landing_resources() -> None:
 
 
 def test_overlapping_foreign_convergence_axes_are_indexed() -> None:
-    _graph, _offsets, observed = _observe(
-        TOPOLOGIES / "merge_feeders_three_columns.mmd"
-    )
+    """A convergence of another system whose trunk overlaps this one's is
+    indexed against this trunk and against the corridor reservation this
+    system holds along it.  ``merge_right_entry``'s trunk runs in the bypass
+    band under the bottom row, which its system reserves."""
+    _graph, _offsets, observed = _observe(TOPOLOGIES / "merge_right_entry.mmd")
     first = observed.plan.convergence_plans[0]
     second = replace(
         first,
@@ -1017,13 +1020,52 @@ def test_required_shared_terminal_axis_names_the_broken_contract(reason: str) ->
         )
 
 
-def test_absent_shared_terminal_axis_selects_the_outgoing_continuation() -> None:
-    observed = _observe(ROOT / "examples" / "riboseq_metro.mmd")[2]
+def test_absent_shared_terminal_axis_selects_the_outgoing_continuation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A convergence whose feeders end on no run the continuation's end shares
+    takes the continuation as its trunk, from the merge to the entry port.
 
-    assert any(
-        plan.primary_trunk_reason is ConvergenceTrunkReason.OUTGOING_CONTINUATION
-        for plan in observed.plan.convergence_plans
+    Every committed map's feeders end on such a run, so each convergence of
+    the map is built a second time from its own inputs with no shared
+    terminal axis; that build reads the inputs and publishes nothing."""
+    real_build = convergence_routing._build_planned_convergence
+    rebuilt: list[tuple[object, object]] = []
+
+    def no_axis(*_args, **_kwargs):
+        raise convergence_routing._NoSharedTerminalAxis
+
+    def build_twice(graph, ctx, scaffold, view, membership, *rest):
+        plan = real_build(graph, ctx, scaffold, view, membership, *rest)
+        with monkeypatch.context() as patch:
+            patch.setattr(convergence_routing, "_shared_terminal_axis", no_axis)
+            again = real_build(graph, ctx, scaffold, view, membership, *rest)
+        (continuation,) = (
+            edge for edge in membership[1] if edge.source == view.junction_id
+        )
+        rebuilt.append((again, continuation))
+        return plan
+
+    monkeypatch.setattr(convergence_routing, "_build_planned_convergence", build_twice)
+    graph, _offsets, _observed = _observe(
+        ROOT / "tests" / "fixtures" / "ambiguous_exit_continuation.mmd"
     )
+
+    assert rebuilt
+    for plan, continuation in rebuilt:
+        assert plan.primary_trunk_reason is ConvergenceTrunkReason.OUTGOING_CONTINUATION
+        assert continuation in plan.resolved_member_edges
+        merge = graph.stations[continuation.source]
+        entry = graph.stations[continuation.target]
+        trunk = plan.trunk_axis
+        assert trunk is not None
+        along = 0 if trunk.axis is DemandAxis.X else 1
+        assert trunk.source_endpoint_coordinate == pytest.approx(
+            (merge.x, merge.y)[along]
+        )
+        assert trunk.target_endpoint_coordinate == pytest.approx(
+            (entry.x, entry.y)[along]
+        )
 
 
 @pytest.mark.parametrize("error", (AssertionError("bug"), TypeError("bug")))
@@ -1051,14 +1093,27 @@ def test_incomplete_semantic_membership_is_a_planning_error(
         _observe(FROZEN / "seed_15.mmd")
 
 
-def test_member_geometry_owns_a_system_when_convergence_declines() -> None:
-    path = TOPOLOGIES / "exit_run_three_drop_columns.mmd"
-    graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
-    offsets = compute_station_offsets(graph, offset_step=10.0)
-    observed = observe_route_edges(
-        graph,
-        station_offsets=offsets,
-        offset_step=10.0,
+def test_member_geometry_owns_a_system_when_convergence_declines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A convergence whose feeder landing would move an upstream exit turn
+    declines, and member geometry owns its system.
+
+    No committed map's landing moves an exit turn, so the landing here also
+    moves the second point of the route it lands, the start of its exit
+    turn, as a landing that strands its exit turn would."""
+    real_land = routing_normalize._land_feeder_on_run
+
+    def land_moving_the_exit_turn(route, run, ctx):
+        real_land(route, run, ctx)
+        x, y = route.points[1]
+        route.points[1] = (x + 2.0, y)
+
+    monkeypatch.setattr(
+        routing_normalize, "_land_feeder_on_run", land_moving_the_exit_turn
+    )
+    _graph, _offsets, observed = _observe(
+        TOPOLOGIES / "exit_run_three_drop_columns.mmd"
     )
     plans = observed.plan.convergence_plans
 

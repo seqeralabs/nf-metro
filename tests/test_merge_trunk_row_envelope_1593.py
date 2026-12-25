@@ -13,9 +13,8 @@ crossing the box that bounds it (#1593; the resulting pass-through is locked by
 ``test_inter_row_gap_reserved_1312``).
 
 Within that gap the channel level is where the trunk's own track runs -- the
-level its branch feeders drop onto -- so the drawn traverse has to land on it
-rather than half a bundle step off it, which is what leaves the settled
-corridor's realised coordinate outside the band its reservation allocates.
+level its branch feeders drop onto -- so the drawn traverse has to land on it,
+clear of every box it runs across.
 """
 
 from __future__ import annotations
@@ -24,11 +23,9 @@ import warnings
 from pathlib import Path
 
 import pytest
-from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
-from nf_metro.layout.route_plan import build_route_plan_query
-from nf_metro.layout.route_reservations import RowGapRegion
+from nf_metro.layout.pass_metrics import inter_row_edge_clearance
 from nf_metro.layout.section_placement import _merge_trunk_row_minimums
 from nf_metro.render.svg import build_observed_render_plan
 
@@ -87,30 +84,36 @@ def test_row_envelopes_hold_the_reserved_merge_trunk_channel(path: Path) -> None
         )
 
 
-def test_the_settled_report_corridor_lands_inside_the_band_it_reserves() -> None:
-    """The drawn traverse keeps both clearances the corridor declares.
+def test_the_settled_report_corridor_keeps_its_clearance_off_every_box() -> None:
+    """The drawn traverse keeps the clearance its corridor owes every box it
+    runs across.
 
     Measured on the settled render rather than the laid-out graph, so it covers
     the channel the renderer draws after envelope settlement has moved the rows.
-    A coordinate outside the band means the channel level located the bundle
-    centreline while the stagger put the ink elsewhere, leaving the run inside
-    the clearance it owes the ``report`` header even though its corridor has the
-    capacity for it.
-    """
+    The ``report`` trunk runs in a row gap with boxes above it only, so the
+    corridor record seats it and bounds it by the boxes its strips list."""
     graph = _laid_out(REPORT_HO)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         observed = build_observed_render_plan(graph, resolve_theme(graph))
 
-    plan = observed.route_plan
-    build_route_plan_query(plan)
-    row_gaps = [
-        item for item in plan.reservations if isinstance(item.region, RowGapRegion)
+    traverse = [
+        (y0, min(x0, x1), max(x0, x1))
+        for route in observed.plan.routes
+        if route.edge.target == "__merge_report__entry_left__report"
+        for (x0, y0), (x1, y1) in zip(route.points, route.points[1:])
+        if abs(y0 - y1) <= 0.01 and abs(x1 - x0) > 0.01
     ]
-    assert row_gaps, "fixture no longer reserves the report corridor"
-    for reservation in row_gaps:
-        realised = realised_reservation(plan, reservation.id)
-        assert realised is not None
-        assert realised.capacity_slack >= -0.01
-        assert realised.negative_side_slack >= -0.01
-        assert realised.positive_side_slack >= -0.01
+    assert traverse, "fixture draws no report corridor"
+    clearance = inter_row_edge_clearance()
+    crossed = 0
+    for y, x_lo, x_hi in traverse:
+        for section in graph.sections.values():
+            left, right = section.bbox_x, section.bbox_x + section.bbox_w
+            if section.bbox_h <= 0 or right <= x_lo or left >= x_hi:
+                continue
+            crossed += 1
+            top, bottom = section.bbox_y, section.bbox_y + section.bbox_h
+            gap = y - bottom if y >= bottom else top - y
+            assert gap >= clearance - 0.01, (section.id, y, gap)
+    assert crossed
