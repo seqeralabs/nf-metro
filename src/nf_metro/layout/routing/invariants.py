@@ -57,6 +57,7 @@ from nf_metro.layout.geometry import (
     flow_entry_side,
     lanes_run_along_y,
     point_to_polyline_distance,
+    section_bbox_span,
     segment_intersects_bbox,
 )
 from nf_metro.layout.lane_plan import (
@@ -7167,8 +7168,11 @@ def turnoff_held_depths(
                 or not depths[0] + COORD_TOLERANCE < ya < depths[-1] - COORD_TOLERANCE
                 or any(abs(ya - depth) <= COORD_TOLERANCE for depth in depths)
                 or not any(
-                    section.bbox_y <= yc <= section.bbox_y + section.bbox_h
-                    for section in graph.sections.values()
+                    lo <= yc <= hi
+                    for lo, hi in (
+                        section_bbox_span(section, "y")
+                        for section in graph.sections.values()
+                    )
                 )
             ):
                 continue

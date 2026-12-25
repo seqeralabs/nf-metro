@@ -338,7 +338,6 @@ def prepare_route_system_planning(
     include_convergence_resources: bool,
     reservation_ids_by_member: Mapping[EmissionMemberId, tuple[str, ...]] | None = None,
     allow_convergence_clearance_requirements: bool = False,
-    granted_clearance_owner_ids: frozenset[str] = frozenset(),
     prior_plan: RoutePlan | None = None,
     coordinate_translations: tuple[ReservationCoordinateTranslation, ...],
 ) -> RoutePlanningExecution:
@@ -497,7 +496,6 @@ def prepare_route_system_planning(
             pending_exit_turn_plan_ids=pending_plan_ids,
             settled_exit_turn_plan_ids=settled_plan_ids,
             allow_clearance_requirements=allow_convergence_clearance_requirements,
-            granted_clearance_owner_ids=granted_clearance_owner_ids,
             corridor_cohort_ledger=cohort_ledger,
             corridor_targets=corridor_targets,
             corridor_scalar_requests=corridor_scalar_requests,

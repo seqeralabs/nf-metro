@@ -28,6 +28,7 @@ from nf_metro.layout.geometry import (
     lanes_run_along_x,
     lanes_run_along_y,
     packed_section_visual_order,
+    section_bbox_span,
     section_column_span,
     section_row_span,
     spans_share_corridor,
@@ -2964,12 +2965,13 @@ def section_header_extent(
     if extent is None:
         return None
     x_lo, x_hi, reach = extent
-    if section_lies_before(graph, "y", section.grid_row):
-        return x_lo, x_hi, section.bbox_y - reach
+    top = section_bbox_span(section, "y")[0]
+    if section_lies_before(graph, "y", section_row_span(section)[0]):
+        return x_lo, x_hi, top - reach
     channel = inter_row_edge_clearance() + active_curve_radius()
     if reach + SECTION_HEADER_ROUTE_CLEARANCE > channel:
         return None
-    return x_lo, x_hi, section.bbox_y - active_curve_radius()
+    return x_lo, x_hi, top - active_curve_radius()
 
 
 def section_header_top(graph: MetroGraph, section: Section) -> float:

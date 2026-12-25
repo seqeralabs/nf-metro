@@ -90,7 +90,6 @@ from nf_metro.layout.routing.normalize import (
     _reanchor_concentric_corner_fans,
     _reseat_concentric_flanking,
     _segment_corridor_band,
-    _settle_entry_wrap_leadouts,
     _size_concentric_cohorts,
     _unify_coincident_corner_radii,
     semantic_end_corners,
@@ -1799,18 +1798,15 @@ def _settle_plannable_short_destination_cohorts(
     scaffold: RouteSemanticScaffold,
     *,
     allow_clearance_requirements: bool,
-    granted_clearance_owner_ids: frozenset[str],
 ) -> tuple[
     Mapping[tuple[str, str, str], SettledExitTurn],
     tuple[BoundaryClearanceRequirement, ...],
 ]:
-    """Seat complete short-run cohorts and publish their row demand.
-
-    A route drawn on its corridor record publishes the demand and keeps the
-    record's seat."""
-    from nf_metro.layout.routing.centrelines import drawn_on_record
-
+    """Publish the row demand of complete short-run cohorts too short for
+    their corners, with the exit turns their members draw."""
     settled_turns: dict[tuple[str, str, str], SettledExitTurn] = {}
+    if not allow_clearance_requirements:
+        return MappingProxyType(settled_turns), ()
 
     def settled_turn(
         route: RoutedPath,
@@ -1864,9 +1860,6 @@ def _settle_plannable_short_destination_cohorts(
                 ):
                     replannable_plan_ids.add(str(membership.plan.id))
                     memberships[id(route)] = membership
-        clearance_granted = str(system_id) in granted_clearance_owner_ids
-        if not allow_clearance_requirements and not clearance_granted:
-            continue
         proposals = feasible_same_destination_approach_proposals(
             graph,
             routes,
@@ -1885,43 +1878,22 @@ def _settle_plannable_short_destination_cohorts(
             max(tail.trunk_y, tail.port_y) for tail in bundle.per_line.values()
         )
         shortfall = 2 * ctx.curve_radius - (vertical_hi - vertical_lo)
-        requirement = (
-            _short_destination_clearance_requirement(
-                graph, bundle.port_id, system_id, shortfall
-            )
-            if allow_clearance_requirements and shortfall > COORD_TOLERANCE
-            else None
+        if shortfall <= COORD_TOLERANCE:
+            continue
+        requirement = _short_destination_clearance_requirement(
+            graph, bundle.port_id, system_id, shortfall
         )
-        if requirement is not None:
-            _record_boundary_clearance_requirement(requirements, requirement)
-            for proposal in proposals:
-                route = proposal.route
-                membership = memberships.get(id(route))
-                if membership is None or membership.assignment is None:
-                    continue
-                settled_turns[(route.edge.source, route.edge.target, route.line_id)] = (
-                    settled_turn(route, membership.assignment, route.points)
-                )
+        if requirement is None:
             continue
-        if not clearance_granted or shortfall > COORD_TOLERANCE:
-            continue
-
+        _record_boundary_clearance_requirement(requirements, requirement)
         for proposal in proposals:
             route = proposal.route
             membership = memberships.get(id(route))
-            rank = len(proposal.points) - 3
-            if drawn_on_record(ctx, route_resolved_edge(route)):
+            if membership is None or membership.assignment is None:
                 continue
-            if (
-                membership is not None
-                and membership.assignment is not None
-                and route.points[rank][0] != proposal.points[rank][0]
-            ):
-                settled_turns[(route.edge.source, route.edge.target, route.line_id)] = (
-                    settled_turn(route, membership.assignment, proposal.points)
-                )
-            route.points = list(proposal.points)
-            route.gap_slots = list(proposal.gap_slots)
+            settled_turns[(route.edge.source, route.edge.target, route.line_id)] = (
+                settled_turn(route, membership.assignment, route.points)
+            )
     return MappingProxyType(settled_turns), tuple(
         requirements[key] for key in sorted(requirements)
     )
@@ -1939,7 +1911,6 @@ def build_member_geometry_execution(
     pending_exit_turn_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
     settled_exit_turn_plan_ids: frozenset[ExitTurnPlanId] = frozenset(),
     allow_clearance_requirements: bool = False,
-    granted_clearance_owner_ids: frozenset[str] = frozenset(),
     corridor_cohort_ledger: CorridorCohortLedger | None = None,
     corridor_targets: Sequence[CorridorCohortTarget] = (),
     corridor_scalar_requests: Sequence[CorridorScalarRequest] = (),
@@ -2033,20 +2004,6 @@ def build_member_geometry_execution(
             else member_population
         )
         normalization_population = member_population
-        complete_path_population = [
-            route
-            for route in normalization_population
-            if scaffold.system_for_edge(route_resolved_edge(route))
-            in complete_path_system_ids
-        ]
-        complete_path_route_ids = frozenset(
-            id(route) for route in complete_path_population
-        )
-        _settle_entry_wrap_leadouts(
-            normalization_population,
-            ctx,
-            movable_route_ids=complete_path_route_ids,
-        )
         compiles = corridor_cohort_ledger is not None and allow_clearance_requirements
         context_candidates = (
             _corridor_cohort_context_candidates(
@@ -2077,7 +2034,6 @@ def build_member_geometry_execution(
                 ctx,
                 scaffold,
                 allow_clearance_requirements=allow_clearance_requirements,
-                granted_clearance_owner_ids=granted_clearance_owner_ids,
             )
         )
         if pending_exit_turn_plan_ids:

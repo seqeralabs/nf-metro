@@ -411,7 +411,6 @@ def _route_edges_in_context(  # noqa: C901
         allow_convergence_clearance_requirements=(
             allow_convergence_clearance_requirements
         ),
-        granted_clearance_owner_ids=boundary_clearance_owner_ids,
         prior_plan=reservations,
         coordinate_translations=reservation_translations,
     )
