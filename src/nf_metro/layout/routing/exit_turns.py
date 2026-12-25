@@ -138,6 +138,7 @@ PLANNED_EXIT_FAMILIES = frozenset(
         RouteFamilyId.BOTTOM_EXIT_JUNCTION_VIA_GAP,
         RouteFamilyId.RIGHT_ENTRY_WRAP,
         RouteFamilyId.MERGE_TRUNK,
+        RouteFamilyId.NEAR_VERTICAL_JUNCTION,
         RouteFamilyId.MERGE_TRUNK_AROUND_BELOW,
         RouteFamilyId.RIGHT_ENTRY_PLOUGH_BYPASS,
         RouteFamilyId.SAME_X_VERTICAL_DROP,

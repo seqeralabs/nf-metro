@@ -2154,8 +2154,8 @@ def _cotravelling_run_intervals(
 
     Once a distinct line's run travelling the same way lies closer than one
     pitch, the scalar has to clear every such run along its span by a pitch.
-    A scalar already a pitch clear of each keeps its lane.  Only
-    a scalar whose coordinate is a Y takes part, as only those are separated.
+    A scalar already a pitch clear of each keeps its lane.  Only a scalar whose
+    coordinate is a Y takes part.
     """
     pitch = cotravelling_lane_clearance(
         same_line=False,

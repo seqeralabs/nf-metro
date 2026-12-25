@@ -505,15 +505,6 @@ _STATES_NO_GEOMETRY = CompatibilityFamily(
     "order and no shared axis to plan. It is recorded for attribution and never "
     "escalates a system, so there is nothing to retire."
 )
-_GAP_ALLOCATOR_OWNS_THE_DROP_COLUMN = CompatibilityFamily(
-    "A junction dropping almost straight into a same-column entry does turn, "
-    "and the column it turns onto is a slot in an inter-column gap rather than "
-    "a lane the exit group ladders: the handler places it one radius and one "
-    "step outward, in a gap that legs from other exit groups and other route "
-    "systems also descend, a population a single group cannot see. An exit "
-    "group can state this drop's run, turn and runway but not its column, so "
-    "support is permanent."
-)
 _LANE_ORDER_CROSSES_OUTSIDE_THE_GROUP = CompatibilityFamily(
     "The station-offset allocator seats the exit port's lane order and the "
     "destination's lane order in separate phases, and here the two disagree: a "
@@ -616,10 +607,6 @@ ROUTE_SYSTEM_COMPATIBILITY_REASONS: Mapping[str, Mapping[str, CompatibilityFamil
                 _reasons(
                     _LANE_ORDER_CROSSES_OUTSIDE_THE_GROUP,
                     "lane-transition-order-inversion",
-                ),
-                _reasons(
-                    _GAP_ALLOCATOR_OWNS_THE_DROP_COLUMN,
-                    "unsupported-family:near-vertical-same-col-junction",
                 ),
             ),
             "fan-plan": _registry(
