@@ -50,6 +50,7 @@ from nf_metro.layout.corridor_membership import (
     flat_legs,
     grid_of,
     header_of,
+    invert_legs,
     port_run,
 )
 from nf_metro.layout.geometry import cotravelling_lane_clearance
@@ -2265,12 +2266,13 @@ def gap_need(
             },
         )
 
+    groups = [group for group in seats.groups if group_axis(group) == axis]
+    if not groups:
+        return 0.0
+    args = (seats.pitch, seats.clearance)
+    before, past = side(False, -math.inf), side(True, math.inf)
     need = 0.0
-    for group in seats.groups:
-        if group_axis(group) != axis:
-            continue
-        args = (seats.pitch, seats.clearance)
-        before, past = side(False, -math.inf), side(True, math.inf)
+    for group in groups:
         lower = group_limits(group, before.boxes, before.lanes, *args)
         upper = group_limits(group, past.boxes, past.lanes, *args)
         need = max(need, lower.short(upper))
@@ -2528,6 +2530,13 @@ class _Seating:
             e.edge: fold_jogs(e, runs, inputs.boxes, inputs.coordinates)
             for e, runs in inputs.runs
         }
+        self.stop_lines: dict[tuple[str, str], set[str]] = defaultdict(set)
+        for edge, runs in self.folded.items():
+            if runs[-1].stop:
+                port = inputs.hangs.get(edge[1], edge[1])
+                self.stop_lines[(edge[0], port)].add(edge[2])
+        self._free: dict[LaneRef, Interval] = {}
+        self._interval: dict[LaneRef, Interval] = {}
         self.run_entries: dict[tuple[EdgeKey, int], list[Entry]] = defaultdict(list)
         for e in self.entries:
             self.run_entries[(e.edge, e.run)].append(e)
@@ -2718,8 +2727,12 @@ class _Seating:
 
     def interval(self, e: Entry) -> Interval:
         """Step 1: *e*'s usable stretch at the corridor stage."""
-        at = self.free(e)
-        return at if self.pin(e) is not None else self.port_cut(e, *at)
+        ref = (e.edge, e.leg)
+        if ref not in self._interval:
+            at = self.free(e)
+            pinned = self.pin(e) is not None
+            self._interval[ref] = at if pinned else self.port_cut(e, *at)
+        return self._interval[ref]
 
     def reach(self, e: Entry) -> Interval:
         """*e*'s usable stretch as far as its own connection lets it lie: the
@@ -2743,14 +2756,18 @@ class _Seating:
 
     def free(self, e: Entry) -> Interval:
         """*e*'s usable stretch before its port cuts."""
-        node = self.pin(e)
-        if node is not None:
-            at = pin_at(node, e.line, e.key.axis, self.inputs.lanes)
-            return at, at
-        run = (e.edge, e.run)
-        return _strips_interval(
-            self.run_strips[run], self.inputs.boxes, self.run_bare[run]
-        )
+        ref = (e.edge, e.leg)
+        if ref not in self._free:
+            node = self.pin(e)
+            if node is not None:
+                at = pin_at(node, e.line, e.key.axis, self.inputs.lanes)
+                self._free[ref] = at, at
+            else:
+                run = (e.edge, e.run)
+                self._free[ref] = _strips_interval(
+                    self.run_strips[run], self.inputs.boxes, self.run_bare[run]
+                )
+        return self._free[ref]
 
     def cuts(self, e: Entry) -> tuple[tuple[str, int, float], ...]:
         """The ports *e*'s run's stretch is cut at: the port the run before it
@@ -2817,16 +2834,9 @@ class _Seating:
             return ()
         side = last.run_end.side
         trunk = self.by_ordinal[last.onto[:2]].key
-        hangs = self.inputs.hangs
         source, target, _line = e.edge
-        turning = {
-            other[2]
-            for other, runs in self.folded.items()
-            if other[0] == source
-            and runs[-1].stop
-            and hangs.get(other[1], other[1]) == hangs.get(target, target)
-        }
-        nest = self.pitch * (len(turning) - 1)
+        port = self.inputs.hangs.get(target, target)
+        nest = self.pitch * (len(self.stop_lines.get((source, port), ())) - 1)
         ride = self.radius + max(self.radius, nest)
         return tuple(
             (sid + ("<" if side > 0 else ">"), -side, ride)
@@ -4119,8 +4129,6 @@ def corridor_record(
 ) -> CorridorRecord:
     """The record of the decided *paths*, read once in the corridor stage's
     routing context *ctx*."""
-    from nf_metro.layout.corridor_membership import corridor_membership
-
     inputs = order_inputs(ctx, paths)
     orders = orders_of(inputs)
     seats = corridor_seats(
@@ -4137,7 +4145,7 @@ def corridor_record(
         }
     )
     return CorridorRecord(
-        corridor_membership(ctx, paths),
+        invert_legs({e.edge: flat_legs(runs)[0] for e, runs in inputs.runs}),
         orders.crossings,
         seats,
         folded,
