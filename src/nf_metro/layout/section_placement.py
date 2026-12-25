@@ -327,6 +327,12 @@ def _scoped_cell_packs(
     return packs
 
 
+def _cellmate_gap(section_x_gap: float) -> float:
+    """The gap between two members of one cell: *section_x_gap*, but no less
+    than adjacent columns keep, since the same routes descend in either."""
+    return max(section_x_gap, min_inter_section_gap())
+
+
 def _packed_content_width(members: list[Section], section_x_gap: float) -> float:
     """Total width a packed cell occupies: members' effective widths plus the
     inter-section gaps between them.
@@ -335,10 +341,9 @@ def _packed_content_width(members: list[Section], section_x_gap: float) -> float
     (:func:`_compute_col_widths`) must agree on this, or the pack overruns the
     width its column reserved and the overlap guard fires.
     """
-    return (
-        sum(_effective_section_width(s) for s in members)
-        + (len(members) - 1) * section_x_gap
-    )
+    return sum(_effective_section_width(s) for s in members) + (
+        len(members) - 1
+    ) * _cellmate_gap(section_x_gap)
 
 
 def _pack_cells(
@@ -367,7 +372,7 @@ def _pack_cells(
         for section_id in packed_section_visual_order(scoped, member_ids):
             section = scoped[section_id]
             section.offset_x = x
-            x += _effective_section_width(section) + section_x_gap
+            x += _effective_section_width(section) + _cellmate_gap(section_x_gap)
 
 
 def _compute_col_widths(
