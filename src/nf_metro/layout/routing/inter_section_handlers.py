@@ -519,8 +519,10 @@ class _InterFacts:
     def left_entry_lacks_descent(self) -> bool:
         """Target is a LEFT entry port that one descent between the source and
         the port cannot reach: the port stands behind the source or, for a
-        source leaving rightward on another row, nearer ahead of it than the
-        turn into the descent and the turn out of it take.
+        source leaving rightward on another row of the same column, nearer
+        ahead of it than the turn into the descent and the turn out of it
+        take.  Between two columns the corridor stage widens the gap for the
+        descent; within one there is no gap to widen.
 
         The two turns are opposite-handed, so each lane that descends beside
         this one adds its pitch to one turn or the other
@@ -528,7 +530,12 @@ class _InterFacts:
         """
         if self.left_entry_from_right:
             return True
-        if self.entry_side is not PortSide.LEFT or self.is_left_fed:
+        if (
+            self.entry_side is not PortSide.LEFT
+            or self.is_left_fed
+            or not self.cross_row
+            or not self.same_col
+        ):
             return False
         fan = self.ctx.junction_fan_info.get(
             (self.edge.source, self.edge.target, self.edge.line_id)
@@ -540,7 +547,7 @@ class _InterFacts:
         )
         radius = self.ctx.curve_radius
         room = radius + outer_lane_radius(lanes, radius, self.ctx.offset_step)
-        return self.cross_row and not self.same_x and self.dx < room - COORD_TOLERANCE
+        return not self.same_x and self.dx < room - COORD_TOLERANCE
 
     @property
     def is_perp_exit_farside_entry_wrap(self) -> bool:
