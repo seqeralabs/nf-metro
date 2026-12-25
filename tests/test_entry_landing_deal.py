@@ -14,9 +14,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cohort_shadow_oracle import shadow_failure, shadow_observation
+from cohort_shadow_oracle import shadow_failure
 
-from nf_metro.api import render_string
+from nf_metro.api import prepare_graph, render_string, resolve_theme
 from nf_metro.layout.routing import core, invariants, member_geometry
 from nf_metro.layout.routing import corridor_cohort_integration as cci
 from nf_metro.layout.routing.common import (
@@ -33,6 +33,7 @@ from nf_metro.layout.routing.landing_deal import (
     planned_landing_orders,
 )
 from nf_metro.parser.model import MetroGraph, PortSide
+from nf_metro.render import build_render_plan, svg
 
 FIXTURE = (
     Path(__file__).parent
@@ -82,31 +83,18 @@ def _own_slots(call: _DealCall, port_id: str) -> dict[str, float]:
     }
 
 
-def test_cohort_final_compile_lands_the_bundle_in_exit_order(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Three lines leave ``sec0``'s TOP exit left to right as l0, l1, l2 and
-    turn right into ``sec1``'s LEFT entry, so they land top to bottom in that
-    order; the port's own lane order would put l2 above l1."""
-    plans: list[cci.CorridorCohortPlan] = []
-    compile_plan = member_geometry.compile_corridor_cohort_plan
-
-    def capture(*args: Any, **kwargs: Any) -> cci.CorridorCohortPlan:
-        plan = compile_plan(*args, **kwargs)
-        plans.append(plan)
-        return plan
-
-    # Patched outside the shadow observation so that each patch restores the
-    # function it replaced: inside it, teardown would reinstate the shadow's
-    # publishing compile for every later test in the process.
-    monkeypatch.setattr(member_geometry, "compile_corridor_cohort_plan", capture)
-    with shadow_observation():
-        _render(FIXTURE)
-    final = plans[-1]
+def test_the_bundle_lands_in_exit_order() -> None:
+    """Three lines leave ``sec0``'s TOP exit and turn right into ``sec1``'s
+    LEFT entry, so they land top to bottom in their exit order, l0, l1, l2;
+    the port's own lane order would put l2 above l1."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(FIXTURE.read_text(), source_dir=str(FIXTURE.parent))
+        plan = build_render_plan(graph, resolve_theme(graph))
     landings = {
-        landing.edge_key[2]: landing.coordinate
-        for landing in final.landings
-        if landing.edge_key[1] == FIXTURE_PORT
+        route.line_id: points[-1][1]
+        for route, points in zip(plan.routes, plan.route_polylines, strict=True)
+        if route.edge.target == FIXTURE_PORT
     }
 
     assert sorted(landings, key=landings.__getitem__) == ["l0", "l1", "l2"]
@@ -171,10 +159,6 @@ def test_a_bundle_lands_on_the_side_of_travel_it_leaves_on(
     ) == (expected)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="l2 crosses sec3 to its far-side RIGHT entry; needs loop-round",
-)
 def test_a_multi_source_port_keeps_a_lone_sources_slot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -288,8 +272,10 @@ def test_a_bundle_arriving_against_its_entry_side_draws_as_planned() -> None:
 def _with_source_slots(
     call: _DealCall, port_id: str, interleave: bool
 ) -> tuple[cci.CorridorCohortTarget, ...]:
-    """*port_id*'s targets with its own slots re-assigned so that one source's
-    lines either straddle another source's line or sit side by side."""
+    """*port_id*'s targets, movable, with its own slots re-assigned so that one
+    source's lines either straddle another source's line or sit side by side.
+    A route drawn on its corridor record enters the compile fixed, so the
+    members are made movable for the deal to order them."""
     lines_by_source: dict[str, list[str]] = {}
     for edge in call.ctx.graph.edges_to(port_id):
         lines_by_source.setdefault(edge.source, []).append(edge.line_id)
@@ -300,7 +286,11 @@ def _with_source_slots(
     others = [line for line in sorted(_own_slots(call, port_id)) if line not in order]
     coordinate = dict(zip(order + others, slots, strict=True))
     return tuple(
-        replace(target, endpoint_lane_coordinate=coordinate[target.edge_key[2]])
+        replace(
+            target,
+            endpoint_lane_coordinate=coordinate[target.edge_key[2]],
+            mutable=True,
+        )
         if target.edge_key[1] == port_id
         else target
         for target in call.targets
@@ -313,10 +303,6 @@ def _with_source_slots(
         pytest.param(True, LandingDealRefusal.INTERLEAVED_SOURCES, id="interleaved"),
         pytest.param(False, None, id="contiguous"),
     ],
-)
-@pytest.mark.xfail(
-    strict=True,
-    reason="l2 crosses sec3 to its far-side RIGHT entry; needs loop-round",
 )
 def test_a_port_whose_sources_interleave_is_refused(
     monkeypatch: pytest.MonkeyPatch,
@@ -428,7 +414,7 @@ def published(
             seen.append((graph, plan))
         return planned_landing_orders(graph, plan)
 
-    monkeypatch.setattr(core, "planned_landing_orders", spy)
+    monkeypatch.setattr(svg, "planned_landing_orders", spy)
     _render(FIXTURE)
     graph, plan = seen[-1]
     assert planned_landing_orders(graph, plan)[FIXTURE_PORT] == ("l0", "l1", "l2")
