@@ -2664,13 +2664,13 @@ class _Seating:
         if x.lateral == y.lateral:
             return True
         legs = [self.run_entries.get(run) for run in (a, b)]
-        return all(legs) and _meets(*(self.interval(es[0]) for es in legs if es))
+        return all(legs) and _meets(*(self.reach(es[0]) for es in legs if es))
 
     def split(self, legs: Sequence[Entry]) -> list[list[Entry]]:
         """Step 2: the lanes one line's overlapping *legs* in one key hold
         (:func:`share_lane`), the lane usable nearest the travel-left
         first.  Two legs with a turn between them hold two."""
-        spans = [self.interval(e) for e in legs]
+        spans = [self.reach(e) for e in legs]
         walls = [set(self.folded[e.edge][e.run].walls) for e in legs]
         sets = _UnionFind(len(legs))
         for i, j in combinations(range(len(legs)), 2):
@@ -2714,6 +2714,26 @@ class _Seating:
             boxes = without_headers(strip, self.inputs.boxes, bare)
             lo, hi = _cap((lo, hi), strip_interval(strip, boxes))
         return self.port_cut(e, lo, hi)
+
+    def reach(self, e: Entry) -> Interval:
+        """*e*'s usable stretch as far as its own connection lets it lie: the
+        run between it and the parallel one either side of it travels a
+        stated way, so it stands short of the far end of that one's stretch.
+        Two runs share a track only where these meet; past them one would
+        have to travel back to its own next run."""
+        lo, hi = self.interval(e)
+        runs = self.folded[e.edge]
+        for step in (-1, 1):
+            between, beyond = e.run + step, e.run + 2 * step
+            found = self.run_entries.get((e.edge, beyond))
+            if not 0 <= beyond < len(runs) or not found:
+                continue
+            far = self.interval(found[0])
+            if runs[between].sign * step > 0:
+                hi = min(hi, far[1])
+            else:
+                lo = max(lo, far[0])
+        return lo, hi
 
     def free(self, e: Entry) -> Interval:
         """*e*'s usable stretch before its port cuts."""

@@ -578,6 +578,7 @@
  "tests/fixtures/run_patterns/fork_top_exit_to_left_entry_right_and_left_entry_below_right.mmd": "d3106f279e01040c",
  "tests/fixtures/run_patterns/fork_top_exit_to_left_entry_right_and_right_entry_below_right.mmd": "a625f3bc2ead60cb",
  "tests/fixtures/run_patterns/fork_top_exit_to_right_entries_below_and_level.mmd": "6c8a1f6f099ac185",
+ "tests/fixtures/run_patterns/fork_top_exit_to_right_entries_below_right.mmd": "6c8a1f6f099ac185",
  "tests/fixtures/run_patterns/fork_top_exit_to_right_entry_below_and_left_entry_above_right.mmd": "b74bd873386a6fde",
  "tests/fixtures/run_patterns/fork_top_exit_to_right_entry_below_left_and_right_entry_above_left.mmd": "6c8a1f6f099ac185",
  "tests/fixtures/run_patterns/fork_top_exit_to_top_and_right_entries.mmd": "84c5eff898e6f565",

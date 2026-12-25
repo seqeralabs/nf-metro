@@ -39,8 +39,10 @@ def _seating(folded, spans=None) -> _Seating:
     from *spans*."""
     seating = object.__new__(_Seating)
     seating.folded = folded
-    seating.run_entries = {run: [run] for run in spans or {}}
-    seating.interval = (spans or {}).__getitem__
+    seating.run_entries = {
+        (edge, run): [SimpleNamespace(edge=edge, run=run)] for edge, run in spans or {}
+    }
+    seating.interval = lambda e: (spans or {})[(e.edge, e.run)]
     return seating
 
 
@@ -89,6 +91,17 @@ def test_a_run_on_its_ports_level_is_one_stroke_where_the_stretches_meet(
     only where the pinned level lies in the other's stretch."""
     spans = {("u", 1): (pinned, pinned), ("t", 1): (0, 194)}
     assert _side({"t": APART, "u": SHORT}, ("u", 1), ("t", 3), spans) == side
+
+
+@pytest.mark.parametrize(("next_run", "one"), [((340, 390), False), ((600, 650), True)])
+def test_a_run_shares_a_track_only_short_of_its_own_next_run(next_run, one) -> None:
+    """The two arms' third runs have stretches that meet from 560 on; the
+    first arm travels on from there to its own next run, so it can lie there
+    only where that run lies further on."""
+    t, u = ("s", "t", "l"), ("s", "u", "l")
+    spans = {(t, 2): (146, 900), (t, 4): next_run, (u, 2): (560, 900)}
+    seating = _seating({t: DOWN, u: SHORT}, spans)
+    assert seating.one_stroke((t, 2), (u, 2)) is one
 
 
 @pytest.mark.parametrize("name", FORKS)
