@@ -141,26 +141,13 @@ ROUTABLE_CORPUS = tuple(
     if "nextflow" not in path.parts and "invalid" not in path.parts
 )
 
-# A convergence whose shared-terminal carrier would strand its own exit turn
-# fails closed to the compatibility emitter: no planned geometry draws it
-# correctly, so the retreat is the intended outcome, not a planner gap.
-EXPECTED_CONVERGENCE_DECLINES = frozenset(
-    {
-        (
-            "convergence_shared_terminal_exit_turn.mmd",
-            "convergence landing conflicts with an upstream exit turn",
-        ),
-    }
-)
-
 
 @corpus_check(ROUTABLE_CORPUS)
 def test_every_corpus_convergence_is_planned_not_left_to_compatibility(
     path: Path,
 ) -> None:
     """No map in the corpus reaches emission with a convergence the planner
-    declined, save the fail-closed retreats named in
-    :data:`EXPECTED_CONVERGENCE_DECLINES`.
+    declined.
 
     A ``legacy_reason`` names a decision the planner could not make, which sends
     the whole route system to the compatibility emitter instead of to geometry
@@ -180,10 +167,7 @@ def test_every_corpus_convergence_is_planned_not_left_to_compatibility(
         if item.legacy_reason is not None
         or item.disposition is ConvergenceDisposition.LEGACY
     ]
-    unexpected = [
-        item for item in declined if item not in EXPECTED_CONVERGENCE_DECLINES
-    ]
-    assert unexpected == []
+    assert declined == []
 
 
 @pytest.mark.parametrize(
@@ -777,8 +761,8 @@ def test_perpendicular_entry_convergences_plan_one_trunk_per_crossing_column() -
 def test_a_planned_feeder_leaves_its_fan_on_its_own_line_s_column() -> None:
     """One line leaves one source on one column, plan or no plan.
 
-    ``_divergent_source_groups`` fuses each line's descents at a shared source
-    onto the column its bundled member holds there.  A plan that froze its
+    Every descent of a line out of a shared source stands on the column its
+    bundled member holds there.  A plan that froze its
     feeder's own handler column would stand that descent one lane off its own
     colour: the line drawn twice, and drawn over the neighbouring line whose lane
     it took.
