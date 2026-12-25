@@ -42,7 +42,6 @@ from nf_metro.layout.constants import (
     COORD_TOLERANCE_FINE,
     EDGE_TO_BUNDLE_CLEARANCE,
     FLOW_ALIGNED_PORT_ADVICE,
-    INTER_ROW_EDGE_CLEARANCE,
     OFFSET_STEP,
     SAME_COORD_TOLERANCE,
     SAME_Y_TOLERANCE,
@@ -71,6 +70,7 @@ from nf_metro.layout.pass_metrics import (
     active_curve_radius,
     active_metrics,
     bypass_clearance,
+    inter_row_edge_clearance,
     min_corridor_y_overlap,
 )
 from nf_metro.layout.phase_state import GuardSpec
@@ -8593,7 +8593,7 @@ def check_record_run_clearance(
 
     Measured from the final polylines, the section boxes and the header
     keepouts alone, for every route its corridor record states a turn or more.
-    Each axis-aligned segment keeps ``INTER_ROW_EDGE_CLEARANCE`` off a box it
+    Each axis-aligned segment keeps :func:`inter_row_edge_clearance` off a box it
     runs across (along x) and ``EDGE_TO_BUNDLE_CLEARANCE`` off one it runs
     beside (along y), for every box holding neither end of the route whose
     extent along the segment overlaps it.  A segment standing between two
@@ -8608,6 +8608,7 @@ def check_record_run_clearance(
     if record is None:
         return []
     tol = 0.5
+    row_limit = inter_row_edge_clearance()
     owners = _clearance_node_sections(graph)
     boxes = {
         sid: (s.bbox_x, s.bbox_y, s.bbox_x + s.bbox_w, s.bbox_y + s.bbox_h)
@@ -8644,7 +8645,7 @@ def check_record_run_clearance(
                         found[sid] = (at - n1, -1)
                 return found
 
-            limit = INTER_ROW_EDGE_CLEARANCE if along_x else EDGE_TO_BUNDLE_CLEARANCE
+            limit = row_limit if along_x else EDGE_TO_BUNDLE_CLEARANCE
             near = {
                 sid: gap
                 for sid, gap in gaps(boxes).items()

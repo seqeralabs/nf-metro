@@ -353,6 +353,11 @@ runtime check either:
   router, label placement and the rail guards; empty when rail mode is off.
 - `graph._corridor_plan` - the layout's corridor plan, decided at the corridor
   stage that closes each positioning pass (see "Corridor plan").
+- `graph._lanes_between` - per section, the sections a decided corridor run
+  passes under on its way over it. Cleared with the corridor plan when each
+  positioning pass starts and written when the corridor stage reads its
+  record inputs; section header placement reads it so a header sits beneath
+  those runs' lanes.
 - `graph._rail_lay` - each per-section rail panel's stations, rails, rail
   spans and box size relative to its box, as the rail owner laid them at
   Stage 1.1, joined by its boundary ports at Stage 3.1; cleared when each
