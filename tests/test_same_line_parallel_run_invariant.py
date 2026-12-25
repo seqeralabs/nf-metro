@@ -12,8 +12,9 @@ Covers:
   parallel descent.
 * Targeted: ``variantbenchmarking`` / ``variantbenchmarking_auto`` (the
   reported defect) route their ``test`` and ``truth`` fans as single trunks.
-* Meaningfulness: with the merge passes disabled the checker fires on the
-  reported fixtures, so the invariant genuinely encodes the bug.
+* Meaningfulness: a descent planted one pitch beside its same-line mate
+  fires the checker on the reported fixtures, so the invariant genuinely
+  encodes the bug.
 """
 
 from __future__ import annotations
@@ -22,8 +23,7 @@ from pathlib import Path
 
 import pytest
 
-import nf_metro.layout.routing.core as routing_core
-import nf_metro.layout.routing.member_geometry as member_geometry
+from nf_metro.layout.constants import OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.invariants import (
@@ -73,24 +73,34 @@ def test_variantbenchmarking_fans_are_single_trunks(fixture: str) -> None:
     assert not violations, "\n".join(v.message() for v in violations)
 
 
+def _shift_vertical(route, index: int, dx: float) -> None:
+    """Move *route*'s vertical segment *index* sideways by *dx*."""
+    points = list(route.points)
+    (x0, y0), (x1, y1) = points[index], points[index + 1]
+    assert x0 == x1 and y0 != y1, f"segment {index} is not vertical"
+    points[index] = (x0 + dx, y0)
+    points[index + 1] = (x1 + dx, y1)
+    route.points = points
+
+
 @pytest.mark.parametrize(
     "fixture",
     ["variantbenchmarking.mmd", "variantbenchmarking_auto.mmd"],
 )
-def test_checker_fires_without_coincidence_pass(
-    fixture: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Disabling same-line track coincidence reproduces the doubled descents the
-    invariant is meant to catch, proving the check is not vacuous."""
-    for module in (routing_core, member_geometry):
-        monkeypatch.setattr(
-            module, "_coincide_same_line_tracks", lambda routes, ctx: None
-        )
-        monkeypatch.setattr(
-            module,
-            "_coincide_fanout_opening_descents",
-            lambda routes, ctx, **_kwargs: None,
-        )
+def test_checker_fires_on_a_planted_parallel_descent(fixture: str) -> None:
+    """``test`` fans out of the filtering junction down one descent to
+    Benchmarking and the truth set; moving the truth-set branch one bundle
+    pitch aside draws the doubled track the invariant exists to catch, proving
+    the check is not vacuous."""
     graph, routes, offsets = _route(EXAMPLES / fixture)
+    assert not check_no_same_line_parallel_descents(graph, routes, offsets)
+    (feed,) = [
+        route
+        for route in routes
+        if route.edge.source == "__junction_filtering__exit_right"
+        and route.edge.target.startswith("ensembl_truth__")
+        and route.line_id == "test"
+    ]
+    _shift_vertical(feed, 1, -OFFSET_STEP)
     violations = check_no_same_line_parallel_descents(graph, routes, offsets)
-    assert violations, "expected doubled same-line descents with merge passes off"
+    assert [violation.line_id for violation in violations] == ["test"]

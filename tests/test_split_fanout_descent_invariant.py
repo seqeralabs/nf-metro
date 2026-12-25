@@ -11,18 +11,15 @@ Covers:
 
 * Corpus: ``test_strict_render_gate.py`` holds every shipped map to this
   check on the drawn routes.
-* Meaningfulness: with the fan-out fuse pass disabled the checker fires on the
-  reported fixture, so the invariant genuinely encodes the bug.
+* Meaningfulness: a branch planted one pitch off its fused descent fires the
+  checker on the reported fixture, so the invariant genuinely encodes the bug.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
-import nf_metro.layout.routing.core as routing_core
-import nf_metro.layout.routing.member_geometry as member_geometry
+from nf_metro.layout.constants import OFFSET_STEP
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import compute_station_offsets, route_edges
 from nf_metro.layout.routing.invariants import (
@@ -44,18 +41,31 @@ def _route(path: Path):
     return graph, routes, offsets
 
 
-def test_checker_fires_without_fuse_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Disabling the fan-out fuse pass reproduces the split descents the
-    invariant is meant to catch, proving the check is not vacuous."""
+def _shift_vertical(route, index: int, dx: float) -> None:
+    """Move *route*'s vertical segment *index* sideways by *dx*."""
+    points = list(route.points)
+    (x0, y0), (x1, y1) = points[index], points[index + 1]
+    assert x0 == x1 and y0 != y1, f"segment {index} is not vertical"
+    points[index] = (x0 + dx, y0)
+    points[index + 1] = (x1 + dx, y1)
+    route.points = points
 
-    def no_fuse(routes, ctx, *, settle_frozen_arcs: bool = False) -> None:
-        return None
 
-    monkeypatch.setattr(routing_core, "_coincide_fanout_opening_descents", no_fuse)
-    monkeypatch.setattr(member_geometry, "_coincide_fanout_opening_descents", no_fuse)
+def test_checker_fires_on_a_planted_split_descent() -> None:
+    """``main`` fans out from one junction to two rows down one fused descent;
+    opening the far branch one pitch aside draws the split the invariant exists
+    to catch (issue #702), proving the check is not vacuous."""
     graph, routes, offsets = _route(EXAMPLE_TOPOLOGIES / "divergent_fanout_split.mmd")
+    assert not check_no_split_same_line_fanout_descents(graph, routes, offsets)
+    (far,) = [
+        route
+        for route in routes
+        if (route.edge.source, route.edge.target, route.line_id)
+        == ("__junction_src__exit_right", "farrow__entry_left", "main")
+    ]
+    _shift_vertical(far, 1, OFFSET_STEP)
     violations = check_no_split_same_line_fanout_descents(graph, routes, offsets)
-    assert violations, "expected a split fan-out descent with the fuse pass off"
+    assert violations, "a planted split fan-out descent went unreported"
 
 
 def _opening_descents(routes) -> list[tuple[str, str, float]]:
