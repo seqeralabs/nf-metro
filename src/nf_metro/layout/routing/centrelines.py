@@ -19,6 +19,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 from nf_metro.layout.constants import COORD_TOLERANCE, COORD_TOLERANCE_FINE
+from nf_metro.layout.corridor_plan import corridor_record_of
 from nf_metro.layout.fan_geometry import symmetric_lane_offsets
 from nf_metro.layout.geometry import (
     axis_point,
@@ -260,8 +261,7 @@ class SeamError(RuntimeError):
 
 def record_runs(ctx: _RoutingCtx, key: _EdgeKey) -> tuple[RunLegs, ...]:
     """The runs the corridor record states for connection *key*."""
-    plan = ctx.graph._corridor_plan
-    record = plan.record if plan is not None else None
+    record = corridor_record_of(ctx.graph)
     if record is None or ctx.seats is None or key not in record.runs:
         raise SeamError(f"{key} has no record runs to seat")
     return record.runs[key]
@@ -270,9 +270,8 @@ def record_runs(ctx: _RoutingCtx, key: _EdgeKey) -> tuple[RunLegs, ...]:
 def run_seats(ctx: _RoutingCtx, key: _EdgeKey) -> list[float | None]:
     """Each of *key*'s record runs' seat, ``None`` for a run that passes no
     corridor leg and so holds the lateral its emitter states."""
-    plan = ctx.graph._corridor_plan
-    assert plan is not None and plan.record is not None and ctx.seats is not None
-    record = plan.record
+    record = corridor_record_of(ctx.graph)
+    assert record is not None and ctx.seats is not None
     out: list[float | None] = []
     for i, _run in enumerate(record.runs[key]):
         seated = _corridor_legs(ctx, key, i)
@@ -290,10 +289,10 @@ def _corridor_legs(ctx: _RoutingCtx, key: _EdgeKey, i: int) -> list[int]:
     """The indices of the corridor legs of *key*'s record run *i*."""
     from nf_metro.layout.corridor_membership import flat_legs
 
-    plan = ctx.graph._corridor_plan
-    assert plan is not None and plan.record is not None
-    legs = flat_legs(plan.record.runs[key])[0]
-    return [n for n in plan.record.run_legs(key, i) if legs[n].key is not None]
+    record = corridor_record_of(ctx.graph)
+    assert record is not None
+    legs = flat_legs(record.runs[key])[0]
+    return [n for n in record.run_legs(key, i) if legs[n].key is not None]
 
 
 _SINGLE_RUN_BUILDER_FAMILIES = frozenset(
@@ -377,13 +376,13 @@ def trunk_ride(ctx: _RoutingCtx, key: _EdgeKey) -> float:
     """How far *key*'s line rides the trunk it stops on: two corner radii, or
     where the lines that leave its source to stop short of its port nest in
     the turn, the length of their outermost arc."""
-    plan = ctx.graph._corridor_plan
-    if plan is None or plan.record is None or ctx.seats is None:
+    record = corridor_record_of(ctx.graph)
+    if record is None or ctx.seats is None:
         return 2 * ctx.curve_radius
     ports = ctx.merge.entry_port_for
     seats = [
         seat
-        for other, runs in plan.record.runs.items()
+        for other, runs in record.runs.items()
         if other[0] == key[0]
         and runs[-1].stop
         and ports.get(other[1], other[1]) == ports.get(key[1], key[1])
@@ -516,11 +515,11 @@ def _joins_straight(ctx: _RoutingCtx, key: _EdgeKey, last: RunLegs) -> bool:
     the trunk's next run, which holds its lane."""
     from nf_metro.layout.corridor_order import straight_join
 
-    plan = ctx.graph._corridor_plan
-    assert plan is not None and plan.record is not None
+    record = corridor_record_of(ctx.graph)
+    assert record is not None
     siblings = [
         runs
-        for other, runs in plan.record.runs.items()
+        for other, runs in record.runs.items()
         if other != key and other[1:] == key[1:]
     ]
     return straight_join(last, siblings) is not None
@@ -543,9 +542,9 @@ def _trunk_run(ctx: _RoutingCtx, key: _EdgeKey, last: RunLegs) -> tuple[_EdgeKey
     stopping run *last* joins: the seated run of another connection of its
     line into its merge junction lying across *last* in the strip it stops
     at."""
-    plan = ctx.graph._corridor_plan
-    assert plan is not None and plan.record is not None
-    for other, runs in plan.record.runs.items():
+    record = corridor_record_of(ctx.graph)
+    assert record is not None
+    for other, runs in record.runs.items():
         if other == key or other[1:] != key[1:]:
             continue
         for i, run in enumerate(runs):
@@ -563,9 +562,9 @@ def _run_pinned(ctx: _RoutingCtx, key: _EdgeKey, i: int) -> bool:
         return _run_pinned(ctx, *_trunk_run(ctx, key, runs[-1]))
     if run_seats(ctx, key)[i] is None:
         return True
-    plan = ctx.graph._corridor_plan
-    assert plan is not None and plan.record is not None
-    pinned = plan.record.seats.pinned_legs()
+    record = corridor_record_of(ctx.graph)
+    assert record is not None
+    pinned = record.seats.pinned_legs()
     return all((key, n) in pinned for n in _corridor_legs(ctx, key, i))
 
 

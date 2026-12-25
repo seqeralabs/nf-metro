@@ -2005,14 +2005,27 @@ def lane_interval(
     if lane.pin is not None:
         at = pin_at(lane.pin, lane.line, axis, lanes)
         return at, at
-    lo, hi = -math.inf, math.inf
-    for strip in lane.strips:
-        lo, hi = _cap(
-            (lo, hi), strip_interval(strip, without_headers(strip, boxes, lane.bare))
-        )
     return cut_interval(
-        (lo, hi), lane.cuts if cut else (), lane.line, axis, boxes, lanes
+        _strips_interval(lane.strips, boxes, lane.bare),
+        lane.cuts if cut else (),
+        lane.line,
+        axis,
+        boxes,
+        lanes,
     )
+
+
+def _strips_interval(
+    strips: Iterable[Strip], boxes: Mapping[str, Box], bare: AbstractSet[str]
+) -> Interval:
+    """What every one of *strips* leaves free, each reading *boxes* as
+    :func:`without_headers` gives them."""
+    lo, hi = -math.inf, math.inf
+    for strip in strips:
+        lo, hi = _cap(
+            (lo, hi), strip_interval(strip, without_headers(strip, boxes, bare))
+        )
+    return lo, hi
 
 
 def cut_interval(
@@ -2705,16 +2718,8 @@ class _Seating:
 
     def interval(self, e: Entry) -> Interval:
         """Step 1: *e*'s usable stretch at the corridor stage."""
-        node = self.pin(e)
-        if node is not None:
-            at = pin_at(node, e.line, e.key.axis, self.inputs.lanes)
-            return at, at
-        lo, hi = -math.inf, math.inf
-        bare = self.run_bare[(e.edge, e.run)]
-        for strip in self.run_strips[(e.edge, e.run)]:
-            boxes = without_headers(strip, self.inputs.boxes, bare)
-            lo, hi = _cap((lo, hi), strip_interval(strip, boxes))
-        return self.port_cut(e, lo, hi)
+        at = self.free(e)
+        return at if self.pin(e) is not None else self.port_cut(e, *at)
 
     def reach(self, e: Entry) -> Interval:
         """*e*'s usable stretch as far as its own connection lets it lie: the
@@ -2742,12 +2747,10 @@ class _Seating:
         if node is not None:
             at = pin_at(node, e.line, e.key.axis, self.inputs.lanes)
             return at, at
-        lo, hi = -math.inf, math.inf
-        bare = self.run_bare[(e.edge, e.run)]
-        for strip in self.run_strips[(e.edge, e.run)]:
-            boxes = without_headers(strip, self.inputs.boxes, bare)
-            lo, hi = _cap((lo, hi), strip_interval(strip, boxes))
-        return lo, hi
+        run = (e.edge, e.run)
+        return _strips_interval(
+            self.run_strips[run], self.inputs.boxes, self.run_bare[run]
+        )
 
     def cuts(self, e: Entry) -> tuple[tuple[str, int, float], ...]:
         """The ports *e*'s run's stretch is cut at: the port the run before it
@@ -2952,7 +2955,7 @@ class _Seating:
                 chan_sets.union(r, key_root[e.key])
         for r in members_of:
             channels[chan_sets.find(r)].add(r)
-        blocks: list[tuple[CorridorKey, SeatBlock, list[Interval]]] = []
+        blocks: list[tuple[CorridorKey, SeatBlock, Interval]] = []
         for channel in channels.values():
             ordered = self.channel_order(
                 sorted(channel), key_lanes, index, root, members_of
@@ -3013,7 +3016,7 @@ class _Seating:
 
     def channel_blocks(
         self, ordered: list[int], members_of: Mapping[int, list[Entry]]
-    ) -> Iterator[tuple[CorridorKey, SeatBlock, list[Interval]]]:
+    ) -> Iterator[tuple[CorridorKey, SeatBlock, Interval]]:
         """Steps 4 and 5: the channel's blocks, each lane at its index.
 
         Two lanes may lie in one block (:meth:`belong`) by a statement about
@@ -3035,20 +3038,11 @@ class _Seating:
             return min((self.declared[e.edge], e.leg) for e in members_of[r])
 
         def kept(r: int) -> Interval:
-            """Lane *r*'s usable stretch less what its rides take."""
-            lead = members_of[r][0]
-            return cut_interval(
-                spans[r],
-                {c for e in members_of[r] for c in self.rides(e)},
-                lead.line,
-                lead.key.axis,
-                self.inputs.boxes,
-                self.inputs.lanes,
-            )
+            return self.ride_cut(members_of[r], spans[r])
 
-        def laid(held: list[int]) -> tuple[Interval, Interval, list[int]] | None:
-            """The stretch, the seat and the lane indices of *held* as one
-            block, ``None`` where it is not one."""
+        def laid(held: list[int]) -> tuple[Interval, list[int]] | None:
+            """The stretch and the lane indices of *held* as one block,
+            ``None`` where it is not one."""
             first = members_of[held[0]][0]
             step = self.pitch * travel_right(first.key)
             idx: list[int] = []
@@ -3076,7 +3070,7 @@ class _Seating:
                 )
             ):
                 return None
-            return running, seat, idx
+            return running, idx
 
         def parted(held: list[int], stretch: Interval) -> bool:
             """Whether *held*, a block on *stretch*, would break the channel's
@@ -3119,14 +3113,14 @@ class _Seating:
             if found is not None and not parted(joined, found[0]):
                 for r in joined:
                     block_of[r] = joined
-        open_blocks: list[tuple[Interval, list[int], Interval, list[int]]] = []
+        open_blocks: list[tuple[Interval, list[int], list[int]]] = []
         for r in ordered:
             held = block_of[r]
             if held[0] == r:
                 found = laid(held)
                 assert found is not None
-                open_blocks.append((found[0], held, found[1], found[2]))
-        for running, held, _seat, idx in open_blocks:
+                open_blocks.append((found[0], held, found[1]))
+        for running, held, idx in open_blocks:
             first = members_of[held[0]][0]
             loops = {
                 _is_loop(e) or self.rests((e,)) for r in held for e in members_of[r]
@@ -3165,7 +3159,7 @@ class _Seating:
             block = SeatBlock(lanes, travel_right(first.key), hug)
             self.block_members[id(block)] = [e for r in held for e in members_of[r]]
             self.block_place[id(block)] = ordered.index(held[0])
-            yield first.key, block, [running]
+            yield first.key, block, running
 
     def belong(
         self,
@@ -3193,17 +3187,7 @@ class _Seating:
         runs = [{(e.edge[0], e.edge[1], e.run) for e in lane} for lane in (a, b)]
         beside = self.share_stretch(a, b, True)
         step = self.pitch * travel_right(a[0].key) if beside else 0.0
-        kept = [
-            cut_interval(
-                span,
-                {c for e in lane for c in self.rides(e)},
-                lane[0].line,
-                lane[0].key.axis,
-                self.inputs.boxes,
-                self.inputs.lanes,
-            )
-            for lane, span in ((a, span_a), (b, span_b))
-        ]
+        kept = [self.ride_cut(a, span_a), self.ride_cut(b, span_b)]
         if not (
             _meets(span_a, span_b)
             and _meets(kept[0], (kept[1][0] - step, kept[1][1] - step))
@@ -3225,6 +3209,17 @@ class _Seating:
         return _holds_anchor(
             both, span_a, clearance, -right, self.rests(a)
         ) and _holds_anchor(both, span_b, clearance, right, self.rests(b))
+
+    def ride_cut(self, lane: Sequence[Entry], span: Interval) -> Interval:
+        """*lane*'s usable stretch *span* less what its rides take."""
+        return cut_interval(
+            span,
+            {c for e in lane for c in self.rides(e)},
+            lane[0].line,
+            lane[0].key.axis,
+            self.inputs.boxes,
+            self.inputs.lanes,
+        )
 
     def led_out(self, a: Sequence[Entry], b: Sequence[Entry]) -> bool:
         """Whether lane *a* would go out of its way to lie beside lane *b*: a
@@ -3368,13 +3363,13 @@ class _Seating:
         )
 
     def groups(
-        self, blocks: list[tuple[CorridorKey, SeatBlock, list[Interval]]]
+        self, blocks: list[tuple[CorridorKey, SeatBlock, Interval]]
     ) -> Iterator[SeatGroup]:
         """Step 6: blocks sharing a stretch of a strip, ordered across it,
         with the spacing each pair of neighbours needs."""
         n = len(blocks)
         members = [self.block_members[id(b)] for _k, b, _s in blocks]
-        spans = [s[0] for _k, _b, s in blocks]
+        spans = [s for _k, _b, s in blocks]
         pinned = [any(lane.pin is not None for lane in b.lanes) for _k, b, _s in blocks]
         sets = _UnionFind(n)
         before: dict[int, set[int]] = {i: set() for i in range(n)}
@@ -3548,7 +3543,7 @@ class _Seating:
 
     def outside_pins(
         self,
-        blocks: Sequence[tuple[CorridorKey, SeatBlock, list[Interval]]],
+        blocks: Sequence[tuple[CorridorKey, SeatBlock, Interval]],
         members: Sequence[Sequence[Entry]],
         spans: Sequence[Interval],
         pinned: Sequence[bool],

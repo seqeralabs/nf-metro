@@ -91,6 +91,7 @@ from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
     SETTLEMENT_QUANTUM,
 )
+from nf_metro.layout.corridor_plan import corridor_record_of
 from nf_metro.layout.geometry import (
     measured_distance,
     section_bbox_span,
@@ -464,8 +465,7 @@ def widen_gaps_for_seats(graph: MetroGraph) -> None:
     from nf_metro.layout.corridor_order import gap_need
     from nf_metro.layout.phases.junctions import junction_carrier, reanchor_junctions
 
-    plan = graph._corridor_plan
-    record = plan.record if plan is not None else None
+    record = corridor_record_of(graph)
     if record is None:
         return
     boxes, lanes = dict(record.stage.boxes), dict(record.stage.lanes)

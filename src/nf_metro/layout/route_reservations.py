@@ -18,6 +18,7 @@ from nf_metro.layout.constants import (
     SAME_COORD_TOLERANCE,
     SECTION_HEADER_ROUTE_CLEARANCE,
 )
+from nf_metro.layout.corridor_plan import corridor_record_of
 from nf_metro.layout.geometry import (
     cotravelling_lane_clearance,
     grid_spans_overlap,
@@ -1519,8 +1520,7 @@ def _record_regions(
     strip of the run has boxes on one side only, the gaps beside them, with
     the grid columns (rows) the run's strips pass.  The record bounds that
     claim where it lies in the one gap they share (:func:`_record_band`)."""
-    plan = graph._corridor_plan
-    record = plan.record if plan is not None else None
+    record = corridor_record_of(graph)
     key = (route.edge.source, route.edge.target, route.line_id)
     if record is None or len(record.runs.get(key, ())) < 2:
         return {}, {}, {}
@@ -1627,11 +1627,11 @@ def _record_lanes(
     from nf_metro.layout.corridor_membership import boxes_of
     from nf_metro.layout.corridor_order import hug_clearance
 
-    plan = graph._corridor_plan
+    record = corridor_record_of(graph)
     refs = set(legs)
-    if plan is None or plan.record is None or not refs:
+    if record is None or not refs:
         return []
-    seats = plan.record.seats
+    seats = record.seats
     boxes = boxes_of(graph)
     out = []
     for _block, lane in seats.lanes():

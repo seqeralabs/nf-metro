@@ -50,6 +50,7 @@ from nf_metro.layout.constants import (
     Y_SPACING,
     graph_offset_step,
 )
+from nf_metro.layout.corridor_plan import corridor_record_of
 from nf_metro.layout.geometry import (
     Axis,
     AxisFrame,
@@ -8326,8 +8327,7 @@ def check_record_run_clearance(
     ``SECTION_HEADER_ROUTE_CLEARANCE`` off.  A segment through a box or a
     header is a crossing, which other checks own.
     """
-    plan = graph._corridor_plan
-    record = plan.record if plan is not None else None
+    record = corridor_record_of(graph)
     if record is None:
         return []
     tol = SAME_COORD_TOLERANCE
@@ -8489,8 +8489,7 @@ def check_record_corner_concentricity(
     """
     from nf_metro.layout.routing.corners import curve_tangents, resolve_curve_radii
 
-    plan = graph._corridor_plan
-    record = plan.record if plan is not None else None
+    record = corridor_record_of(graph)
     if record is None:
         return []
     tol = SAME_COORD_TOLERANCE

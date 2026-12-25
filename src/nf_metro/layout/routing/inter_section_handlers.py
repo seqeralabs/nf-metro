@@ -736,15 +736,8 @@ def _route_straight_connector(f: _InterFacts) -> RoutedPath | None:
     )
 
 
-def _route_merge_trunk_feeder(f: _InterFacts) -> RoutedPath | None:
-    """Dispatch wrapper: the trunk feeder's full bypass to the entry port."""
-    if drawn_on_record(f.ctx, (f.edge.source, f.edge.target, f.edge.line_id)):
-        return _route_on_record(f.edge, f.src, f.tgt, f.ctx)
-    return _drawn_on_record_only(f)
-
-
-def _route_merge_branch_feeder(f: _InterFacts) -> RoutedPath | None:
-    """Dispatch wrapper: a non-trunk feeder's descent onto the trunk channel."""
+def _route_merge_feeder(f: _InterFacts) -> RoutedPath | None:
+    """A merge feeder, drawn on its corridor record."""
     if drawn_on_record(f.ctx, (f.edge.source, f.edge.target, f.edge.line_id)):
         return _route_on_record(f.edge, f.src, f.tgt, f.ctx)
     return _drawn_on_record_only(f)

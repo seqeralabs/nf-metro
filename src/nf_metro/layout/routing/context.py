@@ -16,6 +16,7 @@ from nf_metro.layout.constants import (
     SAME_Y_TOLERANCE,
     graph_offset_step,
 )
+from nf_metro.layout.corridor_plan import corridor_record_of
 from nf_metro.layout.fan_ordering import fanout_divergence_peel_order
 from nf_metro.layout.geometry import (
     AxisFrame,
@@ -585,10 +586,9 @@ def assert_seats_hold(
         short_runs,
     )
 
-    plan = graph._corridor_plan
-    if plan is None or plan.record is None:
+    record = corridor_record_of(graph)
+    if record is None:
         return
-    record = plan.record
     ctx = build_active_routing_context(graph, station_offsets)
     inputs = seat_inputs(ctx, {node for node, _, _ in record.stage.lanes})
     faults = seat_faults(record.seats, inputs.boxes, inputs.lanes)
@@ -626,9 +626,8 @@ def _builder_seat_faults(
 ) -> list[str]:
     """A fault for each seated leg of builder-drawn connection *key* whose
     run's lateral *points* hold on no stretch at the leg's seat."""
-    plan = ctx.graph._corridor_plan
-    assert plan is not None and plan.record is not None and ctx.seats is not None
-    record = plan.record
+    record = corridor_record_of(ctx.graph)
+    assert record is not None and ctx.seats is not None
     found: list[str] = []
     for i, run in enumerate(record.runs[key]):
         laterals = [
@@ -654,10 +653,9 @@ def _placed_seats(ctx: _RoutingCtx) -> Mapping[tuple[_EdgeKey, int], float] | No
     corridor stage decides one."""
     from nf_metro.layout.corridor_order import seat_inputs
 
-    plan = ctx.graph._corridor_plan
-    if plan is None or plan.record is None:
+    record = corridor_record_of(ctx.graph)
+    if record is None:
         return None
-    record = plan.record
     inputs = seat_inputs(ctx, {node for node, _, _ in record.stage.lanes})
     return record.place(inputs)
 

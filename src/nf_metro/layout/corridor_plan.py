@@ -139,6 +139,13 @@ def start_corridor_plan(graph: MetroGraph) -> None:
     graph._lanes_between = {}
 
 
+def corridor_record_of(graph: MetroGraph) -> CorridorRecord | None:
+    """*graph*'s corridor record, ``None`` where its corridor stage has
+    stated none."""
+    plan = graph._corridor_plan
+    return plan.record if plan is not None else None
+
+
 def corridor_path(graph: MetroGraph, edge: Edge) -> CorridorPath:
     """*edge*'s decided path; reading it before the decision raises
     :class:`CorridorPlanNotDecided`."""

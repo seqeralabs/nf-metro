@@ -232,11 +232,11 @@ def _trunk_route(
 ) -> RoutedPath:
     from nf_metro.layout.routing.inter_section_handlers import (
         _build_inter_facts,
-        _route_merge_trunk_feeder,
+        _route_merge_feeder,
     )
 
     src, tgt = ctx.graph.edge_endpoints(edge)
-    route = _route_merge_trunk_feeder(_build_inter_facts(edge, src, tgt, ctx))
+    route = _route_merge_feeder(_build_inter_facts(edge, src, tgt, ctx))
     if route is None:
         raise UnsupportedConvergenceError("primary trunk template declined its member")
     _consume_exit_turn(route, ctx)
@@ -926,13 +926,11 @@ def _build_planned_convergence(
             ):
                 from nf_metro.layout.routing.inter_section_handlers import (
                     _build_inter_facts,
-                    _route_merge_branch_feeder,
+                    _route_merge_feeder,
                 )
 
                 src, tgt = graph.edge_endpoints(edge)
-                route = _route_merge_branch_feeder(
-                    _build_inter_facts(edge, src, tgt, ctx)
-                )
+                route = _route_merge_feeder(_build_inter_facts(edge, src, tgt, ctx))
                 if route is not None:
                     _consume_exit_turn(route, ctx)
             else:
