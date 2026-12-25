@@ -263,16 +263,34 @@ def junction_carrier(graph: MetroGraph, jid: str, axis: str) -> str | None:
             return None
         return graph.stations[divergence.exit_port_id].section_id
     entry = graph.stations[port.id]
-    if axis == "x" and port.side not in (PortSide.TOP, PortSide.BOTTOM):
+    if axis == "x":
         last = max(
             (graph.station_for_edge_source(edge) for edge in graph.edges_to(jid)),
             key=lambda station: station.x,
         )
-        if not entry.x < last.x - JUNCTION_MARGIN:
+        if _merges_past_predecessors(entry.x, port.side, last.x):
             if last.id in graph.junctions:
                 return junction_carrier(graph, last.id, axis)
             return last.section_id
     return entry.section_id
+
+
+def _merges_past_predecessors(
+    entry_x: float, entry_side: PortSide | None, max_pred_x: float
+) -> bool:
+    """Whether a merge junction stands a margin past its right-most
+    predecessor at *max_pred_x*, rather than a margin back from its entry port
+    at *entry_x*.
+
+    A TOP/BOTTOM port is approached down its own column, so its merge stands
+    off the port.  A LEFT/RIGHT port merges past the predecessors on the way
+    into a target to their right; a target well to their LEFT (a collector fed
+    from across the map) merges local to the target, so only the feeders make
+    the long approach and the merged bundle does not backtrack the full width.
+    """
+    if entry_side in (PortSide.TOP, PortSide.BOTTOM):
+        return False
+    return not entry_x < max_pred_x - JUNCTION_MARGIN
 
 
 def _merge_junction_position(
@@ -296,15 +314,9 @@ def _merge_junction_position(
     if entry_side in (PortSide.TOP, PortSide.BOTTOM):
         return entry_x, entry_y + (-margin if entry_side is PortSide.TOP else margin)
     max_pred_x = max(predecessor_xs)
-    # Normal forward fan-in: merge just past the right-most predecessor on its
-    # way into a target to the right.  But when the target sits well to the LEFT
-    # of the predecessors (a collector like MultiQC fed from across the map),
-    # merging at max_pred_x forces the whole merged bundle to backtrack the full
-    # width into the entry.  Merge local to the target instead, so only the
-    # individual feeders make the long approach and the merge->entry hop is short.
-    if entry_x < max_pred_x - margin:
-        return entry_x - margin, entry_y
-    return max_pred_x + margin, entry_y
+    if _merges_past_predecessors(entry_x, entry_side, max_pred_x):
+        return max_pred_x + margin, entry_y
+    return entry_x - margin, entry_y
 
 
 def _resolve_source_section_id(
