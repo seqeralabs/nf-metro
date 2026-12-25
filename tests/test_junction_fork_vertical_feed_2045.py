@@ -350,16 +350,6 @@ def test_no_sole_diversion_when_the_gap_is_shared(text: str) -> None:
     assert not _stack_diversions(graph)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "#2135 step S4: with a sibling leaving the column the fork has no sole "
-        "diverting branch, so the branch bound past X runs straight through "
-        "it, and the sibling's gap traverse turns at the multi-row midpoint, "
-        "inside X"
-    ),
-)
 def test_sibling_leaving_the_column_clears_the_stack() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

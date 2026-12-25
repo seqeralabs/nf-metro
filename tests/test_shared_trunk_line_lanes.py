@@ -32,19 +32,7 @@ sec1's own lanes alone would order the trunk's second member."""
 SHARED_TRUNKS = (
     pytest.param(*F8400369, 0, id="f8400369-gap0"),
     pytest.param(*ONE_PARTING, 0, id="one_parting-gap0"),
-    pytest.param(
-        *F8400369,
-        1,
-        id="f8400369-gap1",
-        marks=pytest.mark.xfail(
-            strict=True,
-            reason=(
-                "l1's feed from sec2's top exit to sec4 descends through sec3 "
-                "after its trunk is laid, which stretches that trunk over sec3's "
-                "own l1 trunk to sec5 on another lane"
-            ),
-        ),
-    ),
+    pytest.param(*F8400369, 1, id="f8400369-gap1"),
 )
 
 COUNTER_RUNNERS = (pytest.param(*F8400369, id="f8400369"),)

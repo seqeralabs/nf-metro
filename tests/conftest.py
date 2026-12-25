@@ -187,26 +187,12 @@ PROBE_LAYOUT_ABORTS = _probe_layout_aborts()
 
 def _variant_probe_aborts() -> dict[tuple[str, str], tuple[type[BaseException], str]]:
     from nf_metro.layout.fan_plans import FanRouteInvariantError
-    from nf_metro.layout.routing.convergences import ConvergenceInvariantError
     from nf_metro.layout.routing.exit_turns import ExitTurnInvariantError
 
     fan = (FanRouteInvariantError, "planned fan fan-plan|")
     exit_turn = (ExitTurnInvariantError, "exit-turn plan exit-turn-plan|")
     topologies = "examples/topologies"
-    multiline = f"{topologies}/bottom_exit_stacked_right_entry_multiline_branch.mmd"
     return {
-        (f"{topologies}/bottom_entry_fan_side_targets.mmd", "leaf:ingest"): fan,
-        (multiline, "leaf:source"): fan,
-        (f"{topologies}/merge_bottom_row_bypass.mmd", "leaf:src_fanA"): (
-            ConvergenceInvariantError,
-            "convergence system route-system|",
-        ),
-        (f"{topologies}/multi_frame_exit_lane_settlement.mmd", "leaf:vertical_up"): (
-            fan
-        ),
-        (f"{topologies}/stacked_multiline_left_exit_drop.mmd", "leaf:source"): fan,
-        (f"{topologies}/stacked_split_left_entry_drop.mmd", "leaf:source"): fan,
-        (f"{topologies}/tb_bottom_exit_bundle_jog.mmd", "leaf:up"): fan,
         (f"{topologies}/tb_right_entry_stack.mmd", "leaf:upper"): fan,
         (f"{topologies}/bt_perp_left_entry_right_exit.mmd", "r180"): fan,
         (f"{topologies}/samerow_bypass_joins_flat_bundle_rl.mmd", "r90"): exit_turn,
