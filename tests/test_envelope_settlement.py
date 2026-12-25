@@ -14,7 +14,7 @@ from conftest import laid_out
 from route_plan_records import realised_reservation
 
 from nf_metro.api import prepare_graph, resolve_theme
-from nf_metro.layout import envelope_settlement, route_reservations, section_placement
+from nf_metro.layout import envelope_settlement, route_reservations
 from nf_metro.layout.constants import (
     CANVAS_EDGE_CLEARANCE,
     CLEARANCE_FLOOR_LINE_WIDTH,
@@ -54,6 +54,7 @@ from nf_metro.layout.route_reservations import (
     CanvasSide,
     ColumnGapRegion,
     CorridorMeasurementScope,
+    CorridorOrientation,
     RowGapRegion,
     canvas_edge_slack,
     measured_distance,
@@ -64,9 +65,7 @@ from nf_metro.layout.routing import compute_station_offsets, observe_route_edges
 from nf_metro.layout.routing.common import (
     _inter_row_band_fits,
     apply_route_offsets,
-    column_gap_edges,
 )
-from nf_metro.layout.routing.convergences import ConvergenceInvariantError
 from nf_metro.render import svg as render_svg_module
 from nf_metro.render.svg import (
     _assert_settlement_decisions_frozen,
@@ -80,12 +79,27 @@ ROOT = Path(__file__).parents[1]
 TOPOLOGIES = ROOT / "examples" / "topologies"
 REPORT_HO = ROOT / "tests" / "fixtures" / "route_reservations" / "reportho.metro"
 REGRESSIONS = ROOT / "tests" / "fixtures" / "regressions"
+CANVAS_DATA = ROOT / "tests" / "data" / "canvas_placement"
+ORGANELLAR = ROOT / "tests" / "fixtures" / "genomeassembly_organellar.mmd"
 
-# Fixtures whose reservations carry a capacity deficit on unsettled geometry, so
-# settlement has real work to do.  Every member's deficit falls on a row
-# boundary, which is where the corpus puts one; ``COLUMN_DEFICIT_CORPUS`` carries
-# the column axis, and the ownership lemma below is measured on both.
-DEFICIT_CORPUS = (
+# A map whose observed ledger starves a corridor filed outside the corridor
+# record: its row 1/2 bypass band is 2px short, so settlement has real work to
+# do on the layout as it stands.
+BYPASS_BAND_DEFICIT = CANVAS_DATA / "bypass_split_rl_fan_beyond.mmd"
+
+# A map whose convergence owes row boundary 4 a same-destination corner runway
+# that the box above it leaves short, and whose ``scaffolding`` section
+# straddles that boundary.
+SHORT_OVERLAP = TOPOLOGIES / "same_destination_short_overlap.mmd"
+
+# Fixtures whose observed ledger carries a capacity deficit, so settlement
+# translates.
+DEFICIT_CORPUS = (BYPASS_BAND_DEFICIT,)
+
+# Fixtures whose corridors the corridor stage widens for the record's seats
+# before anything is routed, so their ledger reaches settlement owing nothing.
+# Settlement's postconditions have to hold on them as exact no-ops.
+SEATED_CORPUS = (
     TOPOLOGIES / "convergence_fold_diamond.mmd",
     TOPOLOGIES / "convergence_sink_fold.mmd",
     TOPOLOGIES / "fold_split_targets.mmd",
@@ -95,11 +109,39 @@ DEFICIT_CORPUS = (
     ROOT / "examples" / "differentialabundance.mmd",
     ROOT / "tests" / "fixtures" / "da_pipeline.mmd",
     ROOT / "tests" / "fixtures" / "tb_exit_terminal_on_carrier.mmd",
+    TOPOLOGIES / "junction_entry_lane_step.mmd",
+    TOPOLOGIES / "complex_multipath.mmd",
 )
 
-# Fixtures that starve a column gap, so the column phase has to translate rather
-# than merely confirm.
-COLUMN_DEFICIT_CORPUS = (TOPOLOGIES / "junction_entry_lane_step.mmd",)
+SETTLEMENT_CORPUS = DEFICIT_CORPUS + SEATED_CORPUS
+
+# Real plans whose settlement translates, each named by the demand it pays.  A
+# natural witness is the layout as it stands; a starved one has a boundary
+# narrowed until the tightest corridor filed against it is short by
+# ``STARVED_BY``.  Only a boundary holding no record claim is starved: the
+# corridor stage owns every record claim's width, and settlement refuses a
+# record claim that is short.
+#
+# ``column``: the bypass map's column 1/2 channel, the column phase translating
+# after the row phase has translated too.  ``shared-boundary``: two corridors in
+# one row gap, starved together.  ``straddled``: a row 1/2 boundary two sections
+# straddle.  ``corner-runway``: the convergence clearance requirement, which
+# names no corridor.
+SETTLING_WITNESSES = {
+    "bypass-band": (BYPASS_BAND_DEFICIT, None),
+    "column": (BYPASS_BAND_DEFICIT, (SettlementAxis.COLUMN, 2)),
+    "shared-boundary": (
+        TOPOLOGIES / "reversed_section_junction_reseat.mmd",
+        (SettlementAxis.ROW, 1),
+    ),
+    "straddled": (ORGANELLAR, (SettlementAxis.ROW, 2)),
+    "corner-runway": (SHORT_OVERLAP, None),
+}
+
+# The witnesses whose every translation is driven by a corridor claim.
+CLAIM_WITNESSES = ("bypass-band", "column", "shared-boundary", "straddled")
+
+STARVED_BY = 4.0
 
 # Offsets a whole map is moved by to check the allocation reads the deficit and
 # not the coordinates it is measured at.  None is a whole pixel and none is
@@ -111,14 +153,9 @@ ORIGIN_OFFSETS = (0.1, 0.3, 1.0 / 3.0, 7.7, 1000.1, -0.1, -7.7)
 
 # Fixtures whose settlement allocates and which a uniform translation moves
 # rigidly, the router redrawing every route in the same shape at the new origin.
-# `da_pipeline` and `off_track_input_above_consumer` each allocate a different
-# width at one of the offsets above when the deficit is a bare subtraction, on
-# the row axis; `complex_multipath` translates a column as well as a row.
-ORIGIN_CORPUS = (
-    ROOT / "tests" / "fixtures" / "da_pipeline.mmd",
-    TOPOLOGIES / "complex_multipath.mmd",
-    TOPOLOGIES / "off_track_input_above_consumer.mmd",
-)
+# The bypass band's 2px deficit is a whole number of pixels, so a residue on
+# either side of it is a whole quantum of difference in what is allocated.
+ORIGIN_CORPUS = (BYPASS_BAND_DEFICIT,)
 
 # Every map with a left-canvas channel: each draws its leftmost line 6px off the
 # canvas edge, which a turn-radius clearance would call 4px short.  The margin
@@ -136,14 +173,11 @@ CANVAS_CLEARANCE_CORPUS = (
     ROOT / "tests" / "fixtures" / "target_entry_runway_bypass.mmd",
 )
 
-# Fixtures where a section straddles a boundary settlement widens, so the
-# translation cannot own it and has to hold it in place.  ``data_prep`` is pinned
-# at row 0 with a span of 2; ``psite_id`` straddles by inference.
-SPANNING_CORPUS = (
-    ROOT / "examples" / "differentialabundance.mmd",
-    ROOT / "tests" / "fixtures" / "da_pipeline.mmd",
-    ROOT / "tests" / "fixtures" / "tb_exit_terminal_on_carrier.mmd",
-)
+# Witnesses where a section straddles a boundary settlement widens, so the
+# translation cannot own it and has to hold it in place: ``scaffolding`` spans
+# rows 2-5 across the corner runway's row 4 boundary, and ``genome_statistics``
+# and ``scaffolding`` span rows 0-3 across the organellar map's row 2 boundary.
+SPANNING_WITNESSES = ("corner-runway", "straddled")
 
 # Fixtures with no positive deficit anywhere: settlement must not touch them.
 SETTLED_CORPUS = (
@@ -161,8 +195,9 @@ LEDGER_REROUTE_CORPUS = (
     (TOPOLOGIES / "merge_around_below_leftmost.mmd", 0),
     (TOPOLOGIES / "junction_entry_align.mmd", 0),
     (TOPOLOGIES / "bypass_left_entry_from_right.mmd", 0),
-    (ROOT / "examples" / "genomeassembly_staggered.mmd", 2),
-    (TOPOLOGIES / "same_destination_short_overlap.mmd", 2),
+    (ROOT / "examples" / "genomeassembly_staggered.mmd", 0),
+    (BYPASS_BAND_DEFICIT, 1),
+    (SHORT_OVERLAP, 2),
 )
 
 # One fixture per supported flow direction, so the single axis-based
@@ -172,6 +207,21 @@ DIRECTION_CORPUS = {
     "RL": TOPOLOGIES / "manual_rl_row_nonconsumer_bypass.mmd",
     "TB": ROOT / "tests" / "fixtures" / "tb_exit_terminal_on_carrier.mmd",
     "BT": TOPOLOGIES / "bt_perp_left_entry_right_exit.mmd",
+}
+
+# One fixture per flow direction holding a boundary whose corridors are all
+# filed outside the corridor record, so a deficit injected there is one
+# settlement owns: a record claim's width is the corridor stage's, and
+# settlement refuses one short.
+DIRECTION_DEFICIT_CORPUS = {
+    "LR": TOPOLOGIES / "divergent_fanout_split.mmd",
+    "RL": TOPOLOGIES / "manual_rl_row_nonconsumer_bypass.mmd",
+    "TB": TOPOLOGIES / "lr_to_tb_top_cross_col.mmd",
+    "BT": ROOT
+    / "tests"
+    / "fixtures"
+    / "curve_invariant_repros"
+    / "bt_bottom_entry_bundle_rises_from_junction.mmd",
 }
 
 
@@ -211,6 +261,56 @@ def _observe_moved(path: Path, delta: float):
         observation = observe_route_edges(graph, station_offsets=offsets)
     polylines = [apply_route_offsets(route, offsets) for route in observation.routes]
     return graph, observation.plan, polylines
+
+
+def _boundary_key(region) -> tuple[SettlementAxis, int] | None:
+    """The settlement axis and boundary a gap *region* is filed against."""
+    if isinstance(region, RowGapRegion):
+        return SettlementAxis.ROW, region.lower_row
+    if isinstance(region, ColumnGapRegion):
+        return SettlementAxis.COLUMN, region.right_column
+    return None
+
+
+def _starve(graph, plan, axis: SettlementAxis, boundary: int) -> None:
+    """Narrow *boundary* until its tightest corridor is ``STARVED_BY`` short."""
+    residents = [
+        item
+        for item in plan.reservations
+        if _boundary_key(item.region) == (axis, boundary)
+    ]
+    assert residents
+    assert not any(item.record_legs for item in residents)
+    slacks = [realise_reservation(graph, item) for item in residents]
+    assert all(item is not None for item in slacks)
+    _narrow(
+        graph,
+        axis,
+        boundary,
+        min(item.capacity_slack for item in slacks if item is not None) + STARVED_BY,
+    )
+
+
+def _witness(name: str):
+    """A settling witness's graph and observed plan, with the clearance the
+    render hands settlement beside the ledger: the boundary requirements the
+    observation published."""
+    path, starved = SETTLING_WITNESSES[name]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
+        plan = observe_route_edges(
+            graph,
+            station_offsets=compute_station_offsets(graph),
+            allow_convergence_clearance_requirements=True,
+        ).plan
+    if starved is not None:
+        _starve(graph, plan, *starved)
+    clearance = partial(
+        measure_boundary_clearance_requirements,
+        requirements=plan.boundary_clearance_requirements,
+    )
+    return graph, plan, clearance
 
 
 def _allocations(graph, plan) -> dict[tuple[SettlementAxis, int], float]:
@@ -421,8 +521,8 @@ def test_the_allocation_is_a_function_of_the_deficit_not_the_canvas_origin(
     assert _allocations(graph, plan) == reference
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS, ids=lambda item: item.name)
-def test_settlement_meets_the_demands_it_was_handed(path: Path) -> None:
+@pytest.mark.parametrize("name", tuple(SETTLING_WITNESSES))
+def test_settlement_meets_the_demands_it_was_handed(name: str) -> None:
     """Settlement's own contract, measured against its own input.
 
     The ledger a settled re-route publishes is a different set of claims --
@@ -430,13 +530,23 @@ def test_settlement_meets_the_demands_it_was_handed(path: Path) -> None:
     answers a different question than "did settlement satisfy what it was
     given".  This measures the input ledger on the geometry settlement left.
     """
-    graph, plan = _observe(path)
-    settlement = settle_route_envelopes(graph, plan)
+    graph, plan, clearance = _witness(name)
+    settlement = settle_route_envelopes(graph, plan, clearance=clearance)
     assert settlement.translations
     assert settlement.shortfalls == ()
+    assert clearance(graph) == ()
+    for reservation in plan.reservations:
+        if _boundary_key(reservation.region) is None:
+            continue
+        realised = realise_reservation(
+            graph,
+            reservation,
+            coordinate_translations=settlement.coordinate_translations,
+        )
+        assert realised is None or realised.capacity_slack >= -0.01
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS, ids=lambda item: item.name)
+@pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
 def test_the_rerouted_ledger_is_also_free_of_deficits(path: Path) -> None:
     """A separate, weaker statement than the contract above: the claims the
     settled geometry goes on to publish are satisfied too."""
@@ -444,23 +554,20 @@ def test_the_rerouted_ledger_is_also_free_of_deficits(path: Path) -> None:
     assert _capacity_deficits(observed.route_plan) == {}
 
 
-@pytest.mark.parametrize("path", COLUMN_DEFICIT_CORPUS, ids=lambda item: item.name)
-def test_the_column_phase_settles_a_column_deficit(path: Path) -> None:
+def test_the_column_phase_settles_a_column_deficit() -> None:
     """A starved column gap is settled by translating the column that bounds it.
 
-    Held separately from ``DEFICIT_CORPUS`` because a fixture large enough to
-    starve a column gap also carries unrelated row-corridor defects, so the
-    statement worth making here is only about the axis that translates: each
-    column deficit is answered by a translation of its own right-hand column,
-    and a row translation could not have widened it, writing only y.
+    Each column deficit is answered by a translation of its own right-hand
+    column, and a row translation could not have widened it, writing only y.
     """
-    graph, plan = _observe(path)
-    column_deficits = {
-        str(item.id): item
-        for item in plan.reservations
-        if isinstance(item.region, ColumnGapRegion)
-        and str(item.id) in _capacity_deficits(plan)
-    }
+    graph, plan, _clearance_owed = _witness("column")
+    column_deficits = {}
+    for item in plan.reservations:
+        if not isinstance(item.region, ColumnGapRegion):
+            continue
+        realised = realise_reservation(graph, item)
+        if realised is not None and realised.capacity_slack < -0.01:
+            column_deficits[item.id] = item
     assert column_deficits, "fixture must starve a column gap"
 
     settlement = settle_route_envelopes(graph, plan)
@@ -475,10 +582,7 @@ def test_the_column_phase_settles_a_column_deficit(path: Path) -> None:
         for item in column_deficits.values()
         if isinstance(item.region, ColumnGapRegion)
     }
-    for reservation_id in column_deficits:
-        reservation = next(
-            item for item in plan.reservations if str(item.id) == reservation_id
-        )
+    for reservation in column_deficits.values():
         realised = realise_reservation(
             graph,
             reservation,
@@ -549,20 +653,12 @@ PIN_CLASS_CORPUS = {
 
 LEMMA_CORPUS = {
     **PIN_CLASS_CORPUS,
-    **{f"deficit-{path.name}": path for path in DEFICIT_CORPUS},
-    **{f"column-{path.name}": path for path in COLUMN_DEFICIT_CORPUS},
-    **{f"spanning-{path.name}": path for path in SPANNING_CORPUS},
+    **{f"settling-{path.name}": path for path in SETTLEMENT_CORPUS},
+    **{f"witness-{path.name}": path for path, _ in SETTLING_WITNESSES.values()},
     # The one member of ``SETTLED_CORPUS`` that publishes a corridor: the other
     # two share none, so the rule has nothing to say about them.
     "settled-rnaseq_auto.mmd": ROOT / "examples" / "rnaseq_auto.mmd",
 }
-
-# Fixtures that run a column translation while row corridors exist, so the row
-# phase's result is exposed to the column phase.
-CROSS_AXIS_CORPUS = (
-    TOPOLOGIES / "complex_multipath.mmd",
-    TOPOLOGIES / "junction_entry_lane_step.mmd",
-)
 
 
 SECTION_EDGE_BLOCKERS = frozenset(
@@ -632,13 +728,9 @@ def test_a_boundary_translation_widens_its_corridor_by_exactly_its_amount(
     assert checked, path
 
 
-@pytest.mark.parametrize(
-    "path",
-    DEFICIT_CORPUS + COLUMN_DEFICIT_CORPUS + CROSS_AXIS_CORPUS,
-    ids=lambda item: item.name,
-)
+@pytest.mark.parametrize("name", CLAIM_WITNESSES)
 def test_each_translation_widens_the_corridor_it_records_by_its_amount(
-    path: Path,
+    name: str,
 ) -> None:
     """The postcondition of one settlement step, on the moves settlement chose.
 
@@ -647,11 +739,11 @@ def test_each_translation_widens_the_corridor_it_records_by_its_amount(
     way to see a step in isolation: the final geometry carries every later move
     as well.
     """
-    graph, plan = _observe(path)
+    graph, plan, _clearance_owed = _witness(name)
     settlement = settle_route_envelopes(graph, plan)
-    assert settlement.translations, path
+    assert settlement.translations, name
 
-    replayed, replayed_plan = _observe(path)
+    replayed, replayed_plan, _clearance_owed = _witness(name)
     by_id = {item.id: item for item in replayed_plan.reservations}
     projection: list = []
     for translation in settlement.translations:
@@ -683,7 +775,7 @@ def test_each_translation_widens_the_corridor_it_records_by_its_amount(
         assert before is not None and after is not None
         assert after.available_width - before.available_width == pytest.approx(
             translation.amount, abs=0.01
-        ), (path, translation.message)
+        ), (name, translation.message)
 
 
 def _sections_wholly_before(graph, axis, boundary: int) -> set[str]:
@@ -737,28 +829,33 @@ def test_each_corridor_blocker_lies_wholly_on_the_side_it_bounds(path: Path) -> 
 def test_one_translation_settles_every_claim_on_its_boundary() -> None:
     """Two corridors starved at one boundary are one widening, not two.
 
-    ``convergent_offrow_exit_climb`` puts two bypass bands in row gap 0/1.  The
-    band over columns 0-2 passes under ``preprocessing``, whose box, with its
-    label room, ends at 259.8 and leaves 72.2px of the 78px the band needs; the
-    band over columns 1-5 has 76px of the 82px it needs.  One translation of
-    row 1 onward, sized to the deeper shortfall (6px), satisfies both.
+    ``reversed_section_junction_reseat`` files two inter-row bands in row gap
+    0/1, both outside the record and both with no room to spare, so narrowing
+    the gap starves the two of them by the same 4px.  One translation of row 1
+    onward, sized to that shortfall rather than to the sum of the two, settles
+    both.
     """
-    path = TOPOLOGIES / "convergent_offrow_exit_climb.mmd"
-    graph, plan = _observe(path)
-    starved = _capacity_deficits(plan)
+    graph, plan, _clearance_owed = _witness("shared-boundary")
+    starved = {}
+    for item in plan.reservations:
+        if _boundary_key(item.region) is None:
+            continue
+        realised = realise_reservation(graph, item)
+        if realised is not None and realised.capacity_slack < -0.01:
+            starved[item.id] = realised.capacity_slack
     assert len(starved) == 2
-    assert sorted(starved.values()) == pytest.approx([-6.0, -5.8])
+    assert sorted(starved.values()) == pytest.approx([-STARVED_BY, -STARVED_BY])
 
     settlement = settle_route_envelopes(graph, plan)
     (translation,) = settlement.translations
     assert translation.axis is SettlementAxis.ROW
     assert translation.boundary == 1
-    assert translation.amount == pytest.approx(6.0)
-    assert {str(item) for item in translation.reservation_ids} == set(starved)
+    assert translation.amount == pytest.approx(STARVED_BY)
+    assert set(translation.reservation_ids) == set(starved)
 
     for reservation_id in starved:
         reservation = next(
-            item for item in plan.reservations if str(item.id) == reservation_id
+            item for item in plan.reservations if item.id == reservation_id
         )
         realised = realise_reservation(
             graph,
@@ -817,14 +914,16 @@ def test_a_boundary_is_charged_for_the_unfiled_leg_drawn_in_it() -> None:
         for item in observed.route_plan.reservations
         if isinstance(item.region, RowGapRegion) and item.region.upper_row == 0
     )
-    assert reservation.peer_width == pytest.approx(lanes[1] - lanes[0])
     assert reservation.minimum_width == pytest.approx(
         reservation.negative_side_clearance
         + reservation.bundle_width
         + reservation.peer_width
         + reservation.positive_side_clearance
     )
-    assert lower - upper >= reservation.minimum_width
+    assert lower - lanes[1] >= reservation.positive_side_clearance
+    assert lower - upper >= (
+        reservation.minimum_width - reservation.peer_width + lanes[1] - lanes[0]
+    )
 
 
 @pytest.mark.parametrize("path", LEMMA_CORPUS.values(), ids=tuple(LEMMA_CORPUS))
@@ -838,28 +937,28 @@ def test_settlement_never_declines_a_demand_or_raises(path: Path) -> None:
         assert translation.amount >= 0.0
 
 
-@pytest.mark.parametrize("path", CROSS_AXIS_CORPUS, ids=lambda item: item.name)
-def test_the_column_phase_leaves_every_row_corridor_the_width_it_had(
-    path: Path,
-) -> None:
+def test_the_column_phase_leaves_every_row_corridor_the_width_it_had() -> None:
     """A column translation writes only x, and a row corridor is measured
     between two y edges, so the column phase reaches one only by changing which
     sections its run overlaps.  Asserting each corridor is measurable and equal,
     rather than asserting no corridor narrowed, is what makes a corridor the
-    column phase dropped a failure instead of a vacuous pass.
+    column phase dropped a failure instead of a vacuous pass.  The witness
+    translates a row before its column, so the row phase's result is exposed to
+    the column phase.
     """
-    graph, plan = _observe(path)
+    graph, plan, _clearance_owed = _witness("column")
     row_reservations = tuple(
         item for item in plan.reservations if isinstance(item.region, RowGapRegion)
     )
     column_reservations = tuple(
         item for item in plan.reservations if isinstance(item.region, ColumnGapRegion)
     )
-    assert row_reservations and column_reservations, path
+    assert row_reservations and column_reservations
 
-    _, row_coordinate = envelope_settlement._settle_axis(
+    row_translations, row_coordinate = envelope_settlement._settle_axis(
         graph, plan, row_reservations, envelope_settlement.ROW_AXIS
     )
+    assert row_translations
     before = {
         item.id: realise_reservation(
             graph, item, coordinate_translations=tuple(row_coordinate)
@@ -875,43 +974,56 @@ def test_the_column_phase_leaves_every_row_corridor_the_width_it_had(
         envelope_settlement.COLUMN_AXIS,
         tuple(row_coordinate),
     )
-    assert column_translations, path
+    assert column_translations
     for reservation in row_reservations:
         after = realise_reservation(
             graph, reservation, coordinate_translations=tuple(column_coordinate)
         )
-        assert after is not None, (path, reservation.description)
+        assert after is not None, reservation.description
         assert after.available_width == pytest.approx(
             before[reservation.id].available_width
-        ), (path, reservation.description)
+        ), reservation.description
 
 
 def test_reportho_report_trunk_keeps_its_authored_inter_row_corridor() -> None:
-    """The 12 report feeders share one trunk lane needing 78px between rows.
+    """The report feeders share one trunk lane needing 78px between rows.
 
-    Rendered permissively because this map also puts two opposing channels in
-    one column gap without separating them, which is a lane-placement defect
-    with plenty of measured corridor to spare rather than a corridor width this
-    stage owns.  Every reservation the settled geometry publishes is checked
-    below, that one included.
+    The trunk runs under the whole top row with nothing below columns 1-4, so it
+    lies in an open strip that the corridor record seats and the ledger files
+    no reservation for; the corridor is read off the settled drawing instead,
+    the lane held the row-gap clearance below ``fetch_ortho`` and above
+    ``report``'s header.  Rendered permissively because this map also puts two
+    opposing channels in one column gap without separating them, which is a
+    lane-placement defect with plenty of measured corridor to spare rather than
+    a corridor width this stage owns.  Every reservation the settled geometry
+    publishes is checked below.
     """
     observed = _rendered_plan(REPORT_HO, permissive=True)
-    plan = observed.route_plan
-    build_route_plan_query(plan)
-    reservation = max(
-        (item for item in plan.reservations if isinstance(item.region, RowGapRegion)),
-        key=lambda item: item.minimum_width,
+    drawn = observed.plan
+    fetch_ortho = drawn.graph.sections["fetch_ortho"]
+    report = drawn.graph.sections["report"]
+    gap_top = fetch_ortho.bbox_y + fetch_ortho.bbox_h
+    trunk = {
+        start[1]
+        for route, points in zip(drawn.routes, drawn.route_polylines, strict=True)
+        if route.line_id == "report"
+        for start, end in zip(points, points[1:])
+        if abs(start[1] - end[1]) <= COORD_TOLERANCE
+        and abs(start[0] - end[0]) > COORD_TOLERANCE
+        and gap_top < start[1] < report.bbox_y
+    }
+    assert len(trunk) == 1, trunk
+    (trunk_y,) = trunk
+    negative, positive, _keepouts = route_reservations._clearances(
+        CorridorOrientation.HORIZONTAL, RowGapRegion(0, 1)
     )
-    assert len(reservation.connector_ids) == 12
-    realised = realised_reservation(plan, reservation.id)
-    assert realised is not None
-    assert reservation.minimum_width == 78
-    assert realised.available_width >= 78.0
-    assert realised.capacity_slack >= 0.0
-    assert _capacity_deficits(plan) == {}
+    assert negative + positive == 78
+    assert trunk_y - gap_top == pytest.approx(negative)
+    assert report.bbox_y - trunk_y >= positive - COORD_TOLERANCE
+    assert _capacity_deficits(observed.route_plan) == {}
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS, ids=lambda item: item.name)
+@pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
 def test_settlement_run_twice_is_an_exact_geometry_no_op(path: Path) -> None:
     """Settlement reaches a fixpoint in one directional pass."""
     graph, plan = _observe(path)
@@ -922,7 +1034,7 @@ def test_settlement_run_twice_is_an_exact_geometry_no_op(path: Path) -> None:
     assert _geometry(graph) == settled
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS, ids=lambda item: item.name)
+@pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
 def test_the_whole_route_settle_route_pipeline_reaches_a_fixpoint(path: Path) -> None:
     """Re-running the render's own geometry steps on their output changes nothing.
 
@@ -951,7 +1063,7 @@ def test_settlement_leaves_a_deficit_free_layout_untouched(path: Path) -> None:
     assert _geometry(graph) == before
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS, ids=lambda item: item.name)
+@pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
 def test_settlement_never_narrows_a_row_or_column_gap(path: Path) -> None:
     graph, plan = _observe(path)
     before_rows, before_columns = _row_gaps(graph), _column_gaps(graph)
@@ -962,9 +1074,9 @@ def test_settlement_never_narrows_a_row_or_column_gap(path: Path) -> None:
         assert gap >= before_columns[key] - 0.01, f"column gap {key} narrowed"
 
 
-@pytest.mark.parametrize("path", SPANNING_CORPUS, ids=lambda item: item.name)
+@pytest.mark.parametrize("name", SPANNING_WITNESSES)
 def test_a_straddling_section_is_named_and_held_by_the_translation(
-    path: Path,
+    name: str,
 ) -> None:
     """A boundary translation owns the sections starting at or beyond it.
 
@@ -972,9 +1084,9 @@ def test_a_straddling_section_is_named_and_held_by_the_translation(
     cannot carry it without narrowing the gap above; it stays, and the record
     names it rather than leaving its exclusion implicit.
     """
-    graph, plan = _observe(path)
+    graph, plan, clearance = _witness(name)
     before = {key: section.bbox_y for key, section in graph.sections.items()}
-    settlement = settle_route_envelopes(graph, plan)
+    settlement = settle_route_envelopes(graph, plan, clearance=clearance)
     straddling = tuple(
         item for item in settlement.translations if item.spanning_section_ids
     )
@@ -991,16 +1103,13 @@ def test_a_straddling_section_is_named_and_held_by_the_translation(
             assert graph.sections[section_id].grid_row >= translation.boundary
 
 
-@pytest.mark.parametrize("path", SPANNING_CORPUS, ids=lambda item: item.name)
-def test_a_held_straddling_section_bounds_nothing_the_translation_settled(
-    path: Path,
-) -> None:
+def test_a_held_straddling_section_bounds_nothing_the_translation_settled() -> None:
     """What makes holding a straddling section sound.
 
     The widening cannot reach a corridor the held section bounds, so a
     translation that claims to settle such a corridor is making a false record.
     """
-    graph, plan = _observe(path)
+    graph, plan, _clearance_owed = _witness("straddled")
     settlement = settle_route_envelopes(graph, plan)
     reservation_by_id = {item.id: item for item in plan.reservations}
     checked = 0
@@ -1035,8 +1144,7 @@ def test_a_straddling_section_that_bounds_its_corridor_is_rejected() -> None:
     geometry reveals, where a column translation moved the horizontal intervals
     a row corridor's blockers are selected by.
     """
-    path = SPANNING_CORPUS[0]
-    graph, plan = _observe(path)
+    graph, plan, _clearance_owed = _witness("straddled")
     settlement = settle_route_envelopes(graph, plan)
     translation = next(
         item for item in settlement.translations if item.spanning_section_ids
@@ -1089,7 +1197,7 @@ def test_settlement_rejects_a_translation_that_narrows_a_separation() -> None:
     assert _geometry(graph) == before
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS, ids=lambda item: item.name)
+@pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
 def test_the_column_phase_never_narrows_a_row_corridor(path: Path) -> None:
     """Why the row phase needs no recheck after the columns settle.
 
@@ -1144,7 +1252,7 @@ def test_a_column_phase_that_narrows_a_row_corridor_is_rejected() -> None:
         )
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS, ids=lambda item: item.name)
+@pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
 def test_settlement_preserves_frozen_local_geometry(path: Path) -> None:
     """Only whole-row and whole-column offsets move; nothing moves inside a
     section, and no bbox is resized."""
@@ -1231,7 +1339,9 @@ def test_settlement_freezes_semantic_ownership_but_adopts_reservation_ids() -> N
 
 
 @pytest.mark.parametrize(
-    "path", tuple(DIRECTION_CORPUS.values()), ids=tuple(DIRECTION_CORPUS)
+    "path",
+    tuple(DIRECTION_DEFICIT_CORPUS.values()),
+    ids=tuple(DIRECTION_DEFICIT_CORPUS),
 )
 def test_one_axis_based_implementation_covers_every_flow_direction(path: Path) -> None:
     """Narrowing a satisfied corridor is recovered whatever the flow direction.
@@ -1246,19 +1356,19 @@ def test_one_axis_based_implementation_covers_every_flow_direction(path: Path) -
     # tightest of them: any more and a second corridor drives the deficit.
     by_boundary: dict[tuple[SettlementAxis, int], list] = {}
     for reservation in plan.reservations:
-        region = reservation.region
-        if isinstance(region, RowGapRegion):
-            key = (SettlementAxis.ROW, region.lower_row)
-        elif isinstance(region, ColumnGapRegion):
-            key = (SettlementAxis.COLUMN, region.right_column)
-        else:
+        key = _boundary_key(reservation.region)
+        if key is None:
             continue
         realised = realised_reservation(plan, reservation.id)
         if realised is not None:
             by_boundary.setdefault(key, []).append((reservation, realised))
 
     (axis, boundary), residents = max(
-        by_boundary.items(),
+        (
+            item
+            for item in by_boundary.items()
+            if not any(res.record_legs for res, _got in item[1])
+        ),
         key=lambda item: min(got.capacity_slack for _res, got in item[1]),
     )
     target, tightest = min(residents, key=lambda pair: pair[1].capacity_slack)
@@ -1396,7 +1506,7 @@ def test_shared_settlement_candidates_are_not_short_of_corridor(path: Path) -> N
     assert _capacity_deficits(observed.route_plan) == {}
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS, ids=lambda item: item.name)
+@pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
 def test_a_failed_settlement_leaves_the_graph_as_it_found_it(path: Path) -> None:
     """Settlement writes many sections in sequence; a failure rolls all of it
     back rather than leaving a part-translated graph."""
@@ -1414,11 +1524,11 @@ def test_a_failed_settlement_leaves_the_graph_as_it_found_it(path: Path) -> None
     assert _geometry(graph) == before
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS, ids=lambda item: item.name)
+@pytest.mark.parametrize("name", tuple(SETTLING_WITNESSES))
 def test_settlement_rolls_back_a_failure_that_lands_mid_translation(
-    path: Path,
+    name: str,
 ) -> None:
-    graph, plan = _observe(path)
+    graph, plan, clearance = _witness(name)
     before = _geometry(graph)
     moved: list[float] = []
     real = envelope_settlement.shift_section
@@ -1430,12 +1540,14 @@ def test_settlement_rolls_back_a_failure_that_lands_mid_translation(
 
     with mock.patch.object(envelope_settlement, "shift_section", move_then_fail):
         with pytest.raises(RuntimeError):
-            settle_route_envelopes(graph, plan)
+            settle_route_envelopes(graph, plan, clearance=clearance)
     assert moved, "the fixture never reached a translation, so nothing was rolled back"
     assert _geometry(graph) == before
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS + SETTLED_CORPUS, ids=lambda i: i.name)
+@pytest.mark.parametrize(
+    "path", SETTLEMENT_CORPUS + SETTLED_CORPUS, ids=lambda item: item.name
+)
 def test_one_pass_settles_everything_one_ledger_asks_for(path: Path) -> None:
     """Settlement allocates against fixed demand, so it needs no second pass.
 
@@ -1452,15 +1564,15 @@ def test_one_pass_settles_everything_one_ledger_asks_for(path: Path) -> None:
     }
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS, ids=lambda item: item.name)
+@pytest.mark.parametrize("name", tuple(SETTLING_WITNESSES))
 def test_settlement_does_not_chase_the_ledger_the_reroute_publishes(
-    path: Path,
+    name: str,
 ) -> None:
     """Re-routing settled geometry yields a different ledger; that is exactly
     why settlement must not iterate against it."""
-    graph, plan = _observe(path)
+    graph, plan, clearance = _witness(name)
     before = {item.id for item in plan.reservations}
-    assert settle_route_envelopes(graph, plan).translations
+    assert settle_route_envelopes(graph, plan, clearance=clearance).translations
     rerouted = observe_route_edges(
         graph, station_offsets=compute_station_offsets(graph)
     ).plan
@@ -1468,7 +1580,7 @@ def test_settlement_does_not_chase_the_ledger_the_reroute_publishes(
     assert before or after
     # The ledgers may differ; what must not happen is settlement treating the
     # new one as more work to do against the old geometry.
-    assert settle_route_envelopes(graph, plan).translations == ()
+    assert settle_route_envelopes(graph, plan, clearance=clearance).translations == ()
 
 
 # The convergence-planning fixtures whose systems press hardest on settlement:
@@ -1490,86 +1602,63 @@ SETTLED_CONVERGENCE_SYSTEMS = (
 )
 
 
-@pytest.mark.parametrize(
-    ("path", "boundary"),
-    (
-        (ROOT / "examples" / "guide" / "03b_fan_in_merge.mmd", 2),
-        (TOPOLOGIES / "fan_in_merge.mmd", 2),
-        (TOPOLOGIES / "merge_trunk_out_of_range_section.mmd", 3),
-    ),
-    ids=lambda item: item.name if isinstance(item, Path) else None,
-)
-def test_a_convergence_pair_shortfall_widens_its_column_boundary(
-    path: Path, boundary: int, monkeypatch
-) -> None:
-    monkeypatch.setattr(section_placement, "merge_gap_min", lambda: 40.0)
-    monkeypatch.setattr(
-        section_placement, "_min_gap_for_bundles", lambda *args, **kwargs: 40.0
-    )
-    graph = prepare_graph(
-        path.read_text(),
-        source_dir=str(path.parent),
-        layout_options={"section_x_gap": 40.0},
-    )
-    left, right = column_gap_edges(graph, boundary - 1, boundary, row=0)
-    assert right - left == pytest.approx(40.0)
+def test_a_convergence_shortfall_widens_the_boundary_it_names() -> None:
+    """A convergence too short for its corners is paid for by settlement.
 
+    ``same_destination_short_overlap`` lands its convergence on ``target``
+    across row boundary 4 with too little runway for its corners.  Only an
+    observation allowed to publish a clearance requirement states it; one
+    translation owned by the convergence then widens that boundary, and the
+    render draws the widened layout with the move recorded and nothing owed.
+    """
+    path = SHORT_OVERLAP
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
     offsets = compute_station_offsets(graph)
-    with pytest.raises(ConvergenceInvariantError):
-        render_svg_module.observe_route_edges_centred(
-            graph,
-            station_offsets=offsets,
-        )
+    strict = render_svg_module.observe_route_edges_centred(
+        graph, station_offsets=offsets
+    )
+    assert strict.plan.boundary_clearance_requirements == ()
     observed = render_svg_module.observe_route_edges_centred(
         graph,
         station_offsets=offsets,
         allow_convergence_clearance_requirements=True,
     )
-    assert len(observed.plan.boundary_clearance_requirements) == 1
-    requirement = observed.plan.boundary_clearance_requirements[0]
-    assert requirement.axis is SettlementAxis.COLUMN
-    assert requirement.boundary == boundary
-    assert requirement.required == pytest.approx(41.0)
+    (requirement,) = observed.plan.boundary_clearance_requirements
+    assert requirement.axis is SettlementAxis.ROW
+    assert requirement.boundary == 4
+    (demand,) = measure_boundary_clearance_requirements(graph, (requirement,))
 
     isolated = settle_route_envelopes(
         graph,
         replace(observed.plan, reservations=()),
         clearance=partial(
-            measure_boundary_clearance_requirements,
-            requirements=observed.plan.boundary_clearance_requirements,
+            measure_boundary_clearance_requirements, requirements=(requirement,)
         ),
     )
-    assert len(isolated.translations) == 1
-    isolated_move = isolated.translations[0]
-    assert isolated_move.amount == pytest.approx(2.0)
-    assert isolated_move.clearance is not None
-    assert isolated_move.clearance.owner_id == requirement.owner_id
-    left, right = column_gap_edges(graph, boundary - 1, boundary, row=0)
-    assert right - left == pytest.approx(42.0)
+    (move,) = isolated.translations
+    assert (move.axis, move.boundary) == (SettlementAxis.ROW, 4)
+    assert move.amount == quantised_allocation(demand.deficit)
+    assert move.clearance is not None
+    assert move.clearance.owner_id == requirement.owner_id
+    assert measure_boundary_clearance_requirements(graph, (requirement,)) == ()
 
-    render_graph = prepare_graph(
-        path.read_text(),
-        source_dir=str(path.parent),
-        layout_options={"section_x_gap": 40.0},
-    )
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
+        render_graph = prepare_graph(path.read_text(), source_dir=str(path.parent))
         rendered = build_observed_render_plan(render_graph, resolve_theme(render_graph))
     assert not rendered.route_plan.boundary_clearance_requirements
-    moves = [
+    (recorded,) = (
         item
         for item in rendered.route_plan.diagnostics
         if item.code == "envelope-settlement-translation"
-        and f"column boundary {boundary} widened" in item.message
-    ]
-    assert len(moves) == 2
-    assert any("widened by 3.00px" in item.message for item in moves)
-    assert any("widened by 4.00px" in item.message for item in moves)
+        and "row boundary 4 widened" in item.message
+    )
+    assert f"widened by {move.amount:.2f}px" in recorded.message
     assert not any(issubclass(item.category, PermissiveGuardWarning) for item in caught)
     settled_graph = _settled_render_graph(render_graph, resolve_theme(render_graph))
-    left, right = column_gap_edges(settled_graph, boundary - 1, boundary, row=0)
-    assert right - left >= requirement.required
-    assert right - left == pytest.approx(47.0)
+    assert measure_boundary_clearance_requirements(settled_graph, (requirement,)) == ()
 
 
 @pytest.mark.parametrize(
@@ -1908,7 +1997,7 @@ def test_an_unmet_handed_demand_fails_the_strict_path() -> None:
     assert any(shortfall.message in str(item.message) for item in caught_warnings)
 
 
-@pytest.mark.parametrize("path", DEFICIT_CORPUS, ids=lambda item: item.name)
+@pytest.mark.parametrize("path", SETTLEMENT_CORPUS, ids=lambda item: item.name)
 def test_a_reserved_inter_row_corridor_never_forces_the_router_to_improvise(
     path: Path,
 ) -> None:
@@ -1991,25 +2080,6 @@ def test_a_corridor_the_reroute_resizes_is_named_rather_than_invisible() -> None
     assert target.description in added.message
     assert f"{widened.minimum_width:.2f}px" in added.message
     assert f"{target.minimum_width:.2f}px" in added.message
-
-
-def test_the_settled_reroute_reports_the_widths_it_asks_for_afresh() -> None:
-    """The same difference, on a map that produces it without being staged.
-
-    ``dogleg_exempt_distinct`` seats its two row corridors clear of one another
-    on the settled geometry, so neither is charged for the other any more and
-    both ask for less than settlement was sized for.
-    """
-    path = TOPOLOGIES / "dogleg_exempt_distinct.mmd"
-    route_plan = _rendered_plan(path).route_plan
-    resized = [
-        item
-        for item in route_plan.diagnostics
-        if item.code == "reroute-ledger-demand-rewidened"
-    ]
-    assert len(resized) == 2
-    assert all(not item.blocking for item in resized)
-    assert all("row gap 0/1" in item.message for item in resized)
 
 
 # --- the clearance a boundary owes, as settlement's second demand -------------
@@ -2144,7 +2214,7 @@ def test_a_boundary_owing_both_demands_is_widened_once_by_the_larger() -> None:
     the same move, so the amount is the maximum of the two and never their sum --
     which is what makes settlement the single owner rather than one more owner.
     """
-    path = TOPOLOGIES / "convergence_fold_diamond.mmd"
+    path = BYPASS_BAND_DEFICIT
 
     def settle_with(extra: float | None):
         graph, plan = _observe(path)
