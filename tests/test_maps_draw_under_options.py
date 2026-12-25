@@ -69,3 +69,10 @@ def test_a_line_joining_a_jog_widens_the_corner_it_nests_in(y_spacing: float) ->
     )
     jog = drawn[("sec4__exit_left", "sec5__entry_bottom", "l0")]
     assert abs(jog[2][1] - jog[1][1]) >= 28.0
+
+
+@pytest.mark.parametrize("stroke_scale", [0.6, 1.6])
+def test_a_run_of_exactly_two_corners_is_long_enough(stroke_scale: float) -> None:
+    """A jog the seats give two corner radii draws, whatever the last binary
+    digit of its length."""
+    _drawn("tests/data/canvas_placement/f8401369.mmd", stroke_scale=stroke_scale)

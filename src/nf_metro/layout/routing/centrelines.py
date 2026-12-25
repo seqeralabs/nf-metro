@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
-from nf_metro.layout.constants import COORD_TOLERANCE
+from nf_metro.layout.constants import COORD_TOLERANCE, COORD_TOLERANCE_FINE
 from nf_metro.layout.fan_geometry import symmetric_lane_offsets
 from nf_metro.layout.geometry import (
     axis_point,
@@ -599,7 +599,7 @@ def short_runs(
         if route.signs[i - 1] == route.signs[i + 1]:
             across = [mate.laterals[i] for mate in mates]
             stretch -= max(across) - min(across)
-        if 0 < run and stretch < 2 * ctx.curve_radius:
+        if 0 < run and stretch < 2 * ctx.curve_radius - COORD_TOLERANCE_FINE:
             pinned = _run_pinned(ctx, key, i - 1) and _run_pinned(ctx, key, i + 1)
             out.append((i, stretch, pinned and stretch > 0))
     return out
