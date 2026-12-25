@@ -19,10 +19,9 @@ from conftest import curve_abort_softened, is_curve_abort_fixture
 from nf_metro.api import prepare_graph, render_string, resolve_theme
 from nf_metro.layout.phases.guards import FoldThresholdError
 from nf_metro.layout.route_reservations import ColumnGapRegion
+from nf_metro.layout.routing import centrelines, member_geometry
 from nf_metro.layout.routing import corridor_cohort_integration as cci
-from nf_metro.layout.routing import member_geometry
 from nf_metro.layout.routing.context import _RoutingCtx
-from nf_metro.layout.routing.convergences import FinalConvergenceFeasibilityError
 from nf_metro.layout.routing.corridor_cohorts import (
     CorridorAllocationProblem,
     CorridorAllocationResult,
@@ -63,20 +62,42 @@ def _render(
     monkeypatch: pytest.MonkeyPatch,
     fixture: str | Path,
     layout_options: dict[str, Any] | None = None,
+    *,
+    record_runs_movable: bool = False,
 ) -> _Captured:
+    """Render *fixture*, capturing every cohort compile.
+
+    With *record_runs_movable*, each compile is followed by a second compile
+    of the same inputs in which every target the corridor record draws enters
+    movable, as a run the solve may seat, and only that compile is captured;
+    it reads copies and publishes nothing, so the render draws the first
+    compile's plan.
+    """
     captured = _Captured()
     compile_cohorts = member_geometry._compile_corridor_cohorts
     compile_cohorts_signature = inspect.signature(compile_cohorts)
     compile_plan = member_geometry.compile_corridor_cohort_plan
     granted_ids = svg._corridor_grant_moved_plan_ids
     aperture_requirements = member_geometry._corridor_cohort_aperture_requirements
+    capturing = [not record_runs_movable]
 
     def capture_ctx(*args: Any, **kwargs: Any) -> Any:
         bound = compile_cohorts_signature.bind(*args, **kwargs)
         captured.ctx = bound.arguments["ctx"]
-        return compile_cohorts(*args, **kwargs)
+        result = compile_cohorts(*args, **kwargs)
+        if record_runs_movable:
+            with monkeypatch.context() as patch:
+                patch.setattr(centrelines, "drawn_on_record", lambda _ctx, _key: False)
+                capturing[0] = True
+                try:
+                    compile_cohorts(*args, **kwargs)
+                finally:
+                    capturing[0] = False
+        return result
 
     def capture_plan(*args: Any, **kwargs: Any) -> cci.CorridorCohortPlan:
+        if not capturing[0]:
+            return compile_plan(*args, **kwargs)
         captured.compiles += 1
         plan = compile_plan(*args, **kwargs)
         captured.plans.append(plan)
@@ -179,9 +200,12 @@ def test_lanes_turning_together_seat_in_their_corner_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``m4`` and ``m2`` descend together and turn onto the run to ``z1``'s
-    bottom entry beside ``m2``'s branch to ``z3``: every compile seats that run
-    in the order the descent turns it."""
-    captured = _render(monkeypatch, "cohort_corner_turn_order.mmd")
+    bottom entry beside ``m2``'s branch to ``z3``: with the runs the corridor
+    record draws entered movable, every compile seats that run in the order
+    the descent turns it."""
+    captured = _render(
+        monkeypatch, "cohort_corner_turn_order.mmd", record_runs_movable=True
+    )
     cornered = [
         (problem, result)
         for component in captured.components
@@ -201,13 +225,7 @@ def test_lanes_turning_together_seat_in_their_corner_order(
 @pytest.mark.parametrize(
     "fixture",
     [
-        pytest.param(
-            "cohort_region_floor_lift.mmd",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="bottom-entry channel side and channel lane order",
-            ),
-        ),
+        "cohort_region_floor_lift.mmd",
         "cohort_region_exit_riser.mmd",
         "cohort_region_beside_section.mmd",
     ],
@@ -327,23 +345,7 @@ def test_tied_feeders_compile_onto_distinct_entry_slots(
         assert len(landed) == len(set(landed)), port_id
 
 
-@pytest.mark.parametrize(
-    "stroke_scale",
-    [
-        1.0,
-        pytest.param(
-            2.0,
-            marks=pytest.mark.xfail(
-                raises=FinalConvergenceFeasibilityError,
-                strict=True,
-                reason=(
-                    "at the doubled corner radius line a's opposing fan arms "
-                    "from fsa2 and fsb2 have no separable opening channel"
-                ),
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("stroke_scale", [1.0, 2.0])
 def test_grant_keeps_its_trunk_inside_the_reserved_corridor(
     stroke_scale: float,
 ) -> None:
@@ -365,9 +367,19 @@ def test_grant_keeps_its_trunk_inside_the_reserved_corridor(
     ]
 
 
-def test_fold_compressed_cohort_refusal_names_the_fold_threshold() -> None:
+def test_fold_compressed_cohort_refusal_names_the_fold_threshold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A cohort the compile refuses on a grid the fold threshold compressed is
-    an authoring error, so it reports the threshold to raise."""
+    an authoring error, so it reports the threshold to raise.
+
+    The compile seats this map's cohorts, so the refusal is planted at the
+    compile itself."""
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise cci.CorridorCohortCompilationError("planted corridor cohort refusal")
+
+    monkeypatch.setattr(member_geometry, "_compile_corridor_cohorts", refuse)
     path = REGRESSIONS / "cohort_fold_compressed.mmd"
     with pytest.raises(FoldThresholdError, match="Raise --fold-threshold"):
         render_string(

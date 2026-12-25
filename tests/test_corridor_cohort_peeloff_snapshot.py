@@ -1,15 +1,9 @@
-"""The corridor-cohort compile reads the geometry the post-emission passes draw.
+"""The corridor-cohort compile reads the geometry the render draws.
 
-After emission, ``_materialize_trunk_slots`` restacks every trunk band,
-``_reconcile_port_peeloff_risers`` re-seats every peel-off riser the freeze
-leaves unowned onto the slot its settled trunk depth earns, the fan-out
-traverse passes fuse and nest the corridor runs, and
-``_separate_fused_cotravelling_runs``,
-``_align_merge_fed_confluence_to_band`` and
-``_hold_runs_in_corridor_clearance`` settle them.  The compile reads a
-snapshot in which those rules have already run, on copies, so the coordinates
-it accepts are the ones drawn while no live route moves before a plan is
-published.
+The compile reads copies of the routes as emission draws them, every corridor
+run the record states already on its seat, so the coordinates it holds are
+the ones drawn while no live route moves before a plan is published.  A run
+the corridor record draws enters the compile fixed at its record seat.
 """
 
 from __future__ import annotations
@@ -27,6 +21,7 @@ from nf_metro.api import RenderConfig, prepare_graph, render_graph_result, rende
 from nf_metro.layout.constants import COORD_TOLERANCE
 from nf_metro.layout.routing import corridor_cohort_integration as cci
 from nf_metro.layout.routing import member_geometry
+from nf_metro.layout.routing.centrelines import drawn_on_record, run_seats
 from nf_metro.layout.routing.common import RoutedPath, port_peeloff_tail
 from nf_metro.render import svg
 from nf_metro.themes import resolve_theme
@@ -86,10 +81,8 @@ graph LR
 CLEARANCE_HELD_CORRIDOR = "examples/topologies/fanout_intersection_shared_channel.mmd"
 
 
-# A top-entry bundle into sec2 whose declared trunk slot restacks it before
-# the corridor-clearance hold shifts it back: the two moves cancel in the
-# drawn geometry, so the compile must not read the hold's shift alone.
-TRUNK_SLOT_RESTACKED_BUNDLE = """\
+# l0, l1 and l2 leave sec1 as one bundle into sec2's top entry.
+TOP_ENTRY_BUNDLE = """\
 %%metro title: Fuzz 8402588
 %%metro style: seqera
 %%metro line: l0 | Count | #e6194b
@@ -149,6 +142,60 @@ def _render(path: Path) -> None:
         render_string(path.read_text(), source_dir=str(path.parent))
 
 
+def _capture_compiled_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[Any, dict[EdgeKey, Any]]]:
+    """Each cohort compile's routing context and its targets by edge."""
+    compiled: list[tuple[Any, dict[EdgeKey, Any]]] = []
+    contexts: list[Any] = []
+    compile_cohorts = member_geometry._compile_corridor_cohorts
+    compile_plan = member_geometry.compile_corridor_cohort_plan
+
+    def capture_ctx(
+        ledger: Any,
+        candidates: Sequence[Any],
+        context_candidates: Sequence[Any],
+        scaffold: Any,
+        ctx: Any,
+        **kwargs: Any,
+    ) -> Any:
+        contexts.append(ctx)
+        return compile_cohorts(
+            ledger, candidates, context_candidates, scaffold, ctx, **kwargs
+        )
+
+    def capture_plan(
+        ledger: Any, targets: Sequence[Any], **kwargs: Any
+    ) -> cci.CorridorCohortPlan:
+        compiled.append((contexts[-1], {target.edge_key: target for target in targets}))
+        return compile_plan(ledger, targets, **kwargs)
+
+    monkeypatch.setattr(member_geometry, "_compile_corridor_cohorts", capture_ctx)
+    monkeypatch.setattr(member_geometry, "compile_corridor_cohort_plan", capture_plan)
+    return compiled
+
+
+def _held_on_record_seat(
+    compiled: Sequence[tuple[Any, dict[EdgeKey, Any]]],
+    key: EdgeKey,
+    rank: int,
+    axis: int,
+) -> float:
+    """Segment *rank*'s *axis* coordinate as the last compile holds it, after
+    checking that the corridor record draws the edge, so the compile reads it
+    fixed, and seats one of its runs there."""
+    ctx, targets = compiled[-1]
+    target = targets[key]
+    coordinate = target.route.points[rank][axis]
+    assert target.route.points[rank + 1][axis] == pytest.approx(coordinate)
+    assert drawn_on_record(ctx, key), key
+    assert not target.mutable, key
+    assert coordinate in [
+        pytest.approx(seat) for seat in run_seats(ctx, key) if seat is not None
+    ], key
+    return coordinate
+
+
 @pytest.mark.parametrize(
     ("relative_path", "expected"),
     [
@@ -193,21 +240,16 @@ def _render(path: Path) -> None:
 def test_compiled_peeloff_riser_agrees_with_the_drawn_riser(
     monkeypatch: pytest.MonkeyPatch, relative_path: str, expected: dict[EdgeKey, float]
 ) -> None:
-    """The cohort-final compile accepts each peel-off riser where it is drawn.
+    """The cohort-final compile holds each peel-off riser where it is drawn:
+    the record seats it and the compile reads it fixed there.
 
     The compile runs before the canvas is placed, so its coordinates land in the
     drawing moved by the one move that places it."""
-    plans: list[cci.CorridorCohortPlan] = []
     drawn: dict[EdgeKey, float] = {}
     moves: list[tuple[float, float]] = []
-    compile_plan = member_geometry.compile_corridor_cohort_plan
+    compiled = _capture_compiled_targets(monkeypatch)
     drawable = svg._assert_settled_geometry_is_drawable
     place = svg._move_onto_the_canvas
-
-    def capture_plan(*args: Any, **kwargs: Any) -> cci.CorridorCohortPlan:
-        plan = compile_plan(*args, **kwargs)
-        plans.append(plan)
-        return plan
 
     def capture_drawn(graph: Any, settled: Any) -> None:
         drawable(graph, settled)
@@ -223,19 +265,14 @@ def test_compiled_peeloff_riser_agrees_with_the_drawn_riser(
         moves.append(move)
         return place(graph, settled, move)
 
-    monkeypatch.setattr(member_geometry, "compile_corridor_cohort_plan", capture_plan)
     monkeypatch.setattr(svg, "_assert_settled_geometry_is_drawable", capture_drawn)
     monkeypatch.setattr(svg, "_move_onto_the_canvas", capture_move)
     _render(ROOT / relative_path)
 
-    assert plans
+    assert compiled
     (move,) = moves
     risers = {
-        allocation.edge_key: allocation.coordinate + move[allocation.axis]
-        for allocation in plans[-1].allocations
-        if allocation.axis == 0
-        and allocation.edge_key in expected
-        and allocation.segment_rank == 3
+        key: _held_on_record_seat(compiled, key, 3, 0) + move[0] for key in expected
     }
     assert risers == expected
     assert {key: drawn[key] for key in expected} == expected
@@ -247,8 +284,8 @@ def test_compiled_peeloff_riser_agrees_with_the_drawn_riser(
         (
             "examples/topologies/inter_row_exempt_band_order.mmd",
             {
-                ("lvl__exit_right", "report__entry_left", "riboseq"): 207.0,
-                ("src__exit_right", "model__entry_left", "rnaseq"): 203.0,
+                ("lvl__exit_right", "report__entry_left", "riboseq"): 213.0,
+                ("src__exit_right", "model__entry_left", "rnaseq"): 201.0,
             },
         ),
         (
@@ -264,18 +301,12 @@ def test_compiled_peeloff_riser_agrees_with_the_drawn_riser(
 def test_compiled_trunk_band_agrees_with_the_drawn_band(
     monkeypatch: pytest.MonkeyPatch, relative_path: str, expected: dict[EdgeKey, float]
 ) -> None:
-    """Two trunks share one row-gap band that the trunk-slot pass restacks
-    after emission; the cohort-final compile accepts each trunk on the track
-    it is drawn on."""
-    plans: list[cci.CorridorCohortPlan] = []
+    """Two trunks share one row-gap band; the cohort-final compile holds each
+    trunk on the track the record seats it on, which is the track it is drawn
+    on."""
     drawn: dict[EdgeKey, float] = {}
-    compile_plan = member_geometry.compile_corridor_cohort_plan
+    compiled = _capture_compiled_targets(monkeypatch)
     drawable = svg._assert_settled_geometry_is_drawable
-
-    def capture_plan(*args: Any, **kwargs: Any) -> cci.CorridorCohortPlan:
-        plan = compile_plan(*args, **kwargs)
-        plans.append(plan)
-        return plan
 
     def capture_drawn(graph: Any, settled: Any) -> None:
         drawable(graph, settled)
@@ -287,18 +318,11 @@ def test_compiled_trunk_band_agrees_with_the_drawn_band(
             }
         )
 
-    monkeypatch.setattr(member_geometry, "compile_corridor_cohort_plan", capture_plan)
     monkeypatch.setattr(svg, "_assert_settled_geometry_is_drawable", capture_drawn)
     _render(ROOT / relative_path)
 
-    assert plans
-    trunks = {
-        allocation.edge_key: allocation.coordinate
-        for allocation in plans[-1].allocations
-        if allocation.axis == 1
-        and allocation.edge_key in expected
-        and allocation.segment_rank == 2
-    }
+    assert compiled
+    trunks = {key: _held_on_record_seat(compiled, key, 2, 1) for key in expected}
     assert trunks == expected
     assert {key: drawn[key] for key in expected} == expected
 
@@ -317,7 +341,7 @@ def _route_state(route: RoutedPath) -> tuple[Any, ...]:
 
 
 @pytest.mark.parametrize(
-    ("source", "expect_moved"),
+    ("source", "expect_patches"),
     [
         ("examples/topologies/fan_over_top_reach_order.mmd", False),
         (
@@ -326,9 +350,10 @@ def _route_state(route: RoutedPath) -> tuple[Any, ...]:
         ),
         ("tests/fixtures/regressions/riboseq_row_trunk_subrun.mmd", False),
         ("examples/topologies/entry_cohort_interleaved_fixed_lane.mmd", False),
-        (CLEARANCE_HELD_CORRIDOR, True),
-        ("examples/topologies/inter_row_exempt_band_order.mmd", True),
-        ("examples/riboseq_metro.mmd", True),
+        (CLEARANCE_HELD_CORRIDOR, False),
+        ("examples/topologies/inter_row_exempt_band_order.mmd", False),
+        ("examples/riboseq_metro.mmd", False),
+        ("tests/fixtures/regressions/cross_column_perp_entry_overflow.mmd", True),
     ],
     ids=[
         "fan_over_top",
@@ -338,20 +363,18 @@ def _route_state(route: RoutedPath) -> tuple[Any, ...]:
         "held",
         "restacked_band",
         "riboseq",
+        "seated_segments",
     ],
 )
 def test_peeloff_snapshot_leaves_the_live_routes_untouched(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: str, expect_moved: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: str, expect_patches: bool
 ) -> None:
-    """Seating the snapshot writes no live route, and every patch the compile
-    returns names a live route.  The interleaved fixed-lane entry cohort
-    compiles radius-only patches for re-sized mates, so it holds a mate's patch
-    to its live route too.  On the held corridor, the restacked band and
-    riboseq the snapshot does move compiled copies off their live routes, so
-    the copies are not the routes.  The segment ownership the snapshot lends
-    its copies while it replays the passes is gone by the compile, which reads
-    each copy's ownership as its live route's."""
-    calls: list[tuple[bool, bool]] = []
+    """Seating the snapshot writes no live route, every copy the compile reads
+    stands where its live route is drawn and holds its live route's segment
+    ownership, and every patch the compile returns names a live route.  The
+    solve seats segments of the cross-column overflow map's corridor runs, so
+    its patches are held to their live routes there."""
+    calls: list[tuple[bool, bool, int]] = []
     moved: list[int] = []
     owned_agrees: list[bool] = []
     compile_cohorts = member_geometry._compile_corridor_cohorts
@@ -402,6 +425,7 @@ def test_peeloff_snapshot_leaves_the_live_routes_untouched(
             (
                 all(_route_state(route) == before[i] for i, route in live.items()),
                 all(live.get(id(patch.route)) is patch.route for patch in patches),
+                len(patches),
             )
         )
         return result
@@ -411,12 +435,14 @@ def test_peeloff_snapshot_leaves_the_live_routes_untouched(
     _render(_map_path(source, tmp_path))
 
     assert calls
-    assert all(untouched for untouched, _live in calls)
-    assert all(live for _untouched, live in calls)
+    assert all(untouched for untouched, _live, _patches in calls)
+    assert all(live for _untouched, live, _patches in calls)
     assert owned_agrees
     assert all(owned_agrees)
-    if expect_moved:
-        assert max(moved) > 0
+    assert moved
+    assert max(moved) == 0
+    if expect_patches:
+        assert max(patches for _untouched, _live, patches in calls) > 0
 
 
 def test_compile_accepts_the_runs_the_clearance_hold_draws(tmp_path: Path) -> None:
@@ -447,141 +473,59 @@ def test_feeds_of_one_line_into_a_perpendicular_entry_share_its_lane(
     assert max(legs.values()) - min(legs.values()) <= COORD_TOLERANCE, legs
 
 
-def test_compile_holds_a_trunk_slot_restacked_bundle_where_it_is_drawn(
+def test_compile_holds_a_top_entry_bundle_where_it_is_drawn(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A bundle the trunk-slot pass would restack keeps its place on the snapshot.
-
-    The drawn geometry is the trunk-slot restack followed by the hold, which
-    cancel, so the plan accepts l0 to l2 where they are drawn.
-    """
+    """l0 to l2 enter sec2's top entry as one bundle: each enters the compile
+    fixed with a run on every seat its record states, and is drawn on the
+    points the compile read, moved by the one move that places the canvas."""
     bundle = {
         ("sec1__exit_right", "sec2__entry_top", line) for line in ("l0", "l1", "l2")
     }
-    mismatches: list[str] = []
-    owned: set[EdgeKey] = set()
-    planned_drawn = cohort_shadow_oracle.planned_drawn_mismatches
+    drawn: dict[EdgeKey, list[tuple[float, float]]] = {}
+    moves: list[tuple[float, float]] = []
+    compiled = _capture_compiled_targets(monkeypatch)
+    drawable = svg._assert_settled_geometry_is_drawable
+    place = svg._move_onto_the_canvas
 
-    def record(routes: Sequence[RoutedPath], route_plan: Any) -> list[str]:
-        accepted = route_plan.accepted_corridor_cohort_plan
-        owned.update(
-            _edge_key(route)
-            for route in routes
-            if accepted is not None
-            and any(frame.segment[1] == _edge_key(route) for frame in accepted.owners)
+    def capture_drawn(graph: Any, settled: Any) -> None:
+        drawable(graph, settled)
+        drawn.update(
+            {
+                _edge_key(route): list(map(tuple, route.points))
+                for route in settled.routes
+                if _edge_key(route) in bundle
+            }
         )
-        found = planned_drawn(routes, route_plan)
-        mismatches.extend(found)
-        return found
 
-    monkeypatch.setattr(cohort_shadow_oracle, "planned_drawn_mismatches", record)
-    cohort_shadow_oracle.shadow_failure(
-        _map_path(TRUNK_SLOT_RESTACKED_BUNDLE, tmp_path)
-    )
+    def capture_move(graph: Any, settled: Any, move: tuple[float, float]) -> Any:
+        moves.append(move)
+        return place(graph, settled, move)
 
-    assert bundle <= owned
-    assert not [
-        mismatch for mismatch in mismatches for key in bundle if str(key) in mismatch
-    ]
+    monkeypatch.setattr(svg, "_assert_settled_geometry_is_drawable", capture_drawn)
+    monkeypatch.setattr(svg, "_move_onto_the_canvas", capture_move)
+    _render(_map_path(TOP_ENTRY_BUNDLE, tmp_path))
 
-
-@pytest.mark.parametrize(
-    "relative_path",
-    [
-        "examples/topologies/merge_around_below_leftmost.mmd",
-        "tests/fixtures/regressions/perp_entry_column_merge_feeder.mmd",
-    ],
-    ids=["merge_around", "perp_entry_column"],
-)
-def test_recipe_named_copies_reach_the_compile_where_they_stand(
-    monkeypatch: pytest.MonkeyPatch, relative_path: str
-) -> None:
-    """A scalar request's grant decides where every route its control recipe
-    names is drawn, so no pass the snapshot replays moves such a copy and the
-    compile reads each one on its live route's points.  On these maps an
-    unanchored restack moves a named copy that the traverse passes then move
-    back, so each replayed pass is checked, not only the compile's input."""
-    named_routes: set[int] = set()
-    source_of: dict[int, RoutedPath] = {}
-    pass_moves: list[tuple[str, EdgeKey]] = []
-    compiled: list[tuple[EdgeKey, bool]] = []
-    snapshot = member_geometry._post_emission_seated_snapshot
-    sizing_copy = member_geometry._corner_sizing_copy
-    compile_plan = member_geometry.compile_corridor_cohort_plan
-
-    def recipe_routes(
-        targets: Sequence[Any], scalar_requests: Sequence[Any]
-    ) -> list[Any]:
-        by_member = {(target.member_id, target.edge_key): target for target in targets}
-        return [
-            target
-            for request in scalar_requests
-            if (recipe := request.control_recipe) is not None
-            for point in (*recipe.controlled_points, *recipe.fixed_points)
-            if (target := by_member.get((point.member_id, point.edge_key))) is not None
+    ctx, targets = compiled[-1]
+    (move,) = moves
+    for key in bundle:
+        target = targets[key]
+        points = target.route.points
+        assert drawn_on_record(ctx, key), key
+        assert not target.mutable, key
+        laterals = [
+            a[axis]
+            for a, b in zip(points, points[1:])
+            for axis in (0, 1)
+            if a[axis] == pytest.approx(b[axis])
         ]
-
-    def copy_route(route: RoutedPath) -> RoutedPath:
-        copied = sizing_copy(route)
-        source_of[id(copied)] = source_of.get(id(route), route)
-        return copied
-
-    def seat(targets: Sequence[Any], *args: Any, **kwargs: Any) -> Any:
-        named_routes.update(
-            id(target.route)
-            for target in recipe_routes(targets, kwargs["scalar_requests"])
-        )
-        try:
-            return snapshot(targets, *args, **kwargs)
-        finally:
-            named_routes.clear()
-            source_of.clear()
-
-    def watched(name: str) -> None:
-        replayed = getattr(member_geometry, name)
-
-        def run(routes: list[RoutedPath], ctx: Any, **kwargs: Any) -> None:
-            before = [
-                (route, list(route.points))
-                for route in routes
-                if id(source_of.get(id(route), route)) in named_routes
-            ]
-            replayed(routes, ctx, **kwargs)
-            pass_moves.extend(
-                (name, _edge_key(route))
-                for route, points in before
-                if route.points != points
-            )
-
-        monkeypatch.setattr(member_geometry, name, run)
-
-    def check(
-        ledger: Any, targets: Sequence[Any], **kwargs: Any
-    ) -> cci.CorridorCohortPlan:
-        live_route = kwargs["live_route"]
-        compiled.extend(
-            (
-                target.edge_key,
-                target.route.points == live_route(target.route).points,
-            )
-            for target in recipe_routes(targets, kwargs.get("scalar_requests", ()))
-        )
-        return compile_plan(ledger, targets, **kwargs)
-
-    for name in (
-        "_materialize_trunk_slots",
-        "_coincide_same_line_fanout_traverses",
-        "_bundle_divergent_distinct_traverses",
-    ):
-        watched(name)
-    monkeypatch.setattr(member_geometry, "_corner_sizing_copy", copy_route)
-    monkeypatch.setattr(member_geometry, "_post_emission_seated_snapshot", seat)
-    monkeypatch.setattr(member_geometry, "compile_corridor_cohort_plan", check)
-    _render(ROOT / relative_path)
-
-    assert compiled
-    assert pass_moves == []
-    assert [key for key, unmoved in compiled if not unmoved] == []
+        seats = [seat for seat in run_seats(ctx, key) if seat is not None]
+        assert seats, key
+        for seat in seats:
+            assert seat in [pytest.approx(lateral) for lateral in laterals], key
+        assert drawn[key] == [
+            pytest.approx((x + move[0], y + move[1])) for x, y in points
+        ], key
 
 
 def test_free_confluence_descent_reads_the_freeze_ownership(
