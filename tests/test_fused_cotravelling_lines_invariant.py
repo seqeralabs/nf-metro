@@ -29,6 +29,7 @@ Covers:
 
 from __future__ import annotations
 
+import itertools
 import warnings
 from pathlib import Path
 
@@ -36,7 +37,11 @@ import pytest
 from corpus_sweep import corpus_check
 
 import nf_metro.layout.routing.invariants as invariants
-from nf_metro.layout.constants import COORD_TOLERANCE, graph_offset_step
+from nf_metro.layout.constants import (
+    BUNDLE_TO_BUNDLE_CLEARANCE,
+    COORD_TOLERANCE,
+    graph_offset_step,
+)
 from nf_metro.layout.engine import compute_layout
 from nf_metro.layout.routing import (
     compute_station_offsets,
@@ -124,7 +129,7 @@ PEELOFF_BUNDLE_FLOORS: dict[str, int] = {
     "examples/longread_variant_calling.mmd": 2,
     "examples/topologies/packed_cell_right_exit_left_entry_wrap.mmd": 3,
     "examples/topologies/serpentine_grid_tall_bundle.mmd": 2,
-    "tests/fixtures/curve_invariant_repros/rl_return_row_convergence.mmd": 3,
+    "examples/topologies/shared_sink_parallel.mmd": 3,
     "tests/fixtures/planned_compatibility_channel_collision.mmd": 2,
     "tests/fixtures/regressions/approach_order_multi_line_feeder.mmd": 2,
     "tests/fixtures/regressions/cohort_pinned_member_past_fixed_lane.mmd": 2,
@@ -391,13 +396,14 @@ def test_stable_generated_inputs_have_no_plan_owned_fused_pair(path: Path) -> No
 
 
 def test_novel_plan_owned_corridor_is_settled_before_freeze() -> None:
-    """The gallery reproducer's distinct co-travelling trunks are settled one
-    lane step apart before the freeze, so none is drawn fused."""
+    """The gallery reproducer's distinct co-travelling trunks are settled at
+    least a bundle clearance apart before the freeze, so none is drawn fused."""
     path = EXAMPLE_TOPOLOGIES / "plan_owned_distinct_lane_separation.mmd"
     graph, routes, offsets = _route(path)
     assert not check_no_fused_cotravelling_lines(graph, routes, offsets)
-    assert _pair_separations(routes, offsets)[("primary", "secondary", "Y")] == (
-        pytest.approx(graph_offset_step(graph))
+    assert (
+        _pair_separations(routes, offsets)[("primary", "secondary", "Y")]
+        >= BUNDLE_TO_BUNDLE_CLEARANCE - COORD_TOLERANCE
     )
 
 
@@ -575,8 +581,8 @@ def test_inter_row_corridor_seats_its_shared_destination_pair_together(
     step = graph_offset_step(graph)
     separations = _pair_separations(routes, offsets)
     assert separations[("la", "lc", "Y")] == pytest.approx(step)
-    assert separations[("la", "lb", "Y")] == pytest.approx(step)
-    assert separations[("lb", "lc", "Y")] == pytest.approx(2 * step)
+    assert separations[("la", "lb", "Y")] >= BUNDLE_TO_BUNDLE_CLEARANCE
+    assert separations[("lb", "lc", "Y")] >= BUNDLE_TO_BUNDLE_CLEARANCE + step
 
 
 def test_cross_row_corridor_nests_lines_arriving_from_different_grid_rows() -> None:
@@ -704,6 +710,26 @@ def _peeloff_riser_xs(
     return out
 
 
+def _peeloff_riser_x_options(
+    routes: list[RoutedPath], offsets, port_id: str
+) -> dict[str, set[float]]:
+    """Every drawn riser X per line on the peel-off tails arriving at
+    *port_id*: a line feeding several approaches has one per tail."""
+    from dataclasses import replace
+
+    from nf_metro.layout.routing.common import port_peeloff_tail
+
+    out: dict[str, set[float]] = {}
+    for rp in routes:
+        if rp.edge.target != port_id:
+            continue
+        drawn = replace(rp, points=list(apply_route_offsets(rp, offsets)))
+        tail = port_peeloff_tail(drawn)
+        if tail is not None:
+            out.setdefault(rp.line_id, set()).add(tail.peel_x)
+    return out
+
+
 def test_inter_row_corridor_descends_into_its_port_on_the_nesting_pitch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -735,15 +761,19 @@ def _overwide_peeloff_bands(
     step = graph_offset_step(graph)
     measured = 0
     wide: list[tuple[str, float, int]] = []
-    for bundle in iter_port_peeloff_bundles(routes, graph, step):
-        risers = _peeloff_riser_xs(routes, offsets, bundle.port_id)
-        drawn = [risers[line_id] for line_id in bundle.per_line if line_id in risers]
-        if len(drawn) < 2:
+    # A riser stands beside its source section, so the destination lead a
+    # bundle shares can be shorter than two corner radii.
+    for bundle in iter_port_peeloff_bundles(routes, graph, step, min_common_suffix=0.0):
+        options = _peeloff_riser_x_options(routes, offsets, bundle.port_id)
+        tails = [sorted(options[line]) for line in bundle.per_line if line in options]
+        if len(tails) < 2:
             continue
         measured += 1
-        span = max(drawn) - min(drawn)
-        if span > (len(drawn) - 1) * step + COORD_TOLERANCE:
-            wide.append((bundle.port_id, span, len(drawn)))
+        # A line with several tails rides the bundle on the one grouped with
+        # the others: the choice of one tail per line spanning least.
+        span = min(max(pick) - min(pick) for pick in itertools.product(*tails))
+        if span > (len(tails) - 1) * step + COORD_TOLERANCE:
+            wide.append((bundle.port_id, span, len(tails)))
     return measured, wide
 
 

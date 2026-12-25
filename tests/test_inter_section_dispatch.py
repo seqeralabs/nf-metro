@@ -118,6 +118,11 @@ def _ctx(**overrides: object) -> SimpleNamespace:
     return SimpleNamespace(**fields)
 
 
+def _cell(col: int, row: int) -> dict[str, int]:
+    """A single grid cell's placement fields."""
+    return {"grid_col": col, "grid_row": row, "grid_col_span": 1, "grid_row_span": 1}
+
+
 def _stacked_column_ctx(*, mid_row: int, tgt_row: int) -> SimpleNamespace:
     """A TB source column, grid column 0, with one box in row *mid_row* and the
     target's section in row *tgt_row*."""
@@ -127,14 +132,12 @@ def _stacked_column_ctx(*, mid_row: int, tgt_row: int) -> SimpleNamespace:
         graph=_fake_graph(
             stations={},
             sections={
-                "src_sec": SimpleNamespace(
-                    direction="TB", bbox_w=0.0, grid_col=0, grid_row=0
-                ),
+                "src_sec": SimpleNamespace(direction="TB", bbox_w=0.0, **_cell(0, 0)),
                 "mid": SimpleNamespace(
-                    id="mid", direction="LR", grid_col=0, grid_row=mid_row, bbox_w=20.0
+                    id="mid", direction="LR", bbox_w=20.0, **_cell(0, mid_row)
                 ),
                 "tgt_sec": SimpleNamespace(
-                    direction="TB", bbox_w=0.0, grid_col=0, grid_row=tgt_row
+                    direction="TB", bbox_w=0.0, **_cell(0, tgt_row)
                 ),
             },
         ),

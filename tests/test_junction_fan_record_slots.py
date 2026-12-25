@@ -214,8 +214,10 @@ def test_a_line_runs_its_fan_lane_in_a_gap_the_fan_shares(
     other: tuple[str, str],
     other_line: str,
 ) -> None:
-    """Every line in the gap holds the lane the fan records for it, packed:
-    a straight-on fan line's lane carries that line's own wrap, not a hole."""
+    """Every line in the gap holds the lane the fan records for it, in slot
+    order: the fan's own lines pack at the graph pitch (a straight-on fan
+    line's lane carries that line's own wrap, not a hole), and a line outside
+    the fan stands a bundle clearance from the nearest of them."""
     graph, offsets, plan = _plan(path)
     step = graph_offset_step(graph)
     runs = {lid: _gap_run(_route(plan, fan, fan_target, lid)) for lid in fan_lines}
@@ -226,8 +228,14 @@ def test_a_line_runs_its_fan_lane_in_a_gap_the_fan_shares(
         if jid == fan
     }
     ys = [runs[lid] for lid in sorted(runs, key=slot.__getitem__)]
+    fan_ys = [runs[lid] for lid in sorted(fan_lines, key=slot.__getitem__)]
+    fan_steps = [b - a for a, b in zip(fan_ys, fan_ys[1:])]
+    assert all(abs(abs(d) - step) <= COORD_TOLERANCE for d in fan_steps), ys
+    assert (
+        min(abs(runs[other_line] - y) for y in fan_ys)
+        >= BUNDLE_TO_BUNDLE_CLEARANCE - COORD_TOLERANCE
+    ), ys
     steps = [b - a for a, b in zip(ys, ys[1:])]
-    assert all(abs(abs(d) - step) <= COORD_TOLERANCE for d in steps), ys
     assert len({d > 0 for d in steps}) == 1, ys
 
 
@@ -318,15 +326,37 @@ def test_a_fan_corner_is_sized_by_the_lines_turning_through_it(
         assert radii[0][-1] == CURVE_RADIUS
 
 
+def _first_corner_centre(route) -> tuple[float, float]:
+    """The centre of *route*'s first corner arc."""
+    assert route.curve_radii is not None
+    (ax, ay), (cx, cy), (bx, by) = route.points[:3]
+    radius = route.curve_radii[0]
+
+    def unit(dx: float, dy: float) -> tuple[float, float]:
+        length = (dx * dx + dy * dy) ** 0.5
+        return dx / length, dy / length
+
+    inx, iny = unit(cx - ax, cy - ay)
+    outx, outy = unit(bx - cx, by - cy)
+    return (cx - inx * radius + outx * radius, cy - iny * radius + outy * radius)
+
+
 def test_an_around_below_branch_reads_its_slot_in_its_descents_frame() -> None:
     _graph, _offsets, plan = _plan(TOPOLOGIES / "bypass_left_entry_from_right.mmd")
     wrap = _route(plan, "__junction_source__exit_left", "target__entry_left", "main")
     mate = _route(plan, "__junction_source__exit_left", "sibling__entry_left", "side")
     step = graph_offset_step(_graph)
     assert wrap.curve_radii is not None and mate.curve_radii is not None
-    assert wrap.curve_radii[:2] == (CURVE_RADIUS + step,) * 2
+    # The wrap's second corner is taken by no other line (the mate runs
+    # straight on down), so it takes the base radius.
+    assert wrap.curve_radii == (
+        CURVE_RADIUS + step,
+        CURVE_RADIUS,
+        CURVE_RADIUS,
+        CURVE_RADIUS,
+    )
     assert mate.curve_radii[0] == CURVE_RADIUS
-    assert wrap.curve_radii[2:] == (CURVE_RADIUS, CURVE_RADIUS)
+    assert _first_corner_centre(wrap) == _first_corner_centre(mate)
 
 
 @pytest.mark.parametrize(
