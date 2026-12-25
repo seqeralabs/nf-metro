@@ -29,11 +29,9 @@ from nf_metro.layout.constants import graph_offset_step
 from nf_metro.layout.pass_metrics import active_curve_radius
 from nf_metro.layout.routing.common import (
     NO_LANDING_ORDERS,
-    RoutedPath,
     iter_eligible_destination_tail_bundles,
 )
-from nf_metro.layout.routing.normalize import _VChannel
-from nf_metro.parser.model import Edge, is_bypass_v
+from nf_metro.parser.model import is_bypass_v
 from nf_metro.themes import resolve_theme
 
 REPO = Path(__file__).resolve().parent.parent
@@ -135,14 +133,6 @@ def test_over_top_joiner_rides_inside_the_loop(
     assert top[inner] > top[outer]
     assert descent[inner] < descent[outer]
     assert landing[inner] < landing[outer]
-
-
-def _channel(points: list[Point], *, down: bool) -> _VChannel:
-    route = RoutedPath(edge=Edge("a", "b", "l"), line_id="l", points=points)
-    ys = (points[1][1], points[2][1])
-    return _VChannel(
-        route=route, idx=1, x=points[1][0], y_lo=min(ys), y_hi=max(ys), down=down
-    )
 
 
 def test_blocked_turn_order_nests_the_fan(
