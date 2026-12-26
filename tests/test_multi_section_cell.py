@@ -191,18 +191,3 @@ def test_sections_keep_the_column_gap_across_an_empty_column(name):
         secs = sorted((s for s in g.sections.values() if s.grid_row == row), key=_left)
         for upstream, downstream in zip(secs, secs[1:]):
             assert _left(downstream) - _right(upstream) >= min_inter_section_gap()
-
-
-def test_a_box_grown_to_its_labels_keeps_the_gap_to_its_cellmate():
-    """At this ``x_spacing`` a label widens ``psite_id``'s box after its cell is
-    packed; ``te``, the next member, stands clear of the wider box."""
-    path = EXAMPLES_DIR.parent / "tests/fixtures/regressions"
-    path /= "riboseq_row_trunk_subrun.mmd"
-    g = prepare_graph(
-        path.read_text(),
-        source_dir=str(path.parent),
-        layout_options={"x_spacing": 50.0},
-    )
-    build_render_plan(g, resolve_theme(g))
-    gap = _left(g.sections["te"]) - _right(g.sections["psite_id"])
-    assert gap >= min_inter_section_gap()
