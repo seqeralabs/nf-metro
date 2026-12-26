@@ -2058,6 +2058,10 @@ def corridor_paths(ctx: _RoutingCtx) -> dict[EdgeKey, CorridorPath]:
         )
         if level_chooser is not None:
             path = replace(path, level=level_chooser(facts, path))
+        if shape is CorridorShape.HANDOFF:
+            carrier = _packed_cell_handoff_carrier(facts)
+            assert carrier is not None
+            path = replace(path, carrier=carrier[1].id)
         paths[key] = path
     return paths
 

@@ -101,12 +101,15 @@ class CorridorPath:
     travel, :attr:`CorridorShape.FAN_CORNER` or
     :attr:`CorridorShape.BESIDE_SOURCE`.  ``level`` is set where the family
     leaves its source on a level against a channel: ``None`` for the descent.
+    ``carrier`` is set for :attr:`CorridorShape.HANDOFF` only: the section
+    whose branch of the connection's line it leaves its source on.
     """
 
     family: RouteFamilyId
     shape: CorridorShape | None = None
     fan_turns: Mapping[Direction, CorridorShape] | None = None
     level: CorridorLevel | None = None
+    carrier: str | None = None
 
 
 @dataclass(frozen=True)

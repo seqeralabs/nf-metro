@@ -460,27 +460,9 @@ class _Runs:
 
     def section(self, who: str) -> str:
         if who == "M":
-            mate = self.carrier()
-            assert mate is not None
-            return mate
+            assert self.e.path.carrier is not None
+            return self.e.path.carrier
         return self.e.src.section if who == "S" else self.e.tgt.section
-
-    def carrier(self) -> str | None:
-        """The pack mate nearest before the target that takes the route's own
-        line in on the target's side (``M``): the route's line runs to it
-        first."""
-        pack = self.grid.cells[self.e.tgt.section].pack
-        if pack is None:
-            return None
-        before = [
-            (cell.pack[2], sid)
-            for sid, cell in self.grid.cells.items()
-            if cell.pack is not None
-            and cell.pack[:2] == pack[:2]
-            and cell.pack[2] < pack[2]
-            and (sid, self.e.tgt.side, self.e.edge[2]) in self.e.entered
-        ]
-        return max(before)[1] if before else None
 
     def at(self, token: str) -> Run:
         """``<axis><rel><who>``: rel ``<`` the gap before, ``>`` the gap after,
@@ -488,8 +470,9 @@ class _Runs:
         next section after (before) it along that axis, ``#`` the own band of
         section ``S`` or ``T``, on the run's lateral axis.  ``<first>|<rest>`` stands
         at *first* across the source's along span and at *rest* elsewhere.
-        ``M`` names the carrier (:meth:`carrier`), and the run stated from it
-        is where the route leaves that branch's track (:meth:`leaving`)."""
+        ``M`` names the carrier (:attr:`CorridorPath.carrier`), and the run
+        stated from it is where the route leaves that branch's track
+        (:meth:`leaving`)."""
         if "|" in token:
             first, rest = token.split("|")
             lo, hi = self.grid.along(self.e.src.section, token[0])
@@ -1193,17 +1176,6 @@ def _packed_drop(lead: str, tail: str) -> _Pattern:
     return pattern
 
 
-def _hand_over(r: _Runs) -> str:
-    """A hand-over into a packed row rides the track of its line's branch into
-    the pack mate before its target (:meth:`_Runs.carrier`) as far as the gap
-    where that branch turns in, leaves it there (:attr:`RunLegs.leaves`) and
-    passes under the mate.  With no such mate it is the plain drop under its
-    row."""
-    if r.carrier() is None:
-        return "y#S x>S y>S x<T y#T"
-    return "y#S x>S y>S x<Mv y>S x<T y#T"
-
-
 def _own_track_u(r: _Runs) -> str:
     """A U hop leaving on its own track runs below the sections of the row
     its source is filed on when its target shares that row, else level with
@@ -1429,7 +1401,12 @@ _TEMPLATES: Mapping[_FamilyKey, _P] = MappingProxyType(
         (_F.TOP_ENTRY_L_SHAPE, _C.SIDE_FAN_TRAVERSE, None, _R, _T): "y#S x#T",
         (_F.LEFT_ENTRY_WRAP, _C.BAND_HOP, None, _R, _L): "y#S x>S y~T x<T y#T",
         (_F.LEFT_ENTRY_WRAP, _C.LEFT_EXIT_DROP, None, _L, _L): _outermost_drop,
-        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF, None, _R, _L): _hand_over,
+        # A hand-over rides the track of its line's branch into its carrier
+        # as far as the gap where that branch turns in, leaves it there
+        # (RunLegs.leaves) and passes under the carrier.
+        (_F.BYPASS_PACKED_CELL_SAME_ROW, _C.HANDOFF, None, _R, _L): (
+            "y#S x>S y>S x<Mv y>S x<T y#T"
+        ),
         (_F.TOP_ENTRY_L_SHAPE, _C.NO_RISER, _V.OWN_TRACK, _T, _T): "x#S y<S x#T",
         (_F.TOP_ENTRY_L_SHAPE, _C.RISER_LEFT, None, _R, _T): "y#S x<T y<T x#T",
         **{
