@@ -15,6 +15,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import corridor_drawn_order as drawn_order
@@ -31,6 +32,7 @@ from nf_metro.layout.corridor_membership import flat_legs
 from nf_metro.layout.corridor_order import (
     CorridorCrossing,
     CorridorOrders,
+    _Seating,
     corridor_seats,
     travel_right,
 )
@@ -214,6 +216,37 @@ def test_two_walled_blocks_stand_in_the_order_that_leaves_them_room() -> None:
     )[0]
     rnaseq = descents("__junction_alignment__exit_right", "te__entry_left")[-1]
     assert riboseq - rnaseq >= BUNDLE_TO_BUNDLE_CLEARANCE
+
+
+def test_rooms_order_two_walled_blocks_only_where_their_spacing_is_one() -> None:
+    """Two walled blocks stand with the lower room middle low.  Blocks that
+    travel opposite ways and share a line owe each other a spacing that
+    depends on which lies low, so their rooms state no order; without the
+    shared line, or travelling the same way, they do."""
+    seating = SimpleNamespace(
+        walled=lambda members: True, room_middle=lambda block: block.middle
+    )
+
+    def block(right: bool, middle: float) -> SimpleNamespace:
+        return SimpleNamespace(right=right, middle=middle)
+
+    def members(*lines: str) -> list[SimpleNamespace]:
+        return [SimpleNamespace(line=line) for line in lines]
+
+    def low(a: Any, a_lines: Any, b: Any, b_lines: Any) -> bool | None:
+        return _Seating.low_by_room(seating, a, a_lines, b, b_lines)  # type: ignore[arg-type]
+
+    lower, higher = block(True, 100.0), block(False, 140.0)
+    assert low(lower, members("a", "b"), higher, members("b")) is None
+    assert low(higher, members("b"), lower, members("a", "b")) is None
+    assert low(lower, members("a"), higher, members("b")) is True
+    assert low(higher, members("b"), lower, members("a")) is False
+    same_way = block(True, 140.0)
+    assert low(lower, members("a", "b"), same_way, members("b")) is True
+
+    assert low(lower, members("a"), block(False, 100.0), members("b")) is None
+    seating.walled = lambda members: len(members) > 1
+    assert low(lower, members("a"), higher, members("b")) is None
 
 
 @pytest.mark.parametrize("angle", [-45.0, 45.0])

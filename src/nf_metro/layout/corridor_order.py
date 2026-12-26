@@ -3465,24 +3465,11 @@ class _Seating:
             own_i, own_j = (self.own_seat(blocks[k][1], members[k]) for k in (i, j))
             if own_i is None or own_j is None:
                 continue
-            # No widening parts two walled blocks, so they stand in the
-            # order that leaves them the more room.  The rule speaks only
-            # where they owe each other one spacing in either order.
-            one_spacing = blocks[i][1].right == blocks[j][1].right or {
-                e.line for e in members[i]
-            }.isdisjoint(e.line for e in members[j])
-            room_i, room_j = (
-                self.room_middle(blocks[k][1])
-                if one_spacing and self.walled(members[k])
-                else None
-                for k in (i, j)
+            by_room = self.low_by_room(
+                blocks[i][1], members[i], blocks[j][1], members[j]
             )
-            if (
-                room_i is not None
-                and room_j is not None
-                and abs(room_i - room_j) > SAME_COORD_TOLERANCE
-            ):
-                low = i if room_i < room_j else j
+            if by_room is not None:
+                low = i if by_room else j
             elif abs(own_i - own_j) > SAME_COORD_TOLERANCE:
                 low = i if own_i < own_j else j
                 seated.add((i, j))
@@ -3882,6 +3869,36 @@ class _Seating:
         """Whether a block has a leg in a strip no grid boundary parts
         (:meth:`parted`): it stands between walls no widening moves."""
         return any(not self.parted(e.strip) for e in members)
+
+    def low_by_room(
+        self,
+        a: SeatBlock,
+        a_members: Sequence[Entry],
+        b: SeatBlock,
+        b_members: Sequence[Entry],
+    ) -> bool | None:
+        """Whether *a* lies low of *b* by the rooms the two have, ``None``
+        where the rooms state no order.
+
+        No widening parts two walled blocks, so they stand in the order that
+        leaves them the more room: the lower room middle lies low
+        (:meth:`room_middle`).  The rule speaks only where the two owe each
+        other one spacing whichever lies low, which :meth:`gap` gives blocks
+        that travel the same way or share no line."""
+        if a.right != b.right and not {e.line for e in a_members}.isdisjoint(
+            e.line for e in b_members
+        ):
+            return None
+        if not (self.walled(a_members) and self.walled(b_members)):
+            return None
+        room_a, room_b = self.room_middle(a), self.room_middle(b)
+        if (
+            room_a is None
+            or room_b is None
+            or abs(room_a - room_b) <= SAME_COORD_TOLERANCE
+        ):
+            return None
+        return room_a < room_b
 
     def room_middle(self, block: SeatBlock) -> float | None:
         """The middle of the places *block* may take on the stage's boxes,
