@@ -380,8 +380,8 @@ def test_an_over_top_loop_keeps_the_caption_above_its_box(
 
 def test_a_title_wider_than_its_box_beside_a_cell_mate_is_given_no_room_above() -> None:
     """``Novel transcripts`` is wider than its box and stands packed beside
-    ``Quantification``: the stage and the drawing both read that it does not
-    stand above, so the strip over the box holds no room for it."""
+    ``Quantification``.  The layout keeps no room for it over the gap between
+    them, where a line runs down, so the title is drawn elsewhere."""
     from nf_metro.layout.routing.common import section_header_extent
 
     path = FIXTURE_TOPOLOGIES / "novel_transcripts_repro.mmd"
@@ -406,6 +406,31 @@ def test_a_title_wider_than_its_box_beside_a_cell_mate_is_given_no_room_above() 
     assert owed is not None
     two_lanes = 8.0
     assert over >= owed[2] - SECTION_HEADER_PROTRUSION - two_lanes
+
+
+@pytest.mark.parametrize(
+    ("mate_x", "mode"), [(160.0, "above"), (110.0, "below")], ids=["clear", "reached"]
+)
+def test_a_title_stands_over_the_gap_to_a_cell_mate_it_does_not_reach(
+    mate_x: float, mode: str
+) -> None:
+    """A title wider than its box, with no line over the gap beside it, stands
+    above its box unless it would run into the section packed next to it."""
+    graph = MetroGraph(title="A map")
+    for number, (section_id, x) in enumerate((("a", 0.0), ("b", mate_x)), start=1):
+        section = Section(id=section_id, name="Read trimming", number=number)
+        section.bbox_x, section.bbox_y = x, 70.0
+        section.bbox_w, section.bbox_h = 100.0, 80.0
+        section.grid_col, section.grid_row = 0, 0
+        graph.sections[section_id] = section
+    graph.cell_packs[0, 0] = ["a", "b"]
+    placement = resolve_section_header_placement(
+        graph, graph.sections["a"], label_font_size=13.0, polylines=[]
+    )
+    right = graph.sections["a"].bbox_x + graph.sections["a"].bbox_w
+    if mode == "above":
+        assert right < placement.keepout[2] < mate_x
+    assert placement.mode == mode
 
 
 def test_a_roomy_band_slot_keeps_the_caption_above_its_box() -> None:

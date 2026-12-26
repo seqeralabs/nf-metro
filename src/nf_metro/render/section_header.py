@@ -49,6 +49,7 @@ took rather than a fixed band above ``bbox_y``.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -725,7 +726,11 @@ def upward_header_extent(
     reach = SECTION_HEADER_PROTRUSION + block.extra_height
     stubs = _top_port_stubs(graph, section)
     above = _above(section.bbox_x, section.bbox_y, block)
-    if _overhangs_cell_mate(graph, section, above):
+    box_right = section.bbox_x + section.bbox_w
+    if (
+        above.keepout[2] > box_right + SAME_COORD_TOLERANCE
+        and _next_cell_mate_left(graph, section) < math.inf
+    ):
         return None
     if not stubs or _placement_clear(above, stubs):
         return above.keepout[0], above.keepout[2], reach
@@ -743,22 +748,22 @@ def upward_header_extent(
     )
 
 
-def _overhangs_cell_mate(
-    graph: MetroGraph, section: Section, above: SectionHeaderPlacement
-) -> bool:
-    """Whether a header above ``section`` reaches past its box towards a
-    section packed beside it in one grid cell.  The gap between cell-mates is
-    fixed when they are packed and carries their runs, so a title wider than
-    its box has no place over it; a title over a grid gap is given its width
-    there instead."""
-    if above.keepout[2] <= section.bbox_x + section.bbox_w + SAME_COORD_TOLERANCE:
-        return False
+def _next_cell_mate_left(graph: MetroGraph, section: Section) -> float:
+    """Left edge of the nearest section packed to the right of ``section`` in
+    its grid cell; infinite where none is.
+
+    The gap between cell-mates is fixed when they are packed and carries their
+    runs, so the layout keeps no room there for a title wider than its box.  A
+    drawn title may still stand over it, clear of the lines drawn, up to the
+    neighbour."""
     mates = graph.cell_packs.get((section.grid_col, section.grid_row), ())
-    return any(
-        mate != section.id
-        and mate in graph.sections
-        and graph.sections[mate].bbox_x > section.bbox_x
-        for mate in mates
+    return min(
+        (
+            graph.sections[mate].bbox_x
+            for mate in mates
+            if mate in graph.sections and graph.sections[mate].bbox_x > section.bbox_x
+        ),
+        default=math.inf,
     )
 
 
@@ -811,7 +816,7 @@ def resolve_section_header_placement(
     side_length = _header_length(section.name, label_font_size, badge_r)
     block = _upward_block(graph, section, label_font_size, badges)
     above = _above(x0, y0, block)
-    stands_above = not _overhangs_cell_mate(graph, section, above)
+    stands_above = above.keepout[2] <= _next_cell_mate_left(graph, section)
     if stands_above and (polylines is None or _placement_clear(above, polylines)):
         return above
     if polylines is None:
