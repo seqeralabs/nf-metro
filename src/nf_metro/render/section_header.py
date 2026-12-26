@@ -60,6 +60,7 @@ from nf_metro.layout.constants import (
     CANVAS_ORIGIN_MARGIN,
     SAME_COORD_TOLERANCE,
     SECTION_HEADER_PROTRUSION,
+    TITLE_BAND_HEADER_GAP,
 )
 from nf_metro.layout.geometry import point_to_polyline_distance
 from nf_metro.layout.title_band import outboard_ink_lift, title_band_bottom
@@ -388,7 +389,7 @@ class _BandQuery(NamedTuple):
     label_font_size: float
 
 
-def _frame_ceiling(graph: MetroGraph) -> float:
+def _frame_ceiling(graph: MetroGraph, reserving: bool = False) -> float:
     """Y of the lowest thing standing above every box inside the map's own
     frame: the bottom of the title/logo band where one is drawn, else the top
     edge of the margin the layout seats the topmost row under.
@@ -397,12 +398,18 @@ def _frame_ceiling(graph: MetroGraph) -> float:
     band stands ``CANVAS_ORIGIN_MARGIN`` below the frame's top edge, and a
     band deeper than the margin pushes the map down by ``outboard_ink_lift``.
     A header therefore wraps the same wherever the map stands.
+
+    *reserving* states the room the layout keeps for a header, which is the
+    same whether or not a band is drawn: ``TITLE_BAND_HEADER_GAP``, all that a
+    band leaves above the topmost badge.  A band then only moves the map.
     """
     map_top = min(
         other.bbox_y
         for other in graph.sections.values()
         if other.bbox_w > 0 and other.bbox_h > 0
     )
+    if reserving:
+        return map_top - SECTION_HEADER_PROTRUSION - TITLE_BAND_HEADER_GAP
     frame_top = (
         map_top
         - SECTION_HEADER_PROTRUSION
@@ -412,10 +419,12 @@ def _frame_ceiling(graph: MetroGraph) -> float:
     return frame_top + title_band_bottom(graph)
 
 
-def _upward_ceiling(graph: MetroGraph, section: Section) -> float:
+def _upward_ceiling(
+    graph: MetroGraph, section: Section, reserving: bool = False
+) -> float:
     """Y of the lowest thing standing above ``section``'s box: another
     section's box, or the map frame's ceiling (:func:`_frame_ceiling`)."""
-    ceiling = _frame_ceiling(graph)
+    ceiling = _frame_ceiling(graph, reserving)
     above_bottom = _nearest_section_above(graph, section)
     return ceiling if above_bottom is None else max(ceiling, above_bottom)
 
@@ -542,14 +551,16 @@ def _fits_its_band(
     return header_band_protrusion(section, placement) <= room + SAME_COORD_TOLERANCE
 
 
-def _max_lines_upward(graph: MetroGraph, section: Section, font_size: float) -> int:
+def _max_lines_upward(
+    graph: MetroGraph, section: Section, font_size: float, reserving: bool = False
+) -> int:
     """Most lines an ``above``/``nudge`` header can grow to before reaching
     another section's box above it or the ceiling of the map's own frame
     (:func:`_upward_ceiling`)."""
     available = (
         section.bbox_y
         - _single_line_protrusion(font_size)
-        - _upward_ceiling(graph, section)
+        - _upward_ceiling(graph, section, reserving)
         - HEADER_WRAP_CLEARANCE
     )
     return _lines_for_room(available, font_size)
@@ -699,7 +710,8 @@ def upward_header_extent(
     such slot is left: the header cannot stand above the box.  A section that
     draws no box keeps the badge band over its whole width.  With *full_wrap*
     the title takes every line its box's width asks for, whatever room the band
-    above it has."""
+    above it has; without it, the lines that fit the room every map has there,
+    title band or none (:func:`_frame_ceiling`)."""
     if not section.is_drawn_box:
         return (
             section.bbox_x,
@@ -711,7 +723,9 @@ def upward_header_extent(
         section,
         label_font_size,
         badges,
-        _UNBOUNDED_WRAP_LINES if full_wrap else None,
+        _UNBOUNDED_WRAP_LINES
+        if full_wrap
+        else _max_lines_upward(graph, section, label_font_size, reserving=True),
     )
     reach = SECTION_HEADER_PROTRUSION + block.extra_height
     stubs = _top_port_stubs(graph, section)
